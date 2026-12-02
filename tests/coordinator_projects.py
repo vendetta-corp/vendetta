@@ -3,7 +3,7 @@
 owned workers, A and B, each with its own tmux server and fixture agents (never a real
 provider), and checkouts of one fixture repository whose origin is a bare repository here,
 reached by its https URL. One record has checkouts on both workers; a launch from A on place
-`b` starts on B; the file's agent with `on = { machine = "b" }`, trusted on A, is started on B
+`b` starts on B; the file's agent with `on = { place = "b" }`, trusted on A, is started on B
 by A alone and stays there across A's restart; with the coordinator down, project_set and new
 trust are refused, and a checkout made meanwhile reaches B once it is back; moving the Master
 to B moves the file's binding with it, and nothing is started again."""
@@ -24,7 +24,7 @@ from fixtures import git_env  # noqa: E402
 BINARY = build.BIN / 'vendetta'
 QUIET = {'GIT_CONFIG_NOSYSTEM': '1'}
 ID = 'git:git.example.dev/team/shop'
-FILE = '[agents.remote]\nprovider = "omp"\non = { machine = "b" }\n'
+FILE = '[agents.remote]\nprovider = "omp"\non = { place = "b" }\n'
 
 
 def main():
@@ -202,7 +202,7 @@ def main():
         on_b = len(agents(b))
         assert on_b == before + 2, agents(b)
         waiting.wait(lambda: b['control'].call('coordinator_status')['state'] == 'linked', 'B unlinked', 10)
-        print('PASS on = { machine = "b" } places the declared agent on B, started by A')
+        print('PASS on = { place = "b" } places the declared agent on B, started by A')
         a['running'].close()
         start(a, 'a')
         waiting.wait(lambda: a['control'].call('coordinator_status')['state'] == 'linked',
@@ -223,7 +223,7 @@ def main():
         refused = a['control'].call('trust_project', {'project_id': ID, 'trusted': False}, error=True)
         assert 'coordinator_unreachable' in refused, refused
         # A cannot see B's agents now, so it shows the agent waiting, as for a stopped
-        # machine's; it still runs on B, and A starts nothing for it.
+        # sandbox's; it still runs on B, and A starts nothing for it.
         assert remote().get('state') in ('running', 'waiting'), remote()
         assert len(agents(b)) == on_b, agents(b)
         side = temp / 'a/shop-side'

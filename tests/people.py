@@ -5,7 +5,7 @@ own account, with only `systemctl` and `tailscale` stood in
 The stand-in `systemctl` runs each person's workers from the template units
 `people add` writes in the admin's own (the test's) XDG_CONFIG_HOME, as the
 test's processes: never the owner's user manager, units, or tailnet. The admin
-is the test's login name, as on a real computer.
+is the test's login name, as on a real host.
 """
 import importlib
 import json

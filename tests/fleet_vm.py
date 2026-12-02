@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""A fresh computer joins the fleet and runs agents: a throwaway VM, end to end.
+"""A fresh host joins the fleet and runs agents: a throwaway VM, end to end.
 
 The VM is a Debian cloud image this test boots as the user with qemu/KVM
-(user-mode network: the VM reaches this computer's loopback at 10.0.2.2), its
+(user-mode network: the VM reaches this host's loopback at 10.0.2.2), its
 own host and client keys, and a user `owner` made fresh each run. On this
-computer run, all owned: a coordinator with the real Claude proxy (a synthetic
+host run, all owned: a coordinator with the real Claude proxy (a synthetic
 login, a no-refresh stand-in `claude`, and a loopback stand-in model as its
 upstream), git proxy (a stand-in git host and a synthetic token), and tools
 gateway (a stand-in MCP server), and a worker `arch` that joins it. Never the
@@ -52,7 +52,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import git_proxy as forge  # noqa: E402
 import owned_worker  # noqa: E402
 from fixtures import anthropic_model as model, build, git_env, waiting  # noqa: E402
-from machines_vm import base_image, free_port  # noqa: E402
+from sandboxes_vm import base_image, free_port  # noqa: E402
 import claude_proxy as proxy  # noqa: E402
 import coordinator as fleet  # noqa: E402
 
@@ -161,7 +161,7 @@ def run(command, check=True, timeout=120, **options):
 
 
 class Vm:
-    """The fresh computer: `admin` for setup only, `owner` the person installing Vendetta."""
+    """The fresh host: `admin` for setup only, `owner` the person installing Vendetta."""
 
     def __init__(self, root):
         self.root = root
@@ -438,7 +438,7 @@ credentials = "{home / 'no-credentials.json'}"
         def invite():
             return run([str(BINARY), 'coordinator', 'invite'], env=coordinator_env).stdout.strip()
 
-        # The other worker, `arch`, on this computer.
+        # The other worker, `arch`, on this host.
         arch_env = environment('a')
         arch_tmux = runtime / 'a/tmux.sock'
         arch_config = scratch / 'a/config/vendetta/config.toml'
@@ -454,7 +454,7 @@ credentials = "{home / 'no-credentials.json'}"
         arch_control = owned_worker.Control(arch_env, 'fleet-vm-test')
         print('PASS an owned coordinator with the Claude, git, and tools proxies; worker arch joined')
 
-        # The fresh computer.
+        # The fresh host.
         vm_root = scratch / 'vm'
         vm_root.mkdir(mode=0o700)
         started = time.monotonic()

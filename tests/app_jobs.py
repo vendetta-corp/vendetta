@@ -5,7 +5,7 @@ After cargo build --profile itest --locked -p vendetta-app:
     python3 tests/app_jobs.py
 Runs the real vendetta-app plugin as a stand-in worker's supervised
 plugin. The stand-in's `jobs {}` lists a `people_add` as the worker gives
-one just started on the admin's own machine: `person` and `step` null. Pairs
+one just started on the admin's own sandbox: `person` and `step` null. Pairs
 a device and checks that a `jobs list` request returns it (what a device asks
 on connect), that each `jobs` event carries it through its steps to done, and
 that a job the app cannot read is logged by kind and id, and that a worker
@@ -25,10 +25,10 @@ from fixtures import build  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from app_transport import ROOT, free_port, wait_for  # noqa: E402
-from app_machine import StandIn, connect  # noqa: E402
+from app_sandbox import StandIn, connect  # noqa: E402
 
 STEPS = ['user', 'home', 'worker', 'endpoint']
-SLOW = {'people', 'people_overview', 'shares', 'jobs', 'container_projects', 'list_projects', 'launch_options',
+SLOW = {'people', 'people_overview', 'shares', 'jobs', 'sandbox_projects', 'list_projects', 'launch_options',
         'list_history', 'scheduler_status', 'project_files'}
 # What the web client and the app ask for as they connect, and the admin's devices more.
 BURST = [('agents', 'history'), ('agents', 'projects'), ('agents', 'options'),
@@ -38,7 +38,7 @@ BURST = [('agents', 'history'), ('agents', 'projects'), ('agents', 'options'),
 
 
 class Jobs(StandIn):
-    """The machine stand-in, with people, shares, and one people_add job."""
+    """The sandbox stand-in, with people, shares, and one people_add job."""
 
     def __init__(self, path):
         self.job = {'id': 'job-1', 'kind': 'people_add', 'person': None, 'target': 'mira',
@@ -56,7 +56,7 @@ class Jobs(StandIn):
             return {'projects': []}
         if method == 'launch_options':
             return {'default_provider': 'claude', 'ephemeral_after_ms': 1_800_000, 'providers': []}
-        if method == 'container_projects':
+        if method == 'sandbox_projects':
             return {'projects': [{'name': 'groceries', 'state': 'running', 'repo': '/home/x/projects/groceries',
                                   'origin': 'new', 'image_current': True, 'memory': '1g', 'agents': 0}]}
         if method == 'scheduler_status':
@@ -176,10 +176,10 @@ def main():
             assert 'person' not in done and done['step'] == 'endpoint', done
             print('PASS jobs events follow it through every step to done')
 
-            # A machine changing state, as a recreated one comes back: devices hear it and reread.
-            worker.emit('machines')
-            client.until(lambda f: f['type'] == 'machines', 'no machines event', timeout=30)
-            print('PASS a machine changing state reaches the device as a machines event')
+            # A sandbox changing state, as a recreated one comes back: devices hear it and reread.
+            worker.emit('sandboxes')
+            client.until(lambda f: f['type'] == 'sandboxes', 'no sandboxes event', timeout=30)
+            print('PASS a sandbox changing state reaches the device as a sandboxes event')
 
             with worker.lock:
                 worker.broken = {'id': 'job-2', 'kind': 'not_a_kind', 'target': 'x',

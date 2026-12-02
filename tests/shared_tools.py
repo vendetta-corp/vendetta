@@ -6,9 +6,9 @@ The admin is the test's login name, whose owned worker supervises the real
 `vendetta-tools` reading fixture skills and a fixture `.claude.json`
 (never the owner's). ana and bo are people added by the real `vendetta
 people add` (tests/people.py): workers under the test's account, with no
-host Claude. What is shared reaches a person's machines: each asks the
+host Claude. What is shared reaches a person's sandboxes: each asks the
 admin's proxies for its targets (`proxy_target`, through her worker), and the
-tools plugin keeps the target's `shared/` folder, which the machine mounts at
+tools plugin keeps the target's `shared/` folder, which the sandbox mounts at
 /run/vendetta-claude, and its MCP gateway, one server (`vendetta`) listing the
 tools picked for it. The servers are stand-ins: a stdio one that says the mark
 its environment gave it, and a loopback streamable-HTTP one that answers only
@@ -16,7 +16,7 @@ the admin's bearer token.
 
 Checks: the inventory (`sharing_sources`) lists names and states only;
 nothing is shared until set in the sharing store (`sharing_set`); a shared
-skill is copied into ana's machine target and a shared server's tools reach
+skill is copied into ana's sandbox target and a shared server's tools reach
 her gateway, run as the admin with the admin's environment and headers,
 which never reach her side; one tool picked alone, prefixed only where its
 name clashes; a skill holding a secret cannot be shared; the admin's changes
@@ -243,22 +243,22 @@ def join_coordinator(scratch, env, config, stack, worker):
           'and its tools plugin runs on')
 
 
-def machine_target(control, people, name, machine):
-    """`name`'s machine's target at the admin's proxy, asked for as their
-    machine asks before its container exists: its folder."""
+def sandbox_target(control, people, name, sandbox):
+    """`name`'s sandbox's target at the admin's proxy, asked for as their
+    sandbox asks before its container exists: its folder."""
     def ask():
         # Their link to the admin may still be coming up.
-        frame = control.receive(control.send('proxy_target', {'machine': machine}))
+        frame = control.receive(control.send('proxy_target', {'sandbox': sandbox}))
         return frame.get('result')
-    asked = wait(ask, f'{name}\'s worker never got a target for {machine}', timeout=60)
-    folder = people.root(name) / 'targets/machines' / machine
-    assert asked == {'claude': str(folder), 'git': str(people.root(name) / 'targets/git' / machine),
+    asked = wait(ask, f'{name}\'s worker never got a target for {sandbox}', timeout=60)
+    folder = people.root(name) / 'targets/sandboxes' / sandbox
+    assert asked == {'claude': str(folder), 'git': str(people.root(name) / 'targets/git' / sandbox),
                      'git_served': False, 'claude_login': True}, asked
     return folder
 
 
 def inside(target, path):
-    """A socket as the target's machine reaches it (its link serves the
+    """A socket as the target's sandbox reaches it (its link serves the
     target folder's sockets there), on the host."""
     return target / Path(path).relative_to('/run/vendetta-link/claude')
 
@@ -343,17 +343,17 @@ def main():
         print('PASS the inventory lists names and states only; a skill holding a token and an SSE server '
               'cannot be shared')
 
-        # A person has no host Claude: what is shared reaches their machines'
+        # A person has no host Claude: what is shared reaches their sandboxes'
         # targets, which their worker asks the admin's proxy for.
-        ana_shop = machine_target(ana, people, 'ana', 'shop')
-        bo_shop = machine_target(bo, people, 'bo', 'shop')
+        ana_shop = sandbox_target(ana, people, 'ana', 'shop')
+        bo_shop = sandbox_target(bo, people, 'bo', 'shop')
         ana_plugin = ana_shop / 'shared/plugin'
         bo_plugin = bo_shop / 'shared/plugin'
         wait(lambda: mcp_of(ana_plugin) == {} and skills_of(ana_plugin) == [],
              lambda: f'ana\'s plugin is not empty before any pick:\n{log()}')
         for path in (ana_shop, ana_shop / 'shared', ana_plugin):
             assert path.stat().st_mode & 0o777 == 0o700, (path, oct(path.stat().st_mode))
-        print('PASS nothing is shared until picked: a person\'s machine target, made through her worker\'s '
+        print('PASS nothing is shared until picked: a person\'s sandbox target, made through her worker\'s '
               'proxy_target, starts empty and private')
 
         for item in ('skill:notes', 'mcp:stand', 'mcp:web'):
@@ -366,7 +366,7 @@ def main():
         assert skills_of(ana_plugin) == ['notes'] and set(mcp_of(ana_plugin) or {}) == {'vendetta'}, \
             f'served before ana got her picks: {skills_of(ana_plugin)} {mcp_of(ana_plugin)}'
         served = next(t['served'] for t in georgi.call('tools_status')['targets']
-                      if t['id'] == 'instance:ana/machine:shop')
+                      if t['id'] == 'instance:ana/sandbox:shop')
         assert served['skills'] == ['notes'] and sorted(served['mcp']) == ['stand', 'web'], served
         assert 'Take notes well' in (ana_plugin / 'skills/notes/SKILL.md').read_text()
         plugin_text = ''.join(path.read_text() for path in ana_plugin.rglob('*') if path.is_file())
@@ -388,11 +388,11 @@ def main():
         target_text = b''.join(path.read_bytes() for path in ana_shop.rglob('*') if path.is_file())
         for secret in (MARK, BEARER):
             assert secret.encode() not in target_text, f'{secret} reached ana\'s target'
-        print('PASS a picked skill is copied into ana\'s machine target, in place once the status has no '
+        print('PASS a picked skill is copied into ana\'s sandbox target, in place once the status has no '
               'target pending, and picked servers\' tools reach her gateway, run as the admin with the admin\'s environment and headers, which never reach her side')
 
         in_use = lambda: next((t.get('mcp_in_use') for t in georgi.call('tools_status')['targets']
-                               if t['id'] == 'instance:ana/machine:shop'), None)
+                               if t['id'] == 'instance:ana/sandbox:shop'), None)
         wait(lambda: in_use() == {'stand': 1, 'web': 1}, lambda: f'in use: {in_use()}', timeout=15)
         second = Bridge(gateway_socket, ana_env)
         bridges.append(second)
@@ -402,7 +402,7 @@ def main():
         second.close()
         bridges.remove(second)
         wait(lambda: in_use() == {'stand': 1, 'web': 1}, lambda: f'in use: {in_use()}', timeout=15)
-        print('PASS the tools plugin counts each server\'s sessions in ana\'s machine, counts only')
+        print('PASS the tools plugin counts each server\'s sessions in ana\'s sandbox, counts only')
 
         # One tool alone, for bo: a server's tool picked on its own.
         share(georgi, 'person:bo', 'tool:stand/ping')
@@ -527,7 +527,7 @@ def main():
         wait(lambda: skills_of(ana_plugin) == ['linked', 'notes'] and skills_of(bo_plugin) == ['linked'],
              lambda: f'everyone\'s pick: {skills_of(ana_plugin)} {skills_of(bo_plugin)}', timeout=15)
         assert single.tools() == ['ping'], 'bo got ana\'s servers'
-        print('PASS Everyone\'s entries reach every person\'s machines; ana\'s own never reach bo')
+        print('PASS Everyone\'s entries reach every person\'s sandboxes; ana\'s own never reach bo')
 
         share(georgi, 'person:ana', 'mcp:web', on=False)
         share(georgi, 'person:ana', 'mcp:stand', on=False)

@@ -441,7 +441,7 @@ while True:
             if killed:
                 os.kill(chooser_pid, signal.SIGKILL)
             else:
-                # A key typed before the chooser reads keys is lost on a loaded machine.
+                # A key typed before the chooser reads keys is lost on a loaded host.
                 wait_for(lambda: reads_keys(chooser_pid), 'the popup\'s chooser never read keys')
                 os.write(master, b'q')
             wait_for(lambda: popup.poll() is not None, 'popup did not close')

@@ -38,7 +38,7 @@ class Link:
             head += chunk
         assert head.startswith(b'HTTP/1.1 101'), head
         self.rest = head.split(b'\r\n\r\n', 1)[1]
-        self.send({'hello': {'worker_id': worker_id, 'token': token, 'protocol': 4,
+        self.send({'hello': {'worker_id': worker_id, 'token': token, 'protocol': 5,
                              'version': build['version'], 'build': build['build']}})
         assert 'welcome' in self.until(lambda line: isinstance(line, dict) and ('welcome' in line or 'refused' in line))
         self.send({'open': {'c': 1}})
@@ -161,7 +161,7 @@ def main():
             assert record['version'] == 1 and set(record['keys']) == {a['id'], b['id']}, record
         print('PASS a synced credential reaches A and B, sealed to each')
 
-        # On B, through its own provider of synced credentials, as an agent's or a machine's would read it.
+        # On B, through its own provider of synced credentials, as an agent's or a sandbox's would read it.
         found = subprocess.run([str(BINARY), 'secret', 'search', 'fixture', '--scheme', 'synced', '--json'],
                                env=b['env'], capture_output=True, text=True, timeout=60)
         assert found.returncode == 0 and value not in found.stdout, found
@@ -171,7 +171,7 @@ def main():
                                env=b['env'], capture_output=True, text=True, timeout=60)
         assert check.returncode == 0, check
         assert value not in check.stdout + check.stderr
-        print('PASS B reads it through its synced provider, as its agents and machines do, never a file')
+        print('PASS B reads it through its synced provider, as its agents and sandboxes do, never a file')
 
         def coordinator_holds(text):
             state = temp / 'coordinator/state'

@@ -18,7 +18,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
-from machines import RELAY, Owner  # noqa: E402
+from sandboxes import RELAY, Owner  # noqa: E402
 from fixtures import build  # noqa: E402
 from project_file import PROBE, later_passes, wait_for  # noqa: E402
 
@@ -214,7 +214,7 @@ def run(temp, env, shop):
                      lambda: f'The project file was not found: {ours()}', timeout=90)
     owner.call('trust_project', {'folder': folder, 'trusted': True, 'hash': found['hash']})
     # Each as first listed: solo, idle after its brief, stops 3 s later, which a loaded
-    # computer can take to read four listings.
+    # host can take to read four listings.
     seen = {}
 
     def started():

@@ -33,7 +33,7 @@ import threading
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 from fixtures import build  # noqa: E402
-from machines import RELAY, Owner, run, wait  # noqa: E402
+from sandboxes import RELAY, Owner, run, wait  # noqa: E402
 from people import ADMIN, free_port, short_runtime  # noqa: E402
 
 BINARY = build.BIN / 'vendetta'
@@ -106,7 +106,7 @@ def peer_answers(name, display, build, projects, providers, code):
         'teams': {'teams': [], 'managers': []},
         'shares_with_me': {'by': display, 'person': name, 'shares': []},
         'prompts': {'prompts': []},
-        'projects': {'projects': [{'name': project, 'machine': {'name': project, 'state': state}}
+        'projects': {'projects': [{'name': project, 'sandbox': {'name': project, 'state': state}}
                                   for project, state in projects]},
         'provider_summaries': {'providers': providers},
         'pair': {'code': code, 'qr': f'https://port.example/#pair={code}', 'web_url': 'https://port.example/',

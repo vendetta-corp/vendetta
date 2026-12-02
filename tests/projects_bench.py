@@ -10,7 +10,7 @@ in each of `--sessions` of them (list_projects files every session's folder), an
 calls list_projects and list_agents in turn, `--calls` times each, printing their
 median and 95th percentile. `--records FILE` starts from a copy of a saved projects.json,
 such as the owner's: read only, its checkouts' folders and git files are only read.
-`--load N` runs N busy processes at the lowest priority meanwhile, as a loaded machine
+`--load N` runs N busy processes at the lowest priority meanwhile, as a loaded host
 does. With `--max-ms`, a list_projects median above it fails: the regression check.
 """
 import argparse
@@ -94,7 +94,7 @@ def main():
                     'CLAUDE_CONFIG_DIR': str(temp / 'claude'), 'PI_CODING_AGENT_DIR': str(temp / 'omp'),
                     'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': '/dev/null'})
         config = temp / 'config.toml'
-        config.write_text(owned_worker.tmux_table(socket) + f'[machines]\ncheckouts = "{temp}/projects"\n')
+        config.write_text(owned_worker.tmux_table(socket) + f'[sandboxes]\ncheckouts = "{temp}/projects"\n')
         env['VENDETTA_CONFIG'] = str(config)
         tmux = ['tmux', '-S', socket]
         log = Path(os.environ.get("BENCH_LOG", temp / "worker.log"))

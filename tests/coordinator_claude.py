@@ -2,7 +2,7 @@
 """The Claude login synced through a coordinator (#39), on owned processes,
 synthetic credentials, stand-in `claude`s, and a loopback stand-in API only:
 never the owner's login. Worker A has a login of its own; B has none. Each
-runs the real `vendetta-claude-proxy` with a fixture container project as its
+runs the real `vendetta-claude-proxy` with a fixture sandbox project as its
 one target. Unsynced, B has no login. Once the owner syncs `claude` on A, B
 forwards with A's token; A, holding `refresh:claude`, refreshes an expiring
 token and pushes it back sealed, and B forwards with the new one, never
@@ -110,12 +110,12 @@ credentials = "{credentials}"
 claude = "{stand_in}"
 upstream = "http://127.0.0.1:{upstream.server_address[1]}"
 
-[machines]
+[sandboxes]
 prefix = "vendetta-test-claude-sync-{name}-"
 ''')
-            owned_worker.container_projects(env, {'fixture': repo})
+            owned_worker.sandbox_projects(env, {'fixture': repo})
             worker = dict(env=env, config=config, refreshes=refreshes, log=temp / f'{name}.log',
-                          socket=temp / name / 'state/vendetta/machines/fixture/claude/claude.sock')
+                          socket=temp / name / 'state/vendetta/sandboxes/fixture/claude/claude.sock')
             worker['process'] = stack.enter_context(owned_worker.worker(BINARY, tmux, config, env, worker['log']))
             worker['control'] = owned_worker.Control(env, f'test-{name}')
             waiting.wait(worker['socket'].exists, lambda: f'{name}: no proxy socket\n'

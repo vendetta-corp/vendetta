@@ -5,7 +5,7 @@ The admin (the test's login name) runs an owned worker whose relay plugin
 `proxies`, so the test reports through it as the Claude proxy does: a Claude
 login, and skills and servers by name and state. Ana is a person in the
 registry only (no worker of hers runs), whose link socket the test calls as
-her worker would, asking the proxies for her machine `pinebox` before its
+her worker would, asking the proxies for her sandbox `pinebox` before its
 container exists (`proxy_target`).
 
 Checks: `sharing_set` writes `sharing.json` (0600) at once, a duplicate is one
@@ -14,7 +14,7 @@ got are refused by code; an agent sets skills but nothing acting with the
 owner's credentials (`owner_only`); the resolver gives a person Everyone's
 and theirs, and a project of theirs Everyone's, theirs, and its own, each with
 its sources, and the proxy's targets carry it; `proxy_target` says whether her
-machine gets the admin's Claude; another writer holding the lock makes a
+sandbox gets the admin's Claude; another writer holding the lock makes a
 change `sharing_busy`; a store written elsewhere (as the carry-over writes it)
 is read back, an entry this build cannot read left out; and turning a person's
 Claude off takes it from their projects' targets.
@@ -35,7 +35,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 from fixtures import build  # noqa: E402
-from machines import RELAY, Owner, run, wait  # noqa: E402
+from sandboxes import RELAY, Owner, run, wait  # noqa: E402
 from people import ADMIN, raw, short_runtime  # noqa: E402
 
 BINARY = build.BIN / 'vendetta'
@@ -93,11 +93,11 @@ master = false
         proxy = Owner(relay)
         proxy.call('proxy_report', {'source': {'present': True}, 'targets': []})
         proxy.call('share_items_report', {'skills': SKILLS, 'mcp': SERVERS})
-        # Ana's machine asks for its targets, through her link, before its container exists.
+        # Ana's sandbox asks for its targets, through her link, before its container exists.
         link = runtime_dir / 'vendetta/links' / ADMIN / 'ana.sock'
         wait(link.exists, 'ana\'s link socket at the admin', timeout=30)
         as_ana, connection = raw(link, 'ana')
-        asked = as_ana('proxy_target', {'machine': 'pinebox'})['result']
+        asked = as_ana('proxy_target', {'sandbox': 'pinebox'})['result']
         assert asked['claude_login'] is False, asked
         owner = owned_worker.Control(env)
 
@@ -125,7 +125,7 @@ master = false
                 ('project:ana/pinebox', 'voice', 'sharing_not_here'),
                 ('project:ana/chats', 'skill:notes', 'sharing_chats'),
                 ('project:ana/elsewhere', 'skill:notes', 'sharing_unknown'),
-                ('project:mine', 'skill:notes', 'not_container'),
+                ('project:mine', 'skill:notes', 'not_sandbox'),
                 ('person:bo', 'skill:notes', 'sharing_unknown'),
                 ('person:ana', 'skill:leaky', 'sharing_unknown'),
                 ('person:ana', 'skill:nothing', 'sharing_unknown'),
@@ -170,14 +170,14 @@ master = false
               'each with its sources')
 
         targets = lambda: {t['id']: t for t in proxy.call('proxy_targets')['targets']}
-        pinebox = wait(lambda: targets().get('instance:ana/machine:pinebox'), 'her machine\'s target')
+        pinebox = wait(lambda: targets().get('instance:ana/sandbox:pinebox'), 'her sandbox\'s target')
         assert pinebox['claude'] is True, pinebox
         assert sorted(pinebox['shared']['skills']) == ['notes', 'plans'], pinebox
         assert pinebox['shared']['mcp'] == ['gate'], pinebox
-        asked = as_ana('proxy_target', {'machine': 'pinebox'})['result']
+        asked = as_ana('proxy_target', {'sandbox': 'pinebox'})['result']
         assert asked['claude_login'] is True, asked
-        print('PASS the Claude proxy\'s target carries what the resolver gives her machine, and her '
-              'machine is told it takes the admin\'s Claude')
+        print('PASS the Claude proxy\'s target carries what the resolver gives her sandbox, and her '
+              'sandbox is told it takes the admin\'s Claude')
 
         # Another writer holds the lock: busy, nothing changed.
         with open(state / 'sharing.lock', 'a') as held:
@@ -213,10 +213,10 @@ master = false
         assert states['git'] == 'unavailable' and states['vault:pass://v-team'] == 'unavailable', states
         assert 'left out' in (scratch / 'admin.log').read_text(errors='replace')
         pinebox = wait(lambda: (lambda t: t if t and t['claude'] is False else None)(
-            targets().get('instance:ana/machine:pinebox')), 'Claude off for her machine', timeout=15)
+            targets().get('instance:ana/sandbox:pinebox')), 'Claude off for her sandbox', timeout=15)
         assert pinebox['shared'] == {'skills': ['notes'], 'mcp': ['gate']}, pinebox
         print('PASS a store written elsewhere is read back, an entry this build cannot read left out; with '
-              'her Claude gone her machine\'s target has none')
+              'her Claude gone her sandbox\'s target has none')
         connection.close()
         owner.close()
         proxy.close()

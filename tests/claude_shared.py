@@ -5,20 +5,20 @@ The setup of tests/shared_tools.py: the admin (the test's login name) with the
 real `vendetta-tools` reading fixture skills and a stand-in stdio MCP
 server, and ana, a person added by the real `vendetta people add`
 (tests/people.py). A person has no host Claude: her Claude runs in her
-machines, each of which mounts its target at /run/vendetta-claude. Her worker
-asks the admin's proxies for machine `shop`'s targets (`proxy_target`), and the
-test stands in for that machine without a container: a user and mount
+sandboxes, each of which mounts its target at /run/vendetta-claude. Her worker
+asks the admin's proxies for sandbox `shop`'s targets (`proxy_target`), and the
+test stands in for that sandbox without a container: a user and mount
 namespace of the test's own, where the target's folder is
 /run/vendetta-claude and the release `vendetta` is /usr/local/bin/vendetta,
-holding the machine's own worker (`VENDETTA_MACHINE`, as a machine's runs) and
+holding the sandbox's own worker (`VENDETTA_SANDBOX`, as a sandbox's runs) and
 its owned tmux. Its Claude sessions take an isolated CLAUDE_CONFIG_DIR with the
 Mod installed, `CLAUDE_CODE_PLUGIN_DIRS` at /run/vendetta-claude/shared/plugin,
-as a machine's do, and a synthetic loopback model. A `sharing_set` of a server
+as a sandbox's do, and a synthetic loopback model. A `sharing_set` of a server
 has the admin's tools plugin, once it delivered her gateway, ask her worker's
 `claude-shared` service to reload (no Reload); her worker hands it to each
-machine it links, the same service's `reload` there; with no container to
-link, the test calls the machine worker's `claude-shared` `reload` with what
-her worker sends, as soon as the server is delivered, before the machine's
+sandbox it links, the same service's `reload` there; with no container to
+link, the test calls the sandbox worker's `claude-shared` `reload` with what
+her worker sends, as soon as the server is delivered, before the sandbox's
 own pass may have seen it. A Claude session of the admin's own, on the host,
 stands for someone the share is not for.
 
@@ -51,11 +51,11 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 from people import People, short_runtime  # noqa: E402
-from shared_tools import (BINARY, TOOLS, STAND_IN, admin_env, machine_target, proxy_table, tools_table,  # noqa: E402
+from shared_tools import (BINARY, TOOLS, STAND_IN, admin_env, sandbox_target, proxy_table, tools_table,  # noqa: E402
                           skill, wait)
 
 KEY = 'sk-ant-api03-' + 'x' * 80
-# The machine worker's shared-reload pass, at its real 2 s: a reload asked
+# The sandbox worker's shared-reload pass, at its real 2 s: a reload asked
 # right after a delivery comes before the pass has seen it, as a host's does.
 TICK = .25
 HOLD = 'SYNTHETIC HOLD THIS TURN'
@@ -120,11 +120,11 @@ class Model(http.server.BaseHTTPRequestHandler):
         ]))
 
 
-NAMESPACE_FLAG = '--machine-namespace'
+NAMESPACE_FLAG = '--sandbox-namespace'
 
 
 def reload(control):
-    """What her worker sends each of her machines for the admin's reload. The
+    """What her worker sends each of her sandboxes for the admin's reload. The
     test is no host: the name it gives is ignored, and the notes say "the admin"."""
     return control.call('service_call', {'service': 'claude-shared', 'method': 'reload',
                                          'args': {'from': 'Georgi'}}, timeout=90)
@@ -137,9 +137,9 @@ def pending(agent):
 
 
 def hold_namespace(target, binary, scratch):
-    """The machine stand-in: a user and mount namespace of this user's own,
+    """The sandbox stand-in: a user and mount namespace of this user's own,
     where `target` is /run/vendetta-claude, its sockets at /run/vendetta-link/claude
-    as a machine's link serves them, and `binary` is
+    as a sandbox's link serves them, and `binary` is
     /usr/local/bin/vendetta; prints `ready`, then holds it until stdin ends."""
     import ctypes
     libc = ctypes.CDLL(None, use_errno=True)
@@ -167,7 +167,7 @@ def hold_namespace(target, binary, scratch):
     overlay('/run')
     os.mkdir('/run/vendetta-claude', 0o700)
     mount(target, '/run/vendetta-claude', None, MS_BIND)
-    # Where a machine's link serves the folder's sockets; here, the folder itself.
+    # Where a sandbox's link serves the folder's sockets; here, the folder itself.
     os.makedirs('/run/vendetta-link/claude', 0o700)
     mount(target, '/run/vendetta-link/claude', None, MS_BIND)
     overlay('/usr/local/bin')
@@ -208,23 +208,23 @@ def main():
     config.write_text(owned_worker.tmux_table(tmux['georgi']) + proxy_table(scratch)
                       + tools_table(scratch, admin, claude_json))
     people = People(scratch, BINARY, env, config)
-    # The machine's worker: its own state, config, and runtime, as in a container.
-    machine = scratch / 'm'
-    machine_env = {key: value for key, value in env.items() if not key.startswith('CLAUDE')}
-    machine_env.update(claude_env)
-    machine_env.update(XDG_STATE_HOME=str(machine / 'state'), XDG_CONFIG_HOME=str(machine / 'config'),
-                       XDG_RUNTIME_DIR=str(runtimes[1]), CLAUDE_CONFIG_DIR=str(machine / 'claude'),
-                       CLAUDE_CODE_PLUGIN_DIRS='/run/vendetta-claude/shared/plugin', VENDETTA_MACHINE='shop',
+    # The sandbox's worker: its own state, config, and runtime, as in a container.
+    sandbox = scratch / 'm'
+    sandbox_env = {key: value for key, value in env.items() if not key.startswith('CLAUDE')}
+    sandbox_env.update(claude_env)
+    sandbox_env.update(XDG_STATE_HOME=str(sandbox / 'state'), XDG_CONFIG_HOME=str(sandbox / 'config'),
+                       XDG_RUNTIME_DIR=str(runtimes[1]), CLAUDE_CONFIG_DIR=str(sandbox / 'claude'),
+                       CLAUDE_CODE_PLUGIN_DIRS='/run/vendetta-claude/shared/plugin', VENDETTA_SANDBOX='shop',
                        # The reloader's 2 s pass and the 3 s a session stays idle before it reloads.
                        VENDETTA_TEST_SHARED_TICK_MS=str(int(TICK * 1000)), VENDETTA_TEST_SHARED_SETTLED_MS='500')
     for variable in ('VENDETTA_INSTANCE_ROOT', 'VENDETTA_INSTANCE_BIN'):
-        machine_env.pop(variable, None)
-    (machine / 'state/vendetta').mkdir(parents=True, mode=0o700)
-    (machine / 'state').chmod(0o700)
-    machine_config = scratch / 'machine.toml'
-    machine_config.write_text(owned_worker.tmux_table(tmux['shop']))
-    envs = {'georgi': env, 'shop': machine_env}
-    for who, folder in (('georgi', scratch / 'host-claude'), ('shop', machine / 'claude')):
+        sandbox_env.pop(variable, None)
+    (sandbox / 'state/vendetta').mkdir(parents=True, mode=0o700)
+    (sandbox / 'state').chmod(0o700)
+    sandbox_config = scratch / 'sandbox.toml'
+    sandbox_config.write_text(owned_worker.tmux_table(tmux['shop']))
+    envs = {'georgi': env, 'shop': sandbox_env}
+    for who, folder in (('georgi', scratch / 'host-claude'), ('shop', sandbox / 'claude')):
         folder.mkdir(parents=True, exist_ok=True)
         subprocess.run([str(BINARY.with_name('vendetta-harness-claude')), 'install'], check=True, env=envs[who], capture_output=True)
         (folder / 'settings.json').write_text(json.dumps({'permissions': {
@@ -235,11 +235,11 @@ def main():
                          'customApiKeyResponses': {'approved': [KEY[-20:]], 'rejected': []}})
         projects.setdefault('projects', {})[str(scratch)] = {'hasTrustDialogAccepted': True}
         (folder / '.claude.json').write_text(json.dumps(projects))
-    # The same Claude without the Mod, in her machine: nothing can reload it in place.
-    plain = machine / 'claude-plain'
+    # The same Claude without the Mod, in her sandbox: nothing can reload it in place.
+    plain = sandbox / 'claude-plain'
     plain.mkdir()
-    shutil.copy(machine / 'claude/settings.json', plain / 'settings.json')
-    shutil.copy(machine / 'claude/.claude.json', plain / '.claude.json')
+    shutil.copy(sandbox / 'claude/settings.json', plain / 'settings.json')
+    shutil.copy(sandbox / 'claude/.claude.json', plain / '.claude.json')
     stack = contextlib.ExitStack()
     holder = None
 
@@ -258,15 +258,15 @@ def main():
         wait(lambda: any(i['title'] == 'notes' for i in
                          georgi.call('sharing_sources', {'kind': 'skill', 'to': 'everyone'})['items']),
              'no inventory from the plugin', timeout=60)
-        shop = machine_target(ana, people, 'ana', 'shop')
+        shop = sandbox_target(ana, people, 'ana', 'shop')
         ana_plugin = shop / 'shared/plugin'
         georgi.call('sharing_set', {'to': 'person:ana', 'what': 'skill:notes', 'on': True}, timeout=90)
         wait(lambda: (ana_plugin / 'skills/notes/SKILL.md').exists(), 'ana never got notes')
 
-        # Her machine: the namespace, its tmux, and its worker, all inside.
+        # Her sandbox: the namespace, its tmux, and its worker, all inside.
         holder = subprocess.Popen([sys.executable, __file__, NAMESPACE_FLAG, str(shop), str(BINARY), str(scratch)],
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-        assert holder.stdout.readline().strip() == 'ready', 'the machine\'s namespace did not start'
+        assert holder.stdout.readline().strip() == 'ready', 'the sandbox\'s namespace did not start'
         enter = scratch / 'inside'
         enter.write_text('#!/bin/sh\nexec nsenter -t %d -U -m --preserve-credentials --wd="$PWD" -- "$@"\n'
                          % holder.pid)
@@ -275,14 +275,14 @@ def main():
         inside_vendetta.write_text(f'#!/bin/sh\nexec "{enter}" "{BINARY}" "$@"\n')
         inside_vendetta.chmod(0o700)
         seen = subprocess.run([str(enter), 'cat', '/run/vendetta-claude/shared/plugin/skills/notes/SKILL.md'],
-                              capture_output=True, text=True, env=machine_env)
+                              capture_output=True, text=True, env=sandbox_env)
         assert 'NOTES-DESCRIPTION-ONE' in seen.stdout, (seen.stdout, seen.stderr)
         subprocess.run([str(enter), 'tmux', '-f', '/dev/null', '-S', str(tmux['shop']), 'new-session', '-d', '-s',
                         'base', '-x', '160', '-y', '45', '-c', str(scratch), 'sleep 100000'],
-                       env=machine_env, check=True)
-        stack.enter_context(owned_worker.worker(inside_vendetta, tmux['shop'], machine_config, machine_env,
-                                                scratch / 'machine.log'))
-        inner = owned_worker.Control(machine_env, 'claude-shared-test')
+                       env=sandbox_env, check=True)
+        stack.enter_context(owned_worker.worker(inside_vendetta, tmux['shop'], sandbox_config, sandbox_env,
+                                                scratch / 'sandbox.log'))
+        inner = owned_worker.Control(sandbox_env, 'claude-shared-test')
 
         def start(who, name, command='claude'):
             tmux_of(who, 'new-session', '-d', '-s', name, '-x', '160', '-y', '45', '-c', str(scratch), command)
@@ -329,9 +329,9 @@ def main():
         assert request and 'shared:notes' in json.dumps(request), 'ana\'s session does not list the shared skill'
         assert not any(tool.get('name', '').startswith('mcp__') for tool in request.get('tools', [])), \
             'a tool she was not given'
-        print('PASS ana\'s machine session lists the skill the admin shares with her, and no tool she was not given')
+        print('PASS ana\'s sandbox session lists the skill the admin shares with her, and no tool she was not given')
 
-        helper_one = lambda: sorted(p.name for p in (machine / 'state/vendetta').glob(
+        helper_one = lambda: sorted(p.name for p in (sandbox / 'state/vendetta').glob(
             f'claude-native-{pid_one}-*.json'))
         before_edit = helper_one()
         skill(skills, 'notes', 'NOTES-DESCRIPTION-TWO')
@@ -412,8 +412,8 @@ def main():
             assert time.monotonic() < deadline, 'the server never reached ana\'s plugin'
             time.sleep(.02)
         assert 'vendetta' in (ana_plugin / '.mcp.json').read_text()
-        # What her worker sends each of her machines for the admin's reload, as
-        # soon as the server is there: the machine's pass may not have seen it yet.
+        # What her worker sends each of her sandboxes for the admin's reload, as
+        # soon as the server is there: the sandbox's pass may not have seen it yet.
         reloaded = reload(inner)
         states = sorted(s['state'] for s in reloaded['sessions'])
         assert states == ['pending', 'reloading', 'restart'], reloaded

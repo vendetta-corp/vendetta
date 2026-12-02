@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""The app transport shows an agent in a project machine, against a stand-in worker.
+"""The app transport shows an agent in a project sandbox, against a stand-in worker.
 
 After cargo build --profile itest --locked -p vendetta-app:
-    python3 tests/app_machine.py
+    python3 tests/app_sandbox.py
 Runs the real vendetta-app plugin as a stand-in worker's supervised
 plugin: the stand-in serves the control socket and lists one Claude agent of
-the machine `groceries` as the host worker does (wrapped keys, pid 0, no host
-tmux fields, `machine`). Pairs a device and checks that the agent's chat and
-history entry carry the machine, that a prompt the worker refuses for the
-machine comes back with the worker's sentence and leaves the chat open, that a
+the sandbox `groceries` as the host worker does (wrapped keys, pid 0, no host
+tmux fields, `sandbox`). Pairs a device and checks that the agent's chat and
+history entry carry the sandbox, that a prompt the worker refuses for the
+sandbox comes back with the worker's sentence and leaves the chat open, that a
 reply's image arrives inline, never from a file here, and that the chat follows
-the machine going unreachable. No credentials, tmux, container, or network.
+the sandbox going unreachable. No credentials, tmux, container, or network.
 """
 import argparse
 import base64
@@ -28,7 +28,7 @@ from fixtures import build  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from app_transport import ROOT, Client, free_port, png, wait_for  # noqa: E402
 
-REFUSAL = 'machine_unreachable: The machine groceries cannot be reached.'
+REFUSAL = 'sandbox_unreachable: The sandbox groceries cannot be reached.'
 
 
 def harness(id, name, capabilities, launchable=True):
@@ -46,7 +46,7 @@ HARNESSES = [
     harness('claude', 'Claude', ['launch', 'transcripts', 'native_interaction', 'mod_bridge',
                                  'native_reports', 'names_at_launch', 'resumes_from_file',
                                  'changes_model_live', 'session_profiles', 'usage_limits',
-                                 'machines']),
+                                 'sandboxes']),
     harness('opencode', 'OpenCode', ['launch', 'native_images', 'native_interaction']),
     harness('gemini', 'Gemini', [], False),
 ]
@@ -62,7 +62,7 @@ CONVERSATION = key('conversation', 'boot-m', 'claude', '170', '9', 'session-m')
 
 
 class StandIn:
-    """A worker's control socket with one machine agent; every call is recorded."""
+    """A worker's control socket with one sandbox agent; every call is recorded."""
 
     def __init__(self, path):
         self.path = path
@@ -80,13 +80,13 @@ class StandIn:
         threading.Thread(target=self.accept, daemon=True).start()
 
     def agent(self):
-        return {'id': 'machine-1', 'provider': 'claude', 'title': 'Shopping', 'state': 'idle',
-                'pid': 0, 'process_key': key('machine', 'groceries', PROCESS),
-                'conversation_key': key('machine', 'groceries', CONVERSATION),
+        return {'id': 'sandbox-1', 'provider': 'claude', 'title': 'Shopping', 'state': 'idle',
+                'pid': 0, 'process_key': key('sandbox', 'groceries', PROCESS),
+                'conversation_key': key('sandbox', 'groceries', CONVERSATION),
                 'session_id': 'session-m', 'project': 'groceries', 'updated_ms': 1_700_000_000_000,
-                'cwd': '/state/machines/groceries/groceries', 'pane': '', 'window': '',
+                'cwd': '/state/sandboxes/groceries/groceries', 'pane': '', 'window': '',
                 'tmux_session_id': '', 'sessions': [], 'server_key': '', 'managed': True,
-                'machine': {'name': 'groceries', 'state': self.state, 'pid': 170, 'pane': '%3',
+                'sandbox': {'name': 'groceries', 'state': self.state, 'pid': 170, 'pane': '%3',
                             'window': '@1', 'session': '$0', 'host_pane': None}}
 
     def accept(self):
@@ -157,7 +157,7 @@ class StandIn:
             return {'id': params['id'], 'untrusted': True, 'input_ready': True,
                     'input_blocked_reason': None, 'text': ''}
         if method == 'interrupt_agent' and self.vanish:
-            # The machine's link ended after the request was written: the host
+            # The sandbox's link ended after the request was written: the host
             # ends the caller's connection without answering.
             connection.shutdown(socket.SHUT_RDWR)
             raise ConnectionAbortedError
@@ -218,7 +218,7 @@ def main():
                                      text=True, timeout=20, check=True).stdout
             code = re.search(r'Pairing code: ([A-Z0-9-]+)', pairing).group(1)
             client = wait_for(lambda: connect(port), 'the app endpoint did not listen')
-            client.send({'type': 'pair', 'code': code, 'device_name': 'Machine smoke'})
+            client.send({'type': 'pair', 'code': code, 'device_name': 'Sandbox smoke'})
             client.until(lambda f: f['type'] == 'paired', 'paired')
             snapshot = client.until(lambda f: f['type'] == 'snapshot', 'snapshot')
             seen = []
@@ -230,18 +230,18 @@ def main():
                 return client.until(lambda f: seen.append(f) or (f['type'] == 'topic' and predicate(f['topic'])),
                                     description, timeout=30)['topic']
 
-            # The chat may come before the worker names its machine; it follows.
-            chat = topic(lambda t: t['title'] == 'Shopping' and 'machine' in t,
-                         'the machine agent got no chat with its machine')
-            assert chat['machine'] == {'name': 'groceries', 'state': 'running'}, chat
-            print('PASS a machine agent\'s chat carries its machine')
+            # The chat may come before the worker names its sandbox; it follows.
+            chat = topic(lambda t: t['title'] == 'Shopping' and 'sandbox' in t,
+                         'the sandbox agent got no chat with its sandbox')
+            assert chat['sandbox'] == {'name': 'groceries', 'state': 'running'}, chat
+            print('PASS a sandbox agent\'s chat carries its sandbox')
 
             client.send({'type': 'agents', 'request': 'h', 'action': 'history'})
             history = client.until(lambda f: seen.append(f) or f.get('request') == 'h', 'history')
             entry = history['value']['entries'][0]
-            assert entry['machine'] == {'name': 'groceries', 'state': 'running'}, entry
+            assert entry['sandbox'] == {'name': 'groceries', 'state': 'running'}, entry
             assert entry['conversation_key'].startswith('vendetta:machine:v1/9:groceries/'), entry
-            print('PASS its history entry carries the machine and its wrapped key')
+            print('PASS its history entry carries the sandbox and its wrapped key')
 
             worker.refuse = True
             client.send({'type': 'send', 'client_id': 'refused', 'topic': chat['id'], 'text': 'buy milk'})
@@ -251,7 +251,7 @@ def main():
                 'the refusal reason')
             assert refused['outcome'] == 'rejected', refused
             assert refused['reason'] == \
-                'Nothing was submitted. The machine groceries cannot be reached.', refused
+                'Nothing was submitted. The sandbox groceries cannot be reached.', refused
             worker.refuse = False
             client.send({'type': 'send', 'client_id': 'sent', 'topic': chat['id'], 'text': 'buy bread'})
             wait_for(lambda: any(call['text'] == 'buy bread' for call in worker.called('send_message')),
@@ -264,7 +264,7 @@ def main():
             assert interrupted['ok'] is False and interrupted['uncertain'] is True, interrupted
             assert 'reason' not in interrupted, interrupted
             worker.vanish = False
-            print('PASS an interrupt whose machine link ended reaches the app as uncertain')
+            print('PASS an interrupt whose sandbox link ended reaches the app as uncertain')
 
             image = png(32)
             worker.reply = {'id': 'reply-1', 'text': 'Here is the list.',
@@ -279,16 +279,16 @@ def main():
             fetched = client.until(lambda f: f['type'] in ('blob', 'error'), 'the image fetch')
             assert base64.b64decode(fetched['data']) == image, 'the fetched image differs'
             assert not worker.called('read_agent_file_image'), 'the reply named a file'
-            print('PASS a machine reply\'s image arrives inline')
+            print('PASS a sandbox reply\'s image arrives inline')
 
             worker.state = 'unreachable'
             worker.emit('agents')
-            unreachable = topic(lambda t: t['id'] == chat['id'] and (t.get('machine') or {}).get('state')
-                                == 'unreachable', 'the chat did not show the machine unreachable')
-            assert unreachable['machine']['name'] == 'groceries'
-            print('PASS the chat follows the machine going unreachable')
+            unreachable = topic(lambda t: t['id'] == chat['id'] and (t.get('sandbox') or {}).get('state')
+                                == 'unreachable', 'the chat did not show the sandbox unreachable')
+            assert unreachable['sandbox']['name'] == 'groceries'
+            print('PASS the chat follows the sandbox going unreachable')
             client.close()
-            print('app machine smoke passed')
+            print('app sandbox smoke passed')
         except BaseException:
             log.flush()
             print((root / 'plugin.log').read_text()[-4000:])

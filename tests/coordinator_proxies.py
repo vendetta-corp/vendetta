@@ -14,17 +14,17 @@ synthetic token in the worker's state or any log. Prints the worker's and the
 coordinator's CPU and memory, idle and under load.
 
 The worker keeps proxy tables of its own, on other synthetic logins (#54):
-alone it runs them; joined they wait in standby, and its people's machines
+alone it runs them; joined they wait in standby, and its people's sandboxes
 (ana and bo, added by the real `vendetta people add`) take the coordinator's
 proxies through the folders the worker mirrors: ana's Claude and git with the
 coordinator's logins, bo, whose Git is off, Claude only. Left, the worker's
-own proxies serve ana's machine again.
+own proxies serve ana's sandbox again.
 
 Each target's login has a source (`claude@own`, `claude@coordinator`, else the
 worker's `[claude] login`): ana's Claude set to this worker's while joined
-starts the worker's own Claude proxy for her machine alone, bo's staying the
+starts the worker's own Claude proxy for her sandbox alone, bo's staying the
 coordinator's; `vendetta claude-proxy status` names each one's source. The
-coordinator down, bo's machine and the host's agents get an API error saying
+coordinator down, bo's sandbox and the host's agents get an API error saying
 it is unreachable while ana's keeps working; back on the default, the
 worker's own proxy stands by again; and, left, the host's agents set to the
 coordinator's get one saying this worker is not joined."""
@@ -52,7 +52,7 @@ BINARY = build.BIN / 'vendetta'
 PLUGINS = [build.BIN / 'vendetta-claude-proxy', build.BIN / 'vendetta-git-proxy']
 CLAUDE_TOKEN = 'sk-ant-oat01-SYNTHETIC-coordinator-' + 'a' * 40
 GIT_TOKEN = forge.TOKENS[0]
-# The worker's own logins, which its people's machines never take while joined.
+# The worker's own logins, which its people's sandboxes never take while joined.
 WORKER_CLAUDE_TOKEN = 'sk-ant-oat01-SYNTHETIC-worker-' + 'w' * 40
 WORKER_GIT_TOKEN = 'SYNTHETIC-worker-git-token-' + 'w' * 30
 HOST = forge.HOST
@@ -317,20 +317,20 @@ upstream = "http://127.0.0.1:{git_host.server_address[1]}"
         assert forge.seen and all(seen['ok'] for seen in forge.seen[-2:]), forge.seen[-2:]
         print('PASS git clones and pushes through the worker\'s gitconfig with the coordinator\'s token')
 
-        # Its people's machines: the coordinator's proxies, as the worker's resolver gives them.
+        # Its people's sandboxes: the coordinator's proxies, as the worker's resolver gives them.
         ana = owned_worker.Control(people.add('ana', 'Ana'), 'test-ana')
         bo = owned_worker.Control(people.add('bo', 'Bo', without=('git',)), 'test-bo')
-        shop, shop_git = people.root('ana') / 'targets/machines/shop', people.root('ana') / 'targets/git/shop'
+        shop, shop_git = people.root('ana') / 'targets/sandboxes/shop', people.root('ana') / 'targets/git/shop'
         asked = waiting.wait(lambda: (lambda frame: frame.get('result'))(
-            ana.receive(ana.send('proxy_target', {'machine': 'shop'}))), 'ana\'s worker got no target', 60)
+            ana.receive(ana.send('proxy_target', {'sandbox': 'shop'}))), 'ana\'s worker got no target', 60)
         assert asked == {'claude': str(shop), 'git': str(shop_git), 'git_served': True,
                          'claude_login': True}, asked
         bo_asked = waiting.wait(lambda: (lambda frame: frame.get('result'))(
-            bo.receive(bo.send('proxy_target', {'machine': 'shop'}))), 'bo\'s worker got no target', 60)
-        bo_shop, bo_git = people.root('bo') / 'targets/machines/shop', people.root('bo') / 'targets/git/shop'
+            bo.receive(bo.send('proxy_target', {'sandbox': 'shop'}))), 'bo\'s worker got no target', 60)
+        bo_shop, bo_git = people.root('bo') / 'targets/sandboxes/shop', people.root('bo') / 'targets/git/shop'
         waiting.wait(lambda: (shop / 'claude.sock').exists() and (shop_git / 'git.sock').exists()
                      and (shop_git / 'gitconfig').exists() and (bo_shop / 'claude.sock').exists(),
-                     lambda: f'their machines\' sockets: {sorted(str(p) for p in people.root("ana").rglob("*"))}',
+                     lambda: f'their sandboxes\' sockets: {sorted(str(p) for p in people.root("ana").rglob("*"))}',
                      30)
         for path in (shop, shop / 'claude.sock', shop_git, shop_git / 'git.sock', shop_git / 'gitconfig'):
             assert stat.S_IMODE(path.stat().st_mode) in (0o700, 0o600), (path, oct(path.stat().st_mode))
@@ -340,7 +340,7 @@ upstream = "http://127.0.0.1:{git_host.server_address[1]}"
         assert proxy.seen[-1]['authorization'] == f'Bearer {CLAUDE_TOKEN}', proxy.seen[before:]
         assert answers(bo_shop / 'claude.sock') == 200
         assert proxy.seen[-1]['authorization'] == f'Bearer {CLAUDE_TOKEN}', proxy.seen[-1:]
-        # Her machine's git, its gitconfig naming the socket where her machine's link serves it.
+        # Her sandbox's git, its gitconfig naming the socket where her sandbox's link serves it.
         inside = (shop_git / 'gitconfig').read_text()
         assert 'socks5h://localhost/run/vendetta-link/git/git.sock' in inside, inside
         host_side = temp / 'ana-gitconfig'
@@ -352,11 +352,11 @@ upstream = "http://127.0.0.1:{git_host.server_address[1]}"
         assert cloned.returncode == 0, cloned
         assert forge.seen[-1]['ok'], forge.seen[-1:]
         ids = lambda: {t['id'] for t in control.call('claude_login')['targets']}
-        waiting.wait(lambda: {'host', 'instance:ana/machine:shop', 'instance:bo/machine:shop'} <= ids(),
+        waiting.wait(lambda: {'host', 'instance:ana/sandbox:shop', 'instance:bo/sandbox:shop'} <= ids(),
                      lambda: f'the worker\'s status lacks its targets: {ids()}', 30)
         git_ids = {t['id'] for t in control.call('git_login')['targets']}
-        assert 'instance:ana/machine:shop' in git_ids and 'instance:bo/machine:shop' not in git_ids, git_ids
-        print('PASS its people\'s machines take the coordinator\'s Claude and git through the worker\'s mirrored '
+        assert 'instance:ana/sandbox:shop' in git_ids and 'instance:bo/sandbox:shop' not in git_ids, git_ids
+        print('PASS its people\'s sandboxes take the coordinator\'s Claude and git through the worker\'s mirrored '
               'folders, as its sharing gives them: ana both, bo with Git off Claude only')
 
         # Ana's Claude from this worker's own login while joined; bo's stays the coordinator's.
@@ -368,7 +368,7 @@ upstream = "http://127.0.0.1:{git_host.server_address[1]}"
         before = len(proxy.seen)
         waiting.wait(lambda: answers(shop / 'claude.sock') == 200 and len(proxy.seen) > before
                      and proxy.seen[-1]['authorization'] == f'Bearer {WORKER_CLAUDE_TOKEN}',
-                     lambda: f'ana\'s machine is not on the worker\'s own login: {proxy.seen[before:][-1:]}', 30)
+                     lambda: f'ana\'s sandbox is not on the worker\'s own login: {proxy.seen[before:][-1:]}', 30)
         assert answers(bo_shop / 'claude.sock') == 200
         assert proxy.seen[-1]['authorization'] == f'Bearer {CLAUDE_TOKEN}', proxy.seen[-1:]
         assert answers(claude_socket) == 200
@@ -376,16 +376,16 @@ upstream = "http://127.0.0.1:{git_host.server_address[1]}"
 
         def sources():
             return {t['id']: t.get('login') for t in control.call('claude_login')['targets']}
-        waiting.wait(lambda: sources().get('instance:ana/machine:shop') == 'own'
-                     and sources().get('instance:bo/machine:shop') == 'coordinator'
+        waiting.wait(lambda: sources().get('instance:ana/sandbox:shop') == 'own'
+                     and sources().get('instance:bo/sandbox:shop') == 'coordinator'
                      and sources().get('host') == 'coordinator',
                      lambda: f'claude_login names the wrong sources: {sources()}', 30)
         status = base.cli(env, config, 'claude-proxy', 'status')
         assert status.returncode == 0, status
         lines = {line.split()[0]: line.split()[1] for line in status.stdout.splitlines()
                  if line.startswith('  ')}
-        assert lines.get('instance:ana/machine:shop') == 'own', status.stdout
-        assert lines.get('instance:bo/machine:shop') == 'coordinator', status.stdout
+        assert lines.get('instance:ana/sandbox:shop') == 'own', status.stdout
+        assert lines.get('instance:bo/sandbox:shop') == 'coordinator', status.stdout
         assert 'Default source: auto (the coordinator)' in status.stdout, status.stdout
         print('PASS ana\'s Claude from this worker\'s login while joined, its own proxy running for her alone; '
               'bo\'s and the host\'s from the coordinator; the status names each source')
@@ -454,7 +454,7 @@ upstream = "http://127.0.0.1:{git_host.server_address[1]}"
         before = len(proxy.seen)
         waiting.wait(lambda: answers(shop / 'claude.sock') == 200 and len(proxy.seen) > before
                      and proxy.seen[-1]['authorization'] == f'Bearer {CLAUDE_TOKEN}',
-                     'ana\'s machine is not back on the coordinator\'s login', 30)
+                     'ana\'s sandbox is not back on the coordinator\'s login', 30)
         print('PASS ana back on the default takes the coordinator\'s login, the worker\'s own proxy in standby')
 
         left = base.cli(env, config, 'coordinator', 'leave')
@@ -467,8 +467,8 @@ upstream = "http://127.0.0.1:{git_host.server_address[1]}"
         before = len(proxy.seen)
         waiting.wait(lambda: answers(shop / 'claude.sock') == 200 and len(proxy.seen) > before
                      and proxy.seen[-1]['authorization'] == f'Bearer {WORKER_CLAUDE_TOKEN}',
-                     'ana\'s machine is not served by the worker\'s own proxy again', 30)
-        print('PASS left, the worker serves no proxy of the coordinator\'s, and its own serve ana\'s machine again')
+                     'ana\'s sandbox is not served by the worker\'s own proxy again', 30)
+        print('PASS left, the worker serves no proxy of the coordinator\'s, and its own serve ana\'s sandbox again')
 
         # Left, the host's agents set to the coordinator's login: refused, saying why.
         shared = base.cli(env, config, 'share', 'host', '--claude-login', 'coordinator')

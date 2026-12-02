@@ -11,7 +11,7 @@ After cargo build --profile itest --locked:
     python3 tests/harness_down.py
 The plugin is found among the owned worker's descendants by its binary and this
 test's state directory, never by name alone: the owner's own plugins share the
-machine. `opencode` is a harmless fixture on PATH.
+host. `opencode` is a harmless fixture on PATH.
 """
 import json
 import os

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A machine with no tmux: no program, no server, and no folder for its socket."""
+"""A host with no tmux: no program, no server, and no folder for its socket."""
 import json
 import os
 from pathlib import Path

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Synthetic Anthropic Messages endpoint: every turn answers SYNTHETIC REPLY <n>,
 with an image reference when the prompt says "send image", and a link to the
-machine's page `plan` when it says "send page". "ask question" asks one with
+sandbox's page `plan` when it says "send page". "ask question" asks one with
 AskUserQuestion, "run: COMMAND" runs the rest of its line with Bash, and "slow"
 makes the turn take three seconds.
 

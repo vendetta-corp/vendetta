@@ -3,12 +3,12 @@
 
 After cargo build --profile itest --locked:
     python3 tests/sharing_app.py [--runtime docker|podman] [--keep]
-Two people on this computer: the admin (the test's login name, shown as
+Two people on this host: the admin (the test's login name, shown as
 Georgi), whose owned worker has its own state and tmux server, and ana, added by
 the real `vendetta people add` under the same account with only `systemctl`
 and `tailscale` stood in (tests/people.py). Each runs the real messaging
 plugin's app endpoint, with a device paired with each. The admin's worker links
-an owned machine (`vendetta-test-*` container, volumes, and image) whose Claude
+an owned sandbox (`vendetta-test-*` container, volumes, and image) whose Claude
 talks to a synthetic loopback model inside it.
 
 Checks: the admin flag on the admin's device only; people for the share sheet, and
@@ -19,7 +19,7 @@ shares or roles; ana's prompt
 answered in ana's chat and a person card with her name in georgi's; georgi's own
 prompt a person card in ana's; the same words from both each shown as the
 other's in their chats; a shared reply's image and page at ana, the page
-kept as PERSON--MACHINE--PAGE; a push on ana's stand-in push service for a
+kept as PERSON--SANDBOX--PAGE; a push on ana's stand-in push service for a
 shared chat's finished turn; the share ended from georgi's device takes ana's
 chat away; the sharer's actions refused to ana; the project shared again, which
 ana leaves. Everything it creates is removed by exact
@@ -39,9 +39,9 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
-from app_machine_live import PAGES, Device, connect, listening  # noqa: E402
+from app_sandbox_live import PAGES, Device, connect, listening  # noqa: E402
 from app_transport import free_port  # noqa: E402
-from machines import BINARY, RELAY, TOKEN, Owner, proxy_fixture, run, tiny_png, wait  # noqa: E402
+from sandboxes import BINARY, RELAY, TOKEN, Owner, proxy_fixture, run, tiny_png, wait  # noqa: E402
 from people import ADMIN, People, short_runtime  # noqa: E402
 from web_push import PushService, bun  # noqa: E402
 
@@ -67,7 +67,7 @@ def main():
     options = parser.parse_args()
     runtime = options.runtime
     plugin = BINARY.parent / 'vendetta-app'
-    assert BINARY.is_file() and plugin.is_file(), 'Build the test binaries first, then python3 tests/fixtures/machine_build.py'
+    assert BINARY.is_file() and plugin.is_file(), 'Build the test binaries first, then python3 tests/fixtures/sandbox_build.py'
     assert shutil.which(runtime), f'{runtime} is not installed'
     assert shutil.which('bun'), 'bun is needed for the stand-in browser'
     pid = os.getpid()
@@ -98,9 +98,9 @@ def main():
     (scratch / 'relay.py').write_text(RELAY)
     model, proxy_table = proxy_fixture(scratch)
     configs['georgi'].write_text(owned_worker.tmux_table(tmux) + proxy_table + f'''
-[machines]
+[sandboxes]
 runtime = "{runtime}"
-image = "{prefix}machine"
+image = "{prefix}sandbox"
 registry = ""
 prefix = "{prefix}"
 memory = "1g"
@@ -117,8 +117,8 @@ listen = "127.0.0.1:{ports['georgi']}"
 public_url = "wss://georgi.example.invalid:{ports['georgi']}/v1"
 ''')
     people = People(scratch, BINARY, env, configs['georgi'])
-    owned_worker.container_projects(envs['georgi'], {name: repo})
-    cli = [str(BINARY), '--config', str(configs['georgi']), 'machine']
+    owned_worker.sandbox_projects(envs['georgi'], {name: repo})
+    cli = [str(BINARY), '--config', str(configs['georgi']), 'sandbox']
     tag = None
     base = 'docker.io/library/debian:trixie-slim'
     had_base = run([runtime, 'image', 'inspect', base], check=False).returncode == 0
@@ -128,16 +128,16 @@ public_url = "wss://georgi.example.invalid:{ports['georgi']}/v1"
         run(['git', '-C', str(repo), '-c', 'user.name=o', '-c', 'user.email=o@x', 'commit', '-q',
              '--allow-empty', '-m', 'init'])
         run([*cli, 'image', 'build'], env=envs['georgi'], timeout=900)
-        tag = json.loads((scratch / 'georgi/state/vendetta/machines/image.json').read_text())['tag']
+        tag = json.loads((scratch / 'georgi/state/vendetta/sandboxes/image.json').read_text())['tag']
         run([*cli, 'create', name], env=envs['georgi'])
-        clone = scratch / 'georgi/state/vendetta/machines' / name / name
+        clone = scratch / 'georgi/state/vendetta/sandboxes' / name / name
         inside = [runtime, 'exec', container]
         wait(lambda: run([*inside, 'tmux', '-L', 'vendetta', 'has-session', '-t', name],
-                         check=False).returncode == 0, 'the machine\'s tmux session')
+                         check=False).returncode == 0, 'the sandbox\'s tmux session')
         png = tiny_png()
         run([*inside, 'python3', '-c', f'open("{clone}/plot.png", "wb").write(bytes.fromhex("{png.hex()}"))'])
         run([*inside, 'sh', '-c', f'mkdir -p {PAGES} && echo "<p>shared plan</p>" > {PAGES}/plan.html'])
-        print('PASS image build and machine create, its Claude through the proxy')
+        print('PASS image build and sandbox create, its Claude through the proxy')
 
         run(['tmux', '-S', str(tmux), '-f', '/dev/null', 'new-session', '-d', '-s', name,
              '-x', '160', '-y', '45', '-c', str(scratch)], env=env)
@@ -210,14 +210,14 @@ public_url = "wss://georgi.example.invalid:{ports['georgi']}/v1"
 
         owner.call('create_agent', {'project': name, 'provider': 'claude', 'cwd': str(repo)}, timeout=240)
         wait(lambda: next((a for a in owner.call('list_agents')['agents']
-                           if a.get('machine') and a['state'] == 'idle'), None),
-             'georgi\'s machine agent to idle', timeout=120)
+                           if a.get('sandbox') and a['state'] == 'idle'), None),
+             'georgi\'s sandbox agent to idle', timeout=120)
         mine = georgi.until(lambda: next((t for t in georgi.topics.values()
-                                          if (t.get('machine') or {}).get('name') == name), None),
-                            'georgi\'s machine chat', timeout=120)
+                                          if (t.get('sandbox') or {}).get('name') == name), None),
+                            'georgi\'s sandbox chat', timeout=120)
         refused = request(georgi, 'shares', 'share', {'project': 'nope', 'person': 'ana'})
-        assert not refused['ok'] and refused['reason'] == 'not_container', refused
-        # A whole container project, with one level of access.
+        assert not refused['ok'] and refused['reason'] == 'not_sandbox', refused
+        # A whole sandbox project, with one level of access.
         shared = request(georgi, 'shares', 'share', {'project': name, 'person': 'ana'})
         assert shared['ok'] and shared['value']['share']['project'] == name, shared
         share_id = shared['value']['share']['id']
@@ -230,7 +230,7 @@ public_url = "wss://georgi.example.invalid:{ports['georgi']}/v1"
         theirs = ana.until(lambda: next((t for t in ana.topics.values() if t.get('shared')), None),
                            'ana\'s shared chat', timeout=120)
         assert theirs['shared'] == {'by': 'Georgi', 'state': 'linked'}, theirs
-        assert theirs['machine']['name'] == name, theirs
+        assert theirs['sandbox']['name'] == name, theirs
         group = ana.until(lambda: next((f['group'] for f in reversed(ana.frames) if f['type'] == 'group'
                                         and f['group']['id'] == theirs['group']
                                         and f['group'].get('shared_by')), None), 'its group', timeout=60)
@@ -241,7 +241,7 @@ public_url = "wss://georgi.example.invalid:{ports['georgi']}/v1"
         topic = theirs['id']
         print('PASS a project share from the app: ana\'s chat in a group of its own, georgi\'s lists her')
 
-        # The admin's real worker methods: the container project with its share, and the proxy's status.
+        # The admin's real worker methods: the sandbox project with its share, and the proxy's status.
         listed = request(georgi, 'projects', 'list')
         assert listed['ok'], listed
         project = next(p for p in listed['value']['projects'] if p['name'] == name)
@@ -259,7 +259,7 @@ public_url = "wss://georgi.example.invalid:{ports['georgi']}/v1"
         assert not login.get('gone'), login
         assert any(node.get('title') == name for node in login['nodes'].values()), login
         assert TOKEN not in json.dumps(login), 'the Claude Login page carried the token'
-        print('PASS the admin\'s device lists its container project with the share, and the Claude Login page')
+        print('PASS the admin\'s device lists its sandbox project with the share, and the Claude Login page')
 
         assert not request(georgi, 'shares', 'set_role', {'id': share_id, 'role': 'viewer'})['ok']
         # The sharer alone stops, renames, and deletes.

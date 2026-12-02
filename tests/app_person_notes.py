@@ -4,7 +4,7 @@
 After cargo build --profile itest --locked -p vendetta-app:
     python3 tests/app_person_notes.py
 Runs the real vendetta-app plugin as a stand-in worker's supervised plugin
-(tests/app_machine.py's), the worker this person's (Ana's), its one machine agent
+(tests/app_sandbox.py's), the worker this person's (Ana's), its one sandbox agent
 shared with Bob, and a push service on loopback that a WebCrypto browser key
 subscribes to (tests/web_push.py's). Checks that the app lists the chat's people
 without Ana, writes a note through `add_person_note` and never `send_message`, that
@@ -25,7 +25,7 @@ import time
 from fixtures import build  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from app_machine import StandIn, connect  # noqa: E402
+from app_sandbox import StandIn, connect  # noqa: E402
 from app_transport import ROOT, free_port, wait_for  # noqa: E402
 from web_push import PushService, bun  # noqa: E402
 
@@ -34,7 +34,7 @@ BOB = {'name': 'bob', 'display_name': 'Bob'}
 
 
 class Worker(StandIn):
-    """Ana's worker: the machine agent, shared with Bob, and its notes."""
+    """Ana's worker: the sandbox agent, shared with Bob, and its notes."""
 
     def __init__(self, path):
         super().__init__(path)

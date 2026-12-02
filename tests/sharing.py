@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""People, shares, and sharing, on owned workers and one owned machine.
+"""People, shares, and sharing, on owned workers and one owned sandbox.
 
-Three people on this computer: the admin (the test's login name, shown as
+Three people on this host: the admin (the test's login name, shown as
 Georgi), and ana and carol, added by the real `vendetta people add` under the
 same account with only `systemctl` and `tailscale` stood in (tests/people.py).
-The admin's worker links an owned machine (`vendetta-test-*` container, volumes,
+The admin's worker links an owned sandbox (`vendetta-test-*` container, volumes,
 and image) whose Claude talks to a synthetic loopback model through the admin's
-Claude and git proxies; ana's machine asks them for its sockets (`proxy_target`).
+Claude and git proxies; ana's sandbox asks them for its sockets (`proxy_target`).
 
 Checks: the directory and links; a project share, in full; what stays with the
 sharer refused before sending and by the sharer; the sender line first and
@@ -18,7 +18,7 @@ finished turn and question alerting the person, who answers it, and their mute
 silencing only their alerts; the sharing store's switches on each target and
 kind with their refusals, the overview's shape against the shared fixture, and
 a project shared with a person listing that project's sharing; and that nothing
-inside the machine reaches the link sockets. Everything it creates is
+inside the sandbox reaches the link sockets. Everything it creates is
 removed by exact name; nothing is pruned.
 
 Usage: tests/sharing.py [--runtime docker|podman] [--keep]
@@ -38,12 +38,12 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
-from machines import RELAY, Owner, git_fixture, proxy_fixture, run, wait  # noqa: E402
+from sandboxes import RELAY, Owner, git_fixture, proxy_fixture, run, wait  # noqa: E402
 from people import ADMIN, People, raw, short_runtime  # noqa: E402
-from fixtures import machine_build  # noqa: E402
+from fixtures import sandbox_build  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = machine_build.MACHINE_BIN / 'vendetta'
+BINARY = sandbox_build.SANDBOX_BIN / 'vendetta'
 REPEAT = 3
 
 
@@ -77,7 +77,7 @@ def main():
     parser.add_argument('--keep', action='store_true', help='keep the scratch folder')
     options = parser.parse_args()
     runtime = options.runtime
-    assert BINARY.is_file(), f'Build the test binaries first, then python3 tests/fixtures/machine_build.py: {BINARY}'
+    assert BINARY.is_file(), f'Build the test binaries first, then python3 tests/fixtures/sandbox_build.py: {BINARY}'
     assert shutil.which(runtime), f'{runtime} is not installed'
     pid = os.getpid()
     prefix = f'vendetta-test-{pid}-'
@@ -104,9 +104,9 @@ def main():
     forge, git_table = git_fixture(scratch)
     configs['georgi'] = scratch / 'georgi.toml'
     configs['georgi'].write_text(owned_worker.tmux_table(tmux['georgi']) + proxy_table + git_table + f'''
-[machines]
+[sandboxes]
 runtime = "{runtime}"
-image = "{prefix}machine"
+image = "{prefix}sandbox"
 registry = ""
 prefix = "{prefix}"
 memory = "1g"
@@ -118,7 +118,7 @@ listen = "{relay_socket}"
 [instances]
 display_name = "Georgi"
 ''')
-    owned_worker.container_projects(envs['georgi'], {name: repo})
+    owned_worker.sandbox_projects(envs['georgi'], {name: repo})
     people = People(scratch, BINARY, envs['georgi'], configs['georgi'])
     (scratch / 'acme.py').write_text(ACME)
     # The board is the chooser's and the apps': ana reaches it as a plugin.
@@ -132,7 +132,7 @@ command = ["{sys.executable}", "{scratch / 'relay.py'}"]
 listen = "{ana_relay}"
 '''
     links = runtime_dir / 'vendetta/links'
-    cli = [str(BINARY), '--config', str(configs['georgi']), 'machine']
+    cli = [str(BINARY), '--config', str(configs['georgi']), 'sandbox']
     share_cli = [str(BINARY), '--config', str(configs['georgi']), 'share']
     tag = None
 
@@ -149,12 +149,12 @@ listen = "{ana_relay}"
         run(['git', '-C', str(repo), '-c', 'user.name=o', '-c', 'user.email=o@x', 'commit', '-q',
              '--allow-empty', '-m', 'init'])
         run([*cli, 'image', 'build'], env=envs['georgi'], timeout=900)
-        tag = json.loads((scratch / 'georgi/state/vendetta/machines/image.json').read_text())['tag']
+        tag = json.loads((scratch / 'georgi/state/vendetta/sandboxes/image.json').read_text())['tag']
         run([*cli, 'create', name], env=envs['georgi'])
         inside = [runtime, 'exec', container]
         wait(lambda: run([*inside, 'tmux', '-L', 'vendetta', 'has-session', '-t', name],
-                         check=False).returncode == 0, 'the machine\'s tmux session')
-        print('PASS image build and machine create')
+                         check=False).returncode == 0, 'the sandbox\'s tmux session')
+        print('PASS image build and sandbox create')
 
         run(['tmux', '-S', str(tmux['georgi']), '-f', '/dev/null', 'new-session', '-d', '-s',
              name, '-x', '160', '-y', '45', '-c', str(scratch)], env=envs['georgi'])
@@ -178,7 +178,7 @@ listen = "{ana_relay}"
         wait(lambda: linked(owner, 'ana'), 'georgi linked to ana')
         print('PASS people: each worker knows the others and links them')
 
-        # Nothing inside the machine reaches a worker's link or control socket.
+        # Nothing inside the sandbox reaches a worker's link or control socket.
         paths = [str(path) for path in links.glob('*/*.sock')]
         paths += [str(owned_worker.control_socket(envs[person])) for person in ('georgi', 'ana')]
         assert len(paths) >= 6, paths
@@ -192,22 +192,22 @@ for path in {paths!r}:
         continue
     sys.exit(1)
 '''], check=False)
-        assert probe.returncode == 0, 'a process inside the machine reached a link or control socket'
-        print('PASS the machine cannot reach the workers\' link or control sockets')
+        assert probe.returncode == 0, 'a process inside the sandbox reached a link or control socket'
+        print('PASS the sandbox cannot reach the workers\' link or control sockets')
 
         receipt = owner.call('create_agent', {'project': name, 'provider': 'claude', 'cwd': str(repo)},
                              timeout=240)
-        assert receipt['machine']['name'] == name, receipt
+        assert receipt['sandbox']['name'] == name, receipt
         mine = wait(lambda: next((a for a in owner.call('list_agents')['agents']
-                                  if a.get('machine') and a['state'] == 'idle'), None),
-                    'georgi\'s machine agent to idle', timeout=120)
+                                  if a.get('sandbox') and a['state'] == 'idle'), None),
+                    'georgi\'s sandbox agent to idle', timeout=120)
 
         def shared_agents(control):
             return [a for a in control.call('list_agents')['agents'] if a.get('shared')]
 
         assert not shared_agents(ana), 'shared before any share'
         refused = owner.call('share', {'project': 'nope', 'person': 'ana'}, error=True)
-        assert refused.startswith('not_container'), refused
+        assert refused.startswith('not_sandbox'), refused
         refused = owner.call('share', {'project': name, 'person': 'nobody'}, error=True)
         assert refused.startswith('share_none'), refused
         refused = owner.call('share', {'project': name, 'person': 'ana', 'kind': 'chat'}, error=True)
@@ -220,7 +220,7 @@ for path in {paths!r}:
         assert seen['shared'] == {'by': 'Georgi', 'person': ADMIN, 'key': mine['conversation_key'],
                                   'state': 'linked'}, seen['shared']
         assert seen['process_key'].startswith(f'vendetta:peer:v1/{len(ADMIN)}:{ADMIN}/'), seen
-        assert seen['pid'] == 0 and seen['machine']['host_pane'] is None, seen
+        assert seen['pid'] == 0 and seen['sandbox']['host_pane'] is None, seen
         given = next(a for a in owner.call('list_agents')['agents']
                      if a['process_key'] == mine['process_key'])
         assert given['shares'] == [{'id': share_id, 'person': 'ana', 'name': 'Ana'}], given
@@ -263,16 +263,16 @@ for path in {paths!r}:
 
         created = ana.call('create_agent', {'person': ADMIN, 'project': name, 'provider': 'claude'},
                            timeout=240)
-        assert created['machine']['name'] == name, created
+        assert created['sandbox']['name'] == name, created
         wait(lambda: len(shared_agents(ana)) == 2, 'ana\'s new agent, shared by the project share',
              timeout=120)
         print('PASS ana starts an agent in the shared project')
 
         # A team in the shared project reaches ana's `teams`, keyed as her listings are; not carol's.
         def named():
-            own = [a for a in owner.call('list_agents')['agents'] if a.get('machine')]
+            own = [a for a in owner.call('list_agents')['agents'] if a.get('sandbox')]
             return len(own) == 2 and all(':conversation:' in a['conversation_key'] for a in own) and own
-        own = wait(named, 'both machine agents\' conversations', timeout=120)
+        own = wait(named, 'both sandbox agents\' conversations', timeout=120)
         lead = next(a for a in own if a['process_key'] == mine['process_key'])
         member = next(a for a in own if a['process_key'] != mine['process_key'])
         owner.call('assign_agents', {'manager': lead['conversation_key'],
@@ -383,7 +383,7 @@ for path in {paths!r}:
         call, connection = raw(links / 'ana' / f'{ADMIN}.sock', ADMIN)
         projects = call('projects')['result']['projects']
         assert isinstance(projects, list), projects
-        assert all(set(p) <= {'name', 'machine'} for p in projects), projects
+        assert all(set(p) <= {'name', 'sandbox'} for p in projects), projects
         assert call('list_agents')['result']['agents'] == [], 'ana shares nothing with georgi'
         connection.close()
         print('PASS a link\'s caller gets a share\'s methods only; the admin lists project names')
@@ -437,10 +437,10 @@ for path in {paths!r}:
                        if a['process_key'] == process_key)
         theirs = {a['shared']['key']: a for a in shared_agents(ana)}
         first, second = mine['conversation_key'], next(key for key in theirs if key != mine['conversation_key'])
-        own = {a['conversation_key']: a for a in owner.call('list_agents')['agents'] if a.get('machine')}
+        own = {a['conversation_key']: a for a in owner.call('list_agents')['agents'] if a.get('sandbox')}
         wait(lambda: idle(own[first]['process_key']) and idle(own[second]['process_key']),
              'both agents idle', timeout=120)
-        titles = [a['title'] for a in owner.call('list_agents')['agents'] if a.get('machine')]
+        titles = [a['title'] for a in owner.call('list_agents')['agents'] if a.get('sandbox')]
         assert not any(title.startswith('Vendetta: from') for title in titles), titles
         quiet(ana)
         before = (len(alerts(ana, 'finished')), len(alerts(owner, 'finished')))
@@ -522,31 +522,31 @@ for path in {paths!r}:
         print('PASS ana\'s overview lists georgi\'s shared agents, and his project keeps the colour she gives it')
 
 
-        # A person's machine asks the admin's Claude proxy for its socket.
-        target = ana.call('proxy_target', {'machine': 'shop'})
-        shop_dir = people.root('ana') / 'targets/machines/shop'
+        # A person's sandbox asks the admin's Claude proxy for its socket.
+        target = ana.call('proxy_target', {'sandbox': 'shop'})
+        shop_dir = people.root('ana') / 'targets/sandboxes/shop'
         shop_git = people.root('ana') / 'targets/git/shop'
         assert target == {'claude': str(shop_dir), 'git': str(shop_git), 'git_served': True,
                           'claude_login': True}, target
-        assert ana.call('proxy_target', {'machine': '../x'}, error=True).startswith('proxy_target'), 'bad name'
+        assert ana.call('proxy_target', {'sandbox': '../x'}, error=True).startswith('proxy_target'), 'bad name'
         targets = wait(lambda: {t['id']: t for t in owner.call('claude_login')['targets']}
-                       .get('instance:ana/machine:shop') and owner.call('claude_login')['targets'],
-                       'the instance machine as a target', timeout=60)
-        assert any(t['id'] == f'machine:{name}' for t in targets), targets
-        assert owner.call('proxy_target', {'machine': 'shop'}, error=True).startswith('proxy_unavailable')
+                       .get('instance:ana/sandbox:shop') and owner.call('claude_login')['targets'],
+                       'the instance sandbox as a target', timeout=60)
+        assert any(t['id'] == f'sandbox:{name}' for t in targets), targets
+        assert owner.call('proxy_target', {'sandbox': 'shop'}, error=True).startswith('proxy_unavailable')
         git_ids = lambda: {t['id'] for t in owner.call('git_login')['targets']}
-        wait(lambda: 'instance:ana/machine:shop' in git_ids(), 'the instance machine as a git target', timeout=60)
+        wait(lambda: 'instance:ana/sandbox:shop' in git_ids(), 'the instance sandbox as a git target', timeout=60)
         # It takes the admin's Claude and git logins, each on a socket of its own
         # proxy, in a folder of its own, private.
         wait(lambda: (shop_dir / 'claude.sock').exists() and (shop_git / 'git.sock').exists(),
-             'her machine\'s sockets', timeout=30)
+             'her sandbox\'s sockets', timeout=30)
         for path in (shop_dir, shop_dir / 'claude.sock', shop_git, shop_git / 'git.sock', shop_git / 'gitconfig'):
             mode = path.stat().st_mode & 0o777
             assert mode in (0o700, 0o600), (path, oct(mode))
         assert not (shop_dir / 'git.sock').exists() and not (shop_git / 'claude.sock').exists()
-        own_git = scratch / 'georgi/state/vendetta/machines' / name / 'git'
+        own_git = scratch / 'georgi/state/vendetta/sandboxes' / name / 'git'
         assert (own_git / 'git.sock').exists() and (own_git / 'gitconfig').exists(), list(own_git.iterdir())
-        print('PASS a person\'s machine becomes a Claude proxy and a git proxy target at the admin through proxy_target')
+        print('PASS a person\'s sandbox becomes a Claude proxy and a git proxy target at the admin through proxy_target')
 
         # The admin sees ana's own providers' state over the link, and nobody else does.
         as_admin, admin_link = raw(links / 'ana' / f'{ADMIN}.sock', ADMIN)
@@ -579,7 +579,7 @@ for path in {paths!r}:
                 ('project:ana/chats', 'skill:x', 'sharing_chats'),
                 ('person:nobody', 'claude', 'sharing_unknown'),
                 ('project:ana/nowhere', 'claude', 'sharing_unknown'),
-                ('project:nowhere', 'skill:x', 'not_container'),
+                ('project:nowhere', 'skill:x', 'not_sandbox'),
                 ('person:carol', 'vault:pass://*', 'sharing_unknown'),
                 ('person:carol', 'vault:pass://Team', 'sharing_unknown'),
                 ('person:carol', 'voice', 'sharing_unknown')):  # no speech plugin here

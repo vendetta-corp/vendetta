@@ -93,7 +93,7 @@ def main():
             socket = str(temp / name / 'tmux.sock')
             config = temp / name / 'worker.toml'
             config.write_text(owned_worker.tmux_table(socket)
-                              + f'[machines]\ncheckouts = "{temp / name / "projects"}"\n')
+                              + f'[sandboxes]\ncheckouts = "{temp / name / "projects"}"\n')
             env['VENDETTA_CONFIG'] = str(config)
             tmux = ['tmux', '-S', socket]
             subprocess.run([*tmux, '-f', '/dev/null', 'new-session', '-d', '-s', 'Work', 'sleep 900'],

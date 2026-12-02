@@ -4,7 +4,7 @@
 # folder, `**` across folders, `{a,b}` either) of the files whose change needs it, less any
 # matching its `except`; a Rust test-only file (`tests.rs`, a `tests/` folder) needs only the
 # cargo checks and entries that name it exactly; `before`
-# names [before] commands it needs first; `needs` is what the machine must have; `note`
+# names [before] commands it needs first; `needs` is what the host must have; `note`
 # is how to run it; `within = "RUN"` skips it when the entry RUN, which checks all it does, is
 # selected too; `exclusive = true` runs it alone, `exclusive = "NAME"` one at a time among checks naming NAME (tests/slot says why); `dirs = "real"`
 # keeps the real XDG folders, for a check that runs rootless Podman (every other gets its own). A test with no
@@ -14,7 +14,7 @@
 
 [before]
 itest = "cargo build --profile itest --locked"
-machine = "python3 tests/fixtures/machine_build.py"  # the image's binaries, built in its base
+sandbox = "python3 tests/fixtures/sandbox_build.py"  # the image's binaries, built in its base
 hud = "cargo build --profile itest --locked -p vendetta-hud"
 harness-echo = "cargo build --profile itest --locked -p vendetta-harness --example harness-echo"
 release = "cargo build --release --locked"
@@ -42,12 +42,12 @@ files = [
   "tests/stand_in_mcp.py",
   "tests/stand_in_secrets.py",
   "tests/secrets_world.py",
-  "tests/machine_model.py",
+  "tests/sandbox_model.py",
   "tests/kitty_key.py",
   "tests/web_push_browser.ts",
   "tests/fixtures/waiting.py",
   "tests/fixtures/build.py",
-  "tests/fixtures/machine_build.py",
+  "tests/fixtures/sandbox_build.py",
   "tests/fixtures/reaper.py",
   "tests/fixtures/anthropic_model.py",
   "tests/fixtures/openai_model.py",
@@ -76,17 +76,17 @@ paths = ["**/*.rs", "**/Cargo.toml", "Cargo.lock", "fixtures/**", "tests/map.tom
 run = "cargo nextest run -p vendetta-link"
 paths = ["crates/link/**"]
 within = "tests/rust-tests"
-note = "The link envelope's framing, windows and backpressure, and both ends opening channels and pipes; the machine tests run the link end to end."
+note = "The link envelope's framing, windows and backpressure, and both ends opening channels and pipes; the sandbox tests run the link end to end."
 
 [[test]]
-run = "cargo nextest run -p vendetta --bin vendetta machines::link machines::sockets && cargo nextest run -p vendetta-tools mcp_bridge"
-paths = ["src/people/machines/link.rs", "src/people/machines/report.rs", "src/people/machines/sockets.rs", "crates/link/src/writer.rs", "plugins/tools/src/mcp_bridge.rs"]
+run = "cargo nextest run -p vendetta --bin vendetta sandboxes::link sandboxes::sockets && cargo nextest run -p vendetta-tools mcp_bridge"
+paths = ["src/people/sandboxes/link.rs", "src/people/sandboxes/report.rs", "src/people/sandboxes/sockets.rs", "crates/link/src/writer.rs", "plugins/tools/src/mcp_bridge.rs"]
 within = "tests/rust-tests"
-note = "An old-wire reporter (stand-in: link protocol 2, or pipes in the host's range) against the host: refused at once with protocol mismatch naming machine update-all, its reporter ended, no relink before BACKOFF_MOST; a hello alone never resets the backoff; a bridge whose server ends every connection at once reconnects a handful of times, not thousands."
+note = "An old-wire reporter (stand-in: link protocol 2, or pipes in the host's range) against the host: refused at once with protocol mismatch naming sandbox update-all, its reporter ended, no relink before BACKOFF_MOST; a hello alone never resets the backoff; a bridge whose server ends every connection at once reconnects a handful of times, not thousands."
 
 [[test]]
 run = "cargo nextest run -p vendetta-protocol -p vendetta-app-wire schema && cargo nextest run -p vendetta --bin vendetta schema_tests && cargo nextest run -p vendetta-app schema_tests"
-paths = ["docs/protocol.md", "docs/app-protocol.md", "docs/schema/**", "src/control/server.rs", "src/control/methods/**", "src/people/peers/route.rs", "src/people/machines/route.rs", "src/worker/fleet.rs", "src/people/admin/mod.rs", "src/people/sharing/mod.rs", "plugins/app/src/app_server/handle.rs"]
+paths = ["docs/protocol.md", "docs/app-protocol.md", "docs/schema/**", "src/control/server.rs", "src/control/methods/**", "src/people/peers/route.rs", "src/people/sandboxes/route.rs", "src/worker/fleet.rs", "src/people/admin/mod.rs", "src/people/sharing/mod.rs", "plugins/app/src/app_server/handle.rs"]
 within = "tests/rust-tests"
 note = "The control socket's and app protocol's schemas: every method the worker serves listed, none it doesn't, each named in its page, docs/schema/*.json current (`UPDATE_SCHEMA=1 cargo test -p vendetta-protocol -p vendetta-app-wire schema` rewrites them)."
 
@@ -202,7 +202,7 @@ note = "An owned coordinator and two owned workers with their own tmux servers a
 run = "python3 tests/coordinator_projects.py"
 paths = ["src/coordinator/places.rs", "src/coordinator/projects.rs", "src/coordinator/serve.rs", "src/worker/coordinator.rs", "src/worker/fleet.rs", "src/projects/**", "src/control/methods/projects.rs", "crates/protocol/src/rpc/projects.rs", "crates/protocol/src/rpc/coordinator.rs", "tests/coordinator_projects.py"]
 before = ["itest"]
-note = "An owned coordinator and two owned workers with checkouts of one fixture repository: one record with both checkouts, a launch from A on place b starting on B, a declared agent with on = { machine = \"b\" } placed on B and kept there across A's restart, and the coordinator down refusing project_set and trust while a new checkout reaches B on relink."
+note = "An owned coordinator and two owned workers with checkouts of one fixture repository: one record with both checkouts, a launch from A on place b starting on B, a declared agent with on = { place = \"b\" } placed on B and kept there across A's restart, and the coordinator down refusing project_set and trust while a new checkout reaches B on relink."
 
 [[test]]
 run = "python3 tests/coordinator_fleet_places.py"
@@ -220,7 +220,7 @@ note = "The Claude login synced through an owned coordinator to two owned worker
 run = "python3 tests/coordinator_proxies.py"
 paths = ["src/coordinator/proxies.rs", "src/worker/proxies.rs", "src/coordinator/link.rs", "src/coordinator/serve.rs", "src/coordinator/route.rs", "src/coordinator/mod.rs", "src/worker/coordinator.rs", "src/worker/fleet.rs", "src/claude_proxy.rs", "src/git_proxy.rs", "src/control/server.rs", "src/people/peers/serve.rs", "src/plugins.rs", "crates/plugins/src/supervision.rs", "crates/link/src/pipes.rs", "plugins/claude-proxy/src/main.rs", "plugins/claude-proxy/src/forward.rs", "plugins/git-proxy/src/main.rs", "crates/git-proxy/src/git.rs", "tests/coordinator_proxies.py", "tests/claude_proxy.py", "tests/git_proxy.py", "tests/coordinator.py", "tests/people.py"]
 before = ["itest"]
-note = "The coordinator's Claude and git proxies on an owned coordinator and an owned worker with proxy tables of its own on other logins, synthetic logins and stand-ins only: alone it runs its own, joined they wait in standby; the worker serves claude.sock, git.sock, and a gitconfig, private; a request reaches the API with the coordinator's token; git clones and pushes through the included gitconfig; two people's machines take the coordinator's Claude and git as the worker's sharing gives them (one with Git off); 120 requests past a pipe's window, 24 at once; the coordinator down ends connections at once and the relink carries them; leaving takes the sockets and its own proxies serve its people's machines again; no token in the worker's state or a log. Prints CPU and memory."
+note = "The coordinator's Claude and git proxies on an owned coordinator and an owned worker with proxy tables of its own on other logins, synthetic logins and stand-ins only: alone it runs its own, joined they wait in standby; the worker serves claude.sock, git.sock, and a gitconfig, private; a request reaches the API with the coordinator's token; git clones and pushes through the included gitconfig; two people's sandboxes take the coordinator's Claude and git as the worker's sharing gives them (one with Git off); 120 requests past a pipe's window, 24 at once; the coordinator down ends connections at once and the relink carries them; leaving takes the sockets and its own proxies serve its people's sandboxes again; no token in the worker's state or a log. Prints CPU and memory."
 
 [[test]]
 run = "python3 tests/shared_tools.py --coordinator"
@@ -241,12 +241,12 @@ before = ["itest"]
 note = "One owned coordinator and owned workers: invite, join, link, another worker's agent listed and reached through the coordinator, kill, remove, leave, and a worker with no [coordinator] table that never dials."
 
 [[test]]
-run = "python3 tests/coordinator_machines.py"
-paths = ["src/worker/fleet.rs", "src/coordinator/route.rs", "src/people/machines/route.rs", "src/people/remote.rs", "tests/coordinator_machines.py"]
-before = ["itest", "machine"]
+run = "python3 tests/coordinator_sandboxes.py"
+paths = ["src/worker/fleet.rs", "src/coordinator/route.rs", "src/people/sandboxes/route.rs", "src/people/remote.rs", "tests/coordinator_sandboxes.py"]
+before = ["itest", "sandbox"]
 needs = "Docker"
 exclusive = "container-runtime"
-note = "A worker's machine agent, as another worker of an owned coordinator lists and reads it: the same state, never stale, its machine and worker, nothing that reads as local."
+note = "A worker's sandbox agent, as another worker of an owned coordinator lists and reads it: the same state, never stale, its sandbox and worker, nothing that reads as local."
 
 [[test]]
 run = "python3 tests/coordinator_setup.py"
@@ -343,7 +343,7 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/app_fast_create.py"
-paths = ["src/control/methods/launch.rs", "src/control/methods.rs", "src/people/machines/route.rs", "crates/protocol/src/rpc/launch.rs", "crates/chat-router/src/topics.rs", "crates/chat-router/src/transport.rs", "plugins/app/src/app/starting.rs", "plugins/app/src/app/topics.rs", "plugins/app/src/app_server/starting.rs", "plugins/app/src/app_server/handle.rs", "tests/app_fast_create.py"]
+paths = ["src/control/methods/launch.rs", "src/control/methods.rs", "src/people/sandboxes/route.rs", "crates/protocol/src/rpc/launch.rs", "crates/chat-router/src/topics.rs", "crates/chat-router/src/transport.rs", "plugins/app/src/app/starting.rs", "plugins/app/src/app/topics.rs", "plugins/app/src/app_server/starting.rs", "plugins/app/src/app_server/handle.rs", "tests/app_fast_create.py"]
 before = ["itest"]
 
 [[test]]
@@ -555,14 +555,14 @@ paths = ["plugins/app/src/app_server/handle.rs", "plugins/app/src/app_server/ses
 before = ["itest"]
 
 [[test]]
-run = "python3 tests/app_machine.py"
-paths = ["crates/chat-router/src/machines.rs", "plugins/app/src/app_server/agents.rs", "plugins/app/src/app_server/handle.rs", "plugins/app/src/app_server/projections.rs"]
+run = "python3 tests/app_sandbox.py"
+paths = ["crates/chat-router/src/sandboxes.rs", "plugins/app/src/app_server/agents.rs", "plugins/app/src/app_server/handle.rs", "plugins/app/src/app_server/projections.rs"]
 before = ["itest"]
 
 [[test]]
-run = "python3 tests/app_machine_live.py"
-paths = ["crates/chat-router/src/machines.rs", "src/people/machines/**", "crates/link/**", "crates/provision/**", "plugins/provision-docker/**", "plugins/provision-podman/**", "src/people/remote.rs"]
-before = ["itest", "machine"]
+run = "python3 tests/app_sandbox_live.py"
+paths = ["crates/chat-router/src/sandboxes.rs", "src/people/sandboxes/**", "crates/link/**", "crates/provision/**", "plugins/provision-docker/**", "plugins/provision-podman/**", "src/people/remote.rs"]
+before = ["itest", "sandbox"]
 needs = "Docker"
 
 [[test]]
@@ -580,7 +580,7 @@ needs = "omp"
 [[test]]
 run = "python3 tests/sharing_app.py"
 paths = ["plugins/app/src/app_server/sharing.rs", "crates/chat-router/src/app_wire.rs", "crates/chat-router/src/receipts.rs", "src/people/peers/**", "src/people/remote.rs"]
-before = ["itest", "machine"]
+before = ["itest", "sandbox"]
 needs = "Docker or Podman"
 
 [[test]]
@@ -1051,12 +1051,12 @@ paths = ["plugins/dictation-macos/**"]
 needs = "Swift"
 note = "Its Core tests also run on Linux; the AppKit app builds only on a Mac."
 
-# People, sharing, machines, providers (docs/dev/people.md)
+# People, sharing, sandboxes, providers (docs/dev/people.md)
 
 [[test]]
 run = "python3 tests/sharing.py"
 paths = ["src/people/peers/**", "src/people/sharing/**", "src/people/connections.rs", "src/people/remote.rs", "src/claude_proxy.rs", "src/git_proxy.rs", "plugins/git-proxy/**"]
-before = ["itest", "machine"]
+before = ["itest", "sandbox"]
 needs = "Docker or Podman"
 
 [[test]]
@@ -1065,19 +1065,19 @@ paths = ["src/people/peers/**", "src/people/remote.rs", "src/people/sharing/over
 before = ["itest"]
 
 [[test]]
-run = "python3 tests/secrets_machines.py"
-paths = ["src/people/machines/secrets.rs", "src/people/secrets/**", "src/secrets/**", "crates/secrets/**", "tests/secrets_machines.py"]
-before = ["itest", "machine"]
+run = "python3 tests/secrets_sandboxes.py"
+paths = ["src/people/sandboxes/secrets.rs", "src/people/secrets/**", "src/secrets/**", "crates/secrets/**", "tests/secrets_sandboxes.py"]
+before = ["itest", "sandbox"]
 needs = "Docker or Podman"
 dirs = "real"  # rootless Podman
 
 [[test]]
 run = "python3 tests/gateway_caller.py"
-paths = ["plugins/tools/src/mcp_bridge.rs", "plugins/tools/src/gateway/session.rs", "plugins/tools/src/gateway/upstream.rs", "plugins/tools/src/share/bridge.rs", "src/people/machines/secrets.rs", "crates/secrets/src/caller.rs", "tests/gateway_caller.py"]
-before = ["itest", "machine"]
+paths = ["plugins/tools/src/mcp_bridge.rs", "plugins/tools/src/gateway/session.rs", "plugins/tools/src/gateway/upstream.rs", "plugins/tools/src/share/bridge.rs", "src/people/sandboxes/secrets.rs", "crates/secrets/src/caller.rs", "tests/gateway_caller.py"]
+before = ["itest", "sandbox"]
 needs = "Podman and a systemd user manager"
 dirs = "real"  # rootless Podman
-note = "A machine agent's type_secret through the tools gateway: the browser's server hears a host-signed caller naming that agent and fills after the owner's card; a forged caller from inside is refused."
+note = "A sandbox agent's type_secret through the tools gateway: the browser's server hears a host-signed caller naming that agent and fills after the owner's card; a forged caller from inside is refused."
 
 [[test]]
 run = "python3 tests/secrets_people.py"
@@ -1102,24 +1102,24 @@ paths = ["src/people/sharing/**", "src/people/peers/**", "src/plugins/tailnet.rs
 before = ["itest"]
 
 [[test]]
-run = "python3 tests/machines.py --runtime podman --people"
-paths = ["plugins/apps/**", "src/agents/harnesses.rs", "src/people/person.rs", "src/people/machines/**", "crates/link/**", "crates/provision/**", "plugins/provision-docker/**", "plugins/provision-podman/**", "src/people/members/**", "src/people/sharing/resolve.rs", "src/claude_proxy.rs", "src/git_proxy.rs", "src/people/remote.rs"]
-before = ["itest", "machine"]
+run = "python3 tests/sandboxes.py --runtime podman --people"
+paths = ["plugins/apps/**", "src/agents/harnesses.rs", "src/people/person.rs", "src/people/sandboxes/**", "crates/link/**", "crates/provision/**", "plugins/provision-docker/**", "plugins/provision-podman/**", "src/people/members/**", "src/people/sharing/resolve.rs", "src/claude_proxy.rs", "src/git_proxy.rs", "src/people/remote.rs"]
+before = ["itest", "sandbox"]
 needs = "Podman"
 dirs = "real"  # rootless Podman
 
 [[test]]
-run = "python3 tests/machines.py"
-paths = ["plugins/apps/**", "plugins/harness-claude/src/install.rs", "integrations/skills/**", "src/agents/harnesses.rs", "src/people/machines/**", "crates/link/**", "crates/provision/**", "plugins/provision-docker/**", "plugins/provision-podman/**", "src/projects/file.rs", "src/projects/placing.rs", "src/projects/reconcile.rs", "src/scheduling/dispatch.rs", "integrations/machine/**", "plugins/claude-proxy/**", "plugins/tools/**", "src/claude_proxy.rs", "src/tools/**", "plugins/git-proxy/**", "src/git_proxy.rs", "plugins/github/**", "crates/git-proxy/**", "src/people/remote.rs"]
-before = ["itest", "machine"]
+run = "python3 tests/sandboxes.py"
+paths = ["plugins/apps/**", "plugins/harness-claude/src/install.rs", "integrations/skills/**", "src/agents/harnesses.rs", "src/people/sandboxes/**", "crates/link/**", "crates/provision/**", "plugins/provision-docker/**", "plugins/provision-podman/**", "src/projects/file.rs", "src/projects/placing.rs", "src/projects/reconcile.rs", "src/scheduling/dispatch.rs", "integrations/sandbox/**", "plugins/claude-proxy/**", "plugins/tools/**", "src/claude_proxy.rs", "src/tools/**", "plugins/git-proxy/**", "src/git_proxy.rs", "plugins/github/**", "crates/git-proxy/**", "src/people/remote.rs"]
+before = ["itest", "sandbox"]
 needs = "Docker or Podman"
 
 [[test]]
 run = "python3 tests/remote_services.py"
-paths = ["src/people/remote_services.rs", "src/people/machines/link.rs", "src/people/machines/report.rs", "crates/plugins/src/services.rs", "crates/protocol/src/services.rs", "tests/remote_services.py"]
-before = ["itest", "machine"]
+paths = ["src/people/remote_services.rs", "src/people/sandboxes/link.rs", "src/people/sandboxes/report.rs", "crates/plugins/src/services.rs", "crates/protocol/src/services.rs", "tests/remote_services.py"]
+before = ["itest", "sandbox"]
 needs = "Docker or Podman"
-note = "service_call at a machine: remote methods only, as host, uncertain on a link drop, never resent."
+note = "service_call at a sandbox: remote methods only, as host, uncertain on a link drop, never resent."
 dirs = "real"  # rootless Podman
 
 [[test]]
@@ -1129,44 +1129,44 @@ before = ["itest"]
 note = "service_call at a person, from the admin only, for methods taking the admin's calls."
 
 [[test]]
-run = "python3 tests/container_projects.py"
-paths = ["src/people/machines/**", "crates/link/**", "crates/provision/**", "plugins/provision-docker/**", "plugins/provision-podman/**", "src/people/remote.rs"]
-before = ["itest", "machine"]
+run = "python3 tests/sandbox_projects.py"
+paths = ["src/people/sandboxes/**", "crates/link/**", "crates/provision/**", "plugins/provision-docker/**", "plugins/provision-podman/**", "src/people/remote.rs"]
+before = ["itest", "sandbox"]
 needs = "Docker or Podman"
 
 [[test]]
-run = "python3 tests/machines_ssh.py"
-paths = ["src/people/machines/**", "crates/link/**", "crates/provision/**", "plugins/provision-docker/**", "plugins/provision-ssh/**", "src/people/remote.rs", "src/projects/placing.rs", "src/people/admin/mod.rs", "tests/machines_ssh.py"]
-before = ["itest", "machine"]
+run = "python3 tests/sandboxes_ssh.py"
+paths = ["src/people/sandboxes/**", "crates/link/**", "crates/provision/**", "plugins/provision-docker/**", "plugins/provision-ssh/**", "src/people/remote.rs", "src/projects/placing.rs", "src/people/admin/mod.rs", "tests/sandboxes_ssh.py"]
+before = ["itest", "sandbox"]
 needs = "Docker or Podman, and Podman and sshd for the owned box"
 exclusive = "container-runtime"  # the box's own Podman storage beside the runtime's
 dirs = "real"  # rootless Podman
 
 [[test]]
-run = "python3 tests/machines_attach.py"
-paths = ["src/people/machines/**", "crates/link/**", "crates/provision/**", "plugins/provision-docker/**", "plugins/provision-ssh/**", "src/people/remote.rs", "src/people/sharing/methods.rs", "src/claude_proxy.rs", "src/people/connections.rs", "tests/machines_attach.py"]
-before = ["itest", "machine"]
+run = "python3 tests/sandboxes_attach.py"
+paths = ["src/people/sandboxes/**", "crates/link/**", "crates/provision/**", "plugins/provision-docker/**", "plugins/provision-ssh/**", "src/people/remote.rs", "src/people/sharing/methods.rs", "src/claude_proxy.rs", "src/people/connections.rs", "tests/sandboxes_attach.py"]
+before = ["itest", "sandbox"]
 needs = "Docker (or Podman with --runtime podman) and sshd for the owned box"
-exclusive = "container-runtime"  # it builds and removes a machine image
+exclusive = "container-runtime"  # it builds and removes a sandbox image
 
 [[test]]
-run = "python3 tests/machines_vm.py"
-paths = ["src/people/machines/**", "crates/provision/**", "plugins/provision-docker/**", "plugins/provision-ssh/**", "src/people/remote.rs", "tests/machines_vm.py"]
-before = ["itest", "machine"]
+run = "python3 tests/sandboxes_vm.py"
+paths = ["src/people/sandboxes/**", "crates/provision/**", "plugins/provision-docker/**", "plugins/provision-ssh/**", "src/people/remote.rs", "tests/sandboxes_vm.py"]
+before = ["itest", "sandbox"]
 needs = "Docker or Podman, and /dev/kvm, qemu, and xorriso for the VM box (skipped without them); its cloud image once"
 exclusive = true  # a 4 GB VM
 
 [[test]]
 run = "python3 tests/fleet_vm.py"
-paths = ["install.sh", "integrations/binaries.txt", "integrations/vendetta-*.service", "integrations/machine/sources.sh", "crates/tmux/src/managed.rs", "src/agents/launch.rs", "src/agents/launch/**", "src/coordinator/places.rs", "src/coordinator/proxies.rs", "src/coordinator/tools.rs", "src/worker/proxies.rs", "plugins/harness-claude/src/lib.rs", "tests/fleet_vm.py"]
+paths = ["install.sh", "integrations/binaries.txt", "integrations/vendetta-*.service", "integrations/sandbox/sources.sh", "crates/tmux/src/managed.rs", "src/agents/launch.rs", "src/agents/launch/**", "src/coordinator/places.rs", "src/coordinator/proxies.rs", "src/coordinator/tools.rs", "src/worker/proxies.rs", "plugins/harness-claude/src/lib.rs", "tests/fleet_vm.py"]
 before = ["itest"]
 needs = "/dev/kvm, qemu, xorriso, and the network for the VM's packages and Rust (skipped without the first three); Claude Code installed here, whose binary alone it copies in; a cache disk in ~/.cache/vendetta-tests kept between runs"
 exclusive = true  # an 8-CPU, 10 GB VM that builds Vendetta
 
 [[test]]
-run = "python3 tests/tmux_machines.py"
-paths = ["src/people/machines/**", "crates/link/**", "crates/provision/**", "plugins/provision-docker/**", "plugins/provision-podman/**", "apps/tui/src/machines_ui.rs", "apps/tui/src/launch_ui.rs", "apps/tui/src/ui/rebuild.rs", "apps/tui/src/ui/draw.rs", "src/people/remote.rs", "tests/tmux_machines.py"]
-before = ["itest", "machine"]
+run = "python3 tests/tmux_sandboxes.py"
+paths = ["src/people/sandboxes/**", "crates/link/**", "crates/provision/**", "plugins/provision-docker/**", "plugins/provision-podman/**", "apps/tui/src/sandboxes_ui.rs", "apps/tui/src/launch_ui.rs", "apps/tui/src/ui/rebuild.rs", "apps/tui/src/ui/draw.rs", "src/people/remote.rs", "tests/tmux_sandboxes.py"]
+before = ["itest", "sandbox"]
 needs = "Docker or Podman"
 
 [[test]]

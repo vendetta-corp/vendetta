@@ -1,27 +1,27 @@
 #!/usr/bin/env python3
-"""A machine's agents and the owner's password manager, on owned containers and
+"""A sandbox's agents and the owner's password manager, on owned containers and
 the stand-in password manager only (tests/stand_in_secrets.py, scheme `test`).
 
 An owned host worker supervises the stand-in, with `agent_vaults = ["test://Agents"]`,
-and links an owned machine (`vendetta-test-*` container, volumes, and image) whose
-Claude talks to a synthetic loopback model (tests/machine_model.py) through the
+and links an owned sandbox (`vendetta-test-*` container, volumes, and image) whose
+Claude talks to a synthetic loopback model (tests/sandbox_model.py) through the
 worker's Claude proxy. The agent inside runs `vendetta secret` there:
 
 - `status` and `search` answer from the host's provider, the Agents vault alone;
 - `exec` asks the host, which shows the owner a card for the agent's wrapped key,
-  its project the container project, its machine named; the owner allows it for
+  its project the sandbox project, its sandbox named; the owner allows it for
   the session and the value reaches only the command inside (a digest of it is
   checked, never the value printed); a second `exec` needs no card;
 - a vault agents do not see is not found;
-- an item the sharing store gives the container project shows to its agent,
+- an item the sharing store gives the sandbox project shows to its agent,
   and no other item of its vault; unsharing takes it away;
-- the host's audit has the reveal with the machine and the program; the grant
-  is under the wrapped key; the value is in no file inside the machine and in
+- the host's audit has the reveal with the sandbox and the program; the grant
+  is under the wrapped key; the value is in no file inside the sandbox and in
   no host log or state.
 
 Everything it creates is removed by exact name; nothing is pruned.
 
-Usage: tests/secrets_machines.py [--runtime docker|podman] [--keep]
+Usage: tests/secrets_sandboxes.py [--runtime docker|podman] [--keep]
 """
 import argparse
 import hashlib
@@ -35,7 +35,7 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 import stand_in_secrets as fake  # noqa: E402
-from machines import BINARY, RELAY, Owner, machine_agents, proxy_fixture, run, wait  # noqa: E402
+from sandboxes import BINARY, RELAY, Owner, sandbox_agents, proxy_fixture, run, wait  # noqa: E402
 
 VALUE_REF = 'test://Agents/npm/token'
 
@@ -46,7 +46,7 @@ def main():
     parser.add_argument('--keep', action='store_true', help='keep the scratch folder')
     options = parser.parse_args()
     runtime = options.runtime
-    assert BINARY.is_file(), f'Build the test binaries first, then python3 tests/fixtures/machine_build.py: {BINARY}'
+    assert BINARY.is_file(), f'Build the test binaries first, then python3 tests/fixtures/sandbox_build.py: {BINARY}'
     assert shutil.which(runtime), f'{runtime} is not installed'
     prefix = f'vendetta-test-{os.getpid()}-'
     name = 'vault'
@@ -67,9 +67,9 @@ def main():
     model, proxy_table = proxy_fixture(scratch)
     config = scratch / 'config.toml'
     config.write_text(owned_worker.tmux_table(tmux_socket) + proxy_table + f'''
-[machines]
+[sandboxes]
 runtime = "{runtime}"
-image = "{prefix}machine"
+image = "{prefix}sandbox"
 registry = ""
 prefix = "{prefix}"
 memory = "1g"
@@ -78,8 +78,8 @@ memory = "1g"
 command = ["{sys.executable}", "{scratch / 'relay.py'}"]
 listen = "{relay_socket}"
 ''' + fake.table(vault) + '\n[secrets]\nagent_vaults = ["test://Agents"]\n')
-    owned_worker.container_projects(env, {name: repo})
-    cli = [str(BINARY), '--config', str(config), 'machine']
+    owned_worker.sandbox_projects(env, {name: repo})
+    cli = [str(BINARY), '--config', str(config), 'sandbox']
     tag = None
     base = 'docker.io/library/debian:trixie-slim'
     had_base = run([runtime, 'image', 'inspect', base], check=False).returncode == 0
@@ -90,13 +90,13 @@ listen = "{relay_socket}"
         run(['git', '-C', str(repo), '-c', 'user.name=o', '-c', 'user.email=o@x', 'commit', '-q',
              '--allow-empty', '-m', 'init'])
         run([*cli, 'image', 'build'], env=env, timeout=900)
-        tag = json.loads((scratch / 'state/vendetta/machines/image.json').read_text())['tag']
+        tag = json.loads((scratch / 'state/vendetta/sandboxes/image.json').read_text())['tag']
         run([*cli, 'create', name], env=env)
         inside = [runtime, 'exec', container]
         # Claude's Bash writes only in its working folder: outputs go in the clone.
-        clone = scratch / 'state/vendetta/machines' / name / name
+        clone = scratch / 'state/vendetta/sandboxes' / name / name
         wait(lambda: run([*inside, 'tmux', '-L', 'vendetta', 'has-session', '-t', name],
-                         check=False).returncode == 0, 'the machine\'s tmux session')
+                         check=False).returncode == 0, 'the sandbox\'s tmux session')
         run(['tmux', '-S', str(tmux_socket), '-f', '/dev/null', 'new-session', '-d', '-s', name,
              '-x', '160', '-y', '45', '-c', str(scratch)], env=env)
         log = scratch / 'worker.log'
@@ -107,21 +107,21 @@ listen = "{relay_socket}"
             pending = wait(lambda: client.call('secret_policy').get('config_pending'),
                            'the stand-in waits for confirmation')
             client.call('secret_policy_confirm', {'hash': pending['hash']})
-            wait(lambda: [m for m in owner.call('list_machines')['machines'] if m['state'] == 'running'],
-                 'the machine to link')
-            socket = scratch / 'state/vendetta/machines' / name / 'claude/claude.sock'
-            wait(socket.exists, 'the Claude proxy\'s socket for the machine')
+            wait(lambda: [m for m in owner.call('list_sandboxes')['sandboxes'] if m['state'] == 'running'],
+                 'the sandbox to link')
+            socket = scratch / 'state/vendetta/sandboxes' / name / 'claude/claude.sock'
+            wait(socket.exists, 'the Claude proxy\'s socket for the sandbox')
             owner.call('create_agent', {'project': name, 'provider': 'claude', 'cwd': str(repo)}, timeout=240)
-            agent = wait(lambda: next((a for a in machine_agents(owner) if a['state'] == 'idle'), None),
-                         'the machine agent to idle', timeout=120)
-            handle = next(a['id'] for a in machine_agents(client) if a['process_key'] == agent['process_key'])
-            print('PASS a machine agent runs with the stand-in password manager on the host')
+            agent = wait(lambda: next((a for a in sandbox_agents(owner) if a['state'] == 'idle'), None),
+                         'the sandbox agent to idle', timeout=120)
+            handle = next(a['id'] for a in sandbox_agents(client) if a['process_key'] == agent['process_key'])
+            print('PASS a sandbox agent runs with the stand-in password manager on the host')
 
             def ran(command, out, timeout=120):
                 """The agent runs `command` inside, its output to `out`; `out`'s text."""
                 run([*inside, 'rm', '-f', out], check=False)
                 wait(lambda: any(a['process_key'] == agent['process_key'] and a['state'] == 'idle'
-                                 for a in machine_agents(client)), 'the agent idle', timeout=120)
+                                 for a in sandbox_agents(client)), 'the agent idle', timeout=120)
                 # The prompt shows only its first 50 or so characters: a script holds the command.
                 script = Path(out).stem + '.sh'
                 (clone / script).write_text(f'{command} > {out} 2>&1\necho END >> {out}\n')
@@ -147,18 +147,18 @@ listen = "{relay_socket}"
             hidden = read(ran('vendetta secret search bank', f'{clone}/.bank.out'),
                           'search for a vault agents do not see')
             assert 'Bank' not in hidden and 'Personal' not in hidden, hidden
-            print('PASS status and search inside a machine answer from the host, the Agents vault alone')
+            print('PASS status and search inside a sandbox answer from the host, the Agents vault alone')
 
             digest_file = f'{clone}/.secret-digest'
-            exec_command = (f'vendetta secret exec --env T={VALUE_REF} --reason machine-release '
+            exec_command = (f'vendetta secret exec --env T={VALUE_REF} --reason sandbox-release '
                             f'-- sh -c \'printf %s "$T" | sha256sum > {digest_file}\'')
             run([*inside, 'rm', '-f', digest_file], check=False)
             ran(exec_command, f'{clone}/.exec.out')
 
             def card():
                 return next((r for r in client.call('secret_requests')['requests']
-                             if r['requester'].get('machine') == name), None)
-            request = wait(card, 'the machine agent\'s card on the host', timeout=120)
+                             if r['requester'].get('sandbox') == name), None)
+            request = wait(card, 'the sandbox agent\'s card on the host', timeout=120)
             requester = request['requester']
             assert requester['kind'] == 'agent' and requester['project'] == name, requester
             assert requester['conversation_key'] == agent['conversation_key'], (requester, agent)
@@ -168,8 +168,8 @@ listen = "{relay_socket}"
             digest = wait(lambda: run([*inside, 'cat', digest_file], check=False).stdout.split()[:1],
                           'the command inside to get the value', timeout=120)
             assert digest == [want], 'the command inside did not get the item\'s value'
-            print('PASS exec inside a machine asks the host: a card for the agent\'s wrapped key and '
-                  'container project, and the value reaches the command')
+            print('PASS exec inside a sandbox asks the host: a card for the agent\'s wrapped key and '
+                  'sandbox project, and the value reaches the command')
 
             grants = client.call('secret_grants')['grants']
             assert any(g['subject'].get('key') == agent['conversation_key'] for g in grants), grants
@@ -184,9 +184,9 @@ listen = "{relay_socket}"
                           'exec of a vault agents do not see')
             assert 'not_found' in denied or 'not found' in denied.lower(), denied
             assert card() is None, 'a hidden vault made a card'
-            print('PASS a vault agents do not see is not found from a machine, and makes no card')
+            print('PASS a vault agents do not see is not found from a sandbox, and makes no card')
 
-            # The store gives this container project one item of Personal: its agent sees that alone.
+            # The store gives this sandbox project one item of Personal: its agent sees that alone.
             client.call('sharing_set', {'to': f'project:{name}', 'what': 'item:test://Personal/Bank', 'on': True})
             given = read(ran('vendetta secret search bank', f'{clone}/.given.out'), 'search for the given item')
             assert 'test://Personal/Bank' in given, given
@@ -195,16 +195,16 @@ listen = "{relay_socket}"
             client.call('sharing_set', {'to': f'project:{name}', 'what': 'item:test://Personal/Bank', 'on': False})
             gone = read(ran('vendetta secret search bank', f'{clone}/.gone.out'), 'search after unsharing')
             assert 'Bank' not in gone, gone
-            print('PASS an item the store gives the container project shows to its agent alone, and goes with it')
+            print('PASS an item the store gives the sandbox project shows to its agent alone, and goes with it')
 
             entries = client.call('secret_audit', {'limit': 50})['entries']
-            assert any(e['action'] == 'reveal' and e['outcome'] == 'ok' and e['actor'].get('machine') == name
+            assert any(e['action'] == 'reveal' and e['outcome'] == 'ok' and e['actor'].get('sandbox') == name
                        and e.get('program') == 'sh' for e in entries), entries
             leaked = run([*inside, 'grep', '-rlF', value, '/home/agent', '/tmp', '/run'], check=False).stdout.strip()
             assert not leaked, f'the value is in files inside: {leaked}'
             found = fake.leaks([log, scratch / 'state'], fake.values())
             assert not found, f'values in host files: {found}'
-            print('PASS the host audits the machine\'s reveal; the value is in no file inside or on the host')
+            print('PASS the host audits the sandbox\'s reveal; the value is in no file inside or on the host')
     finally:
         model.terminate()
         model.wait()
@@ -221,7 +221,7 @@ listen = "{relay_socket}"
             shutil.rmtree(scratch, ignore_errors=True)
         left = run([runtime, 'ps', '-a', '--format', '{{.Names}}'], check=False).stdout.split()
         assert container not in left, f'{container} was left behind'
-    print('secrets_machines: ok')
+    print('secrets_sandboxes: ok')
 
 
 if __name__ == '__main__':

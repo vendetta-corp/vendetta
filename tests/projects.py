@@ -97,7 +97,7 @@ def main():
         solo = temp / 'c/solo'
         solo.mkdir(parents=True)
         git(solo, 'init', '-q')
-        config.write_text(owned_worker.tmux_table(socket) + f'[machines]\ncheckouts = "{temp}/projects"\n')
+        config.write_text(owned_worker.tmux_table(socket) + f'[sandboxes]\ncheckouts = "{temp}/projects"\n')
         env['VENDETTA_CONFIG'] = str(config)
         env['GIT_CONFIG_GLOBAL'] = str(gitconfig)
         env['GIT_CONFIG_NOSYSTEM'] = '1'

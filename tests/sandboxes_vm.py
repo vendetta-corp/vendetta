@@ -1,23 +1,23 @@
 #!/usr/bin/env python3
-"""A machine on a real box: a throwaway VM, end to end.
+"""A sandbox on a real remote: a throwaway VM, end to end.
 
-The box is a Debian cloud VM this test boots as the user with qemu/KVM (user-mode
+The remote is a Debian cloud VM this test boots as the user with qemu/KVM (user-mode
 network, SSH forwarded to a free loopback port), its own host and client keys in
-an ssh_config the box's table names, provisioned by cloud-init as a user would:
+an ssh_config the remote's table names, provisioned by cloud-init as a user would:
 rootless Podman, linger, and podman-restart.service. An owned host worker (on
 `--runtime`, docker by default) puts a project on it with the `ssh` provisioner.
 
-Checks what only a real box shows: the first `project add` there, whose first
+Checks what only a real remote shows: the first `project add` there, whose first
 container maps the image's files (tens of seconds) and must not time out; an agent
 answering through the Claude proxy over the link; git pushing through the git
-proxy with no token on the box; stop and start; the box rebooting and its machine
-coming back by itself; the box gone, which names it, and back; and remove --purge.
+proxy with no token on the remote; stop and start; the remote rebooting and its sandbox
+coming back by itself; the remote gone, which names it, and back; and remove --purge.
 
 Skipped without /dev/kvm or qemu. The base image is VENDETTA_TEST_VM_IMAGE, else
 ~/.cache/vendetta-tests/debian-13-genericcloud-amd64.qcow2, downloaded and checked
 when missing.
 
-Usage: tests/machines_vm.py [--runtime docker|podman] [--keep]
+Usage: tests/sandboxes_vm.py [--runtime docker|podman] [--keep]
 """
 import argparse
 import json
@@ -34,7 +34,7 @@ import urllib.request
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import git_proxy  # noqa: E402
 import owned_worker  # noqa: E402
-from machines import (BINARY, GIT_TOKEN, RELAY, TOKEN, Owner, git_fixture, machine_agents,  # noqa: E402
+from sandboxes import (BINARY, GIT_TOKEN, RELAY, TOKEN, Owner, git_fixture, sandbox_agents,  # noqa: E402
                       proxy_fixture, run, wait)
 
 IMAGE_URL = 'https://cloud.debian.org/images/cloud/trixie/latest'
@@ -72,7 +72,7 @@ def base_image():
 
 
 class Vm:
-    """The box: a qemu VM of this user's, reached as `box` in its own ssh_config."""
+    """The remote: a qemu VM of this user's, reached as `remote` in its own ssh_config."""
 
     def __init__(self, root):
         self.root = root
@@ -98,24 +98,24 @@ class Vm:
             '  ed25519_private: |',
             *[f'    {line}' for line in host_key.splitlines()],
             f'  ed25519_public: {(root / "host_key.pub").read_text().strip()}',
-            # What docs/machines.md says a box needs.
+            # What docs/sandboxes.md says a remote needs.
             'package_update: true',
             'packages: [podman, uidmap, passt, fuse-overlayfs, dbus-user-session, catatonit]',
             'runcmd:',
             '  - loginctl enable-linger vendetta',
             '  - [systemctl, --global, enable, podman-restart.service]',
-            '  - touch /run/box-ready',
+            '  - touch /run/remote-ready',
             '',
         ])
         seed = root / 'seed'
         seed.mkdir()
         (seed / 'user-data').write_text(user_data)
-        (seed / 'meta-data').write_text('instance-id: vendetta-test\nlocal-hostname: box\n')
+        (seed / 'meta-data').write_text('instance-id: vendetta-test\nlocal-hostname: remote\n')
         run(['xorriso', '-as', 'mkisofs', '-quiet', '-o', str(root / 'seed.iso'), '-V', 'cidata', '-J', '-r',
              str(seed / 'user-data'), str(seed / 'meta-data')])
         (root / 'known_hosts').write_text(f'[127.0.0.1]:{self.port} {(root / "host_key.pub").read_text()}')
         self.config = root / 'ssh_config'
-        self.config.write_text(f'''Host box
+        self.config.write_text(f'''Host remote
   HostName 127.0.0.1
   Port {self.port}
   User vendetta
@@ -125,14 +125,14 @@ class Vm:
   GlobalKnownHostsFile /dev/null
 ''')
         self.start()
-        wait(lambda: self.ssh('test -e /run/box-ready && systemctl --user is-enabled podman-restart.service',
+        wait(lambda: self.ssh('test -e /run/remote-ready && systemctl --user is-enabled podman-restart.service',
                               check=False).returncode == 0,
-             'the box to boot and provision', timeout=BOOT_S, every=3)
+             'the remote to boot and provision', timeout=BOOT_S, every=3)
         # Its user manager started before dbus-user-session was there: a reboot, as a user logs in again.
         self.reboot()
 
     def start(self):
-        run(['qemu-system-x86_64', '-name', 'vendetta-test-box', '-machine', 'q35,accel=kvm', '-cpu', 'host',
+        run(['qemu-system-x86_64', '-name', 'vendetta-test-remote', '-machine', 'q35,accel=kvm', '-cpu', 'host',
              '-smp', '4', '-m', '4096',
              '-drive', f'file={self.root / "disk.qcow2"},if=virtio,discard=unmap',
              '-drive', f'file={self.root / "seed.iso"},if=virtio,media=cdrom,readonly=on',
@@ -147,7 +147,7 @@ class Vm:
             return None
 
     def ssh(self, command, check=True, timeout=120):
-        return run(['ssh', '-F', str(self.config), '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', 'box', command],
+        return run(['ssh', '-F', str(self.config), '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', 'remote', command],
                    check=check, timeout=timeout)
 
     def up(self):
@@ -155,8 +155,8 @@ class Vm:
 
     def reboot(self):
         self.ssh('sudo systemctl reboot', check=False)
-        wait(lambda: not self.up(), 'the box to go down', timeout=60, every=1)
-        wait(self.up, 'the box to come back', timeout=BOOT_S, every=2)
+        wait(lambda: not self.up(), 'the remote to go down', timeout=60, every=1)
+        wait(self.up, 'the remote to come back', timeout=BOOT_S, every=2)
 
     def kill(self):
         pid = self.pid()
@@ -178,7 +178,7 @@ def main():
         print('SKIP needs /dev/kvm, qemu-system-x86_64, and xorriso')
         return
     runtime = options.runtime
-    assert BINARY.is_file(), f'Build the test binaries first, then python3 tests/fixtures/machine_build.py: {BINARY}'
+    assert BINARY.is_file(), f'Build the test binaries first, then python3 tests/fixtures/sandbox_build.py: {BINARY}'
     assert BINARY.with_name('vendetta-provision-ssh').is_file(), 'Build the test binaries first'
     prefix = f'vendetta-test-{os.getpid()}-'
     name = 'demo'
@@ -200,22 +200,22 @@ def main():
     vm = None
     model = None
     tag = None
-    cli = [str(BINARY), '--config', str(config), 'machine']
+    cli = [str(BINARY), '--config', str(config), 'sandbox']
     try:
-        vm = Vm(short / 'box')
-        print('PASS a fresh VM, provisioned as docs/machines.md says, answers over SSH')
+        vm = Vm(short / 'remote')
+        print('PASS a fresh VM, provisioned as docs/sandboxes.md says, answers over SSH')
         model, proxy_table = proxy_fixture(scratch)
         forge, git_table = git_fixture(scratch)
         config.write_text(owned_worker.tmux_table(tmux_socket) + proxy_table + git_table + f'''
-[machines]
+[sandboxes]
 runtime = "{runtime}"
-image = "{prefix}machine"
+image = "{prefix}sandbox"
 registry = ""
 prefix = "{prefix}"
 memory = "1g"
 
-[machines.boxes.lab]
-ssh = "box"
+[hosts.lab]
+ssh = "remote"
 ssh_config = "{vm.config}"
 runtime = "podman"
 
@@ -234,46 +234,46 @@ listen = "{relay_socket}"
         origin = f'https://{git_proxy.HOST}/owner/{name}.git'
         run(['git', '-C', str(repo), 'remote', 'add', 'origin', origin], env=quiet)
         run([*cli, 'image', 'build', '--local'], env=env, timeout=900)
-        tag = json.loads((scratch / 'state/vendetta/machines/image.json').read_text())['tag']
+        tag = json.loads((scratch / 'state/vendetta/sandboxes/image.json').read_text())['tag']
 
         run(['tmux', '-S', str(tmux_socket), '-f', '/dev/null', 'new-session', '-d', '-s', 'home', 'sleep 3600'],
             env=env)
         with owned_worker.worker(BINARY, tmux_socket, config, env, scratch / 'worker.log'):
             control = Owner(relay_socket)
             # With the worker up, as when the owner adds one: its git proxy names the origin.
-            # The box's first container of the image maps the image's files first.
+            # The remote's first container of the image maps the image's files first.
             started = time.monotonic()
-            run([*cli, 'project', 'add', '--existing', str(repo), '--box', 'lab'], env=env, timeout=1200)
-            clone = scratch / 'state/vendetta/machines' / name / name
+            run([*cli, 'project', 'add', '--existing', str(repo), '--host', 'lab'], env=env, timeout=1200)
+            clone = scratch / 'state/vendetta/sandboxes' / name / name
             inside = f'podman exec {container}'
             assert vm.ssh(f'{inside} git -C {clone} log --format=%s').stdout.strip() == 'init'
             assert vm.ssh(f'{inside} git -C {clone} config remote.origin.url').stdout.strip() == origin
-            print(f'PASS project add --box makes the machine on a fresh box in one run '
+            print(f'PASS project add --host makes the sandbox on a fresh remote in one run '
                   f'({time.monotonic() - started:.0f} s, its first container included)')
 
             def listed():
-                return next((m for m in control.call('list_machines')['machines'] if m['name'] == name), {})
-            wait(lambda: listed().get('state') == 'running', lambda: f'the box\'s machine to link: {listed()}',
+                return next((m for m in control.call('list_sandboxes')['sandboxes'] if m['name'] == name), {})
+            wait(lambda: listed().get('state') == 'running', lambda: f'the remote\'s sandbox to link: {listed()}',
                  timeout=90)
 
             used = set()
 
             def ask(text):
-                """Asks the newest agent: one started before the box went keeps its last state a while."""
-                agent = wait(lambda: next((a for a in machine_agents(control)
+                """Asks the newest agent: one started before the remote went keeps its last state a while."""
+                agent = wait(lambda: next((a for a in sandbox_agents(control)
                                            if a['state'] == 'idle' and a['process_key'] not in used), None),
-                             'the box\'s agent to idle', timeout=180)
+                             'the remote\'s agent to idle', timeout=180)
                 used.add(agent['process_key'])
                 cursor = control.call('read_agent_messages', {'id': agent['id']})['cursor']
                 control.call('send_message', {'id': agent['id'], 'text': text})
                 wait(lambda: any('SYNTHETIC REPLY' in m.get('text', '') for m in control.call(
                     'read_agent_messages', {'id': agent['id'], 'cursor': cursor})['messages']),
-                    'the box\'s agent\'s reply', timeout=120)
+                    'the remote\'s agent\'s reply', timeout=120)
 
             control.call('create_agent', {'project': name, 'provider': 'claude', 'cwd': str(repo)}, timeout=240)
-            ask('hello box')
+            ask('hello remote')
             assert 'auth-prefix Bearer sk-ant-' in (scratch / 'model.log').read_text()
-            print('PASS an agent on the box answers through the Claude proxy, carried by the link')
+            print('PASS an agent on the remote answers through the Claude proxy, carried by the link')
 
             wait(lambda: vm.ssh(f'{inside} ls /run/vendetta-link/git', check=False).stdout.split() == ['git.sock'],
                  'the link to serve git.sock', timeout=30)
@@ -287,38 +287,38 @@ listen = "{relay_socket}"
                                f'{inside} sh -c "cat /proc/*/environ 2>/dev/null" | tr "\\0" "\\n" '
                                f'| grep -c -F {secret}', check=False).stdout.split()
                 assert found == ['0'], found
-            print('PASS git on the box pushes through the git proxy; no token anywhere on the box')
+            print('PASS git on the remote pushes through the git proxy; no token anywhere on the remote')
 
             run([*cli, 'stop', name], env=env)
-            wait(lambda: listed().get('state') == 'stopped', 'the machine to read stopped', timeout=60)
+            wait(lambda: listed().get('state') == 'stopped', 'the sandbox to read stopped', timeout=60)
             run([*cli, 'start', name], env=env, timeout=300)
-            wait(lambda: listed().get('state') == 'running', 'the machine to link again', timeout=60)
+            wait(lambda: listed().get('state') == 'running', 'the sandbox to link again', timeout=60)
             print('PASS stop and start over SSH')
 
             vm.reboot()
-            wait(lambda: listed().get('state') == 'running', lambda: f'the machine back after a reboot: {listed()}',
+            wait(lambda: listed().get('state') == 'running', lambda: f'the sandbox back after a reboot: {listed()}',
                  timeout=120)
-            print('PASS the box reboots and its machine comes back by itself')
+            print('PASS the remote reboots and its sandbox comes back by itself')
 
             vm.kill()
             wait(lambda: listed().get('state') not in (None, 'running'),
-                 lambda: f'the machine to read unreachable: {listed()}', timeout=120)
+                 lambda: f'the sandbox to read unreachable: {listed()}', timeout=120)
             status = run([*cli, 'status', name], env=env, check=False).stdout
-            assert 'The box box cannot be reached over SSH' in status and 'image unknown' in status, status
+            assert 'The remote remote cannot be reached over SSH' in status and 'image unknown' in status, status
             vm.start()
-            wait(vm.up, 'the box to boot again', timeout=BOOT_S, every=2)
-            wait(lambda: listed().get('state') == 'running', lambda: f'the machine after the box is back: {listed()}',
+            wait(vm.up, 'the remote to boot again', timeout=BOOT_S, every=2)
+            wait(lambda: listed().get('state') == 'running', lambda: f'the sandbox after the remote is back: {listed()}',
                  timeout=120)
             control.call('create_agent', {'project': name, 'provider': 'claude', 'cwd': str(repo)}, timeout=240)
             ask('back again')
-            print('PASS a box gone is named as unreachable, and its machine works once it is back')
+            print('PASS a remote gone is named as unreachable, and its sandbox works once it is back')
 
             run([*cli, 'remove', name, '--purge', '--force'], env=env, timeout=300)
             assert vm.ssh(f'podman container inspect {container}', check=False).returncode != 0
             volumes = vm.ssh('podman volume ls --format "{{.Name}}"').stdout.split()
             assert not [volume for volume in volumes if volume.startswith(prefix)], volumes
             forge.shutdown()
-            print('PASS remove --purge empties the box')
+            print('PASS remove --purge empties the remote')
     finally:
         if vm is not None and not options.keep:
             vm.kill()

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The resources plugin end to end, on owned processes only: an owned worker
-publishes the Resources page with this computer's figures, its nav entry with a
+publishes the Resources page with this host's figures, its nav entry with a
 live status and key, the `resources` service's summary, and the Overview's Hosts
 row; with systemd's user manager, a fixture agent moved into its scope shows in
 the Agents table. Then an owned coordinator links three owned workers: A's page
@@ -109,7 +109,7 @@ def main():
         assert shown['head']['title'] == 'Resources' and shown['head']['subtitle'].startswith('1 host'), shown['head']
         procs = waiting.wait(lambda: nodes(a)[f'procs:{HOST}']['rows'], 'No process rows', 30)
         assert all(len(row['cells']) == 3 for row in procs), procs
-        print('PASS the page shows this computer, open, with its gauges, meters, disks, history, cores, and processes')
+        print('PASS the page shows this host, open, with its gauges, meters, disks, history, cores, and processes')
 
         entry = waiting.wait(lambda: (lambda c: c if c and c.get('status') else None)(nav(a)),
                              lambda: f'No nav status: {nav(a)}', 30)
@@ -119,7 +119,7 @@ def main():
         summary = a.call('service_call', {'service': 'resources', 'method': 'summary'})
         assert summary['hosts'][0]['name'] == HOST and summary['hosts'][0]['state'] == 'live', summary
         assert 0 <= summary['hosts'][0]['cpu'] <= 1, summary
-        assert a.call('machine_stats', {}) == {'machines': []}
+        assert a.call('sandbox_stats', {}) == {'sandboxes': []}
         assert a.call('fleet_resources') == {'workers': []}
         overview = waiting.wait(
             lambda: (lambda n: n if 'strip:resources' in n else None)(

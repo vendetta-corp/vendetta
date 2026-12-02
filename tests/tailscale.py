@@ -204,7 +204,7 @@ def scenario(fixture, control, admin_port):
     said = failed.stdout + failed.stderr
     check(f'served to http://127.0.0.1:9' in said or f'Port {blocked} is in use' in said, said)
 
-    # This computer's coordinator: served by port and name once its coordinator.toml
+    # This host's coordinator: served by port and name once its coordinator.toml
     # exists, at its listen port; its entries go with the file, the others stay.
     check(target(control, 'coordinator') is None, 'a coordinator served before coordinator.toml')
     coordinator_port = free_port()

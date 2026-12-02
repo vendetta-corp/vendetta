@@ -6,7 +6,7 @@ person, ana, added by `vendetta people add`; stand-ins only.
 Checks: the worker's `ui_page` gives the MCP gateway page (the server Ready
 with its tools, who gets what) and ana's tool picker, the server's tools
 listed by the browse an open page asks for; a tool's switch (`ui_call`)
-shares it with ana in the sharing store and her machine's folder gets the
+shares it with ana in the sharing store and her sandbox's folder gets the
 gateway; the server's All switch shares it whole and locks its tools on;
 Add a server writes `[plugins.tools.upstreams.NAME]` into the config, the
 rest kept, and it shows waiting for its token; Remove takes it out again;
@@ -27,7 +27,7 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 from people import People, short_runtime  # noqa: E402
-from shared_tools import (BINARY, STAND_IN, TOOLS, admin_env, machine_target, proxy_table,  # noqa: E402
+from shared_tools import (BINARY, STAND_IN, TOOLS, admin_env, sandbox_target, proxy_table,  # noqa: E402
                           tools_table, wait)
 
 
@@ -69,7 +69,7 @@ def main():
         ana_env = people.add('ana', 'Ana')
         georgi = owned_worker.Control(env, 'pages-test')
         ana = owned_worker.Control(ana_env, 'pages-test')
-        shop = machine_target(ana, people, 'ana', 'shop')
+        shop = sandbox_target(ana, people, 'ana', 'shop')
         log = lambda: (scratch / 'georgi.log').read_text(errors='replace')[-3000:]
 
         gateway = wait(lambda: (lambda n: n if n.get('server:stand', {}).get('status') == 'Ready' else None)(
@@ -86,14 +86,14 @@ def main():
         entries = json.loads((scratch / 'g/state/vendetta/sharing.json').read_text())['entries']
         assert {'to': 'person:ana', 'what': 'tool:stand/ping'} in entries, entries
         wait(lambda: 'vendetta' in json.loads((shop / 'shared/plugin/.mcp.json').read_text())['mcpServers'],
-             'ana\'s machine never got the gateway')
+             'ana\'s sandbox never got the gateway')
         wait(lambda: nodes(georgi, 'tools-ana')['tool:stand/ping']['value'] is True, 'the switch never showed on')
         press(georgi, 'tools-ana', 'all:stand')
         picker = wait(lambda: (lambda n: n if n['all:stand']['value'] is True else None)(nodes(georgi, 'tools-ana')),
                       'the All switch never showed on')
         assert picker['tool:stand/pong'].get('locked') is True and picker['tool:stand/pong']['value'] is True
         assert picker['head']['subtitle'] == '2 of 2 tools', picker['head']
-        print('PASS a tool\'s switch shares it with ana and her machine gets the gateway; All shares the '
+        print('PASS a tool\'s switch shares it with ana and her sandbox gets the gateway; All shares the '
               'server whole, its tools locked on')
 
         before = config.read_text()
