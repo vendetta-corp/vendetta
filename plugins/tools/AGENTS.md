@@ -1,6 +1,6 @@
 # Tools: skills and the MCP gateway
 
-Rules for `plugins/tools` (the admin's skills and MCP tools for machines and people),
+Rules for `plugins/tools` (the admin's skills and MCP tools for sandboxes and people),
 `src/tools/`, and the reloads in `plugins/harness-claude/src/shared.rs`. The Claude login is
 the Claude proxy's (`plugins/claude-proxy/AGENTS.md`); a worker's tools plugin runs whether or
 not a coordinator runs the login.
@@ -24,9 +24,9 @@ not a coordinator runs the login.
   the admin on one end of a socket (`bridge.rs`). `share/reload.rs` asks for the reload after a
   target's MCP entry comes or goes, and looks every 15 s at own names (`share_clash_names`,
   `share_clashes_report`), both through the `claude-shared` service. That service is
-  `plugins/harness-claude/src/shared.rs`: in a machine, its sessions' reloads
+  `plugins/harness-claude/src/shared.rs`: in a sandbox, its sessions' reloads
   (`shared/reloader.rs`, kept in `harness-claude/shared-reload.json`) and own names
-  (`shared/clashes.rs`); on a host, the hand-off to every machine and their notes.
+  (`shared/clashes.rs`); on a host, the hand-off to every sandbox and their notes.
   `reload_pending` is its annotation (`docs/protocol.md`, "Annotations and notes").
 - `plugins/tools/src/gateway/`: the MCP gateway. `mod.rs` keeps each upstream's tools as last
   listed (one listing session per upstream a target allows, listed again on its
@@ -35,7 +35,7 @@ not a coordinator runs the login.
   `session.rs` serves one Claude session's connection: `initialize`, `tools/list`,
   `tools/call` on a session of its own to the upstream, started at its first call;
   `upstream.rs` is the MCP client to an upstream. `plugins/tools/src/mcp_bridge.rs` is
-  what `vendetta mcp-bridge` runs on the target's side, since machines carry only `vendetta`.
+  what `vendetta mcp-bridge` runs on the target's side, since sandboxes carry only `vendetta`.
 - Gateways chained across the fleet: `plugins/tools/src/gateway/fleet.rs` (the consumer's
   connection through `coordinator/tools.sock`, the provider's `tools/provide.sock`, skills
   handed over and kept in `tools/fleet/PROVIDER/`); `src/tools/fleet.rs` (the worker's
@@ -75,7 +75,7 @@ These rules are the owner's: change them only when asked, and add new ones here,
   last copies. On a clash another gateway's tool takes `WORKER__SERVER__TOOL`. A worker's own
   agents (`host`) take only their own entries, never Everyone's.
 - The admin's skills and MCP servers are shared one by one: none is shared until the sharing
-  store gives it to Everyone, a person, or a container project. A shared MCP server runs as the
+  store gives it to Everyone, a person, or a sandbox project. A shared MCP server runs as the
   admin, on the admin's side, reached only through the target's gateway socket;
   its command, arguments, environment, URL, and headers never leave `vendetta-tools`.
   An HTTP server the admin signed in to with Claude's own sign-in is reached with the admin's
@@ -90,13 +90,13 @@ These rules are the owner's: change them only when asked, and add new ones here,
   30 s limit, and after a failure pauses (15 s, doubling to 5 min) with the target told the
   server couldn't start, so a slow password manager is never asked once per connection.
   Whom a call is for is the gateway's word alone (owner, 2026-12-02, #58): the target's bridge
-  names its agent with that agent's `secret_caller` token (a machine's signed by its host),
+  names its agent with that agent's `secret_caller` token (a sandbox's signed by its host),
   the worker confirms it names a live agent of that very target (`tools_caller`), and only
   then do the session's calls to an HTTP server on loopback carry it as `X-Vendetta-Caller`;
   the admin's headers never carry one, nor does a call to another gateway or off this
-  computer. A token the worker refuses leaves the session's calls with none.
+  host. A token the worker refuses leaves the session's calls with none.
   A skill with a credential-named file or secret-shaped content is never shared. A person's
-  own skill or server of the same name wins in each machine of theirs (the admin's container
+  own skill or server of the same name wins in each sandbox of theirs (the admin's sandbox
   projects' too); the host's Claude folders are the admin's, never a person's own. The admin's changes reach people with no
   restart: skills by an idle session's plain plugin reload, a server's tools by the gateway's
   `list_changed`. Claude lists new skills to the model only with a typed prompt,
@@ -127,12 +127,12 @@ reaching a running session with no reload, and leave another's alone.
 `python3 tests/shared_mcp_oauth.py` has a stand-in OAuth MCP server with its own token endpoint and an
 expired admin sign-in: renewed, sent, written back in Claude's format, reused, a failed renewal told
 as couldn't start, and no token on the person's side or in a log.
-`tests/machines.py` checks a machine gets what is shared with it through its gateway.
+`tests/sandboxes.py` checks a sandbox gets what is shared with it through its gateway.
 `python3 tests/fleet_tools.py` has an owned coordinator and two owned workers: a worker's own
 agents take one tool of the other's, every tool of the coordinator's, and the other's skill;
 calls run on each provider's side, a new tool travels the chain, a provider stopped stays
 listed and is told offline, and no provider's mark reaches the consumer.
-`python3 tests/gateway_caller.py` has an owned machine's Claude agent call a stand-in browser
+`python3 tests/gateway_caller.py` has an owned sandbox's Claude agent call a stand-in browser
 server's `type_secret` through its gateway: the server, in a confirmed filler unit, hears a
 host-signed caller naming that agent and fills after the owner's card; a forged caller from
 inside is refused and no header reaches the server.

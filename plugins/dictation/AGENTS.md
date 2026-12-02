@@ -16,8 +16,8 @@ Rules for dictation (`plugins/dictation`, `crates/dictation`, `plugins/dictation
 These rules are the owner's: change them only when asked, and add new ones here, not to the root `AGENTS.md`.
 
 - Dictation submits only to the one agent the focused terminal shows as recording
-  starts (the pane its innermost host shows, or one running in it outside every host),
-  as the worker's `agent_in_window` finds it, never by asking a host itself; with
+  starts (the pane its innermost terminal shows, or one running in it outside tmux and Kitty),
+  as the worker's `agent_in_window` finds it, never by asking a terminal itself; with
   no such terminal focused, the one in the pane of the most recently used viewport; or the unique Master with `--master`, through `send_message`
   and its input guards. Ambiguity or no agent pastes; a rejected or missing agent leaves the text on the clipboard.
   Never retry an uncertain submission or paste after one on its own. Each segment's
