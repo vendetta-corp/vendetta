@@ -300,7 +300,14 @@ class Model:
 
     def answer(self, _text, request):
         messages = request.get('messages') or []
-        last = self.text_of(messages[-1]['content']) if messages else ''
+        # Claude may close the turn's prompt with a message of its own (the date): the
+        # newest user messages since the last reply are the prompt.
+        since = []
+        for message in reversed(messages):
+            if message.get('role') != 'user':
+                break
+            since.insert(0, self.text_of(message['content']))
+        last = '\n'.join(since)
         tools = [tool.get('name', '') for tool in request.get('tools') or []]
         with self.lock:
             self.requests.append({'last': last, 'tools': tools})
@@ -317,9 +324,9 @@ class Model:
             if name is None:
                 return 'NO-CPING-TOOL among ' + ' '.join(tools)
             return model.tool('toolu_cping', name, {})
-        ping = re.search(r'VM-PING-([A-Za-z0-9-]+)', last)
-        if ping:
-            return 'VM-PONG-' + ping.group(1)
+        pings = re.findall(r'VM-PING-([A-Za-z0-9-]+)', last)
+        if pings:
+            return 'VM-PONG-' + pings[-1]
         return 'Fleet test'
 
     def seen(self, needle):
