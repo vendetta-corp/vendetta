@@ -12,7 +12,7 @@ again when they change, the worker moving the sandbox onto a newer image by itse
 (only its new layer copied, volumes kept and given back to the image's user, the agent
 resumed, old images removed), branches moved in and out, the sandbox's shell over
 `ssh -t`, stop and start, and remove --purge, and that ~/.ssh is untouched. A
-launch by record with `on_host` makes the project's own container place on that host,
+launch by record with `host` makes the project's own container place on that host,
 cloned from its origin, and starts there.
 
 Usage: tests/sandboxes_ssh.py [--runtime docker|podman] [--keep]
@@ -317,12 +317,12 @@ listen = "{relay_socket}"
             choice = next(p for p in gitdemo['places'] if p['place'] == 'gitdemo')
             assert choice['clonable'] and choice.get('hosts') == ['lab'], gitdemo['places']
             launch = {'provider': 'claude', 'project_id': git_id, 'place': 'gitdemo'}
-            refused = control.call('create_agent', {**launch, 'on_host': 'nowhere'}, error=True)
+            refused = control.call('create_agent', {**launch, 'host': 'nowhere'}, error=True)
             assert refused.startswith('place_unknown'), refused
-            checked = control.call('create_agent', {**launch, 'on_host': 'lab', 'check_only': True})
+            checked = control.call('create_agent', {**launch, 'host': 'lab', 'check_only': True})
             assert checked['clone'] == {'url': f'https://{git_proxy.HOST}/owner/gitdemo', 'host': 'lab'}, checked
             try:
-                job = control.call('create_agent', {**launch, 'on_host': 'lab'}, timeout=60)['job']['id']
+                job = control.call('create_agent', {**launch, 'host': 'lab'}, timeout=60)['job']['id']
 
                 def finished():
                     found = next((j for j in control.call('jobs')['jobs'] if j['id'] == job), None)
@@ -345,7 +345,7 @@ listen = "{relay_socket}"
                 raise
             # It stays, the remote's other sandbox while the update below makes this one again.
             forge.shutdown()
-            print('PASS a launch by record on its own container place, with on_host, makes the container on that host '
+            print('PASS a launch by record on its own container place, with host, makes the container on that host '
                   'from its origin as a job and starts there; a remote not configured is refused')
 
             write_config('Second instructions.')

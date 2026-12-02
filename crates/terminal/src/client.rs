@@ -31,7 +31,7 @@ fn ancestry(mut pid: u32) -> std::collections::HashSet<u32> {
     chain
 }
 
-/// Whether a terminal process serves a connection from another machine.
+/// Whether a terminal process serves a connection from another host.
 fn remote_terminal(pid: u32) -> bool {
     vendetta_protocol::process::environment(pid).is_some_and(|environment| {
         environment

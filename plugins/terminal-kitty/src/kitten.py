@@ -11,7 +11,7 @@ import subprocess
 from kittens.tui.handler import result_handler
 from kitty.fast_data_types import get_os_window_size
 
-# Over a connection to another machine, the key belongs to that machine.
+# Over a connection to another host, the key belongs to that host.
 REMOTE = {'ssh', 'mosh-client', 'et', 'autossh'}
 # The chooser's popups: their command line comes from terminal-kitty whole.
 POPUPS = ('chooser', 'history', 'overview')

@@ -441,7 +441,7 @@ fn dispatch_placed(
         ask["subdir"] = json!(subdir);
     }
     if let Some(on_host) = &placement.on_host {
-        ask["on_host"] = json!(on_host);
+        ask["host"] = json!(on_host);
     }
     let check = || {
         let mut ask = ask.clone();

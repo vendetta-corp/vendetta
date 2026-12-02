@@ -324,7 +324,7 @@ pub fn canonical_socket(socket: &Path) -> Result<std::path::PathBuf> {
     let parent = socket.parent().context("Missing socket parent")?;
     let name = socket.file_name().context("Missing socket filename")?;
     // A folder that does not exist yet, as when tmux has never run, resolves
-    // nothing: no server can be there, and a machine need not have one.
+    // nothing: no server can be there, and a host need not have one.
     Ok(std::fs::canonicalize(parent)
         .unwrap_or_else(|_| parent.to_owned())
         .join(name))

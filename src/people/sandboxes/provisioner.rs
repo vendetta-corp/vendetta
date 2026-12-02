@@ -29,7 +29,7 @@ pub const BASH: &str = "/bin/bash";
 /// The provisioner people's sandboxes always use: the admin's rootless Podman.
 pub const PEOPLE: &str = "podman";
 /// The provisioner of sandboxes on hosts.
-pub const BOXES: &str = "ssh";
+pub const SSH_HOSTS: &str = "ssh";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Container {
@@ -113,7 +113,7 @@ impl Runtime {
         let beside = std::env::current_exe()
             .ok()
             .and_then(|path| path.parent().map(Path::to_path_buf));
-        let mut driver = Driver::find(BOXES, beside.as_deref(), None)?;
+        let mut driver = Driver::find(SSH_HOSTS, beside.as_deref(), None)?;
         driver.env = environment();
         driver.settings = Some(serde_json::to_value(on_host)?);
         Ok(Self { driver })
