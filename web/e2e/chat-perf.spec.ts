@@ -1,6 +1,6 @@
 // Typing in a long chat: 400 messages, half of them long Markdown replies, every one
 // loaded. Records how long each key takes to reach the screen and the long tasks
-// meanwhile, and prints them. Run on its own: `bunx playwright test e2e/chat-perf.spec.ts --project=chrome`.
+// meanwhile, and prints them. Opening one: how long its newest message takes to show. Run on its own: `bunx playwright test e2e/chat-perf.spec.ts --project=chrome`.
 import { type Page, expect } from "@playwright/test";
 import { MOCK, open, test } from "./helpers";
 
@@ -68,4 +68,49 @@ test("typing in a long chat of long Markdown replies stays quick", async ({ page
   );
   expect(keys.length).toBeGreaterThan(40);
   expect(at(0.95), "keys reach the screen quickly").toBeLessThan(KEY_P95);
+});
+
+/** At most this many messages are laid out when a long chat's newest reply first shows. */
+const OPENING_ROWS = 5;
+
+test("opening a long chat of long Markdown replies shows its newest message at once", async ({ page }) => {
+  await open(page, "#/");
+  await fetch(`${MOCK}/window?n=60`);
+  await fetch(`${MOCK}/restart?topic=t-long&add=400&long=1`);
+  await expect(page.locator(".link-dot.link-online")).toBeVisible({ timeout: 15_000 });
+  // From the hash changing to the first frame that shows the newest reply, the long tasks meanwhile.
+  const opened = () =>
+    page.evaluate(
+      () =>
+        new Promise<{ ms: number; longest: number; tasks: number; rows: number }>((done) => {
+          const long: number[] = [];
+          const observer = new PerformanceObserver((list) => {
+            for (const e of list.getEntries()) long.push(e.duration);
+          });
+          observer.observe({ type: "longtask" });
+          const start = performance.now();
+          location.hash = "#/topic/t-long";
+          const check = () => {
+            const rows = [...document.querySelectorAll(".chat__scroll [data-message]")];
+            if (!rows.some((row) => row.textContent?.includes("Status 399"))) return requestAnimationFrame(check);
+            requestAnimationFrame(() => {
+              observer.disconnect();
+              done({ ms: performance.now() - start, longest: Math.max(0, ...long), tasks: long.length, rows: rows.length });
+            });
+          };
+          requestAnimationFrame(check);
+        }),
+    );
+  const first = await opened();
+  await page.evaluate(() => {
+    location.hash = "#/";
+  });
+  await expect(page.locator(".chat__scroll")).toHaveCount(0);
+  const again = await opened();
+  const round = (o: { ms: number; longest: number; tasks: number; rows: number }) => ({ ...o, ms: Math.round(o.ms), longest: Math.round(o.longest) });
+  console.log("chat-open", JSON.stringify({ first: round(first), again: round(again) }));
+  // The rest of the page lays out after: the newest reply waits on none of it.
+  expect(first.rows, "the first open lays out only the newest messages").toBeLessThanOrEqual(OPENING_ROWS);
+  expect(again.rows, "opening it again lays out only the newest messages").toBeLessThanOrEqual(OPENING_ROWS);
+  await expect(page.locator(".chat__scroll [data-message]")).toHaveCount(60);
 });

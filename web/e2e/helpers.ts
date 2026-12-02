@@ -20,6 +20,8 @@ export async function open(page: Page, route = "#/", prefs: Record<string, strin
   await page.goto("/" + route);
   await page.reload();
   await online(page);
+  // A chat opens on its newest messages and lays out the rest of its first page after.
+  await expect(page.locator(".chat__scroll[data-growing]")).toHaveCount(0);
 }
 
 /** The app's link is up. A fresh load fetches every module from the dev server and connects:
