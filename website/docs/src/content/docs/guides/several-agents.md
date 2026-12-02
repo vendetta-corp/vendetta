@@ -38,7 +38,7 @@ message, and choose the provider, model, and effort or leave the provider's own.
 ## Leave the desk
 
 Nothing needs switching on. The agents keep running in their terminals on the
-computer, and each is a chat in the app.
+host, and each is a chat in the app.
 
 When an agent asks a question, its chat shows a card with the options, the
 recommended one marked. Tap one. A question with several parts walks you through
@@ -55,7 +55,7 @@ on the cards there too.
 
 Type in the agent's chat, or hold the microphone and talk; release to send. A voice
 note reaches the agent as its transcript, which needs
-[transcription](/using/voice/) set up on the computer.
+[transcription](/using/voice/) set up on the host.
 
 A message to a working agent is a normal prompt. Under it, the mark says what
 happened to it:
@@ -114,7 +114,7 @@ stops after a failed one. See [A nightly job with run history](/guides/nightly-j
 - **No tmux:** agents in any terminal are listed, and Claude Code, omp, and OpenCode
   take prompts and answers from the apps. Codex and Gemini CLI need tmux or
   Kitty for remote prompts, and so do agents Vendetta starts for you. See
-  [Without a host](/using/chooser/#without-a-host).
+  [Without a terminal](/using/chooser/#without-a-terminal).
 - **No iPhone:** the web client does the same in any phone's browser. Pair it as a
   browser.
 - **Only SSH:** below 100 columns the chooser switches to a compact layout that works

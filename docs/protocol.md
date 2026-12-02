@@ -29,14 +29,14 @@ the peer's pid and start time from `SO_PEERCRED`, never a request field:
   agent among it and its ancestors. A provider whose environment names another state
   directory, as an owned test's does, is another worker's. Reads and colours (`overview`,
   `project_colors`, `canvas_color`, `schedule_snapshot`, `window_viewports`) and desktop
-  focus (`focus_agent`, `focus_window`, `focus_machine_agent`) need no more, so keys,
+  focus (`focus_agent`, `focus_window`, `focus_sandbox_agent`) need no more, so keys,
   links, and the owner's scripts keep them.
 - **The owner**: not an agent, on a terminal a person sees. Its controlling terminal is
-  a host's pane in a tab a viewport shows (only that pane when the tab is zoomed), whose
-  terminal process no agent runs; or a popup of a host's server, such as the chooser's
-  in tmux, with such a viewport of that server; or, outside every host (a plain
-  terminal), a terminal whose holders no agent runs; or an ssh session root's `sshd`
-  made (`ssh -t`): from another computer it is the owner's, and from this one only when
+  a terminal's pane in a tab a viewport shows (only that pane when the tab is zoomed), whose
+  terminal process no agent runs; or a popup of a terminal's server, such as the chooser's
+  in tmux, with such a viewport of that server; or, outside every terminal (a plain
+  terminal window), one whose holders no agent runs; or an ssh session root's `sshd`
+  made (`ssh -t`): from another host it is the owner's, and from this one only when
   the `ssh` process that connected passes these rules itself. A process with no terminal
   (`tmux run-shell -b`, `setsid`, cron, a timer), a pane in a detached window, session,
   or background Kitty tab, and a terminal an agent draws are not. Checked at a
@@ -44,7 +44,7 @@ the peer's pid and start time from `SO_PEERCRED`, never a request field:
   again at its next, so a chooser opened in a hidden window works once shown. A refusal
   starts `owner_only:` and says why and what to do. Changes to trust, deletions, teams,
   keeping, schedules of the Master, `screen`, the owner's `close_agent`,
-  `resume_agent`, and quit commands of a declared agent, administration, machines, and
+  `resume_agent`, and quit commands of a declared agent, administration, sandboxes, and
   owner-kind [service](#services) calls are the owner's. No setting extends it to
   terminal-less callers; the apps reach it through the app plugin.
 
@@ -128,10 +128,10 @@ makes it stale at once, and a changed status record as the worker publishes its
 | `actions` | The actions the worker and plugins offer for keys changed; reread `actions`. |
 | `prompts` | A prompt `send_message` accepted was read or dropped; reread `prompts`. |
 | `schedules` | A schedule's record or run changed, or the scheduler started; reread `schedule_snapshot`. |
-| `machines` | A [project machine](#project-machines) started, stopped, or its link or runtime changed; reread `list_machines`. `agents` and `history` follow. |
+| `sandboxes` | A [sandbox](#sandboxes) started, stopped, or its link or runtime changed; reread `list_sandboxes`. `agents` and `history` follow. |
 | `project_files` | A [project file](#project-files) appeared, changed, or was trusted, or a declared agent's state changed; reread `project_files`. `agents` and `history` follow. |
 | `people` | The [people](#people-and-shares) this worker knows, or whether their workers answer, changed; reread `people` and `people_overview`. |
-| `sharing` | The [sharing store](#sharing), or anything a resolved list shows (the Claude proxy's report, a vault list, a clash, a machine's state), changed; reread `people_overview`. |
+| `sharing` | The [sharing store](#sharing), or anything a resolved list shows (the Claude proxy's report, a vault list, a clash, a sandbox's state), changed; reread `people_overview`. |
 | `shares` | A share was given, changed, or ended, here or by another person; reread `shares`. `agents` and `history` follow. |
 | `jobs` | A [job](#jobs) moved a step; reread `jobs`. |
 | `proxy` | The [proxies](#claude-proxy)' targets changed; the plugin that proxies rereads `proxy_targets`, and the one that [proxies git](#git-proxy) `git_targets`. |
@@ -148,7 +148,7 @@ makes it stale at once, and a changed status record as the worker publishes its
 | `activity {seq}` | The [activity feed](#activity) grew to entry `seq`; read the new ones with `activity`. |
 | `coordinator` | This worker's link to its [coordinator](#coordinator) changed; reread `coordinator_status`. |
 | `workers` | On a coordinator: a worker enrolled, linked, went unreachable, or was removed; reread `list_workers`. |
-| `agent_started {pid, start_time, process_key, conversation_key, provider, cwd, project, host}` | Topic `agent_lifecycle`, supervised plugins only: an agent process of this machine appeared in the worker's scan (about every 2 s), launched by the worker or found running; `start_time` is the kernel's start of process `pid`, as `process_identity` reads from the process key, and `host` the terminal host's server it shows in (empty outside every host). On subscribing, one comes for each agent already running. It tells of a process already started: the launch never waits for it. |
+| `agent_started {pid, start_time, process_key, conversation_key, provider, cwd, project, host}` | Topic `agent_lifecycle`, supervised plugins only: an agent process of this host appeared in the worker's scan (about every 2 s), launched by the worker or found running; `start_time` is the kernel's start of process `pid`, as `process_identity` reads from the process key, and `host` the terminal's server it shows in (empty outside every terminal). On subscribing, one comes for each agent already running. It tells of a process already started: the launch never waits for it. |
 | `agent_exited {…}` | Topic `agent_lifecycle`: that agent's process is gone, with the fields `agent_started` gave. After a `resync`, reread `list_agents`. |
 | `resync` | Events were lost; reread everything. |
 
@@ -188,15 +188,15 @@ letters and digits. With a `cwd` alone, the project is its git root's, or Chats 
 any repository; a `project` takes a `cwd`.
 
 `agent_in_window {pid}` answers `{agent, in_window}`: the one agent the desktop window
-of process `pid` shows, in the pane its terminal's innermost host shows or running in it
-outside every host, else `null`; several candidates are `null` too. With no terminal or
+of process `pid` shows, in the pane its innermost terminal (tmux or Kitty) shows or running in it
+outside every terminal, else `null`; several candidates are `null` too. With no terminal or
 agent in that window, `in_window` is false and the agent is the one in the most recently
-used viewport. Dictation uses it to pick its recipient on any host.
+used viewport. Dictation uses it to pick its recipient in any terminal.
 
 ### Desktop
 
-Clients open agents and move desktop focus through the worker, never by asking a host
-or the desktop themselves. The worker shows panes through its hosts and moves focus
+Clients open agents and move desktop focus through the worker, never by asking a terminal
+or the desktop themselves. The worker shows panes through its terminals and moves focus
 through the plugin that serves `focus_window` (the shortcuts plugin, on Hyprland and
 macOS); without one, they fail with `focus_unavailable`. Supervised plugins and callers
 no agent runs may call `focus_agent` and `focus_window`, terminal or not; an agent is
@@ -204,11 +204,11 @@ refused.
 
 | Method | Result |
 |---|---|
-| `focus_agent {id}` or `{process_key}`, `viewport?` | Opens a live agent where the owner is: an agent in a host's pane in `viewport`, else in the terminal of the focused desktop window, else in the most recently used viewport, whose window then comes forward; an agent outside every host by bringing its terminal's window forward. `{viewport, raised}`. The HUD and `vendetta open` use it. |
+| `focus_agent {id}` or `{process_key}`, `viewport?` | Opens a live agent where the owner is: an agent in a terminal's pane in `viewport`, else in the terminal of the focused desktop window, else in the most recently used viewport, whose window then comes forward; an agent outside every terminal by bringing its terminal's window forward. `{viewport, raised}`. The HUD and `vendetta open` use it. |
 | `focus_window {pid}` | Brings forward the desktop window holding process `pid`: its own, or an ancestor's, the one focused most recently. `{}`. |
 | `chooser_shown {client?}` | Any client, on its own connection: a full chooser shows on the caller's terminal (its standard input, as the kernel says), `client` the viewport a popup started from, until the connection ends. Publishes `choosers`. |
-| `chooser_focus_master {viewport}` | Any client: the Master key in `viewport`. When a chooser shows in its active pane, still on that pane's terminal, publishes `focus_master` to it: `{forwarded: true}`; else `{forwarded: false}`, and the caller shows the Master itself. A terminal that routes the key itself is never forwarded. `vendetta master-focus` and the hosts' Master key call it. |
-| `window_viewports {pid}` | For supervised plugins and callers no agent runs: `{viewports: [{id, width, height, chooser}]}`, every host's viewport inside the desktop window of process `pid`, outermost first, `chooser` whether a full chooser shows in it (in a pane of the tab it shows, unless the tab shows only another pane, or floating over it). The Kitty HUD hides by it; `choosers` says when to ask again. |
+| `chooser_focus_master {viewport}` | Any client: the Master key in `viewport`. When a chooser shows in its active pane, still on that pane's terminal, publishes `focus_master` to it: `{forwarded: true}`; else `{forwarded: false}`, and the caller shows the Master itself. A terminal that routes the key itself is never forwarded. `vendetta master-focus` and the terminals' Master key call it. |
+| `window_viewports {pid}` | For supervised plugins and callers no agent runs: `{viewports: [{id, width, height, chooser}]}`, every terminal's viewport inside the desktop window of process `pid`, outermost first, `chooser` whether a full chooser shows in it (in a pane of the tab it shows, unless the tab shows only another pane, or floating over it). The Kitty HUD hides by it; `choosers` says when to ask again. |
 | `master_location {}` | Where the Master agent's own pane is: `{location: {server, target}}`, never merely its project's selected terminal or a chat's; refused while it is not running or runs in more than one pane. `vendetta master-focus` shows it. |
 | `agent_location {pane}` | Where the live agent in exactly `pane` (`%12`) is: `{location}`; a pane with no live agent is refused. `vendetta agent-focus` shows it. |
 | `previous_agent {viewport?}` | The most recently focused live agent other than the one `viewport` shows, else the first other in the HUD's order: `{location}`, `null` when no other runs. `vendetta last-agent` shows it. |
@@ -386,7 +386,7 @@ id no harness has as the id itself with their generic agent icon.
   `/new`), `queues_prompts` (a chat's `/queue`), `delivers_now` (an interrupt sends the
   prompts waiting for its turn at once, as the next turn), `question_notes`, `changes_model_live`
   (`set_agent_choice`), `session_profiles`, `usage_limits` (it reports its plan's limits),
-  `machines` (it runs in project machines), `completes` (it answers one prompt headless with
+  `sandboxes` (it runs in sandboxes), `completes` (it answers one prompt headless with
   `complete_command {prompt, effort?, model?, program?}`, the `{argv, env, stdin?}` that prints the
   answer as plain text: the app's listening rewrite), and what the worker itself reads:
   `master` (it runs as the Master: `master_command {cwd, arguments, resume?, program?}` gives the
@@ -444,15 +444,15 @@ beneath every one of its `managers`, marking there the others it has.
 | `teams` | `{teams: [{manager, members: [key], choices}], managers: {key: [key]}}`, members in the order they joined, and each member's managers oldest first. A member with several managers is in each of their `members`; a sub-manager is one team's `manager` and others' member. |
 | `team {manager?}` | `{manager, members, choices}`: the manager and each direct member as `list_agents` or `list_history` lists it (`{conversation_key, state: "unknown", manager, managers, muted, kept}` when neither does), and its team's `choices`. A member with `manager: true` leads a team of its own; one whose `managers` name others is in their teams too. Without `manager`, the calling agent's team. |
 | `set_team_choice {manager?, provider?, model?, effort?}` | Sets what the manager's agents of `provider` (default: `[harnesses] default`) run with, replacing what it had; a part left out falls to `[harnesses.PROVIDER] team`. `{manager, choices}`. Without `manager`, the calling agent's team; an agent sets only its own. Refuses an effort or model the provider does not take. |
-| `launch_options` | What `create_agent` takes: `{default_provider, ephemeral_after_ms, master_start, terminal, host, providers: [{provider, models: [{id, name}], team: {model?, effort?}}]}`, `ephemeral_after_ms` how long an ephemeral conversation stays idle before it goes, `master_start` whether `start_master` can start the Master (`[master.start]` is set), `terminal` whether agents can start in a terminal window of their own (`[launch] terminal`), `host` the kind of host a launch with no place to follow goes to (`[launch] host`), each launchable provider's suggested models, by the `id` a launch takes and the `name` its picker shows (`[harnesses.PROVIDER] models`, named by id, else what Claude's and Codex's own pickers offer, read on each call; any other may be named), and what agents a manager creates run with (`[harnesses.PROVIDER] team`). Its efforts, and whether a running agent of it takes another model and effort (`changes_model_live`, for `set_agent_choice`), are its [harness](#harnesses)'s. |
+| `launch_options` | What `create_agent` takes: `{default_provider, ephemeral_after_ms, master_start, window, terminal, providers: [{provider, models: [{id, name}], team: {model?, effort?}}]}`, `ephemeral_after_ms` how long an ephemeral conversation stays idle before it goes, `master_start` whether `start_master` can start the Master (`[master.start]` is set), `window` whether agents can start in a terminal window of their own (`[launch] window`), `terminal` the terminal (tmux or Kitty) a launch with no place to follow goes to (`[launch] terminal`), each launchable provider's suggested models, by the `id` a launch takes and the `name` its picker shows (`[harnesses.PROVIDER] models`, named by id, else what Claude's and Codex's own pickers offer, read on each call; any other may be named), and what agents a manager creates run with (`[harnesses.PROVIDER] team`). Its efforts, and whether a running agent of it takes another model and effort (`changes_model_live`, for `set_agent_choice`), are its [harness](#harnesses)'s. |
 | `set_agent_choice {id or conversation_key, model?, effort?}` | Moves a running agent to another model, effort, or both, checked as `create_agent`'s are, through its provider's own commands behind `send_message`'s guards: never into an open question or approval. Claude's Mod runs `/model` then `/effort`, queued behind a running turn, and answers Claude's own check of the switch for the owner, so Claude does not ask again in its terminal; OMP takes `/switch` then `/effort` typed, only while idle. The saved launch a restore repeats takes them, unless the agent runs under a session profile or Vendetta did not launch it. `{id, changed: true, queued, model?, effort?, saved, save_error?}`, or `{id, changed: false, rejected: true, reason, message}` (`working` for OMP mid-turn; `terminal_prompt` when a dialog the command opened waits for an answer in Claude's terminal, and the change applies once it is answered there), changing nothing otherwise. While such a dialog is open, `send_message` is refused with the same `reason`. Owner and supervised plugins only; refused across a share. The agent's `agent_info` shows the new pair once the provider records it. |
 | `create_agent {…, model?, effort?}` | Starts the agent on that model and effort, refused before anything starts when the provider takes no such effort or a session profile names the model too. A restore starts it on them again. An agent a manager creates takes, for each it leaves out, its manager's team `choices` for the provider, else `[harnesses.PROVIDER] team`'s. |
-| `create_agent {…, images?}` | Up to ten photos (`[{mime_type, data}]`, as `send_image` takes them), checked before anything starts, sent with `prompt` as the first message once the agent takes input: through `send_image`'s guards for a provider with native images, else as private local files the prompt names, as messaging does. Not for a manager or `placement: "terminal"`. `files: true` says the prompt names files on this computer: a project machine's agent cannot read them, so it is refused there, as a chat's send of a document is, before the machine starts. |
+| `create_agent {…, images?}` | Up to ten photos (`[{mime_type, data}]`, as `send_image` takes them), checked before anything starts, sent with `prompt` as the first message once the agent takes input: through `send_image`'s guards for a provider with native images, else as private local files the prompt names, as messaging does. Not for a manager or `placement: "terminal"`. `files: true` says the prompt names files on this host: a sandbox's agent cannot read them, so it is refused there, as a chat's send of a document is, before the sandbox starts. |
 | `create_agent {…, ephemeral?}` | `ephemeral: true` makes the new conversation [ephemeral](#auto-delete) from its start, under its process key until the provider names it; the receipt adds `ephemeral`. Any caller may ask; refused for the Master and `placement: "terminal"`. |
 | `create_agent {…, prompt?}` | An agent (not a manager, whose is `task`), not `placement: "terminal"`, that waits up to 30 s for it to take input and then sends `prompt` once, through `send_message`'s guards as the caller would; never replayed. The receipt adds `conversation_key`, `prompted`, and `prompt_error` when it was not sent; the agent runs either way. |
 | `create_agent {…, prompt?, images?, files?, defer_prompt: true}` | Checks the first message as above and starts the agent, then answers at once, sending nothing: the receipt's `process_key` is what `deliver_first` names. Not for a manager or `placement: "terminal"`. Every tmux receipt carries `process_key` once the pane's process is known. |
-| `create_agent {…, check_only: true}` | Checks everything a launch would, a project machine's refusals too, and starts nothing: `{checked: true}`, with `machine` when it would start in a project machine. |
-| `deliver_first {agent, server_key?, pane?, prompt?, images?, wait_ms}` | One wait of at most `wait_ms` (1 to 15000) for an agent `defer_prompt` started (`agent` its process or conversation key; `server_key` and `pane` find it while discovery names another process there) to take input, then `prompt` and `images` sent once as `create_agent` sends them. Replies `{outcome, reason?, conversation_key?}`: `sent`, `ready` (it takes input and there was nothing to send), `waiting`, `needs_you` (a provider dialog or question in its terminal waits for the owner), `gone` (its process exited), or `refused` (it takes input but refused the message); only `sent` sent anything. A machine's agent is asked in its machine. |
+| `create_agent {…, check_only: true}` | Checks everything a launch would, a sandbox's refusals too, and starts nothing: `{checked: true}`, with `sandbox` when it would start in a sandbox. |
+| `deliver_first {agent, server_key?, pane?, prompt?, images?, wait_ms}` | One wait of at most `wait_ms` (1 to 15000) for an agent `defer_prompt` started (`agent` its process or conversation key; `server_key` and `pane` find it while discovery names another process there) to take input, then `prompt` and `images` sent once as `create_agent` sends them. Replies `{outcome, reason?, conversation_key?}`: `sent`, `ready` (it takes input and there was nothing to send), `waiting`, `needs_you` (a provider dialog or question in its terminal waits for the owner), `gone` (its process exited), or `refused` (it takes input but refused the message); only `sent` sent anything. A sandbox's agent is asked in its sandbox. |
 | `harness_call {harness, request}` | Not an agent: one call of a harness a plugin serves, for a process of yours that is not the worker (the scheduler's dispatch, `vendetta schedule run-now`): `request` is the call as the harness socket takes it (`{"method", "params"}`, [plugins](plugins.md#writing-a-harness)), the reply its answer. A launch's call waits for a starting plugin as the worker's do. |
 | `create_agent {…, manager: true, members?, task?, team?}` | Starts a manager in its project's Agents window, never `placement: "terminal"`, with `members` (conversation keys) as its team, then waits up to 30 s for it to take input and sends its brief once: `~/.config/vendetta/manager-prompt.md` (else the shipped one), its project, its team, and `task`, the owner's request. The brief never names the manager: `task` does, else the first prompt anyone else sends it, unless the owner named it. The receipt adds `manager: true`, `conversation_key`, `briefed`, and `brief_error` when the brief was not sent; the team stands either way. Members are refused before anything starts. `team` (`{PROVIDER: {model?, effort?}}`) sets its team's `choices`. An agent another agent (not the Master) creates joins the caller's team, muted, the caller becoming a manager if it was not one; every tmux receipt carries `muted`. A manager that an agent creates is a sub-manager: it joins the caller's team, muted, runs on the caller's team `choices` as any member does, starts with no `choices` of its own, and its brief names the caller and says its replies reach it, not the owner. |
 | `assign_agents {manager?, members}` | Adds the manager to each member's `managers`, making it a manager; a member keeps the managers it had. Without `manager`, the calling agent adopts them. A manager that did not ask is told by prompt, through `send_message`'s guards: the brief when it just became one, else who joined. Each joining member that manages a team and took its brief, but the caller, is told once in the same way that it joined, naming its new manager and where its replies now go (its managers when muted, else the owner as well); its mute is left as it was. `{manager, members: [joined], notified, notice_error?, members_notified: [key], member_notice_error?}`. A manager may join a team and a member may manage one; a member that becomes a manager is briefed naming its managers, and, when muted, that its replies reach them, not the owner. Refuses, changing nothing, unknown keys, the Master, an agent managing itself, and a member that manages the manager at any depth (a cycle). |
@@ -591,7 +591,7 @@ event (or `resync`) read `activity {after: SEQ}` with the last answer's `seq`. O
 
 A project is a record: one repository, its checkouts on the places this worker can run
 agents, and the agents in it, wherever they run. A **place** is `host`, this worker, or a
-[project machine](#project-machines)'s name. Agents join by their cwd: its repository's
+[sandbox](#sandboxes)'s name. Agents join by their cwd: its repository's
 id names the project, and a repository's worktrees are checkouts of that one project.
 An agent outside any repository is in the built-in Chats project (`id` `chats`).
 
@@ -602,12 +602,12 @@ repository with no remote is `local:PLACE:DIGEST`: it stays on its place and is 
 
 | Method | Notes |
 |---|---|
-| `list_projects {}` | `{projects: [{id, name, color, default_place, created_ms, checkouts: [{worker?, place, path, seen_ms, state, worktree?}], file?, chats?, agents, places: [{place, kind, on?, os, tags, checkout?, clonable, boxes?, reason?}]}]}`. `name` is unique among them; `default_place` is where a launch with no place runs, `host` unless set; once a machine's clone of it is filed, that machine, unless set since. A checkout is a folder of the project an agent, a history entry, or an open terminal session (its own folder, not where its shell moved) is in. Its `state` is `present`, or `gone` (its folder is); a gone checkout is forgotten after a week, at once if it was in the temporary folder. `worktree`, true for a linked worktree: a launch on a place takes its main checkout, else the checkout seen last. Alone, a `local:` project with no checkout left anywhere is dropped unless its trust or a schedule names it; a `git:` one stays, since a launch can clone it. A machine's clone is its repository's project here, by the same id even once that folder is no repository. `file`, the [project file](#project-files) as read from the default branch: `{branch, commit, blob, state}`. `agents` counts its live agents, from the worker's newest scan, as `overview` reads them; open terminal sessions are read from the host again when the scan shows one not filed yet, or every 30 s. `places` is every place it could start on: `kind` `host` (this worker, or another worker of the coordinator's) or `sandbox` (a project machine; `on`, another worker's name, for one on it), its `checkout` there, else whether a launch would clone one (`clonable`), else `reason`, a refusal below. A machine running another project is never listed. On the project's own container place not made yet, `boxes` names the boxes of `[machines.boxes]` a launch may make it on. Any client. |
+| `list_projects {}` | `{projects: [{id, name, color, default_place, created_ms, checkouts: [{worker?, place, path, seen_ms, state, worktree?}], file?, chats?, agents, places: [{place, kind, on?, os, tags, checkout?, clonable, hosts?, reason?}]}]}`. `name` is unique among them; `default_place` is where a launch with no place runs, `host` unless set; once a sandbox's clone of it is filed, that sandbox, unless set since. A checkout is a folder of the project an agent, a history entry, or an open terminal session (its own folder, not where its shell moved) is in. Its `state` is `present`, or `gone` (its folder is); a gone checkout is forgotten after a week, at once if it was in the temporary folder. `worktree`, true for a linked worktree: a launch on a place takes its main checkout, else the checkout seen last. Alone, a `local:` project with no checkout left anywhere is dropped unless its trust or a schedule names it; a `git:` one stays, since a launch can clone it. A sandbox's clone is its repository's project here, by the same id even once that folder is no repository. `file`, the [project file](#project-files) as read from the default branch: `{branch, commit, blob, state}`. `agents` counts its live agents, from the worker's newest scan, as `overview` reads them; open terminal sessions are read from the host again when the scan shows one not filed yet, or every 30 s. `places` is every place it could start on: `kind` `host` (this worker, or another worker of the coordinator's) or `sandbox` (a sandbox; `on`, another worker's name, for one on it), its `checkout` there, else whether a launch would clone one (`clonable`), else `reason`, a refusal below. A sandbox running another project is never listed. On the project's own sandbox place not made yet, `hosts` names the hosts of `[hosts.NAME]` a launch may make it on. Any client. |
 | `project_set {id, name?, color?, default_place?}` | Sets each field given. Owner only. On a worker joined to a [coordinator](#coordinator), the coordinator holds the records: refused `coordinator_unreachable` while it is down. |
 
 On a worker joined to a coordinator, the records are the coordinator's, the same on every
 worker. A checkout on another worker carries `worker` (its id), and its `place` is that
-worker's name, `WORKER/MACHINE` for one of its machines; a `default_place` is named the
+worker's name, `WORKER/SANDBOX` for one of its sandboxes; a `default_place` is named the
 same way. While the coordinator is down, a worker keeps its copy and files new projects and
 checkouts there; they reach the coordinator, and every other worker, once it is back.
 
@@ -616,22 +616,22 @@ surfaces title the project with), and `checkout: {place, path}`, the checkout or
 their cwd is in, by which surfaces group a project's agents (absent in Chats); `branch`, the branch that checkout has out (a detached one's short commit), read from its `HEAD` with the checkout; `project` is
 still the name of their terminal session or folder, which two sessions of one project differ in. An agent `create_agent` starts with a `cwd` and no `project` opens in its record's terminal session, as its main checkout's do.
 
-`create_agent` also takes `project_id`, `place`, `subdir`, and `box`. With `project_id`, `cwd` may
+`create_agent` also takes `project_id`, `place`, `subdir`, and `host`. With `project_id`, `cwd` may
 be empty: the agent starts in the project's checkout on `place` (its `default_place` when
 absent; on another worker's place, that worker places it, before anything is looked up here), in `subdir` within it (of several checkouts there, one that has `subdir`). A
-machine holds its own project's clone only: a project's container place is a machine
+sandbox holds its own project's clone only: a project's sandbox place is the sandbox
 named after it. With no checkout there, the worker starts a clone as a [job](#jobs)
 and answers `{job, place, clone: {url, into?}}` with nothing launched: on `host`, `git
-clone` of its origin into `[machines] checkouts`/NAME with your own git; on its container
-place, a new container project from its origin (as `container_project_create --clone`),
-on `box` when given (one of `[machines.boxes]`, else `place_unknown`), else this computer,
-its git inside through the git proxy or providers; `clone` then has `box` too. A `box`
-for any other place is refused (`place_unknown`) unless it is that machine's box. Once the job is `done`, the same
+clone` of its origin into `[sandboxes] checkouts`/NAME with your own git; on its sandbox
+place, a new sandbox project from its origin (as `sandbox_project_create --clone`),
+on `host` when given (one of `[hosts.NAME]`, else `place_unknown`), else this host,
+its git inside through the git proxy or providers; `clone` then has `host` too. A `host`
+for any other place is refused (`place_unknown`) unless it is that sandbox's host. Once the job is `done`, the same
 launch starts in the new checkout. It refuses before anything starts with
 `project_unknown` (no such id), `place_unknown`, `project_no_checkout` (a `local:` project
-elsewhere, another project's machine, or a folder already where the clone would go), or
+elsewhere, another project's sandbox, or a folder already where the clone would go), or
 `project_unreachable` (its remote does not answer `ls-remote` within 10 s, or no git proxy
-or provider serves its host for a container). `check_only` answers `{checked, place,
+or provider serves its git host for a sandbox). `check_only` answers `{checked, place,
 checkout, cwd, project}`, `{checked, place, clone: {url, into?}}`, or `{checked, place,
 refused}`.
 
@@ -642,16 +642,16 @@ keeps running and schedules it keeps in step. `list_agents` and `list_history` e
 a declared agent carry `declared: {folder, id, paused, idle_stopped, failed}`; scheduler records of a
 file schedule carry `source: {kind: "file", folder, id, agent?}`, and `update_schedule`
 and `delete_schedule` refuse them (`read_only`). The overview adds `project_files`, those
-untrusted, invalid, missing, or with items awaiting approval, as `{folder, project, state, trusted, error?, pending}`. `note` says how a file reads that the owner should know, such as a container project's `project` ignored.
+untrusted, invalid, missing, or with items awaiting approval, as `{folder, project, state, trusted, error?, pending}`. `note` says how a file reads that the owner should know, such as a sandbox project's `project` ignored.
 
 | Method | Notes |
 |---|---|
-| `project_files {}` | `{files: [{folder, id, branch, project, hash, state, trusted, error?, note?, agents: [{id, name?, state, reason?, conversation_key?, manager?, provider, model?, effort?, manages, place?}], schedules: [{id, cron?, at?, timezone?, agent?, provider, reuse, cwd?}], pending: [{kind, id, agent?, schedule?}]}]}`: one per [project](#projects), read from its default branch, never a working tree. `folder` is its root, its repository's main checkout or a container project's clone; `id` its project, by which it is trusted, and `project` that project's record name (a container project's too, not its machine's), which follows a rename; `branch` where it is read, `REMOTE/BRANCH` as last fetched or a local branch with no remote. `state` `untrusted`, `invalid`, `missing` (trusted but gone or empty: nothing changes), or `trusted`. `trusted` says whether the project is trusted: a file that does not check is `untrusted` with an `error` in an untrusted folder (nobody can trust it until it checks) and `invalid` in a trusted one (the owner can untrust it); `missing` is always trusted. An agent's `running`, `starting`, `waiting`, `waiting_machine` (no place matches its `on`; `reason` says what it asks), `paused`, `idle_stopped` (its file lets it stop while idle, and a prompt starts it), `failed`, `superseded`, `awaiting_approval`, or `untrusted`; `manager` is its declared manager's id in the same file, absent at the top, `manages` says it leads a team, and `place` is where it runs, `host`, a machine's name, or with a coordinator another worker's place, absent until placed. A schedule prompts the declared `agent`, or starts `provider` in `cwd` (absolute: the file's `cwd` resolved inside the folder), new each run or with `reuse`; no prompt or brief is listed. A pending item carries its agent or schedule. All of it is the file `hash` names; while the file does not check or is missing, agents and schedules are those in effect, from their records, and `pending` is empty. Any client. |
+| `project_files {}` | `{files: [{folder, id, branch, project, hash, state, trusted, error?, note?, agents: [{id, name?, state, reason?, conversation_key?, manager?, provider, model?, effort?, manages, place?}], schedules: [{id, cron?, at?, timezone?, agent?, provider, reuse, cwd?}], pending: [{kind, id, agent?, schedule?}]}]}`: one per [project](#projects), read from its default branch, never a working tree. `folder` is its root, its repository's main checkout or a sandbox project's clone; `id` its project, by which it is trusted, and `project` that project's record name (a sandbox project's too, not its sandbox's), which follows a rename; `branch` where it is read, `REMOTE/BRANCH` as last fetched or a local branch with no remote. `state` `untrusted`, `invalid`, `missing` (trusted but gone or empty: nothing changes), or `trusted`. `trusted` says whether the project is trusted: a file that does not check is `untrusted` with an `error` in an untrusted folder (nobody can trust it until it checks) and `invalid` in a trusted one (the owner can untrust it); `missing` is always trusted. An agent's `running`, `starting`, `waiting`, `waiting_machine` (no place matches its `on`; `reason` says what it asks), `paused`, `idle_stopped` (its file lets it stop while idle, and a prompt starts it), `failed`, `superseded`, `awaiting_approval`, or `untrusted`; `manager` is its declared manager's id in the same file, absent at the top, `manages` says it leads a team, and `place` is where it runs, `host`, a sandbox's name, or with a coordinator another worker's place, absent until placed. A schedule prompts the declared `agent`, or starts `provider` in `cwd` (absolute: the file's `cwd` resolved inside the folder), new each run or with `reuse`; no prompt or brief is listed. A pending item carries its agent or schedule. All of it is the file `hash` names; while the file does not check or is missing, agents and schedules are those in effect, from their records, and `pending` is empty. Any client. |
 | `check_project_file {path}` | `{path, error}`: a `vendetta.toml` (an absolute path) as written in a working copy, checked as `project_files` checks the one on the default branch, its project folder the file's; `error` null when it checks. Trust is not looked at. Claude's Mod and omp's extension run it after their agent writes one. Any client. |
 | `trust_project {folder, trusted, hash?, project_id?}` | Trusts or stops trusting the project `folder`, any checkout of it, is in; with no `folder`, untrusts `project_id`. With a coordinator, its trust holds on every worker, and a change is refused `coordinator_unreachable` while it is down. Trusting takes `hash`, the file's as `project_files` showed it, and refuses with `changed` if the file differs, and a file that does not check. The owner and supervised plugins only (`owner_only` otherwise, with why). `{folder, id, trusted}`. |
 | `start_declared {folder, id}` | Starts a paused, idle-stopped, or failed declared agent again, resetting its backoff. Same callers. |
-| `approve_project_item {folder, kind, id, hash}` | Takes the file's `hash` as shown, as trusting does. Approves an agent or schedule (`kind` `agent` or `schedule`) a trusted file added since it was trusted, or in a shared container project changed since it was approved: until then it is listed in the file's `pending`, an added agent `awaiting_approval`, a changed one running as last approved. Same callers. |
-| `adopt_declared {folder, id, agent, hash}` | Binds declared agent `id` to `agent`, a running agent's handle, conversation key, or process key: of the declared provider, its conversation named, in the folder's machine or, for a host folder, in the folder, and no other declared agent. Allowed before trust, so trusting starts none beside it; `hash` as trusting takes it. A binding with another conversation keeps that one as superseded. `{folder, id, conversation_key}`. Same callers. |
+| `approve_project_item {folder, kind, id, hash}` | Takes the file's `hash` as shown, as trusting does. Approves an agent or schedule (`kind` `agent` or `schedule`) a trusted file added since it was trusted, or in a shared sandbox project changed since it was approved: until then it is listed in the file's `pending`, an added agent `awaiting_approval`, a changed one running as last approved. Same callers. |
+| `adopt_declared {folder, id, agent, hash}` | Binds declared agent `id` to `agent`, a running agent's handle, conversation key, or process key: of the declared provider, its conversation named, in the folder's sandbox or, for a host folder, in the folder, and no other declared agent. Allowed before trust, so trusting starts none beside it; `hash` as trusting takes it. A binding with another conversation keeps that one as superseded. `{folder, id, conversation_key}`. Same callers. |
 
 A declared agent refuses `rename_agent` (`named_in_file`), `close_idle_agent`,
 `delete_agent`, and `close_agent`, `resume_agent`, and quit commands (`/exit`, `/quit`)
@@ -702,7 +702,7 @@ idle and not exempt (past means the next check).
 | `ephemeral_agents {agents, ephemeral}` | Makes conversations named by conversation or process key ephemeral, or no longer: `{agents: [conversation_key], ephemeral}`, then `agents` and `history`. The owner's alone, as `keep_agents`; refuses the Master, and, changing nothing, a key no live agent or recorded conversation has (one to clear may be any ephemeral key). `vendetta agent ephemeral AGENT…` and `--off` call it. |
 | `auto_delete_plan {}` | What the next pass would delete, deleting nothing: `{enabled, after, ephemeral_after, delete: [entry], stay: [entry]}`, each `{conversation_key, title, project, provider, stopped_ms, ephemeral, deletes_ms?}`, stopped ephemeral conversations among them whether or not auto-delete is on, and each one staying with a `reason` (`recent`, `next_pass`, `kept`, `declared`, `live`, `master`, `manager`, `team` (one of its managers is running), `schedule`, `not_included`, `skipped`, `requested`: an earlier deletion request never finished, and auto-delete does not retry it; `unreadable`) and a `detail`. While auto-delete is off, `enabled: false` and what it would do once on; `error` when the configuration cannot be read. `vendetta agent auto-delete --dry-run` calls it. |
 
-Agents running in a [project machine](#project-machines) are listed too, under their
+Agents running in a [sandbox](#sandboxes) are listed too, under their
 own keys; see there for what differs.
 
 Agents running in a terminal outside every tmux server are listed too, unless
@@ -720,11 +720,11 @@ Schedule tools that change one schedule (`update_schedule`, `delete_schedule`,
 only while it is still current.
 
 `create_schedule` and `update_schedule` take `cwd` and `tmux_session`, or instead
-`project_id` with `place?`, `subdir?`, and `box?`: each run is then placed as `create_agent`
+`project_id` with `place?`, `subdir?`, and `host?`: each run is then placed as `create_agent`
 places a launch by record, in the checkout there, under the project's name, cloning one
 first as a job (waiting up to 240 s; a clone still going fails the run, and a later
 run starts there) and failing with the launch's refusal before anything starts. The
-record keeps `project_id`, `place`, `subdir`, and `box` and leaves `cwd` and `tmux_session` empty.
+record keeps `project_id`, `place`, `subdir`, and `host` and leaves `cwd` and `tmux_session` empty.
 They also take one of `cron`, `at`, or
 `on_demand: true` (no time of its own: it runs only through `run_schedule` or
 `trigger_schedule`), and one of `new: true` (a new agent each run), `reuse: true`
@@ -738,7 +738,7 @@ taken this way; a
 run that found it deleted or missing started another, and its receipt has
 `replaced: {session_id, reason}`, `reason` `deleted` or `missing`.
 With a [coordinator](#schedules), a project schedule's `place` may also name another
-worker's: `WORKER` (its host) or `WORKER/MACHINE`.
+worker's: `WORKER` (its host) or `WORKER/SANDBOX`.
 
 Additional methods, for any client:
 
@@ -755,16 +755,16 @@ Additional methods, for any client:
 | `read_agent_history {id, limit?, responses?, reasoning?}` | Up to 60 of the newest user prompts and exact final replies, oldest first: `{supported, messages:[{owner, text, ts_ms, key, response?, thinking?, anchor?, origin?}]}`. A Claude prompt delivered mid-turn, inside a tool result, is a prompt of its own, without Claude's line before it. A prompt whose text names its sender has `origin`, as `prompts` lists them: a team update `{kind:"worker", name:"Team update"}`, a plugin schedule's marked run `{kind:"schedule", name:<schedule id>}`; who sent the others, the `prompts` listing says while the worker remembers them. With `responses`, the agent's text between steps too, marked `response: true`. With `reasoning`, each readable thinking block too (OMP/Claude thinking text, Codex reasoning summaries), marked `response: true, thinking: true`, before its record's text. Reads a bounded transcript tail; tool text never appears. Each entry's text is at most 32 KiB; a final reply also has `anchor`, its reference anchor over all its text. |
 | `check_links {text}` | The `vendetta://` links in `text` (at most 256 KiB, the first 32 links) that surely open nothing: `{unresolved: [{link, reason}]}`. A chat link names no live or recorded conversation; a reply link's conversation has no such final among its whole history read; a page link names a page its running plugin neither publishes nor builds on request; any other `vendetta://` form is not one agents send. Unsure (a plugin not running, a history read past its newest 60 replies, the 2.5 s spent) passes. Claude's Mod and omp's extension run it on a final reply through `vendetta-harness-claude check-links` and `vendetta agent check-links`. |
 | `process_replaced {previous, current}` | Whether the core proves `previous` exited and `current` replaced it. |
-| `process_gone {process_key}` | `{gone, project_removed}`: whether the core proves that exact process exited (another boot, or its pid no longer runs with its start time; a machine's, asked in its machine, or gone with its project once that is no longer a container project), and whether its project's removal is why. Never inferred from a listing; a router deletes a chat whose agent and history are gone only with this proof. |
+| `process_gone {process_key}` | `{gone, project_removed}`: whether the core proves that exact process exited (another boot, or its pid no longer runs with its start time; a sandbox's, asked in its sandbox, or gone with its project once that is no longer a sandbox project), and whether its project's removal is why. Never inferred from a listing; a router deletes a chat whose agent and history are gone only with this proof. |
 | `idle_agent_status`, `close_idle_agent` | Inactivity checks and the guarded stop. |
 | `agent_info {id}` or `{conversation_key}` | What a live or recorded conversation's own records say, for a `list_agents` or `list_history` handle or a conversation key: `{id, conversation_key, provider, supported, as_of_ms, model:{id, name, provider, provider_name, effort, detail}, context:{used, window}, session:{input, output, cache_read, cache_write, reasoning, cost_usd, responses}, limits:[{name, scope, used_percent, window_minutes, resets_at_ms, as_of_ms}], plan, credits:{balance, unlimited}}`. `context` is in tokens; `session` sums every recorded response, `input` uncached and `reasoning` part of `output`; `limits` are the account's windows that have not reset since. `model.provider` is who serves the model when the harness serves several, and `provider_name` that vendor as apps show it. What the provider does not record is `null` (`limits` `[]`); nothing is estimated. Claude: root responses, the window from Claude Code's cached model catalog (or `[1m]`), and the plan; a live session's `cost_usd` comes from its Mod, and its limits from every reading there is, Claude Code's cache and each of the account's live sessions' Mod (read from every response): of a window's readings the highest, as of the newest, since use only grows until the window resets; a recorded one's `cost_usd` once it stopped, and the cached limits. Codex: turn settings and token counts, totals across resumes, limits, plan, and credits. OMP: model changes, thinking level, and per-response usage and cost; no window or limits. Other providers: `supported: false`. A transcript is read once, then only what it gains. |
 | `agent_commands {id}` or `{conversation_key}` | The slash commands a message can run in a live or recorded conversation, for the same handles as `agent_info`: `{id, conversation_key, provider, live, commands:[{name, description, hint, source}]}`, sorted by name. `name` is what follows the `/`; `hint` is the argument hint or `null`; `source` is `builtin`, `user`, `project`, `plugin`, `skill`, `mcp`, `extension`, or `prompt`. Built-ins that open a terminal picker or dialog, are terminal-only, quit, or sign in or out are left out, and so are aliases and Claude's `/new` and `/clear`. Claude: the session's own list from the Vendetta Mod (`live: true`), with argument hints from the vendored built-ins and the command and skill files; without a Mod to ask, the vendored built-ins and the files. OMP: the vendored built-ins, and with the Vendetta extension, its extension, prompt, and skill commands (`live: true`). Codex: the vendored built-ins. OMP and Codex take commands typed into their terminal, so an agent no tmux pane shows gets none; a recorded conversation resumes into one. Other providers: none. Read-only; nothing is kept. |
-| `start_master {}`, `confirm_master_start` | The Master's guarded launch from `[master.start]`, in Chats, in the Master's folder, which it makes when missing. `start_master` answers `{target, tmux_session_id, window, pane, server_key, project, created}`, `created` false for a Master already running; a person's Master, in their Chats machine, answers its `create_agent` receipt with `created`. |
+| `start_master {}`, `confirm_master_start` | The Master's guarded launch from `[master.start]`, in Chats, in the Master's folder, which it makes when missing. `start_master` answers `{target, tmux_session_id, window, pane, server_key, project, created}`, `created` false for a Master already running; a person's Master, in their Chats sandbox, answers its `create_agent` receipt with `created`. |
 | `alert {text, sound?, at_ms?, agent?}` | Sets an alert that sounds on the owner's app devices at `at_ms` (now when absent, at most a day ahead): `text` one line of 1 to 300 characters, `sound` `ping` (default), `chime`, `bell`, or `alarm`. Who it belongs to, first match wins: the agent among the caller and its ancestors, matched to a `list_agents` entry by pid and start time; the agent `agent` names, a conversation key (or a process key, read as its conversation) of a live agent or a recorded conversation, an unknown key ignored, never refused; the supervised plugin that calls; else the calling process. An agent's alert goes to that conversation's chat, any other to the root chat. At most 64 wait at once, in the worker's memory only: a restart loses them. Replies `{id, at_ms, conversation_key, origin}`, `conversation_key` `null` for the root chat. `vendetta alert` and `vendetta timer` (an alert set its duration ahead) call it, passing `VENDETTA_AGENT` as `agent`. |
 | `agent_key {}` | `{conversation_key}`: the conversation of the agent among the caller and its ancestors, found as for `alert`; refused outside every agent. `vendetta agent key` prints it, for an agent to pass as `VENDETTA_AGENT` to a script it starts detached. |
 | `alerts` | `{alerts: [{id, text, sound, conversation_key, origin, set_ms, at_ms, state, ended_ms?}]}`: every pending alert and the newest 64 that fired or were cancelled, `state` `pending`, `fired`, or `cancelled`, the most recently changed first (`ended_ms`, else `set_ms`). IDs are unique and increase in the order alerts were set, across restarts. Kept in memory only. Messaging reads it on each `alerts` event, past a baseline read when it starts, and hands on each change it has not seen: an alert set ten seconds or more ahead starts a timer, one that fires sounds, and one cancelled stops its timer. |
 | `prompts {conversation_key?}` | `{prompts: [{prompt, conversation_key, delivery?, cancellable?, changed_ms, origin, text_hash}]}`: what became of the prompts `send_message` accepted, every one still `waiting`, the newest 64 `read`, `dropped`, or `cancelled`, and the newest 64 without `delivery`, the most recently changed first. `origin` is `{kind, conversation_key?, name?}` as above; `text_hash` is the lowercase hex SHA-256 over the prompt's trimmed text, so a router can tell which prompt a transcript shows. With `conversation_key`, that conversation's alone, and also who sent its prompts others sent among the newest 1024 of them, which the worker saves in its state directory (`prompt-origins.json`: conversation keys, hashes, origins, and times, never text) and reads back after a restart; those have no `delivery`. Ids, states, and origins only, no text. `cancellable: true` marks a `waiting` one its harness still holds, which `cancel_prompt` can withdraw: Claude's Mod's, prompts and slash commands sent mid-turn. One typed into an agent's own input (Codex, omp) waits there and is not. |
-| `cancel_prompt {prompt}` | Withdraws a `cancellable` prompt by its `prompt` id before the agent reads it: its harness takes it out only while it still holds it, so it never reaches the agent, a held slash command never runs, and it reads `cancelled` (publishing `prompts`). `{prompt, cancelled: true}`, or `{prompt, cancelled: false, reason}` changing nothing, `reason` `unknown`, `read`, `dropped`, `cancelled`, `not_cancellable` (it waits where nothing takes it back), `gone` (its process ended), or `delivered` (its harness no longer held it: it is reaching the agent). An outcome the harness leaves unknown is an error and is never tried again. A machine's, `NAME:<id>` as `prompts` lists it, is withdrawn in its machine. The owner's and supervised plugins' alone. |
+| `cancel_prompt {prompt}` | Withdraws a `cancellable` prompt by its `prompt` id before the agent reads it: its harness takes it out only while it still holds it, so it never reaches the agent, a held slash command never runs, and it reads `cancelled` (publishing `prompts`). `{prompt, cancelled: true}`, or `{prompt, cancelled: false, reason}` changing nothing, `reason` `unknown`, `read`, `dropped`, `cancelled`, `not_cancellable` (it waits where nothing takes it back), `gone` (its process ended), or `delivered` (its harness no longer held it: it is reaching the agent). An outcome the harness leaves unknown is an error and is never tried again. A sandbox's, `NAME:<id>` as `prompts` lists it, is withdrawn in its sandbox. The owner's and supervised plugins' alone. |
 | `cancel_alert {id}` | Cancels a pending alert so it never sounds, and publishes `alerts`. Refuses one that fired or was cancelled, or an unknown ID. `vendetta alert --cancel ID` and the app's timer cancel call it. |
 | `live_set {content}` or `{update}`, with `agent?` | Shows the caller's Live Activity on the owner's iPhone: `content` starts or replaces it, `update` changes the one showing (each field given replaces, `clear` lists fields to remove). Content is `vendetta_kit::live::Content` (`docs/dev/plans/live-activities.md`): `title`, `subtitle`, `status {text, tone}`, `progress {value, total}`, `timer {ends}` or `{starts}` (ms), up to three `counters [{label, value}]`, `icon` (an SF Symbol name), `tone`. The caller is found as for `alert`, `agent` naming a live agent alone (an activity ends with its agent): an agent (`agent:KEY`), a plugin (`plugin:NAME`), else any process (`root`, one shared by every such process); each has one. At most 4 show at once. Replies the activity `{id, conversation_key?, origin, content, started_ms, updated_ms, state, ended_ms?, dismiss_ms?}`, `origin` its last setter's, and publishes `live`. Kept in memory only. `vendetta live start` and `update` call it, passing `VENDETTA_AGENT` as `agent`. |
 | `live_end {dismiss_after_ms?, agent?}` | Ends the caller's Live Activity, the caller found as for `live_set`; its last content stays on the lock screen `dismiss_after_ms` (at most 4 h), else leaves at once. An agent's also ends when `list_agents` no longer lists it live, and any after 7 h 55 min. `vendetta live end` calls it. |
@@ -821,30 +821,30 @@ neither list nor touch.
 | `canvas_color {project, color, person?}` | Gives any project, live or not, another of the 12 colors, 0 to 11, kept from then on (at most 500, those not live and oldest dropped first); `person` names another person's shared project. A name up to 256 bytes without control characters. Publishes `canvas`. |
 | `screen {id}` | The agent's visible terminal screen: `{id, cols, rows, lines, hash}`, `lines` rows of runs `{t, fg?, bg?, b?, d?, i?, u?, v?}` (text; colors `"0"` to `"15"` from the client's palette or `"#rrggbb"`; bold, dim, italic, underlined, inverse), at most 300 columns and 120 rows; `hash` changes with the screen. Rejects agents outside tmux (`no_terminal`). Untrusted terminal output, never kept. |
 
-## Project machines
+## Sandboxes
 
-A container project ([Machines](machines.md)) runs every
-agent in one container, the machine `NAME`, with a worker of its own. The host worker
-links each running machine and lists its agents and history beside its own; clients
-talk only to the host worker, with the methods above. Everything a machine reports is
-untrusted input from that machine.
+A sandbox project ([Sandboxes](sandboxes.md)) runs every
+agent in one container, the sandbox `NAME`, with a worker of its own. The host worker
+links each running sandbox and lists its agents and history beside its own; clients
+talk only to the host worker, with the methods above. Everything a sandbox reports is
+untrusted input from that sandbox.
 
-Inside a machine, `plugin_call` for a plugin its worker does not run, such as `vendetta
-diff`'s, waits for the host (40 s): the machine's worker publishes `host_call {call}`
+Inside a sandbox, `plugin_call` for a plugin its worker does not run, such as `vendetta
+diff`'s, waits for the host (40 s): the sandbox's worker publishes `host_call {call}`
 (topic `host_calls`), with the caller's work tree `top` and `branch` as its own git reads
 them, and the host's link reads it with `host_take {call}` and answers with `host_reply
 {call, result?, error?}`; with `host_calls {}`, `{calls}` the ones no host took, which a link
 asks once subscribed and after a `resync`, so a call announced while no link heard it is still
 answered. All three are only for the host's link. The host asks its own plugin
-with the caller's key wrapped as this machine's, `machine` its name, and `cwd` and `top`
+with the caller's key wrapped as this sandbox's, `sandbox` its name, and `cwd` and `top`
 only inside its clone; a call from no agent is refused. Shipped plugins with commands for
-machines register them inside one though no such plugin runs there.
+sandboxes register them inside one though no such plugin runs there.
 
-A container project's `vendetta.toml` is read on the host, from its repository's default
+A sandbox project's `vendetta.toml` is read on the host, from its repository's default
 branch (see [Project files](#project-files)); trusting and running it are the host's
-alone, so inside a machine `trust_project`, `approve_project_item`, and
+alone, so inside a sandbox `trust_project`, `approve_project_item`, and
 `start_declared` are refused and the reconciler never runs. `set_declared {keys}` (only for
-the host's link) tells the machine's worker which of its own process and conversation keys
+the host's link) tells the sandbox's worker which of its own process and conversation keys
 the host's project file declares, at most 2048, kept in memory and sent again every 30 s;
 its guards then refuse its agents stopping, quitting, renaming, idle-closing, resuming, or
 deleting one, as the host's do. The host applies its own guards to routed calls first.
@@ -855,24 +855,24 @@ deleting one, as the host's do. The host applies its own guards to routed calls 
 vendetta:machine:v1/<len>:<NAME>/<len>:<inner key>
 ```
 
-`<inner key>` is the machine worker's own process or conversation key. Every key the
-host reports for a machine agent is wrapped this way: `process_key`, `conversation_key`,
+`<inner key>` is the sandbox worker's own process or conversation key. Every key the
+host reports for a sandbox agent is wrapped this way: `process_key`, `conversation_key`,
 `managers`, team members, `prompts` entries' `conversation_key`, alert owners, and
-`transcript` events' `process_key`. A machine agent's conversation key is never equal to
+`transcript` events' `process_key`. A sandbox agent's conversation key is never equal to
 a host conversation key, even for the same provider session. `vendetta-protocol` has
-`machine_key(name, inner)`, `machine_identity(key) -> (name, inner)`, `key_provider(key)`
-(the provider of any process, conversation, or machine key), and `valid_machine_name`.
-`process_identity` returns `None` for a machine key: its pid, boot, and start time
+`sandbox_key(name, inner)`, `sandbox_identity(key) -> (name, inner)`, `key_provider(key)`
+(the provider of any process, conversation, or sandbox key), and `valid_sandbox_name`.
+`process_identity` returns `None` for a sandbox key: its pid, boot, and start time
 describe nothing on the host. Names are 1 to 63 of `a-z 0-9 _ . -`, starting with a
 letter or digit.
 
 ### Entries
 
-`list_agents`, `list_history`, and `overview` entries of a machine agent carry `machine`,
+`list_agents`, `list_history`, and `overview` entries of a sandbox agent carry `sandbox`,
 absent for the host's own:
 
 ```json
-"machine": {"name": "groceries", "state": "running", "pid": 170,
+"sandbox": {"name": "groceries", "state": "running", "pid": 170,
             "pane": "%3", "window": "@1", "session": "$0", "host_pane": "%41"}
 ```
 
@@ -882,125 +882,125 @@ absent for the host's own:
   writes are refused); `unavailable` (the container runtime cannot be used); `updating`
   (its container is being made again on a new image, its volumes kept: its
   conversations are exited, and writes and resumes are refused until it runs).
-- `pid`, `pane`, `window`, `session`: the machine's own process and tmux, meaningless
-  on the host. `host_pane`: the host tmux pane attached to the machine's tmux in the
+- `pid`, `pane`, `window`, `session`: the sandbox's own process and tmux, meaningless
+  on the host. `host_pane`: the host tmux pane attached to the sandbox's tmux in the
   project's `Agents` window, or `null` when none is open.
 - The entry's own `pid` is `0` and its host tmux fields (`pane`, `pane_index`, `window`,
   `window_index`, `window_name`, `tmux_session_id`) are empty and `sessions` is `[]`, so
-  nothing that matches agents by pane or pid confuses a machine agent with a host one or
-  with another agent of the same machine. `project` is the host project. `vendetta-protocol`'s
-  `AgentInfo` has it as `machine: Option<Machine>`.
-- A machine agent's exit reaches `list_agents` and `list_history` together: once
+  nothing that matches agents by pane or pid confuses a sandbox agent with a host one or
+  with another agent of the same sandbox. `project` is the host project. `vendetta-protocol`'s
+  `AgentInfo` has it as `sandbox: Option<Sandbox>`.
+- A sandbox agent's exit reaches `list_agents` and `list_history` together: once
   `list_agents` no longer lists it, its `list_history` entry reads `exited`.
-- `list_history` entries from the host's copy (a stopped machine's) have `detail: ""`,
+- `list_history` entries from the host's copy (a stopped sandbox's) have `detail: ""`,
   as the host keeps no replies.
 
 | Method | Notes |
 |---|---|
-| `list_machines` | `{machines: [{name, state, project, repo, image, image_current, memory, agents, error?, outdated, os, tags, box, attached}], host: {os, tags}}`, every configured machine (`box` the box it runs on, `null` for this computer; `attached` true for a machine of a box's own Vendetta, whose image reads current): `state` as above, or `absent` (configured, not created); `image_current` whether it runs the image `vendetta machine image build` made or pulled last and that image is this install's; `memory` its limit; `agents` how many live agents it has; `error` why it is `unavailable` or `unreachable`; `os` (`linux` for every machine) and `tags`, which [project files](#project-files) select places by. `host` is this worker's own `{os, tags}`, the place `host`. Any client. |
+| `list_sandboxes` | `{sandboxes: [{name, state, project, repo, image, image_current, memory, agents, error?, outdated, os, tags, host, attached}], host: {os, tags}}`, every configured sandbox (`host` the host it runs on, `null` for this host; `attached` true for a sandbox of a host's own Vendetta, whose image reads current): `state` as above, or `absent` (configured, not created); `image_current` whether it runs the image `vendetta sandbox image build` made or pulled last and that image is this install's; `memory` its limit; `agents` how many live agents it has; `error` why it is `unavailable` or `unreachable`; `os` (`linux` for every sandbox) and `tags`, which [project files](#project-files) select places by. `host` is this worker's own `{os, tags}`, the place `host`. Any client. |
 
 ### Methods
 
-Every agent method above works for a machine agent: the host forwards it to the
-machine, after its own caller checks, and the machine's worker applies the same guards
-as for its own agents. `list_agents`, `list_history`, `teams`, `prompts` (a machine's
+Every agent method above works for a sandbox agent: the host forwards it to the
+sandbox, after its own caller checks, and the sandbox's worker applies the same guards
+as for its own agents. `list_agents`, `list_history`, `teams`, `prompts` (a sandbox's
 prompt ids are strings, `NAME:<id>`, and their `origin` has no `conversation_key`), and `overview` merge the host's entries with each
-machine's. The `alerts` and auto-delete cover the host's own agents only.
+sandbox's. The `alerts` and auto-delete cover the host's own agents only.
 
-- `create_agent` in a machine project starts the machine if it is stopped, starts the
-  agent inside it on the machine's clone of the project (a `cwd` must be inside the
-  clone), and opens the host attach pane if none is open. Its receipt is the machine's,
-  keys wrapped, with `machine`. A schedule in a machine project starts a new agent there
+- `create_agent` in a sandbox project starts the sandbox if it is stopped, starts the
+  agent inside it on the sandbox's clone of the project (a `cwd` must be inside the
+  clone), and opens the host attach pane if none is open. Its receipt is the sandbox's,
+  keys wrapped, with `sandbox`. A schedule in a sandbox project starts a new agent there
   each run and prompts it, through the worker; `reuse` and exact-session schedules are
-  refused (`machine_unsupported`).
-- `resume_agent` of a machine conversation starts the machine if it is stopped. Its
-  receipt adds `machine`, `conversation_key`, and the resumed agent's `process_key`
+  refused (`sandbox_unsupported`).
+- `resume_agent` of a sandbox conversation starts the sandbox if it is stopped. Its
+  receipt adds `sandbox`, `conversation_key`, and the resumed agent's `process_key`
   (`null` if it was not listed within 20 s).
-- `read_agent_messages` for a machine agent never has `image_refs`: the machine loads
+- `read_agent_messages` for a sandbox agent never has `image_refs`: the sandbox loads
   every referenced image itself, under the same rules and bounds, and returns it in
-  `images`; when that fails, the message has `images_error`, why, and no images. A final reply's `final_reference` has `machine`; `read_final` reads it
-  through that machine, and the host never opens its `path`.
-- `send_image` to a machine agent whose provider takes no native images (Claude) writes
-  each image as a private file inside the machine, kept 24 hours, and sends the prompt
-  naming them, as messaging does for a local agent. Messaging sends a machine agent's
+  `images`; when that fails, the message has `images_error`, why, and no images. A final reply's `final_reference` has `sandbox`; `read_final` reads it
+  through that sandbox, and the host never opens its `path`.
+- `send_image` to a sandbox agent whose provider takes no native images (Claude) writes
+  each image as a private file inside the sandbox, kept 24 hours, and sends the prompt
+  naming them, as messaging does for a local agent. Messaging sends a sandbox agent's
   photos with `send_image` whatever its provider; it never writes a file for one.
-- Deleting a machine conversation (`plan_history_deletion`, `delete_history`,
-  `delete_agent`, auto-delete) deletes its entry in the machine; the host settles its
+- Deleting a sandbox conversation (`plan_history_deletion`, `delete_history`,
+  `delete_agent`, auto-delete) deletes its entry in the sandbox; the host settles its
   topics and chats as for its own.
 
 | Method | Notes |
 |---|---|
-| `read_agent_file_image {id, path}` | For a machine agent: the image at `path`, an absolute path inside the machine, as `{id, image: {mime_type, data}}`, base64, validated as an image, at most 8 MiB. Messaging's `/photo PATH` uses it for machine agents; for a host agent it is refused, as messaging reads host files itself. Never retried. |
-| `read_agent_page {id, page}` | For a machine agent: the page `page` (its file name without `.html`, the name a `?page=` link or `file://` link to the machine's pages folder gives) as `{id, page, data}`, base64 HTML, at most the pages size limit, from the machine's own pages folder only. Messaging writes it to the host's pages folder as `NAME--<page>.html` and links that. |
+| `read_agent_file_image {id, path}` | For a sandbox agent: the image at `path`, an absolute path inside the sandbox, as `{id, image: {mime_type, data}}`, base64, validated as an image, at most 8 MiB. Messaging's `/photo PATH` uses it for sandbox agents; for a host agent it is refused, as messaging reads host files itself. Never retried. |
+| `read_agent_page {id, page}` | For a sandbox agent: the page `page` (its file name without `.html`, the name a `?page=` link or `file://` link to the sandbox's pages folder gives) as `{id, page, data}`, base64 HTML, at most the pages size limit, from the sandbox's own pages folder only. Messaging writes it to the host's pages folder as `NAME--<page>.html` and links that. |
 
 ### Navigation
 
-A machine agent has no host pane of its own: the project's `Agents` window holds one
-host pane attached to the machine's tmux, and the machine selects the agent's pane in
-it. A client opens a machine agent in two steps: `focus_machine_agent`, then its usual
+A sandbox agent has no host pane of its own: the project's `Agents` window holds one
+host pane attached to the sandbox's tmux, and the sandbox selects the agent's pane in
+it. A client opens a sandbox agent in two steps: `focus_sandbox_agent`, then its usual
 navigation to the returned host pane, with the exact IDs and its own tmux client.
 
 | Method | Notes |
 |---|---|
-| `focus_machine_agent {id}` or `{process_key}` | For a machine agent (a `list_agents` handle, or its wrapped `process_key`): makes sure the attach pane exists, opening it in the host project's `Agents` window (creating the window, at index 0, if needed) when none is open or it died, then selects and zooms the agent's pane inside the machine. `{id, process_key, host_pane, tmux_session_id, window, window_index, created}`: the host tmux pane, session, and window to navigate to, and whether the pane was opened now. Never changes a host client's selection: the caller navigates. The owner, supervised plugins, and callers no agent runs; refused for an agent. Refused with `machine_stopped`, `machine_unreachable`, or `machine_unavailable`, and with an ordinary error for a host agent. `vendetta agent-focus --agent KEY` calls it, then focuses the pane as for any agent. |
+| `focus_sandbox_agent {id}` or `{process_key}` | For a sandbox agent (a `list_agents` handle, or its wrapped `process_key`): makes sure the attach pane exists, opening it in the host project's `Agents` window (creating the window, at index 0, if needed) when none is open or it died, then selects and zooms the agent's pane inside the sandbox. `{id, process_key, host_pane, tmux_session_id, window, window_index, created}`: the host tmux pane, session, and window to navigate to, and whether the pane was opened now. Never changes a host client's selection: the caller navigates. The owner, supervised plugins, and callers no agent runs; refused for an agent. Refused with `sandbox_stopped`, `sandbox_unreachable`, or `sandbox_unavailable`, and with an ordinary error for a host agent. `vendetta agent-focus --agent KEY` calls it, then focuses the pane as for any agent. |
 
-Several host clients may show the attach pane at once; they share the machine's
-selection, so the newest `focus_machine_agent` wins in all of them.
+Several host clients may show the attach pane at once; they share the sandbox's
+selection, so the newest `focus_sandbox_agent` wins in all of them.
 
 ### Refused
 
 A refusal is an error response whose text starts with its reason code and `: `, then a
-sentence for people. Nothing was sent to the machine, so it is never uncertain:
+sentence for people. Nothing was sent to the sandbox, so it is never uncertain:
 
 | Reason | When |
 |---|---|
-| `machine_stopped` | A write to an agent of a stopped machine (resume and create start it instead). |
-| `machine_unreachable` | Any call to a machine whose link is down. Nothing is queued. |
-| `machine_unavailable` | The container runtime cannot be used; nothing starts it. |
-| `machine_updating` | The machine is being made again on a new image; nothing starts it until it runs. |
-| `machine_unsupported` | What machines do not do: `placement: "terminal"`; the Master or a Master project; session profiles (`bind_session_profile`, provider-tagged profiles); a provider the machine's image lacks; a reusing or
-exact-session schedule; a team across the boundary (a host manager with machine members, or a machine manager with host or other machines' members: a manager runs inside the machine with members there); a key of one machine in a call about another; interactive preview input. |
+| `sandbox_stopped` | A write to an agent of a stopped sandbox (resume and create start it instead). |
+| `sandbox_unreachable` | Any call to a sandbox whose link is down. Nothing is queued. |
+| `sandbox_unavailable` | The container runtime cannot be used; nothing starts it. |
+| `sandbox_updating` | The sandbox is being made again on a new image; nothing starts it until it runs. |
+| `sandbox_unsupported` | What sandboxes do not do: `placement: "terminal"`; the Master or a Master project; session profiles (`bind_session_profile`, provider-tagged profiles); a provider the sandbox's image lacks; a reusing or
+exact-session schedule; a team across the boundary (a host manager with sandbox members, or a sandbox manager with host or other sandboxes' members: a manager runs inside the sandbox with members there); a key of one sandbox in a call about another; interactive preview input. |
 
-A request already written when a machine's link ends is **uncertain**, as for any
+A request already written when a sandbox's link ends is **uncertain**, as for any
 connection, and is never repeated. The host never answers it: it ends the caller's
 whole control connection, so `Client` returns `Uncertain`, as when the worker itself
 goes away. Everything on that connection ends with it: requests sent after it go
 unanswered (treat them as uncertain too), and its handles, subscription, held alerts,
 and offered actions are gone. Reconnect, `hello` again, subscribe again, and list again
-for new handles. A failure before the request reached the machine, a refusal included,
+for new handles. A failure before the request reached the sandbox, a refusal included,
 is an error response and leaves the connection open.
 
-A paused machine reads `state: "unreachable"` with an `error` saying it is paused in
-`list_machines`, and calls about its agents are refused up front with
-`machine_unreachable`; a call written in the moment before the worker saw the pause
+A paused sandbox reads `state: "unreachable"` with an `error` saying it is paused in
+`list_sandboxes`, and calls about its agents are refused up front with
+`sandbox_unreachable`; a call written in the moment before the worker saw the pause
 (up to two seconds) is uncertain.
 
 ### Events
 
-A machine's `agents`, `history`, `transcript`, `prompts`, `alerts`, and `teams` events
-reach subscribers as the host's own, `transcript` with its key wrapped; a machine's
-`resync`, or its link restarting, is `resync`. `machines` comes when a machine's state,
-link, or runtime changes, followed by `agents` and `history`. The host derives a machine
+A sandbox's `agents`, `history`, `transcript`, `prompts`, `alerts`, and `teams` events
+reach subscribers as the host's own, `transcript` with its key wrapped; a sandbox's
+`resync`, or its link restarting, is `resync`. `sandboxes` comes when a sandbox's state,
+link, or runtime changes, followed by `agents` and `history`. The host derives a sandbox
 agent's alerts from the merged list, as for its own, so mutes, holds, and the relay apply.
 
 ## People and shares
 
-Each person on the computer has a full Vendetta, all under the admin's account: the
+Each person on the host has a full Vendetta, all under the admin's account: the
 **admin**'s own, and each [person](people.md)'s, whose agents run only in their
-container projects. A person shares a
-[container project](machines.md), every conversation of it now and later, with another
+sandbox projects. A person shares a
+[sandbox project](sandboxes.md), every conversation of it now and later, with another
 person, who then has it in full: they read, prompt, answer, interrupt, resume, and start
-agents in it. Stopping, deleting, and the machine itself stay with the sharer. Only whole
-container projects are shared; there is one kind of share and one level of access, so
+agents in it. Stopping, deleting, and the sandbox itself stay with the sharer. Only whole
+sandbox projects are shared; there is one kind of share and one level of access, so
 shares carry neither a kind nor a role.
 
 ### Instance links
 
-Workers reach each other on this computer only, over Unix sockets in a private folder,
+Workers reach each other on this host only, over Unix sockets in a private folder,
 `$XDG_RUNTIME_DIR/vendetta/links/SERVER/CALLER.sock` (0700 folders, 0600 sockets): each
 worker serves one socket per person it knows, and the socket a connection arrives on
 names the caller. Only Vendetta's own processes run on the host under this account;
-machines see none of these folders. Both ends check the peer is this account
+sandboxes see none of these folders. Both ends check the peer is this account
 (`SO_PEERCRED`), and a hello must name the person its socket serves. The admin knows
 people from its `instances.json`; a person knows the admin from their `[person]` and
 everyone else from the admin's link.
@@ -1024,13 +1024,13 @@ only these, with the caller's shares applied:
 - `chat_people`, `person_notes`, and `add_person_note` for a conversation shared with it
   ([Notes between people](#notes-between-people)), the note written as the caller;
 - from the admin only: `directory {people}` (to people), `projects {}` (project names
-  and machine states, never chats), `pair {}` (a pairing code of this person's app),
+  and sandbox states, never chats), `pair {}` (a pairing code of this person's app),
   `jobs {}`, and the
-  [container project](#container-projects) methods; to the admin only, from a person:
-  `proxy_target {machine}`, which makes that machine a [Claude proxy](#claude-proxy) and
+  [sandbox project](#sandbox-projects) methods; to the admin only, from a person:
+  `proxy_target {sandbox}`, which makes that sandbox a [Claude proxy](#claude-proxy) and
   [git proxy](#git-proxy) target of theirs before its container exists, `{claude, git,
   git_served, claude_login}` (each folder, whether the admin's git proxy serves, and
-  whether the [resolver](#sharing) gives this machine the admin's Claude login, which its
+  whether the [resolver](#sharing) gives this sandbox the admin's Claude login, which its
   container's environment takes when made); `sharing_for {}`, `{sharing: [item],
   project_sharing: {PROJECT: [item]}}`, what the admin gives them, each item as
   `people_overview`'s with `here` false; and
@@ -1038,15 +1038,15 @@ only these, with the caller's shares applied:
   people who take them. The
   instance runs them as itself; they take names, URLs, and choices, never commands.
 
-Everything a link says is untrusted input, as a machine's is: keys wrapped with the
+Everything a link says is untrusted input, as a sandbox's is: keys wrapped with the
 link's person, sizes bounded, events only rereads. A request written when a link ends is
-uncertain: the worker ends its caller's connection unanswered, as for a machine, and
+uncertain: the worker ends its caller's connection unanswered, as for a sandbox, and
 never repeats it.
 
 ### Notes between people
 
 A message in a shared chat that mentions a person of it is a note for the chat's people,
-never the agent: no prompt, transcript, or machine carries it. The sharer's worker keeps
+never the agent: no prompt, transcript, or sandbox carries it. The sharer's worker keeps
 each chat's notes, the newest 200, 4,000 characters each, in `person-notes/` in its state
 folder (0600), never logged, and removes them with the chat. Only supervised plugins call
 these; a peer conversation's go to its sharer, the note written as the person the link's
@@ -1089,7 +1089,7 @@ keeps or logs what a call carries, and nothing is retried.
 vendetta:peer:v1/<len>:<person>/<len>:<inner key>
 ```
 
-The inner key is the sharer's own, a machine key. `vendetta-protocol` has `peer_key`,
+The inner key is the sharer's own, a sandbox key. `vendetta-protocol` has `peer_key`,
 `peer_identity`, and `valid_person_name`; `key_provider` reads any key, and
 `process_identity` is `None` for a peer key. A person's `teams` adds the teams of what
 is shared with them, keys wrapped so, without their `choices`. Entries of a shared agent or conversation
@@ -1101,7 +1101,7 @@ is shared with them, keys wrapped so, without their `choices`. Entries of a shar
 ```
 
 `state` is `linked` or `unreachable` (the entry shows the last state reported, history
-comes from a kept copy without replies, and writes are refused). `machine` is the
+comes from a kept copy without replies, and writes are refused). `sandbox` is the
 sharer's; its `host_pane` is `null`, `pid` is 0, and host tmux fields are empty.
 `vendetta://conversation/HASH` links match either key. The sharer's own entries carry
 `shares: [{id, person, name}]`. A final reference from another person
@@ -1116,7 +1116,7 @@ sending.
 |---|---|
 | Listings, `agent_info`, `read_agent_messages`, `read_agent_history`, `read_agent_progress`, `read_agent_todos`, `read_agent_question`, `read_final`, `read_agent_page`, `read_agent_file_image`, `screen`, `prompts`, `agent_commands`, `wait_for_agent` | yes |
 | `send_message`, `send_image`, `answer_agent_question`, `interrupt_agent`, `resume_agent`, `create_agent` | yes |
-| Stopping (`/exit` and the like, `close_agent`), deleting, renaming, keeping, teams, approvals, machines, schedules, project files, the sharer's mutes | no |
+| Stopping (`/exit` and the like, `close_agent`), deleting, renaming, keeping, teams, approvals, sandboxes, schedules, project files, the sharer's mutes | no |
 
 `create_agent {person, project, provider?, name?, model?, effort?}` starts an agent in a
 project `person` shares with the caller (`vendetta agent create --person`). The receiver's own mutes of a shared agent are theirs and silence only
@@ -1126,9 +1126,9 @@ project. Each person's worker derives alerts for the shared agents it lists, as 
 own; an agent's `alert` and `timer` reach the sharer only. The sharer's auto-delete and
 deletions apply, and a deleted conversation leaves every receiver.
 
-A person makes at most 4 calls into one of the sharer's machines at once, and all
+A person makes at most 4 calls into one of the sharer's sandboxes at once, and all
 people together 8, so the owner keeps the rest of its link; more are refused
-(`machine_busy`), as is a call while every channel of the link is busy, which leaves the
+(`sandbox_busy`), as is a call while every channel of the link is busy, which leaves the
 calls in flight alone. `wait_for_agent` across a share waits at most 30 seconds.
 A
 worker serves only the people in its directory, at most 16 connections at once from each
@@ -1154,7 +1154,7 @@ Vendetta: from "Ana" (agent "Shopper").
 
 The line is the sender's durable record: history reads it back from the first line
 only, in exactly this form, and clients show the text below it. In every prompt to a
-machine agent, shared or not, any line of the text that starts, after spaces, with
+sandbox agent, shared or not, any line of the text that starts, after spaces, with
 `Vendetta: from` in any case (zero-width characters left out) is sent as a quote, `> `
 before it; a line ends at a line feed, a carriage return, a vertical tab, a form feed,
 U+0085, U+2028, or U+2029. So no text passes for
@@ -1168,20 +1168,20 @@ escaping.
 ### Methods
 
 "Owner callers" are the chooser, supervised plugins, and callers no agent runs; "host
-agents" adds the person's own agents (a machine's agents reach only their machine).
-Refusals start with a reason code and `: `, as machines' do: `share_none`, `sharer_only`
-(only the sharer does that), `share_revoked`, `machine_busy`, `peer_unreachable`, `peer_unsupported`, `not_container`, `not_git`,
+agents" adds the person's own agents (a sandbox's agents reach only their sandbox).
+Refusals start with a reason code and `: `, as sandboxes' do: `share_none`, `sharer_only`
+(only the sharer does that), `share_revoked`, `sandbox_busy`, `peer_unreachable`, `peer_unsupported`, `not_sandbox`, `not_git`,
 `admin_only`, `contained` (a person's worker never runs anything on the host).
 
 | Method | Callers | Notes |
 |---|---|---|
 | `people {}` | any | `{me: {name, display_name, admin}, people: [{name, display_name, admin, state}]}`, `state` `linked` or `unreachable`. Names only. |
 | `shares {}` | owner callers, host agents | `{given: [{id, project, person, name, created_ms}], received: [{id, project, by, person, state}]}`. |
-| `share {project, person}` | owner callers, host agents | Shares a container project in full. Refuses `not_container`, an unknown person, and oneself; sharing the same again gives the same share back. `{share}`. Kept in `shares.json`. `vendetta share` calls these. |
+| `share {project, person}` | owner callers, host agents | Shares a sandbox project in full. Refuses `not_sandbox`, an unknown person, and oneself; sharing the same again gives the same share back. `{share}`. Kept in `shares.json`. `vendetta share` calls these. |
 | `unshare {id}` | owner callers, host agents | The sharer's. `{unshared: id}`. |
 | `leave_share {id}` | owner callers, host agents | The receiver's: ends the share at the sharer's. `{left: id}`. |
 
-A share ends when its project stops being a container project or its person is removed.
+A share ends when its project stops being a sandbox project or its person is removed.
 
 ### People
 
@@ -1189,15 +1189,15 @@ Admin only (`admin_only` elsewhere). Callers: owner callers, all of them; the ad
 agents, the reads (`people_overview`, `sharing_sources`, `sharing_search`), the `people_*`
 methods, and `sharing_set` for `skill:` only. `sharing_set` for `claude`, `git`, `voice`,
 `mcp:`, `vault:`, and `item:` is the owner's (`owner_only` for an agent): each acts with
-the owner's credentials. A machine's agents get `machine_unsupported`. On a person's worker,
+the owner's credentials. A sandbox's agents get `sandbox_unsupported`. On a person's worker,
 `people_overview` answers their own view. The design and every field's rules are
 [People and sharing](dev/plans/sharing.md); `vendetta people` and `vendetta share` call
 these. None needs root.
 
 | Method | Notes |
 |---|---|
-| `people_overview {}` | `{me, everyone, host, people, projects, available, jobs}`: `me` `{name, display_name, admin, line, projects: [{name, container, state?, folder?, shared_with: [{person, display_name, share}]}]}`; `everyone` `{sharing: [item], line}`; each person `{name, display_name, status, setup, outdated, master, master_off_confirm, address, fix, account, line, projects: [{name, owner, shared_with_me?, share?, state}], project_sharing: {PROJECT: [item]}, sharing: [item]}`; `projects` `{PROJECT: [item]}` for the admin's container projects; `available` `{claude, git, voice, skills, passwords}`; `jobs` as `jobs`. `status` `online`, `offline`, `setting_up`, or `removing`; `address` `{state: "live"\|"fix"\|"offline", url}`; `fix` `{title, steps: [{label, detail?, url?, copy?}], note?}` or `null`. An item: `{what, kind, title, detail, sources: ["everyone"\|"person"\|"project"], here, state: "ok"\|"own"\|"unavailable"\|"gone", restart: [PROJECT], always?, login?}`; a Claude item's `login` `{uses, here?, default, choose}` (`own` or `coordinator`: the source it uses, the one named on this list's own target, the worker's default; `choose` while joined to a coordinator or a source is named); `host` `{sharing: [item]}`, this worker's own agents; `host` and each of the admin's `projects` start with an `always` Claude item (no switch, only its source) while `choose` would be true. On a person's worker: `{me, admin: {name, display_name, sharing, project_sharing}, people: [{name, display_name, status, projects}]}`. |
-| `sharing_set {to, what, on}` | `to` `everyone`, `host` (the worker's own agents: skills, tools, and Claude's source only), `person:NAME`, `project:NAME`, or `project:PERSON/NAME`; `what` `claude` (`claude@own`, `claude@coordinator`: from that source; `claude` alone, the worker's `[claude] login`), `git`, `voice`, `skill:NAME`, `mcp:NAME`, `tool:SERVER/TOOL` (another gateway's `NAME@PROVIDER`), `vault:SCHEME://VAULT`, or `item:SCHEME://VAULT/ITEM` (names or ids; ids are kept). At once, no job; a session gets a changed tool at once, and its first or loses its last on its own reload, once idle ([shared skills](#shared-skills-and-mcp-tools)). `{entry: {to, what}, on}`. Refuses `sharing_not_here` (Claude or Git on the admin's project, Voice on any project), `sharing_chats` (a person's Chats), `sharing_unknown`, `sharing_busy`, `secrets_ambiguous`, `not_container`. |
+| `people_overview {}` | `{me, everyone, host, people, projects, available, jobs}`: `me` `{name, display_name, admin, line, projects: [{name, sandbox, state?, folder?, shared_with: [{person, display_name, share}]}]}`; `everyone` `{sharing: [item], line}`; each person `{name, display_name, status, setup, outdated, master, master_off_confirm, address, fix, account, line, projects: [{name, owner, shared_with_me?, share?, state}], project_sharing: {PROJECT: [item]}, sharing: [item]}`; `projects` `{PROJECT: [item]}` for the admin's sandbox projects; `available` `{claude, git, voice, skills, passwords}`; `jobs` as `jobs`. `status` `online`, `offline`, `setting_up`, or `removing`; `address` `{state: "live"\|"fix"\|"offline", url}`; `fix` `{title, steps: [{label, detail?, url?, copy?}], note?}` or `null`. An item: `{what, kind, title, detail, sources: ["everyone"\|"person"\|"project"], here, state: "ok"\|"own"\|"unavailable"\|"gone", restart: [PROJECT], always?, login?}`; a Claude item's `login` `{uses, here?, default, choose}` (`own` or `coordinator`: the source it uses, the one named on this list's own target, the worker's default; `choose` while joined to a coordinator or a source is named); `host` `{sharing: [item]}`, this worker's own agents; `host` and each of the admin's `projects` start with an `always` Claude item (no switch, only its source) while `choose` would be true. On a person's worker: `{me, admin: {name, display_name, sharing, project_sharing}, people: [{name, display_name, status, projects}]}`. |
+| `sharing_set {to, what, on}` | `to` `everyone`, `host` (the worker's own agents: skills, tools, and Claude's source only), `person:NAME`, `project:NAME`, or `project:PERSON/NAME`; `what` `claude` (`claude@own`, `claude@coordinator`: from that source; `claude` alone, the worker's `[claude] login`), `git`, `voice`, `skill:NAME`, `mcp:NAME`, `tool:SERVER/TOOL` (another gateway's `NAME@PROVIDER`), `vault:SCHEME://VAULT`, or `item:SCHEME://VAULT/ITEM` (names or ids; ids are kept). At once, no job; a session gets a changed tool at once, and its first or loses its last on its own reload, once idle ([shared skills](#shared-skills-and-mcp-tools)). `{entry: {to, what}, on}`. Refuses `sharing_not_here` (Claude or Git on the admin's project, Voice on any project), `sharing_chats` (a person's Chats), `sharing_unknown`, `sharing_busy`, `secrets_ambiguous`, `not_sandbox`. |
 | `sharing_set {to, what: "claude", login}` | owner callers | Where `to`'s Claude login comes from: `own`, `coordinator`, or `default`, named on `to`'s own entry (one that took Claude from a wider entry gets one of its own; `host` and the admin's projects, which always have Claude, keep only the source). `{entry, login}`. |
 | `sharing_sources {kind, to}` | `kind` `skill`, `mcp`, or `vault`: `{plugin: "running"\|"unavailable", items: [{what, title, detail, state: "ok"\|"refused"\|"failed"\|"own"\|"locked", reason?, on, sources}]}`. |
 | `sharing_search {query, to, limit?}` | `{items: [{what, title, detail, on}]}`: the admin's provider's items by title, at most 50 (20 by default), `what` `item:SCHEME://VAULT_ID/ITEM_ID`; never a value. |
@@ -1206,28 +1206,28 @@ these. None needs root.
 | `people_rename {name, display_name}` | `{name, display_name}`. |
 | `people_master {name, on}` | A job (`people_update`): their own Master on or off. |
 | `people_update {name?}` | A job: their configuration and workers on the admin's install. |
-| `people_remove_plan {name}` | `{plan, lines}`: what goes, as `people remove` lists it, first that their home goes with their conversations, chats, devices, and container projects. |
+| `people_remove_plan {name}` | `{plan, lines}`: what goes, as `people remove` lists it, first that their home goes with their conversations, chats, devices, and sandbox projects. |
 | `people_remove {plan}` | A job, only while the plan is unchanged; their sharing entries go with them. |
 
 ### Sharing
 
 What the admin gives people and projects is one store, `sharing.json` in the admin's state
 (0600, its own lock): entries `{to, what}`, each a grant, none taking away. `to`:
-`everyone` (every person, later ones too, and every container project, the admin's
-included), `person:NAME` (every container project of theirs, their Master's included, and
+`everyone` (every person, later ones too, and every sandbox project, the admin's
+included), `person:NAME` (every sandbox project of theirs, their Master's included, and
 their worker), or a project, `project:NAME` (the admin's) or `project:PERSON/NAME`. `what`:
 `claude`, `git`, `voice`, `skill:NAME`, `mcp:NAME`, `vault:SCHEME://VAULT_ID`, or
 `item:SCHEME://VAULT_ID/ITEM_ID`. A new person gets `claude`, `git`, and `voice`.
 
-The resolver gives a container Everyone's entries, then its owner person's, then its own;
+The resolver gives a sandbox Everyone's entries, then its owner person's, then its own;
 a person, Everyone's and theirs. The [Claude proxy](#claude-proxy)'s and
 [git proxy](#git-proxy)'s targets, [services for people](#services-for-people) (`voice`),
-[shared skills and tools](#shared-skills-and-mcp-tools), and [secrets](#machines-and-people)
+[shared skills and tools](#shared-skills-and-mcp-tools), and [secrets](#sandboxes-and-people)
 read it, each per target; nothing else decides what a person or project gets. An agent in a
 project shared with someone gets that project's list, whoever started it. Rules and
 shapes: [People and sharing](dev/plans/sharing.md).
 
-### Container projects
+### Sandbox projects
 
 The person's own, or with `person` (admin only) another person's, carried out by that
 person's worker over the link. Owner callers and host agents, except removal (owner
@@ -1235,24 +1235,24 @@ callers).
 
 | Method | Notes |
 |---|---|
-| `container_projects {person?}` | `{projects: [{name, state, repo, origin, image_current, memory, agents, unfetched, shares: [{id, person}], error?, box?}], boxes: [{name, tags}]}`, `state` as `list_machines`, or `absent`; `box` the box it runs on; `boxes` the configured boxes a new one can run on. |
-| `container_project_finish {person?, name}` | Finishes a recorded project that has no machine, from its own record, as a `project_create` job: a create that failed, or that the worker's end cut off (which the worker finishes itself as it starts). Until then its machine methods are refused: "NAME was never finished: finish creating it, or remove it". |
-| `container_project_create {person?, from, make_git?, memory?, box?, name?}` | On the box `box` of `[machines.boxes]` when named (never a person's); `memory` its limit; `name` a clone's when `from` names none. `from`: `{existing: folder}`, a git repository of theirs (`not_git` otherwise, unless `make_git: true`, the person's confirmation, which runs `git init` and one commit of what is there); `{new: name}`, an empty repository with one commit in `[machines] checkouts`/NAME, NAME being the typed name folded as `vendetta_protocol::machine_name` folds it ([machines](machines.md)); or `{clone: url, name?}`, cloned there with the person's git. A job: `config`, `image`, `clone`, `claude` (the machine's [Claude proxy](#claude-proxy) target, asked of the admin for a person; `claude_unavailable` when it cannot be had), `create`, `restart`, `ready`. |
-| `machine_start`, `machine_stop`, `machine_fetch`, `machine_update {person?, name, ref?}` | As `vendetta machine`: `{name, said}`. |
-| `machine_recreate {person?, name, stop?}` | A job (`machine_recreate`); `stop` stops a running machine first. |
-| `machines_update_all {}` | `{job}`: every machine moved onto this install's image, as `vendetta machine update-all` ([machines](machines.md#updates)), a job (`machines_update`: `image`, `machines`, `cleanup`), or the one already running. The worker starts it itself a minute after it starts and every 15 minutes while a machine runs or would start on an older image, unless one failed since it started. The owner and supervised plugins. |
-| `container_project_remove_plan {person?, name, delete_folder?}` | `{plan, lines, warnings, folder, folder_optional, delete_folder}`: the container, its volumes and clone, its conversations, and the shares that end; and its `folder`, which goes when Vendetta made it (`new` or `clone`), and for one the person brought (`folder_optional`) only with `delete_folder`. `warnings`, also among `lines`, say plainly what would be lost: a deleted folder's uncommitted changes and commits on no remote, and the machine's (its uncommitted changes, read inside it while it runs, and branches not fetched). |
-| `container_project_remove {plan}` | A job, only while the plan is unchanged, its warnings included: confirming the plan is the consent. |
+| `sandbox_projects {person?}` | `{projects: [{name, state, repo, origin, image_current, memory, agents, unfetched, shares: [{id, person}], error?, host?}], hosts: [{name, tags}]}`, `state` as `list_sandboxes`, or `absent`; `host` the host it runs on; `hosts` the configured hosts a new one can run on. |
+| `sandbox_project_finish {person?, name}` | Finishes a recorded project that has no sandbox, from its own record, as a `project_create` job: a create that failed, or that the worker's end cut off (which the worker finishes itself as it starts). Until then its sandbox methods are refused: "NAME was never finished: finish creating it, or remove it". |
+| `sandbox_project_create {person?, from, make_git?, memory?, host?, name?}` | On the host `host` of `[hosts.NAME]` when named (never a person's); `memory` its limit; `name` a clone's when `from` names none. `from`: `{existing: folder}`, a git repository of theirs (`not_git` otherwise, unless `make_git: true`, the person's confirmation, which runs `git init` and one commit of what is there); `{new: name}`, an empty repository with one commit in `[sandboxes] checkouts`/NAME, NAME being the typed name folded as `vendetta_protocol::sandbox_name` folds it ([sandboxes](sandboxes.md)); or `{clone: url, name?}`, cloned there with the person's git. A job: `config`, `image`, `clone`, `claude` (the sandbox's [Claude proxy](#claude-proxy) target, asked of the admin for a person; `claude_unavailable` when it cannot be had), `create`, `restart`, `ready`. |
+| `sandbox_start`, `sandbox_stop`, `sandbox_fetch`, `sandbox_update {person?, name, ref?}` | As `vendetta sandbox`: `{name, said}`. |
+| `sandbox_recreate {person?, name, stop?}` | A job (`sandbox_recreate`); `stop` stops a running sandbox first. |
+| `sandboxes_update_all {}` | `{job}`: every sandbox moved onto this install's image, as `vendetta sandbox update-all` ([sandboxes](sandboxes.md#updates)), a job (`sandboxes_update`: `image`, `sandboxes`, `cleanup`), or the one already running. The worker starts it itself a minute after it starts and every 15 minutes while a sandbox runs or would start on an older image, unless one failed since it started. The owner and supervised plugins. |
+| `sandbox_project_remove_plan {person?, name, delete_folder?}` | `{plan, lines, warnings, folder, folder_optional, delete_folder}`: the sandbox, its volumes and clone, its conversations, and the shares that end; and its `folder`, which goes when Vendetta made it (`new` or `clone`), and for one the person brought (`folder_optional`) only with `delete_folder`. `warnings`, also among `lines`, say plainly what would be lost: a deleted folder's uncommitted changes and commits on no remote, and the sandbox's (its uncommitted changes, read inside it while it runs, and branches not fetched). |
+| `sandbox_project_remove {plan}` | A job, only while the plan is unchanged, its warnings included: confirming the plan is the consent. |
 
 ### Jobs
 
 | Method | Notes |
 |---|---|
-| `jobs {}` | `{jobs: [{id, kind, person, target, step, steps, state, error?, result?, started_ms, ended_ms?, title?}]}`, newest first, the newest 32, kept in memory and ended with the worker: `kind` `people_add`, `people_update`, `people_remove`, `project_create`, `project_clone` (a launch's clone of a project's origin on this worker; `result.checkout` its folder), `project_remove`, `machine_recreate`, or `machines_update`; `title` what it does in words when its kind's are not enough ("Turning Ana's Master off"); `state` `running`, `done`, or `failed` with `error`, the step's command and output. A failed job is never retried on its own; running the same method again checks each step before acting and finishes it. Owner callers and host agents. |
+| `jobs {}` | `{jobs: [{id, kind, person, target, step, steps, state, error?, result?, started_ms, ended_ms?, title?}]}`, newest first, the newest 32, kept in memory and ended with the worker: `kind` `people_add`, `people_update`, `people_remove`, `project_create`, `project_clone` (a launch's clone of a project's origin on this worker; `result.checkout` its folder), `project_remove`, `sandbox_recreate`, or `sandboxes_update`; `title` what it does in words when its kind's are not enough ("Turning Ana's Master off"); `state` `running`, `done`, or `failed` with `error`, the step's command and output. A failed job is never retried on its own; running the same method again checks each step before acting and finishes it. Owner callers and host agents. |
 
 ### Claude login
 
-People's machines the [resolver](#sharing) gives Claude, and the admin's machines, use the
+People's sandboxes the [resolver](#sharing) gives Claude, and the admin's sandboxes, use the
 admin's Claude login through the [Claude proxy](#claude-proxy), which `claude_login` reports.
 
 ### Testing people
@@ -1271,11 +1271,11 @@ gives a person is [`people_overview`](#people)'s, never a provider.
 |---|---|---|
 | `set_providers {providers: [{id, offers?, inherit?}]}` | supervised plugins | Replaces this plugin's providers (at most 8, ids unique across plugins); they end with its connection. `offers` are `git_host {hosts}` alone (1 to 8 host names; any other kind is refused). `inherit`: settings each person's copy of this plugin takes from this one (at most 8; a lowercase name, never `enabled` or `command`, to text of up to 256 characters, a number, or a boolean), written into their `[plugins.NAME]` by `people add` and `update`. Public values only. |
 | `provider_inherits {}` | any | `{plugins: {NAME: {KEY: VALUE}}}`: what running plugins declare in `inherit`. |
-| `provider_targets {provider}` | the owning plugin, for a provider with a `git_host` offer | `{targets: [{id, dir, inside, uid}]}`: this person's host (none for a person's worker) (`<state>/providers/ID`) and each machine (`<state>/machines/NAME/providers/ID`, whose `gitconfig` the machine sees in `/run/vendetta-providers/ID` and whose sockets its link serves at `inside`, `/run/vendetta-link/providers/ID`). It serves `git.sock` and a `gitconfig` in each, as the [git proxy](plugins.md#claude-proxy) does. |
+| `provider_targets {provider}` | the owning plugin, for a provider with a `git_host` offer | `{targets: [{id, dir, inside, uid}]}`: this person's host (none for a person's worker) (`<state>/providers/ID`) and each sandbox (`<state>/sandboxes/NAME/providers/ID`, whose `gitconfig` the sandbox sees in `/run/vendetta-providers/ID` and whose sockets its link serves at `inside`, `/run/vendetta-link/providers/ID`). It serves `git.sock` and a `gitconfig` in each, as the [git proxy](plugins.md#claude-proxy) does. |
 
 For providers with a `git_host` offer, the worker keeps `<state>/providers/gitconfig`,
 including each one's `gitconfig`, in this user's git config (`include.path`, once, while
-any exists), and the same in each machine's folder, which the machine sees at
+any exists), and the same in each sandbox's folder, which the sandbox sees at
 `/run/vendetta-providers` and its image's `/etc/gitconfig` includes.
 
 Over a link, the admin asks a person's worker `provider_summaries {}`: each `provider` node
@@ -1306,7 +1306,7 @@ the worker checks only bounds and structure, so new kinds need no core change.
 | `ui_take {call}` | the owning plugin | `{call, page, node, action, args, context, caller}`, once; `caller` as `plugin_call` gives it. A plugin acting on what only the owner decides refuses a caller without `owner`. |
 | `ui_reply {call, result?, error?}` | the owning plugin | Answers it: `{notice?, on?}` for the apps. |
 | `plugin_prompt {id, text, label?, require_idle?}` | supervised plugins | Sends `text` to the listed agent `id` through `send_message`'s guards, recorded and shown as the plugin's (`origin {kind: "plugin", name}`), never the owner's: `name` is `label` (1 to 40 characters, one line), else the plugin's name. `send_message`'s answer. |
-| `agent_place {id}` | supervised plugins | `{top, branch}`: the listed agent's work tree and branch, from `rev-parse` in its working directory; a machine's agent's, read by its machine. Claims to check, not paths to open. |
+| `agent_place {id}` | supervised plugins | `{top, branch}`: the listed agent's work tree and branch, from `rev-parse` in its working directory; a sandbox's agent's, read by its sandbox. Claims to check, not paths to open. |
 | `caller_identity {}` | any | `{conversation_key?, cwd?, owner}`: the caller as `plugin_call` names it. |
 | `plugin_call {plugin, action, args?}` | any of this user's callers, agents included | A plugin's own command, such as `vendetta diff`, asking its plugin (one that publishes UI): it reads `{call, action, args, caller}` with `ui_take` (no `node`), `caller` `{conversation_key?, cwd?, owner}` from the socket's peer: the nearest agent among its ancestors and the peer's working directory; `owner` for supervised plugins and the owner. 30 s; `args` at most 64 KiB. |
 
@@ -1322,11 +1322,11 @@ What the [resources plugin](plugins.md#resources) reads of the worker
 
 | Method | Caller | Result |
 |---|---|---|
-| `machine_stats {disk?}` | supervised plugins and callers no agent runs | `{machines: [{name, state, cpu?, memory?, memory_limit?, disk?}]}`, by name: each linked machine's `state` (`running`, `stopped`, `unreachable`, `unavailable`, `updating`, `absent`), and while it runs `cpu` (a share of its CPU limit, else of this computer's cores), `memory` and its runtime's `memory_limit` in bytes; with `disk: true`, each one's writable layer in bytes, which the runtime is slow to size. One provisioner `stats` call per runtime and box, side by side. |
+| `sandbox_stats {disk?}` | supervised plugins and callers no agent runs | `{sandboxes: [{name, state, cpu?, memory?, memory_limit?, disk?}]}`, by name: each linked sandbox's `state` (`running`, `stopped`, `unreachable`, `unavailable`, `updating`, `absent`), and while it runs `cpu` (a share of its CPU limit, else of this host's cores), `memory` and its runtime's `memory_limit` in bytes; with `disk: true`, each one's writable layer in bytes, which the runtime is slow to size. One provisioner `stats` call per runtime and host, side by side. |
 | `resources_snapshot {}` | supervised plugins and callers no agent runs | This worker's host as its resources plugin's `snapshot` gives it; `{off: true}` without the plugin. A fleet listing. |
 | `fleet_resources {}` | supervised plugins and callers no agent runs | `{workers: [{id, name, result}]}`: every other linked worker's `resources_snapshot` through the coordinator, and `{id, name, unreachable: true}` for each other enrolled worker that does not answer; none without one. |
 
-`list_agents {local: true}` lists this worker's own agents and its machines', the fleet's
+`list_agents {local: true}` lists this worker's own agents and its sandboxes', the fleet's
 left out.
 
 The plugin serves the `resources` service: `snapshot` (the worker's alone) answers this
@@ -1397,13 +1397,13 @@ it yet, but the enabled plugin of its name will once it starts; wait or call aga
 ### Calls across workers
 
 `service_call` with `at` calls another worker's copy of a method, one way only: a host
-into its [machines](machines.md) over their links, the admin into a person's worker over
-theirs. A machine calls out to no worker, and no person calls another.
+into its [sandboxes](sandboxes.md) over their links, the admin into a person's worker over
+theirs. A sandbox calls out to no worker, and no person calls another.
 
 | `at` | Goes to | Result |
 |---|---|---|
-| `{machine: NAME}` | that machine | The plugin's `result` |
-| `{machines: "all"}` | every machine this worker links, at once | `{results: [{machine, result}` or `{machine, error}]}`, by name |
+| `{sandbox: NAME}` | that sandbox | The plugin's `result` |
+| `{sandboxes: "all"}` | every sandbox this worker links, at once | `{results: [{sandbox, result}` or `{sandbox, error}]}`, by name |
 | `{person: NAME}` | that person's worker, from the admin's | The plugin's `result` |
 
 The far worker runs only a method whose `remote` names the caller, `host` or `admin`
@@ -1411,9 +1411,9 @@ The far worker runs only a method whose `remote` names the caller, `host` or `ad
 "host"}` or `{…, on_behalf: "admin"}`. `deadline_ms`, 10 000 when none, bounds it there
 as any call; the link waits 5 s longer. `args` are at most 23 MiB. A call is written
 once and never resent: when a link ends after it, the caller gets `service_uncertain` (it
-may have run) and the far worker cancels it. Other errors: `machine_unknown`,
-`person_unknown`, `machine_unreachable`, `peer_unreachable`, and the far side's own.
-The far worker serves it as `remote_service_call`: a machine's worker on its control socket
+may have run) and the far worker cancels it. Other errors: `sandbox_unknown`,
+`person_unknown`, `sandbox_unreachable`, `peer_unreachable`, and the far side's own.
+The far worker serves it as `remote_service_call`: a sandbox's worker on its control socket
 to its host's link alone, a person's worker over the admin's link.
 
 ### Methods the worker asks for
@@ -1605,7 +1605,7 @@ to disk or a log, and may hold one in memory at most 5 minutes.
 ### Methods
 
 Every value goes from the worker to its caller in that call's answer and nowhere else:
-not an event, a link other than a machine's or a person's own (below), or a file.
+not an event, a link other than a sandbox's or a person's own (below), or a file.
 
 | Method | Caller | Result |
 |---|---|---|
@@ -1622,17 +1622,17 @@ not an event, a link other than a machine's or a person's own (below), or a file
 | `secret_policy {}` | the owner, `approves_secrets` plugins | `{effective, config, app, config_pending?}`: policies (below). |
 | `secret_policy_set {policy}` | the owner, the app plugin | Replaces the apps' part: `{}`. |
 | `secret_policy_confirm {hash}` | the owner, the app plugin | Applies config's `[secrets]`, its `{ secret }` references with their tables' `command`, and new providers, as `config_pending` showed them: `{}`; refused `changed` when they differ. |
-| `secret_caller {}` | agents | `{token}`: names the calling agent's process (its key, signed with the worker's `secrets/caller.key`), so it ends with that process; a machine's agent's is signed by its host, for its machine-wrapped key. A filler hands it back in `secret_fill`; brave-mcp's header helper gets it with `vendetta secret caller`, and an agent reaching brave-mcp through the [tools gateway](#shared-skills-and-mcp-tools) has its bridge hand it to the gateway. |
-| `secret_fill {caller, reference, origin, reason?, wait_ms?, request?}` | a process in a systemd user unit `fillers` names, run by no agent | `{value, granted}`: one value for the live agent `caller` names (this worker's, or a machine's while its link lists it), to type into the page at `origin`, under that agent's grants, YOLO, or a card, as `secret_reveal` asks. `origin` (`https://HOST`) must be on a site the item's `urls` list, checked before any card: the same host, or an https page on the same registrable domain; else `secrets_origin`. The card's command is `type_secret ORIGIN`; the audit entry's `program` is `type_secret` and `origin` the page's. A token this worker did not sign, or whose process ended, is `secrets_denied`. |
+| `secret_caller {}` | agents | `{token}`: names the calling agent's process (its key, signed with the worker's `secrets/caller.key`), so it ends with that process; a sandbox's agent's is signed by its host, for its sandbox-wrapped key. A filler hands it back in `secret_fill`; brave-mcp's header helper gets it with `vendetta secret caller`, and an agent reaching brave-mcp through the [tools gateway](#shared-skills-and-mcp-tools) has its bridge hand it to the gateway. |
+| `secret_fill {caller, reference, origin, reason?, wait_ms?, request?}` | a process in a systemd user unit `fillers` names, run by no agent | `{value, granted}`: one value for the live agent `caller` names (this worker's, or a sandbox's while its link lists it), to type into the page at `origin`, under that agent's grants, YOLO, or a card, as `secret_reveal` asks. `origin` (`https://HOST`) must be on a site the item's `urls` list, checked before any card: the same host, or an https page on the same registrable domain; else `secrets_origin`. The card's command is `type_secret ORIGIN`; the audit entry's `program` is `type_secret` and `origin` the page's. A token this worker did not sign, or whose process ended, is `secrets_denied`. |
 | `secret_config {reference, wait_ms?}` | supervised plugins | `{value}`: a `{ secret = REF }` that the caller's own `[plugins.NAME]` table names, as the config on disk reads now, if the owner confirmed that reference at that path (`secret_policy_confirm`); else `secrets_pending`. `TokenSource` calls it for a plugin. Waits for the provider to declare its service (30 s by default, at most 60 s). |
 
 "Agents" are callers with an agent of this worker among them and their ancestors, the
 nearest one the requester; a call from no agent that is not the owner's is refused.
-Agents inside a machine, and a person's agents, are below.
+Agents inside a sandbox, and a person's agents, are below.
 
 A request: `{id, access, at_ms, expires_ms, requester, items?, save?, reason?, command?,
 scopes}`. `access` `read` or `save`; `requester` `{kind: agent, conversation_key, title?,
-provider?, project?, machine?, person?}`; each item
+provider?, project?, sandbox?, person?}`; each item
 `{reference, provider, vault, title, kind, field}`; `save` `{provider, scheme, vault: {id,
 name}, title, fields: [NAME], vaults: [{id, name}]}`, `vaults` those the owner may pick
 instead (visible to agents and writable, the agent's first); `reason` the agent's words, untrusted, at most 200 characters; `command`
@@ -1708,18 +1708,18 @@ that agent one line through `send_message`'s guards, naming the request id to ru
 Event `secrets {changed}` (topic `secrets`): what to read again, of `requests`, `grants`,
 `audit`, `policy`, and `providers`.
 
-### Machines and people
+### Sandboxes and people
 
-Inside a machine, the worker hands each `secret_*` call of its agents' to the host as a
-[`host_call`](#project-machines) `{secret: METHOD, args, caller: {conversation_key}}`,
+Inside a sandbox, the worker hands each `secret_*` call of its agents' to the host as a
+[`host_call`](#sandboxes) `{secret: METHOD, args, caller: {conversation_key}}`,
 and waits the call's `wait_ms` (90 s by default, at most 10 minutes) plus 40 s. Only
 agents' methods cross (`secret_caller`, `secret_status`, `secret_search`, `secret_request`,
 `secret_reveal`, `secret_save`, `secret_grants`, `secret_revoke`); the owner's methods and
 `secret_config` are `secrets_denied` there, as is a caller that is no agent. The host
-decides for the machine-wrapped key: its project is the container project, its grants are
-kept under that key, and its card names the machine (`requester.machine`). The answer,
-values and all, goes back over the link into the machine, where `exec` hands them to the
-command. The vault and its provider never run in a machine.
+decides for the sandbox-wrapped key: its project is the sandbox project, its grants are
+kept under that key, and its card names the sandbox (`requester.sandbox`). The answer,
+values and all, goes back over the link into the sandbox, where `exec` hands them to the
+command. The vault and its provider never run in a sandbox.
 
 A person's worker serves secrets from their own provider plugin, as the owner's does. For
 a scheme none of theirs serves, it uses what the admin shares with them over their link
@@ -1728,12 +1728,12 @@ only the vaults and items the [sharing store](#sharing) resolves for the calling
 project (`project:PERSON/NAME`: Everyone's, the person's, and the project's), decided on
 the person's side by the person, and audited on both with the person's name
 (`requester.person`) and project. Saves go only into a shared vault, each after a card.
-An agent in one of the admin's machines, whoever started it, is decided by the admin,
+An agent in one of the admin's sandboxes, whoever started it, is decided by the admin,
 seeing the admin's `agent_vaults` and what the store resolves for `project:NAME`.
 
 The admin's worker answers these link methods only for a person it added, as the link's
 socket names them, at most 4 of theirs and 16 of everyone's at once. `project` is the
-person's container project the calling agent runs in, their word: the admin answers for
+person's sandbox project the calling agent runs in, their word: the admin answers for
 `project:PERSON/NAME`, else for `person:PERSON` (and Everyone's in both). A `vault:` entry
 gives the whole vault, an `item:` entry that item alone.
 
@@ -1754,53 +1754,53 @@ to its audit with `person`, their agent's key wrapped as theirs
 ## Claude proxy
 
 The plugin that proxies (its manifest's `proxies`, [plugins](plugins.md#roles); Vendetta
-ships `claude-proxy`) serves the admin's Claude login to each target (a machine, an
-instance's machine) on a Unix socket of its own ([plugins](plugins.md#claude-proxy)).
+ships `claude-proxy`) serves the admin's Claude login to each target (a sandbox, an
+instance's sandbox) on a Unix socket of its own ([plugins](plugins.md#claude-proxy)).
 These carry names, states, and counts, never a token.
 
 | Method | Callers | Result |
 |---|---|---|
-| `proxy_targets {}` | the plugin that proxies | `{targets: [{id, kind: "machine", instance, machine, dir, inside, claude, login, shared, bridge}]}`, the targets whose login is this worker's own (`login: "own"`; the coordinator's proxy asks for the rest, `"coordinator"`): each target's socket folder, where its processes reach that folder's sockets (`inside`: `/run/vendetta-link/claude` in a machine, whose link serves them there), whether it gets the Claude login (`claude`), and its skills and tools (`shared` `{skills, mcp, tools?}`, for the [tools plugin](#shared-skills-and-mcp-tools)), both from the [resolver](#sharing) for that target: the admin's machines (`claude` always), and each person's machines (as the admin's link lists them or `proxy_target` asked), in `people/NAME/targets/machines/M`, every one of them whether or not anything is shared now, so a change is served at once. A target's folder is mounted into that machine alone, and only its link carries its sockets, so the socket names the target. Empty on a person's worker. |
-| `proxy_sync {}` | any | Publishes `proxy`, so the proxies reread their targets now; `vendetta machine` calls it before a machine starts. `{}`. |
-| `proxy_target {machine}` | any, on a person's worker (`vendetta machine` asks it) | Asks the admin over the link to make the machine's targets, the Claude proxy's and the git proxy's; `{claude, git, git_served, claude_login}`, each folder, whether the admin's git proxy serves (without it, no git folder comes), and whether the machine takes the admin's Claude login. `proxy_unavailable` without a link to the admin. |
+| `proxy_targets {}` | the plugin that proxies | `{targets: [{id, kind: "sandbox", instance, sandbox, dir, inside, claude, login, shared, bridge}]}`, the targets whose login is this worker's own (`login: "own"`; the coordinator's proxy asks for the rest, `"coordinator"`): each target's socket folder, where its processes reach that folder's sockets (`inside`: `/run/vendetta-link/claude` in a sandbox, whose link serves them there), whether it gets the Claude login (`claude`), and its skills and tools (`shared` `{skills, mcp, tools?}`, for the [tools plugin](#shared-skills-and-mcp-tools)), both from the [resolver](#sharing) for that target: the admin's sandboxes (`claude` always), and each person's sandboxes (as the admin's link lists them or `proxy_target` asked), in `people/NAME/targets/sandboxes/M`, every one of them whether or not anything is shared now, so a change is served at once. A target's folder is mounted into that sandbox alone, and only its link carries its sockets, so the socket names the target. Empty on a person's worker. |
+| `proxy_sync {}` | any | Publishes `proxy`, so the proxies reread their targets now; `vendetta sandbox` calls it before a sandbox starts. `{}`. |
+| `proxy_target {sandbox}` | any, on a person's worker (`vendetta sandbox` asks it) | Asks the admin over the link to make the sandbox's targets, the Claude proxy's and the git proxy's; `{claude, git, git_served, claude_login}`, each folder, whether the admin's git proxy serves (without it, no git folder comes), and whether the sandbox takes the admin's Claude login. `proxy_unavailable` without a link to the admin. |
 | `proxy_report {source, targets}` | the plugin that proxies | Its status, whole; kept until the next report or until its connection ends; the coordinator's for the targets it serves, kept apart. |
 | `claude_login {}` | any (`vendetta claude-proxy status`) | `{plugin, default: {setting, login}, coordinator, source, sources: {own, coordinator}, targets}`: `plugin` `running` while either side serves, else `unavailable`; `default` `[claude] login` (`auto`, `own`, `coordinator`) and the source it gives now; `coordinator` `serving`, `unreachable`, `no_proxy`, or `off`; each side's `source` (`source` this worker's, else the coordinator's); every target that takes Claude, `host` (this worker's agents) included, with `login` (`own`, `coordinator`) and its side's report row, `state: "unavailable"` and `error` when that side cannot serve it. The worker's Settings page, Claude Login, shows it. |
 
 `source`: `{present, expires_ms, refreshed_ms, refresh: "ok"|"running"|"failed"|null}`,
 the access token's expiry only. While a report is kept, people may take the admin's Claude
-login. Each target: `{id, kind, instance, machine, state, last_used_ms,
+login. Each target: `{id, kind, instance, sandbox, state, last_used_ms,
 requests, input_tokens, output_tokens, error}`, `state` one of `waiting`, `ready`,
 `active` (used in the last two minutes), `refused` (a connection from another account in
 the last hour), or `error`. Connections are limited per target and per person. Counts are since the plugin started; `last_used_ms` persists.
-The plugin rereads its targets on `proxy`, `machines`, and `people` events, and
+The plugin rereads its targets on `proxy`, `sandboxes`, and `people` events, and
 every 10 seconds.
 
 ## Git proxy
 
 The plugin that proxies git (its manifest's `proxies_git`, [plugins](plugins.md#roles);
 Vendetta ships `git-proxy`) serves the admin's git login for the hosts of
-`[plugins.git-proxy.hosts]` to each target (a machine, an instance's machine) on a Unix
+`[plugins.git-proxy.hosts]` to each target (a sandbox, an instance's sandbox) on a Unix
 socket of its own, `git.sock`, with the `gitconfig` that sends the target's git there
 ([plugins](plugins.md#git-proxy)). It needs no Claude proxy, nor the Claude proxy it. These
 carry names, states, and counts, never a token.
 
 | Method | Callers | Result |
 |---|---|---|
-| `git_targets {}` | the plugin that proxies git | `{targets: [{id, kind: "machine", instance, machine, dir, inside}]}`: each target's socket folder, where its processes reach `git.sock` (`inside`: `/run/vendetta-link/git` in a machine, whose link serves it there): the admin's machines (`machines/NAME/git`), and each person's machines (as the admin's link lists them or `proxy_target` asked) that the [resolver](#sharing) gives `git`, in `people/NAME/targets/git/M`; a machine's folder is made whatever is shared, and served only while it is. A target's folder is mounted into that machine alone. Empty on a person's worker. |
+| `git_targets {}` | the plugin that proxies git | `{targets: [{id, kind: "sandbox", instance, sandbox, dir, inside}]}`: each target's socket folder, where its processes reach `git.sock` (`inside`: `/run/vendetta-link/git` in a sandbox, whose link serves it there): the admin's sandboxes (`sandboxes/NAME/git`), and each person's sandboxes (as the admin's link lists them or `proxy_target` asked) that the [resolver](#sharing) gives `git`, in `people/NAME/targets/git/M`; a sandbox's folder is made whatever is shared, and served only while it is. A target's folder is mounted into that sandbox alone. Empty on a person's worker. |
 | `git_report {source, targets}` | the plugin that proxies git | Its status, whole; kept until the next report or until its connection ends. |
 | `git_login {}` | any | The latest report with `plugin: "running"`, or `{source: null, targets: [], plugin: "unavailable"}`. |
 
 `source`: `{hosts}`, the hosts it serves; while one is, people may take the admin's git
-login. Each target: `{id, kind, instance, machine, state, last_used_ms, requests, refused,
+login. Each target: `{id, kind, instance, sandbox, state, last_used_ms, requests, refused,
 error}`, `state` as the Claude proxy's. The plugin rereads its targets on `proxy`,
-`machines`, and `people` events, and every 10 seconds.
+`sandboxes`, and `people` events, and every 10 seconds.
 
 ## Shared skills and MCP tools
 
 The admin shares their own Claude Code skills and MCP tools one by one, as `skill:NAME`,
 `mcp:NAME` (every tool a server lists, later ones too), and `tool:SERVER/TOOL` entries in the
 [sharing store](#sharing): nothing is shared until picked for everyone (every person and
-every container project, the admin's included), a person, or a project. The plugin that
+every sandbox project, the admin's included), a person, or a project. The plugin that
 shares tools (its manifest's `shares_tools`; Vendetta ships `tools`) reads them as the admin
 and keeps, in each [target](#claude-proxy)'s folder, a Claude plugin the target's Claude loads
 (`CLAUDE_CODE_PLUGIN_DIRS`): `shared/plugin` with the target's resolved skills copied and,
@@ -1825,20 +1825,20 @@ gateway asks the worker (`tools_caller`) whether it names a live agent of that v
 so, each call the session makes to an HTTP server on loopback carries it as
 `X-Vendetta-Caller`, so a filler such as brave-mcp types a secret for that agent alone. Any
 other token is refused and the session's calls carry none; the admin's own headers never
-carry one, and no call to another gateway or off this computer does.
+carry one, and no call to another gateway or off this host does.
 
 | Method | Callers | Result |
 |---|---|---|
 | `tools_targets {}` | the plugin that shares tools | `{targets, browse, providers}`: [`proxy_targets`](#claude-proxy)' targets that take tools (`bridge` set), with their `shared` picks, and the worker's `agents` (its own Claude agents, `tools/host`); `browse` while one of the [MCP gateway's pages](dev/plugin-ui-tools.md) was opened in the last 10 minutes, with `providers` the other gateways to show (linked workers whose `tools_offered` says so, and `coordinator` when it runs one). |
 | `tools_offered {}` | any (the fleet's listing) | `{offered}`: this worker's tools plugin runs and offers its gateway. |
-| `tools_report {targets}` | the plugin that shares tools | Each target's `{id, kind, instance, machine, state: "ready"\|"error", error, mcp_in_use, served}`, `mcp_in_use` `{SERVER: count}` the Claude sessions using each server now, `served` `{skills, mcp, tools}` the picks it serves now; kept until the next report or its connection ends. |
-| `tools_caller {target, token}` | the plugin that shares tools | `{}` when `token`, a [`secret_caller`](#secrets) token a session on target `target`'s gateway named itself with, names a live agent of that target (`agents`: this worker's own; `machine:NAME`: that machine's); else `secrets_denied`. |
+| `tools_report {targets}` | the plugin that shares tools | Each target's `{id, kind, instance, sandbox, state: "ready"\|"error", error, mcp_in_use, served}`, `mcp_in_use` `{SERVER: count}` the Claude sessions using each server now, `served` `{skills, mcp, tools}` the picks it serves now; kept until the next report or its connection ends. |
+| `tools_caller {target, token}` | the plugin that shares tools | `{}` when `token`, a [`secret_caller`](#secrets) token a session on target `target`'s gateway named itself with, names a live agent of that target (`agents`: this worker's own; `sandbox:NAME`: that sandbox's); else `secrets_denied`. |
 | `tools_status {}` | any | The latest `tools_report` with `plugin: "running"` and `pending`, the targets whose picks it does not serve yet (none in error), or `plugin: "unavailable"`. `vendetta share` waits for none pending. |
 | `share_items_report {skills, mcp}` | the plugin that shares tools | Names and states, whole: `skills: [{id, name, description, source, state: "ok"\|"refused", reason}]`, `mcp: [{id, name, transport: "stdio"\|"http"\|"sse", tools?, source, state: "ok"\|"refused"\|"failed", reason}]`, `tools` the names its last listing gave, and `fleet: [{provider, online, servers: [{name, tools}], skills: [{name, description}]}]`, the other gateways it reached, nothing else; `failed` is a server that would not start as the admin, or one the admin isn't signed in to or whose sign-in could not be renewed (reason "Needs sign-in on your side…"), still shared, shown unavailable until it starts or its definition changes. Its tools stay listed on the target's gateway as last listed, and a call is answered "NAME couldn't start on ADMIN's side", never the cause. Kept until the next report or its connection ends. Publishes `sharing` and `proxy`. |
-| `share_clash_names {}` | the plugin that shares tools | `{people: {NAME: {skills, mcp}}, machines: {skills, mcp}}`: the names shared with each person (their targets together) and with the admin's container projects, which they are asked whether they have of their own. |
-| `share_clashes_report {clashes: [{person, machine, skills, mcp}]}` | the plugin that shares tools | Which of those names each has of its own: a person (`machine` null), one of their machines, or one of the admin's machines (`person` null). Theirs win: those names are left out of that target. Entries not named keep what they last said; a malformed report changes nothing. Publishes `proxy` and `sharing` on a change. |
+| `share_clash_names {}` | the plugin that shares tools | `{people: {NAME: {skills, mcp}}, sandboxes: {skills, mcp}}`: the names shared with each person (their targets together) and with the admin's sandbox projects, which they are asked whether they have of their own. |
+| `share_clashes_report {clashes: [{person, sandbox, skills, mcp}]}` | the plugin that shares tools | Which of those names each has of its own: a person (`sandbox` null), one of their sandboxes, or one of the admin's sandboxes (`person` null). Theirs win: those names are left out of that target. Entries not named keep what they last said; a malformed report changes nothing. Publishes `proxy` and `sharing` on a change. |
 
-Each target's `shared/state.json` is `{skills, mcp}` digests. In each machine, the Claude
+Each target's `shared/state.json` is `{skills, mcp}` digests. In each sandbox, the Claude
 harness plugin (`harness-claude`) watches it: when the skills change, each idle Claude session
 runs `/reload-plugins` (its conversation and cache stay). When the gateway comes or goes, sessions
 that started before are stale until the admin's reload runs `/reload-plugins --force` in each, once
@@ -1851,25 +1851,25 @@ that comes, changes, or goes needs no reload: the gateway tells Claude
 `notifications/tools/list_changed`.
 
 The admin's reload: once the plugin delivered or took away a target's gateway, it calls
-`claude-shared` `reload {from}` on the worker of that target's machines, the admin's own or the
-person's (`at: {person}`), which hands it to every machine it links (`at: {machines: "all"}`)
+`claude-shared` `reload {from}` on the worker of that target's sandboxes, the admin's own or the
+person's (`at: {person}`), which hands it to every sandbox it links (`at: {sandboxes: "all"}`)
 and follows their notes into its own chats for a day. A person it cannot reach is asked again at
 the next look; a call that may have run is never sent again. Every 15 s the plugin asks each
 person and the admin's own worker `status {names}` with `share_clash_names`'s names, and reports
 the answers with `share_clashes_report`.
 
-The `claude-shared` service (`remote` host and admin; in a machine any caller of its own, on a host only plugins and the admin's worker):
+The `claude-shared` service (`remote` host and admin; in a sandbox any caller of its own, on a host only plugins and the admin's worker):
 
-| Method | Inside a machine | On a host |
+| Method | Inside a sandbox | On a host |
 |---|---|---|
-| `reload {from?}` | `{sessions: [{conversation_key, state: "reloading"\|"pending"\|"restart"}]}`: each session that predates the servers waits to reload once idle; one with no Mod connection is told to restart. Finding none, it takes a server delivered within 30 s as this request's. | `{sessions, unreachable: [machine]}`, each machine's sessions keyed as this worker names them. |
-| `status {after?, names?}` | `{stale, pending, notes}`, its notes after `after`, and with `names` `{skills, mcp}` its own of them (`clashes`). | `{stale, pending, clashes, machines: {NAME: {skills, mcp}}}`: counts as followed, `clashes` empty (a host's Claude folders are the admin's), and each machine's own names that answered within three seconds. |
+| `reload {from?}` | `{sessions: [{conversation_key, state: "reloading"\|"pending"\|"restart"}]}`: each session that predates the servers waits to reload once idle; one with no Mod connection is told to restart. Finding none, it takes a server delivered within 30 s as this request's. | `{sessions, unreachable: [sandbox]}`, each sandbox's sessions keyed as this worker names them. |
+| `status {after?, names?}` | `{stale, pending, notes}`, its notes after `after`, and with `names` `{skills, mcp}` its own of them (`clashes`). | `{stale, pending, clashes, sandboxes: {NAME: {skills, mcp}}}`: counts as followed, `clashes` empty (a host's Claude folders are the admin's), and each sandbox's own names that answered within three seconds. |
 
 ## Tailscale
 
 The plugin that exposes (its manifest's `exposes`, [plugins](plugins.md#roles); Vendetta
 ships `tailscale`) serves each target (the admin's app endpoint, each instance's, this
-computer's coordinator) by port
+host's coordinator) by port
 and at its own name ([plugins](plugins.md#tailscale)). The worker
 moves a target's address in use to its name once the name answers, and back to its port
 when it stops answering, only between those two addresses. It keeps the address in its
@@ -1914,7 +1914,7 @@ and its own methods below, and refuses the rest.
 | Method | Callers | Result |
 |---|---|---|
 | `coordinator_status {}` | any, on a worker | `{state: "off"\|"linking"\|"linked"\|"unreachable", url?, worker_id?, since_ms?, leases, master?: {id, name}, proxies?: {claude, git}}`: its link, the [leases](#leases) it holds, the worker that runs the Master as the coordinator last said, and the coordinator's [proxies](#the-coordinators-proxies) this worker uses (`git` their hosts), absent when none. Event `coordinator`. `vendetta coordinator status [--json]` prints it. |
-| `list_workers {}` | any, on the coordinator | `{workers: [{id, name, os, arch, tags, state: "linked"\|"unreachable", last_seen_ms, version, revision?, build, outdated, app_url?, machines: [{name, state, version?, outdated}], leases}]}`. `outdated`: another build than the coordinator's; a machine's, another than its worker's (recreate it to update). Event `workers`. |
+| `list_workers {}` | any, on the coordinator | `{workers: [{id, name, os, arch, tags, state: "linked"\|"unreachable", last_seen_ms, version, revision?, build, outdated, app_url?, sandboxes: [{name, state, version?, outdated}], leases}]}`. `outdated`: another build than the coordinator's; a sandbox's, another than its worker's (recreate it to update). Event `workers`. |
 | `coordinator_invite {name?}` | the owner, on the coordinator | `{code, expires_ms}`: valid 10 minutes, 5 tries. |
 | `coordinator_remove {id}` | the owner, on the coordinator | Unenrolls it: its token is refused, its leases dropped, later credential syncs leave it out. `{}`. |
 | `list_releases {}` | the owner, on the coordinator | `{releases: [manifest]}`, the newest two per triple. |
@@ -1922,13 +1922,13 @@ and its own methods below, and refuses the rest.
 | `rollout_status {}` | any, on the coordinator | `{rollout?}`, the current or last. |
 
 A worker `id` is 16 lowercase hex digits. Every key a coordinator reports of a worker is
-wrapped as that worker's, as a host wraps a machine's:
+wrapped as that worker's, as a host wraps a sandbox's:
 
 ```
 vendetta:worker:v1/<len>:<ID>/<len>:<inner key>
 ```
 
-`<inner key>` is the worker's own process, conversation, or machine key.
+`<inner key>` is the worker's own process, conversation, or sandbox key.
 `vendetta-protocol` has `worker_key(id, inner)` and `worker_identity(key) -> (id, inner)`,
 and `key_provider` reads through it.
 
@@ -1963,19 +1963,19 @@ fall back to.
 ### Routing
 
 While a worker is linked, its own listings hold every other linked worker's entries:
-`list_agents`, `list_history`, `list_machines`, `overview`, and `list_projects`. Each
-such machine carries `worker: {id, name}`, and each such agent or history entry
+`list_agents`, `list_history`, `list_sandboxes`, `overview`, and `list_projects`. Each
+such sandbox carries `worker: {id, name}`, and each such agent or history entry
 `worker: {id, name, pid, pane, window, session}`,
 its keys are wrapped as that worker's (`vendetta:worker:v1/…`), and its `id` is a handle
 of the caller's connection, as for its own. Nothing in it reads as this worker's own
 process or pane: `pid`, `pane_index`, and `window_index` are 0, `pane`, `window`,
-`window_name`, and `tmux_session_id` empty, `sessions` `[]`, and a machine's
-`machine.host_pane` null, as for a machine's and a person's entries; the other worker's
+`window_name`, and `tmux_session_id` empty, `sessions` `[]`, and a sandbox's
+`sandbox.host_pane` null, as for a sandbox's and a person's entries; the other worker's
 own values are `worker.pid`, `worker.pane`, `worker.window`, and `worker.session`, for
 showing only. Attaching to or focusing such an agent is refused "runs on WORKER". A worker unreachable or slow to answer is left out; its own entries
 stay unwrapped on itself, and a worker never passes on what it got from the
 coordinator. In `list_projects`, another worker's places join the record they share:
-`WORKER` for its own and `WORKER/PLACE` for its machines'. Every enrolled worker is a
+`WORKER` for its own and `WORKER/PLACE` for its sandboxes'. Every enrolled worker is a
 place of every project, even one with no checkout of it, as the coordinator last named
 their places: a project its listing lacks, or one whose listing failed while it is
 linked, gets its checkout there or `clonable` (a `git:` project), and a launch there asks
@@ -2005,7 +2005,7 @@ The coordinator holds the [projects](#projects) and their project-file trust by 
 `projects_sync {records, places, trust}` files the worker's own checkouts (`worker` absent;
 the coordinator replaces what it held of them), its places `[{place, os, tags}]`, and, at
 its first sync only, its trust; it answers `{me, records, places, trust}`: every record as
-that worker names places, the other workers' places as `WORKER` or `WORKER/MACHINE` with
+that worker names places, the other workers' places as `WORKER` or `WORKER/SANDBOX` with
 `worker`, and the trust, which replaces the worker's copy. `projects_set {id, name?,
 default_place?}` answers the record; `projects_trust {id, trusted?}` sets or, with none,
 removes a project's trust; `projects_bindings {id, agents}` keeps the bindings of its
@@ -2013,7 +2013,7 @@ declared agents, from the worker that runs its file: keys wrapped as their worke
 places by worker name, no folder. The sync's answer carries them as `bindings`, by id,
 and a worker that comes to run that file takes them up. A change is told to the other workers as a `projects` event,
 and each syncs again. Each
-worker sends its `agents`, `history`, `machines`, `projects`, and `transcript` events
+worker sends its `agents`, `history`, `sandboxes`, `projects`, and `transcript` events
 on channel 0; the coordinator tells every other worker, whose subscribers then reread.
 Routing reads only the method and the keys and handles a call names, never a payload.
 Each end opens at most 64 channels at once.
@@ -2100,8 +2100,8 @@ manager on another worker goes there as `team_update {manager, text, update, nam
 request?}`, which only the coordinator's link may call; a manager's `create_agent {place}`
 on another worker adds the agent to its team, muted, and answers `team` and `muted`; it
 runs with the team's model and effort for its provider, named in the call there.
-`launch_options` lists `places`: `host`, this worker's machines, then each other linked
-worker and `WORKER/MACHINE` for its machines.
+`launch_options` lists `places`: `host`, this worker's sandboxes, then each other linked
+worker and `WORKER/SANDBOX` for its sandboxes.
 
 ### The Master
 
@@ -2179,15 +2179,15 @@ the schedule tools list them all. Each record carries `target: {worker, epoch, p
 the one worker that fires it, or none while no worker can:
 
 - a project schedule's `place` names it as `list_projects.places` does: `WORKER` or
-  `WORKER/MACHINE` is that worker's, `host` or `MACHINE` the one that made it. The
-  target's `place` is the place as that worker names it (`host` or its machine), which
+  `WORKER/SANDBOX` is that worker's, `host` or `SANDBOX` the one that made it. The
+  target's `place` is the place as that worker names it (`host` or its sandbox), which
   it runs the schedule on as any project schedule; with no `place`, the Master's worker
-  runs it on the project's default place there. A worker's name wins over a machine of
+  runs it on the project's default place there. A worker's name wins over a sandbox of
   the same name;
 - a plugin's schedule runs on the holder of its plugin's lease, else on the worker
   whose plugin last kept it;
 - a project file's, on the worker that has the file;
-- one by folder (`cwd`, a folder on one computer, and any exact conversation it names),
+- one by folder (`cwd`, a folder on one host, and any exact conversation it names),
   on the worker that made it.
 
 `epoch` rises whenever the target moves. The coordinator sends each linked worker
@@ -2196,7 +2196,7 @@ only rises. On the link, worker to coordinator:
 
 | Method | Result |
 |---|---|
-| `schedules_commit {changes: [{id, before, after, job?}]}` | Each record as the worker last saw it and as it should be (`null` for none): all applied, or none, refused `schedule_conflict` if any changed meanwhile, `place_unknown` for `WORKER/MACHINE` whose worker is not enrolled. `job`: a plugin's schedule's lease job. `{version, records}`, the changed records with their targets. |
+| `schedules_commit {changes: [{id, before, after, job?}]}` | Each record as the worker last saw it and as it should be (`null` for none): all applied, or none, refused `schedule_conflict` if any changed meanwhile, `place_unknown` for `WORKER/SANDBOX` whose worker is not enrolled. `job`: a plugin's schedule's lease job. `{version, records}`, the changed records with their targets. |
 | `schedules_claim {record}` | The target's claim of a run, or its outcome: only the run's fields (`last_claimed_minute`, `last_claimed_at`, `last_outcome`, `recovery_needed`, `conversation`, and turning `enabled` off) are kept. `{version}`; `lease_stale` unless the caller is the record's target at its `epoch`, or once the schedule is gone. |
 
 A worker changes a schedule there first, and is refused `coordinator_unreachable`
@@ -2227,10 +2227,10 @@ the previous revision. `rollout_start` is refused while one runs or while a link
 worker's triple has no release. A rollout is `{revision, previous?, phase:
 "coordinator"|"workers"|"rolling_back"|"done"|"rolled_back", started_ms, ended_ms?,
 coordinator, workers: [{id, state, error?}]}`, each state `waiting`, `applying`,
-`healthy`, `failed`, or `rolled_back`. A worker also has `machines`, what its machines'
+`healthy`, `failed`, or `rolled_back`. A worker also has `sandboxes`, what its sandboxes'
 update did once it was healthy (`started`, `running`, `done`, `failed`, or `unreachable`),
-and `machines_error`; it never moves the phase. `list_workers` lists each linked worker's
-`machines` with `outdated`, and `list_machines` marks a machine made from another image
+and `sandboxes_error`; it never moves the phase. `list_workers` lists each linked worker's
+`sandboxes` with `outdated`, and `list_sandboxes` marks a sandbox made from another image
 than this install's `outdated`.
 
 On the link, `release publish` sends `upload {worker_id, token, release}`, the archive

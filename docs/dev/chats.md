@@ -28,7 +28,7 @@ These rules are the owner's (2026-11-25): change them only when asked.
   act on the Master's panes, never the Chats session, and deleting Chats spares the
   Master. The new-agent dialog started from Chats, or with nothing selected, sends neither
   project nor folder.
-- A person's Chats is their `chats` container project, listed as `Chats`, with their
+- A person's Chats is their `chats` sandbox project, listed as `Chats`, with their
   Master in its folder there (`docs/dev/people.md`).
 
 ## Tests

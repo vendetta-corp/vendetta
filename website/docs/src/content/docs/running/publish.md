@@ -1,9 +1,9 @@
 ---
 title: Publish the apps privately
-description: Make the web client and the iPhone app reach your computer over a tailnet, the Tailscale plugin, or your own reverse proxy, and see what listens where.
+description: Make the web client and the iPhone app reach your host over a tailnet, the Tailscale plugin, or your own reverse proxy, and see what listens where.
 ---
 
-How to make the :term[app endpoint] reachable from your phone and browser without opening it to the internet, for whoever administers the computer. Vendetta listens on loopback only; you put a private HTTPS address in front of it and tell Vendetta what that address is.
+How to make the :term[app endpoint] reachable from your phone and browser without opening it to the internet, for whoever administers the host. Vendetta listens on loopback only; you put a private HTTPS address in front of it and tell Vendetta what that address is.
 
 The commonest setup is a :term[tailnet] with `tailscale serve`, below. The [Tailscale plugin](#let-the-tailscale-plugin-serve-it) does the serving for you, and [any HTTPS reverse proxy](#another-reverse-proxy) works too.
 
@@ -52,7 +52,7 @@ The plugin serves the app port, and each [person](/running/people/)'s, with no `
 
 ### A name of its own
 
-On a tagged machine, the plugin also offers the endpoint as a Tailscale Service at its own name on port 443: `vendetta-HOST`, and `vendetta-HOST-NAME` for each person, where HOST is this machine's tailnet name. A name answers only after a tailnet admin has defined its Service and approved this machine as its host. Until then devices keep the port address, and `vendetta people list` and People in the apps say what each name waits for.
+On a tagged machine, the plugin also offers the endpoint as a Tailscale Service at its own name on port 443: `vendetta-HOST`, and `vendetta-HOST-NAME` for each person, where HOST is this host's tailnet name. A name answers only after a tailnet admin has defined its Service and approved this machine as its host. Until then devices keep the port address, and `vendetta people list` and People in the apps say what each name waits for.
 
 When a name answers, the worker makes it the address in use: new pairing codes, QR links, page links, and web addresses carry it. The port stays served, so devices paired at it keep working. A name that stops answering goes back to the port.
 
@@ -88,7 +88,7 @@ A plugin of your own can take over the exposing job from the Tailscale plugin (t
 | App endpoint: WebSocket `/v1`, the web client, `/media/` | `127.0.0.1:8743` | Whatever you put in front of it | `[plugins.app]` |
 | Each person's app endpoint | A loopback port of their own, from 8744 | The same, per person | `vendetta people add` |
 | Webhooks: `/hooks/NAME` | `127.0.0.1:8787` | Whatever you put in front of it | `[plugins.webhooks]` |
-| Claude and git proxies for machines | Unix sockets, one per machine | That machine's container | `[plugins.claude-proxy]` |
+| Claude and git proxies for sandboxes | Unix sockets, one per sandbox | That sandbox's container | `[plugins.claude-proxy]` |
 
 With no `[plugins.app]` and no `[plugins.webhooks]`, nothing listens on a TCP port.
 

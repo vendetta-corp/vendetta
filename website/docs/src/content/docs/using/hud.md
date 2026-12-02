@@ -2,7 +2,7 @@
 title: "Floating panels and tab labels"
 description: "These are plugins of the notification worker (vendetta notify start)."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/hud.md"
-lastUpdated: 2026-11-16
+lastUpdated: 2026-12-03
 lead: false
 ---
 
@@ -13,7 +13,7 @@ lead: false
 ![A tmux status bar with agent titles and status icons in its tabs](../../../assets/product/tabs.png)
 
 These are [plugins](/running/plugins/) of the notification worker (`vendetta notify start`). They follow
-the tmux server in `[plugins.host-tmux] socket`, or tmux's default server.
+the tmux server in `[plugins.terminal-tmux] socket`, or tmux's default server.
 
 ## Kitty HUD (Hyprland)
 
@@ -56,7 +56,7 @@ set-hook -g client-attached[100] { run-shell -b '"$HOME/.local/bin/vendetta-hud-
 ```
 
 It works only on a local Hyprland desktop: it places itself over the focused window
-when a terminal of Vendetta's hosts (tmux or Kitty) shows in it, and shows nothing over
+when one of Vendetta's terminals (tmux or Kitty) shows in it, and shows nothing over
 other windows or on other desktops. It needs `kitten panel`.
 Enabling the plugin is not enough: run `vendetta-hud-kitty start` (or the hooks above)
 to show the panel. If you run several desktops, set `HYPRLAND_INSTANCE_SIGNATURE` to pick
@@ -150,14 +150,14 @@ to the corner.
 
 ## Agent titles in tmux tabs
 
-With `tab_labels` in the [tmux host's](/running/terminals/#tmux) table, and the worker
-restarted, the tmux host publishes `@vendetta-tab-label` on each window that holds an
+With `tab_labels` in the [tmux plugin's](/running/terminals/#tmux) table, and the worker
+restarted, the tmux plugin publishes `@vendetta-tab-label` on each window that holds an
 agent. The label has provider and status icons plus the title; several agents in one tab
 appear in pane order, and a window of managed agents reads `Agents`. It works over SSH
 and leaves window names untouched.
 
 ```toml
-[plugins.host-tmux]
+[plugins.terminal-tmux]
 tab_labels = true
 tab_label_width = 42   # title width in columns, 8–200
 ```

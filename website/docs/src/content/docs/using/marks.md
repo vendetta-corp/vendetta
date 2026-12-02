@@ -142,7 +142,7 @@ Photo 2 plot.png
   Suggested: "Link in bio."
 ```
 
-The pictures go to the agent as images, or as private files for a provider that takes none. An agent in a :term[machine] is told the pinned copy is kept by Vendetta and not readable inside its machine.
+The pictures go to the agent as images, or as private files for a provider that takes none. An agent in a :term[sandbox] is told the pinned copy is kept by Vendetta and not readable inside its sandbox.
 
 ## Limits
 

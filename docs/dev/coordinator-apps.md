@@ -29,7 +29,7 @@ These rules are the owner's (2026-11-28): change them only when asked.
   of the app's and ntfy's control connections; the app's devices: adopting a worker's,
   copying the coordinator's out, and the revoked list (`app-devices-revoked.json`).
 - `src/plugins/tailnet.rs`: the coordinator runs no tailscale plugin; the worker's on
-  the same computer serves its `listen` port (target `coordinator`) and its app's
+  the same host serves its `listen` port (target `coordinator`) and its app's
   (`coordinator-app`) from `coordinator.toml`, while `[plugins.tailscale] coordinator`
   is set.
 - `src/worker/relay.rs`: a relayed plugin on the worker: `serve_as` serves a coordinator

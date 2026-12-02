@@ -48,7 +48,7 @@ Listen reads one reply and stops. It keeps playing if you open another chat; the
 
 There is no voice picker in the apps. The :term[admin] chooses:
 
-- With `[plugins.speech.narration]` set on the computer, replies are read in that voice: a local program such as Piper, or an ElevenLabs voice. Each device caches what it has played, so a replay is instant.
+- With `[plugins.speech.narration]` set on the host, replies are read in that voice: a local program such as Piper, or an ElevenLabs voice. Each device caches what it has played, so a replay is instant.
 - Without it, the device reads with its own voice. The iPhone picks its best installed voice for the reply's language; the browser picks a voice for its language, or a Cyrillic one for mostly Cyrillic text.
 
 If the server's voice fails or a reply is over its limit, the device's voice reads instead, with no message.
@@ -59,7 +59,7 @@ The admin can have a small model rewrite each reply for the ear before it is rea
 
 ## Voice mode
 
-Voice mode needs [transcription](/using/voice/#transcription) set up on the computer; without it, its buttons are not shown. It is an Advanced feature: [Simple](/using/simple-advanced/) keeps voice notes and hides voice mode.
+Voice mode needs [transcription](/using/voice/#transcription) set up on the host; without it, its buttons are not shown. It is an Advanced feature: [Simple](/using/simple-advanced/) keeps voice notes and hides voice mode.
 
 ### Start it
 

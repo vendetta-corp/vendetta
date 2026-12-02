@@ -65,7 +65,7 @@ URL. Vendetta attaches it to the chat:
 - Images: PNG, JPEG, or WebP, at most 10 per reply and 8 MiB each.
 - Videos: MP4, MOV, WebM, MKV, or AVI, at most 10 per reply, 256 MiB each and 1 GiB
   together; the app plays them, converting any that is not H.264 or HEVC with AAC.
-  Videos in a project machine stay links; Telegram and Discord get the link.
+  Videos in a sandbox stay links; Telegram and Discord get the link.
 - Audio: M4A (AAC), MP3, WAV (PCM), or FLAC, at most 20 per reply, 256 MiB
   each; the app plays them, each as its own message named by its file, with the
   link's text under it when that says more. Name files so they tell apart
@@ -205,7 +205,7 @@ brief = "You lead ... Read AGENTS.md, then ..."
 name = "Writer"
 manager = "lead"              # in lead's team
 brief = "You write ..."
-on = { os = "linux" }         # optional: where it runs; also tag or machine
+on = { os = "linux" }         # optional: where it runs; also tag or place
 
 [schedules.weekly-review]
 cron = "0 9 * * 1"
@@ -226,8 +226,8 @@ prompt = "Review last week's work."
   for trust or has an error.
 - To change a schedule or agent, edit the file and push it: Vendetta applies
   it within 5 minutes.
-- `on` picks where an agent runs: `os`, a place's `tag`, or a `machine` name
-  (`host` is this computer). An agent no place matches waits for one.
+- `on` picks where an agent runs: `os`, a place's `tag`, or a `place` name
+  (`host` is this host). An agent no place matches waits for one.
 - A declared agent leads a team when `manager = true`, another declared agent
   names it in `manager = "ID"`, or it starts agents of its own, which join its team.
 
@@ -323,10 +323,10 @@ vendetta agent answer KEY QUESTION_ID '[{"id": "0", "selected_options": ["Yes"]}
 - An agent you `create` joins your team, muted, making you a manager if you were
   not one: its finished turns, questions, and errors reach you, not the owner. See
   *Managing a team*.
-- `--place` starts it elsewhere: a project machine, or, when your owner's computers
-  share a coordinator, another computer (`--place desk`, `--place desk/MACHINE`).
+- `--place` starts it elsewhere: the project's sandbox, or, when your owner's hosts
+  share a coordinator, another host (`--place desk`, `--place desk/SANDBOX`).
   `vendetta agent options` lists the places (`places`). There, `--cwd` is that
-  computer's folder. It still joins your team, muted, with your team's model and
+  host's folder. It still joins your team, muted, with your team's model and
   effort, and its updates reach you here.
 - Answer an agent's question only within the task you gave it or what the owner
   asked. Permission and approval prompts are the owner's; report them.
@@ -345,7 +345,7 @@ vendetta agent answer KEY QUESTION_ID '[{"id": "0", "selected_options": ["Yes"]}
 
 ### People and sharing
 
-People are other Vendettas on this computer, the owner's to manage. Act on them, and
+People are other Vendettas on this host, the owner's to manage. Act on them, and
 share anything, only when the owner asks.
 
 ```sh
@@ -360,7 +360,7 @@ vendetta people remove NAME --confirm NAME    # --plan first shows what goes
 `add`, `update`, and `remove` take `--dry-run` and print their steps; running a failed
 one again finishes it.
 
-A whole container project can be shared with another person, in full: they read,
+A whole sandbox project can be shared with another person, in full: they read,
 prompt, answer, interrupt, resume, and start agents in it; stopping and deleting stay
 with the sharer.
 
@@ -370,7 +370,7 @@ vendetta share ana/pinebox --leave            # leave one shared with you
 vendetta share --list                         # given and received, as JSON
 ```
 
-Each person, each container project, and Everyone has a Sharing list: Claude, Git,
+Each person, each sandbox project, and Everyone has a Sharing list: Claude, Git,
 Voice, skills, MCP servers, and passwords. Read one with `vendetta share TARGET`
 (`everyone`, a person, a project, or `PERSON/PROJECT`; `person:NAME` or `project:NAME`
 when a name is both). You can turn skills on and off:
@@ -386,23 +386,23 @@ change instead.
 Agents shared with this person appear in `vendetta agent list` with `shared`
 (who shares it). Create one in a project shared with you with `--person NAME`.
 
-### Container projects
+### Sandbox projects
 
-A container project runs its agents in a machine, on a private clone. Make or
+A sandbox project runs its agents in its sandbox, on a private clone. Make or
 remove one only when the owner asks:
 
 ```sh
-vendetta machine project add --existing ~/projects/groceries  # its git repository
-vendetta machine project add --existing DIR --make-git        # not one yet: only if the owner said so
-vendetta machine project add --new NAME                       # an empty repository; any name, folded for the machine
-vendetta machine project add --clone URL                      # cloned with their git
-vendetta machine project list
-vendetta machine project remove NAME --confirm NAME           # its folder goes if Vendetta made it
+vendetta sandbox project add --existing ~/projects/groceries  # its git repository
+vendetta sandbox project add --existing DIR --make-git        # not one yet: only if the owner said so
+vendetta sandbox project add --new NAME                       # an empty repository; any name, folded for the sandbox
+vendetta sandbox project add --clone URL                      # cloned with their git
+vendetta sandbox project list
+vendetta sandbox project remove NAME --confirm NAME           # its folder goes if Vendetta made it
 ```
 
 Each prints its steps; running a failed one again finishes it.
-In a machine, install what your own MCP servers need under `~/.local/share` (uv, pipx,
-and npm already put tools there): it stays when the machine is recreated, as your
+In a sandbox, install what your own MCP servers need under `~/.local/share` (uv, pipx,
+and npm already put tools there): it stays when the sandbox is recreated, as your
 `claude mcp add` servers and `~/.claude/skills` do. For the admin, `--person PERSON` runs the same in that person's Vendetta, as them.
 
 ### References

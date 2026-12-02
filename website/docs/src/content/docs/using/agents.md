@@ -2,7 +2,7 @@
 title: "Managed agents"
 description: "Agents started by Vendetta run in native panes inside one pinned Agents tab (window 0) per project, on your normal tmux server."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/agents.md"
-lastUpdated: 2026-12-02
+lastUpdated: 2026-12-03
 lead: false
 ---
 
@@ -12,7 +12,7 @@ Agents started by Vendetta run in native panes inside one pinned **Agents** tab
 (window 0) per project, on your normal tmux server. Agents you start by hand stay
 where they are. Launches made through the chooser, `vendetta agent create`, schedules, Telegram,
 and the Master all use the same launcher, unless you ask for a
-[terminal window](/using/chooser/#without-a-host) instead.
+[terminal window](/using/chooser/#without-a-terminal) instead.
 
 - **`n`** opens a form seeded with the selected project and directory, and the
   `[harnesses] default` provider. You can pick an omp or Claude capability profile,
@@ -33,16 +33,16 @@ and the Master all use the same launcher, unless you ask for a
 
 Claude Code agents that Vendetta launches skip the workspace trust prompt for their
 git root, or for the directory itself outside a repository. Vendetta records
-Claude's own `hasTrustDialogAccepted` setting before launch. On a computer where
+Claude's own `hasTrustDialogAccepted` setting before launch. On a host where
 Claude never ran, such as one whose Claude login is the coordinator's, it also
 marks Claude's first-run setup done, whose theme picker would hold the launch.
 Claude started by hand still asks.
 
 ## Launch arguments
 
-Agents Vendetta starts ask for approval as their provider normally does, and Codex
-keeps its sandbox. Agents in a [machine](/running/machines/) run without approval prompts:
-the container is their boundary. Configure each harness:
+Agents Vendetta starts ask for approval as their provider normally does, and Codex's
+sandbox stays on. Agents in a [sandbox](/running/sandboxes/) run without approval prompts:
+the sandbox is their boundary. Configure each harness:
 
 ```toml
 [harnesses]
@@ -50,7 +50,7 @@ default = "claude"   # preselected in the TUI, `vendetta agent create`, and Tele
                      # unset: the first launchable harness
 [harnesses.claude]
 args = []
-# command = ["claude1"]         # the program this computer runs; unset: claude on PATH
+# command = ["claude1"]         # the program this host runs; unset: claude on PATH
 # models = ["opus", "sonnet"]   # offered at creation; any other may be typed
 ```
 
@@ -58,7 +58,7 @@ A table names a harness Vendetta launches, or one a harness plugin `harness-ID` 
 such as `[harnesses.opencode]`, before that plugin has run.
 
 To have a provider's host agents run without asking (YOLO), give it its flag. Tools
-are then auto-approved, and Codex runs without its sandbox: use it only in projects
+are then auto-approved, and Codex runs without Codex's sandbox: use it only in projects
 you trust.
 
 ```toml
@@ -83,11 +83,11 @@ Codex's `minimal` to `xhigh`, and omp's `off` to `max`; OpenCode takes none.
   else `opus`, `sonnet`, `haiku`, the latest of each; Codex offers what its `/model`
   lists (`models_cache.json`); omp and OpenCode offer none. Any model may be typed.
 - `args` are passed literally, and `env` applies only to the launched process.
-- `command` is the program this computer runs for the harness, then any arguments
-  that lead every launch: `command = ["claude1"]` on one computer while another
+- `command` is the program this host runs for the harness, then any arguments
+  that lead every launch: `command = ["claude1"]` on one host while another
   keeps `claude`. A name is found on `PATH`, else give an absolute path. Unset, the
   harness's id on `PATH`. Launches, schedules, project agents, team members, and the
-  Master use it, and a launch on another computer uses that computer's own. Agents
+  Master use it, and a launch on another host uses that host's own. Agents
   it starts are the harness's, with their hooks and status, as are those started
   as the harness's own name. A harness whose program is not found is not offered
   for new agents.

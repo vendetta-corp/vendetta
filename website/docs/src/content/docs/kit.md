@@ -36,7 +36,7 @@ A second paragraph sits under the first.
 ## Code
 
 ```toml title="~/.config/vendetta/config.toml"
-[plugins.host-tmux.keys]
+[plugins.terminal-tmux.keys]
 chooser = "alt+s"   # opens the chooser
 refresh_ms = 1000
 enabled = true
@@ -94,7 +94,7 @@ The code works once.
 
 ### Share the list
 
-Create a container project named groceries and share it with them.
+Create a sandbox project named groceries and share it with them.
 ::::
 
 ## Table

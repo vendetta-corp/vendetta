@@ -4,9 +4,9 @@ Rules for discovering, launching, and controlling agents (`src/agents/`, the wor
 
 ## Files
 
-- `src/agents/launch.rs`: the core's launch rules over any host: provider commands and profiles, the durable resume journal, and the Master's single-launch fence.
+- `src/agents/launch.rs`: the core's launch rules over any terminal: provider commands and profiles, the durable resume journal, and the Master's single-launch fence.
 - `src/agents/discovery.rs`: discovery from `/proc`, placement into panes, logical projects, live ranking; `live.rs` asks harnesses off the scan. Its process table persists across scans (`process::Table`); authorization reads it whole.
-- `src/agents/terminal.rs`: `[launch] terminal` launches outside tmux.
+- `src/agents/terminal.rs`: `[launch] window` launches outside tmux.
 - `src/agents/harness/`: the registry and what the worker reads through it, by harness id: `info` and `sessions.rs` ask the harness for usage and transcripts, and `sessions.rs` finds its executable; `detect` tells harness processes apart by the rules each declares; `models` reads model pickers. Every harness is `plugins/harness-*`. The worker's tests use `fixture.rs`, a harness that launches, keeps transcripts, and has native reports and profiles, and `registry.rs`'s `bridged` and `strict`. Code asks `harness::capabilities(id)`, never naming a harness.
 - `src/agents/declared.rs` and `src/agents/logos.rs`: the harnesses as the worker serves them (`harnesses`, `harness_logo`, docs/protocol.md "Harnesses"), in registry order, then those plugins declared (`harness_plugins.rs`) in their plugins' order (`SHIPPED`, then the config's), with whether each is running; a logo taken only as a square, static SVG of at most 32 KiB and drawn once as a 96×96 PNG; a refused logo leaves the harness with none. Generic: neither names a harness.
 - `src/agents/harness_plugins.rs`: what plugins declare (`set_harness`), checked against every other harness, kept in `$STATE/harnesses/ID.json` for enabled harness plugins, starting or down with the plugin. The worker configures it, never the supervisor, so unit tests keep off real state. Tests: unit; `tests/plugin_supervision.py`.
@@ -51,10 +51,10 @@ These rules are the owner's: change them only when asked, and add new ones here,
 - Chats and the Master: `chats.md`. Projects as records across places: `projects.md`.
 - Launch approvals (owner, 2026-11-18): agents Vendetta starts on the host get no
   permission flags or environment by default (`src/agents/harnesses.rs`), so each
-  provider asks as it normally does and Codex keeps its sandbox; YOLO is the owner's
-  opt-in through `[harnesses.PROVIDER] args`/`env`. A machine's own worker
-  (`VENDETTA_MACHINE` set) defaults to YOLO, and the host's `[harnesses]` never reach
-  it: a machine launch forwards no host arguments, and people's machines are the same.
+  provider asks as it normally does and Codex keeps its own sandbox; YOLO is the owner's
+  opt-in through `[harnesses.PROVIDER] args`/`env`. A sandbox's own worker
+  (`VENDETTA_SANDBOX` set) defaults to YOLO, and the host's `[harnesses]` never reach
+  it: a sandbox launch forwards no host arguments, and people's sandboxes are the same.
 - Auto-delete is off unless `[auto_delete] enabled`. A pass deletes a conversation
   stopped longer than `after` (its last recorded activity, under the history's seven
   days) in an included, unskipped project, through `Deletion::carry_out` as a confirmed

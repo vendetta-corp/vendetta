@@ -165,14 +165,6 @@
    "sha256": "c79a44a7247e8d0ccf7d6c6cddaffd5f390440a7fb1d984022c1f639a36e9892",
    "size": 220275
   },
-  "site/public/media/container-project-full.mp4": {
-   "sha256": "2e67d0c29da3605d486df552a2c5090e7e5bfd7ec8ff83baa401496e8be392dd",
-   "size": 347430
-  },
-  "site/public/media/container-project.mp4": {
-   "sha256": "0d3c6feb3251f19b13d86a856778789849fd945b0b61b9d74379c28d12b037c0",
-   "size": 269834
-  },
   "site/public/media/cue-sheet-web.mp4": {
    "sha256": "0d15235d979892bd2be0cfc4e407d2dcdbb7c685190ae63f7172afc357220922",
    "size": 646233
@@ -360,6 +352,14 @@
   "site/public/media/restore.mp4": {
    "sha256": "c704d727eda16a83013f5c4df380db3550ee651d6b835904fad40faa0714aa91",
    "size": 329080
+  },
+  "site/public/media/sandbox-project-full.mp4": {
+   "sha256": "2e67d0c29da3605d486df552a2c5090e7e5bfd7ec8ff83baa401496e8be392dd",
+   "size": 347430
+  },
+  "site/public/media/sandbox-project.mp4": {
+   "sha256": "0d3c6feb3251f19b13d86a856778789849fd945b0b61b9d74379c28d12b037c0",
+   "size": 269834
   },
   "site/public/media/schedule-history-full.mp4": {
    "sha256": "f4e17c95b90c10f142d3facca2de076a9bdbd6e518d5316b6e7d19b86e06f413",

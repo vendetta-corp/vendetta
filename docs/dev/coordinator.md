@@ -4,7 +4,7 @@ Rules for the coordinator (Forgejo #39) and a worker's side of it:
 `crates/protocol/src/rpc/coordinator.rs` (the wire types), `worker_key` in
 `crates/protocol/src/keys.rs`, and `src/control/methods/coordinator.rs` (what a worker
 answers). The contract is docs/protocol.md, "Coordinator". Read with `worker.md`,
-`agents.md`, `projects.md`, and, for machines and people, `people.md`. Five more files
+`agents.md`, `projects.md`, and, for sandboxes and people, `people.md`. Five more files
 hold the rest: `coordinator-state.md` (projects, schedules, teams, mutes),
 `coordinator-apps.md` (its app and ntfy, their relay, devices, pushes, the apps'
 fallback), `coordinator-updates.md` (releases, updates, rollouts),
@@ -46,13 +46,13 @@ These rules are the owner's (2026-11-28): change them only when asked.
   a call the worker makes while serving another stays its own.
 - The coordinator's channels into a worker are served by `Server::fleet_hooks`: owner
   rights, `coordinator_link` (no fleet route, no people), so a worker answers with its
-  own entries and machines only and never passes on what the coordinator gave it.
+  own entries and sandboxes only and never passes on what the coordinator gave it.
   The fleet's events reach only its subscribers (`Hub::deliver_event`), never the tap
   that sends its own up.
 - A call is routed by its method and the keys and handles it names (`route.rs`
   `unwrap_keys`, `KEY_ARGS`); a listing's entries pass through as written, keys
   wrapped by `WRAPPING`.
-- Each worker checks its caller first as for its machines' agents (`OWNER_ONLY`,
+- Each worker checks its caller first as for its sandboxes' agents (`OWNER_ONLY`,
   `origin_for_machine` for prompts), since the other runs the call as its owner's.
 
 ## Stopping

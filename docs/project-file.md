@@ -59,7 +59,7 @@ vendetta project adopt FOLDER ID AGENT   # bind declared agent ID to one already
 
 An agent already doing a declared agent's work can be adopted, before or after trusting,
 so trusting starts none beside it: AGENT is its conversation or process key from
-`vendetta agent list`, of the declared provider, in the folder (or its machine). Only you
+`vendetta agent list`, of the declared provider, in the folder (or its sandbox). Only you
 may, from a terminal you can see.
 
 Trust or untrust a project, and start a paused or failed agent, from the chooser or the
@@ -85,7 +85,7 @@ Vendetta reads `vendetta.toml` from each repository's default branch as pushed: 
 branch its origin names (`origin/HEAD`, else `origin/main` or `origin/master`), as last
 fetched, never your working tree. A branch you are on or an edit you have not pushed
 changes nothing; a push from anywhere arrives within 5 minutes, when Vendetta fetches that
-branch, or at once when you push from this computer. That fetch runs no credential helper: a
+branch, or at once when you push from this host. That fetch runs no credential helper: a
 remote that needs a login is read as your own git last fetched it. A repository with no remote reads its
 local `main` (else `master`). The project is the repository: every checkout and worktree of
 it shares one file, and its agents run in its main checkout. A folder in no repository has
@@ -166,52 +166,52 @@ again.
 - Stopping it from the chooser or the app still pauses it: nothing starts it until
   you do.
 - The idle time counts from the worker's start: a worker restart begins it again.
-- Agents in container projects keep running: `idle_stop` is ignored there.
+- Agents in sandbox projects keep running: `idle_stop` is ignored there.
 
 ## Placement
 
-An agent runs on one place its project has a checkout on: this computer, or a project
-[machine](machines.md) whose clone is of the same repository. With no `on`, that is the
-project's default place (its machine for a container project, else this computer). `on`
+An agent runs on one place its project has a checkout on: this host, or a
+[sandbox](sandboxes.md) whose clone is of the same repository. With no `on`, that is the
+project's default place (its sandbox for a sandbox project, else this host). `on`
 picks a place by `os` (`linux` or `macos`), `tag` (one of the place's
-[tags](projects.md#places)), or `machine` (a name, `host` for this computer); every key
+[tags](projects.md#places)), or `place` (a name, `host` for this host); every key
 given must match, and one of the matching places is picked at random.
 
 With a [coordinator](coordinator.md), the places include each linked worker with a
-checkout of the project, by its name (`machine = "studio"`), and its machines as
+checkout of the project, by its name (`place = "studio"`), and its sandboxes as
 `studio/NAME`; a worker's own places answer to those names too. One worker runs the file, whichever worker its agents land on, and
 starts them there through the coordinator.
 
 The pick sticks: the agent keeps its place, conversation, and checkout across restarts
 until that place is gone or a changed `on` no longer matches it. Then it is placed again
 and starts a fresh conversation there; the old one runs on unmanaged. While no place
-matches, it waits for a machine (`waiting_machine` in `vendetta project status`, with what
+matches, it waits for a place (`waiting_place` in `vendetta project status`, with what
 it asks), you are told once, and it starts once one matches.
 
-## Container projects
+## Sandbox projects
 
-A [container project](machines.md)'s file is its repository's, on this computer, from its
-default branch as above: what its agents change in the machine's clone counts once it is
+A [sandbox project](sandboxes.md)'s file is its repository's, on this host, from its
+default branch as above: what its agents change in the sandbox's clone counts once it is
 there. It is trusted from the chooser or the app as any other, and what it declares runs
-in the machine, not in a checkout here:
+in the sandbox, not in a checkout here:
 
-- Its agents start, resume, and restart in the machine, and its teams are the
-  machine's. A `project` naming anything else is ignored, which `status` notes: the
+- Its agents start, resume, and restart in the sandbox, and its teams are the
+  sandbox's. A `project` naming anything else is ignored, which `status` notes: the
   same file may serve a host checkout.
-- A stopped or unreachable machine's agents wait for it: nothing starts the machine,
+- A stopped or unreachable sandbox's agents wait for it: nothing starts the sandbox,
   and nothing in it counts as exited until it runs again.
-- Its agents are kept from the machine's other agents as the host keeps them: the
-  host tells the machine which they are, and its worker refuses stopping, quitting,
-  renaming, or deleting one. Inside a machine this keeps them from accidents only:
-  anything there can act as its worker. A machine made before this needs `recreate`
+- Its agents are kept from the sandbox's other agents as the host keeps them: the
+  host tells the sandbox which they are, and its worker refuses stopping, quitting,
+  renaming, or deleting one. Inside a sandbox this keeps them from accidents only:
+  anything there can act as its worker. A sandbox made before this needs `recreate`
   for it.
-- An agent whose conversation is gone from the machine fails (`conversation_gone`);
+- An agent whose conversation is gone from the sandbox fails (`conversation_gone`);
   starting it again starts a fresh one with its brief.
 - `model` and `effort` apply when an agent starts fresh, not when it resumes.
 - Shared with another person, every change to an agent or schedule waits for your
   approval, as an added one does: it shows as awaiting approval and runs on as you last
   approved it until you approve the change.
-- A person's container projects work the same for that person: their app or chooser
+- A person's sandbox projects work the same for that person: their app or chooser
   trusts and approves, as their owner; the admin is not asked. Nothing runs on the host.
 
 ## Schedules
@@ -346,9 +346,9 @@ declares something.
   conversation turns `start_uncertain` instead of starting a fresh one beside it.
 - **Teams**: after each start it places members in their declared manager's team
   and mutes them on joining. It releases a pairing the file dropped, and never
-  touches team links of undeclared agents. A container project's are placed in its
-  machine's teams through the worker's routing, as the worker's own calls, and read
-  from the machine's reported teams; names likewise.
+  touches team links of undeclared agents. A sandbox project's are placed in its
+  sandbox's teams through the worker's routing, as the worker's own calls, and read
+  from the sandbox's reported teams; names likewise.
 
 ### File schedules
 
@@ -371,8 +371,8 @@ otherwise); it never launches.
 | `project_files {}` | any client | `{files: [{folder, project, hash, state: "untrusted"\|"invalid"\|"missing"\|"trusted", error?, agents: [{id, name, state: "running"\|"starting"\|"waiting"\|"paused"\|"idle_stopped"\|"failed"\|"superseded"\|"awaiting_approval"\|"untrusted", reason?, conversation_key?, manager?, provider, model?, effort?, manages}], schedules: [{id, cron?, at?, timezone?, agent?, provider, reuse, cwd?}], pending: [{kind, id, agent?, schedule?}]}]}`: what the file `hash` names runs, never a prompt or brief; while it does not check or is missing, what is in effect, and no `pending` |
 | `trust_project {folder, trusted, hash}` | owner | Refused with `changed` when the file is not the one `hash` names, and when it does not check. The owner and supervised plugins only; the app plugin offers it only to app devices. The owner's terminal must show to a person ([protocol](protocol.md#who-may-call)): a detached tmux window or `setsid`, which an agent can start outside its ancestry, is refused. |
 | `start_declared {folder, id}` | owner | Clears `paused`, `idle_stopped`, and `failed` and the backoff; the next pass starts or resumes it. |
-| `adopt_declared {folder, id, agent, hash}` | owner | Binds declared `id` to a running agent (handle, conversation or process key): the declared provider, in the folder or its machine, its conversation named. Before trust too. |
-| `approve_project_item {folder, kind, id, hash}` | owner | Approves an agent (`kind: "agent"`) or schedule added to a trusted file since it was trusted, or in a shared container project changed since it was approved; the next pass starts, schedules, or applies it. |
+| `adopt_declared {folder, id, agent, hash}` | owner | Binds declared `id` to a running agent (handle, conversation or process key): the declared provider, in the folder or its sandbox, its conversation named. Before trust too. |
+| `approve_project_item {folder, kind, id, hash}` | owner | Approves an agent (`kind: "agent"`) or schedule added to a trusted file since it was trusted, or in a shared sandbox project changed since it was approved; the next pass starts, schedules, or applies it. |
 
 Event `project_files`: a file appeared, changed, or was trusted, or a declared
 agent's state changed; `agents` and `history` follow.
@@ -402,7 +402,7 @@ with items awaiting approval, `{folder, project, state, error?, pending}`.
   file turns it off.
 - **Providers**: declared agents need a provider Vendetta resumes (omp, Codex,
   Claude Code). File schedules take no `session_id`: conversation IDs are local
-  to one machine.
+  to one host.
 - **`/stop`** interrupts a turn in messaging today and leaves the process running,
   so it does not pause. The app's and chooser's stop/close do.
 - **`project`** is new: the tmux session the Agents window opens in.

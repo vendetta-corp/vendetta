@@ -1,21 +1,21 @@
 ---
 title: Share a project with a friend
-description: Add a friend as a person on your computer, run a project in a container, and share it so you both prompt its agents from your own phones.
+description: Add a friend as a person on your host, run a project in a sandbox, and share it so you both prompt its agents from your own phones.
 ---
 
-This guide is for the :term[admin]: the one whose computer runs Vendetta. You add each
-friend as a :term[person], put the project in a container, and :term[share] it. Each
+This guide is for the :term[admin]: the one whose host runs Vendetta. You add each
+friend as a :term[person], put the project in a sandbox, and :term[share] it. Each
 of you then prompts and answers the same agents from your own app.
 
-The examples follow Dessi, who runs `trail-maps`, a hiking route app, on her computer
+The examples follow Dessi, who runs `trail-maps`, a hiking route app, on her host
 for Tom and Rui. Send each friend [You've been invited](/guides/invited/).
 
 ## Set it up
 
 ::::path
-### Prepare the computer, once
+### Prepare the host, once
 
-People's projects always run in containers, in your rootless Podman, under your
+People's projects always run in sandboxes, in your rootless Podman, under your
 account. Nothing needs `sudo` after this:
 
 - Install rootless Podman.
@@ -31,11 +31,11 @@ account. Nothing needs `sudo` after this:
   sudo tailscale set --operator=$USER   # once, so the plugin can serve as you
   ```
 
-- Turn on container projects and the :term[Claude proxy], which serves your Claude
-  login to containers without copying it into them:
+- Turn on sandbox projects and the :term[Claude proxy], which serves your Claude
+  login to sandboxes without copying it into them:
 
   ```toml
-  [machines]
+  [sandboxes]
   runtime = "podman"   # or "docker", for your own projects
 
   [plugins.claude-proxy]
@@ -56,17 +56,17 @@ vendetta people add tom --display-name "Tom"
 vendetta people add rui --display-name "Rui"
 ```
 
-Each friend now has a Vendetta of their own on your computer: their own chats,
-paired devices, and container projects. You never see their chats, and they never
+Each friend now has a Vendetta of their own on your host: their own chats,
+paired devices, and sandbox projects. You never see their chats, and they never
 see yours, apart from what one of you shares.
 
-### Let them reach your computer
+### Let them reach your host
 
-A friend's phone must reach your computer over your :term[tailnet]. In Tailscale, either
+A friend's phone must reach your host over your :term[tailnet]. In Tailscale, either
 invite them to your tailnet or share this one machine with their Tailscale account.
 They install Tailscale on the phone and sign in.
 
-A friend who reaches the machine through a share, and is not a member of your
+A friend who reaches the host through a share, and is not a member of your
 tailnet, connects at the port address, such as
 `https://workstation.example.ts.net:8744/`.
 
@@ -89,19 +89,19 @@ A friend with an iPhone installs the app from the TestFlight link on
 [vendetta.sh/install](https://vendetta.sh/install) and scans the QR code or types the
 code. Anyone else opens the web address in their phone's browser.
 
-### Put the project in a container
+### Put the project in a sandbox
 
 Open **New project** and start from **Empty**, **Clone URL**, or **Existing
-folder**; or open an existing project and choose **Run in a container**. The steps
+folder**; or open an existing project and choose **Run in a sandbox**. The steps
 show as they run. The first one builds the image, which takes a few minutes.
 
 ```sh
-vendetta machine project add --existing ~/projects/trail-maps
+vendetta sandbox project add --existing ~/projects/trail-maps
 ```
 
-The agents work on a private clone inside the container, never your checkout. Bring
-their branches into your repository with `vendetta machine fetch trail-maps`.
-Container projects run Claude Code only.
+The agents work on a private clone inside the sandbox, never your checkout. Bring
+their branches into your repository with `vendetta sandbox fetch trail-maps`.
+Sandbox projects run Claude Code only.
 
 ### Share it
 
@@ -117,7 +117,7 @@ vendetta share project trail-maps --with rui
 ```
 
 A share covers the whole project: every conversation in it now and later. Only
-container projects can be shared.
+sandbox projects can be shared.
 ::::
 
 ## Work in it together
@@ -144,19 +144,19 @@ choose Vendetta, then the chat.
 - **Stopping, deleting, and renaming** agents in the project. A friend who tries is
   told only the person who shares the project can.
 - **Teams and schedules** in the project.
-- **The Claude login.** The project's agents run in your container on your login, so
+- **The Claude login.** The project's agents run in your sandbox on your login, so
   your friends' prompts count against your plan's limits. Their own projects can use
   their own Claude account: add them with `--claude-login own`, or turn off **Claude**
   under **Takes from you** on their row in Sharing.
 
-Agents in a container never ask for approval; the container is the boundary. Share
+Agents in a sandbox never ask for approval; the sandbox is the boundary. Share
 only a project whose agents you would let run unattended.
 
-Agents in a container also can't sound alerts or timers on anyone's phone, and their
+Agents in a sandbox also can't sound alerts or timers on anyone's phone, and their
 videos and audio arrive as links. See
-[What differs from local agents](/running/machines/#what-differs-from-local-agents).
+[What differs from local agents](/running/sandboxes/#what-differs-from-local-agents).
 
-## When your computer is unreachable
+## When your host is unreachable
 
 Your friends' apps keep the last state they received and say your Vendetta is not
 reachable. Agents refuse input until the link is back, and nothing is queued or

@@ -2,7 +2,7 @@
 title: "Install"
 description: "Requires Linux or macOS and a stable Rust toolchain."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/install.md"
-lastUpdated: 2026-12-02
+lastUpdated: 2026-12-03
 lead: false
 ---
 
@@ -27,7 +27,7 @@ bash install.sh
 
 `install.sh` puts these in `~/.local/bin`:
 
-- `vendetta`, `vendetta-app`, `vendetta-telegram`, `vendetta-discord`, `vendetta-host-tmux`, `vendetta-host-kitty`,
+- `vendetta`, `vendetta-app`, `vendetta-telegram`, `vendetta-discord`, `vendetta-terminal-tmux`, `vendetta-terminal-kitty`,
   `vendetta-hud-kitty`, `vendetta-dictation`, `vendetta-harness-omp`, `vendetta-harness-opencode`, `vendetta-harness-gemini`, `vendetta-harness-codex`, and `vendetta-harness-claude`,
   with the Master's tmux autostart hook, `vendetta-master-autostart`;
 - `vendetta-hud`, on macOS and on Linux with GTK layer shell, and
@@ -139,8 +139,8 @@ Gemini hooks use the new binary on their next event. Codex's hooks run its harne
 
 ### Releases
 
-One computer that ran `install.sh` can update the others from its install,
-without a checkout there. With a [coordinator](/running/coordinator/#update-every-computer),
+One host that ran `install.sh` can update the others from its install,
+without a checkout there. With a [coordinator](/running/coordinator/#update-every-host),
 `vendetta release publish` uploads it and the coordinator updates every worker together;
 without one:
 
@@ -149,12 +149,12 @@ vendetta release publish --to ~/releases   # packs this install, signed: ~/relea
 vendetta release key                        # its release key
 ```
 
-On each other computer, trust that key once in `config.toml`, then install
+On each other host, trust that key once in `config.toml`, then install
 the release:
 
 ```toml
 [updates]
-release_keys = ["KEY"]   # releases this computer installs, beside its own
+release_keys = ["KEY"]   # releases this host installs, beside its own
 ```
 
 ```sh
@@ -167,11 +167,11 @@ It replaces what `install.sh` installed (the binaries, the web client, the apps)
 runs the harness installs, and restarts the scheduler and the worker on it, through
 their systemd or launchd units when they have one. When they do not run healthy
 within a minute, it puts the previous install back, restarts them again, and
-fails with `update_failed`. Once they run healthy, the worker's machines follow, as
-[`vendetta machine update-all`](/running/machines/#updates) moves them, in a job of its own.
+fails with `update_failed`. Once they run healthy, the worker's sandboxes follow, as
+[`vendetta sandbox update-all`](/running/sandboxes/#updates) moves them, in a job of its own.
 `vendetta update rollback` returns to what the last
 update replaced. A release is for one platform (`x86_64-linux`, `aarch64-macos`),
-and the computer that publishes it names its revision: `install.sh` from a clean
+and the host that publishes it names its revision: `install.sh` from a clean
 checkout stamps it, else `--revision NAME`.
 
 ### macOS
@@ -189,8 +189,8 @@ draws the [HUD](/using/hud/#desktop-hud).
 
 ## tmux setup
 
-[Terminals](/running/terminals/) covers tmux, Kitty, and both together. The tmux host binds
-Vendetta's keys in the server itself, from `[plugins.host-tmux.keys]`, and binds them
+[Terminals](/running/terminals/) covers tmux, Kitty, and both together. The tmux plugin binds
+Vendetta's keys in the server itself, from `[plugins.terminal-tmux.keys]`, and binds them
 again whenever you change them; add nothing to `tmux.conf`. Each binding passes the exact
 client and socket, so the right terminal switches when several clients are attached.
 No key is bound until the table names it. If a bound Alt+s does nothing, check
@@ -198,8 +198,8 @@ No key is bound until the table names it. If a bound Alt+s does nothing, check
 keys table. For a prefix binding, copy a line of
 `~/.local/state/vendetta/tmux/vendetta.conf` into `tmux.conf` as `bind-key s ...`.
 
-tmux needs `[plugins.host-tmux]` in your config, which a new install's config has. The
-worker serves one tmux server: tmux's default, or the one in `[plugins.host-tmux] socket`.
+tmux needs `[plugins.terminal-tmux]` in your config, which a new install's config has. The
+worker serves one tmux server: tmux's default, or the one in `[plugins.terminal-tmux] socket`.
 A chooser on any other server says so instead of opening.
 
 - **Alt+w** opens the [overview](/using/overview/); Esc closes it.
@@ -226,9 +226,9 @@ queries can arrive in pieces. With a very short `escape-time`, tmux then types
 them into the active pane as text like `?62;22c`. 50 ms avoids this; lower it
 only for purely local use.
 
-With tmux in Kitty, and without Kitty's own [host plugin](/running/terminals/#kitty), add
+With tmux in Kitty, and without Kitty's own [terminal plugin](/running/terminals/#kitty), add
 [integrations/kitty.conf](https://github.com/vendetta-sh/vendetta/blob/main/integrations/kitty.conf) for Shift+Enter and for Alt shortcuts
-that keep working under non-Latin keyboard layouts. The Kitty host's own file replaces it:
+that keep working under non-Latin keyboard layouts. The Kitty plugin's own file replaces it:
 
 ```kitty
 map shift+enter send_text normal,application \x1b[13;2u

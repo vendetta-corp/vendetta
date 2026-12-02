@@ -3,7 +3,7 @@
 A release of an install, applying one on a worker with its restarts and rollback, and
 the coordinator's rollout of one to every worker. The coordinator itself and its link:
 `coordinator.md`, read first. The contract is docs/protocol.md, "Rollouts"; the owner's
-side is docs/install.md, "Releases", and docs/coordinator.md, "Update every computer".
+side is docs/install.md, "Releases", and docs/coordinator.md, "Update every host".
 
 ## Behavior to preserve
 
@@ -12,25 +12,25 @@ These rules are the owner's (2026-11-28): change them only when asked.
 - Updates: a worker installs only a release signed by a key the owner approved, with
   every digest matching. A rollout updates the coordinator, then every enrolled worker
   together, and rolls every one back if any fails its health check: there is one link
-  protocol, never a release of skew. Updates default to `notify`. Machines are the
+  protocol, never a release of skew. Updates default to `notify`. Sandboxes are the
   worker's `update-all` job's: an update starts it once healthy and records what it did
-  apart from the update, which a machine's failure never rolls back; meanwhile a machine
+  apart from the update, which a sandbox's failure never rolls back; meanwhile a sandbox
   on the old image reads `outdated`.
 - `integrations/binaries.txt` is the one list of what an install holds: install.sh
   installs from it and a release packs it. An update never runs a release's code
   before its signature and every digest check, places each unit by temp and rename,
-  and restarts only what ran before. Machines follow a healthy update through
-  `vendetta machine update-all` alone, never through code of the update's.
+  and restarts only what ran before. Sandboxes follow a healthy update through
+  `vendetta sandbox update-all` alone, never through code of the update's.
 
 ## Files
 
-- `src/update/machines.rs`: the machines' step after a healthy update: the worker's
-  `machines_update_all` started (it takes any caller no agent runs, as the worker starts it
-  itself), followed to its end in a rollout, and kept in `last.json` (`machines`).
+- `src/update/sandboxes.rs`: the sandboxes' step after a healthy update: the worker's
+  `sandboxes_update_all` started (it takes any caller no agent runs, as the worker starts it
+  itself), followed to its end in a rollout, and kept in `last.json` (`sandboxes`).
 - `src/update/`: `layout.rs` (the install, `VENDETTA_INSTALL_PREFIX`, and
   `integrations/binaries.txt` as units), `publish.rs`, `apply.rs` (check, unpack, place,
   snapshot, rollback, `releases/last.json`), `restart.rs` (the scheduler then the worker,
-  and health), and `machines.rs` (the machines' entry point after a healthy update).
+  and health), and `sandboxes.rs` (the sandboxes' entry point after a healthy update).
 - `src/coordinator/rollout.rs`: uploaded releases (`releases/`, the newest two per
   platform) and the rollout (`rollout.json`): the coordinator's own update and restart,
   then every worker's together, and every one rolled back, the coordinator first,

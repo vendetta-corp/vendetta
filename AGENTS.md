@@ -3,16 +3,16 @@
 Vendetta is a Linux Rust TUI for navigating terminal sessions, tabs, and panes
 with live Codex, omp, and Claude Code status. The chooser is a client of the
 user's worker: agent, schedule, task, and history actions go through its control
-socket, the same core methods the app and messaging use. Terminal hosts stay local
+socket, the same core methods the app and messaging use. Terminals stay local
 for the pane tree and navigation. No credentials or network are required; optional
 messaging is explicitly configured.
 
 ## Map
 
 - `src/`: the `vendetta` binary: worker, scheduler, and CLI, a module per area (the table below). Each file starts with a `//!` line saying what it holds.
-- `apps/tui`: the chooser, binary `vendetta-tui`, run as `vendetta tui`: a client of the worker's control socket and the hosts' sockets, as the apps are.
-- `crates/`: `protocol` (wire types, client; `docs/protocol.md` is its contract, updated with any method or event change), `harness` (what the worker calls on a harness, the socket a harness plugin serves it on, and `Plugin`, the SDK each harness implements), `host` and `tmux` (terminal hosts), `schedule` (schedules and their timing), `ui-common`, `hyprland-ui`, `dictation`, `transcription`, `voice`, `media`, `credentials`, `forge` (issues and PRs across forges), `secrets`, `secret-exec` (what `secret exec` and `save --from` run, output redacted), `http` (the strict client for writes), `chat-router` (the router the chat platforms share), `link` (a link's channels and pipes).
-- `plugins/`: one binary each, supervised by the worker: `app`, `telegram`, `discord`, `host-{tmux,kitty}`, `hud`, `hud-kitty`, `dictation`, `dictation-hyprland`, `dictation-macos` (Swift), `shortcuts`, `speech`, `{claude,git}-proxy`, `tools`, `tailscale`, `github`, `ntfy`, `personal-hub`, `webhooks`, `dashboard`, `apps`, `proton-pass`, `forges`, `harness-{gemini,opencode,codex,omp,claude}` (`-claude`: Claude as a harness, the Mod's helper and installer, shared tools' reloads). `docs/plugins.md` says how to write one.
+- `apps/tui`: the chooser, binary `vendetta-tui`, run as `vendetta tui`: a client of the worker's control socket and the terminals' sockets, as the apps are.
+- `crates/`: `protocol` (wire types, client; `docs/protocol.md` is its contract, updated with any method or event change), `harness` (what the worker calls on a harness, the socket a harness plugin serves it on, and `Plugin`, the SDK each harness implements), `terminal` and `tmux` (terminals), `schedule` (schedules and their timing), `ui-common`, `hyprland-ui`, `dictation`, `transcription`, `voice`, `media`, `credentials`, `forge` (issues and PRs across forges), `secrets`, `secret-exec` (what `secret exec` and `save --from` run, output redacted), `http` (the strict client for writes), `chat-router` (the router the chat platforms share), `link` (a link's channels and pipes).
+- `plugins/`: one binary each, supervised by the worker: `app`, `telegram`, `discord`, `terminal-{tmux,kitty}`, `hud`, `hud-kitty`, `dictation`, `dictation-hyprland`, `dictation-macos` (Swift), `shortcuts`, `speech`, `{claude,git}-proxy`, `tools`, `tailscale`, `github`, `ntfy`, `personal-hub`, `webhooks`, `dashboard`, `apps`, `proton-pass`, `forges`, `harness-{gemini,opencode,codex,omp,claude}` (`-claude`: Claude as a harness, the Mod's helper and installer, shared tools' reloads). `docs/plugins.md` says how to write one.
 - `integrations/`: the `vendetta` skills (`skills/`), the Master's launchers and prompts, and units. What runs inside a harness is in its plugin's `integrations/`: the Claude Mod, omp's extension, OpenCode's plugin.
 - `web/` and `ios/`: the apps, clients of the app plugin's transport. `website/`: vendetta.sh and docs.vendetta.sh.
 - `docs/`: user docs; `docs/dev/`: area rules for `src/`. `tests/`: integration tests, and `map.toml`, which checks each change needs.
@@ -28,7 +28,7 @@ Each area's file holds its rules, file notes, and tests: read it before editing 
 | `plugins/discord` | `plugins/discord/AGENTS.md` and `crates/chat-router/AGENTS.md` |
 | `plugins/app` (the app transport, media, marks), `web/`, `ios/` | `docs/dev/apps.md` (beside it: `web-impact.md` e2e map, `apps-ios-checks.md`, `apps-command.md`) and `crates/chat-router/AGENTS.md` |
 | `plugins/harness-claude` (the Mod in its `integrations/`), native bridges (`src/agents/native.rs`, `crates/harness/src/native.rs`) | `plugins/harness-claude/AGENTS.md` |
-| hosts and keys: `crates/host`, `crates/tmux`, `src/hosts/`, `plugins/host-*`, `plugins/shortcuts` | `crates/host/AGENTS.md` |
+| terminals and keys: `crates/terminal`, `crates/tmux`, `src/terminals/`, `plugins/terminal-*`, `plugins/shortcuts` | `crates/terminal/AGENTS.md` |
 | `plugins/hud`, `crates/hyprland-ui` | `plugins/hud/AGENTS.md` |
 | `plugins/hud-kitty` | `plugins/hud-kitty/AGENTS.md` |
 | dictation and speech: `plugins/dictation*`, `plugins/speech`, `crates/{dictation,transcription,voice}` | `plugins/dictation/AGENTS.md` |
@@ -42,7 +42,7 @@ Each area's file holds its rules, file notes, and tests: read it before editing 
 | the chooser's secret requests and Settings tab: `apps/tui/src/secrets_ui.rs`, `apps/tui/src/plugin_page/controls.rs` | `docs/dev/chooser.md` and `docs/dev/chooser-secrets.md` |
 | agents: `src/agents/`, `src/control/methods*`, `src/projects/`, schedules (`crates/scheduler`, `src/scheduling*`), webhooks | `docs/dev/agents.md` |
 | teams, mutes, the manager relay: `src/agents/{teams,mutes,relay}.rs`, `integrations/manager-prompt.md` | `docs/dev/teams.md` and `docs/dev/agents.md` |
-| people, sharing, machines, providers: `src/people/`, `plugins/github` | `docs/dev/people.md` |
+| people, sharing, sandboxes, providers: `src/people/`, `plugins/github` | `docs/dev/people.md` |
 | worker: `src/worker/`, `src/control/server*`, `crates/secrets`, `crates/plugins`, `src/plugins*` (supervision, commands, services), `crates/protocol`, `crates/ui-common`, alerts, ntfy, Personal Hub | `docs/dev/worker.md` |
 | plugin UI: slots, plugin pages, `plugins/dashboard`, `crates/plugins/src/ui.rs`, the apps' renderers | `docs/dev/plugin-ui.md`; the iOS and chooser renderers also `docs/dev/plugin-ui-clients.md`; `plugins/dashboard` also `docs/dev/plugin-ui-dashboard.md`; providers, `src/people/connections.rs`, the Claude proxy's picker also `docs/dev/plugin-ui-providers.md`; settings pages also `docs/dev/plugin-ui-settings.md`, and `crates/secrets/src/page.rs` `docs/dev/plugin-ui-secrets.md` |
 | diff elements, page marks, `plugins/diff` | `docs/dev/plugin-ui-diffs.md` and `docs/dev/plugin-ui.md` |
@@ -62,8 +62,8 @@ Each area's file holds its rules, file notes, and tests: read it before editing 
   by tmux commands; agents inside another tmux server stay unlisted, as do those
   outside whose environment names another state directory, such as an owned
   test's fixtures. One worker and scheduler serve each user. tmux is the
-  `host-tmux` plugin the worker supervises, like any host; its `socket` picks
-  the one tmux server, and a process naming another tmux server uses no tmux host.
+  `terminal-tmux` plugin the worker supervises, like any terminal; its `socket` picks
+  the one tmux server, and a process naming another tmux server uses no tmux terminal.
 
 - Agents learn what reaches the owner from the `vendetta` skill
   (`integrations/skills/vendetta`), which Claude reads from its Mod's folder; the

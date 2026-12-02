@@ -1,0 +1,13 @@
+{
+  "slug": "sandbox-project",
+  "kind": "clip",
+  "surface": "web",
+  "src": "/media/sandbox-project.mp4",
+  "poster": "/media/sandbox-project.jpg",
+  "width": 1838,
+  "height": 1280,
+  "seconds": 14,
+  "alt": "A sandbox project's page: its agents run inside its sandbox, whose dialog shows the repository, memory, and controls to stop it, fetch branches, or recreate it",
+  "frame": "browser",
+  "phone": "sandbox-project-web"
+}

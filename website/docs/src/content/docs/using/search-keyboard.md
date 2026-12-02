@@ -37,7 +37,7 @@ Use the search field above the chat list. In the web client, <kbd>/</kbd> goes t
 - A result opens its chat. It opens at the chat's end, so use search in the chat to reach the message.
 - In the web client, <kbd>Enter</kbd> opens the top result, <kbd>↓</kbd> moves into the list, and <kbd>Esc</kbd> clears.
 
-Search runs on the device, over the messages that device holds. Nothing is sent to the computer to search, and a device that has loaded less of a chat finds less.
+Search runs on the device, over the messages that device holds. Nothing is sent to the host to search, and a device that has loaded less of a chat finds less.
 
 In [Simple](/using/simple-advanced/) the scopes are hidden and search finds chats and projects by name.
 

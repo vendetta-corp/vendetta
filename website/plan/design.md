@@ -170,8 +170,8 @@ It stays under 6500 px tall at 1440 wide, with the first capture in the first sc
 │ Using it      │ ┌──────────────────────────────────────────┐  │  …           │
 │ Running it    │ │ vendetta instance add ana          Copy  │  │              │
 │ ▸ People      │ └──────────────────────────────────────────┘  │              │
-│   Machines    │                                               │              │
-│ Building on it│ ← Project file              Machines →        │ Edit this    │
+│   Sandboxes   │                                               │              │
+│ Building on it│ ← Project file              Sandboxes →       │ Edit this    │
 │ Reference     │                                               │ page         │
 └───────────────┴───────────────────────────────────────────────┴──────────────┘
 ```
