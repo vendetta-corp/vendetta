@@ -88,7 +88,8 @@ simple_marks() {
 timers=(MUX_FLEET=1 VENDETTA_TEST_FALLBACK_MS=3000 VENDETTA_TEST_RETRY_MS=5000)
 drive light fleet "${timers[@]}"
 ISIM_DARK=1 drive dark fleet "${timers[@]}"
-drive chats chats_place MUX_FLEET=1
+# Opened at launch, behind the launch reads isim's slow frames queue: its projects read may wait past 45 s.
+drive chats chats_place MUX_FLEET=1 VENDETTA_TEST_REQUEST_MS=240000
 drive unreach unreachable "${timers[@]}"
 drive unlisted unlisted MUX_FLEET=1 MUX_FLEET_UNLISTED=1
 drive idnames id_names "${timers[@]}" MUX_FLEET_ID_NAMES=1
