@@ -101,6 +101,10 @@ def main():
         env['VENDETTA_CONFIG'] = str(config)
         env['GIT_CONFIG_GLOBAL'] = str(gitconfig)
         env['GIT_CONFIG_NOSYSTEM'] = '1'
+        # Its repositories stand for the owner's, not scratch ones: a gone checkout
+        # in the temporary folder is forgotten at once (docs/protocol.md).
+        (temp / 'tmp').mkdir()
+        env['TMPDIR'] = str(temp / 'tmp')
         tmux = ['tmux', '-S', socket]
         log = temp / 'worker.log'
         try:
