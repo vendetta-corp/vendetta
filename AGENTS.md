@@ -15,7 +15,6 @@ messaging is explicitly configured.
 - `plugins/`: one binary each, supervised by the worker: `app`, `telegram`, `discord`, `terminal-{tmux,kitty}`, `hud`, `hud-kitty`, `dictation`, `dictation-hyprland`, `dictation-macos` (Swift), `shortcuts`, `speech`, `{claude,git}-proxy`, `tools`, `tailscale`, `github`, `ntfy`, `personal-hub`, `webhooks`, `dashboard`, `apps`, `proton-pass`, `forges`, `harness-{gemini,opencode,codex,omp,claude}` (`-claude`: Claude as a harness, the Mod's helper and installer, shared tools' reloads). `docs/plugins.md` says how to write one.
 - `integrations/`: the `vendetta` skills (`skills/`), the Master's launchers and prompts, and units. What runs inside a harness is in its plugin's `integrations/`: the Claude Mod, omp's extension, OpenCode's plugin.
 - `web/` and `ios/`: the apps, clients of the app plugin's transport. `website/`: vendetta.sh and docs.vendetta.sh.
-- `third_party/`: upstream crates patched for Vendetta, each with a `PATCHES.md` saying what changed.
 - `docs/`: user docs; `docs/dev/`: area rules for `src/`. `tests/`: integration tests, and `map.toml`, which checks each change needs.
 
 ## Read before you change an area
