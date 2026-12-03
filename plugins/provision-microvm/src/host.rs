@@ -147,7 +147,7 @@ impl Vms<'_> {
         let memory = bytes(&spec.memory)?;
         let size = bytes(&spec.disk)?;
         let made = (|| {
-            let (base, _) = self.base(&spec.image)?;
+            let base = self.base(&spec.image)?;
             let os = disk::os_disk(&self.layout, &self.budget, &name, &base, size)?;
             let home = disk::home_disk(&self.layout, &self.budget, &name, (0, 0), size)?;
             let mut seed = Seed {
@@ -214,7 +214,7 @@ impl Vms<'_> {
         if running {
             self.stop(name)?;
         }
-        let (base, _) = self.base(image)?;
+        let base = self.base(image)?;
         machine.os = disk::os_disk(&self.layout, &self.budget, name, &base, machine.disk)?;
         machine.image = base.meta.image_id.clone();
         machine.kernel = base.kernel;

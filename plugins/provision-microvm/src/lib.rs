@@ -44,6 +44,8 @@ use vendetta_vm::{
 pub const IMAGE_USER: (u32, u32) = (1000, 1000);
 /// The Dockerfile stage a sandbox VM's image is built from.
 pub const GUEST_TARGET: &str = "guest";
+/// Its name: the guest stage runs as root, so its config names no user.
+pub const IMAGE_USER_NAME: &str = "agent";
 /// How long a guest powering off has before its VMM is stopped.
 const POWEROFF: Duration = Duration::from_secs(20);
 /// One probe of the guest agent.
@@ -334,7 +336,7 @@ impl<'a> Vms<'a> {
     }
 
     /// The base of `reference`'s image, made when missing.
-    fn base(&self, reference: &str) -> Result<(Base, String)> {
+    fn base(&self, reference: &str) -> Result<Base> {
         let images = self.images()?;
         let found: Option<ImageInfo> = serde_json::from_value(images.call(
             Request::Image {
@@ -343,12 +345,6 @@ impl<'a> Vms<'a> {
             self.left(),
         )?)?;
         let id = found.with_context(|| format!("No image {reference}"))?.id;
-        let mut user = Command::new(&images.program);
-        user.args(["image", "inspect", "--format", "{{.Config.User}}", &id]);
-        let user = bounded(user, self.left())?
-            .checked("Reading the image's user")?
-            .trim()
-            .to_owned();
         let base = image::base_for(
             &self.layout,
             &self.budget,
@@ -357,7 +353,7 @@ impl<'a> Vms<'a> {
             },
             &id,
         )?;
-        Ok((base, user))
+        Ok(base)
     }
 
     fn supported(&self) -> Result<()> {
@@ -390,7 +386,7 @@ impl<'a> Vms<'a> {
             .map(|cpus| cpus.ceil() as u32)
             .unwrap_or(self.settings.cpus);
         let made = (|| {
-            let (base, user) = self.base(&spec.image)?;
+            let base = self.base(&spec.image)?;
             let disk_size = bytes(&self.settings.disk)?;
             let os = disk::os_disk(&self.layout, &self.budget, &name, &base, disk_size)?;
             let mut disks = Vec::new();
@@ -437,11 +433,7 @@ impl<'a> Vms<'a> {
                 memory,
                 disk: disk_size,
                 image: base.meta.image_id.clone(),
-                user: if user.is_empty() {
-                    "agent".into()
-                } else {
-                    user
-                },
+                user: IMAGE_USER_NAME.into(),
                 kernel: base.kernel,
                 initrd: base.initrd,
                 rootfs: base.rootfs,
