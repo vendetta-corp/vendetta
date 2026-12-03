@@ -97,12 +97,34 @@ def main():
                     except AssertionError:
                         pass
 
+                def diagnosis():
+                    """What a failed wait leaves to read: agents, the router's chats, the app's starts."""
+                    lines = [line for line in log.read_text(errors='replace').splitlines()
+                             if 'tap refused' not in line]
+                    out = ['log:', *lines[-40:], 'agents:']
+                    try:
+                        for agent in rpc.call('list_agents')['agents']:
+                            out.append(json.dumps({k: agent.get(k) for k in (
+                                'provider', 'state', 'session_id', 'process_key', 'conversation_key',
+                                'pane', 'question_pending')}))
+                    except Exception as error:  # noqa: BLE001
+                        out.append(f'unlisted: {error}')
+                    state = Path(env['XDG_STATE_HOME'])
+                    for path in state.rglob('messaging-app-*.json'):
+                        out.append(f'router {path.name}:')
+                        for t in json.loads(path.read_text()).get('topics', []):
+                            out.append(json.dumps({k: t.get(k) for k in (
+                                'destination', 'conversation_key', 'process_key', 'closed', 'pending',
+                                'deleted', 'state')}))
+                    for path in state.rglob('app-topics.json'):
+                        out.append(f'app {path.name}: {path.read_text(errors="replace")[:3000]}')
+                    return '\n'.join(out)
+
                 def until(predicate, what, timeout=60):
                     def check():
                         pump()
                         return predicate()
-                    return wait_for(check, lambda: f'{what}\n' + log.read_text(errors='replace')[-3000:],
-                                    timeout=timeout)
+                    return wait_for(check, lambda: f'{what}\n{diagnosis()}', timeout=timeout)
 
                 def request(action, args, timeout=30):
                     name = f'{action}-{time.monotonic_ns()}'
