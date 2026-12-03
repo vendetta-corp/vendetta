@@ -1,0 +1,435 @@
+use crate::{
+    CloudHypervisor, Tools,
+    cli::Exec,
+    machine::{self, Disk, Kind, Machine},
+    systemd::{self, Systemd},
+};
+use serde_json::{Value, json};
+use std::{
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+};
+use vendetta_provision::{Call, Provisioner, Request, Status, host::HostCall};
+use vendetta_vm::{layout::Layout, seed::Seed};
+
+/// A stand-in `systemctl`: records each argv in `calls`, answers `show`
+/// with `show.txt` (its `UnitPath` with `unitpath.txt`), and every other
+/// call with success.
+fn stand_in(folder: &Path) -> PathBuf {
+    let script = folder.join("systemctl");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> {dir}/calls\n\
+             case \"$*\" in\n\
+             *UnitPath*) cat {dir}/unitpath.txt ;;\n\
+             *show*) cat {dir}/show.txt 2>/dev/null ;;\n\
+             esac\n",
+            dir = folder.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    script
+}
+
+fn calls(folder: &Path) -> Vec<String> {
+    std::fs::read_to_string(folder.join("calls"))
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+fn tools(folder: &Path) -> Tools {
+    Tools {
+        hypervisor: folder.join("no-cloud-hypervisor"),
+        ch_remote: folder.join("no-ch-remote"),
+        passt: folder.join("no-passt"),
+        systemctl: stand_in(folder),
+        this: PathBuf::from("/opt/vendetta/vendetta-provision-microvm"),
+        units: Some(folder.join("units")),
+        runtime: folder.join("run"),
+        cgroup: folder.join("cgroup"),
+    }
+}
+
+fn machine(root: &Path, name: &str, kind: Kind) -> Machine {
+    let disks = root.join("disks").join(name);
+    Machine {
+        kind,
+        cpus: 2,
+        memory: 2 << 30,
+        disk: 20 << 30,
+        image: "sha256:abc".into(),
+        user: "agent".into(),
+        kernel: root.join("bases/abc/vmlinuz"),
+        initrd: root.join("bases/abc/initrd.img"),
+        rootfs: root.join("bases/abc/rootfs.raw"),
+        os: disks.join("os.qcow2"),
+        disks: vec![
+            Disk {
+                path: disks.join("seed.img"),
+                serial: "seed".into(),
+                readonly: true,
+            },
+            Disk {
+                path: root.join("volumes/vendetta-groceries-claude.img"),
+                serial: vendetta_vm::volume::serial("vendetta-groceries-claude"),
+                readonly: false,
+            },
+        ],
+        runtime: root.join("run").join(name),
+        seed: Seed {
+            name: name.into(),
+            hostname: name.into(),
+            token: "TOKEN".into(),
+            env: vec![],
+            workdir: None,
+            pids: None,
+            volumes: vec![],
+            config: None,
+            enroll: None,
+        },
+        enrolled: false,
+    }
+}
+
+fn settings(root: &Path) -> Value {
+    json!({"dir": root.join("vms").display().to_string(), "budget": "12G"})
+}
+
+fn call(provisioner: &CloudHypervisor, root: &Path, request: Request) -> anyhow::Result<Value> {
+    provisioner.call(Call {
+        request,
+        program: None,
+        settings: Some(settings(root)),
+        deadline_ms: 5_000,
+    })
+}
+
+#[test]
+fn the_unit_boots_through_this_program_and_restarts_only_on_a_crash() {
+    let text = machine::unit_text(
+        Path::new("/opt/v 1/vendetta-provision-microvm"),
+        Path::new("/home/me/vms%$"),
+        "vendetta-groceries",
+    );
+    assert!(text.contains(
+        "ExecStart=\"/opt/v 1/vendetta-provision-microvm\" boot --dir \"/home/me/vms%%$$\" \"vendetta-groceries\"\n"
+    ));
+    for line in [
+        "Restart=on-failure",
+        "UMask=0077",
+        "KillMode=control-group",
+        "WantedBy=default.target",
+    ] {
+        assert!(text.contains(line), "{line} missing from\n{text}");
+    }
+    assert_eq!(
+        machine::unit("vendetta-groceries"),
+        "vendetta-microvm@vendetta-groceries.service"
+    );
+}
+
+#[test]
+fn the_vmm_gets_the_os_disk_first_then_serials_and_only_the_vms_own_paths() {
+    let root = Path::new("/vms");
+    let args = machine(root, "vendetta-groceries", Kind::Sandbox).hypervisor_args();
+    let joined = args.join(" ");
+    let disk = args.iter().position(|arg| arg == "--disk").unwrap();
+    assert_eq!(
+        args[disk + 1],
+        "path=/vms/disks/vendetta-groceries/os.qcow2,image_type=qcow2,backing_files=on"
+    );
+    assert_eq!(
+        args[disk + 2],
+        "path=/vms/disks/vendetta-groceries/seed.img,image_type=raw,serial=seed,readonly=on"
+    );
+    assert!(args[disk + 3].ends_with(&format!(
+        "serial={}",
+        vendetta_vm::volume::serial("vendetta-groceries-claude")
+    )));
+    assert!(joined.contains(&format!("--cmdline {}", machine::CMDLINE)));
+    assert!(joined.contains("--memory size=2048M,shared=on"));
+    assert!(joined.contains("--balloon size=0,free_page_reporting=on"));
+    assert!(joined.contains("--vsock cid=3,socket=/vms/run/vendetta-groceries/vsock.sock"));
+    assert!(joined.contains("--net vhost_user=true,socket=/vms/run/vendetta-groceries/passt.sock"));
+    assert!(joined.contains("--seccomp true --landlock"));
+    assert!(joined.contains("--landlock-rules path=/vms/bases/abc/rootfs.raw,access=r"));
+    // Every path it names is the VM's folder, its base, a volume, or its sockets.
+    for word in joined.split([' ', ',', '=']) {
+        if word.starts_with('/') && word != "/dev/vda" {
+            assert!(
+                word.starts_with("/vms/"),
+                "{word} is outside the VM's files"
+            );
+        }
+    }
+    // The token never reaches an argv.
+    assert!(!joined.contains("TOKEN"));
+}
+
+#[test]
+fn unit_states_read_as_container_states() {
+    let shown = "Id=vendetta-microvm@a.service\nActiveState=active\nSubState=running\n\
+                 ControlGroup=/user.slice/a\nMemoryCurrent=1024\n\n\
+                 Id=vendetta-microvm@b.service\nActiveState=activating\nSubState=auto-restart\n\
+                 ControlGroup=\nMemoryCurrent=[not set]\n\n\
+                 Id=vendetta-microvm@c.service\nActiveState=failed\nSubState=failed\n";
+    let states = systemd::parse_show(shown);
+    let a = &states["vendetta-microvm@a.service"];
+    assert_eq!(a.status, Status::Running);
+    assert_eq!(a.cgroup.as_deref(), Some("/user.slice/a"));
+    assert_eq!(a.memory, Some(1024));
+    let b = &states["vendetta-microvm@b.service"];
+    assert_eq!(
+        (b.status, b.cgroup.clone(), b.memory),
+        (Status::Busy, None, None)
+    );
+    assert_eq!(states["vendetta-microvm@c.service"].status, Status::Stopped);
+    assert_eq!(
+        systemd::status("deactivating", "stop-sigterm"),
+        Status::Busy
+    );
+    assert_eq!(systemd::status("inactive", "dead"), Status::Stopped);
+}
+
+#[test]
+fn units_are_written_where_the_manager_reads_and_reloaded_only_on_change() {
+    let folder = tempfile::tempdir().unwrap();
+    let systemctl = stand_in(folder.path());
+    std::fs::write(
+        folder.path().join("unitpath.txt"),
+        "/run/user/1/systemd/user.control /home/me/.config/systemd/user.control /home/me/.config/systemd/user /usr/lib/systemd/user\n",
+    )
+    .unwrap();
+    let systemd = Systemd {
+        program: &systemctl,
+    };
+    assert_eq!(
+        systemd.unit_dir(Path::new("/home/me")).unwrap(),
+        PathBuf::from("/home/me/.config/systemd/user")
+    );
+    let units = folder.path().join("units");
+    systemd.install(&units, "a", "one").unwrap();
+    systemd.install(&units, "a", "one").unwrap();
+    systemd.install(&units, "a", "two").unwrap();
+    assert_eq!(
+        std::fs::read_to_string(units.join("vendetta-microvm@a.service")).unwrap(),
+        "two"
+    );
+    systemd.enable_now("a").unwrap();
+    systemd.uninstall(&units, "a").unwrap();
+    assert!(!units.join("vendetta-microvm@a.service").exists());
+    assert_eq!(
+        calls(folder.path()),
+        [
+            "--user show --property=UnitPath --value",
+            "--user daemon-reload",
+            "--user daemon-reload",
+            "--user reset-failed vendetta-microvm@a.service",
+            "--user enable --now vendetta-microvm@a.service",
+            "--user disable --now vendetta-microvm@a.service",
+            "--user reset-failed vendetta-microvm@a.service",
+            "--user daemon-reload",
+        ]
+    );
+}
+
+#[test]
+fn exec_lines_round_trip_and_keep_the_name_and_each_pair_whole() {
+    let exec = Exec {
+        dir: "/vms".into(),
+        name: "vendetta-groceries".into(),
+        user: Some("agent".into()),
+        workdir: Some("/home/agent/src".into()),
+        env: vec![("VENDETTA_PANE".into(), "a b".into())],
+        tty: true,
+        command: vec!["bash".into(), "-l".into()],
+    };
+    let argv = exec.argv(Path::new("/bin/vendetta-provision-microvm"));
+    assert!(argv.contains(&"vendetta-groceries".to_owned()));
+    assert!(argv.contains(&"VENDETTA_PANE=a b".to_owned()));
+    assert_eq!(Exec::parse(&argv[2..]).unwrap(), exec);
+    let hello = exec.hello("TOKEN");
+    assert_eq!(hello.tty.unwrap().env, exec.env);
+    assert!(hello.env.is_empty());
+    let plain = Exec { tty: false, ..exec };
+    assert_eq!(plain.hello("TOKEN").env, plain.env);
+    assert!(Exec::parse(&["--dir".into(), "/vms".into(), "a".into()]).is_err());
+    assert!(Exec::parse(&["a".into(), "--".into(), "true".into()]).is_err());
+}
+
+#[test]
+fn names_are_unit_instances_and_hostnames() {
+    assert!(machine::valid_name("vendetta-groceries_2").is_ok());
+    for bad in ["", "-a", "a/b", "a b", "a.service", &"x".repeat(64)] {
+        assert!(machine::valid_name(bad).is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn describe_says_no_binds_and_why_vms_cannot_run() {
+    let folder = tempfile::tempdir().unwrap();
+    let provisioner = CloudHypervisor {
+        tools: tools(folder.path()),
+    };
+    let described = call(&provisioner, folder.path(), Request::Describe).unwrap();
+    assert_eq!(described["no_binds"], true);
+    assert_eq!(described["os"], "linux");
+    assert_eq!(described["vm"]["available"], false);
+    assert!(described["vm"]["reason"].as_str().unwrap().len() > 3);
+}
+
+#[test]
+fn images_never_move_and_binds_are_refused() {
+    let folder = tempfile::tempdir().unwrap();
+    let provisioner = CloudHypervisor {
+        tools: tools(folder.path()),
+    };
+    for request in [
+        Request::SaveCommand {
+            reference: "x".into(),
+        },
+        Request::LoadCommand,
+    ] {
+        let error = call(&provisioner, folder.path(), request).unwrap_err();
+        assert!(error.to_string().starts_with("not_supported"), "{error}");
+    }
+    let spec = vendetta_provision::Spec {
+        name: "vendetta-groceries".into(),
+        binds: vec![vendetta_provision::Bind {
+            source: "/home".into(),
+            path: "/home".into(),
+            read_only: true,
+        }],
+        ..Default::default()
+    };
+    let error = call(&provisioner, folder.path(), Request::Create { spec }).unwrap_err();
+    assert!(error.to_string().contains("binds"), "{error}");
+    assert_eq!(
+        call(&provisioner, folder.path(), Request::Endpoint).unwrap(),
+        json!({"socket": null})
+    );
+}
+
+#[test]
+fn exec_commands_run_this_program_as_the_image_user_or_root_on_a_host() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().join("vms");
+    let layout = Layout::new(&root);
+    machine(&root, "sand", Kind::Sandbox)
+        .write(&layout, "sand")
+        .unwrap();
+    machine(&root, "lab", Kind::Host)
+        .write(&layout, "lab")
+        .unwrap();
+    let mode = std::fs::metadata(Machine::path(&layout, "sand"))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o600);
+    let provisioner = CloudHypervisor {
+        tools: tools(folder.path()),
+    };
+    let argv = call(
+        &provisioner,
+        folder.path(),
+        Request::ExecCommand {
+            name: "sand".into(),
+            user: None,
+            workdir: None,
+            command: vec!["id".into()],
+            terminal: Some(vendetta_provision::Terminal {
+                env: vec![("VENDETTA_PANE".into(), "1".into())],
+            }),
+        },
+    )
+    .unwrap();
+    let argv: Vec<String> = serde_json::from_value(argv["argv"].clone()).unwrap();
+    assert_eq!(
+        argv,
+        [
+            "/opt/vendetta/vendetta-provision-microvm",
+            "exec",
+            "--dir",
+            &root.display().to_string(),
+            "sand",
+            "--user",
+            "agent",
+            "--tty",
+            "--env",
+            "VENDETTA_PANE=1",
+            "--",
+            "id",
+        ]
+    );
+    let host = provisioner
+        .host(HostCall {
+            request: vendetta_provision::host::HostRequest::ExecCommand {
+                name: "lab".into(),
+                user: None,
+                command: vec![],
+                terminal: None,
+            },
+            settings: Some(settings(folder.path())),
+            deadline_ms: 5_000,
+        })
+        .unwrap();
+    let argv: Vec<String> = serde_json::from_value(host["argv"].clone()).unwrap();
+    assert_eq!(&argv[5..], ["--user", "root", "--", "/bin/bash", "-l"]);
+    // A sandbox is not a host.
+    assert!(
+        provisioner
+            .host(HostCall {
+                request: vendetta_provision::host::HostRequest::Stop {
+                    name: "sand".into()
+                },
+                settings: Some(settings(folder.path())),
+                deadline_ms: 5_000,
+            })
+            .is_err()
+    );
+}
+
+#[test]
+fn a_stopped_vm_is_disabled_and_its_sockets_removed() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().join("vms");
+    let layout = Layout::new(&root);
+    let record = machine(&root, "sand", Kind::Sandbox);
+    record.write(&layout, "sand").unwrap();
+    std::fs::create_dir_all(&record.runtime).unwrap();
+    std::fs::write(record.vsock(), "").unwrap();
+    std::fs::write(
+        folder.path().join("show.txt"),
+        "Id=vendetta-microvm@sand.service\nActiveState=inactive\nSubState=dead\n",
+    )
+    .unwrap();
+    let provisioner = CloudHypervisor {
+        tools: tools(folder.path()),
+    };
+    call(
+        &provisioner,
+        folder.path(),
+        Request::Stop {
+            name: "sand".into(),
+        },
+    )
+    .unwrap();
+    assert!(!record.runtime.exists());
+    let calls = calls(folder.path());
+    assert!(calls.contains(&"--user disable --now vendetta-microvm@sand.service".to_owned()));
+    // Stopped already: no poweroff was tried.
+    assert!(!calls.iter().any(|call| call.contains("poweroff")));
+    let containers = call(
+        &provisioner,
+        folder.path(),
+        Request::Containers {
+            names: vec!["nope".into(), "../x".into()],
+        },
+    )
+    .unwrap();
+    assert_eq!(containers, json!({}));
+}

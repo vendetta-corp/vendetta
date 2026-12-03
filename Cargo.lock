@@ -4713,8 +4713,12 @@ name = "vendetta-provision-microvm"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "libc",
+ "serde",
  "serde_json",
+ "tempfile",
  "vendetta-provision",
+ "vendetta-provision-docker",
  "vendetta-vm",
 ]
 
