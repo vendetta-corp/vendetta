@@ -180,7 +180,7 @@ selects. All keys can be [remapped](configuration.md#custom-shortcuts).
 
 Ctrl+g shows your agents' chats as the iPhone and web apps show them: the
 Master first, then each project's chats, with the open chat beside the list.
-Each row shows how long ago its chat last moved and its unsent draft or last words.
+Each row shows how long ago its chat last moved and its last words.
 The first time, the chooser pairs with the app plugin as a device named
 "Terminal on HOSTNAME"; on a worker linked to a coordinator it talks to the
 coordinator's app. If the app plugin is off or the worker is restarting, Chats

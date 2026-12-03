@@ -1147,9 +1147,22 @@ fn chats_off_reads_where_to_connect_again_and_says_so_plainly() {
 }
 
 #[test]
-fn rows_say_a_chats_draft_or_last_words_beneath_it_and_beside_it_when_crowded() {
+fn rows_say_a_chats_last_words_beneath_it_and_beside_it_when_crowded() {
     let mut view = view(&fixture("sync.json")[..1]);
-    // The Review chat (t2): a draft typed and left.
+    let tall = drawn(&mut view, 100, 30);
+    let at = tall
+        .iter()
+        .position(|line| line.contains("Review"))
+        .unwrap_or_else(|| panic!("{tall:#?}"));
+    assert!(tall[at + 1].contains("Reviewed"), "{tall:#?}");
+    // Short of room: on the row's own line.
+    let short = drawn(&mut view, 200, 9);
+    let row = short
+        .iter()
+        .find(|line| line.contains("Review"))
+        .unwrap_or_else(|| panic!("{short:#?}"));
+    assert!(row.contains("· Reviewed"), "{row}");
+    // A draft left there shows on its line in their place.
     view.open_chat("t2");
     press(&mut view, KeyCode::Enter);
     typed(&mut view, "check the tests");
@@ -1160,30 +1173,9 @@ fn rows_say_a_chats_draft_or_last_words_beneath_it_and_beside_it_when_crowded() 
     let at = tall
         .iter()
         .position(|line| line.contains("Review"))
-        .unwrap_or_else(|| panic!("{tall:#?}"));
-    assert!(tall[at + 1].contains("Draft: check the tests"), "{tall:#?}");
-    // Short of room: on the row's own line.
-    let short = drawn(&mut view, 200, 6);
-    let row = short
-        .iter()
-        .find(|line| line.contains("Review"))
-        .unwrap_or_else(|| panic!("{short:#?}"));
-    assert!(row.contains("· Draft: check the tests"), "{row}");
-    // Sent, the chat's last words show instead.
-    view.open_chat("t2");
-    press(&mut view, KeyCode::Enter);
-    view.composer.set_text("");
-    press(&mut view, KeyCode::Esc);
-    press(&mut view, KeyCode::Esc);
-    let tall = drawn(&mut view, 100, 30);
-    let at = tall
-        .iter()
-        .position(|line| line.contains("Review"))
         .unwrap();
-    assert!(
-        !tall[at + 1].contains("Draft:") && tall[at + 1].contains("Reviewed"),
-        "{tall:#?}"
-    );
+    assert!(tall[at].contains("Draft: check the tests"), "{tall:#?}");
+    assert!(!tall[at + 1].contains("Reviewed"), "{tall:#?}");
 }
 
 #[test]
