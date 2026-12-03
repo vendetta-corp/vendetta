@@ -8,8 +8,9 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear, Paragraph};
+use vendetta_app_wire::Receipt;
 use vendetta_kit::markdown::{self, blocks};
-use vendetta_kit::models::Message;
+use vendetta_kit::models::{Delivery, Message};
 
 /// What an entry does.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -18,6 +19,12 @@ pub(crate) enum Act {
     Open(String),
     Read,
     Reply,
+    /// The owner's own message: send a failed or refused one again, discard a
+    /// failed one, or, while it waits, stop the turn so it goes now, or cancel it.
+    SendAgain,
+    Discard,
+    SendNow,
+    Cancel,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -96,6 +103,43 @@ pub(crate) fn entries(message: &Message, opens: bool) -> Vec<Entry> {
         label: "Reply".into(),
         act: Act::Reply,
     });
+    out
+}
+
+/// The press that stops the agent's turn so the owner's waiting message goes next.
+pub(crate) const SEND_NOW: &str = "n:now";
+/// The press that takes the owner's waiting message back before the agent has it.
+pub(crate) const CANCEL_WAITING: &str = "n:cancel";
+
+/// The owner's own message's entries, as the apps' menu has them: Send now
+/// while it waits on a `working` agent, Cancel while Vendetta can still keep
+/// it back, Send again on a failed or refused send (not one with files, which
+/// are not kept), and Discard on a failed one.
+pub(crate) fn own_entries(message: &Message, working: bool) -> Vec<Entry> {
+    let entry = |label: &str, act| Entry {
+        label: label.into(),
+        act,
+    };
+    let mut out = Vec::new();
+    if !message.is_own() {
+        return out;
+    }
+    let failed = message.delivery == Some(Delivery::Failed);
+    let rejected = message.delivery == Some(Delivery::Rejected);
+    if message.receipt == Some(Receipt::Waiting) && !failed && !rejected {
+        if working {
+            out.push(entry("Send now · stops the agent's turn", Act::SendNow));
+        }
+        if message.cancellable {
+            out.push(entry("Cancel · it is never sent", Act::Cancel));
+        }
+    }
+    if message.offers_send_again() && message.blobs.is_empty() && message.resend_text().is_some() {
+        out.push(entry("Send again", Act::SendAgain));
+    }
+    if failed && message.client_id.is_some() {
+        out.push(entry("Discard", Act::Discard));
+    }
     out
 }
 

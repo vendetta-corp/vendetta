@@ -220,7 +220,9 @@ and the mouse wheel scroll; End jumps to the newest, which the marker at the bot
 counts while you read further up. Each day the chat crosses is marked with its date,
 and links open on a click in terminals that support OSC 8 hyperlinks. `.` on a
 message lists what to do with it: copy its text, a code block, or a link, open a
-link, read it in full, or reply. Shift+C copies it at once. Read in full shows the
+link, read it in full, or reply. On your own message it also offers Send now
+(stops the agent's turn so it goes next) or Cancel while it waits, and Send again or
+Discard when it failed. Shift+C copies it at once. Read in full shows the
 message as sent, over the whole view, and leaves the mouse to the terminal, so you
 can select from it. `f` finds words in the chat: `n` goes to an older match, `N` a
 newer one, Esc closes it.

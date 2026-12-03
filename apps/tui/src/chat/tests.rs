@@ -955,6 +955,52 @@ fn a_messages_actions_copy_its_text_code_and_links_and_open_them() {
 }
 
 #[test]
+fn own_messages_offer_send_now_cancel_send_again_and_discard() {
+    use vendetta_kit::models::{Delivery, Message};
+    let own = |delivery: Delivery, extra: serde_json::Value| {
+        let mut value = json!({"id": "1", "topic": "t", "from": "owner", "ts": 1, "kind": "text",
+                               "text": "plant the beans", "client_id": "c1", "format": "markdown"});
+        for (key, field) in extra.as_object().unwrap() {
+            value[key] = field.clone();
+        }
+        let mut message = Message::from_json(value).unwrap();
+        message.delivery = Some(delivery);
+        message
+    };
+    let labels = |message: &Message, working| -> Vec<String> {
+        actions::own_entries(message, working)
+            .into_iter()
+            .map(|e| e.label)
+            .collect()
+    };
+    let mut waiting = own(Delivery::Accepted, json!({"receipt": "waiting"}));
+    waiting.cancellable = true;
+    assert_eq!(
+        labels(&waiting, true),
+        [
+            "Send now · stops the agent's turn",
+            "Cancel · it is never sent"
+        ]
+    );
+    // Send now only while the agent works.
+    assert_eq!(labels(&waiting, false), ["Cancel · it is never sent"]);
+    let failed = own(Delivery::Failed, json!({}));
+    assert_eq!(labels(&failed, false), ["Send again", "Discard"]);
+    let refused = own(Delivery::Rejected, json!({}));
+    assert_eq!(labels(&refused, false), ["Send again"]);
+    // Files are not kept to send again.
+    let with_file = own(
+        Delivery::Failed,
+        json!({"kind": "document", "blobs": [{"id": "b", "mime": "text/plain", "size": 3}]}),
+    );
+    assert_eq!(labels(&with_file, false), ["Discard"]);
+    let agent = Message::from_json(json!({
+        "id": "2", "topic": "t", "from": "agent", "ts": 1, "kind": "text", "text": "ok", "format": "markdown"}))
+    .unwrap();
+    assert!(labels(&agent, true).is_empty());
+}
+
+#[test]
 fn dot_picks_an_action_by_digit_and_shift_c_copies_the_message() {
     let mut view = chat_with_reply(REPLY);
     drawn(&mut view, 120, 30);
