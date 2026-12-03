@@ -557,6 +557,11 @@ impl ChatKeys {
             "Commands: pick with Tab, ↑ ↓, Enter".to_owned(),
             vec!["/".to_owned()],
         ));
+        out.push((
+            "Message box",
+            "In an empty box: what you sent here, older and newer".to_owned(),
+            vec!["↑".to_owned(), "↓".to_owned()],
+        ));
         for (_, chat, label, _) in TERMINAL {
             out.push(("Terminal", (*label).to_owned(), self.labels(*chat)));
         }
