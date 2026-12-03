@@ -1208,16 +1208,19 @@ impl ChatView {
                 let commands = self.model.commands.get(&topic.id).unwrap_or(&empty);
                 self.composer.draw(frame, area, commands);
                 if self.focus != Focus::Composer && self.composer.text().is_empty() {
+                    let line = Rect {
+                        y: area.y + area.height.saturating_sub(1),
+                        height: 1,
+                        ..area
+                    };
+                    // Over the composer's own hint, which is longer.
+                    frame.render_widget(Clear, line);
                     frame.render_widget(
                         Paragraph::new(Line::styled(
                             "Enter to write a message",
                             Style::default().fg(MUTED),
                         )),
-                        Rect {
-                            y: area.y + area.height.saturating_sub(1),
-                            height: 1,
-                            ..area
-                        },
+                        line,
                     );
                 }
             }

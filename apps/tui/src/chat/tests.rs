@@ -106,6 +106,35 @@ fn a_digit_opens_its_row_and_the_composer_sends_to_the_open_chat() {
     );
 }
 
+fn drawn(view: &mut ChatView, width: u16, height: u16) -> Vec<String> {
+    let mut terminal =
+        ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
+    let icons = IconSet::detect(vendetta_protocol::Icons::Text);
+    terminal
+        .draw(|frame| view.draw(frame, frame.area(), &icons, false, None))
+        .unwrap();
+    let buffer = terminal.backend().buffer();
+    (0..height)
+        .map(|y| (0..width).map(|x| buffer[(x, y)].symbol()).collect())
+        .collect()
+}
+
+#[test]
+fn an_open_chat_outside_the_message_box_shows_only_how_to_write() {
+    let mut view = view(&fixture("sync.json")[..1]);
+    press(&mut view, KeyCode::Char('2'));
+    let lines = drawn(&mut view, 120, 30);
+    let hint = lines
+        .iter()
+        .find(|line| line.contains("Enter to write a message"))
+        .expect("the hint");
+    assert_eq!(
+        hint.trim_end().rsplit("  ").next(),
+        Some("Enter to write a message"),
+        "{hint}"
+    );
+}
+
 #[test]
 fn drafts_stay_with_their_chat() {
     let mut view = view(&fixture("sync.json")[..1]);
