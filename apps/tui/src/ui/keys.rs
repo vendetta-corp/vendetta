@@ -52,6 +52,14 @@ fn handle(
             let over_preview = app
                 .preview_area
                 .contains(Position::new(mouse.column, mouse.row));
+            // The preview's chat scrolls its own transcript.
+            if over_preview
+                && app.chat_panel_shown()
+                && let Some(chats) = app.chats.as_mut()
+            {
+                chats.mouse(mouse);
+                return Ok(Flow::Stay);
+            }
             match mouse.kind {
                 MouseEventKind::ScrollDown if over_preview => app.preview_scroll.shift(3, 0),
                 MouseEventKind::ScrollUp if over_preview => app.preview_scroll.shift(-3, 0),

@@ -113,6 +113,10 @@ impl App {
                 chats.paste(&text);
                 return Ok(None);
             }
+            Event::Mouse(mouse) => {
+                chats.mouse(mouse);
+                return Ok(None);
+            }
             Event::Key(key) if key.kind != KeyEventKind::Release => key,
             _ => return Ok(None),
         };
