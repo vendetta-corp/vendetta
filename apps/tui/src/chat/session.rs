@@ -68,6 +68,10 @@ pub(crate) enum Credentials {
     Pair { code: String, device_name: String },
 }
 
+/// How long a coordinator may refuse a device just paired with this worker,
+/// before it has adopted it.
+const ADOPTING: Duration = Duration::from_secs(60);
+
 /// Where and as whom the link connects.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Settings {
@@ -81,6 +85,8 @@ pub(crate) struct Settings {
     pub credentials: Credentials,
     /// The device file to keep the pairing in; tests keep none.
     pub keep: bool,
+    /// The coordinator's app, where a pairing made here moves once paired.
+    pub fleet: Option<String>,
 }
 
 /// What the chat view starts from, as the worker's control socket says it.
@@ -129,6 +135,7 @@ pub(crate) fn plan() -> Plan {
             own_worker: None,
             credentials: Credentials::Token(token),
             keep: false,
+            fleet: None,
         });
     }
     match plan_with_worker(load_device()) {
@@ -150,6 +157,7 @@ fn plan_with_worker(saved: Option<Device>) -> Result<Plan> {
                 own_worker: None,
                 credentials: Credentials::Token(saved.token),
                 keep: true,
+                fleet: None,
             }));
         }
         Err(error) => {
@@ -183,6 +191,7 @@ fn plan_with_worker(saved: Option<Device>) -> Result<Plan> {
             own_worker,
             credentials: Credentials::Token(saved.token),
             keep: true,
+            fleet: None,
         }));
     }
     let paired = control.call(
@@ -217,6 +226,7 @@ fn plan_with_worker(saved: Option<Device>) -> Result<Plan> {
             device_name: device_name(),
         },
         keep: true,
+        fleet,
     }))
 }
 
@@ -461,6 +471,9 @@ struct Connection {
     workers: Vec<Worker>,
     /// A connection trying the coordinator while a worker serves: its outcome.
     trial: Option<mpsc::Receiver<bool>>,
+    /// Until when a refusal is the coordinator not knowing a device just
+    /// paired with this worker yet, and is tried again.
+    adopting: Option<Instant>,
 }
 
 impl Connection {
@@ -484,6 +497,7 @@ impl Connection {
             fresh: false,
             workers: Vec::new(),
             trial: None,
+            adopting: None,
         }
     }
 
@@ -619,8 +633,9 @@ impl Connection {
                 && let Some(code) = frame["code"].as_str()
                 && ["unauthorized", "pairing", "busy"].contains(&code)
             {
-                // A busy server is temporary; a refused device is not.
-                if code == "busy" {
+                // A busy server is temporary; a refused device is not, but for
+                // one the coordinator has yet to hear of from this worker.
+                if code == "busy" || self.adopting.is_some_and(|until| Instant::now() < until) {
                     return Ended::Dropped;
                 }
                 let message = frame["message"].as_str().unwrap_or("Refused").to_owned();
@@ -645,6 +660,15 @@ impl Connection {
                     .then(|| save_device(&device).err().map(|e| format!("{e:#}")))
                     .flatten();
                 let _ = self.reporter.report(Incoming::Paired { error });
+                // Paired with this worker: its chats alone take input here, so
+                // the link moves to the coordinator's app, which adopts the device.
+                if let Some(fleet) = self.settings.fleet.take() {
+                    self.settings.url = fleet;
+                    self.endpoints = Some(Endpoints::new(&self.settings.url, Timers::default()));
+                    self.adopting = Some(Instant::now() + ADOPTING);
+                    self.fresh = true;
+                    return Ended::Replaced;
+                }
             }
             if matches!(kind.as_str(), "snapshot" | "welcome" | "workers") {
                 self.workers_named(&frame, !authenticated && kind != "workers");

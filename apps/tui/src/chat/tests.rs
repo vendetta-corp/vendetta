@@ -269,6 +269,7 @@ fn the_link_says_hello_inflates_frames_and_carries_requests() {
             own_worker: None,
             credentials: Credentials::Token("secret".into()),
             keep: false,
+            fleet: None,
         },
         None,
     );
@@ -294,6 +295,90 @@ fn the_link_says_hello_inflates_frames_and_carries_requests() {
         json!({"type": "hello", "token": "secret", "epoch": "", "cursor": "0"})
     );
     assert_eq!(request["type"], "read");
+}
+
+#[test]
+fn a_pairing_here_moves_to_the_coordinators_app_once_it_knows_the_device() {
+    let read = |socket: &mut tungstenite::WebSocket<std::net::TcpStream>| -> Value {
+        loop {
+            let message = socket.read().unwrap();
+            if message.is_text() {
+                return serde_json::from_str(message.to_text().unwrap()).unwrap();
+            }
+        }
+    };
+    let worker = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let coordinator = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let worker_port = worker.local_addr().unwrap().port();
+    let coordinator_port = coordinator.local_addr().unwrap().port();
+    let worker = std::thread::spawn(move || {
+        let (stream, _) = worker.accept().unwrap();
+        let mut socket = tungstenite::accept(stream).unwrap();
+        let pair = read(&mut socket);
+        socket
+            .send(tungstenite::Message::text(
+                json!({"type": "paired", "device": "d1", "token": "fresh"}).to_string(),
+            ))
+            .unwrap();
+        // The link leaves for the coordinator; this end may see it close.
+        let _ = socket.read();
+        pair
+    });
+    let coordinator = std::thread::spawn(move || {
+        // Not adopted yet: refused once, then welcomed.
+        let (stream, _) = coordinator.accept().unwrap();
+        let mut socket = tungstenite::accept(stream).unwrap();
+        let first = read(&mut socket);
+        socket
+            .send(tungstenite::Message::text(
+                json!({"type": "error", "code": "unauthorized"}).to_string(),
+            ))
+            .unwrap();
+        drop(socket);
+        let (stream, _) = coordinator.accept().unwrap();
+        let mut socket = tungstenite::accept(stream).unwrap();
+        let second = read(&mut socket);
+        socket
+            .send(tungstenite::Message::text(
+                fixture("sync.json")[0].to_string(),
+            ))
+            .unwrap();
+        let _ = socket.read();
+        (first, second)
+    });
+    let local = format!("ws://127.0.0.1:{worker_port}/v1");
+    let session = Session::start(
+        Settings {
+            url: local.clone(),
+            local: Some(local),
+            own_worker: None,
+            credentials: Credentials::Pair {
+                code: "ABCDE".into(),
+                device_name: "Terminal on test".into(),
+            },
+            keep: false,
+            fleet: Some(format!("ws://127.0.0.1:{coordinator_port}/v1")),
+        },
+        None,
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let mut snapshot = None;
+    while snapshot.is_none() && std::time::Instant::now() < deadline {
+        if let Ok(Incoming::Frame(frame)) = session
+            .incoming
+            .recv_timeout(std::time::Duration::from_millis(200))
+            && frame["type"] == "snapshot"
+        {
+            snapshot = Some(frame);
+        }
+    }
+    assert!(snapshot.is_some(), "the coordinator's snapshot never came");
+    drop(session);
+    let pair = worker.join().unwrap();
+    assert_eq!(pair["type"], "pair");
+    let (first, second) = coordinator.join().unwrap();
+    assert_eq!(first["token"], "fresh");
+    assert_eq!(second["token"], "fresh");
 }
 
 #[test]
