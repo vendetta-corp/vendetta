@@ -454,7 +454,10 @@ fn an_attachment_opens_from_its_file_its_fetched_copy_or_its_media_url() {
 #[test]
 fn send_again_reuses_a_failed_sends_id_and_discard_drops_it() {
     let mut model = online(&fixture("sync.json")[..1]);
-    let client = model.send("t1", "plant the beans", None, &[], &[]).unwrap();
+    let named = [("agent", "t2".to_owned())];
+    let client = model
+        .send("t1", "plant the beans with @Errands", None, &[], &named)
+        .unwrap();
     sent(&mut model);
     model.apply(Incoming::Frame(
         json!({"type": "send_failed", "client_id": client, "message": "Not sent"}),
@@ -467,13 +470,19 @@ fn send_again_reuses_a_failed_sends_id_and_discard_drops_it() {
     model.send_again(&failed);
     let out = sent(&mut model);
     assert_eq!(out.len(), 1, "{out:?}");
+    // It names what it named the first time.
+    assert_eq!(out[0]["mentions"], json!([{"kind": "agent", "id": "t2"}]));
     assert_eq!(
         (
             out[0]["type"].as_str(),
             out[0]["client_id"].as_str(),
             out[0]["text"].as_str()
         ),
-        (Some("send"), Some(client.as_str()), Some("plant the beans"))
+        (
+            Some("send"),
+            Some(client.as_str()),
+            Some("plant the beans with @Errands")
+        )
     );
     // One copy, sending again.
     let copies: Vec<_> = model

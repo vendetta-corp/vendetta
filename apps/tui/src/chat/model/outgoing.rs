@@ -62,6 +62,9 @@ pub(crate) enum Arrived {
     Preview { blob: String, bytes: Vec<u8> },
 }
 
+/// How many recent sends keep what they named, for Send again.
+pub(super) const MENTIONS_KEPT: usize = 64;
+
 impl Model {
     /// Sends the owner's message with its attachments; its local copy shows
     /// at once. None when there is nothing to send or it cannot go.
@@ -89,15 +92,26 @@ impl Model {
             return;
         }
         let reply = message.reply_to.clone();
+        // It names what it named the first time.
+        let kept: Vec<(String, String)> = message
+            .client_id
+            .as_ref()
+            .and_then(|client| self.mentioned.iter().find(|(id, _)| id == client))
+            .map(|(_, kept)| kept.clone())
+            .unwrap_or_default();
+        let mentions: Vec<(&str, String)> = kept
+            .iter()
+            .map(|(kind, id)| (kind.as_str(), id.clone()))
+            .collect();
         match (message.delivery, &message.client_id) {
             (Some(models::Delivery::Failed), Some(id)) => {
                 let id = id.clone();
                 self.chat.discard(&id);
                 self.settled(&id);
-                self.send_as(Some(id), &topic, &text, reply.as_deref(), &[], &[]);
+                self.send_as(Some(id), &topic, &text, reply.as_deref(), &[], &mentions);
             }
             _ => {
-                self.send(&topic, &text, reply.as_deref(), &[], &[]);
+                self.send(&topic, &text, reply.as_deref(), &[], &mentions);
             }
         }
     }
@@ -110,6 +124,7 @@ impl Model {
             let id = id.clone();
             self.chat.discard(&id);
             self.settled(&id);
+            self.mentioned.retain(|(kept, _)| *kept != id);
         }
     }
 
@@ -134,6 +149,17 @@ impl Model {
             }
         };
         let client_id = client_id.unwrap_or_else(|| self.next_id("tui"));
+        self.mentioned.retain(|(id, _)| *id != client_id);
+        if !mentions.is_empty() {
+            let kept = mentions
+                .iter()
+                .map(|(kind, id)| ((*kind).to_owned(), id.clone()))
+                .collect();
+            self.mentioned.push_back((client_id.clone(), kept));
+            if self.mentioned.len() > MENTIONS_KEPT {
+                self.mentioned.pop_front();
+            }
+        }
         let mut wire = Vec::new();
         let mut blobs = Vec::new();
         let mut uploads = Vec::new();
