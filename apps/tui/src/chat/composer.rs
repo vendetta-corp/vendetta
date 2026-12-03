@@ -87,13 +87,22 @@ pub(crate) struct Composer {
 /// An agent or task the message can name with @, as the apps' `Mention`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Mention {
-    /// `agent` or `task`.
+    /// `agent`, `task`, `photo`, or `person`.
     pub kind: &'static str,
     /// The chat's topic, or the task's ID.
     pub id: String,
     pub name: String,
     /// Its project, and an agent's provider.
     pub details: Vec<String>,
+}
+
+impl Mention {
+    /// The kind a kept draft names, as the wire has it.
+    pub(crate) fn kind_of(kind: &str) -> Option<&'static str> {
+        ["agent", "task", "photo", "person"]
+            .into_iter()
+            .find(|known| *known == kind)
+    }
 }
 
 /// How many matches the @ menu holds, as the apps'.
@@ -206,6 +215,17 @@ impl Composer {
             .into_iter()
             .map(|at| (self.mentioned[at].kind, self.mentioned[at].id.clone()))
             .collect()
+    }
+
+    /// What the message names so far, kept with its draft.
+    pub(crate) fn mentioned(&self) -> &[Mention] {
+        &self.mentioned
+    }
+
+    /// A draft's text and what it named, back in the box.
+    pub(crate) fn restore(&mut self, text: &str, mentioned: Vec<Mention>) {
+        self.set_text(text);
+        self.mentioned = mentioned;
     }
 
     fn pick_mention(&mut self, mention: Mention) -> ComposerAction {

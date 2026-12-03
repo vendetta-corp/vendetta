@@ -1,8 +1,9 @@
 //! Drafts kept across runs, as the apps keep theirs on the device: each
 //! chat's unsent text under the key every endpoint gives its conversation
 //! (`fleet_key`, else its hash, else its ID), in `tui-drafts.json` in the
-//! state directory, mode 0600. Only the owner's own unsent text; never a
-//! message, answer, or tool argument.
+//! state directory, mode 0600, with the message it replies to and what it
+//! names with @. Only the owner's own unsent text; never a message, answer,
+//! or tool argument.
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -22,11 +23,23 @@ pub(crate) fn key(topic: &Topic) -> String {
         .unwrap_or_else(|| topic.id.clone())
 }
 
+/// One chat's unsent message.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Draft {
+    pub text: String,
+    /// The message it replies to: its ID and quote.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<(String, String)>,
+    /// What it names with @: kind, ID, and name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mentions: Vec<(String, String, String)>,
+}
+
 #[derive(Default)]
 pub(crate) struct Drafts {
     /// Where they are kept; none in tests, which keep nothing.
     path: Option<PathBuf>,
-    pub kept: BTreeMap<String, String>,
+    pub kept: BTreeMap<String, Draft>,
     /// The last write, and whether something changed since.
     written: Option<Instant>,
     dirty: bool,
@@ -51,16 +64,19 @@ impl Drafts {
         Drafts::at(vendetta_protocol::state_directory().join(FILE))
     }
 
-    pub(crate) fn get(&self, key: &str) -> Option<&str> {
-        self.kept.get(key).map(String::as_str)
+    pub(crate) fn get(&self, key: &str) -> Option<&Draft> {
+        self.kept.get(key)
     }
 
-    /// Keeps `text` as the chat's draft; an empty one drops it.
-    pub(crate) fn set(&mut self, key: String, text: &str) {
-        let changed = if text.trim().is_empty() {
+    /// Keeps the chat's draft; one with no text drops it.
+    pub(crate) fn set(&mut self, key: String, draft: Draft) {
+        let changed = if draft.text.trim().is_empty() {
             self.kept.remove(&key).is_some()
         } else {
-            self.kept.insert(key, text.to_owned()).as_deref() != Some(text)
+            self.kept.get(&key) != Some(&draft) && {
+                self.kept.insert(key, draft);
+                true
+            }
         };
         self.dirty |= changed;
     }
@@ -96,16 +112,25 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("state").join(FILE);
         let mut drafts = Drafts::at(path.clone());
-        drafts.set("k1".into(), "half a thought");
-        drafts.set("k2".into(), "  ");
+        let draft = |text: &str| Draft {
+            text: text.into(),
+            ..Draft::default()
+        };
+        let replying = Draft {
+            text: "ask @Errands".into(),
+            reply_to: Some(("m7".into(), "Seedlings are in.".into())),
+            mentions: vec![("agent".into(), "t2".into(), "Errands".into())],
+        };
+        drafts.set("k1".into(), replying.clone());
+        drafts.set("k2".into(), draft("  "));
         drafts.save(true);
         let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
         let again = Drafts::at(path.clone());
-        assert_eq!(again.get("k1"), Some("half a thought"));
+        assert_eq!(again.get("k1"), Some(&replying));
         assert_eq!(again.get("k2"), None);
         // An emptied draft goes from the file too.
-        drafts.set("k1".into(), "");
+        drafts.set("k1".into(), draft(""));
         drafts.save(true);
         assert!(Drafts::at(path).kept.is_empty());
     }
