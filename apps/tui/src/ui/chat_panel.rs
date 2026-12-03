@@ -98,22 +98,27 @@ impl App {
     }
 
     /// Takes one event while the preview's chat has the keys; `Some` leaves the loop.
-    pub(super) fn chat_panel_event(&mut self, event: Event) -> Option<Flow> {
+    pub(super) fn chat_panel_event(
+        &mut self,
+        event: Event,
+        terminals: &crate::terminal::Terminals,
+        launch_terminal: &Option<String>,
+    ) -> Result<Option<Flow>> {
         let Some(chats) = self.chats.as_mut() else {
             self.chat_typing = false;
-            return None;
+            return Ok(None);
         };
         let key = match event {
             Event::Paste(text) => {
                 chats.paste(&text);
-                return None;
+                return Ok(None);
             }
             Event::Mouse(mouse) => {
                 chats.mouse(mouse);
-                return None;
+                return Ok(None);
             }
             Event::Key(key) if key.kind != KeyEventKind::Release => key,
-            _ => return None,
+            _ => return Ok(None),
         };
         self.error.clear();
         self.notice.clear();
@@ -124,48 +129,56 @@ impl App {
         match action {
             Some(Action::PreviewExit | Action::PreviewEnter) => {
                 self.chat_typing = false;
-                return None;
+                return Ok(None);
             }
             Some(Action::PreviewChat) => {
                 self.toggle_chat_panel();
-                return None;
+                return Ok(None);
             }
-            Some(Action::Abort) if chord || !chats.typing() => return Some(Flow::Exit(None)),
+            Some(Action::Abort) if chord || !chats.typing() => return Ok(Some(Flow::Exit(None))),
             Some(Action::Chats) if chord || !chats.typing() => {
                 self.chat_typing = false;
                 self.show_chats();
-                return None;
+                return Ok(None);
             }
             _ => {}
         }
         // Esc outside the message box returns to the agents.
         if !chats.typing() && key.code == KeyCode::Esc {
             self.chat_typing = false;
-            return None;
+            return Ok(None);
         }
-        if let Outcome::Terminal {
-            conversation,
-            fleet_key,
-            worker,
-        } = chats.panel_key(key)
-        {
-            let hashes: Vec<String> = conversation.into_iter().chain(fleet_key).collect();
-            match self.chat_pane(&hashes) {
-                Some(target) => return Some(Flow::Exit(Some(target))),
-                // Its screen, read-only, in the chat's place.
-                None if self.worker_screen().is_some() => {
-                    self.chat_typing = false;
-                    self.chat_panel = false;
-                }
-                None => {
-                    self.error = match worker {
-                        Some(worker) => format!("This agent runs on {}", clean(&worker)),
-                        None => "Its agent shows in no terminal here.".into(),
+        match chats.panel_key(key) {
+            Outcome::Terminal {
+                conversation,
+                fleet_key,
+                worker,
+            } => {
+                let hashes: Vec<String> = conversation.into_iter().chain(fleet_key).collect();
+                match self.chat_pane(&hashes) {
+                    Some(target) => return Ok(Some(Flow::Exit(Some(target)))),
+                    // Its screen, read-only, in the chat's place.
+                    None if self.worker_screen().is_some() => {
+                        self.chat_typing = false;
+                        self.chat_panel = false;
+                    }
+                    None => {
+                        self.error = match worker {
+                            Some(worker) => format!("This agent runs on {}", clean(&worker)),
+                            None => "Its agent shows in no terminal here.".into(),
+                        }
                     }
                 }
             }
+            Outcome::Stay => {}
+            Outcome::Hide => self.chat_typing = false,
+            // Every other key acts as it does in Chats.
+            outcome => {
+                self.chat_typing = false;
+                return self.chat_outcome(outcome, terminals, launch_terminal);
+            }
         }
-        None
+        Ok(None)
     }
 
     /// The selected agent's chat in the preview's place.

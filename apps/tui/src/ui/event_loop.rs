@@ -838,8 +838,13 @@ pub fn run(
                 continue;
             }
             if app.chat_typing {
-                if let Some(Flow::Exit(target)) = app.chat_panel_event(event) {
-                    leave!(target, abort);
+                match app.chat_panel_event(event, &terminals, &launch_terminal)? {
+                    Some(Flow::Exit(target)) => leave!(target, abort),
+                    Some(Flow::Native) => {
+                        native = true;
+                        return Ok(None);
+                    }
+                    Some(Flow::Stay) | None => {}
                 }
                 continue;
             }
