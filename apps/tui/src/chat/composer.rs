@@ -4,6 +4,11 @@
 //! command name is typed: ↑ ↓ highlight one, Tab or Enter on it completes
 //! it, Esc closes the menu. Enter sends, Shift+Enter, Alt+Enter, and Ctrl+J
 //! start a line, Ctrl+Enter (extended keys) or Alt+Q queue, Esc leaves.
+//! Attached files are chips above the text: ↑ from its first line picks
+//! one, ← → move between them, Del or Backspace removes it, and Backspace
+//! in an empty box removes the last.
+use super::attach::{self, Attachment};
+use super::images::{self, Images};
 use super::keymap::{ChatKeys, Key};
 use super::markdown::{clip, dim};
 use crate::dialog::{BLUE, FG, SURFACE};
@@ -35,6 +40,8 @@ pub(crate) enum ComposerAction {
     /// Down on the last row of a message recalled and unchanged: the one
     /// after it, or the empty box after the newest.
     RecallNewer,
+    /// A chip was removed.
+    Removed,
 }
 
 /// How many commands the menu shows at once.
@@ -71,6 +78,10 @@ pub(crate) struct Composer {
     shown_mentions: RefCell<Vec<Mention>>,
     /// The agents and tasks picked into the text, for the server's references.
     mentioned: Vec<Mention>,
+    /// Files going with the message, as chips above the text.
+    attachments: Vec<Attachment>,
+    /// The chip picked, for Del.
+    chip: Option<usize>,
 }
 
 /// An agent or task the message can name with @, as the apps' `Mention`.
@@ -104,6 +115,62 @@ impl Composer {
 
     pub(crate) fn text(&self) -> &str {
         &self.text
+    }
+
+    pub(crate) fn attachments(&self) -> &[Attachment] {
+        &self.attachments
+    }
+
+    /// Adds `files` as chips, all or none: refused past the app's limits.
+    pub(crate) fn attach(&mut self, files: Vec<Attachment>) -> Result<(), String> {
+        let mut all = self.attachments.clone();
+        all.extend(files.iter().cloned());
+        if let Err(error) = attach::plan(&all) {
+            for file in &files {
+                file.discard();
+            }
+            return Err(error.to_string());
+        }
+        self.attachments = all;
+        self.chip = None;
+        Ok(())
+    }
+
+    /// The chips, taken to send; their files stay until sent.
+    pub(crate) fn take_attachments(&mut self) -> Vec<Attachment> {
+        self.chip = None;
+        std::mem::take(&mut self.attachments)
+    }
+
+    /// Removes chip `at`, and a clipboard image's copy with it.
+    fn remove_chip(&mut self, at: usize) -> Attachment {
+        let removed = self.attachments.remove(at);
+        removed.discard();
+        // The next chip stays picked, or the one before the last.
+        self.chip = match self.chip {
+            Some(_) if !self.attachments.is_empty() => Some(at.min(self.attachments.len() - 1)),
+            _ => None,
+        };
+        removed
+    }
+
+    /// The chips' keys while one is picked; `None` when the key goes on to the text.
+    fn chip_key(&mut self, event: KeyEvent) -> Option<ComposerAction> {
+        let chip = self.chip?;
+        match event.code {
+            KeyCode::Left => self.chip = Some(chip.saturating_sub(1)),
+            KeyCode::Right => self.chip = Some((chip + 1).min(self.attachments.len() - 1)),
+            KeyCode::Delete | KeyCode::Backspace => {
+                self.remove_chip(chip);
+                return Some(ComposerAction::Removed);
+            }
+            KeyCode::Down | KeyCode::Esc => self.chip = None,
+            _ => {
+                self.chip = None;
+                return None;
+            }
+        }
+        Some(ComposerAction::None)
     }
 
     pub(crate) fn set_text(&mut self, text: &str) {
@@ -226,6 +293,20 @@ impl Composer {
                     return self.pick_mention(picks[at].clone());
                 }
                 _ => {}
+            }
+        }
+        if let Some(action) = self.chip_key(event) {
+            return action;
+        }
+        if plain && !self.attachments.is_empty() {
+            // ↑ on the first line picks the last chip; Backspace in an empty box removes it.
+            if event.code == KeyCode::Up && self.line_start() == 0 && self.query().is_none() {
+                self.chip = Some(self.attachments.len() - 1);
+                return ComposerAction::None;
+            }
+            if event.code == KeyCode::Backspace && self.text.is_empty() {
+                self.remove_chip(self.attachments.len() - 1);
+                return ComposerAction::Removed;
             }
         }
         let shown = self.shown.borrow().clone();
@@ -536,14 +617,52 @@ impl Composer {
     /// The box's height at `width` for a chat `chat_height` rows tall: its
     /// rule, the quote replied to, and its text's rows, at most a third of
     /// the chat (three rows at least).
-    pub(crate) fn height(&self, width: u16, chat_height: u16) -> u16 {
+    pub(crate) fn height(&self, width: u16, chat_height: u16, images: &Images) -> u16 {
         // Full height leaves the chat its title and one row.
         if self.expanded {
             return chat_height.saturating_sub(3).max(3);
         }
         let rows = self.rows(usize::from(width.saturating_sub(2))).len() as u16;
+        let chips = self.chip_lines(width, images).len() as u16;
         let wanted = 1 + u16::from(self.reply_to.is_some()) + rows.max(1);
-        wanted.min((chat_height / 3).max(3))
+        wanted.min((chat_height / 3).max(3)) + chips
+    }
+
+    /// The chips' key for their thumbnails.
+    pub(crate) fn thumb_key(attachment: &Attachment) -> String {
+        format!("file:{}", attachment.path.display())
+    }
+
+    /// The chips, a row each, a photo's thumbnail beside it where the
+    /// terminal draws images.
+    fn chip_lines(&self, width: u16, images: &Images) -> Vec<Line<'static>> {
+        let width = usize::from(width);
+        let mut lines = Vec::new();
+        for (at, attachment) in self.attachments.iter().enumerate() {
+            let picked = self.chip == Some(at);
+            let style = if picked {
+                Style::default().bg(SURFACE).fg(FG)
+            } else {
+                Style::default().fg(FG)
+            };
+            let thumb = images
+                .placement(&Self::thumb_key(attachment))
+                .map(images::rows)
+                .unwrap_or_default();
+            let lead = thumb.first().map_or(0, Line::width);
+            let hint = if picked { "  Del removes" } else { "" };
+            let room = width.saturating_sub(lead + 3 + hint.width());
+            let mut first = thumb.first().cloned().unwrap_or_default().spans;
+            if !first.is_empty() {
+                first.push(Span::raw(" "));
+            }
+            first.push(Span::styled(format!("{} ", attachment.kind.glyph()), style));
+            first.push(Span::styled(clip(&attachment.chip(), room), style));
+            first.push(Span::styled(hint, dim()));
+            lines.push(Line::from(first));
+            lines.extend(thumb.into_iter().skip(1));
+        }
+        lines
     }
 
     /// The commands matching what is typed, best first, as indexes of `commands`.
@@ -570,6 +689,7 @@ impl Composer {
         commands: &[(String, String)],
         loading: bool,
         mentionable: &[Mention],
+        images: &Images,
     ) -> Option<Position> {
         if area.width < 4 || area.height == 0 {
             return None;
@@ -577,7 +697,8 @@ impl Composer {
         let width = usize::from(area.width);
         let inner = width.saturating_sub(2);
         let rows = self.rows(inner);
-        let head = 1 + usize::from(self.reply_to.is_some());
+        let chips = self.chip_lines(area.width, images);
+        let head = 1 + chips.len() + usize::from(self.reply_to.is_some());
         // More rows than show: how many lines the text holds, on the rule.
         let rule = if rows.len() > usize::from(area.height).saturating_sub(head) {
             let count = self.text.split('\n').count();
@@ -596,6 +717,7 @@ impl Composer {
             "─".repeat(width)
         };
         let mut lines = vec![Line::styled(rule, dim())];
+        lines.extend(chips);
         if let Some((_, quote)) = &self.reply_to {
             let lead = "↩ Replying to ";
             let room = width.saturating_sub(lead.width() + 1);
@@ -618,9 +740,14 @@ impl Composer {
         let first = (cursor_row + 1).saturating_sub(room);
         let head = lines.len();
         if self.text.is_empty() {
+            let hint = if self.attachments.is_empty() {
+                "Message · / for commands"
+            } else {
+                "Add a message, or Enter to send"
+            };
             lines.push(Line::from(vec![
                 Span::styled("› ", Style::default().fg(BLUE)),
-                Span::styled("Message · / for commands", dim()),
+                Span::styled(hint, dim()),
             ]));
         } else {
             for (at, row) in rows.iter().enumerate().skip(first).take(room) {
@@ -876,9 +1003,9 @@ mod tests {
         let mut terminal = ratatui::Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal
             .draw(|frame| {
-                let box_height = composer.height(width, height * 3);
+                let box_height = composer.height(width, height * 3, &Images::new(None));
                 let area = Rect::new(0, height - box_height, width, box_height);
-                let _ = composer.draw(frame, area, commands, loading, &[]);
+                let _ = composer.draw(frame, area, commands, loading, &[], &Images::new(None));
             })
             .unwrap();
         let buffer = terminal.backend().buffer();
@@ -1081,13 +1208,13 @@ mod tests {
             shown[0].starts_with("─ 40 lines · Alt+E full height ─"),
             "{shown:#?}"
         );
-        assert_eq!(composer.height(40, 30), 10);
+        assert_eq!(composer.height(40, 30, &Images::new(None)), 10);
         composer.key(press(KeyCode::Char('e'), KeyModifiers::ALT), &keys);
-        assert_eq!(composer.height(40, 30), 27);
+        assert_eq!(composer.height(40, 30, &Images::new(None)), 27);
         // Esc first makes it smaller, then leaves the box.
         let esc = press(KeyCode::Esc, KeyModifiers::empty());
         assert_eq!(composer.key(esc, &keys), ComposerAction::None);
-        assert_eq!(composer.height(40, 30), 10);
+        assert_eq!(composer.height(40, 30, &Images::new(None)), 10);
         assert_eq!(composer.key(esc, &keys), ComposerAction::Leave);
         // A short text has a plain rule.
         composer.set_text("short");
@@ -1122,7 +1249,7 @@ mod tests {
             terminal
                 .draw(|frame| {
                     let area = Rect::new(0, height - 2, width, 2);
-                    let _ = composer.draw(frame, area, &[], false, &people());
+                    let _ = composer.draw(frame, area, &[], false, &people(), &Images::new(None));
                 })
                 .unwrap();
             let buffer = terminal.backend().buffer().clone();
@@ -1294,9 +1421,9 @@ mod tests {
         let mut composer = Composer::new();
         composer.reply_to = Some(("12".to_owned(), "The plan has three parts".to_owned()));
         typed(&mut composer, &keys, "one two three four five six seven");
-        assert_eq!(composer.height(20, 60), 5);
+        assert_eq!(composer.height(20, 60, &Images::new(None)), 5);
         // A third of a short chat, three rows at least.
-        assert_eq!(composer.height(20, 9), 3);
+        assert_eq!(composer.height(20, 9, &Images::new(None)), 3);
         let shown = screen(&composer, &[], 20, 6);
         assert_eq!(
             shown,

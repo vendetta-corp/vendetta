@@ -11,6 +11,9 @@ use vendetta_kit::chat::{Chat, Effect, KNOWN_KEYS};
 use vendetta_kit::connect::Worker;
 use vendetta_kit::models::{AgentState, Delivery, Sender, Topic};
 
+mod outgoing;
+pub(crate) use outgoing::Arrived;
+
 /// How many rows an open chat's window holds at first, and grows by.
 pub(crate) const WINDOW: usize = 60;
 
@@ -103,6 +106,22 @@ pub(crate) struct Model {
     /// Lost sends already sent again, or that could not be.
     resent: HashSet<String>,
     ids: u64,
+    /// Sends waiting on their uploads, by client ID.
+    sending: HashMap<String, outgoing::Sending>,
+    /// What each send leaves to do once taken or refused, by client ID.
+    leftover: HashMap<String, outgoing::Leftover>,
+    /// The files behind the owner's own messages' local blobs, by blob ID.
+    local_files: HashMap<String, std::path::PathBuf>,
+    /// Blobs fetched to open or preview, by blob ID.
+    fetching: HashMap<String, outgoing::Fetching>,
+    /// `media` requests to open what they answer.
+    opening_media: HashSet<String>,
+    /// Images whose preview was asked for.
+    previews_asked: HashSet<String>,
+    /// What arrived for the view to open or preview, taken by it.
+    pub arrived: Vec<Arrived>,
+    /// Where fetched attachments are kept to open, privately.
+    pub open_folder: std::path::PathBuf,
 }
 
 fn now_ms() -> i64 {
@@ -138,6 +157,14 @@ impl Model {
             resume,
             unanswered: HashMap::new(),
             requests: HashMap::new(),
+            sending: HashMap::new(),
+            leftover: HashMap::new(),
+            local_files: HashMap::new(),
+            fetching: HashMap::new(),
+            opening_media: HashSet::new(),
+            previews_asked: HashSet::new(),
+            arrived: Vec::new(),
+            open_folder: crate::chat::attach::folder("open"),
             resent: HashSet::new(),
             ids: 0,
         }
@@ -225,7 +252,7 @@ impl Model {
             // Sends the old connection carried hear nothing more: each goes
             // again once on the next; one that already did waits as failed.
             self.unanswered.retain(|_, held| !held.again);
-            let keep: Vec<String> = self.unanswered.keys().cloned().collect();
+            let keep = self.held();
             if !self.chat.fail_unconfirmed_except(&keep).is_empty() {
                 changed.open = true;
             }
@@ -246,6 +273,7 @@ impl Model {
         if link == Link::Online && self.link != Link::Online {
             self.link = link;
             self.send_unanswered();
+            self.resume_uploads();
             // Agents may have changed while away: each chat asks again.
             self.commands.clear();
             self.tasks_asked = false;
@@ -320,11 +348,15 @@ impl Model {
         for effect in effects {
             changed.merge(self.effect(effect, frame, &events));
         }
-        // Not every event reaches the engine's effects: the lost sends come as they are.
+        // Not every event reaches the engine's effects: the lost sends and
+        // upload statuses come as they are.
         for event in &events {
             if event["type"] == "lost" {
                 self.send_lost(event);
                 changed.open = true;
+            }
+            if event["type"] == "upload_status" {
+                changed.merge(self.upload_status(event));
             }
         }
         if let Some((conversation, since)) = self.wanted.clone() {
@@ -379,6 +411,7 @@ impl Model {
         match effect {
             Effect::Sent { client_id, .. } => {
                 self.unanswered.remove(&client_id);
+                self.settled(&client_id);
             }
             Effect::SendFailed {
                 client_id,
@@ -386,6 +419,7 @@ impl Model {
                 reason,
             } => {
                 self.unanswered.remove(&client_id);
+                self.settled(&client_id);
                 // A new agent still starting takes it in its queue, as the apps do.
                 if reason.as_deref() == Some("starting")
                     && let Some(local) = self.chat.find_local(&client_id).cloned()
@@ -450,12 +484,15 @@ impl Model {
             }
             // Tasks are only offered: a hub that can't list them leaves the @ menu its agents.
             "error" if frame["request"] == "tasks" => {}
+            "blob" => self.fetched(frame),
+            "media_result" => self.media_result(frame),
             "error" => {
                 let message = failure(frame);
                 match frame["id"].as_str().or(frame["request"].as_str()) {
                     Some(id) if self.requests.contains_key(id) => {
                         return self.settle(id, Err(message));
                     }
+                    Some(id) if self.fetch_refused(id, &message) => {}
                     _ => self.toast = Some((message, true)),
                 }
             }
@@ -608,46 +645,6 @@ impl Model {
                 again: again.then_some((frame, false)),
             },
         );
-    }
-
-    /// Sends the owner's message; its local copy shows at once.
-    pub(crate) fn send(
-        &mut self,
-        topic: &str,
-        text: &str,
-        reply_to: Option<&str>,
-        mentions: &[(&str, String)],
-    ) -> Option<String> {
-        let text = text.trim();
-        if text.is_empty() {
-            return None;
-        }
-        let client_id = self.next_id("tui");
-        let mut local = json!({"topic": topic, "ts": now_ms(), "kind": "text", "text": text});
-        let mut frame =
-            json!({"type": "send", "client_id": client_id, "topic": topic, "text": text});
-        if !mentions.is_empty() {
-            frame["mentions"] = mention_refs(mentions);
-        }
-        if let Some(reply) = reply_to {
-            local["reply_to"] = json!(reply);
-            frame["reply_to"] = json!(reply);
-        }
-        self.chat.add_outgoing(&client_id, &local);
-        if !self.online() {
-            self.chat.fail_unconfirmed_except(&[]);
-            self.toast = Some(("Offline. Not sent.".into(), true));
-            return Some(client_id);
-        }
-        self.outbox.push(frame.clone());
-        self.unanswered.insert(
-            client_id.clone(),
-            Unanswered {
-                frame,
-                again: false,
-            },
-        );
-        Some(client_id)
     }
 
     /// Adds a message to the chat's queue, for after the agent's turn.

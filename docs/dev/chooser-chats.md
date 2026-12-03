@@ -41,14 +41,38 @@ Rust with tests, never into `apps/tui`; only drawing and keys are the chooser's 
 - A chat whose history read failed (its topic's `history`) shows "Couldn't load this
   chat's history" with Ctrl+R Retry (`retryHistory`, which sends `retry_history`) above
   any messages, never an empty chat; "Loading history…" while retrying.
-- The transcript runs at most `READING` (104) columns, centered in a wider panel.
-  It paints no backgrounds, so light terminals read it too; quotes are a dim bar and
+- The transcript runs the panel's width less 2 columns each side (the left 2 are the selection gutter); `[tui] chat_width` (`TranscriptView::cap`) caps it, centered.
+  Replies paint no backgrounds; quotes are a dim bar and
   muted text, inline code a peach foreground. Italic is kept to Markdown emphasis and
   voice transcripts, and dropped when `TERM` starts `screen`: tmux draws italic there
   reversed, as boxes. An agent's reply carries its name and time above it.
+- The owner's messages sit right on a `RAISED` block (a step off `BG`, grey 236 in
+  256-color tmux), 1 column of it each side of the text; replies have no background.
 - A team update (origin `worker`, name "Team update") is a card drawn from
-  `team::entries` over the kit's shown text: a row per member, its quote's first line
-  until Enter opens it (`unfolded`).
+  `team::entries` over the kit's shown text: a row per member, its quote open; Enter
+  folds it to its first line (`unfolded` holds folded team updates).
+- The transcript is drawn again only when its chat changes, or when a clock it shows
+  (the working row's time, a running timer) next reads differently (`changes_at`):
+  the clocks count each second with no frame or key.
+- Attachments (`attach.rs`, `attaching.rs`, `model/outgoing.rs`): a bracketed paste whose
+  every word is an absolute path, `~/` path, or `file://` URI of a file attaches those files;
+  Ctrl+V (`pasteImage`) reads the clipboard off the loop (`wl-paste`, `xclip`, `osascript`:
+  files it names, else an image kept 0600 under `$XDG_RUNTIME_DIR/vendetta-tui/clipboard-PID`,
+  else its text, typed); Ctrl+F (`attachFile`) is the path prompt. Kinds and limits follow
+  `docs/app-protocol.md` and the web's `upload.ts`: JPEG/PNG/WebP up to 8 MiB are photos,
+  MP4/QuickTime videos, the rest files; videos and files over 20 MiB (or past 32 MiB inline
+  together) upload first, at most 4. The local copy shows at once; uploads resume with
+  `upload_start` after a dropped link and are cancelled once the send is taken or refused.
+  Attachments cannot be queued.
+- Enter on a message with attachments opens each: a local copy as it is, a video or a file
+  too large to fetch through its `media` URL, anything else fetched to a 0600 file under
+  `open-PID`, then `xdg-open` (`open` on macOS; `VENDETTA_TUI_OPENER` in tests). Both
+  folders go when the chooser leaves.
+- Photos and photo chips draw inline through Kitty graphics (`images.rs`) when
+  `graphics::Graphics::detect` finds Kitty, or tmux passing through to it: decoded off the
+  loop (PNG, JPEG via `zune-jpeg`, WebP), shrunk to 480 px, sent once as a `U=1` virtual
+  placement, and drawn as Unicode placeholder cells. Elsewhere, and in a panel narrower than
+  the image, they are their 🖼 line.
 - Each chat's unsent draft is kept in `tui-drafts.json` in the state directory, mode
   0600, as the apps keep theirs on the device: written while typing (at most every
   2 s), on leaving a chat, and as the chooser closes; a send drops it. Only the owner's
@@ -73,7 +97,10 @@ and the link against a test WebSocket server. `VENDETTA_TUI_APP_URL` and
 worker and pairing, for live tests.
 
 Changes here also run `python3 tests/tmux_chats.py`: the chooser in an owned tmux server
-pairs through the worker, lists, opens, sends to, and follows omp stand-ins, queues to one
+pairs through the worker, lists, opens, sends to, and follows omp stand-ins (Working, a
+reply mid-turn, and the turn's end each drawn within `VENDETTA_TEST_TMUX_CHATS_LIVE_MS` of
+the app frame a second connection gets, and `VENDETTA_TEST_TMUX_CHATS_EVENT_MS` of the
+agent writing it; the working clock counting up), queues to one
 while it works, searches, renames, and deletes, refused while the agent works. Behind the
 real app plugin, a stand-in worker's agents ask a question, wait on an approval, take an
 interrupt (the header reads Stopping until it is answered), and hold 300 messages, drawn

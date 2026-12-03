@@ -2,7 +2,7 @@
 //! Chats view's own, in place of its terminal. Alt+v switches between them;
 //! `[tui.preview] show` picks which shows first.
 use super::*;
-use crate::chat::{ChatView, Outcome};
+use crate::chat::Outcome;
 
 impl App {
     /// The process key of the selected agent whose screen only its worker
@@ -73,7 +73,7 @@ impl App {
             return;
         };
         if self.chats.is_none() {
-            self.chats = Some(ChatView::new(&self.config, self.wake.clone()));
+            self.chats = Some(self.new_chats());
         }
         let chats = self.chats.as_mut().expect("made");
         if self.chat_panel_key.as_deref() != Some(key.as_str()) {

@@ -272,6 +272,15 @@ pub fn run(
             }
         });
     }
+    // Whether the terminal draws images, for chats' photos and chips.
+    let graphics_checked = {
+        let terminals = terminals.clone();
+        let client = client.clone();
+        crate::background(move || {
+            crate::graphics::Graphics::detect(&terminals, client.as_deref()).ok()
+        })
+    };
+    let mut graphics_checked = Some(graphics_checked);
     if overview {
         app.overview = Some(crate::pages_ui::Screen::new(
             terminals.clone(),
@@ -327,6 +336,10 @@ pub fn run(
                     .into_iter()
                     .filter_map(|(provider, icon)| Some((provider, icon.start().ok()?)))
                     .collect();
+            }
+            if let Some(graphics) = graphics_checked.as_ref().and_then(|g| g.try_recv().ok()) {
+                graphics_checked = None;
+                app.set_graphics(graphics);
             }
             app.poll_screens();
             if let Some(chats) = app.chats.as_mut() {
@@ -837,6 +850,9 @@ pub fn run(
         crossterm::style::Print("\x1b[>4;0m")
     );
     app.large_icons.clear();
+    if let Some(chats) = app.chats.as_mut() {
+        chats.clear_images();
+    }
     ratatui::restore();
     shown.store(true, std::sync::atomic::Ordering::Release);
     if let Ok(Some(target)) = &result {

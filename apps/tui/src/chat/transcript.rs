@@ -6,7 +6,7 @@
 //! word them; the running turn ends in its working row.
 use super::cards::{self, CardHit};
 use super::markdown::{clip, dim, emphasis, inline, markdown_lines, paragraph, spans_width, wrap};
-use crate::dialog::{BLUE, GREEN, MAUVE, MUTED, RED, YELLOW};
+use crate::dialog::{BLUE, FG, GREEN, MAUVE, MUTED, RAISED, RED, YELLOW};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use std::collections::{HashMap, HashSet};
@@ -23,7 +23,7 @@ use vendetta_kit::{question, team, words};
 #[derive(Clone, Debug, Default)]
 pub(crate) struct TranscriptView {
     /// Folded runs (`responses-…` row IDs), settled approvals, and resolved
-    /// questions opened, by ID.
+    /// questions opened, by ID; team updates, open by default, folded.
     pub unfolded: HashSet<String>,
     pub selected: Option<String>,
     /// Lines from the bottom; the caller draws the window.
@@ -34,6 +34,13 @@ pub(crate) struct TranscriptView {
     pub turn_started_ms: Option<i64>,
     /// The agent's name, above each of its replies.
     pub agent: Option<String>,
+    /// `[tui] chat_width`: the widest the text runs, centered past it; 0
+    /// runs it the panel's width.
+    pub cap: usize,
+    /// The terminal draws images: photos show inline once placed.
+    pub graphics: bool,
+    /// Photos placed in the terminal, by blob ID.
+    pub images: std::collections::HashMap<String, super::images::Placement>,
     /// Multi-select options pressed here, by message, while the message is
     /// as it was then (`card_print`).
     pub toggled: HashMap<String, (u64, HashSet<String>)>,
@@ -60,12 +67,22 @@ pub(crate) struct Transcript {
     pub lines: Vec<Line<'static>>,
     pub spans: Vec<(String, Range<usize>)>,
     pub cards: Vec<CardHit>,
+    /// When a clock it shows (the working row's time, a running timer)
+    /// next reads differently: drawn again from then.
+    pub changes_at: Option<i64>,
+    /// Photos to place, by blob ID, where the terminal draws images.
+    pub wanted: Vec<String>,
 }
 
+/// The next instant past `now_ms` a clock counting whole seconds from
+/// `anchor_ms` (up or down) reads differently.
+fn next_second(anchor_ms: i64, now_ms: i64) -> i64 {
+    now_ms + 1000 - (now_ms - anchor_ms).rem_euclid(1000)
+}
+
+/// The selection mark's columns on the left, and as many kept clear on the
+/// right.
 const GUTTER: usize = 2;
-/// The widest a transcript's text runs, as the apps cap theirs; a wider
-/// panel centers it.
-pub(crate) const READING: usize = 104;
 
 /// `messages`, a chat's whole list as the engine holds it, drawn `width`
 /// columns wide at `now_ms`.
@@ -77,8 +94,11 @@ pub(crate) fn transcript(
     options: &RowsOptions,
 ) -> Transcript {
     let rows = rows::chat_rows(messages, options);
-    let room = usize::from(width).saturating_sub(GUTTER).max(16);
-    let inner = room.min(READING);
+    let room = usize::from(width).saturating_sub(2 * GUTTER).max(16);
+    let inner = match view.cap {
+        0 => room,
+        cap => room.min(cap),
+    };
     let margin = (room - inner) / 2;
     let mut out = Drawing {
         view,
@@ -89,7 +109,9 @@ pub(crate) fn transcript(
         lines: Vec::new(),
         spans: Vec::new(),
         cards: Vec::new(),
+        wanted: Vec::new(),
         headed: false,
+        changes_at: None,
     };
     let places = approval::group_places(
         &rows
@@ -133,6 +155,7 @@ pub(crate) fn transcript(
             .turn_started_ms
             .unwrap_or_else(|| models::turn_start(messages, now_ms));
         let elapsed = models::elapsed_text((now_ms - since) as f64 / 1000.0);
+        out.ticks(next_second(since, now_ms));
         if !out.lines.is_empty() {
             out.lines.push(Line::default());
         }
@@ -145,6 +168,8 @@ pub(crate) fn transcript(
         lines,
         spans,
         cards,
+        changes_at,
+        wanted,
         ..
     } = out;
     let selected = view
@@ -170,6 +195,8 @@ pub(crate) fn transcript(
         lines,
         spans,
         cards,
+        changes_at,
+        wanted,
     }
 }
 
@@ -182,11 +209,18 @@ struct Drawing<'a> {
     lines: Vec<Line<'static>>,
     spans: Vec<(String, Range<usize>)>,
     cards: Vec<CardHit>,
+    wanted: Vec<String>,
     /// The message drawn starts a row: an agent's names it.
     headed: bool,
+    changes_at: Option<i64>,
 }
 
 impl Drawing<'_> {
+    /// A clock drawn here next reads differently at `at`.
+    fn ticks(&mut self, at: i64) {
+        self.changes_at = Some(self.changes_at.map_or(at, |soonest| soonest.min(at)));
+    }
+
     fn text(&mut self, text: &str, style: Style) {
         let lines = paragraph(text, style, self.width, &[], &[]);
         self.lines.extend(lines);
@@ -296,6 +330,9 @@ impl Drawing<'_> {
         if let Some(timer) = &message.timer {
             let state = match timer.state {
                 TimerState::Running => {
+                    if timer.ends_ms > self.now_ms {
+                        self.ticks(next_second(timer.ends_ms, self.now_ms));
+                    }
                     models::timer_clock(models::timer_remaining(timer.ends_ms, self.now_ms))
                 }
                 TimerState::Done => "done".to_owned(),
@@ -426,6 +463,17 @@ impl Drawing<'_> {
     /// Its text and attachments: Markdown, or plain text as sent.
     fn content(&mut self, message: &Message, width: usize) {
         for blob in &message.blobs {
+            // A photo inline where the terminal draws it, else its line.
+            if models::is_image(blob) && self.view.graphics {
+                match self.view.images.get(&blob.id) {
+                    Some(&placed) if usize::from(placed.1) <= width => {
+                        self.lines.extend(super::images::rows(placed));
+                        continue;
+                    }
+                    Some(_) => {}
+                    None => self.wanted.push(blob.id.clone()),
+                }
+            }
             self.lines.push(attachment(message, blob, width));
         }
         if message.kind == Kind::Voice
@@ -481,12 +529,13 @@ impl Drawing<'_> {
         ]));
     }
 
-    /// The owner's own message: on the right, then its time and what became of it.
+    /// The owner's own message: on the right, on a raised block one column
+    /// wider each side than its text, then its time and what became of it.
     fn own(&mut self, message: &Message) {
         let bubble = (self.width * 4 / 5).max(16).min(self.width);
         self.reply_quote(message, true);
         let start = self.lines.len();
-        self.content(message, bubble);
+        self.content(message, bubble.saturating_sub(2).max(1));
         let right = |line: Line<'static>, width: usize| {
             let pad = width.saturating_sub(line.width());
             let mut spans = vec![Span::raw(" ".repeat(pad))];
@@ -494,12 +543,20 @@ impl Drawing<'_> {
             Line::from(spans)
         };
         let body: Vec<Line<'static>> = self.lines.drain(start..).collect();
-        let indent = body.iter().map(Line::width).max().unwrap_or(0);
+        let text = body.iter().map(Line::width).max().unwrap_or(0);
+        let block = Style::default().bg(RAISED);
         for line in body {
             // Lines keep their left edge: the block sits right.
-            let pad = self.width.saturating_sub(indent);
-            let mut spans = vec![Span::raw(" ".repeat(pad))];
-            spans.extend(line.spans);
+            let fill = text.saturating_sub(line.width());
+            let mut spans = vec![
+                Span::raw(" ".repeat(self.width.saturating_sub(text + 2))),
+                Span::styled(" ", block),
+            ];
+            spans.extend(line.spans.into_iter().map(|span| {
+                let style = Style::default().fg(FG).patch(line.style).patch(span.style);
+                span.style(style.bg(RAISED))
+            }));
+            spans.push(Span::styled(" ".repeat(fill + 1), block));
             self.lines.push(Line::from(spans));
         }
         let mut meta = vec![
@@ -551,11 +608,11 @@ impl Drawing<'_> {
         }
     }
 
-    /// A team update as a card: its title, then a row a member with the
-    /// first line of what it said, opened whole by Enter.
+    /// A team update as a card: its title, then a row a member with what it
+    /// said, folded by Enter to its first line.
     fn team_update(&mut self, message: &Message) {
         let bar = Span::styled("▎ ", dim());
-        let open = self.view.unfolded.contains(&message.id);
+        let open = !self.view.unfolded.contains(&message.id);
         let width = self.width.saturating_sub(2);
         let entries = team::entries(&message.text);
         let mut head = vec![
@@ -796,9 +853,9 @@ fn receipt(message: &Message) -> Vec<Span<'static>> {
 /// An attachment as one line: what it is, its name, and its size.
 fn attachment(message: &Message, blob: &models::Blob, width: usize) -> Line<'static> {
     let (glyph, what) = if models::is_image(blob) {
-        ("▣", "Photo")
+        ("🖼", "Photo")
     } else if models::is_video(blob) {
-        ("▶", "Video")
+        ("🎞", "Video")
     } else if message.kind == Kind::Voice {
         ("🎤", "Voice message")
     } else if message.kind == Kind::Speech {
@@ -808,7 +865,7 @@ fn attachment(message: &Message, blob: &models::Blob, width: usize) -> Line<'sta
     } else if blob.mime == "text/html" {
         ("◫", "Page")
     } else {
-        ("▤", "Document")
+        ("📄", "File")
     };
     let mut parts = vec![blob.file_name.clone().unwrap_or_else(|| what.to_owned())];
     if let Some(seconds) = blob.duration {

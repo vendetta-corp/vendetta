@@ -11,6 +11,9 @@ pub const BG: Color = Color::Rgb(24, 24, 37);
 pub const FG: Color = Color::Rgb(205, 214, 244);
 pub const MUTED: Color = Color::Rgb(127, 132, 156);
 pub const SURFACE: Color = Color::Rgb(49, 50, 68);
+/// A step off `BG`, below `SURFACE`: the owner's own messages. 256-color
+/// tmux maps it to grey 236 beside `BG`'s 234.
+pub const RAISED: Color = Color::Rgb(40, 41, 58);
 pub const BLUE: Color = Color::Rgb(137, 180, 250);
 pub const GREEN: Color = Color::Rgb(166, 227, 161);
 pub const YELLOW: Color = Color::Rgb(249, 226, 175);

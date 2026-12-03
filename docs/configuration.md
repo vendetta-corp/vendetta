@@ -34,6 +34,7 @@ confirm_jumps = true   # hints select; Enter opens
 relative_jumps = true  # hints count from the selection
 large_icons = true     # two-column provider badges via Kitty graphics
 refresh_ms = 1000
+chat_width = 0         # an open chat's widest, centered; 0 is the panel's width
 
 [tui.compact]
 mode = "auto"          # auto, always, never

@@ -97,8 +97,15 @@ fn replies_are_markdown_and_owner_messages_sit_right_with_receipts() {
             .unwrap_or_else(|| panic!("no {needle:?} in {lines:#?}"))
             .clone()
     };
-    // Right-aligned: the line ends at the edge, after the gutter.
-    assert_eq!(right("Make the table").len(), 50);
+    // Right-aligned on its block, whose 1-column padding ends 2 columns
+    // before the edge.
+    assert_eq!(right("Make the table").len(), 47);
+    let block = drawn
+        .lines
+        .iter()
+        .find(|line| line.to_string().contains("Make the table"))
+        .unwrap();
+    assert_eq!(block.width(), 48);
     assert!(right("You · ").ends_with(" · Read"));
     for expected in [
         "  Done",
@@ -233,7 +240,7 @@ fn an_interrupted_turn_is_marked() {
 /// Each line as its spans, every styled one tagged with its colours and
 /// modifiers: what a terminal's cells show.
 fn cells(lines: &[Line<'static>]) -> Vec<String> {
-    use crate::dialog::{BLUE, GREEN, MAUVE, MUTED, PEACH, RED, YELLOW};
+    use crate::dialog::{BLUE, FG, GREEN, MAUVE, MUTED, PEACH, RAISED, RED, YELLOW};
     let color = |color: Option<ratatui::style::Color>| match color {
         None => "",
         Some(c) if c == MUTED => "muted",
@@ -243,6 +250,8 @@ fn cells(lines: &[Line<'static>]) -> Vec<String> {
         Some(c) if c == YELLOW => "yellow",
         Some(c) if c == RED => "red",
         Some(c) if c == MAUVE => "mauve",
+        Some(c) if c == FG => "fg",
+        Some(c) if c == RAISED => "raised",
         Some(_) => "other",
     };
     lines
@@ -310,27 +319,13 @@ fn team_update() -> Message {
 }
 
 #[test]
-fn a_team_update_is_a_card_a_row_a_member_its_quote_folded() {
-    let (drawn, _) = draw(&[team_update()], &TranscriptView::default(), 70, false);
+fn a_team_update_is_a_card_a_row_a_member_its_quote_open() {
+    // Open by default: each quote whole, muted, behind a bar.
+    let (drawn, lines) = draw(&[team_update()], &TranscriptView::default(), 70, false);
     assert_eq!(
-        cells(&drawn.lines),
+        lines[1..6],
         [
-            format!(
-                "  ‹muted›▎ ‹bold›Team update‹muted› · {}‹yellow› · Reminder",
-                time(NOW)
-            ),
-            "  ‹muted›▎ ‹green›● ‹bold›Deploy‹›  ‹muted›finished · 2 background jobs · ‹blue underlined›reply".into(),
-            "  ‹muted›▎ ‹›  ‹muted›▸ The c53 deploy is finished.  +1 more".into(),
-            "  ‹muted›▎ ‹yellow›● ‹bold›Tests‹›  ‹muted›asks a question".into(),
-        ]
-    );
-    // Enter on it opens each quote whole, muted, behind a bar.
-    let mut view = TranscriptView::default();
-    view.unfolded.insert("5".into());
-    let (drawn, lines) = draw(&[team_update()], &view, 70, false);
-    assert_eq!(
-        lines[2..6],
-        [
+            "  ▎ ● Deploy  finished · 2 background jobs · reply",
             "  ▎   ▎ The c53 deploy is finished.",
             "  ▎   ▎",
             "  ▎   ▎ • Checks: all passed.",
@@ -345,6 +340,22 @@ fn a_team_update_is_a_card_a_row_a_member_its_quote_folded() {
         !lines
             .iter()
             .any(|line| line.contains("Vendetta team update"))
+    );
+    // Enter folds each quote to its first line.
+    let mut view = TranscriptView::default();
+    view.unfolded.insert("5".into());
+    let (drawn, _) = draw(&[team_update()], &view, 70, false);
+    assert_eq!(
+        cells(&drawn.lines),
+        [
+            format!(
+                "  ‹muted›▎ ‹bold›Team update‹muted› · {}‹yellow› · Reminder",
+                time(NOW)
+            ),
+            "  ‹muted›▎ ‹green›● ‹bold›Deploy‹›  ‹muted›finished · 2 background jobs · ‹blue underlined›reply".into(),
+            "  ‹muted›▎ ‹›  ‹muted›▸ The c53 deploy is finished.  +1 more".into(),
+            "  ‹muted›▎ ‹yellow›● ‹bold›Tests‹›  ‹muted›asks a question".into(),
+        ]
     );
 }
 
@@ -379,10 +390,14 @@ fn your_message_sits_right_and_an_agents_reply_is_named() {
     assert_eq!(
         cells(&drawn.lines),
         [
-            format!("{}Ship it", " ".repeat(33)),
+            // Yours on a raised block, 1 column of it each side.
+            format!(
+                "{}‹bg:raised› ‹fg bg:raised›Ship it‹bg:raised›",
+                " ".repeat(29)
+            ),
             format!(
                 "{}‹blue bold›You‹muted› · {} · Read",
-                " ".repeat(22),
+                " ".repeat(20),
                 time(NOW - 120_000)
             ),
             String::new(),
@@ -393,24 +408,36 @@ fn your_message_sits_right_and_an_agents_reply_is_named() {
 }
 
 #[test]
-fn a_wide_panel_caps_the_reading_width_and_centers_it() {
+fn a_wide_panel_runs_its_whole_width_unless_capped() {
     let words = "word ".repeat(80);
-    let (drawn, lines) = draw(&[agent("1", &words)], &named("Deploy"), 200, false);
-    // 198 columns past the gutter: 104 of text, 47 each side.
-    let margin = (198 - READING) / 2;
+    let mut messages = vec![agent("1", &words)];
+    messages.push(owner("2", &"mine ".repeat(60), Some("read")));
+    // 200 columns: the 2-column gutter, 196 of text, 2 clear on the right.
+    let (drawn, lines) = draw(&messages, &named("Deploy"), 200, false);
     assert!(lines.len() > 3, "{lines:#?}");
+    assert!(lines[1].starts_with("  word"), "{lines:#?}");
     for line in &lines {
-        assert!(line.starts_with(&" ".repeat(margin + 2)), "{line:?}");
-        assert!(line.chars().count() <= margin + 2 + READING, "{line:?}");
+        assert!(line.chars().count() <= 198, "{line:?}");
     }
-    assert!(
-        lines[1].chars().count() > margin + 2 + READING - 6,
-        "{lines:#?}"
-    );
-    // A narrow panel keeps its whole width.
-    let (_, narrow) = draw(&[agent("1", &words)], &named("Deploy"), 60, false);
+    assert!(lines[1].chars().count() > 198 - 6, "{lines:#?}");
+    // Your message ends at the right edge.
+    let mine = lines.iter().find(|l| l.contains("mine")).unwrap();
+    assert!(mine.trim_end().chars().count() > 198 - 6, "{mine:?}");
+    assert!(drawn.spans.len() == 2);
+    // `chat_width` caps it, centered past the gutters.
+    let capped = TranscriptView {
+        cap: 104,
+        ..named("Deploy")
+    };
+    let (_, lines) = draw(&messages, &capped, 200, false);
+    let margin = (196 - 104) / 2;
+    for line in lines.iter().filter(|l| !l.is_empty()) {
+        assert!(line.starts_with(&" ".repeat(margin + 2)), "{line:?}");
+        assert!(line.chars().count() <= margin + 2 + 104, "{line:?}");
+    }
+    // A narrow panel keeps its whole width either way.
+    let (_, narrow) = draw(&messages, &capped, 60, false);
     assert!(narrow[1].starts_with("  word"), "{narrow:#?}");
-    assert!(drawn.spans.len() == 1);
 }
 
 #[test]
@@ -509,7 +536,7 @@ fn media_alerts_and_timers_are_one_line() {
     assert_eq!(
         lines[1..],
         [
-            "  ▣ plot.png · 1.5 KB",
+            "  🖼 plot.png · 1.5 KB",
             "",
             "  🔔 Build done · Bell",
             "",

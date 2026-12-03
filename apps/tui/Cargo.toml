@@ -20,6 +20,8 @@ clap.workspace = true
 crossterm.workspace = true
 flate2.workspace = true
 futures-core.workspace = true
+image-webp.workspace = true
+png.workspace = true
 ratatui.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -33,6 +35,7 @@ vendetta-kit = { path = "../../crates/kit" }
 vendetta-protocol = { path = "../../crates/protocol" }
 vendetta-schedule = { path = "../../crates/schedule" }
 vendetta-ui-common = { path = "../../crates/ui-common" }
+zune-jpeg.workspace = true
 
 [dev-dependencies]
 vendetta-protocol = { path = "../../crates/protocol", features = ["isolated-dirs"] }

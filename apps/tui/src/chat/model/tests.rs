@@ -89,7 +89,7 @@ fn opening_a_chat_reads_it_and_asks_for_its_commands() {
 fn a_send_shows_at_once_and_goes_again_once_after_a_dropped_link() {
     let frames = fixture("sync.json");
     let mut model = online(&frames[..1]);
-    let client = model.send("t1", "  hi there ", None, &[]).unwrap();
+    let client = model.send("t1", "  hi there ", None, &[], &[]).unwrap();
     let out = sent(&mut model);
     assert_eq!(
         out,
@@ -124,7 +124,7 @@ fn a_send_shows_at_once_and_goes_again_once_after_a_dropped_link() {
 #[test]
 fn a_confirmed_send_is_not_sent_again() {
     let mut model = online(&fixture("sync.json")[..1]);
-    let client = model.send("t1", "hello", Some("102"), &[]).unwrap();
+    let client = model.send("t1", "hello", Some("102"), &[], &[]).unwrap();
     let out = sent(&mut model);
     assert_eq!(out[0]["reply_to"], "102");
     model.apply(Incoming::Frame(
@@ -138,7 +138,7 @@ fn a_confirmed_send_is_not_sent_again() {
 #[test]
 fn a_send_to_a_starting_agent_goes_to_its_queue() {
     let mut model = online(&fixture("sync.json")[..1]);
-    let client = model.send("t3", "first", None, &[]).unwrap();
+    let client = model.send("t3", "first", None, &[], &[]).unwrap();
     sent(&mut model);
     model.apply(Incoming::Frame(
         json!({"type": "send_failed", "client_id": client,
@@ -281,4 +281,172 @@ fn a_wanted_conversation_opens_once_a_chat_names_it() {
     ));
     assert_eq!(model.open.as_deref(), Some("t9"));
     assert!(model.wanted.is_none());
+}
+
+fn file(dir: &Path, name: &str, bytes: &[u8]) -> crate::chat::attach::Attachment {
+    let path = dir.join(name);
+    std::fs::write(&path, bytes).unwrap();
+    crate::chat::attach::Attachment::from_path(&path).unwrap()
+}
+
+fn status(upload: &str, received: u64, size: u64, complete: bool) -> Incoming {
+    Incoming::Frame(
+        json!({"type": "upload_status", "upload": upload, "received": received,
+                           "size": size, "chunk": 4, "complete": complete}),
+    )
+}
+
+#[test]
+fn a_photo_goes_inline_and_a_video_uploads_in_pieces_before_the_send() {
+    use base64::Engine;
+    let b64 = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
+    let dir = tempfile::tempdir().unwrap();
+    let png = b"\x89PNG\r\n\x1a\nphoto".to_vec();
+    let video = b"\0\0\0\x18ftypisomvideo".to_vec();
+    let mut photo = file(dir.path(), "shot.png", &png);
+    photo.temporary = true;
+    let clip = file(dir.path(), "clip.mp4", &video);
+    let mut model = online(&fixture("sync.json")[..1]);
+    let client = model
+        .send("t1", "look", None, &[photo.clone(), clip], &[])
+        .unwrap();
+    // The local copy shows at once, an album of both.
+    let local = model.chat.find_local(&client).unwrap().clone();
+    assert_eq!(local.blobs.len(), 2);
+    assert_eq!(local.blobs[0].file_name.as_deref(), Some("shot.png"));
+    let upload = format!("{client}-1");
+    assert_eq!(
+        sent(&mut model),
+        [
+            json!({"type": "upload_start", "upload": upload, "kind": "video", "mime": "video/mp4",
+                "size": video.len(), "file_name": "clip.mp4"})
+        ]
+    );
+    // Each piece from what the server holds, at most its chunk.
+    model.apply(status(&upload, 0, video.len() as u64, false));
+    assert_eq!(
+        sent(&mut model),
+        [json!({"type": "upload_chunk", "upload": upload, "offset": 0, "data": b64(&video[..4])})]
+    );
+    model.apply(status(&upload, 4, video.len() as u64, false));
+    assert_eq!(sent(&mut model)[0]["offset"], 4);
+    // The link drops: it waits as sending, and asks where it stands after.
+    model.apply(Incoming::Link(Link::Waiting(0.5)));
+    assert_eq!(
+        model.chat.find_local(&client).unwrap().delivery,
+        Some(Delivery::Sending)
+    );
+    model.apply(Incoming::Link(Link::Online));
+    assert_eq!(sent(&mut model)[0]["type"], "upload_start");
+    model.apply(status(
+        &upload,
+        video.len() as u64,
+        video.len() as u64,
+        true,
+    ));
+    assert_eq!(
+        sent(&mut model),
+        [
+            json!({"type": "send", "client_id": client, "topic": "t1", "text": "look", "attachments": [
+            {"kind": "photo", "mime": "image/png", "file_name": "shot.png", "data": b64(&png)},
+            {"kind": "video", "mime": "video/mp4", "file_name": "clip.mp4", "upload": upload}]})
+        ]
+    );
+    // Taken: its upload goes, and the clipboard image's copy.
+    model.apply(Incoming::Frame(
+        json!({"type": "sent", "client_id": client, "id": "130"}),
+    ));
+    assert_eq!(
+        sent(&mut model),
+        [json!({"type": "upload_cancel", "upload": upload})]
+    );
+    assert!(!photo.path.exists());
+}
+
+#[test]
+fn an_upload_the_server_lost_twice_fails_its_message() {
+    let dir = tempfile::tempdir().unwrap();
+    let clip = file(dir.path(), "clip.mov", b"\0\0\0\x14ftypqt  movie");
+    let mut model = online(&fixture("sync.json")[..1]);
+    let client = model.send("t1", "", None, &[clip], &[]).unwrap();
+    let upload = format!("{client}-0");
+    let lost = Incoming::Frame(
+        json!({"type": "upload_status", "upload": upload, "received": 0,
+                                      "size": 18, "chunk": 4, "message": "Unknown upload"}),
+    );
+    sent(&mut model);
+    model.apply(lost.clone());
+    assert_eq!(sent(&mut model)[0]["type"], "upload_start");
+    model.apply(lost);
+    assert_eq!(
+        sent(&mut model),
+        [json!({"type": "upload_cancel", "upload": upload})]
+    );
+    assert_eq!(
+        model.chat.find_local(&client).unwrap().delivery,
+        Some(Delivery::Failed)
+    );
+    assert!(model.toast.as_ref().unwrap().0.contains("Unknown upload"));
+}
+
+#[test]
+fn too_many_uploads_are_refused_before_anything_goes() {
+    let dir = tempfile::tempdir().unwrap();
+    let clips: Vec<_> = (0..5)
+        .map(|i| file(dir.path(), &format!("{i}.mp4"), b"\0\0\0\x18ftypisomvideo"))
+        .collect();
+    let mut model = online(&fixture("sync.json")[..1]);
+    assert!(model.send("t1", "all", None, &clips, &[]).is_none());
+    assert!(sent(&mut model).is_empty());
+    assert!(model.toast.is_some());
+}
+
+#[test]
+fn an_attachment_opens_from_its_file_its_fetched_copy_or_its_media_url() {
+    use base64::Engine;
+    let dir = tempfile::tempdir().unwrap();
+    let mut model = online(&fixture("sync.json")[..1]);
+    model.open_folder = dir.path().join("open");
+    let blob = |id: &str, mime: &str, name: &str| -> vendetta_kit::models::Blob {
+        serde_json::from_value(json!({"id": id, "mime": mime, "size": 3, "file_name": name}))
+            .unwrap()
+    };
+    // A fetched file is kept privately, then opened.
+    model.open_blob(&blob("m-abc", "application/pdf", "notes.pdf"));
+    let fetch = sent(&mut model).remove(0);
+    assert_eq!(
+        (fetch["type"].as_str(), fetch["blob"].as_str()),
+        (Some("fetch"), Some("m-abc"))
+    );
+    let data = base64::engine::general_purpose::STANDARD.encode(b"PDF");
+    model.apply(Incoming::Frame(
+        json!({"type": "blob", "blob": "m-abc", "mime": "application/pdf",
+                                       "data": data}),
+    ));
+    let Some(Arrived::Open(path)) = model.arrived.pop() else {
+        panic!("{:?}", model.arrived)
+    };
+    assert_eq!(std::fs::read(&path).unwrap(), b"PDF");
+    assert!(path.to_string_lossy().ends_with("notes.pdf"));
+    // One too large to fetch opens through its media URL; a video always does.
+    model.open_blob(&blob("m-big", "application/zip", "big.zip"));
+    let request = sent(&mut model)[0]["request"].clone();
+    model.apply(Incoming::Frame(
+        json!({"type": "error", "id": request, "message": "Too large"}),
+    ));
+    let media = sent(&mut model).remove(0);
+    assert_eq!(
+        (media["type"].as_str(), media["blob"].as_str()),
+        (Some("media"), Some("m-big"))
+    );
+    model.apply(Incoming::Frame(
+        json!({"type": "media_result", "request": media["request"],
+                                       "ok": true, "url": "/media/t/big.zip"}),
+    ));
+    assert_eq!(
+        model.arrived.pop(),
+        Some(Arrived::Media("/media/t/big.zip".into()))
+    );
+    model.open_blob(&blob("m-vid", "video/mp4", "a.mp4"));
+    assert_eq!(sent(&mut model)[0]["type"], "media");
 }

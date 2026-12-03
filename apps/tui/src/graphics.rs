@@ -28,8 +28,15 @@ pub struct IconRenderer {
     fonts: HashMap<String, FontVec>,
 }
 
-impl IconRenderer {
-    pub fn new(terminals: &Terminals, client: Option<&str>) -> Result<Self> {
+/// Kitty graphics the chooser can draw: in Kitty, or in tmux inside it
+/// with passthrough on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Graphics {
+    pub passthrough: bool,
+}
+
+impl Graphics {
+    pub fn detect(terminals: &Terminals, client: Option<&str>) -> Result<Self> {
         let passthrough = std::env::var_os("TMUX").is_some();
         let terminal = if let Some(client) = client {
             terminals
@@ -49,8 +56,23 @@ impl IconRenderer {
                 "tmux passthrough unavailable"
             );
         }
+        Ok(Self { passthrough })
+    }
+
+    /// `command` as the terminal takes it: inside tmux, passed through.
+    pub fn wrap(self, command: &str) -> Vec<u8> {
+        if self.passthrough {
+            format!("\x1bPtmux;{}\x1b\\", command.replace('\x1b', "\x1b\x1b")).into_bytes()
+        } else {
+            command.as_bytes().to_vec()
+        }
+    }
+}
+
+impl IconRenderer {
+    pub fn new(terminals: &Terminals, client: Option<&str>) -> Result<Self> {
         Ok(Self {
-            passthrough,
+            passthrough: Graphics::detect(terminals, client)?.passthrough,
             fonts: HashMap::new(),
         })
     }
