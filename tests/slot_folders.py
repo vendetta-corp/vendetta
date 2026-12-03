@@ -8,7 +8,8 @@ desktop socket linked into its runtime folder and Vendetta's own entries not; wh
 under vendetta/ there goes with its folders. With --real-dirs it sees the real folders, and a
 lock it leaves in vendetta/control, named after its state folder, fails it; one another worker
 leaves meanwhile does not. A check whose process uses a state folder too long for native
-bridges' sockets fails.
+bridges' sockets fails. A check that adds its own providers' gitconfig to the user's global git
+config fails; one that leaves it alone passes.
 
 Run: python3 tests/slot_folders.py
 """
@@ -75,6 +76,25 @@ def state_of(real, locks, length):
                           env=env, capture_output=True, text=True, timeout=120)
 
 
+# Adds `[include] path = <the check's state>/vendetta/providers/gitconfig` to the global git config,
+# as a worker of the check's would, unless told `keep`.
+GIT = r'''
+import os, sys
+if sys.argv[1] != "keep":
+    with open(os.environ["GIT_CONFIG_GLOBAL"], "a") as config:
+        config.write(f"[include]\n\tpath = {os.environ['XDG_STATE_HOME']}/vendetta/providers/gitconfig\n")
+'''
+
+
+def git_config(real, locks, state, config, mode):
+    env = {**os.environ, 'XDG_RUNTIME_DIR': str(real), 'XDG_STATE_HOME': str(state), 'GIT_CONFIG_GLOBAL': str(config),
+           'VENDETTA_SLOT_LOCKS': str(locks), 'VENDETTA_SLICE': '0', 'VENDETTA_MAX_CPU_PRESSURE': '101',
+           'VENDETTA_TEST_OWN_FOLDERS_MS': '50'}
+    env.pop('VENDETTA_SLOT', None)
+    return subprocess.run([str(ROOT / 'tests/slot'), '--integration', sys.executable, '-c', GIT, mode],
+                          env=env, capture_output=True, text=True, timeout=120)
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix='vt-real-') as directory:
         real = Path(directory) / 'runtime'
@@ -110,6 +130,16 @@ def main():
         done = state_of(real, locks, MAX_STATE + 1)
         assert done.returncode != 0 and f'({MAX_STATE + 1} bytes)' in done.stderr, done
         print(f'PASS a check whose worker\'s state folder is past {MAX_STATE} bytes fails')
+
+        config = Path(directory) / 'global.gitconfig'
+        real_include = f'[include]\n\tpath = {state}/vendetta/providers/gitconfig\n'
+        config.write_text(f'[user]\n\tname = Test\n{real_include}')
+        done = git_config(real, locks, state, config, 'keep')
+        assert done.returncode == 0, done.stderr
+        done = git_config(real, locks, state, config, 'add')
+        assert done.returncode != 0 and 'changed the user\'s global git config' in done.stderr, done
+        assert '/vendetta/providers/gitconfig' in done.stderr.split('global git config:', 1)[1], done.stderr
+        print('PASS a check that adds its own providers\' gitconfig to the global git config fails')
         desktop.close()
 
 

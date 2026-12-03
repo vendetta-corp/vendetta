@@ -19,6 +19,11 @@ process of its is too long for the native bridges' sockets under it (`crates/har
 `check_directory`): keep a check's temporary root short, `/tmp/vt-NAME-…`. A person's worker
 (`…/vendetta/people/NAME/state`, src/people/person.rs) is exempt: its agents run only in
 containers, so it runs no native bridge.
+
+It fails, too, when it adds to the user's global git config (`GIT_CONFIG_GLOBAL`, else
+`~/.gitconfig` and `$XDG_CONFIG_HOME/git/config`) a line naming its own folders, a state
+folder of its processes, or a providers' `gitconfig` other than the real worker's: git config
+is per `HOME`, which checks share with the user.
 """
 
 import os
@@ -111,6 +116,42 @@ def own(real):
     return root, env
 
 
+def global_git_configs():
+    """The files git's `--global` reads and writes, for the real `HOME`."""
+    named = os.environ.get('GIT_CONFIG_GLOBAL')
+    if named:
+        return [Path(named)]
+    home = Path(os.environ.get('HOME', '~')).expanduser()
+    config = Path(os.environ.get('XDG_CONFIG_HOME') or home / '.config')
+    return [home / '.gitconfig', config / 'git/config']
+
+
+def read_lines(paths):
+    lines = {}
+    for path in paths:
+        try:
+            lines[path] = path.read_text(errors='replace').splitlines()
+        except OSError:
+            lines[path] = []
+    return lines
+
+
+def git_leaks(before, after, own_paths, real_include):
+    """Lines `after` adds to a global git config that name one of `own_paths` or a
+    providers' gitconfig other than `real_include`."""
+    leaks = []
+    for path, lines in after.items():
+        old = set(before.get(path, []))
+        for line in lines:
+            if line in old:
+                continue
+            text = line.strip()
+            if any(own and own in text for own in own_paths) or (
+                    text.endswith('/providers/gitconfig') and not text.endswith(f'= {real_include}')):
+                leaks.append(f'{path}: {text}')
+    return leaks
+
+
 def person_state(state):
     """Whether `state` is a person's worker's, as `vendetta people` lays it out."""
     parts = Path(state).parts
@@ -124,6 +165,10 @@ def main(argv):
         raise SystemExit(__doc__)
     real = real_runtime()
     before = listing(real)
+    configs = global_git_configs()
+    git_before = read_lines(configs)
+    real_state = os.environ.get('XDG_STATE_HOME') or os.path.join(os.environ.get('HOME', ''), '.local/state')
+    real_include = os.path.join(real_state, 'vendetta/providers/gitconfig')
     root, env = (None, dict(os.environ)) if keep else own(real)
     token = uuid.uuid4().hex
     child = subprocess.Popen(command, env={**env, MARK: token})
@@ -140,6 +185,13 @@ def main(argv):
     sample(token, real, states, used)
     if root is not None:
         shutil.rmtree(root, ignore_errors=True)
+    own_paths = {str(root)} if root is not None else set()
+    own_paths |= {state for state in states | used if state != real_state}
+    leaks = git_leaks(git_before, read_lines(configs), own_paths, real_include)
+    if leaks:
+        shown = '\n  '.join(leaks[:20])
+        print(f'FAIL {" ".join(command)[:200]} changed the user\'s global git config:\n  {shown}', file=sys.stderr)
+        return code or 1
     hashes = {state_hash(state) for state in states}
     left = sorted(path for path in listing(real) - before
                   if path.split('/', 1)[1][:16] in hashes and (real / 'vendetta' / path).exists())
