@@ -385,7 +385,15 @@ impl Router {
                         (Some(now), Some(then)) if now == then)
             });
         }
-        if let Some(previous) = self.observed.previous.take() {
+        // Against the last listing seen, the event's or one read since it: a
+        // listing read outside the event path (a press's own) that already
+        // holds a change must not hide it from the event that announces it.
+        let previous = self
+            .observed
+            .previous
+            .take()
+            .or_else(|| self.observed.agents.clone());
+        if let Some(previous) = previous {
             self.observed.current.retain(|process_key| {
                 let now = agents
                     .iter()

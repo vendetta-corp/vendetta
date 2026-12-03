@@ -1479,7 +1479,7 @@ fn a_new_helper_carries_its_roots_last_known_time_and_prunes_gone_helpers() {
     let mut earlier = host();
     earlier.hook = gone.clone();
     earlier.persist().unwrap();
-    let at = earlier.observed.as_ref().unwrap().3;
+    let at = earlier.observed.as_ref().unwrap().at;
     std::thread::sleep(Duration::from_millis(5));
     earlier.invalidate();
     earlier.hook_inode = None;
@@ -1545,4 +1545,52 @@ fn a_background_shells_task_id_comes_from_its_output_file() {
     assert_eq!(id("/tmp/claude/x/tasks/.output"), None);
     assert_eq!(id("/tmp/claude/x/tasks/b9oldjzet.log"), None);
     assert_eq!(id("/dev/ttys003"), None);
+}
+
+#[test]
+fn a_dialog_claude_opens_in_place_of_another_is_activity_and_the_same_one_is_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = host();
+    host.hook = dir.path().join("claude-native.json");
+    let dialog = |seq: u64, id: char| {
+        format!(
+            r#"{{"v":1,"seq":{seq},"session_id":"session","cwd":"/tmp","state":"input","can_submit":false,"question":null,"todos":null,"todos_supported":false,"tools":[],"dialog":{{"id":"{}","header":"Mods","question":"Turn on?","options":[{{"label":"How does this work?"}}]}}}}"#,
+            id.to_string().repeat(32)
+        )
+    };
+    let updated = |host: &Host| -> i64 {
+        serde_json::from_slice::<NativeRecord>(&fs::read(&host.hook).unwrap())
+            .unwrap()
+            .hook
+            .updated_ms
+    };
+    host.control("/state", dialog(2, 'a').as_bytes()).unwrap();
+    let first = updated(&host);
+    std::thread::sleep(Duration::from_millis(5));
+    host.control("/state", dialog(3, 'a').as_bytes()).unwrap();
+    assert_eq!(
+        updated(&host),
+        first,
+        "the same dialog again moved the time"
+    );
+    // Claude asks again: the agent's listing changes, so the worker reads it.
+    std::thread::sleep(Duration::from_millis(5));
+    host.control("/state", dialog(4, 'b').as_bytes()).unwrap();
+    let second = updated(&host);
+    assert!(second > first);
+
+    // A new helper does not know which dialog its record was written over.
+    let mut next = self::host();
+    next.hook = dir.path().join("claude-native-next.json");
+    next.observed = host.observed.clone().map(|observed| Observed {
+        dialog: None,
+        ..observed
+    });
+    std::thread::sleep(Duration::from_millis(5));
+    next.control("/state", dialog(2, 'b').as_bytes()).unwrap();
+    assert_eq!(
+        updated(&next),
+        second,
+        "a helper restart counted as activity"
+    );
 }
