@@ -161,9 +161,12 @@ fn waiting_cancelled_and_refused_receipts() {
         .collect();
     assert!(meta[0].ends_with("· ◷ Waiting"));
     assert!(meta[1].ends_with("· Cancelled"));
+    assert!(meta[2].ends_with("· ✗ Not taken"), "{meta:?}");
+    // The reason sits on its own line under the mark.
+    let at = lines.iter().position(|l| l == meta[2]).unwrap();
     assert!(
-        meta[2].ends_with("· Not taken: The chat is paused"),
-        "{meta:?}"
+        lines[at + 1].trim_end().ends_with("The chat is paused"),
+        "{lines:#?}"
     );
 }
 

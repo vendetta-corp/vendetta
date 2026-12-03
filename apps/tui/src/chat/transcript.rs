@@ -566,8 +566,17 @@ impl Drawing<'_> {
             ),
             Span::styled(format!(" · {}", time(message.ts)), dim()),
         ];
-        meta.extend(receipt(message));
-        let lines = wrap(&meta, self.width, Vec::new(), Vec::new());
+        let (mark, reason) = receipt(message);
+        meta.extend(mark);
+        let mut lines = wrap(&meta, self.width, Vec::new(), Vec::new());
+        if let Some(reason) = reason {
+            lines.extend(wrap(
+                &[Span::styled(reason, dim())],
+                self.width,
+                Vec::new(),
+                Vec::new(),
+            ));
+        }
         for line in lines {
             let line = right(line, self.width);
             self.lines.push(line);
@@ -805,49 +814,48 @@ fn time(ts: i64) -> String {
 }
 
 /// What became of the owner's message: once Vendetta took it, what the
-/// agent did with it; else how far it got.
-fn receipt(message: &Message) -> Vec<Span<'static>> {
+/// agent did with it; else how far it got. A refused or failed send is a
+/// short red mark, its reason on a dim line of its own.
+fn receipt(message: &Message) -> (Vec<Span<'static>>, Option<String>) {
     let failed = matches!(
         message.delivery,
         Some(Delivery::Failed | Delivery::Rejected)
     );
-    let (text, style) = match (message.receipt, message.delivery) {
+    let reason = |text: Option<&str>| {
+        text.map(str::trim)
+            .filter(|r| !r.is_empty())
+            .map(str::to_owned)
+    };
+    let (text, style, why) = match (message.receipt, message.delivery) {
         (Some(receipt), _) if !failed => match receipt {
-            Receipt::Waiting => ("◷ Waiting".to_owned(), Style::default().fg(YELLOW)),
-            Receipt::Read => ("Read".to_owned(), dim()),
-            Receipt::Dropped => ("Not delivered".to_owned(), Style::default().fg(RED)),
-            Receipt::Cancelled => ("Cancelled".to_owned(), dim()),
+            Receipt::Waiting => ("◷ Waiting", Style::default().fg(YELLOW), None),
+            Receipt::Read => ("Read", dim(), None),
+            Receipt::Dropped => ("Not delivered", Style::default().fg(RED), None),
+            Receipt::Cancelled => ("Cancelled", dim(), None),
         },
-        (_, Some(Delivery::Sending)) => ("Sending…".to_owned(), dim()),
-        (_, Some(Delivery::Queued)) => ("✓".to_owned(), dim()),
-        (_, Some(Delivery::Delivered)) => ("✓✓".to_owned(), dim()),
-        (_, Some(Delivery::Accepted)) => ("✓".to_owned(), Style::default().fg(GREEN)),
+        (_, Some(Delivery::Sending)) => ("Sending…", dim(), None),
+        (_, Some(Delivery::Queued)) => ("✓", dim(), None),
+        (_, Some(Delivery::Delivered)) => ("✓✓", dim(), None),
+        (_, Some(Delivery::Accepted)) => ("✓", Style::default().fg(GREEN), None),
         (_, Some(Delivery::Rejected)) => (
-            format!(
-                "Not taken: {}",
-                message
-                    .reason
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|r| !r.is_empty())
-                    .unwrap_or("The agent didn't take it")
-            ),
+            "✗ Not taken",
             Style::default().fg(RED),
+            Some(
+                reason(message.reason.as_deref())
+                    .unwrap_or_else(|| "The agent didn't take it.".to_owned()),
+            ),
         ),
         (_, Some(Delivery::Failed)) => (
-            format!(
-                "Not sent{}",
-                message
-                    .error
-                    .as_deref()
-                    .map(|e| format!(": {e}"))
-                    .unwrap_or_default()
-            ),
+            "✗ Not sent",
             Style::default().fg(RED),
+            reason(message.error.as_deref()),
         ),
-        _ => return Vec::new(),
+        _ => return (Vec::new(), None),
     };
-    vec![Span::styled(" · ", dim()), Span::styled(text, style)]
+    (
+        vec![Span::styled(" · ", dim()), Span::styled(text, style)],
+        why,
+    )
 }
 
 /// An attachment as one line: what it is, its name, and its size.
