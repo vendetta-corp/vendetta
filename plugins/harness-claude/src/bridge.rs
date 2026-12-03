@@ -384,6 +384,10 @@ struct Host {
     deliveries: VecDeque<(String, Delivery)>,
     /// Whether each background shell serves, by task id ([`Host::judge_servers`]).
     serving: HashMap<String, vendetta_harness::serving::Judge>,
+    /// The background shells running under Claude now, by task id, sorted: work
+    /// even when the Mod does not name it, as a reloaded Mod knows nothing of
+    /// the turn that started it.
+    shells: Vec<String>,
 }
 
 /// The background shells Claude runs for the session `root`, by task id: its
@@ -965,33 +969,26 @@ impl Host {
         self.snapshot = None;
         self.healthy = None;
     }
-    /// Judges again which of the session's background shells serve: those
-    /// whose own command holds a listening TCP socket, steadily
-    /// ([`vendetta_harness::serving`]). Whether that changed.
+    /// Finds the session's background shells running under Claude, and judges
+    /// again which serve: those whose own command holds a listening TCP socket,
+    /// steadily ([`vendetta_harness::serving`]). Whether either changed.
     fn judge_servers(&mut self, now: Instant) -> bool {
-        let shells: Vec<&str> = self
-            .snapshot
-            .iter()
-            .flat_map(|s| &s.background)
-            .filter(|work| work.kind == BackgroundKind::Shell)
-            .map(|work| work.id.as_str())
+        let before = self.servers();
+        let running: HashMap<String, u32> = background_shells(self.identity.pid)
+            .into_iter()
+            .take(MAX_BACKGROUND)
             .collect();
-        let before: Vec<String> = self.servers();
-        let running: HashMap<String, u32> = if shells.is_empty() {
-            HashMap::new()
-        } else {
-            background_shells(self.identity.pid)
-                .into_iter()
-                .filter(|(id, _)| shells.contains(&id.as_str()))
-                .collect()
-        };
-        // A shell no longer running, or no longer named, is forgotten.
+        let mut shells: Vec<String> = running.keys().cloned().collect();
+        shells.sort();
+        // A shell no longer running is forgotten.
         self.serving.retain(|id, _| running.contains_key(id));
         for (id, pid) in running {
             let listeners = vendetta_harness::serving::listeners(pid);
             self.serving.entry(id).or_default().read(&listeners, now);
         }
-        self.servers() != before
+        let found = shells != self.shells;
+        self.shells = shells;
+        found || self.servers() != before
     }
     /// The background shells judged servers, sorted.
     fn servers(&self) -> Vec<String> {
@@ -1010,12 +1007,27 @@ impl Host {
             None => (State::Unknown, Vec::new()),
         };
         // A server is judged here, never by the Mod.
+        let serves = |id: &str| self.serving.get(id).is_some_and(|judge| judge.serving());
         for work in &mut background {
-            work.serving = work.kind == BackgroundKind::Shell
-                && self
-                    .serving
-                    .get(&work.id)
-                    .is_some_and(|judge| judge.serving());
+            work.serving = work.kind == BackgroundKind::Shell && serves(&work.id);
+        }
+        // A turn that ended with nothing the Mod names still working: each
+        // background shell running under Claude is its work all the same, as a
+        // Mod a deploy reloaded knows nothing of the turn that started it. While
+        // a subagent works, the Mod's list stands: its own commands run there too.
+        if matches!(state, State::Idle | State::Input) && background.iter().all(|work| work.serving)
+        {
+            for id in &self.shells {
+                if background.len() < MAX_BACKGROUND
+                    && !background.iter().any(|work| work.id == *id)
+                {
+                    background.push(Background {
+                        id: id.clone(),
+                        kind: BackgroundKind::Shell,
+                        serving: serves(id),
+                    });
+                }
+            }
         }
         let question = self.fresh() && self.snapshot.as_ref().is_some_and(|s| s.question.is_some());
         // The main loop's own state, written as it is with the background work: the
@@ -1696,6 +1708,7 @@ pub(crate) fn run() -> Result<()> {
         commands: None,
         deliveries: VecDeque::new(),
         serving: HashMap::new(),
+        shells: Vec::new(),
     };
     let earlier = earlier_records(&hooks, ID, root, &start, &host.hook);
     host.observed = carried(&earlier, root, &start);
