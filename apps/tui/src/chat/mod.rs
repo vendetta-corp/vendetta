@@ -128,7 +128,14 @@ pub(crate) struct ChatView {
     /// This worker's id in its coordinator's fleet, which wraps its
     /// conversations' keys there.
     own_worker: Option<String>,
+    /// The toast shown and since when: it goes after `TOAST`, or `WARNING`
+    /// for a warning, as the apps' toasts do.
+    toast_shown: Option<((String, bool), std::time::Instant)>,
 }
+
+/// How long a toast stays; a warning, longer.
+const TOAST: std::time::Duration = std::time::Duration::from_secs(4);
+const WARNING: std::time::Duration = std::time::Duration::from_secs(9);
 
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
@@ -172,6 +179,7 @@ impl ChatView {
             help: false,
             dialog: None,
             picked: HashSet::new(),
+            toast_shown: None,
             generation: 0,
             drawn: None,
             height: 0,
@@ -1180,6 +1188,24 @@ impl ChatView {
 
     // MARK: Drawing
 
+    /// Clears a toast shown longer than it stays.
+    fn expire_toast(&mut self, now: std::time::Instant) {
+        let Some(toast) = &self.model.toast else {
+            self.toast_shown = None;
+            return;
+        };
+        match &self.toast_shown {
+            Some((shown, since)) if shown == toast => {
+                let stays = if toast.1 { WARNING } else { TOAST };
+                if now.duration_since(*since) >= stays {
+                    self.model.toast = None;
+                    self.toast_shown = None;
+                }
+            }
+            _ => self.toast_shown = Some((toast.clone(), now)),
+        }
+    }
+
     pub(crate) fn draw(
         &mut self,
         frame: &mut Frame,
@@ -1243,6 +1269,7 @@ impl ChatView {
                 self.draw_chat(frame, area, icons, now);
             }
         }
+        self.expire_toast(std::time::Instant::now());
         let status = status
             .map(|(text, warn)| (text.to_owned(), warn))
             .or_else(|| self.model.toast.clone());

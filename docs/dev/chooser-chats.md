@@ -45,6 +45,7 @@ Rust with tests, never into `apps/tui`; only drawing and keys are the chooser's 
 - A team update (origin `worker`, name "Team update") is a card drawn from
   `team::entries` over the kit's shown text: a row per member, its quote's first line
   until Enter opens it (`unfolded`).
+- A toast on the bottom line goes after 4 s, a warning after 9 s, as the apps'.
 - Ctrl+o opens only an agent in one of this machine's terminals; one on another worker
   says where it runs.
 
