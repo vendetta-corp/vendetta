@@ -282,6 +282,10 @@ pub fn run(
     if chats {
         app.show_chats();
     }
+    // Modified keys (Shift+Enter) only where they arrive in a form the
+    // chooser reads: tmux's `extended-keys-format xterm` sends `CSI 27;…~`,
+    // which it can't, and would drop Alt+Enter and Ctrl+J with them.
+    let modified_keys = !tmux_sends_xterm_keys();
     let mut terminal = ratatui::init();
     let mut native = false;
     let result = (|| -> Result<Option<TerminalRef>> {
@@ -289,7 +293,7 @@ pub fn run(
             std::io::stdout(),
             event::EnableMouseCapture,
             event::EnableBracketedPaste,
-            crossterm::style::Print("\x1b[>4;2m")
+            crossterm::style::Print(if modified_keys { "\x1b[>4;2m" } else { "" })
         )?;
         let mut events = event::EventStream::new();
         let mut event_context = std::task::Context::from_waker(&waker);
@@ -1275,6 +1279,38 @@ fn read_worker(
 type Origin = (String, Option<(String, String)>);
 
 /// The pane the chooser was opened from.
+/// Whether the tmux the chooser runs in reports modified keys as xterm's
+/// `CSI 27;MODS;KEY~`; asked for half a second at most.
+fn tmux_sends_xterm_keys() -> bool {
+    if std::env::var_os("TMUX").is_none() {
+        return false;
+    }
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let format = std::process::Command::new("tmux")
+            .args(["show-options", "-sv", "extended-keys-format"])
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()
+            .filter(|output| output.status.success())
+            .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned());
+        let _ = sender.send(format);
+    });
+    xterm_format(
+        receiver
+            .recv_timeout(Duration::from_millis(500))
+            .ok()
+            .flatten()
+            .as_deref(),
+    )
+}
+
+/// `extended-keys-format`'s value: only `xterm` is the form the chooser can't read.
+fn xterm_format(format: Option<&str>) -> bool {
+    format == Some("xterm")
+}
+
 fn origin_pane(terminals: &Terminals, client: Option<&str>) -> Option<String> {
     match client {
         Some(client) => Some(terminals.innermost(client)?.pane),
@@ -1404,6 +1440,14 @@ fn large_icon_requests(icons: &IconSet) -> Vec<(String, char, [u8; 3])> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn modified_keys_are_asked_for_unless_tmux_sends_them_as_xterm_does() {
+        assert!(xterm_format(Some("xterm")));
+        assert!(!xterm_format(Some("csi-u")));
+        // An older tmux without the option sends CSI u.
+        assert!(!xterm_format(None));
+    }
 
     #[test]
     fn only_harnesses_that_declare_it_draw_large() {
