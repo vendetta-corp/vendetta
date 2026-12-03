@@ -43,8 +43,8 @@ Rust with tests, never into `apps/tui`; only drawing and keys are the chooser's 
   voice transcripts, and dropped when `TERM` starts `screen`: tmux draws italic there
   reversed, as boxes. An agent's reply carries its name and time above it.
 - A team update (origin `worker`, name "Team update") is a card drawn from
-  `team::entries` over the kit's shown text: a row per member, its quote's first line
-  until Enter opens it (`unfolded`).
+  `team::entries` over the kit's shown text: a row per member, its quote open; Enter
+  folds it to its first line (`unfolded` holds folded team updates).
 - The transcript is drawn again only when its chat changes, or when a clock it shows
   (the working row's time, a running timer) next reads differently (`changes_at`):
   the clocks count each second with no frame or key.

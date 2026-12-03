@@ -310,27 +310,13 @@ fn team_update() -> Message {
 }
 
 #[test]
-fn a_team_update_is_a_card_a_row_a_member_its_quote_folded() {
-    let (drawn, _) = draw(&[team_update()], &TranscriptView::default(), 70, false);
+fn a_team_update_is_a_card_a_row_a_member_its_quote_open() {
+    // Open by default: each quote whole, muted, behind a bar.
+    let (drawn, lines) = draw(&[team_update()], &TranscriptView::default(), 70, false);
     assert_eq!(
-        cells(&drawn.lines),
+        lines[1..6],
         [
-            format!(
-                "  ‹muted›▎ ‹bold›Team update‹muted› · {}‹yellow› · Reminder",
-                time(NOW)
-            ),
-            "  ‹muted›▎ ‹green›● ‹bold›Deploy‹›  ‹muted›finished · 2 background jobs · ‹blue underlined›reply".into(),
-            "  ‹muted›▎ ‹›  ‹muted›▸ The c53 deploy is finished.  +1 more".into(),
-            "  ‹muted›▎ ‹yellow›● ‹bold›Tests‹›  ‹muted›asks a question".into(),
-        ]
-    );
-    // Enter on it opens each quote whole, muted, behind a bar.
-    let mut view = TranscriptView::default();
-    view.unfolded.insert("5".into());
-    let (drawn, lines) = draw(&[team_update()], &view, 70, false);
-    assert_eq!(
-        lines[2..6],
-        [
+            "  ▎ ● Deploy  finished · 2 background jobs · reply",
             "  ▎   ▎ The c53 deploy is finished.",
             "  ▎   ▎",
             "  ▎   ▎ • Checks: all passed.",
@@ -345,6 +331,22 @@ fn a_team_update_is_a_card_a_row_a_member_its_quote_folded() {
         !lines
             .iter()
             .any(|line| line.contains("Vendetta team update"))
+    );
+    // Enter folds each quote to its first line.
+    let mut view = TranscriptView::default();
+    view.unfolded.insert("5".into());
+    let (drawn, _) = draw(&[team_update()], &view, 70, false);
+    assert_eq!(
+        cells(&drawn.lines),
+        [
+            format!(
+                "  ‹muted›▎ ‹bold›Team update‹muted› · {}‹yellow› · Reminder",
+                time(NOW)
+            ),
+            "  ‹muted›▎ ‹green›● ‹bold›Deploy‹›  ‹muted›finished · 2 background jobs · ‹blue underlined›reply".into(),
+            "  ‹muted›▎ ‹›  ‹muted›▸ The c53 deploy is finished.  +1 more".into(),
+            "  ‹muted›▎ ‹yellow›● ‹bold›Tests‹›  ‹muted›asks a question".into(),
+        ]
     );
 }
 
