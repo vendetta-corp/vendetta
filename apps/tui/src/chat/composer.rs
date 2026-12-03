@@ -29,6 +29,12 @@ pub(crate) enum ComposerAction {
     Stop,
     /// The text changed.
     Changed,
+    /// Up in an empty box, or on the first row of a message recalled and
+    /// unchanged: the chat's sent message before it.
+    RecallOlder,
+    /// Down on the last row of a message recalled and unchanged: the one
+    /// after it, or the empty box after the newest.
+    RecallNewer,
 }
 
 /// How many commands the menu shows at once.
@@ -51,6 +57,8 @@ pub(crate) struct Composer {
     /// The text's width when last drawn, which Up and Down move by; none
     /// before the first draw, when they move by lines.
     drawn_width: Cell<Option<usize>>,
+    /// The sent message recalled, newest first, and its text as recalled.
+    recalled: Option<(usize, String)>,
 }
 
 impl Composer {
@@ -168,6 +176,15 @@ impl Composer {
             KeyCode::Right => return moved(self, self.next_char()),
             KeyCode::Home => return moved(self, self.line_start()),
             KeyCode::End => return moved(self, self.line_end()),
+            KeyCode::Up if self.text.is_empty() || self.unchanged_recall().is_some() => {
+                if self.vertical(false) == 0 && self.on_first_row() {
+                    return ComposerAction::RecallOlder;
+                }
+                return moved(self, self.vertical(false));
+            }
+            KeyCode::Down if self.unchanged_recall().is_some() && self.on_last_row() => {
+                return ComposerAction::RecallNewer;
+            }
             KeyCode::Up => return moved(self, self.vertical(false)),
             KeyCode::Down => return moved(self, self.vertical(true)),
             KeyCode::Char('u') if ctrl => self.delete(self.line_start()..self.cursor),
@@ -195,6 +212,50 @@ impl Composer {
         } else {
             ComposerAction::Changed
         }
+    }
+
+    /// The index of the sent message shown, while it is as recalled.
+    fn unchanged_recall(&self) -> Option<usize> {
+        self.recalled
+            .as_ref()
+            .filter(|(_, text)| *text == self.text)
+            .map(|(at, _)| *at)
+    }
+
+    fn drawn_rows(&self) -> Vec<Range<usize>> {
+        self.rows(self.drawn_width.get().unwrap_or(usize::MAX))
+    }
+
+    fn on_first_row(&self) -> bool {
+        self.drawn_rows()
+            .get(1)
+            .is_none_or(|second| self.cursor < second.start)
+    }
+
+    fn on_last_row(&self) -> bool {
+        self.drawn_rows()
+            .last()
+            .is_none_or(|last| self.cursor >= last.start)
+    }
+
+    /// Shows the sent message before or after the one recalled, from
+    /// `sent`, newest first; past the newest, the empty box.
+    pub(crate) fn recall(&mut self, sent: &[String], older: bool) {
+        let at = self.unchanged_recall();
+        let next = match (at, older) {
+            (None, true) => 0,
+            (Some(at), true) => at + 1,
+            (None, false) | (Some(0), false) => {
+                self.set_text("");
+                return;
+            }
+            (Some(at), false) => at - 1,
+        };
+        let Some(text) = sent.get(next) else {
+            return;
+        };
+        self.set_text(text);
+        self.recalled = Some((next, self.text.clone()));
     }
 
     fn delete(&mut self, range: Range<usize>) {
@@ -650,6 +711,58 @@ mod tests {
         }
         typed(&mut composer, &keys, ">");
         assert!(composer.text().ends_with("end>"));
+    }
+
+    #[test]
+    fn up_in_an_empty_box_recalls_what_was_sent() {
+        let keys = ChatKeys::default();
+        let sent = [
+            "newest".to_owned(),
+            "two\nlines".to_owned(),
+            "oldest".to_owned(),
+        ];
+        let mut composer = Composer::new();
+        let key =
+            |composer: &mut Composer, code| composer.key(press(code, KeyModifiers::empty()), &keys);
+        let mut step = |composer: &mut Composer, code| {
+            let action = key(composer, code);
+            match action {
+                ComposerAction::RecallOlder => composer.recall(&sent, true),
+                ComposerAction::RecallNewer => composer.recall(&sent, false),
+                _ => {}
+            }
+            action
+        };
+        assert_eq!(
+            step(&mut composer, KeyCode::Up),
+            ComposerAction::RecallOlder
+        );
+        assert_eq!(composer.text(), "newest");
+        step(&mut composer, KeyCode::Up);
+        assert_eq!(composer.text(), "two\nlines");
+        // Inside a recalled message of two lines, Up first goes to its first line.
+        assert_eq!(step(&mut composer, KeyCode::Up), ComposerAction::None);
+        step(&mut composer, KeyCode::Up);
+        assert_eq!(composer.text(), "oldest");
+        // Past the oldest, it stays.
+        step(&mut composer, KeyCode::Up);
+        assert_eq!(composer.text(), "oldest");
+        step(&mut composer, KeyCode::Down);
+        assert_eq!(composer.text(), "two\nlines");
+        step(&mut composer, KeyCode::Down);
+        assert_eq!(composer.text(), "newest");
+        step(&mut composer, KeyCode::Down);
+        assert_eq!(composer.text(), "");
+        // An edited recall is a draft: Up and Down move in it again.
+        step(&mut composer, KeyCode::Up);
+        typed(&mut composer, &keys, "!");
+        assert_eq!(step(&mut composer, KeyCode::Up), ComposerAction::None);
+        assert_eq!(step(&mut composer, KeyCode::Down), ComposerAction::None);
+        assert_eq!(composer.text(), "newest!");
+        // A draft is never replaced.
+        composer.set_text("draft");
+        assert_eq!(step(&mut composer, KeyCode::Up), ComposerAction::None);
+        assert_eq!(composer.text(), "draft");
     }
 
     #[test]

@@ -185,7 +185,8 @@ The first time, the chooser pairs with the app plugin as a device named
 coordinator's app. If the app plugin is off, Chats says so.
 
 Type a number or Enter to open a chat, Enter again to write, Enter to send,
-Ctrl+Enter to queue for after the turn. Ctrl+x interrupts a running turn or
+Ctrl+Enter to queue for after the turn. Up in an empty message box brings back
+what you sent in that chat. Ctrl+x interrupts a running turn or
 stops an idle agent, F2 renames, Delete deletes, Ctrl+o opens the agent's
 terminal pane, and `?` lists every key. `n` starts a new agent in the
 selected project. `vendetta tui --chats`, or `start = "chats"` under `[tui]`,

@@ -596,3 +596,23 @@ fn a_toast_goes_after_a_while_and_a_warning_stays_longer() {
     view.expire_toast(start + Duration::from_secs(10));
     assert!(view.model.toast.is_none());
 }
+
+#[test]
+fn up_in_the_empty_box_recalls_this_chats_sent_messages() {
+    let mut view = view(&fixture("sync.json")[..1]);
+    view.open_chat("t1");
+    press(&mut view, KeyCode::Enter);
+    typed(&mut view, "first");
+    press(&mut view, KeyCode::Enter);
+    typed(&mut view, "second");
+    press(&mut view, KeyCode::Enter);
+    press(&mut view, KeyCode::Up);
+    assert_eq!(view.composer.text(), "second");
+    press(&mut view, KeyCode::Up);
+    assert_eq!(view.composer.text(), "first");
+    // Another chat recalls only its own.
+    view.open_chat("t2");
+    view.focus = Focus::Composer;
+    press(&mut view, KeyCode::Up);
+    assert!(!view.composer.text().contains("first"));
+}

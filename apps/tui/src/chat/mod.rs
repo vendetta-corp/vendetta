@@ -764,7 +764,8 @@ impl ChatView {
         if let Some(action) = self.keys.action(key, true) {
             return self.act(action);
         }
-        match self.composer.key(key, &self.keys) {
+        let action = self.composer.key(key, &self.keys);
+        match action {
             ComposerAction::Send => self.send(false),
             ComposerAction::Queue => self.send(true),
             ComposerAction::Leave => self.focus = Focus::Chat,
@@ -773,9 +774,28 @@ impl ChatView {
                     self.stop(&topic);
                 }
             }
+            ComposerAction::RecallOlder | ComposerAction::RecallNewer => {
+                if let Some(topic) = self.model.open.clone() {
+                    let sent = self.sent(&topic);
+                    let older = matches!(action, ComposerAction::RecallOlder);
+                    self.composer.recall(&sent, older);
+                }
+            }
             ComposerAction::Changed | ComposerAction::None => {}
         }
         Outcome::Stay
+    }
+
+    /// What the owner sent to a chat, newest first, for Up to recall.
+    fn sent(&self, topic: &str) -> Vec<String> {
+        let mut sent: Vec<String> = Vec::new();
+        for message in self.model.chat.list(topic).iter().rev() {
+            let text = message.text.trim();
+            if message.is_own() && !text.is_empty() && sent.last().is_none_or(|last| last != text) {
+                sent.push(text.to_owned());
+            }
+        }
+        sent
     }
 
     /// Sends the composer's text to the open chat, or queues it for after
