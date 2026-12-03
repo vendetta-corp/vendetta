@@ -392,6 +392,29 @@ tracks that call it.
   shell answering within `VENDETTA_TEST_MICROVM_START_MS` (10 s); teardown asserts no
   `vendetta-microvm@` unit of its prefix and an empty `[vms] dir`.
 
+- **Delivered** (what D uses):
+  - A raw ext4 base works as the qcow2 overlay's backing file under Cloud Hypervisor
+    v54 with landlock on (one `--landlock-rules path=BASE,access=r` for it); bases stay raw.
+  - Each VM's record is `disks/NAME/microvm.json` (0600: the agent's token, sizes, the
+    base's files, the runtime folder). The unit `vendetta-microvm@NAME.service`, written
+    where the user manager reads its user's units (its `UnitPath` entry under the home
+    folder, whatever the caller's `XDG_CONFIG_HOME`), runs `vendetta-provision-microvm
+    boot --dir DIR NAME`: passt in the foreground, then the VMM once passt's socket is up;
+    it exits with the VMM, so the unit restarts on a crash and not on a poweroff. Enabled
+    while started (`WantedBy=default.target`): with linger, VMs come back after a reboot
+    and `setup` has nothing to install. Sockets in `$XDG_RUNTIME_DIR/vendetta-microvm/NAME`
+    (0700): `vsock.sock`, `passt.sock`, `api.sock`. The serial console is the unit's journal.
+  - `exec_command`'s argv is `vendetta-provision-microvm exec --dir DIR NAME [--user U]
+    [--workdir W] [--tty] [--env K=V]… -- ARGV` (`--dir` added: the record holds the
+    token and the socket). A sandbox's default user is the image's `Config.User`; a
+    host's `root`; an empty command is `bash -l`.
+  - `create` and `start` return once the guest agent runs `true`. `stop` powers off
+    through the agent (ACPI's power button when the agent is down), 20 s, then stops
+    the unit. `build_command` adds `--target guest`. `run_once` with volumes is refused
+    `not_supported`, as are `save_command` and `load_command`.
+  - A host's seed is rewritten without its enrollment once `hosts` sees
+    `/var/lib/vendetta/enrolled`; the record never holds the code.
+
 ### D. Core
 
 - **Owns:** `src/people/sandboxes/**` (`mounts()`, the per-project `runtime`, `[vms]` as
