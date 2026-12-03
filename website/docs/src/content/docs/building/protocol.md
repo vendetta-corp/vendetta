@@ -1427,12 +1427,13 @@ to its host's link alone, a person's worker over the admin's link.
 ### Methods the worker asks for
 
 The worker looks these up by method name in every service, so any plugin may serve them;
-it calls them as itself.
+it calls them as itself. `pair` is the owner's own to call.
 
 | Method | Result |
 |---|---|
-| `endpoint {}` | The app endpoint the plugin runs, `{listen, public_url}` (`listen` a loopback `HOST:PORT`, `public_url` the `wss://` address devices use), or `null`. One plugin serves it. The worker remembers the last answer and its plugin, so the endpoint stays a [tailnet](#tailscale) target while that plugin restarts, as long as its table is enabled. |
-| `bound_topics {conversation_key, process_key?}` | `{topics: [{account, owner, destination, platform, name, process_key}]}`: the chats bound to that exact conversation and process (a `destination` with a `thread`), `platform` and `name` (no status marks) for showing the plan; without a `process_key`, the conversation's chats under any process, each with the process it is bound to, which `delete_agent` deletes when no live agent or history entry knows the conversation. The worker's deletion plan (`plan_selection`, `plan_history_deletion`) asks every plugin that serves it and lists them all, and asks again before carrying the plan out; a plugin may let the owner ask too (`callers: ["owner"]`). A plugin's error fails the plan, and so does a plugin that served it before, is still enabled, and does not serve it now (restarting, say), so no deletion leaves its chats unseen. The chat plugins serve it, each from its own checkpoints, as a service named after the plugin; the app plugin also serves `endpoint`. |
+| `endpoint {}` | The app endpoint the plugin runs, `{listen, public_url}` (`listen` a loopback `HOST:PORT`, `public_url` the `wss://` address devices use), or `null`. One plugin serves it. The worker remembers the last answer and its plugin, so the endpoint stays a [tailnet](#tailscale) target while that plugin restarts, as long as its table is enabled. The owner may ask too (`callers: ["owner"]`): the chooser's Chats find the app there. |
+| `pair {}` | Owner-only (`callers: ["owner"]`), in the app plugin's `app` service: a new single-use pairing code, as `vendetta app pair --json` makes, `{code, url, public_url, expires_ms}`: `url` the loopback `ws://HOST:PORT/v1` of `listen` a client on this host reaches, `public_url` the address devices use. |
+| `bound_topics {conversation_key, process_key?}` | `{topics: [{account, owner, destination, platform, name, process_key}]}`: the chats bound to that exact conversation and process (a `destination` with a `thread`), `platform` and `name` (no status marks) for showing the plan; without a `process_key`, the conversation's chats under any process, each with the process it is bound to, which `delete_agent` deletes when no live agent or history entry knows the conversation. The worker's deletion plan (`plan_selection`, `plan_history_deletion`) asks every plugin that serves it and lists them all, and asks again before carrying the plan out; a plugin may let the owner ask too (`callers: ["owner"]`). A plugin's error fails the plan, and so does a plugin that served it before, is still enabled, and does not serve it now (restarting, say), so no deletion leaves its chats unseen. The chat plugins serve it, each from its own checkpoints, as a service named after the plugin; the app plugin also serves `endpoint` and `pair`. |
 | `focus_window {pid}` | `{}` once the desktop window holding process `pid` (its own, or an ancestor's) is in front. Declare it for the worker alone. The shortcuts plugin serves it, as service `desktop`. |
 | `focused_window {}` | `{pid}`, the focused desktop window's process, 0 with none. The shortcuts plugin serves it on Hyprland. |
 
@@ -1921,7 +1922,7 @@ and its own methods below, and refuses the rest.
 
 | Method | Callers | Result |
 |---|---|---|
-| `coordinator_status {}` | any, on a worker | `{state: "off"\|"linking"\|"linked"\|"unreachable", url?, worker_id?, since_ms?, leases, master?: {id, name}, proxies?: {claude, git}}`: its link, the [leases](#leases) it holds, the worker that runs the Master as the coordinator last said, and the coordinator's [proxies](#the-coordinators-proxies) this worker uses (`git` their hosts), absent when none. Event `coordinator`. `vendetta coordinator status [--json]` prints it. |
+| `coordinator_status {}` | any, on a worker | `{state: "off"\|"linking"\|"linked"\|"unreachable", url?, worker_id?, since_ms?, leases, master?: {id, name}, proxies?: {claude, git}, app_url?}`: its link, the [leases](#leases) it holds, the worker that runs the Master as the coordinator last said, the coordinator's [proxies](#the-coordinators-proxies) this worker uses (`git` their hosts), absent when none, and the coordinator's own app as it last answered `coordinator_app` (`wss://…/v1`), absent when it runs none. Event `coordinator`. `vendetta coordinator status [--json]` prints it. |
 | `list_workers {}` | any, on the coordinator | `{workers: [{id, name, os, workstation, tags, state: "linked"\|"unreachable", last_seen_ms, version, revision?, build, outdated, app_url?, sandboxes: [{name, state, version?, outdated}], leases}]}`. `outdated`: another build than the coordinator's; a sandbox's, another than its worker's (recreate it to update). Event `workers`. |
 | `coordinator_invite {name?}` | the owner, on the coordinator | `{code, expires_ms}`: valid 10 minutes, 5 tries. |
 | `coordinator_remove {id}` | the owner, on the coordinator | Unenrolls it: its token is refused, its leases dropped, later credential syncs leave it out. `{}`. |
@@ -1948,7 +1949,7 @@ the releases it publishes, and its X25519 key, which synced credentials are seal
 both base64 and made at join. The coordinator answers `{worker_id, token}` and keeps only
 the token's SHA-256. The worker dials the coordinator's `/v1/worker` WebSocket over TLS,
 and its first frame is `{worker_id, token, protocol, version, revision?, build, app_url?}`.
-Every link of a coordinator speaks one link protocol (`LINK_PROTOCOL`, 4); another is
+Every link of a coordinator speaks one link protocol (`LINK_PROTOCOL`, 5); another is
 refused.
 
 Each WebSocket text message is one line of `crates/link`'s envelope. A connection's
@@ -2004,7 +2005,7 @@ channels into a worker for the calls above; a worker opens channels into the
 coordinator for `fleet_list {method, params}` (`{workers: [{id, name, result}]}`, a
 linked worker whose call failed as `{id, name, error}`),
 `fleet_call {key, history, method, params}`, `fleet_create {worker, params}`,
-`fleet_master {method, params}` (`start_master {}` or `master_feed {text, name}`, for
+`coordinator_app {}` (`{app_url?}`, the coordinator's own app, its `[plugins.app] public_url` as `wss://…/v1`, asked once per link; a coordinator that does not know it answers an error, read as none), `fleet_master {method, params}` (`start_master {}` or `master_feed {text, name}`, for
 the worker that runs the Master, below), `fleet_schedule {worker, method, params}`
 (`run_schedule` on the worker a [schedule](#schedules) runs on), the project calls below,
 and its [lease](#leases) and schedule calls.
