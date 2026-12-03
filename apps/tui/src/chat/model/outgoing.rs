@@ -73,6 +73,55 @@ impl Model {
         attachments: &[Attachment],
         mentions: &[(&str, String)],
     ) -> Option<String> {
+        self.send_as(None, topic, text, reply_to, attachments, mentions)
+    }
+
+    /// Send again on the owner's failed or refused message, as the apps' menu
+    /// offers it. A failed one goes under its own client ID, so a copy
+    /// Vendetta got before the link dropped runs once; a refused one goes
+    /// anew. Its files are not kept to send again.
+    pub(crate) fn send_again(&mut self, message: &models::Message) {
+        let (Some(topic), Some(text)) = (message.topic.clone(), message.resend_text()) else {
+            self.toast = Some(("Nothing to send.".into(), true));
+            return;
+        };
+        if !message.offers_send_again() || !message.blobs.is_empty() {
+            return;
+        }
+        let reply = message.reply_to.clone();
+        match (message.delivery, &message.client_id) {
+            (Some(models::Delivery::Failed), Some(id)) => {
+                let id = id.clone();
+                self.chat.discard(&id);
+                self.settled(&id);
+                self.send_as(Some(id), &topic, &text, reply.as_deref(), &[], &[]);
+            }
+            _ => {
+                self.send(&topic, &text, reply.as_deref(), &[], &[]);
+            }
+        }
+    }
+
+    /// Discard on the owner's failed message: it goes from the chat.
+    pub(crate) fn discard_failed(&mut self, message: &models::Message) {
+        if message.delivery == Some(models::Delivery::Failed)
+            && let Some(id) = &message.client_id
+        {
+            let id = id.clone();
+            self.chat.discard(&id);
+            self.settled(&id);
+        }
+    }
+
+    fn send_as(
+        &mut self,
+        client_id: Option<String>,
+        topic: &str,
+        text: &str,
+        reply_to: Option<&str>,
+        attachments: &[Attachment],
+        mentions: &[(&str, String)],
+    ) -> Option<String> {
         let text = text.trim();
         if text.is_empty() && attachments.is_empty() {
             return None;
@@ -84,7 +133,7 @@ impl Model {
                 return None;
             }
         };
-        let client_id = self.next_id("tui");
+        let client_id = client_id.unwrap_or_else(|| self.next_id("tui"));
         let mut wire = Vec::new();
         let mut blobs = Vec::new();
         let mut uploads = Vec::new();

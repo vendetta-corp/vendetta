@@ -78,8 +78,9 @@ Rust with tests, never into `apps/tui`; only drawing and keys are the chooser's 
 - Each chat's unsent draft is kept in `tui-drafts.json` in the state directory, mode
   0600, as the apps keep theirs on the device: written while typing (at most every
   2 s), on leaving a chat, and as the chooser closes; a send drops it. Only the owner's
-  own unsent text goes there. Another chat's draft shows on its row as "Draft: …",
-  unless it waits on a question or approval.
+  own unsent text goes there: the owner's unsent TUI drafts are the exception to never
+  persisting prompts or messages (`tui-drafts.json`, 0600, owner 2026-12-03). Another
+  chat's draft shows on its row as "Draft: …", unless it waits on a question or approval.
 - The chooser asks for modified keys (`CSI > 4;2 m`) except in a tmux whose
   `extended-keys-format` is `xterm`: crossterm drops its `CSI 27;…~` keys, Alt+Enter
   and Ctrl+J among them.
@@ -99,7 +100,11 @@ Rust with tests, never into `apps/tui`; only drawing and keys are the chooser's 
 - `.` (`actions.rs`), Shift+C, Read in full (`reader.rs`, the mouse left to the
   terminal while it shows), and `f` (`find.rs`: every held message, unfolded) are
   wired in `reading.rs`. Copying is OSC 52 (`crate::clipboard`). A link opens only
-  where `actions::opens_here`: not over SSH.
+  where `actions::opens_here`: not over SSH. On the owner's own message
+  (`actions::own_entries`), as the apps' menu: Send now (`n:now`, while the agent
+  works) and Cancel (`n:cancel`, while `cancellable`) on a waiting one, Send again on a
+  failed or refused one without files (a failed one under its client ID), and Discard
+  on a failed one.
 - Ctrl+o opens only an agent in one of this machine's terminals; one on another worker
   says where it runs.
 

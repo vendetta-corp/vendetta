@@ -450,3 +450,47 @@ fn an_attachment_opens_from_its_file_its_fetched_copy_or_its_media_url() {
     model.open_blob(&blob("m-vid", "video/mp4", "a.mp4"));
     assert_eq!(sent(&mut model)[0]["type"], "media");
 }
+
+#[test]
+fn send_again_reuses_a_failed_sends_id_and_discard_drops_it() {
+    let mut model = online(&fixture("sync.json")[..1]);
+    let client = model.send("t1", "plant the beans", None, &[], &[]).unwrap();
+    sent(&mut model);
+    model.apply(Incoming::Frame(
+        json!({"type": "send_failed", "client_id": client, "message": "Not sent"}),
+    ));
+    let failed = model.chat.find_local(&client).cloned().unwrap();
+    assert_eq!(
+        failed.delivery,
+        Some(vendetta_kit::models::Delivery::Failed)
+    );
+    model.send_again(&failed);
+    let out = sent(&mut model);
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert_eq!(
+        (
+            out[0]["type"].as_str(),
+            out[0]["client_id"].as_str(),
+            out[0]["text"].as_str()
+        ),
+        (Some("send"), Some(client.as_str()), Some("plant the beans"))
+    );
+    // One copy, sending again.
+    let copies: Vec<_> = model
+        .chat
+        .list("t1")
+        .iter()
+        .filter(|m| m.client_id.as_deref() == Some(client.as_str()))
+        .cloned()
+        .collect();
+    assert_eq!(copies.len(), 1);
+    assert_ne!(copies[0].delivery, failed.delivery);
+    // Failed again, then discarded: gone, and nothing sent.
+    model.apply(Incoming::Frame(
+        json!({"type": "send_failed", "client_id": client, "message": "Not sent"}),
+    ));
+    let failed = model.chat.find_local(&client).cloned().unwrap();
+    model.discard_failed(&failed);
+    assert!(model.chat.find_local(&client).is_none());
+    assert!(sent(&mut model).is_empty());
+}

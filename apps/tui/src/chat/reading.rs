@@ -8,7 +8,7 @@ use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::widgets::{Clear, Paragraph};
-use vendetta_kit::models::{Message, Sender};
+use vendetta_kit::models::{AgentState, Message, Sender};
 
 impl ChatView {
     /// The message `.` and `C` act on: the selected one, else the newest
@@ -40,8 +40,16 @@ impl ChatView {
         };
         // Where the menu draws, over the open chat.
         self.focus = Focus::Chat;
+        let working = self
+            .model
+            .open
+            .as_deref()
+            .and_then(|topic| self.model.topic(topic))
+            .is_some_and(|topic| self.model.state_of(topic) == Some(AgentState::Running));
+        let mut entries = actions::entries(&message, actions::opens_here());
+        entries.extend(actions::own_entries(&message, working));
         self.menu = Some(Menu {
-            entries: actions::entries(&message, actions::opens_here()),
+            entries,
             message: message.id,
             at: 0,
         });
@@ -104,6 +112,25 @@ impl ChatView {
                 };
                 self.reader = Some(Reader::new(who, found.text.trim().to_owned()));
                 self.mouse_to_terminal(true);
+            }
+            Act::SendAgain | Act::Discard | Act::SendNow | Act::Cancel => {
+                let Some(topic) = self.model.open.clone() else {
+                    return;
+                };
+                let Some(found) = self.model.chat.shown(Some(&topic), message) else {
+                    return;
+                };
+                match act {
+                    Act::SendAgain => self.model.send_again(&found),
+                    Act::Discard => self.model.discard_failed(&found),
+                    Act::SendNow => {
+                        self.model.press(Some(&topic), &found.id, actions::SEND_NOW);
+                    }
+                    _ => self
+                        .model
+                        .press(Some(&topic), &found.id, actions::CANCEL_WAITING),
+                }
+                self.generation += 1;
             }
             Act::Reply => {
                 if let Some(topic) = self.model.open.clone() {
