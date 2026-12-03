@@ -139,24 +139,22 @@ impl App {
             self.chat_typing = false;
             return None;
         }
-        match chats.panel_key(key) {
-            Outcome::Terminal {
-                conversation,
-                fleet_key,
-                worker,
-            } => {
-                let hashes: Vec<String> = conversation.into_iter().chain(fleet_key).collect();
-                match self.chat_pane(&hashes) {
-                    Some(target) => return Some(Flow::Exit(Some(target))),
-                    None => {
-                        self.error = match worker {
-                            Some(worker) => format!("This agent runs on {}", clean(&worker)),
-                            None => "Its agent shows in no terminal here.".into(),
-                        }
+        if let Outcome::Terminal {
+            conversation,
+            fleet_key,
+            worker,
+        } = chats.panel_key(key)
+        {
+            let hashes: Vec<String> = conversation.into_iter().chain(fleet_key).collect();
+            match self.chat_pane(&hashes) {
+                Some(target) => return Some(Flow::Exit(Some(target))),
+                None => {
+                    self.error = match worker {
+                        Some(worker) => format!("This agent runs on {}", clean(&worker)),
+                        None => "Its agent shows in no terminal here.".into(),
                     }
                 }
             }
-            _ => {}
         }
         None
     }
