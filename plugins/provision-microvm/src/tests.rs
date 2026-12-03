@@ -433,3 +433,30 @@ fn a_stopped_vm_is_disabled_and_its_sockets_removed() {
     .unwrap();
     assert_eq!(containers, json!({}));
 }
+
+#[test]
+fn sandbox_images_are_built_from_the_guest_stage() {
+    let folder = tempfile::tempdir().unwrap();
+    let provisioner = CloudHypervisor {
+        tools: tools(folder.path()),
+    };
+    let request = Request::BuildCommand {
+        tag: "vendetta-sandbox:x".into(),
+        context: "/ctx".into(),
+        args: vec![("REVISION".into(), "abc".into())],
+    };
+    let settings = json!({"dir": folder.path().display().to_string(), "images": "/usr/bin/podman"});
+    let argv = provisioner
+        .call(Call {
+            request,
+            program: None,
+            settings: Some(settings),
+            deadline_ms: 5_000,
+        })
+        .unwrap();
+    let argv: Vec<String> = serde_json::from_value(argv["argv"].clone()).unwrap();
+    let build = argv.iter().position(|arg| arg == "build").unwrap();
+    assert_eq!(argv[build + 1..build + 3], ["--target", "guest"]);
+    assert!(argv.contains(&"REVISION=abc".to_owned()));
+    assert_eq!(argv.last().unwrap(), "/ctx");
+}

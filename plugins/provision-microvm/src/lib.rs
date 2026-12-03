@@ -42,6 +42,8 @@ use vendetta_vm::{
 /// The image's user inside a sandbox: the sandbox image's `agent`, as
 /// rootless Podman maps it.
 pub const IMAGE_USER: (u32, u32) = (1000, 1000);
+/// The Dockerfile stage a sandbox VM's image is built from.
+pub const GUEST_TARGET: &str = "guest";
 /// How long a guest powering off has before its VMM is stopped.
 const POWEROFF: Duration = Duration::from_secs(20);
 /// One probe of the guest agent.
@@ -254,8 +256,16 @@ impl<'a> Vms<'a> {
             | Request::ImageRemove { .. }
             | Request::Images
             | Request::RunOnce { .. }
-            | Request::BuildCommand { .. }
             | Request::PullCommand { .. }) => self.images()?.call(request, self.left())?,
+            Request::BuildCommand { tag, context, args } => {
+                let images = self.images()?;
+                let mut arguments = images.build_arguments(&tag, &context, &args);
+                // A sandbox VM boots the image's `guest` stage.
+                arguments.splice(1..1, ["--target".to_owned(), GUEST_TARGET.to_owned()]);
+                json!(Argv {
+                    argv: images.argv(arguments, false)
+                })
+            }
             Request::SaveCommand { .. } | Request::LoadCommand => {
                 bail!("{NOT_SUPPORTED}: micro VM sandboxes run on this host only")
             }
