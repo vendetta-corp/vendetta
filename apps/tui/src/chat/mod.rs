@@ -3,9 +3,9 @@
 //! on the left (`list`), the open chat on the right (`transcript`, `cards`,
 //! `composer`), one at a time on compact terminals. Only drawing and keys are
 //! the terminal's own; `model` holds the state, `session` the link.
+pub(crate) mod actions;
 pub(crate) mod attach;
 mod attaching;
-pub(crate) mod actions;
 pub(crate) mod cards;
 pub(crate) mod composer;
 mod drafts;
