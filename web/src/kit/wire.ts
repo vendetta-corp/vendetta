@@ -639,6 +639,14 @@ export interface ProgressDelta {
 }
 
 /**
+ * The owner's Retry on a chat whose `history` is `failed`: the server reads
+ * its history again at once. No reply; the topic's `history` says how it went.
+ */
+export interface RetryHistory {
+	topic: string;
+}
+
+/**
  * A client's request for a message's current copy, when a `progress` event
  * does not apply to the copy it holds.
  */
@@ -1317,6 +1325,9 @@ export interface StaleBuild {
 	installed?: string;
 }
 
+/** Whether a chat's history could be read (`Topic::history`). */
+export type TopicHistory = "failed" | "retrying";
+
 /**
  * The checkout a chat's agent works in: its project's chats are grouped
  * by it.
@@ -1435,6 +1446,14 @@ export interface Topic {
 	 * state, never history.
 	 */
 	stale_build?: StaleBuild;
+	/**
+	 * Its conversation's history could not be read from its transcript
+	 * (`failed`), or is being read again at the owner's `retry_history`
+	 * (`retrying`); absent once read. Clients show "Couldn't load this chat's
+	 * history" with Retry while `failed`, never an empty chat; live state,
+	 * never history.
+	 */
+	history?: TopicHistory;
 	/**
 	 * When auto-delete will remove this stopped conversation; absent while
 	 * it is live, kept, otherwise exempt, or auto-delete is off.

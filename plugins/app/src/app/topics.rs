@@ -92,6 +92,7 @@ impl State {
                     running: stale.running.clone(),
                     installed: stale.installed.clone(),
                 }),
+            history: self.history.get(&topic.id).copied(),
             // A new agent's start is never counted down: its Retry stays.
             deletes_ms: topic
                 .start
@@ -790,6 +791,49 @@ impl State {
                 self.emit_topic(&topic);
             }
         }
+    }
+
+    /// The owner's Retry on a chat whose history could not be read: it reads
+    /// `retrying` until the router reads it again. Whether the chat changed.
+    pub(crate) fn retry_history(&mut self, topic: &str) -> bool {
+        if self.history.get(topic) != Some(&wire::TopicHistory::Failed) {
+            return false;
+        }
+        let Some(meta) = self.persisted.topics.get(topic).cloned() else {
+            return false;
+        };
+        self.history
+            .insert(topic.to_owned(), wire::TopicHistory::Retrying);
+        self.history_retries.push(topic.to_owned());
+        self.emit_topic(&meta);
+        true
+    }
+
+    /// The router's word on a chat's history read: failed, or read. Whether it changed.
+    pub(crate) fn set_history_failed(&mut self, topic: &str, failed: bool) -> bool {
+        let changed = if failed {
+            self.history
+                .insert(topic.to_owned(), wire::TopicHistory::Failed)
+                != Some(wire::TopicHistory::Failed)
+        } else {
+            self.history.remove(topic).is_some()
+        };
+        if !changed {
+            return false;
+        }
+        let Some(meta) = self.persisted.topics.get(topic).cloned() else {
+            return false;
+        };
+        self.emit_topic(&meta);
+        true
+    }
+
+    /// The chats whose Retry the router takes now.
+    pub(crate) fn take_history_retries(&mut self) -> Vec<Destination> {
+        std::mem::take(&mut self.history_retries)
+            .into_iter()
+            .filter_map(|topic| self.destination(Some(&topic)))
+            .collect()
     }
 
     pub(super) fn emit_topic(&mut self, topic: &TopicMeta) {

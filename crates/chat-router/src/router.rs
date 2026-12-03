@@ -2256,6 +2256,7 @@ impl Router {
                 blocked.push(say("reconcile", &error));
             }
             self.sync_chats(agents);
+            self.retry_history(agents);
             self.show_exited_history(agents);
         }
         // An uncertain operation holds back only its own chat, never the others.

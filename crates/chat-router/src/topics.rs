@@ -911,6 +911,7 @@ impl Router {
         match result {
             Ok(()) => {
                 self.history_retry.remove(&agent.conversation_key);
+                self.transport.history_failed(destination, false);
             }
             Err(error) if error.downcast_ref::<crate::HistoryDeferred>().is_some() => {
                 // Over this tick's budget: shown on a later one.
@@ -920,6 +921,7 @@ impl Router {
                 // A sandbox or harness restarting, a link down: the chat would
                 // stay without its history, so it is read again later.
                 let after = self.history_failed(&agent.conversation_key);
+                self.transport.history_failed(destination, true);
                 eprintln!(
                     "Conversation history unavailable for an app topic ({}), read again in {} s: {error:#}",
                     crate::router::delivery_diagnostics::cause_of(&error),
@@ -950,6 +952,34 @@ impl Router {
         self.history_retry
             .insert(key.to_owned(), (Instant::now() + after, failures + 1));
         after
+    }
+
+    /// The owner's Retry: each chat's history is read again now, a live
+    /// agent's at once, an exited one's with the next few; a chat with no
+    /// failed read waiting says so at once.
+    pub(super) fn retry_history(&mut self, agents: &[Agent]) {
+        for destination in self.transport.take_history_retries() {
+            let Some(key) = self
+                .state
+                .topics
+                .iter()
+                .find(|topic| topic.destination.as_ref() == Some(&destination))
+                .map(|topic| topic.conversation_key.clone())
+            else {
+                self.transport.history_failed(&destination, false);
+                continue;
+            };
+            if self.history_retry.remove(&key).is_none() {
+                // Read since, or never failed in this process.
+                self.transport.history_failed(&destination, false);
+                continue;
+            }
+            self.history_shown.remove(&key);
+            if let Some(agent) = agents.iter().find(|agent| agent.conversation_key == key) {
+                let agent = agent.clone();
+                self.show_history(&destination, &agent);
+            }
+        }
     }
 
     /// Every chat waiting after a failed history read is due now.
@@ -1038,6 +1068,7 @@ impl Router {
             match result {
                 Ok(()) => {
                     self.history_retry.remove(&key);
+                    self.transport.history_failed(&destination, false);
                 }
                 Err(error) if error.downcast_ref::<crate::HistoryDeferred>().is_some() => {
                     // Over this tick's budget: later.
@@ -1045,6 +1076,7 @@ impl Router {
                 }
                 Err(error) => {
                     let after = self.history_failed(&key);
+                    self.transport.history_failed(&destination, true);
                     if sandboxes::refused(&error).is_none() {
                         eprintln!(
                             "An exited chat's history is unavailable, read again in {} s: {error:#}",

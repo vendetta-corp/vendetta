@@ -2544,6 +2544,48 @@ fn app_history_that_failed_to_read_shows_once_read_again() {
     );
 }
 
+/// A chat whose history read failed says so on its topic; the owner's Retry
+/// reads it again at once, `retrying` meanwhile, and the history shows.
+#[test]
+fn app_history_that_failed_says_so_and_retry_reads_it_at_once() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    harness.lock().transcript_history = vec![json!({
+        "owner": false,
+        "text": "An earlier reply",
+        "ts_ms": 1_700_000_000_000_i64,
+        "key": 1,
+        "anchor": "0000000000000001",
+    })];
+    harness.lock().fail_history = Some("sandbox_unreachable: sandbox's link is starting");
+    router.tick().unwrap();
+    let topic = |hub: &crate::app::Hub| hub.lock().snapshot_json()["topics"][0].clone();
+    let id = topic(&hub)["id"].as_str().unwrap().to_owned();
+    assert_eq!(topic(&hub)["history"], "failed");
+    // A Retry while it still fails: read at once, failed again.
+    assert!(hub.lock().retry_history(&id));
+    assert_eq!(topic(&hub)["history"], "retrying");
+    let reads = harness.lock().history_reads;
+    router.tick().unwrap();
+    assert!(
+        harness.lock().history_reads > reads,
+        "Retry reads it at once"
+    );
+    assert_eq!(topic(&hub)["history"], "failed");
+    // A Retry once it can be read.
+    harness.lock().fail_history = None;
+    assert!(hub.lock().retry_history(&id));
+    router.tick().unwrap();
+    assert!(topic(&hub)["history"].is_null(), "{}", topic(&hub));
+    assert!(
+        app_messages(&hub)
+            .iter()
+            .any(|message| message["history"] == true),
+        "the history shows"
+    );
+    // Nothing failed: a Retry changes nothing.
+    assert!(!hub.lock().retry_history(&id));
+}
+
 struct Spoken {
     _directory: TempDir,
     harness: Arc<Mutex<Harness>>,

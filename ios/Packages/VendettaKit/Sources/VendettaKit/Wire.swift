@@ -1082,6 +1082,16 @@ public struct WireProgressDelta: Codable, Equatable, Sendable {
 	}
 }
 
+/// The owner's Retry on a chat whose `history` is `failed`: the server reads
+/// its history again at once. No reply; the topic's `history` says how it went.
+public struct WireRetryHistory: Codable, Equatable, Sendable {
+	public let topic: String
+
+	public init(topic: String) {
+		self.topic = topic
+	}
+}
+
 /// A client's request for a message's current copy, when a `progress` event
 /// does not apply to the copy it holds.
 public struct WireGetMessage: Codable, Equatable, Sendable {
@@ -2246,6 +2256,14 @@ public struct WireStaleBuild: Codable, Equatable, Sendable {
 	}
 }
 
+/// Whether a chat's history could be read (`Topic::history`).
+public enum WireTopicHistory: String, Codable, Equatable, Sendable {
+	/// The read failed; the server reads it again later, or now at `retry_history`.
+	case failed
+	/// The owner asked to read it again; it ends read (absent) or `failed`.
+	case retrying
+}
+
 /// The checkout a chat's agent works in: its project's chats are grouped
 /// by it.
 public struct WireTopicCheckout: Codable, Equatable, Sendable {
@@ -2364,6 +2382,12 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	/// clients show "update available" with Restart (`agents restart`); live
 	/// state, never history.
 	public let stale_build: WireStaleBuild?
+	/// Its conversation's history could not be read from its transcript
+	/// (`failed`), or is being read again at the owner's `retry_history`
+	/// (`retrying`); absent once read. Clients show "Couldn't load this chat's
+	/// history" with Retry while `failed`, never an empty chat; live state,
+	/// never history.
+	public let history: WireTopicHistory?
 	/// When auto-delete will remove this stopped conversation; absent while
 	/// it is live, kept, otherwise exempt, or auto-delete is off.
 	public let deletes_ms: Int64?
@@ -2394,7 +2418,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	/// bound.
 	public let fleet_key: String?
 
-	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, managers: [String]?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, subagents: [WireSubagent]?, pins: [WirePin]?, muted: Bool, kept: Bool, ephemeral: Bool, reload_pending: Bool, stale_ms: Int64?, limit_resets_ms: Int64?, background: WireTopicBackground?, turn_started_ms: Int64?, stopping_ms: Int64?, stale_build: WireStaleBuild?, deletes_ms: Int64?, sandbox: WireAgentSandbox?, worker: WireTopicWorker?, checkout: WireTopicCheckout?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?, start: WireStart?, conversation: String?, fleet_key: String?) {
+	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, managers: [String]?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, subagents: [WireSubagent]?, pins: [WirePin]?, muted: Bool, kept: Bool, ephemeral: Bool, reload_pending: Bool, stale_ms: Int64?, limit_resets_ms: Int64?, background: WireTopicBackground?, turn_started_ms: Int64?, stopping_ms: Int64?, stale_build: WireStaleBuild?, history: WireTopicHistory?, deletes_ms: Int64?, sandbox: WireAgentSandbox?, worker: WireTopicWorker?, checkout: WireTopicCheckout?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?, start: WireStart?, conversation: String?, fleet_key: String?) {
 		self.id = id
 		self.title = title
 		self.state = state
@@ -2418,6 +2442,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 		self.turn_started_ms = turn_started_ms
 		self.stopping_ms = stopping_ms
 		self.stale_build = stale_build
+		self.history = history
 		self.deletes_ms = deletes_ms
 		self.sandbox = sandbox
 		self.worker = worker

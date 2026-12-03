@@ -60,6 +60,19 @@ pub(super) fn handle(
                 );
                 Ok(Some(shared.hub.lock().older(request)))
             }
+            "retry_history" => {
+                let request: wire::RetryHistory = read_frame(value, "Invalid history retry")?;
+                ensure!(
+                    !request.topic.is_empty() && request.topic.len() <= 64,
+                    "Missing topic"
+                );
+                let mut hub = shared.hub.lock();
+                if hub.retry_history(&request.topic) {
+                    drop(hub);
+                    shared.hub.changed.notify_all();
+                }
+                Ok(None)
+            }
             "send" => {
                 let send: wire::SendRequest = read_frame(value, "Invalid send")?;
                 let client_id =

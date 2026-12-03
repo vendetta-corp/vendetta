@@ -966,6 +966,25 @@ pub struct ProgressDelta {
     pub edited: Millis,
 }
 
+/// Whether a chat's history could be read (`Topic::history`).
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TopicHistory {
+    /// The read failed; the server reads it again later, or now at `retry_history`.
+    Failed,
+    /// The owner asked to read it again; it ends read (absent) or `failed`.
+    Retrying,
+}
+
+/// The owner's Retry on a chat whose `history` is `failed`: the server reads
+/// its history again at once. No reply; the topic's `history` says how it went.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct RetryHistory {
+    pub topic: String,
+}
+
 /// A client's request for a message's current copy, when a `progress` event
 /// does not apply to the copy it holds.
 #[typeshare]
@@ -2275,6 +2294,13 @@ pub struct Topic {
     /// state, never history.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stale_build: Option<StaleBuild>,
+    /// Its conversation's history could not be read from its transcript
+    /// (`failed`), or is being read again at the owner's `retry_history`
+    /// (`retrying`); absent once read. Clients show "Couldn't load this chat's
+    /// history" with Retry while `failed`, never an empty chat; live state,
+    /// never history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history: Option<TopicHistory>,
     /// When auto-delete will remove this stopped conversation; absent while
     /// it is live, kept, otherwise exempt, or auto-delete is off.
     #[serde(default, skip_serializing_if = "Option::is_none")]

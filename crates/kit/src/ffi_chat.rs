@@ -318,6 +318,8 @@ pub struct KitTopic {
     pub stopping_ms: Option<i64>,
     /// `wire::StaleBuild` as JSON, while its agent runs an older build.
     pub stale_build: Option<String>,
+    /// "failed" while its history could not be read, "retrying" after Retry.
+    pub history: Option<String>,
     pub deletes_ms: Option<i64>,
     pub sandbox: Option<String>,
     pub worker: Option<String>,
@@ -379,6 +381,10 @@ fn topic(t: &Topic) -> KitTopic {
         turn_started_ms: t.turn_started_ms,
         stopping_ms: t.stopping_ms,
         stale_build: some_json(&t.stale_build),
+        history: t.history.map(|history| match history {
+            wire::TopicHistory::Failed => "failed".to_owned(),
+            wire::TopicHistory::Retrying => "retrying".to_owned(),
+        }),
         deletes_ms: t.deletes_ms,
         subagents: (!t.subagents.is_empty()).then(|| json(&t.subagents)),
         sandbox: some_json(&t.sandbox),
