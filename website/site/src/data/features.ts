@@ -23,7 +23,7 @@ export const groups: Group[] = [
       { title: "Desktop HUD", slug: "hud", docs: "using/hud", text: "Cards over your windows for agents, to-dos, and alerts. They never take the keyboard." },
       { title: "Your own HUD section", slug: "hud-section", docs: "using/hud-sections", text: "Any program can add a section to the HUD by printing JSON." },
       { title: "Dictation", slug: "dictation", docs: "using/voice", text: "Press a key and talk, and the words go to the agent in the focused window, or are pasted where there is none. A second key sends to the Master. On macOS dictation always pastes." },
-      { title: "Chats in the terminal", docs: "using/chooser", text: "<code>Ctrl+g</code> in the chooser lists your agents' chats as the apps do, on every computer of your coordinator. Read replies, answer questions, queue a message while an agent works, and jump to its terminal." },
+      { title: "Chats in the terminal", docs: "using/chooser", text: "<code>Ctrl+g</code> in the chooser lists your agents' chats as the apps do, on every computer of your coordinator. Read replies, answer questions, queue a message while an agent works, and jump to its terminal. <code>Alt+v</code> puts the selected agent's chat in the switcher's preview, and profiles keep one chooser window open on your chats." },
       { title: "Layouts and keys", docs: "using/chooser", text: "Arrange the chooser's panels, or keep every project in one tree. Every key can be rebound." },
     ],
   },

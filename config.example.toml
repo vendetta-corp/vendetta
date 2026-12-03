@@ -522,6 +522,11 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # The view it opens on: switcher (the agents) or chats (as the apps show them,
 # through the app plugin); Ctrl+G switches, and `vendetta tui --chats` opens on chats.
 start = "switcher"
+# A jump closes the chooser, as a popup does. false: it shows the agent and the
+# chooser stays open; q and Esc never close it, Ctrl+C does.
+exit_on_jump = true
+# The profile applied over [tui] ([tui.profiles] below); --profile overrides it.
+# profile = "picker"
 # Initial filter: all, agents, or a provider's id (codex, omp, claude, ...).
 view = "agents"
 focus = "tree" # tree (the projects, in the projects view) or history; --focus overrides this for one opening
@@ -566,6 +571,16 @@ enabled = true # v shows or hides it
 fps = 30 # 1–60; independent of agent refresh_ms
 # Hidden below this many terminal columns, and in compact mode.
 min_width = 120
+# What it shows of the selected agent first: terminal or chat (its transcript and
+# message box). Alt+v switches.
+show = "terminal"
+
+# Profiles: any [tui] keys for one way of opening the chooser, over [tui], tables
+# merged key by key. `vendetta tui --profile chats` opens with this one.
+# [tui.profiles.picker]
+# [tui.profiles.chats]
+# exit_on_jump = false
+# preview.show = "chat"
 
 [tui.history]
 # Activity history; g switches focus to it. Gray tree archives remain if disabled.
@@ -690,6 +705,7 @@ preview_down = ["Alt+Down"]
 preview_left = ["Alt+Left"]
 preview_right = ["Alt+Right"]
 preview_follow = ["V"]
+preview_chat = ["Alt+v"] # the selected agent's chat or its terminal in the preview
 cycle_view = ["c"]
 attention = ["!"]
 exited = ["e"] # hide or show exited conversations; remembered

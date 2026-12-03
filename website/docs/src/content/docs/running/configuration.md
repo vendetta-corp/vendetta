@@ -29,6 +29,9 @@ vendetta config reload   # apply it now and print what changed
 icons = "auto"         # auto, nerd, text; shared with the HUD
 
 [tui]
+start = "switcher"     # switcher or chats; --chats overrides
+exit_on_jump = true    # false: a jump shows the agent and the chooser stays open
+profile = "picker"     # [tui.profiles.NAME] applied over [tui]; --profile overrides
 view = "agents"        # all, agents, or a provider's id: codex, omp, claude, ...
 focus = "tree"         # tree (the projects, in the projects view) or history (--focus overrides)
 expand = "tabs"        # sessions, tabs, panes
@@ -47,6 +50,13 @@ height_threshold = 24
 enabled = true         # v shows or hides it
 fps = 30               # 1–60
 min_width = 120        # hidden on narrower terminals
+show = "terminal"      # terminal or chat: what it shows of the agent first; Alt+v switches
+
+[tui.profiles.picker]  # any [tui] keys, over [tui]
+
+[tui.profiles.chats]
+exit_on_jump = false
+preview.show = "chat"
 
 [tui.layout]
 columns = [
@@ -56,6 +66,8 @@ columns = [
 ```
 
 `[tui.layout]` places and sizes the chooser's panels; see [Layout](/using/chooser/#layout).
+`[tui.profiles.NAME]` overrides `[tui]` for one way of opening the chooser; see
+[Profiles](/using/chooser/#profiles). `vendetta config check` checks `[tui]` and every profile.
 `[auto_delete]` deletes stopped conversations after a while, except those you keep;
 see [Auto-delete](/using/chooser/#auto-delete).
 `[teams] remind_after` (default `"15m"`) reminds a manager, once, of a member's
@@ -130,6 +142,7 @@ preview_down = ["Alt+Down"]
 preview_left = ["Alt+Left"]
 preview_right = ["Alt+Right"]
 preview_follow = ["V"]
+preview_chat = ["Alt+v"]
 cycle_view = ["c"]
 attention = ["!"]
 exited = ["e"]

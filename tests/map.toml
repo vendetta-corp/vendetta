@@ -124,15 +124,15 @@ note = "Add `--socket` for an owned-session animation check on the live server a
 
 [[test]]
 run = "python3 tests/tmux_chats.py"
-paths = ["apps/tui/src/chat/**", "apps/tui/src/ui/chats.rs", "apps/tui/src/keys.rs", "crates/kit/src/keymap.rs", "crates/chat-router/src/service.rs", "plugins/app/src/app_server/handle.rs", "plugins/app/src/app_server/agents.rs", "plugins/app/src/app/queue.rs", "tests/tmux_chats.py"]
+paths = ["apps/tui/src/chat/**", "apps/tui/src/ui/chats.rs", "apps/tui/src/ui/chat_panel.rs", "apps/tui/src/config.rs", "apps/tui/src/keys.rs", "crates/kit/src/keymap.rs", "crates/chat-router/src/service.rs", "plugins/app/src/app_server/handle.rs", "plugins/app/src/app_server/agents.rs", "plugins/app/src/app/queue.rs", "tests/tmux_chats.py"]
 before = ["itest"]
-note = "The chooser's Chats in an owned tmux server: pairs through the worker's service_call, lists, opens, sends, follows Working and a reply, queues while working, searches, renames, and deletes (refused while working); behind the real app plugin a stand-in worker's question, approval, interrupt (Stopping until answered), and a 300-message chat opened within VENDETTA_TEST_TMUX_CHATS_OPEN_MS and paged back with older."
+note = "The chooser's Chats in an owned tmux server: pairs through the worker's service_call, lists, opens, sends, follows Working and a reply, queues while working, searches, renames, and deletes (refused while working); behind the real app plugin a stand-in worker's question, approval, interrupt (Stopping until answered), and a 300-message chat opened within VENDETTA_TEST_TMUX_CHATS_OPEN_MS and paged back with older; a `--profile` chooser with the agent's chat in the preview, Alt+v to its terminal, and exit_on_jump = false."
 
 [[test]]
 run = "python3 tests/tmux_chats_fleet.py"
-paths = ["apps/tui/src/chat/session.rs", "apps/tui/src/chat/list.rs", "src/coordinator/status.rs", "src/coordinator/mod.rs", "plugins/app/src/app_server/coordinator.rs", "tests/tmux_chats_fleet.py"]
+paths = ["apps/tui/src/chat/session.rs", "apps/tui/src/chat/list.rs", "apps/tui/src/ui/chat_panel.rs", "apps/tui/src/sandboxes_ui.rs", "src/coordinator/status.rs", "src/coordinator/mod.rs", "plugins/app/src/app_server/coordinator.rs", "tests/tmux_chats_fleet.py"]
 before = ["itest"]
-note = "The chooser in a linked worker's tmux, on the coordinator's app: A's app_url, and B's chat listed with its worker, opened, and sent to once."
+note = "The chooser in a linked worker's tmux, on the coordinator's app: A's app_url, and B's chat listed with its worker, opened, and sent to once; B's agent's read-only screen in the switcher's preview, and Alt+v to its chat."
 
 [[test]]
 run = "python3 tests/tmux_input.py"
