@@ -75,6 +75,24 @@ pub fn folded_label(count: usize) -> String {
     }
 }
 
+/// Consecutive messages from one sender, a few minutes apart, on one
+/// calendar day: a run the apps head once, by its first message. `day` is a
+/// message time's calendar day in the reader's zone, which each app reads.
+pub fn same_run(a: &Message, b: &Message, day: impl Fn(i64) -> i64) -> bool {
+    a.from == b.from
+        // A prompt someone or something else sent is its own run, and a
+        // note apart from both, and from notes by someone else.
+        && a.origin.as_ref().map(|o| (o.kind, &o.name)) == b.origin.as_ref().map(|o| (o.kind, &o.name))
+        && a.note.as_ref().map(|n| &n.by) == b.note.as_ref().map(|n| &n.by)
+        && (b.ts - a.ts).abs() < RUN_GAP_MS
+        && day(a.ts) == day(b.ts)
+        && a.format != Format::Progress
+        && b.format != Format::Progress
+}
+
+/// The most between two messages of one run.
+pub const RUN_GAP_MS: i64 = 5 * 60 * 1000;
+
 impl QuestionThread {
     /// The menus, oldest first.
     pub fn menus(&self) -> impl Iterator<Item = &Message> {
