@@ -1038,6 +1038,78 @@ fn a_messages_actions_copy_its_text_code_and_links_and_open_them() {
 }
 
 #[test]
+fn naming_a_person_of_a_shared_chat_writes_a_note_for_its_people() {
+    let mut view = view(&fixture("sync.json")[..1]);
+    view.model.chat.state.topics.get_mut("t1").unwrap().shares = vec![vendetta_app_wire::ShareTo {
+        id: "s1".into(),
+        name: "Ana".into(),
+    }];
+    view.open_chat("t1");
+    press(&mut view, KeyCode::Enter);
+    view.model.outbox.clear();
+    typed(&mut view, "hi @");
+    // The people are asked for once the box has an @, once per open.
+    let ask = view
+        .model
+        .outbox
+        .iter()
+        .find(|f| f["type"] == "notes")
+        .cloned()
+        .expect("people asked");
+    assert_eq!(ask["action"], "people");
+    typed(&mut view, "a");
+    assert_eq!(
+        view.model
+            .outbox
+            .iter()
+            .filter(|f| f["type"] == "notes")
+            .count(),
+        1
+    );
+    view.model.apply(Incoming::Frame(json!({
+        "type": "notes_result", "request": ask["request"], "ok": true,
+        "value": {"people": [{"name": "ana", "display_name": "Ana Ray"}]}
+    })));
+    let first = view.mentionable().into_iter().next().unwrap();
+    assert_eq!((first.kind, first.name.as_str()), ("person", "Ana Ray"));
+    drawn(&mut view, 120, 30);
+    press(&mut view, KeyCode::Enter);
+    typed(&mut view, "look");
+    assert_eq!(view.composer.text(), "hi @Ana Ray look");
+    let screen = drawn(&mut view, 120, 30).join("\n");
+    assert!(
+        screen.contains(vendetta_kit::mentions::NOTE_WARNING),
+        "{screen}"
+    );
+    // A reply holds it back: a note is no reply.
+    view.composer.reply_to = Some(("5".into(), "quoted".into()));
+    view.model.outbox.clear();
+    press(&mut view, KeyCode::Enter);
+    assert!(view.model.outbox.is_empty());
+    assert_eq!(
+        view.model.toast.as_ref().map(|t| t.0.as_str()),
+        Some("Cancel the reply to send it as a note.")
+    );
+    view.composer.reply_to = None;
+    press(&mut view, KeyCode::Enter);
+    let note = view.model.outbox[0].clone();
+    assert_eq!(
+        (note["type"].as_str(), note["action"].as_str()),
+        (Some("notes"), Some("add"))
+    );
+    assert_eq!(note["args"]["text"], "hi @Ana Ray look");
+    assert_eq!(note["args"]["mentions"], json!(["ana"]));
+    assert!(view.model.outbox.iter().all(|f| f["type"] != "send"));
+    // Kept until Vendetta took it, then the box empties.
+    assert_eq!(view.composer.text(), "hi @Ana Ray look");
+    view.model.apply(Incoming::Frame(
+        json!({"type": "notes_result", "request": note["request"], "ok": true, "value": {}}),
+    ));
+    view.settle(Changed::default());
+    assert_eq!(view.composer.text(), "");
+}
+
+#[test]
 fn own_messages_offer_send_now_cancel_send_again_and_discard() {
     use vendetta_kit::models::{Delivery, Message};
     let own = |delivery: Delivery, extra: serde_json::Value| {

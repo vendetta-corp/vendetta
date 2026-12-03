@@ -99,7 +99,12 @@ Rust with tests, never into `apps/tui`; only drawing and keys are the chooser's 
 - `@` in the message box offers the apps' mentions: the Master, each chat with its
   project, then open tasks (a `tasks` request, once a connection, after the first @);
   Tab or Enter names one, and the send or queue carries `mentions` for the ones the
-  text still names (`mentions::references`). People and photos are the apps' only.
+  text still names (`mentions::references`). The message's own photos come before
+  them (`@Photo N` by place, `mentions::photo_references`; removing a chip runs
+  `photo_removed`), and before those a shared chat's people, a `notes people` request
+  once per open after the first @ (`Model::people`, cleared on reconnect). Naming a person
+  (`mentions::people_named`) shows `NOTE_WARNING` above the box and Enter sends `notes add`
+  instead: text only, no reply, never queued; the box empties on its `notes_result`.
 - A toast on the bottom line goes after 4 s, a warning after 9 s, as the apps'.
 - The transcript marks each day it crosses (`day_divider`) and names a run of one
   sender's messages once (the kit's `rows::same_run`). Web links carry their target

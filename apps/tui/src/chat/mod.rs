@@ -35,7 +35,7 @@ use std::sync::mpsc;
 use unicode_width::UnicodeWidthStr;
 use vendetta_app_wire::TopicHistory;
 use vendetta_kit::models::{AgentState, Topic};
-use vendetta_kit::waiting;
+use vendetta_kit::{mentions, waiting};
 use vendetta_ui_common::icons::{Icon, IconSet};
 
 use crate::dialog::{FG, MUTED, RED, YELLOW};
@@ -412,6 +412,15 @@ impl ChatView {
     /// with what changed; true when something changed to draw.
     fn settle(&mut self, changed: Changed) -> bool {
         self.flush();
+        // A note arrives as a message: its draft goes, wherever it was typed.
+        for topic in std::mem::take(&mut self.model.notes_sent) {
+            if self.composer_topic.as_deref() == Some(topic.as_str()) {
+                self.composer.set_text("");
+            }
+            self.forget_draft(&topic);
+            self.model.ui(&topic).draft.clear();
+            self.drafts.save(true);
+        }
         if changed.list {
             self.rebuild();
         }
@@ -519,6 +528,9 @@ impl ChatView {
         self.composer.restore(&draft, mentioned);
         self.composer.reply_to = reply;
         self.composer_topic = Some(topic.to_owned());
+        if draft.contains('@') {
+            self.model.ask_people(topic);
+        }
         self.generation += 1;
         if let Some(index) = self.rows.iter().position(|row| row.topic() == Some(topic)) {
             self.selected = index;
@@ -1211,6 +1223,9 @@ impl ChatView {
             ComposerAction::Changed => {
                 if self.composer.text().contains('@') {
                     self.model.ask_tasks();
+                    if let Some(topic) = self.model.open.clone() {
+                        self.model.ask_people(&topic);
+                    }
                 }
                 if let Some(topic) = self.composer_topic.clone() {
                     self.remember_draft(&topic);
@@ -1222,10 +1237,25 @@ impl ChatView {
         Outcome::Stay
     }
 
-    /// The agents and open tasks a message can name with @, as the apps
-    /// offer them: the Master, each chat by its project, then the tasks.
+    /// What a message can name with @, as the apps offer it: a shared
+    /// chat's other people, the message's photos, the Master, each chat by
+    /// its project, then the tasks.
     fn mentionable(&self) -> Vec<composer::Mention> {
-        let mut found = Vec::new();
+        let mut found: Vec<composer::Mention> = self
+            .model
+            .open
+            .as_ref()
+            .and_then(|topic| self.model.people.get(topic))
+            .into_iter()
+            .flatten()
+            .map(|(name, shown)| composer::Mention {
+                kind: "person",
+                id: name.clone(),
+                name: shown.clone(),
+                details: Vec::new(),
+            })
+            .collect();
+        found.extend(self.composer.photo_mentions());
         let mut project = String::new();
         for row in list::rows(&self.model, &list::Filter::default()) {
             match row {
@@ -1266,6 +1296,36 @@ impl ChatView {
         found
     }
 
+    /// The people of the open shared chat the message names, by name, making
+    /// it a note; and what keeps it from going as one.
+    fn note_people(&self) -> (Vec<String>, Option<&'static str>) {
+        let people = self
+            .model
+            .open
+            .as_ref()
+            .and_then(|topic| self.model.people.get(topic));
+        let Some(people) = people.filter(|p| !p.is_empty()) else {
+            return (Vec::new(), None);
+        };
+        let shown: Vec<&str> = people.iter().map(|(_, shown)| shown.as_str()).collect();
+        let named: Vec<String> = mentions::people_named(self.composer.text(), &shown)
+            .into_iter()
+            .map(|at| people[at].0.clone())
+            .collect();
+        if named.is_empty() {
+            return (named, None);
+        }
+        let attached = !self.composer.attachments().is_empty();
+        let reply = self.composer.reply_to.is_some();
+        let held = match (attached, reply) {
+            (true, true) => Some("Remove the attachments and the reply to send it as a note."),
+            (true, false) => Some("Remove the attachments to send it as a note."),
+            (false, true) => Some("Cancel the reply to send it as a note."),
+            (false, false) => None,
+        };
+        (named, held)
+    }
+
     /// What the owner sent to a chat, newest first, for Up to recall.
     fn sent(&self, topic: &str) -> Vec<String> {
         let mut sent: Vec<String> = Vec::new();
@@ -1296,6 +1356,17 @@ impl ChatView {
             .and_then(|t| self.model.unreachable(t))
         {
             self.model.toast = Some((note, true));
+            return;
+        }
+        // Naming a person of a shared chat makes it a note for its people,
+        // never the agent: text alone, no reply, never queued.
+        let (people, held) = self.note_people();
+        if !people.is_empty() {
+            if let Some(held) = held {
+                self.model.toast = Some((held.into(), true));
+            } else if !text.is_empty() && !self.model.noting(&topic) {
+                self.model.note(&topic, &text, &people);
+            }
             return;
         }
         let starting = self.model.topic(&topic).is_some_and(|t| t.start.is_some());
@@ -2065,6 +2136,7 @@ impl ChatView {
         } else {
             self.composer.height(area.width, area.height, &self.images)
                 + u16::from(self.composer.reply_to.is_some())
+                + u16::from(!self.note_people().0.is_empty())
         };
         // The title row, then a blank line before the transcript.
         let [header, body, queued, composer] = Layout::vertical([
@@ -2089,6 +2161,22 @@ impl ChatView {
             ),
             None => {
                 let mut area = composer;
+                let (people, held) = self.note_people();
+                if !people.is_empty() {
+                    let words = match held {
+                        Some(held) => format!("{} {held}", mentions::NOTE_WARNING),
+                        None => mentions::NOTE_WARNING.to_owned(),
+                    };
+                    frame.render_widget(
+                        Paragraph::new(Line::styled(
+                            crate::dialog::one_line(&words),
+                            Style::default().fg(crate::dialog::YELLOW),
+                        )),
+                        Rect { height: 1, ..area },
+                    );
+                    area.y += 1;
+                    area.height = area.height.saturating_sub(1);
+                }
                 if let Some((_, quote)) = &self.composer.reply_to {
                     frame.render_widget(
                         Paragraph::new(Line::styled(

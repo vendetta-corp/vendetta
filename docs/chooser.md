@@ -192,7 +192,9 @@ unread replies; Shift+Tab goes back. Type a number or Enter to open a chat, Ente
 Ctrl+Enter to queue for after the turn; Q opens the chat's queue to edit, reorder,
 remove, or clear what waits, resume a stopped queue, and queue again what a restart
 dropped. `@` names another agent or an open task, as in the apps: the agent gets where to
-find it. A draft stays with its chat, with its
+find it. `@Photo 2` names the message's second attachment, a photo; removing one renumbers
+the rest. In a shared chat, `@` also offers its people: naming one makes the message a note
+that only they see, never the agent, with no attachments or reply. A draft stays with its chat, with its
 reply and what it names, across restarts too, and its row says "Draft:". Up in an empty message box brings back
 what you sent in that chat; Ctrl+z undoes, Ctrl+u at a line's start joins it to the
 line above, Alt+e gives a long message the chat's full height, and Alt+Shift+E opens it in
