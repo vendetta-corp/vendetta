@@ -42,6 +42,30 @@ func receipt(_ id: String, cancelled: Bool = false, items: [JSON], ts: Int = 0) 
 final class QuestionTests: XCTestCase {
     func message(_ json: JSON) -> Message { Message(json: json)! }
 
+    func testAQuestionsButtonsShowInASharedChatWhileAnApprovalsStayTheSharers() {
+        let question = message(menu("1", step: 1, prompt: "Back date\nWhich day?"))
+        let approval = message(wire([
+            "id": "2", "topic": "t1", "from": "agent", "text": "Approval needed",
+            "approval": ["tool": "Bash", "title": "Push"],
+            "buttons": [[["text": "Allow once", "data": "a:1"], ["text": "Deny", "data": "a:2", "role": "cancel"]]],
+        ]))
+        let linked = WireSharedFrom(by: "Ana", state: .linked)
+        XCTAssertTrue(question.showsButtons(shared: nil))
+        XCTAssertTrue(approval.showsButtons(shared: nil))
+        XCTAssertTrue(question.showsButtons(shared: linked))
+        XCTAssertFalse(approval.showsButtons(shared: linked), "approvals stay the sharer's")
+        XCTAssertFalse(question.showsButtons(shared: WireSharedFrom(by: "Ana", state: .unreachable)))
+        var exited = question
+        exited.question = exited.question.map {
+            WireQuestion(
+                step: $0.step, steps: $0.steps, review: $0.review, prompt: $0.prompt, multi: $0.multi,
+                freeform: $0.freeform, options: $0.options, actions: $0.actions, extras: $0.extras,
+                submits_on_pick: $0.submits_on_pick, resolved: $0.resolved,
+                answerable: WireAnswerable(by: .message, reason: .exited))
+        }
+        XCTAssertFalse(exited.showsButtons(shared: nil))
+    }
+
     func testResolvedMenusDecodeAsCardsThatTakeNoAnswers() throws {
         let live = message(menu("1", step: 1, prompt: "Back date\nWhich day?"))
         XCTAssertFalse(live.isResolvedQuestion)

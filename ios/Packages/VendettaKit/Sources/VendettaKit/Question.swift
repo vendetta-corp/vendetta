@@ -61,6 +61,20 @@ public enum ChoiceRole: Sendable {
 }
 
 extension Message {
+    /// Whether its question's or approval's buttons show: it has some, its
+    /// agent takes an answer from here now, and this person may give it. In
+    /// another person's chat (`shared`) questions are answered while the
+    /// sharer answers; approvals stay the sharer's.
+    public func showsButtons(shared: WireSharedFrom?) -> Bool {
+        let answerable = approval != nil ? approval?.answerable : question?.answerable
+        let json = answerable.flatMap { try? JSONEncoder().encode($0) }.map { String(decoding: $0, as: UTF8.self) }
+        return questionShowsButtons(
+            hasButtons: !buttons.isEmpty, answerable: json, shared: shared.map { $0.state == .linked },
+            approval: approval != nil)
+    }
+}
+
+extension Message {
     /// A question menu that takes no more answers: answered, cancelled, or
     /// resolved in the agent's terminal. Its buttons are gone; a menu without
     /// buttons takes no answers, whatever it says.

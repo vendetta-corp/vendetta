@@ -12,6 +12,9 @@ struct ApprovalCardView: View {
     let card: ApprovalCard
     let message: Message
     var place: GroupPlace = .alone
+    /// Whether its buttons show (`Message.showsButtons`); in another person's
+    /// chat they stay the sharer's.
+    var buttons = true
     @State private var opened = false
     @State private var pressed: String?
 
@@ -74,7 +77,7 @@ struct ApprovalCardView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("approval-reason")
             }
-            if card.open && !message.buttons.isEmpty {
+            if card.open && buttons {
                 actions
             }
             if let note = card.note {

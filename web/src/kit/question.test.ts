@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as chat from "./chatState";
 import { type Message, fromWire, parseAnswered } from "./models";
-import { askedPages, isResolvedMenu, questionCard, questionCount, questionTitle } from "./question";
+import { askedPages, isResolvedMenu, questionCard, questionCount, questionTitle, showsButtons } from "./question";
 import type * as Wire from "./wire";
 import { engineState } from "../test/messages";
 
@@ -69,6 +69,20 @@ describe("answers", () => {
     expect(parseAnswered("Question answered.")).toBeUndefined();
     expect(receipt("20", answer).answered).toEqual(answer);
     expect(fromWire(wire({ id: "21", from: "agent", text: "plain" })).answered).toBeUndefined();
+  });
+});
+
+describe("buttons", () => {
+  it("show for questions in a shared chat while the sharer answers, never for its approvals", () => {
+    const question = target(false);
+    const approval = fromWire(wire({ id: "30", topic: "t1", from: "agent", text: "Approval needed", approval: { tool: "Bash", title: "Push" }, buttons: [[{ text: "Allow once", data: "a:1" }, { text: "Deny", data: "a:2", role: "cancel" }]] }));
+    const linked: Wire.SharedFrom = { by: "Ana", state: "linked" };
+    expect(showsButtons(question, undefined)).toBe(true);
+    expect(showsButtons(approval, undefined)).toBe(true);
+    expect(showsButtons(question, linked)).toBe(true);
+    expect(showsButtons(approval, linked)).toBe(false);
+    expect(showsButtons(question, { ...linked, state: "unreachable" })).toBe(false);
+    expect(showsButtons({ ...question, question: { ...question.question!, answerable: { by: "message" } } }, undefined)).toBe(false);
   });
 });
 

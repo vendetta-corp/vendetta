@@ -109,6 +109,20 @@ pub fn answerable_note(answerable: String) -> Option<String> {
     crate::approval::answerable_note(Some(&answerable))
 }
 
+/// Whether a question's or approval's buttons show, from its wire `answerable`
+/// JSON (none when it has none) and the chat's share: `linked` in another
+/// person's chat, none in one's own.
+#[uniffi::export]
+pub fn question_shows_buttons(
+    has_buttons: bool,
+    answerable: Option<String>,
+    shared: Option<bool>,
+    approval: bool,
+) -> bool {
+    let answerable = answerable.and_then(|json| serde_json::from_str(&json).ok());
+    crate::question::shows_buttons(has_buttons, answerable.as_ref(), shared, approval)
+}
+
 /// Where each message sits among the approvals next to it.
 #[uniffi::export]
 pub fn approval_group_places(approvals: Vec<bool>) -> Vec<crate::approval::GroupPlace> {

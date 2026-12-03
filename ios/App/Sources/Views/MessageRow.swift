@@ -22,6 +22,8 @@ struct MessageRow: View, Equatable {
     /// Its text collapsed, as the chat passes it: read here, every row of a long
     /// chat would redraw when any one collapses. Nil reads it from the model.
     var collapsed: Bool? = nil
+    /// The chat's share, in another person's chat: approvals stay the sharer's.
+    var shared: WireSharedFrom? = nil
 
     /// The owner's own message; one sent in their place shows as its sender's card.
     var owner: Bool { message.isOwn }
@@ -32,7 +34,7 @@ struct MessageRow: View, Equatable {
         lhs.message == rhs.message && lhs.target == rhs.target && lhs.latest == rhs.latest
             && lhs.running == rhs.running && lhs.lastInRun == rhs.lastInRun
             && (lhs.toggle == nil) == (rhs.toggle == nil) && lhs.thread == rhs.thread && lhs.place == rhs.place
-            && lhs.collapsed == rhs.collapsed
+            && lhs.collapsed == rhs.collapsed && lhs.shared == rhs.shared
     }
 
     /// The card a message from someone else draws as, before any by its kind.
@@ -82,13 +84,15 @@ struct MessageRow: View, Equatable {
                 } else if let secret = message.secret {
                     SecretCardView(card: secret, message: message)
                 } else if let card = Approvals.card(message) {
-                    ApprovalCardView(card: card, message: message, place: place == .none ? .alone : place)
+                    ApprovalCardView(
+                        card: card, message: message, place: place == .none ? .alone : place,
+                        buttons: message.showsButtons(shared: shared))
                 } else if !cardOnly {
                     bubble
                 }
                 if !message.buttons.isEmpty && message.approval == nil && message.secret == nil {
                     if let card = QuestionCard(message: message) {
-                        QuestionCardView(card: card, message: message, reply: reply)
+                        QuestionCardView(card: card, message: message, reply: reply, buttons: message.showsButtons(shared: shared))
                     } else {
                         ChoiceButtons(message: message)
                     }

@@ -5,11 +5,11 @@ import { type AlertSound, alertLabel } from "../kit/alerts";
 import { type Blob, type Message, type Origin, isFinal, originLabel, originTitle, senderName, sourceLabel, takesInput } from "../kit/models";
 import { isVideo, isVisual } from "../kit/media";
 import { noteForMe, noteHeading, photoLink } from "../kit/mentions";
-import type { Note } from "../kit/wire";
+import type { Note, SharedFrom } from "../kit/wire";
 import { type ViewerItem, openMedia } from "../model/viewer";
 import { pageLinkTarget, pageName } from "../kit/pages";
 import { isReference, linkedReference } from "../kit/references";
-import { isResolvedMenu, questionCard } from "../kit/question";
+import { isResolvedMenu, questionCard, showsButtons } from "../kit/question";
 import { formatTime } from "../kit/time";
 import { UNCONFIRMED, store, useApp } from "../model/store";
 import * as chat from "../kit/chatState";
@@ -563,6 +563,7 @@ export const MessageRow = memo(function MessageRow({
   onJump,
   preview,
   place = "none",
+  shared,
 }: {
   message: Message;
   target?: Message;
@@ -580,6 +581,8 @@ export const MessageRow = memo(function MessageRow({
   preview?: boolean;
   /** Where a permission dialog sits among the approvals next to it. */
   place?: GroupPlace;
+  /** The chat's share, in another person's chat: approvals stay the sharer's. */
+  shared?: SharedFrom;
 }) {
   const collapsed = useApp((s) => s.collapsed.includes(message.id));
   // A note is between people: nothing in it answers the agent.
@@ -598,6 +601,7 @@ export const MessageRow = memo(function MessageRow({
   const owner = !!message.isOwn;
   const card = message.format === "question" ? questionCard(message) : undefined;
   const approval = owner ? undefined : cardOf(message.approval);
+  const buttons = showsButtons(message, shared);
   const imagesOnly = (message.kind === "image" || message.kind === "video" || message.kind === "album") && !message.text && message.blobs.every(isVisual);
   const canListen = !!message.mayBeSpoken;
   // Read aloud as the chat shows it: without its tool lines while the chat hides them.
@@ -675,7 +679,7 @@ export const MessageRow = memo(function MessageRow({
   // A question that takes no more answers is a quiet line, never its text; the answer the agent took, a card.
   else if (!owner && isResolvedMenu(message)) bubble = <ResolvedQuestion message={message} highlighted={highlighted} />;
   else if (!owner && message.answered) bubble = <AnsweredCard answered={message.answered} run={preview ? undefined : message.questionRun} highlighted={highlighted} />;
-  else if (approval) bubble = <ApprovalCard card={approval} message={message} place={place} />;
+  else if (approval) bubble = <ApprovalCard card={approval} message={message} place={place} buttons={buttons} />;
   else if (!owner && message.secret) bubble = <SecretCard card={message.secret} message={message} />;
   else if (!owner && message.format === "progress_card" && message.progress && message.topic) bubble = <ProgressCard progress={message.progress} topic={message.topic} highlighted={highlighted} />;
   else if (!owner && message.format === "progress_update" && message.progressUpdate) bubble = <ProgressUpdateLine update={message.progressUpdate} highlighted={highlighted} />;
@@ -714,7 +718,7 @@ export const MessageRow = memo(function MessageRow({
           </span>
         )}
         {bubble}
-        {message.buttons.length > 0 && !approval && !message.secret && (card ? <QuestionCard card={card} message={message} onReply={onReply} /> : <ChoiceButtons message={message} />)}
+        {message.buttons.length > 0 && !approval && !message.secret && (card ? <QuestionCard card={card} message={message} buttons={buttons} onReply={onReply} /> : <ChoiceButtons message={message} />)}
         {message.replyPrompt && onReply && (
           <button type="button" className="btn btn--secondary btn--sm reply-prompt" onClick={() => onReply(message)}>
             <CornerUpLeft size={14} aria-hidden /> Reply
