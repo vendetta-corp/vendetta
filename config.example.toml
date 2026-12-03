@@ -733,6 +733,14 @@ send_marks = ["M"] # send the page's marks to its agent, with a message
 next_file = ["]"] # the next file of a diff
 previous_file = ["["] # the previous file of a diff
 
+# The Chats view's keys, by the apps' action names (`?` there lists them).
+# A letter's case is its Shift; Mod is Ctrl.
+[tui.keys.chat]
+# newAgent = ["n"]
+# listPages = ["a", "b", "q", "w", "z"]
+# reply = ["y"]
+# stop = ["Ctrl+x"]
+
 # Secrets from your password manager (docs/configuration.md, "Secrets"). Loosening
 # applies once you run `vendetta secret confirm`.
 # [secrets]
