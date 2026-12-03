@@ -54,6 +54,9 @@ Rust with tests, never into `apps/tui`; only drawing and keys are the chooser's 
   2 s), on leaving a chat, and as the chooser closes; a send drops it. Only the owner's
   own unsent text goes there. Another chat's draft shows on its row as "Draft: …",
   unless it waits on a question or approval.
+- The chooser asks for modified keys (`CSI > 4;2 m`) except in a tmux whose
+  `extended-keys-format` is `xterm`: crossterm drops its `CSI 27;…~` keys, Alt+Enter
+  and Ctrl+J among them.
 - A toast on the bottom line goes after 4 s, a warning after 9 s, as the apps'.
 - Ctrl+o opens only an agent in one of this machine's terminals; one on another worker
   says where it runs.

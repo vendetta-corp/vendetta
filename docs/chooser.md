@@ -196,6 +196,10 @@ terminal pane, and `?` lists every key. `n` starts a new agent in the
 selected project. `vendetta tui --chats`, or `start = "chats"` under `[tui]`,
 opens the chooser on Chats.
 
+Alt+Enter or Ctrl+J start a new line anywhere. Shift+Enter does too, except in a tmux
+whose `extended-keys-format` is `xterm`: the chooser can't read keys in that form, so
+there Shift+Enter is Enter. `set -s extended-keys-format csi-u` gives it back.
+
 ### Layout
 
 `[tui.layout]` in the [configuration](configuration.md) places the panels and sizes
