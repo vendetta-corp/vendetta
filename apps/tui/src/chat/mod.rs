@@ -1824,6 +1824,21 @@ impl ChatView {
                 Style::default().fg(color),
             ));
         }
+        if !matches!(self.start, Start::Planning(_) | Start::Off(_)) {
+            let (need, unread) = self.waiting_counts();
+            if need > 0 {
+                spans.push(Span::styled(
+                    format!("  {need} need you"),
+                    Style::default().fg(YELLOW),
+                ));
+            }
+            if unread > 0 {
+                spans.push(Span::styled(
+                    format!("  {unread} unread"),
+                    Style::default().fg(crate::dialog::MAUVE),
+                ));
+            }
+        }
         if self.focus == Focus::Search || !self.filter.query.is_empty() {
             spans.push(Span::styled(
                 format!("  /{}", self.filter.query),
@@ -1842,12 +1857,31 @@ impl ChatView {
         Line::from(spans)
     }
 
+    /// Counts of what waits beside the title: chats needing the owner, and
+    /// unread replies in the others.
+    fn waiting_counts(&self) -> (usize, usize) {
+        let (mut need, mut unread) = (0, 0);
+        for topic in self.model.chat.state.topics.values() {
+            if self
+                .model
+                .state_of(topic)
+                .is_some_and(AgentState::needs_attention)
+            {
+                need += 1;
+            } else if !topic.muted {
+                unread += self.model.unread(&topic.id);
+            }
+        }
+        (need, unread)
+    }
+
     /// Whether the terminal's cursor shows: only in the message box being
     /// written in, never over its idle hint.
     fn shows_cursor(&self) -> bool {
         self.focus == Focus::Composer
     }
 
+    /// The footer's keys, most needed first; the last, `?`, always shows.
     fn hints(&self) -> String {
         match self.focus {
             Focus::Composer if self.composer.mention_open() => {
@@ -1858,8 +1892,8 @@ impl ChatView {
             }
             Focus::Composer => "Enter send · Alt+Enter new line · Ctrl+Enter/Alt+Q queue · Esc leave".into(),
             Focus::Search => "Type to filter · Enter keep · Esc clear".into(),
-            Focus::Chat => "↑↓ select · PgUp/PgDn scroll · Enter message · . actions · f find · y reply · 1–9 pick · Ctrl+O terminal · Esc close · ? keys".into(),
-            Focus::List => "1–9 open · / search · n new · Ctrl+G agents · Ctrl+O terminal · ? keys".into(),
+            Focus::Chat => "Enter message · Esc close · Tab needs you · ↑↓ select · PgUp/PgDn scroll · . actions · f find · y reply · 1–9 pick · Ctrl+O terminal · ? keys".into(),
+            Focus::List => "1–9 open · Tab needs you · / search · n new · Ctrl+G agents · Ctrl+O terminal · ? keys".into(),
         }
     }
 

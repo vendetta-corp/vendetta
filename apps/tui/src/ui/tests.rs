@@ -5391,3 +5391,21 @@ fn an_agents_row_and_history_show_its_chats_unread_replies() {
     let screen = rendered(&mut app, 160, 40);
     assert!(!screen.contains(&count), "{screen}");
 }
+
+#[test]
+fn the_switchers_footer_names_the_chats_and_the_previews_chat() {
+    let mut app = chat_panel_fixture(crate::config::PreviewShow::Terminal);
+    let screen = rendered(&mut app, 200, 40).replace('\u{a0}', " ");
+    assert!(screen.contains("Ctrl+g chats"), "{screen}");
+    assert!(screen.contains("Alt+v chat"), "{screen}");
+    let mut app = chat_panel_fixture(crate::config::PreviewShow::Chat);
+    app.follow_chat_panel();
+    let screen = rendered(&mut app, 200, 40).replace('\u{a0}', " ");
+    assert!(screen.contains("Alt+v terminal"), "{screen}");
+    app.enter_chat_panel();
+    let screen = rendered(&mut app, 200, 40).replace('\u{a0}', " ");
+    assert!(
+        screen.contains("Writing to Review · Enter send"),
+        "{screen}"
+    );
+}

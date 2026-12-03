@@ -804,6 +804,16 @@ impl App {
                 "Typing in terminal · {} returns to navigation",
                 self.preview_return_keys()
             )
+        } else if self.chat_typing {
+            // The preview's message box has the keys: its own, as Chats' box.
+            format!(
+                "Writing to {} · Enter send · Alt+Enter new line · Ctrl+Enter queue · {} or Esc leave",
+                self.chats
+                    .as_ref()
+                    .and_then(|chats| chats.open())
+                    .map_or("its chat".to_owned(), |topic| clean(&topic.title)),
+                self.preview_return_keys()
+            )
         } else if matches!(self.mode, Mode::Search) {
             // Letters type into the search, so only other keys act.
             let keys = &self.config.keys;
@@ -857,6 +867,7 @@ impl App {
                 (Action::Tasks, "tasks"),
                 (Action::Calendar, "calendar"),
                 (Action::Overview, "overview"),
+                (Action::Chats, "chats"),
                 (Action::FocusHistory, self.focus_hint()),
                 (Action::Down, "move"),
                 // In the projects view, the way to the other list.
@@ -889,7 +900,22 @@ impl App {
                     self.other_place().map_or("", |(_, word)| word),
                 ),
                 (Action::NextProject, "project"),
-                (Action::PreviewEnter, "type"),
+                (
+                    Action::PreviewEnter,
+                    if self.chat_panel_shown() {
+                        "write"
+                    } else {
+                        "type"
+                    },
+                ),
+                (
+                    Action::PreviewChat,
+                    if self.chat_panel_shown() {
+                        "terminal"
+                    } else {
+                        "chat"
+                    },
+                ),
                 (Action::Jump, "jump"),
                 (Action::Search, "search"),
                 (Action::Attention, "waiting"),
