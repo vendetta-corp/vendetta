@@ -1066,7 +1066,8 @@ impl ChatView {
                 muted: topic.muted,
             })
             .collect();
-        let current = self.model.open.clone().or_else(|| self.selected_topic());
+        // From the open chat, else from the top of the list.
+        let current = self.model.open.clone();
         match waiting::next(&chats, current.as_deref(), forward) {
             Some(topic) => {
                 let topic = topic.to_owned();
