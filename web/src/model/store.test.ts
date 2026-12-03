@@ -1333,3 +1333,19 @@ describe("restarting an agent", () => {
     expect(sent).toHaveLength(2);
   });
 });
+
+describe("a chat whose history could not be read", () => {
+  const topic = (fields: Record<string, unknown> = {}) => ({ id: "t", title: "Watering plan", state: "exited", group: "g1", master: false, manager: false, read: "0", created_ms: 0, muted: false, kept: false, ephemeral: false, reload_pending: false, ...fields });
+
+  it("reads its topic's history, and Retry asks for it again", () => {
+    const { store, sent, receive } = connected();
+    receive({ type: "snapshot", epoch: "e", seq: 1, device: "d", features: {}, groups: [{ id: "g1", name: "garden" }], topics: [topic({ history: "failed" })], messages: [], root_read: "0", queues: [] });
+    expect(store.state.topics.t.history).toBe("failed");
+    store.retryHistory("t");
+    expect(sent).toContainEqual({ type: "retry_history", topic: "t" });
+    receive({ type: "topic", seq: 2, topic: topic({ history: "retrying" }) });
+    expect(store.state.topics.t.history).toBe("retrying");
+    receive({ type: "topic", seq: 3, topic: topic() });
+    expect(store.state.topics.t.history).toBeUndefined();
+  });
+});

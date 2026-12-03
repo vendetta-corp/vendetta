@@ -695,3 +695,7 @@ button.thinking__label {
   }
 }
 
+/* A chat whose history could not be read: above its messages, closer to them than the empty chat's. */
+.chat__history.is-above .empty {
+  padding: var(--space-md) var(--space-lg);
+}

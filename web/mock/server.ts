@@ -24,7 +24,7 @@ import { ask, askable } from "./questions";
 import { handleSchedule, handleTask } from "./schedules";
 import { handleAgents } from "./agents";
 import { clearColors } from "./colors";
-import { handleFetch, handleGetMessage, handleNarrate, handleOlder, olderDelay, olderRequests, handlePress, handleQueue, handleRead, handleSend, receipt, resetTurns } from "./chat";
+import { handleFetch, handleGetMessage, handleNarrate, handleOlder, handleRetryHistory, historyRetry, olderDelay, olderRequests, handlePress, handleQueue, handleRead, handleSend, receipt, resetTurns } from "./chat";
 import { handlePage, handleTimer, pageStateRoute, watches } from "./pages";
 import { pinFile, resetHome } from "./home";
 import { commandApproval, commandFeed, commandLog, handleCommand, handleTranscribe, resetCommand, transcribed, transcripts } from "./command";
@@ -55,6 +55,7 @@ function reset() {
   windowing.size = 0;
   olderDelay.ms = 0;
   olderRequests.length = 0;
+  Object.assign(historyRetry, { ms: 600, fails: false });
   setEmpty(false);
   resetProgress();
   marks.reset();
@@ -133,6 +134,8 @@ function handle(ws: any, frame: J) {
       return handleGetMessage(ws, frame);
     case "older":
       return handleOlder(ws, frame);
+    case "retry_history":
+      return handleRetryHistory(frame);
     case "upload_start":
       return handleUploadStart(ws, frame);
     case "upload_chunk":
@@ -508,6 +511,20 @@ Bun.serve({
       return new Response("windowed");
     }
     if (url.pathname === "/older") return new Response(JSON.stringify(olderRequests));
+    if (url.pathname === "/history") {
+      // A chat's history read fails (`state=failed`) or is read (`state` left out); the next Retry
+      // reads it after `ms`, or `fails` again.
+      const topic = url.searchParams.get("topic");
+      if (topic) {
+        if (!topics[topic]) return new Response("no such topic", { status: 404 });
+        const { history: _, ...rest } = topics[topic];
+        const state = url.searchParams.get("state");
+        topics[topic] = state ? { ...rest, history: state } : rest;
+        emit({ type: "topic", topic: topics[topic] });
+      }
+      Object.assign(historyRetry, { ms: Number(url.searchParams.get("ms") ?? 600), fails: url.searchParams.has("fails") });
+      return new Response("set");
+    }
     if (url.pathname === "/restart") {
       // The plugin restarts: a new epoch, and while no client is connected `add` messages reach `topic`.
       // A `topic` the world lacks starts as a new agent's chat, "Long chat".

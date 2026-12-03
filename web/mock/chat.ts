@@ -167,6 +167,37 @@ export function handleOlder(ws: any, frame: J) {
   else answer();
 }
 
+/** How the next `retry_history` goes: read after `ms`, or `fails` again; `/history` sets it. */
+export const historyRetry = { ms: 600, fails: false };
+
+/** What Watering plan's transcript holds, read once Retry reads it. */
+function wateringHistory(): J[] {
+  const at = Date.now() - 8 * 60 * 60_000;
+  return [
+    { topic: "t10", from: "owner", ts: at, text: "Plan the garden's watering for the heat this week.", format: "plain", history: true },
+    { topic: "t10", from: "agent", ts: at + 30_000, text: "Water the tomatoes and peppers at 6:00 each day, and the herbs every other day.", history: true },
+  ];
+}
+
+/** As the server: `retrying` at once, then the chat's history read and `history` gone, or `failed` again. */
+export function handleRetryHistory(frame: J) {
+  const id = frame.topic as string;
+  if (!topics[id]?.history) return;
+  topics[id] = { ...topics[id], history: "retrying" };
+  emit({ type: "topic", topic: topics[id] });
+  later(() => {
+    if (!topics[id]) return;
+    if (historyRetry.fails) {
+      topics[id] = { ...topics[id], history: "failed" };
+      return emit({ type: "topic", topic: topics[id] });
+    }
+    if (id === "t10" && !messages.some((m) => m.topic === "t10")) for (const m of wateringHistory()) emit({ type: "message", message: add(m) });
+    const { history: _, ...rest } = topics[id];
+    topics[id] = rest;
+    emit({ type: "topic", topic: topics[id] });
+  }, historyRetry.ms);
+}
+
 /** The `older` requests the clients sent, for tests to read at `/older`. */
 export const olderRequests: J[] = [];
 export const olderDelay = { ms: 0 };
