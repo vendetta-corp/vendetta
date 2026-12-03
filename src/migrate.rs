@@ -36,6 +36,8 @@ use std::{
 /// Kept once a run finished, so a start runs the whole of it only once.
 const MARKER: &str = "migrate/sandboxes-v1";
 const LOG: &str = "migrate/migrate.log";
+/// Inside a sandbox, that its own records and Claude's folders moved too.
+const SANDBOX_MARKER: &str = "migrate/sandbox-paths-v1";
 /// The suffix of a config's copy from before.
 const BACKUP: &str = "before-sandboxes";
 /// Stores larger than this are left alone.
@@ -543,7 +545,8 @@ fn store(path: &Path, rewrite: &Rewrite, dry_run: bool, report: &mut Report) {
     }
 }
 
-/// The JSON files in `dir`, and below it when `deep`.
+/// The JSON files in `dir`, and below it when `deep`; a `lifecycle`
+/// folder's requests, JSON with no extension, too.
 fn json_files(dir: &Path, deep: bool) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut folders = vec![dir.to_path_buf()];
@@ -555,7 +558,10 @@ fn json_files(dir: &Path, deep: bool) -> Vec<PathBuf> {
             let path = entry.path();
             if kind.is_dir() && deep {
                 folders.push(path);
-            } else if kind.is_file() && path.extension().is_some_and(|ext| ext == "json") {
+            } else if kind.is_file()
+                && (path.extension().is_some_and(|ext| ext == "json")
+                    || folder.file_name().is_some_and(|name| name == "lifecycle"))
+            {
                 found.push(path);
             }
         }
@@ -574,7 +580,14 @@ const STORES: [&str; 5] = [
 ];
 
 /// One worker's state: the owner's, or a person's (`person_root` its folder).
-fn state(state: &Path, person_root: Option<&Path>, dry_run: bool, report: &mut Report) {
+/// `extra`: more path prefixes its stores may hold, a sandbox's host folder.
+fn state(
+    state: &Path,
+    person_root: Option<&Path>,
+    extra: &[(String, String)],
+    dry_run: bool,
+    report: &mut Report,
+) {
     move_folder(state, "machines", "sandboxes", dry_run, report);
     move_folder(state, "machine-photos", "sandbox-photos", dry_run, report);
     let folder = if dry_run && !state.join("sandboxes").is_dir() {
@@ -596,6 +609,7 @@ fn state(state: &Path, person_root: Option<&Path>, dry_run: bool, report: &mut R
         format!("{}/machines/", state.display()),
         format!("{}/sandboxes/", state.display()),
     )];
+    paths.extend_from_slice(extra);
     if let Some(root) = person_root {
         move_folder(
             &root.join("targets"),
@@ -712,6 +726,79 @@ fn git_refs(folder: &Path, dry_run: bool, report: &mut Report) {
     }
 }
 
+/// Claude's folder for a path's sessions: each character but an ASCII
+/// letter or digit a `-`.
+fn claude_name(path: &str) -> String {
+    path.chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect()
+}
+
+/// Inside a sandbox: Claude's project folders under the host folder's old
+/// name go to its new one, so a resumed session finds its transcript.
+fn claude_projects(old: &str, new: &str, dry_run: bool, report: &mut Report) {
+    let Some(claude) = std::env::var_os("CLAUDE_CONFIG_DIR")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| Path::new(&home).join(".claude")))
+    else {
+        return;
+    };
+    let projects = claude.join("projects");
+    let (old, new) = (claude_name(old), claude_name(new));
+    for entry in std::fs::read_dir(&projects).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if let Some(rest) = name.strip_prefix(&old) {
+            merge(
+                &entry.path(),
+                &projects.join(format!("{new}{rest}")),
+                dry_run,
+                report,
+            );
+        }
+    }
+}
+
+/// `from` moved to `to`, or into it entry by entry when both are folders;
+/// a link at `from` goes when `to` is there (one left by hand to it).
+fn merge(from: &Path, to: &Path, dry_run: bool, report: &mut Report) {
+    let Ok(meta) = std::fs::symlink_metadata(from) else {
+        return;
+    };
+    let verb = if dry_run { "would move" } else { "moved" };
+    let there = std::fs::symlink_metadata(to).ok();
+    if meta.is_symlink() {
+        if there.is_some() {
+            let verb = if dry_run { "would remove" } else { "removed" };
+            report.change(format!("{verb} the link {}", from.display()));
+            if !dry_run && let Err(error) = std::fs::remove_file(from) {
+                report.say(format!("{}: FAILED: {error}", from.display()));
+            }
+        }
+        return;
+    }
+    let Some(there) = there else {
+        report.change(format!("{verb} {} → {}", from.display(), to.display()));
+        if !dry_run && let Err(error) = std::fs::rename(from, to) {
+            report.say(format!("{}: FAILED: {error}", from.display()));
+        }
+        return;
+    };
+    if !meta.is_dir() || !there.is_dir() {
+        report.say(format!(
+            "{}: LEFT AS IS: {} is there too",
+            from.display(),
+            to.display()
+        ));
+        return;
+    }
+    for entry in std::fs::read_dir(from).into_iter().flatten().flatten() {
+        merge(&entry.path(), &to.join(entry.file_name()), dry_run, report);
+    }
+    if !dry_run {
+        let _ = std::fs::remove_dir(from);
+    }
+}
+
 /// Whether the config at `path` is a person's (`[person]`).
 fn is_person(path: &Path) -> bool {
     std::fs::read_to_string(path)
@@ -728,7 +815,11 @@ pub fn worker(config_path: Option<&Path>, dry_run: bool) -> Report {
         .map(Path::to_path_buf)
         .unwrap_or_else(crate::config::default_path);
     config(&own, "this worker's config", dry_run, &mut report);
-    state(&root, None, dry_run, &mut report);
+    let sandbox = sandbox_paths();
+    state(&root, None, sandbox.as_slice(), dry_run, &mut report);
+    if let Some((old, new)) = &sandbox {
+        claude_projects(old, new, dry_run, &mut report);
+    }
     if !is_person(&own) {
         for person in std::fs::read_dir(root.join("people"))
             .into_iter()
@@ -749,6 +840,7 @@ pub fn worker(config_path: Option<&Path>, dry_run: bool) -> Report {
             state(
                 &path.join("state/vendetta"),
                 Some(&path),
+                &[],
                 dry_run,
                 &mut report,
             );
@@ -800,6 +892,9 @@ fn keep(state: &Path, report: &Report) -> Result<()> {
         writeln!(file, "{now} {line}")?;
     }
     std::fs::write(state.join(MARKER), now.to_string())?;
+    if sandbox_paths().is_some() && state == vendetta_protocol::state_directory() {
+        std::fs::write(state.join(SANDBOX_MARKER), now.to_string())?;
+    }
     Ok(())
 }
 
@@ -822,7 +917,7 @@ pub fn command(config_path: Option<&Path>, dry_run: bool, coordinator_only: bool
     }
     if dry_run {
         println!("Dry run: nothing changed.");
-    } else if report.changed || !state.join(MARKER).exists() {
+    } else if report.changed || !marked(&state, coordinator_only) {
         keep(&state, &report)?;
         println!("Kept in {}", state.join(LOG).display());
     }
@@ -903,7 +998,28 @@ fn lock(state: &Path) -> Option<std::fs::File> {
 
 /// Whether a run marked done and nothing has an old name since.
 fn current(config_path: Option<&Path>, state: &Path, coordinator_only: bool) -> bool {
-    state.join(MARKER).exists() && !stale(config_path, state, coordinator_only)
+    marked(state, coordinator_only) && !stale(config_path, state, coordinator_only)
+}
+
+/// Whether a run marked `state` done: inside a sandbox, its own paths too.
+fn marked(state: &Path, coordinator_only: bool) -> bool {
+    state.join(MARKER).exists()
+        && (coordinator_only || sandbox_paths().is_none() || state.join(SANDBOX_MARKER).exists())
+}
+
+/// Inside a sandbox: its host folder's prefix before the rename and after.
+/// Its own worker's records and Claude's folders name its clone by the
+/// host's path, which the host's run moved.
+fn sandbox_paths() -> Option<(String, String)> {
+    if !crate::people::sandboxes::inside::inside() {
+        return None;
+    }
+    let clone = std::env::var("VENDETTA_PROJECT_DIR").ok()?;
+    let root = &clone[..clone.rfind("/vendetta/sandboxes/")?];
+    Some((
+        format!("{root}/vendetta/machines/"),
+        format!("{root}/vendetta/sandboxes/"),
+    ))
 }
 
 /// A run whenever something is still on the old names, which after the
@@ -919,7 +1035,7 @@ fn on_start(config_path: Option<&Path>, coordinator_only: bool) {
     }
     let (plan, state) = run(config_path, true, coordinator_only);
     if !plan.changed {
-        if !state.join(MARKER).exists() {
+        if !marked(&state, coordinator_only) {
             let _ = keep(&state, &Report::default());
         }
         return;
@@ -1068,5 +1184,50 @@ chooser = "alt+s"
             regex_lite_id("worker:ab12/instance:ana/machine:shop").as_deref(),
             Some("worker:ab12/instance:ana/sandbox:shop")
         );
+    }
+
+    /// Claude's folders under the old name go to the new one: into it when
+    /// a hand-made rename left it there, the link at the old name removed,
+    /// a file in both left as is.
+    #[test]
+    fn claude_project_folders_follow_the_rename() {
+        let root = std::env::temp_dir().join(format!("vt-migrate-claude-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (old, new) = (
+            claude_name("/home/u/.local/state/vendetta/machines/a/a"),
+            claude_name("/home/u/.local/state/vendetta/sandboxes/a/a"),
+        );
+        assert_eq!(new, "-home-u--local-state-vendetta-sandboxes-a-a");
+        let write = |path: &Path, text: &str| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write(&root.join(&old).join("s1.jsonl"), "one");
+        write(&root.join(&old).join("memory/a.md"), "old a");
+        write(&root.join(&old).join("memory/b.md"), "b");
+        write(&root.join(&new).join("memory/a.md"), "new a");
+        let mut report = Report::default();
+        merge(&root.join(&old), &root.join(&new), false, &mut report);
+        assert_eq!(
+            std::fs::read_to_string(root.join(&new).join("s1.jsonl")).unwrap(),
+            "one"
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join(&new).join("memory/b.md")).unwrap(),
+            "b"
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join(&new).join("memory/a.md")).unwrap(),
+            "new a"
+        );
+        assert!(
+            root.join(&old).join("memory/a.md").exists()
+                && !root.join(&old).join("s1.jsonl").exists()
+        );
+        std::fs::remove_dir_all(root.join(&old)).unwrap();
+        std::os::unix::fs::symlink(root.join(&new), root.join(&old)).unwrap();
+        merge(&root.join(&old), &root.join(&new), false, &mut report);
+        assert!(std::fs::symlink_metadata(root.join(&old)).is_err() && root.join(&new).is_dir());
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }
