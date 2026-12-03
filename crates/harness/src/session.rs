@@ -76,7 +76,31 @@ pub fn header_identity(
         && (id.is_empty() || saved_id == id)
         && Path::new(cwd).is_absolute()
         && !cwd.chars().any(char::is_control))
-    .then(|| (saved_id.into(), cwd.into()))
+    .then(|| (saved_id.into(), renamed(cwd)))
+}
+
+/// Where sandboxes' folders were, and are.
+const RENAMED: (&str, &str) = ("/vendetta/machines/", "/vendetta/sandboxes/");
+
+/// `cwd` under sandboxes' current folder, when it was under their old one,
+/// which a rename moved there. A transcript's header keeps the folder its
+/// conversation started in, and is its harness's own to write, so the
+/// rename's path is read as the folder it became.
+fn renamed(cwd: &str) -> String {
+    let Some(at) = cwd.find(RENAMED.0) else {
+        return cwd.into();
+    };
+    let moved = format!(
+        "{}{}{}",
+        &cwd[..at],
+        RENAMED.1,
+        &cwd[at + RENAMED.0.len()..]
+    );
+    let same = match std::fs::canonicalize(cwd) {
+        Ok(old) => std::fs::canonicalize(&moved).is_ok_and(|new| new == old),
+        Err(_) => Path::new(&moved).is_dir(),
+    };
+    if same { moved } else { cwd.into() }
 }
 
 /// The saved ID and working directory the transcript at `path` names in its
@@ -99,4 +123,36 @@ pub fn session_metadata_file(
     file.seek(SeekFrom::Start(0)).ok()?;
     let mut reader = BufReader::new(file.take(2 * 1024 * 1024));
     plugin.session_header(&mut reader, id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A header from before sandboxes' rename names the folder it moved to;
+    /// a folder still there, or one never moved, keeps its own name.
+    #[test]
+    fn a_header_under_the_old_sandboxes_folder_names_the_new_one() {
+        let root = tempfile::tempdir().unwrap();
+        let base = root.path().join("state");
+        let new = base.join("vendetta/sandboxes/a/repo");
+        std::fs::create_dir_all(&new).unwrap();
+        let old = base.join("vendetta/machines/a/repo");
+        let (old, new) = (old.to_str().unwrap(), new.to_str().unwrap());
+        let valid = |_: &str| true;
+        assert_eq!(header_identity("s", old, "s", valid).unwrap().1, new);
+        let gone = base.join("vendetta/machines/b/repo");
+        let gone = gone.to_str().unwrap();
+        assert_eq!(header_identity("s", gone, "s", valid).unwrap().1, gone);
+        std::fs::create_dir_all(old).unwrap();
+        assert_eq!(header_identity("s", old, "s", valid).unwrap().1, old);
+        // A link left at the old name to the new one.
+        std::fs::remove_dir_all(base.join("vendetta/machines/a")).unwrap();
+        std::os::unix::fs::symlink(
+            base.join("vendetta/sandboxes/a"),
+            base.join("vendetta/machines/a"),
+        )
+        .unwrap();
+        assert_eq!(header_identity("s", old, "s", valid).unwrap().1, new);
+    }
 }
