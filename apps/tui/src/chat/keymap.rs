@@ -67,6 +67,12 @@ pub(crate) enum ChatAction {
     AttachFile,
     /// Attach the clipboard's image or files, else paste its text.
     PasteImage,
+    /// The selected message's actions: copy, open a link, read in full, reply.
+    MessageActions,
+    /// Copy the selected message's text.
+    CopyMessage,
+    /// Find words in the open chat.
+    FindInChat,
 }
 
 use ChatAction::*;
@@ -154,6 +160,14 @@ const TERMINAL: &[(&str, ChatAction, &str, &[&str])] = &[
         "Attach the clipboard's image or files, else paste its text",
         &["Ctrl+v"],
     ),
+    (
+        "messageActions",
+        MessageActions,
+        "The message's actions: copy, open a link, read in full",
+        &["."],
+    ),
+    ("copyMessage", CopyMessage, "Copy the message", &["C"]),
+    ("findInChat", FindInChat, "Find in this chat", &["f"]),
 ];
 
 /// A key as pressed: a typed letter's case is its Shift.

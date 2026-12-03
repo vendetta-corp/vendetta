@@ -910,3 +910,109 @@ fn hints_drop_whole_words_and_keep_help_last() {
     assert_eq!(fit_hints(hints, 8), "? keys");
     assert_eq!(fit_hints(hints, 3), "");
 }
+
+/// Sync's chats, "Review" (t2) open with a reply holding code and links.
+fn chat_with_reply(text: &str) -> ChatView {
+    let mut frames = fixture("sync.json")[..1].to_vec();
+    frames[0]["messages"].as_array_mut().unwrap().push(json!({
+        "format": "markdown", "from": "agent", "id": "6001", "kind": "text", "text": text,
+        "topic": "t2", "ts": 1_700_000_900_000i64}));
+    let mut view = view(&frames);
+    view.open_chat("t2");
+    view
+}
+
+const REPLY: &str = "Done. See [the run](https://x.io/run) and https://y.io/raw.\n\n```sh\ncargo test\n```\n\n```\nsecond\n```";
+
+#[test]
+fn a_messages_actions_copy_its_text_code_and_links_and_open_them() {
+    let message = vendetta_kit::models::Message::from_json(json!({
+        "id": "1", "topic": "t", "from": "agent", "ts": 1, "kind": "text", "format": "markdown", "text": REPLY,
+    }))
+    .unwrap();
+    let labels = |opens| -> Vec<String> {
+        actions::entries(&message, opens)
+            .into_iter()
+            .map(|e| e.label)
+            .collect()
+    };
+    assert_eq!(
+        labels(true),
+        [
+            "Copy text",
+            "Copy code · sh · cargo test",
+            "Copy code · second",
+            "Open link · x.io/run",
+            "Copy link · x.io/run",
+            "Open link · y.io/raw",
+            "Copy link · y.io/raw",
+            "Read in full",
+            "Reply",
+        ]
+    );
+    // Over SSH a link would open on the host: only copied.
+    assert!(!labels(false).iter().any(|l| l.starts_with("Open")));
+}
+
+#[test]
+fn dot_picks_an_action_by_digit_and_shift_c_copies_the_message() {
+    let mut view = chat_with_reply(REPLY);
+    drawn(&mut view, 120, 30);
+    // Nothing selected: the newest reply.
+    press(&mut view, KeyCode::Char('.'));
+    let screen = drawn(&mut view, 120, 30).join("\n");
+    assert!(screen.contains("2 Copy code · sh · cargo test"), "{screen}");
+    press(&mut view, KeyCode::Char('2'));
+    assert_eq!(view.copied, ["cargo test"]);
+    assert!(view.menu.is_none());
+    view.key(KeyEvent::new(KeyCode::Char('C'), KeyModifiers::SHIFT));
+    assert_eq!(view.copied[1], REPLY);
+    // Read in full: the text as sent, over the whole view, until Esc.
+    press(&mut view, KeyCode::Char('.'));
+    press(&mut view, KeyCode::Up);
+    press(&mut view, KeyCode::Up);
+    press(&mut view, KeyCode::Down);
+    for _ in 0..7 {
+        press(&mut view, KeyCode::Down);
+    }
+    press(&mut view, KeyCode::Up);
+    press(&mut view, KeyCode::Enter);
+    let screen = drawn(&mut view, 120, 30).join("\n");
+    assert!(
+        screen.contains("```sh") && screen.contains("[the run](https://x.io/run)"),
+        "{screen}"
+    );
+    assert!(
+        !screen.contains("Fix it"),
+        "the list shows beside it:\n{screen}"
+    );
+    press(&mut view, KeyCode::Esc);
+    assert!(view.reader.is_none());
+}
+
+#[test]
+fn find_selects_the_newest_match_and_n_goes_older() {
+    let mut view = long_chat(40);
+    drawn(&mut view, 120, 20);
+    press(&mut view, KeyCode::Char('f'));
+    typed(&mut view, "note 01");
+    let screen = drawn(&mut view, 120, 20).join("\n");
+    assert!(screen.contains("Find note 01"), "{screen}");
+    press(&mut view, KeyCode::Enter);
+    let screen = drawn(&mut view, 120, 20).join("\n");
+    assert!(screen.contains("1 of 10"), "{screen}");
+    assert_eq!(view.model.ui("t2").view.selected.as_deref(), Some("5019"));
+    assert!(screen.contains("Note 019"), "{screen}");
+    press(&mut view, KeyCode::Char('n'));
+    let screen = drawn(&mut view, 120, 20).join("\n");
+    assert_eq!(view.model.ui("t2").view.selected.as_deref(), Some("5018"));
+    assert!(
+        screen.contains("2 of 10") && screen.contains("Note 018"),
+        "{screen}"
+    );
+    press(&mut view, KeyCode::Char('N'));
+    assert_eq!(view.model.ui("t2").view.selected.as_deref(), Some("5019"));
+    press(&mut view, KeyCode::Esc);
+    assert!(view.find.is_none());
+    assert_eq!(view.model.open.as_deref(), Some("t2"));
+}

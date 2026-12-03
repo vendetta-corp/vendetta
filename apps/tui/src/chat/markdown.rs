@@ -93,6 +93,15 @@ pub(crate) fn take_links() -> Vec<String> {
     LINKS.with(|links| std::mem::take(&mut *links.borrow_mut()))
 }
 
+/// The web links `text` draws, in order, once each.
+pub(crate) fn web_links(text: &str) -> Vec<String> {
+    let held = take_links();
+    markdown_lines(text, 400);
+    let found = take_links();
+    LINKS.with(|links| *links.borrow_mut() = held);
+    found
+}
+
 /// A bare web address at the start of `rest`: how many bytes it runs,
 /// without the punctuation that ends a sentence around it.
 fn bare_url(rest: &str) -> Option<usize> {
