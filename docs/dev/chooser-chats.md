@@ -37,6 +37,14 @@ Rust with tests, never into `apps/tui`; only drawing and keys are the chooser's 
 - A chat whose history read failed (its topic's `history`) shows "Couldn't load this
   chat's history" with Ctrl+R Retry (`retryHistory`, which sends `retry_history`) above
   any messages, never an empty chat; "Loading history…" while retrying.
+- The transcript runs at most `READING` (104) columns, centered in a wider panel.
+  It paints no backgrounds, so light terminals read it too; quotes are a dim bar and
+  muted text, inline code a peach foreground. Italic is kept to Markdown emphasis and
+  voice transcripts, and dropped when `TERM` starts `screen`: tmux draws italic there
+  reversed, as boxes. An agent's reply carries its name and time above it.
+- A team update (origin `worker`, name "Team update") is a card drawn from
+  `team::entries` over the kit's shown text: a row per member, its quote's first line
+  until Enter opens it (`unfolded`).
 - Ctrl+o opens only an agent in one of this machine's terminals; one on another worker
   says where it runs.
 

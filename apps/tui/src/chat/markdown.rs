@@ -13,6 +13,39 @@ pub(crate) fn dim() -> Style {
     Style::default().fg(MUTED)
 }
 
+/// Code boxes' and tables' borders: quieter than dim text.
+pub(crate) fn rule() -> Style {
+    Style::default().fg(RULE)
+}
+
+/// Italic added to `style` where the terminal draws it: a `screen` terminal,
+/// as tmux's default names itself, has none, and tmux draws it reversed.
+pub(crate) fn emphasis(style: Style) -> Style {
+    static ITALICS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let italics = *ITALICS.get_or_init(|| italics(std::env::var("TERM").ok().as_deref()));
+    if italics {
+        style.add_modifier(Modifier::ITALIC)
+    } else {
+        style
+    }
+}
+
+/// Whether a terminal named `term` draws italic.
+fn italics(term: Option<&str>) -> bool {
+    !term.is_some_and(|term| term.starts_with("screen"))
+}
+
+/// A quote's text: muted where it names no colour of its own.
+fn quoted(style: Style) -> Style {
+    if style.fg.is_none() {
+        style.fg(MUTED)
+    } else {
+        style
+    }
+}
+
+const RULE: ratatui::style::Color = ratatui::style::Color::Rgb(88, 91, 112);
+
 fn code_style() -> Style {
     Style::default().fg(PEACH)
 }
@@ -44,20 +77,20 @@ fn block_lines(block: &Block, width: usize) -> Vec<Line<'static>> {
             let style = match level {
                 1 => Style::default().add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
                 2 => Style::default().add_modifier(Modifier::BOLD),
-                _ => Style::default().add_modifier(Modifier::BOLD | Modifier::ITALIC),
+                _ => emphasis(Style::default().add_modifier(Modifier::BOLD)),
             };
             wrap(&inline(text, style), width, Vec::new(), Vec::new())
         }
         Block::Paragraph { text } => paragraph(text, Style::default(), width, &[], &[]),
         Block::Code { language, text } => code(language.as_deref(), text, width),
         Block::Quote { text } => {
-            let bar = || vec![Span::styled("│ ", dim())];
+            let bar = || vec![Span::styled("▎ ", dim())];
             markdown_lines(text, (width - 2) as u16)
                 .into_iter()
                 .map(|line| {
                     let mut spans = bar();
                     spans.extend(line.spans.into_iter().map(|span| {
-                        let style = span.style.add_modifier(Modifier::ITALIC);
+                        let style = quoted(span.style);
                         span.style(style)
                     }));
                     Line::from(spans)
@@ -135,27 +168,27 @@ fn code(language: Option<&str>, text: &str, width: usize) -> Vec<Line<'static>> 
     let label = language.map(|l| format!(" {l} ")).unwrap_or_default();
     let label = clip(&label, width.saturating_sub(4));
     let mut out = vec![Line::from(vec![
-        Span::styled("╭─", dim()),
-        Span::styled(label.clone(), dim().add_modifier(Modifier::ITALIC)),
+        Span::styled("╭─", rule()),
+        Span::styled(label.clone(), rule()),
         Span::styled(
             format!("{}╮", "─".repeat(width.saturating_sub(3 + label.width()))),
-            dim(),
+            rule(),
         ),
     ])];
     for line in text.replace('\t', "    ").split('\n') {
         for piece in hard_wrap(line, inner) {
             let pad = inner.saturating_sub(piece.width());
             out.push(Line::from(vec![
-                Span::styled("│ ", dim()),
+                Span::styled("│ ", rule()),
                 Span::styled(piece, code_style()),
                 Span::raw(" ".repeat(pad)),
-                Span::styled(" │", dim()),
+                Span::styled(" │", rule()),
             ]));
         }
     }
     out.push(Line::styled(
         format!("╰{}╯", "─".repeat(width.saturating_sub(2))),
-        dim(),
+        rule(),
     ));
     out
 }
@@ -206,7 +239,7 @@ fn table(header: &[String], rows: &[Vec<String>], width: usize) -> Vec<Line<'sta
     };
     let border = |left: &str, middle: &str, right: &str| {
         let parts: Vec<String> = widths.iter().map(|w| "─".repeat(w + 2)).collect();
-        Line::styled(format!("{left}{}{right}", parts.join(middle)), dim())
+        Line::styled(format!("{left}{}{right}", parts.join(middle)), rule())
     };
     let draw_row = |row: &[String], style: Style| {
         let cells: Vec<Vec<Line<'static>>> = (0..columns)
@@ -215,7 +248,7 @@ fn table(header: &[String], rows: &[Vec<String>], width: usize) -> Vec<Line<'sta
         let height = cells.iter().map(Vec::len).max().unwrap_or(1).max(1);
         (0..height)
             .map(|index| {
-                let mut spans = vec![Span::styled("│", dim())];
+                let mut spans = vec![Span::styled("│", rule())];
                 for (at, lines) in cells.iter().enumerate() {
                     spans.push(Span::raw(" "));
                     let used = match lines.get(index) {
@@ -226,7 +259,7 @@ fn table(header: &[String], rows: &[Vec<String>], width: usize) -> Vec<Line<'sta
                         None => 0,
                     };
                     spans.push(Span::raw(" ".repeat(widths[at].saturating_sub(used) + 1)));
-                    spans.push(Span::styled("│", dim()));
+                    spans.push(Span::styled("│", rule()));
                 }
                 Line::from(spans)
             })
@@ -277,7 +310,7 @@ impl Marks {
             style = style.add_modifier(Modifier::BOLD);
         }
         if self.italic {
-            style = style.add_modifier(Modifier::ITALIC);
+            style = emphasis(style);
         }
         if self.strike {
             style = style.add_modifier(Modifier::CROSSED_OUT);
@@ -631,12 +664,7 @@ pub(crate) mod tests {
                 .add_modifier
                 .contains(Modifier::BOLD)
         );
-        assert!(
-            styled(&lines, "then")
-                .style
-                .add_modifier
-                .contains(Modifier::ITALIC)
-        );
+        assert_eq!(styled(&lines, "then").style, emphasis(Style::default()));
         assert_eq!(styled(&lines, "fmt").style.fg, Some(PEACH));
         assert!(
             styled(&lines, "not")
@@ -688,15 +716,33 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn italic_only_where_the_terminal_draws_it() {
+        assert!(italics(Some("xterm-kitty")));
+        assert!(italics(Some("tmux-256color")));
+        assert!(italics(None));
+        assert!(!italics(Some("screen-256color")));
+        assert!(!italics(Some("screen")));
+    }
+
+    #[test]
     fn quotes_and_rules() {
-        let lines = markdown_lines("> quoted *words*\n\n---", 12);
-        assert_eq!(text(&lines), ["│ quoted", "│ words", "", "────────────"]);
-        assert!(
-            styled(&lines, "quoted")
-                .style
-                .add_modifier
-                .contains(Modifier::ITALIC)
+        let lines = markdown_lines("> quoted *words* `code`\n\n---", 12);
+        assert_eq!(
+            text(&lines),
+            ["▎ quoted", "▎ words code", "", "────────────"]
         );
+        // A quote is a dim bar and muted text: no background, no italic of
+        // its own (tmux draws italic reversed in a `screen` terminal).
+        let quoted = styled(&lines, "quoted").style;
+        assert_eq!(quoted, Style::default().fg(MUTED));
+        assert_eq!(styled(&lines, "▎ ").style, dim());
+        assert_eq!(
+            styled(&lines, "words").style,
+            emphasis(Style::default()).fg(MUTED)
+        );
+        let code = styled(&lines, "code").style;
+        assert_eq!((code.fg, code.bg), (Some(PEACH), None));
+        assert!(!code.add_modifier.contains(Modifier::REVERSED));
     }
 
     #[test]

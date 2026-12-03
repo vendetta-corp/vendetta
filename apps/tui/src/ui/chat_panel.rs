@@ -162,28 +162,24 @@ impl App {
     /// The selected agent's chat in the preview's place.
     pub(super) fn draw_chat_panel(&mut self, frame: &mut Frame, rect: Rect) {
         let only = self.chat_only();
-        let title = if self.chat_typing {
-            format!(" Chat · {} return ", self.preview_return_keys())
-        } else if only.is_some() {
-            format!(
-                " Chat · {} write ",
-                self.config.keys.label(Action::PreviewEnter)
-            )
+        // Its keys under the transcript, dim, as the switcher's footer shows them.
+        let write = self.config.keys.label(Action::PreviewEnter);
+        let idle = if only.is_some() {
+            format!("{write} write")
         } else {
             format!(
-                " Chat · {} write · {} terminal ",
-                self.config.keys.label(Action::PreviewEnter),
+                "{write} write · {} terminal",
                 self.config.keys.label(Action::PreviewChat)
             )
         };
+        let hints = (idle, format!("{} return", self.preview_return_keys()));
         let block = Block::default()
             .borders(Borders::ALL)
             .border_style(Style::default().fg(if self.chat_typing {
                 GREEN
             } else {
                 Color::Rgb(69, 71, 90)
-            }))
-            .title(title);
+            }));
         let mut inner = block.inner(rect);
         frame.render_widget(block, rect);
         self.preview_area = inner;
@@ -199,7 +195,7 @@ impl App {
             inner.height = inner.height.saturating_sub(1);
         }
         if let Some(chats) = self.chats.as_mut() {
-            chats.draw_panel(frame, inner, &self.icons);
+            chats.draw_panel(frame, inner, &self.icons, hints);
         }
     }
 }

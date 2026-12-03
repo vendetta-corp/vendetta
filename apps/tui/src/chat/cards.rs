@@ -181,7 +181,7 @@ pub(crate) fn question_card(
         }
     }
     for extra in &page.extras {
-        card.text(extra, dim().add_modifier(Modifier::ITALIC));
+        card.text(extra, dim());
     }
     if buttons && !page.actions.is_empty() {
         let numbered: Vec<_> = page
@@ -301,7 +301,7 @@ pub(crate) fn approval_card(
             }
         }
         if let Some(reason) = &shown.reason {
-            card.text(reason, dim().add_modifier(Modifier::ITALIC));
+            card.text(reason, dim());
         }
     }
     let mut choices = Vec::new();
@@ -446,7 +446,7 @@ pub(crate) fn answered_card(
             if let Some(custom) = &item.custom {
                 card.text(
                     &format!("→ “{custom}”"),
-                    Style::default().add_modifier(Modifier::ITALIC),
+                    super::markdown::emphasis(Style::default()),
                 );
             }
             if item.choices.is_empty() && item.custom.is_none() {

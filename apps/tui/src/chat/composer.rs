@@ -345,7 +345,7 @@ impl Composer {
             let first = quote.lines().next().unwrap_or("");
             lines.push(Line::from(vec![
                 Span::styled(lead, Style::default().fg(BLUE)),
-                Span::styled(clip(first, room), dim().add_modifier(Modifier::ITALIC)),
+                Span::styled(clip(first, room), dim()),
             ]));
         }
         let inner = width.saturating_sub(2);
