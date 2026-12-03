@@ -98,18 +98,20 @@ min_width = 60
         # server it binds a key in; its config below names one. The live server
         # (--socket) needs them from the owner's own config (docs/install.md).
         startup = [] if args.socket else ['-f', '/dev/null']
-        pane = tmux(*startup, 'new-session', '-d', '-s', name, '-n', 'terminal-fixture',
+        state = temp / 'state'
+        journal = state / 'vendetta/history'
+        journal.mkdir(parents=True)
+        # Its panes' processes report to the owned worker's state; another state's agents are never listed.
+        own_state = ['-e', f'XDG_STATE_HOME={state}']
+        pane = tmux(*startup, 'new-session', '-d', '-s', name, '-n', 'terminal-fixture', *own_state,
                     '-x', '180', '-y', '48', '-P', '-F', '#{pane_id}',
                     'python3', str(fixture), str(received))
         owned = True
         socket = tmux('display-message', '-p', '-t', pane, '#{socket_path}')
         session = tmux('display-message', '-p', '-t', pane, '#{session_id}')
         second_log = temp / 'second'
-        second = tmux('new-window', '-d', '-t', session + ':', '-n', 'second-fixture',
+        second = tmux('new-window', '-d', '-t', session + ':', '-n', 'second-fixture', *own_state,
                       '-P', '-F', '#{pane_id}', 'python3', str(fixture), str(second_log))
-        state = temp / 'state'
-        journal = state / 'vendetta/history'
-        journal.mkdir(parents=True)
 
         def process_start(pid):
             return Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[19]
@@ -216,7 +218,7 @@ min_width = 60
         master_agent = temp / 'codex'
         master_agent.write_text("import ctypes, signal\nctypes.CDLL(None).prctl(15, b'codex', 0, 0, 0)\n"
                                 "while True: signal.pause()\n")
-        other = tmux('new-session', '-d', '-s', other_session, '-P', '-F', '#{session_id}',
+        other = tmux('new-session', '-d', '-s', other_session, *own_state, '-P', '-F', '#{session_id}',
                      *([] if args.socket else ['-c', str(owned_worker.master_directory(env, make=True))]),
                      'python3', str(master_agent))
         tmux('switch-client', '-c', client, '-t', other)
