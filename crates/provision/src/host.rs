@@ -1,0 +1,213 @@
+//! Host provisioners: what makes a whole host, a VM with a worker on it that
+//! joins the owner's coordinator (docs/plugins.md, "Writing a host
+//! provisioner"; Forgejo #61, #62). The same program as a sandbox provisioner
+//! answers these as `vendetta-provision-NAME host REQUEST`, framed as a sandbox
+//! call: one request, one answer, bounded by its deadline, nothing retried.
+
+use crate::{Status, Terminal};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{collections::BTreeMap, time::Duration};
+
+/// A call a provisioner does not make, such as `save_command` on a VM
+/// runtime or `host` on a container runtime: the error's first word.
+pub const NOT_SUPPORTED: &str = "not_supported";
+
+/// What `create` hands the new host's worker to join the coordinator. The
+/// code is single use and short-lived; it goes on the host's seed disk
+/// (0600), never an argv, an environment, or a log.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Enroll {
+    /// The coordinator's public URL, as `vendetta coordinator join` takes it.
+    pub url: String,
+    pub code: String,
+    /// The worker's name in the fleet.
+    pub worker_name: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+}
+
+impl std::fmt::Debug for Enroll {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Enroll")
+            .field("url", &self.url)
+            .field("code", &"<redacted>")
+            .field("worker_name", &self.worker_name)
+            .field("tags", &self.tags)
+            .finish()
+    }
+}
+
+/// A host to make: its VM's sizes and image, and how its worker enrolls.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HostSpec {
+    /// The VM's name and hostname, `a-z 0-9 -`.
+    pub name: String,
+    /// The container image the host's disk is made from (the `host` target).
+    pub image: String,
+    pub cpus: u32,
+    /// RAM, as `[vms] memory` writes it (`"4g"`).
+    pub memory: String,
+    /// The OS disk's most, thin (`"40G"`).
+    pub disk: String,
+    /// The worker's config, written as `~/.config/vendetta/config.toml`
+    /// inside before its first start: `[claude] login = "coordinator"` and,
+    /// for a micro VM host, `[sandboxes] runtime = "none"`.
+    pub config: String,
+    pub enroll: Enroll,
+}
+
+/// A host provisioner's calls.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(
+    tag = "method",
+    content = "params",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+pub enum HostRequest {
+    /// What it can make here: [`HostDescription`].
+    Describe,
+    /// Every host it made: `{NAME: HostInfo}`.
+    Hosts,
+    /// Makes the disks and the seed and starts the VM; `null`.
+    Create {
+        spec: HostSpec,
+    },
+    Start {
+        name: String,
+    },
+    Stop {
+        name: String,
+    },
+    /// A new OS disk on `image`'s base, the home disk kept; `null`.
+    Update {
+        name: String,
+        image: String,
+    },
+    /// The VM and every disk of it; `null`.
+    Destroy {
+        name: String,
+    },
+    /// `{argv}`: a command inside as `user` (`root` unless named), on a
+    /// terminal with `terminal`'s variables when given.
+    ExecCommand {
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        user: Option<String>,
+        command: Vec<String>,
+        terminal: Option<Terminal>,
+    },
+}
+
+impl HostRequest {
+    pub fn method(&self) -> &'static str {
+        match self {
+            Self::Describe => "describe",
+            Self::Hosts => "hosts",
+            Self::Create { .. } => "create",
+            Self::Start { .. } => "start",
+            Self::Stop { .. } => "stop",
+            Self::Update { .. } => "update",
+            Self::Destroy { .. } => "destroy",
+            Self::ExecCommand { .. } => "exec_command",
+        }
+    }
+}
+
+/// One host call, as [`crate::Call`] is a sandbox one.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HostCall {
+    #[serde(flatten)]
+    pub request: HostRequest,
+    /// `[vms]`, as for a VM sandbox call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<Value>,
+    pub deadline_ms: u64,
+}
+
+impl HostCall {
+    pub fn deadline(&self) -> Duration {
+        Duration::from_millis(self.deadline_ms)
+    }
+}
+
+/// Bytes of the VM folder: allocated, the budget, and what the budget and
+/// the filesystem's floor leave for new disks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Budget {
+    pub used: u64,
+    pub total: u64,
+    pub free: u64,
+}
+
+/// What a host provisioner can make here.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostDescription {
+    /// `vm`, `microvm`: one per provisioner today.
+    pub kinds: Vec<String>,
+    /// Whether it can run VMs here, and why not.
+    pub support: crate::VmSupport,
+    /// This host's CPUs and RAM in bytes, the most one host may take.
+    pub max_cpus: u32,
+    pub max_memory: u64,
+    pub budget: Budget,
+}
+
+/// A host it made, as `hosts` lists it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostInfo {
+    pub status: Status,
+    pub cpus: u32,
+    /// RAM in bytes.
+    pub memory: u64,
+    /// The OS disk's most, and what its disks hold now, in bytes.
+    pub disk: u64,
+    pub disk_used: u64,
+    /// The image id its OS disk was made from.
+    pub image: String,
+    /// Its worker joined: the seed's enrollment ran and was removed.
+    pub enrolled: bool,
+}
+
+/// `hosts`'s answer.
+pub type Hosts = BTreeMap<String, HostInfo>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn host_calls_frame_as_sandbox_calls_do() {
+        let call = HostCall {
+            request: HostRequest::Stop { name: "lab".into() },
+            settings: None,
+            deadline_ms: 30_000,
+        };
+        let text = serde_json::to_string(&call).unwrap();
+        assert_eq!(
+            text,
+            r#"{"method":"stop","params":{"name":"lab"},"deadline_ms":30000}"#
+        );
+        assert_eq!(serde_json::from_str::<HostCall>(&text).unwrap(), call);
+        let describe = r#"{"method":"describe","deadline_ms":1}"#;
+        assert_eq!(
+            serde_json::from_str::<HostCall>(describe).unwrap().request,
+            HostRequest::Describe
+        );
+    }
+
+    #[test]
+    fn an_enrollment_code_never_prints() {
+        let enroll = Enroll {
+            url: "https://coordinator.example".into(),
+            code: "SECRETCODE".into(),
+            worker_name: "lab".into(),
+            tags: vec![],
+        };
+        assert!(!format!("{enroll:?}").contains("SECRETCODE"));
+    }
+}

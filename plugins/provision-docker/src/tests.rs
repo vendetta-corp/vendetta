@@ -274,7 +274,8 @@ fn both_runtimes_describe_their_platform_in_gos_names() {
         parse_description("linux\tx86_64\n"),
         Some(Description {
             os: "linux".into(),
-            arch: "amd64".into()
+            arch: "amd64".into(),
+            ..Description::default()
         })
     );
     assert_eq!(

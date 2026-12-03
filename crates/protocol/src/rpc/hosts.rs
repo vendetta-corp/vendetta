@@ -1,0 +1,186 @@
+//! Hosts a worker makes as VMs, and the VM sandbox runtimes (Forgejo #59-#62,
+//! docs/dev/plans/vms.md). Track D registers each in its group's `schemas()`
+//! and docs/protocol.md once the worker serves it; until then these are the
+//! shapes the tracks code against.
+
+use super::{people::JobStarted, request};
+use serde::{Deserialize, Serialize};
+
+/// A host made while agents of its worker run.
+pub const HOST_BUSY: &str = "host_busy";
+/// A provisioned host's worker asked for a synced credential or a lease.
+pub const PROVISIONED_HOST: &str = "provisioned_host";
+/// Making a host on a worker joined to no coordinator.
+pub const HOST_NEEDS_COORDINATOR: &str = "host_needs_coordinator";
+
+/// A VM's sizes; each left out takes the `[vms]` default.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VmSize {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpus: Option<u32>,
+    /// `"4g"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory: Option<String>,
+    /// The OS disk's most, thin: `"40G"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk: Option<String>,
+}
+
+/// The VM folder's bytes: allocated, the budget, and what is left for new
+/// disks under both the budget and the filesystem's floor.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
+pub struct VmBudget {
+    pub used: u64,
+    pub total: u64,
+    pub free: u64,
+}
+
+/// One kind this worker can make, or why not.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct VmKind {
+    /// `vm` or `microvm`.
+    pub kind: String,
+    pub available: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// The `[vms]` defaults, all three set.
+    pub defaults: VmSize,
+}
+
+// Sandbox runtimes
+
+/// The runtimes a new sandbox project can take here, for New Sandbox
+/// Project's choice.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SandboxRuntimes {}
+
+request!(SandboxRuntimes = "sandbox_runtimes" => SandboxRuntimeList);
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct SandboxRuntimeList {
+    /// The container runtime first, then `vm` and `microvm`.
+    pub runtimes: Vec<SandboxRuntime>,
+    pub budget: VmBudget,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct SandboxRuntime {
+    /// The provisioner's name, as `sandbox_project_create`'s `runtime` and
+    /// `[sandboxes] runtime` take it: `docker`, `podman`, `vm`, `microvm`.
+    pub runtime: String,
+    /// What the apps call it: `container`, `vm`, or `microvm`.
+    pub kind: String,
+    pub available: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// `[sandboxes] runtime` names it.
+    pub default: bool,
+    /// A VM runtime's `[vms]` defaults.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub defaults: Option<VmSize>,
+}
+
+// Hosts
+
+/// What this worker can make: the kinds, their defaults, the budget, and
+/// whether it can enroll one (joined to a coordinator).
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HostOptions {}
+
+request!(HostOptions = "host_options" => HostOptionList);
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct HostOptionList {
+    pub kinds: Vec<VmKind>,
+    pub budget: VmBudget,
+    /// Joined to a coordinator, which `host_create` needs.
+    pub can_enroll: bool,
+}
+
+/// The hosts this worker made.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HostList {}
+
+request!(HostList = "host_list" => Hosts);
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Hosts {
+    pub hosts: Vec<HostEntry>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct HostEntry {
+    pub name: String,
+    /// `vm` or `microvm`.
+    pub kind: String,
+    /// `running`, `stopped`, `busy`, `creating`, `updating`, or `missing`
+    /// (recorded, but its provisioner has no such VM).
+    pub state: String,
+    pub cpus: u32,
+    /// Bytes.
+    pub memory: u64,
+    pub disk: u64,
+    pub disk_used: u64,
+    /// The fleet's id of its worker, once it joined.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker_id: Option<String>,
+    /// Its worker is linked to the coordinator now.
+    pub linked: bool,
+}
+
+/// Makes a host as a job: steps `image`, `disks`, `boot`, `enroll`,
+/// `linked`. Refused `host_needs_coordinator` on a worker joined to none.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HostCreate {
+    /// Its VM's and its worker's name, `a-z 0-9 -`.
+    pub name: String,
+    /// `vm` or `microvm`.
+    pub kind: String,
+    #[serde(default)]
+    pub size: VmSize,
+    /// Its worker's `[worker] tags`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+}
+
+request!(HostCreate = "host_create" => JobStarted);
+
+/// A made host, by name: `host_start`, `host_stop`, `host_update` (a new OS
+/// disk on this install's image, the home disk kept), and `host_destroy`
+/// (refused `host_busy`, naming the agents, while any of its worker runs).
+macro_rules! host_job {
+    ($name:ident = $method:literal) => {
+        #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+        #[serde(deny_unknown_fields)]
+        pub struct $name {
+            pub name: String,
+        }
+        request!($name = $method => JobStarted);
+    };
+}
+
+host_job!(HostStart = "host_start");
+host_job!(HostStop = "host_stop");
+host_job!(HostUpdate = "host_update");
+host_job!(HostDestroy = "host_destroy");
+
+/// An invite for a host this worker makes, asked of the coordinator over the
+/// worker's link (owner rights only). The coordinator marks the worker that
+/// joins with it `provisioned_by` this worker: it never seals a synced
+/// credential to it nor grants it a lease (`provisioned_host`).
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CoordinatorInviteFor {
+    pub name: String,
+    /// The asking worker's id.
+    pub provisioned_by: String,
+}
+
+request!(CoordinatorInviteFor = "coordinator_invite_for" => super::coordinator::Invitation);

@@ -115,6 +115,7 @@ fn parse_description(text: &str) -> Option<Description> {
     (!os.is_empty() && !arch.is_empty()).then(|| Description {
         os: os.to_ascii_lowercase(),
         arch: arch_name(arch),
+        ..Description::default()
     })
 }
 

@@ -1,0 +1,13 @@
+[package]
+name = "vendetta-vm"
+version = "0.1.0"
+edition = "2024"
+description = "What Vendetta's VM provisioners share: disks, images, the seed, the budget, and the guest agent's wire"
+license = "AGPL-3.0-only"
+
+[dependencies]
+anyhow.workspace = true
+libc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+vendetta-provision = { path = "../provision" }

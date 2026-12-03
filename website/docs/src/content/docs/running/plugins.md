@@ -2,7 +2,7 @@
 title: "Plugins"
 description: "A plugin is a separate program that the worker starts, keeps running, and stops with itself."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/plugins.md"
-lastUpdated: 2026-12-03
+lastUpdated: 2026-12-04
 lead: false
 ---
 
@@ -1115,7 +1115,7 @@ goes to the caller's. Nothing is retried.
 |---|---|---|
 | `setup` | `person` | `null`: what the runtime needs once per project, such as Podman's restart unit (never for a person) |
 | `image_user` | | `{uid, gid}`, the image's user inside |
-| `describe` | | `{os, workstation}`: what its sandboxes run, in Go's names (`linux`, `amd64`, `arm64`); an SSH host answers for itself |
+| `describe` | | `{os, workstation, no_binds?, vm?}`: what its sandboxes run, in Go's names (`linux`, `amd64`, `arm64`); an SSH host answers for itself. A VM runtime adds `no_binds: true` (its `spec.binds` stay empty and the core copies in what it would bind, as for an SSH host, keeping this host's image) and `vm: {available, reason?}` |
 | `containers` | `names` | `{NAME: {status, image, labels}}` for those that exist; `status` is `running`, `stopped`, or `busy` |
 | `stats` | `running`, `sized` | `{NAME: {cpu?, memory?, memory_limit?, disk?}}`: each running one's CPU in cores busy and memory and its limit in bytes, and each sized one's writable layer in bytes; one it cannot read is left out |
 | `create` | `spec` | `null`: makes and starts the container `spec` describes |
@@ -1165,3 +1165,35 @@ mode and `provision-ssh` an SSH host's runtime. A sandbox on an SSH host gets no
 in what a local one mounts (`exec_command` as root, a tar on stdin) and moves the image
 with `save_command` into the host's `load_command`, each layer the host's `images` already
 list sent as an empty file of its name, which both runtimes' `load` take from their own.
+
+## Writing a host provisioner
+
+A host provisioner makes whole hosts: a VM with a worker on it that joins your
+[coordinator](/running/coordinator/). It is the same program as a sandbox provisioner, answering
+`vendetta-provision-NAME host REQUEST` with the same framing (one JSON request as the
+argument, one answer on stdout, `deadline_ms`, nothing retried). A provisioner that makes
+no hosts answers `{"error":"not_supported: …"}`.
+
+```json
+{"method":"stop","params":{"name":"lab"},"deadline_ms":30000}
+```
+
+| Method | Params | Answer |
+|---|---|---|
+| `describe` | | `{kinds, support: {available, reason?}, max_cpus, max_memory, budget: {used, total, free}}` |
+| `hosts` | | `{NAME: {status, cpus, memory, disk, disk_used, image, enrolled}}`, bytes; `status` as `containers` says it |
+| `create` | `spec` | `null`: its disks, its seed, and the VM, started |
+| `start`, `stop` | `name` | `null` |
+| `update` | `name`, `image` | `null`: a new OS disk from `image`, the host's home disk kept |
+| `destroy` | `name` | `null`: the VM and all its disks |
+| `exec_command` | `name`, `user`, `command`, `terminal` | `{argv}`: a command inside, `root` unless `user` names another |
+
+A `spec` is `name` (also the hostname), `image`, `cpus`, `memory`, `disk`, `config` (the
+worker's `config.toml`, written inside before its first start), and `enroll`: `url`,
+`code`, `worker_name`, and `tags`, which the host's first boot passes to `vendetta
+coordinator join` and then deletes. The code is single use; it goes on a disk only the VM
+reads, never in an argv, an environment, or a log. Each call carries `[vms]` as
+`settings`.
+
+Rust provisioners implement `Provisioner::host` beside `call`; [crates/provision](https://github.com/vendetta-sh/vendetta/blob/main/crates/provision/src/host.rs)
+holds the wire types.
