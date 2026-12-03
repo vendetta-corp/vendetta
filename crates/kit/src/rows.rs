@@ -56,6 +56,25 @@ pub struct QuestionThread {
     pub receipt: Option<Message>,
 }
 
+impl Ending {
+    /// As a resolved question's line says it: "Question · answered".
+    pub fn name(self) -> &'static str {
+        match self {
+            Ending::Answered => "answered",
+            Ending::Cancelled => "cancelled",
+            Ending::Resolved => "resolved",
+        }
+    }
+}
+
+/// A folded run of in-between responses, as its row says it: "3 in-between responses".
+pub fn folded_label(count: usize) -> String {
+    match count {
+        1 => "1 in-between response".to_owned(),
+        count => format!("{count} in-between responses"),
+    }
+}
+
 impl QuestionThread {
     /// The menus, oldest first.
     pub fn menus(&self) -> impl Iterator<Item = &Message> {

@@ -35,6 +35,18 @@ pub fn tokens(count: i64) -> String {
     }
 }
 
+/// A file's size as the apps show it beside its name: "512 B", "1.5 KB", "3.2 MB".
+pub fn file_size(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if bytes < 1024 * 1024 {
+        format!("{:.1} KB", bytes as f64 / KB)
+    } else {
+        format!("{:.1} MB", bytes as f64 / KB / KB)
+    }
+}
+
 /// How long until a time: "2h 14m", "3d 4h", "12m", or "now" within a minute.
 #[cfg_attr(feature = "ffi", uniffi::export(name = "words_countdown"))]
 pub fn countdown(at_ms: i64, now_ms: i64) -> String {
