@@ -190,6 +190,29 @@ fn ctrl_x_interrupts_a_running_turn_and_asks_before_stopping_an_idle_agent() {
 }
 
 #[test]
+fn an_unanswered_interrupt_reads_stopping_and_goes_once() {
+    let mut view = view(&fixture("sync.json")[..1]);
+    view.open_chat("t1");
+    view.model.outbox.clear();
+    view.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+    let request = view.model.outbox[0]["request"].clone();
+    let header = drawn(&mut view, 120, 30)
+        .into_iter()
+        .find(|line| line.contains("Stopping…"))
+        .expect("the header reads Stopping");
+    assert!(!header.contains("Ctrl+X stop"), "{header}");
+    // Another Ctrl+X sends nothing while the first is unanswered.
+    view.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+    assert_eq!(view.model.outbox.len(), 1);
+    view.model.apply(Incoming::Frame(
+        json!({"type": "agents_result", "request": request, "ok": true, "value": {}}),
+    ));
+    let lines = drawn(&mut view, 120, 30);
+    assert!(!lines.iter().any(|line| line.contains("Stopping…")));
+    assert!(lines.iter().any(|line| line.contains("Ctrl+X stop")));
+}
+
+#[test]
 fn rename_and_delete_go_through_agents_requests_after_asking() {
     let mut view = view(&fixture("sync.json")[..1]);
     view.open_chat("t2");

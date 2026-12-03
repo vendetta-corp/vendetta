@@ -810,7 +810,10 @@ impl ChatView {
             return;
         }
         if chat.state == AgentState::Running && chat.stopping_ms.is_none() {
-            self.model.interrupt(topic);
+            // One interrupt at a time, as the apps' Stop waits for its answer.
+            if !self.model.interrupting(topic) {
+                self.model.interrupt(topic);
+            }
         } else if chat.state != AgentState::Exited {
             self.dialog = Some(Dialog::Stop {
                 topic: topic.to_owned(),
@@ -1251,8 +1254,12 @@ impl ChatView {
             ),
         ];
         let unreachable = self.model.unreachable(topic).is_some();
-        let doing =
-            list::doing(topic, unreachable, now).unwrap_or_else(|| topic.state.label().to_owned());
+        let interrupting = self.model.interrupting(&topic.id);
+        let doing = match list::doing(topic, unreachable, now) {
+            // Until Vendetta answers the interrupt, as the apps' Stop reads.
+            Some(_) if interrupting && topic.state == AgentState::Running => "Stopping…".into(),
+            doing => doing.unwrap_or_else(|| topic.state.label().to_owned()),
+        };
         spans.push(Span::styled(
             format!("  {doing}"),
             Style::default().fg(MUTED),
@@ -1269,7 +1276,11 @@ impl ChatView {
                 Style::default().fg(MUTED),
             ));
         }
-        if topic.state == AgentState::Running && !unreachable && topic.shared.is_none() {
+        if topic.state == AgentState::Running
+            && !unreachable
+            && topic.shared.is_none()
+            && !interrupting
+        {
             spans.push(Span::styled("  Ctrl+X stop", Style::default().fg(MUTED)));
         }
         Line::from(spans)
