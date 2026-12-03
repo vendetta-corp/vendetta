@@ -113,9 +113,9 @@ pub(crate) const CANCEL_WAITING: &str = "n:cancel";
 
 /// The owner's own message's entries, as the apps' menu has them: Send now
 /// while it waits on a `working` agent, Cancel while Vendetta can still keep
-/// it back, Send again on a failed or refused send (not one with files, which
-/// are not kept), and Discard on a failed one.
-pub(crate) fn own_entries(message: &Message, working: bool) -> Vec<Entry> {
+/// it back, Send again on a failed or refused send that can go `again` as it
+/// was, and Discard on a failed one.
+pub(crate) fn own_entries(message: &Message, working: bool, again: bool) -> Vec<Entry> {
     let entry = |label: &str, act| Entry {
         label: label.into(),
         act,
@@ -134,7 +134,7 @@ pub(crate) fn own_entries(message: &Message, working: bool) -> Vec<Entry> {
             out.push(entry("Cancel · it is never sent", Act::Cancel));
         }
     }
-    if message.offers_send_again() && message.blobs.is_empty() && message.resend_text().is_some() {
+    if again {
         out.push(entry("Send again", Act::SendAgain));
     }
     if failed && message.client_id.is_some() {

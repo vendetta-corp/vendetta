@@ -112,9 +112,9 @@ pub(crate) struct Model {
     sending: HashMap<String, outgoing::Sending>,
     /// What each send leaves to do once taken or refused, by client ID.
     leftover: HashMap<String, outgoing::Leftover>,
-    /// The chats and tasks the newest sends named, by client ID, for Send again;
-    /// in memory only, at most `outgoing::MENTIONS_KEPT`.
-    mentioned: std::collections::VecDeque<(String, Vec<(String, String)>)>,
+    /// The files and mentions of the newest sends, by client ID, for Send
+    /// again while the chooser runs: at most `outgoing::SENDS_KEPT`.
+    resendable: std::collections::VecDeque<(String, outgoing::Resend)>,
     /// The files behind the owner's own messages' local blobs, by blob ID.
     local_files: HashMap<String, std::path::PathBuf>,
     /// Blobs fetched to open or preview, by blob ID.
@@ -164,7 +164,7 @@ impl Model {
             requests: HashMap::new(),
             sending: HashMap::new(),
             leftover: HashMap::new(),
-            mentioned: std::collections::VecDeque::new(),
+            resendable: std::collections::VecDeque::new(),
             local_files: HashMap::new(),
             fetching: HashMap::new(),
             opening_media: HashSet::new(),

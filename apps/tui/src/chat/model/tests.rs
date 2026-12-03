@@ -352,7 +352,8 @@ fn a_photo_goes_inline_and_a_video_uploads_in_pieces_before_the_send() {
             {"kind": "video", "mime": "video/mp4", "file_name": "clip.mp4", "upload": upload}]})
         ]
     );
-    // Taken: its upload goes, and the clipboard image's copy.
+    // Taken: its upload goes; the clipboard image's copy stays for Send
+    // again while the chooser runs, as the worker may still refuse it.
     model.apply(Incoming::Frame(
         json!({"type": "sent", "client_id": client, "id": "130"}),
     ));
@@ -360,7 +361,7 @@ fn a_photo_goes_inline_and_a_video_uploads_in_pieces_before_the_send() {
         sent(&mut model),
         [json!({"type": "upload_cancel", "upload": upload})]
     );
-    assert!(!photo.path.exists());
+    assert!(photo.path.exists());
 }
 
 #[test]
@@ -502,4 +503,56 @@ fn send_again_reuses_a_failed_sends_id_and_discard_drops_it() {
     model.discard_failed(&failed);
     assert!(model.chat.find_local(&client).is_none());
     assert!(sent(&mut model).is_empty());
+}
+
+#[test]
+fn send_again_takes_the_files_it_kept_and_names_what_a_refused_one_named() {
+    use crate::chat::attach::Attachment;
+    let mut model = online(&fixture("sync.json")[..1]);
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("notes.txt");
+    std::fs::write(&path, "kale").unwrap();
+    let file = Attachment::from_path(&path).unwrap();
+    let client = model
+        .send("t1", "see attached", None, std::slice::from_ref(&file), &[])
+        .unwrap();
+    sent(&mut model);
+    model.apply(Incoming::Frame(
+        json!({"type": "send_failed", "client_id": client, "message": "Not sent"}),
+    ));
+    let failed = model.chat.find_local(&client).cloned().unwrap();
+    assert!(model.can_send_again(&failed));
+    model.send_again(&failed);
+    let out = sent(&mut model);
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert_eq!(out[0]["client_id"], json!(client));
+    assert_eq!(out[0]["attachments"][0]["file_name"], "notes.txt");
+    // Discarded, its files go: another failed copy of it can't go again.
+    model.apply(Incoming::Frame(
+        json!({"type": "send_failed", "client_id": client, "message": "Not sent"}),
+    ));
+    let failed = model.chat.find_local(&client).cloned().unwrap();
+    model.discard_failed(&failed);
+    assert!(!model.can_send_again(&failed));
+
+    // A refused message from before a restart: what its references block
+    // names goes again, the agent by its chat here.
+    let key = "boot|omp|42|9|session-t2";
+    let block = format!(
+        "ask @Errands\n\nVendetta references:\n- @Errands: Vendetta agent, conversation_key {key}"
+    );
+    let (_, links) = vendetta_kit::mentions::shown(&block).unwrap();
+    let hash = links[0].link.rsplit('/').next().unwrap().to_owned();
+    model.chat.state.topics.get_mut("t2").unwrap().conversation = Some(hash);
+    let mut refused = vendetta_kit::models::Message::from_json(json!({
+        "id": "900", "topic": "t1", "from": "owner", "ts": 1, "kind": "text", "format": "markdown",
+        "text": block, "client_id": "gone"}))
+    .unwrap();
+    refused.delivery = Some(vendetta_kit::models::Delivery::Rejected);
+    assert!(model.can_send_again(&refused));
+    model.send_again(&refused);
+    let out = sent(&mut model);
+    assert_eq!(out[0]["text"], "ask @Errands");
+    assert_eq!(out[0]["mentions"], json!([{"kind": "agent", "id": "t2"}]));
+    assert_ne!(out[0]["client_id"], "gone");
 }

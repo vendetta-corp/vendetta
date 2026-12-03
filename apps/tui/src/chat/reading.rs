@@ -47,7 +47,8 @@ impl ChatView {
             .and_then(|topic| self.model.topic(topic))
             .is_some_and(|topic| self.model.state_of(topic) == Some(AgentState::Running));
         let mut entries = actions::entries(&message, actions::opens_here());
-        entries.extend(actions::own_entries(&message, working));
+        let again = self.model.can_send_again(&message);
+        entries.extend(actions::own_entries(&message, working, again));
         self.menu = Some(Menu {
             entries,
             message: message.id,

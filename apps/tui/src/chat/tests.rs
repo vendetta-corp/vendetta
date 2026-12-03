@@ -1016,8 +1016,9 @@ fn own_messages_offer_send_now_cancel_send_again_and_discard() {
         message.delivery = Some(delivery);
         message
     };
+    let model = super::model::Model::new(None);
     let labels = |message: &Message, working| -> Vec<String> {
-        actions::own_entries(message, working)
+        actions::own_entries(message, working, model.can_send_again(message))
             .into_iter()
             .map(|e| e.label)
             .collect()
@@ -1037,7 +1038,7 @@ fn own_messages_offer_send_now_cancel_send_again_and_discard() {
     assert_eq!(labels(&failed, false), ["Send again", "Discard"]);
     let refused = own(Delivery::Rejected, json!({}));
     assert_eq!(labels(&refused, false), ["Send again"]);
-    // Files are not kept to send again.
+    // Files this run no longer holds can't go again.
     let with_file = own(
         Delivery::Failed,
         json!({"kind": "document", "blobs": [{"id": "b", "mime": "text/plain", "size": 3}]}),
