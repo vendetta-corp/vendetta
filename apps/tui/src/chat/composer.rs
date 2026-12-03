@@ -157,6 +157,13 @@ impl Composer {
     fn remove_chip(&mut self, at: usize) -> Attachment {
         let removed = self.attachments.remove(at);
         removed.discard();
+        // `@Photo N` names attachments by place: the removed one's name goes,
+        // and those after it count one lower.
+        let renamed = mentions::photo_removed(&self.text, at as u32 + 1);
+        if renamed != self.text {
+            self.text = renamed;
+            self.cursor = self.text.len();
+        }
         // The next chip stays picked, or the one before the last.
         self.chip = match self.chip {
             Some(_) if !self.attachments.is_empty() => Some(at.min(self.attachments.len() - 1)),
@@ -206,16 +213,51 @@ impl Composer {
         mentions::typing(&self.text[..self.cursor])
     }
 
-    /// The agents and tasks the message names, kind and ID, once each.
+    /// What the message names, kind and ID, once each: the agents and tasks
+    /// picked, then its own photos named `@Photo N`, typed or picked. People
+    /// make it a note instead (`people_named`).
     pub(crate) fn references(&self) -> Vec<(&'static str, String)> {
-        let named: Vec<(&str, &str, &str)> = self
+        let picked: Vec<&Mention> = self
             .mentioned
+            .iter()
+            .filter(|m| matches!(m.kind, "agent" | "task"))
+            .collect();
+        let named: Vec<(&str, &str, &str)> = picked
             .iter()
             .map(|m| (m.kind, m.id.as_str(), m.name.as_str()))
             .collect();
-        mentions::references(&self.text, &named)
+        let mut out: Vec<(&'static str, String)> = mentions::references(&self.text, &named)
             .into_iter()
-            .map(|at| (self.mentioned[at].kind, self.mentioned[at].id.clone()))
+            .map(|at| (picked[at].kind, picked[at].id.clone()))
+            .collect();
+        let photos: Vec<u32> = self
+            .attachments
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| a.kind == attach::Kind::Photo)
+            .map(|(at, _)| at as u32 + 1)
+            .collect();
+        out.extend(
+            mentions::photo_references(&self.text, &photos)
+                .into_iter()
+                .map(|number| ("photo", number.to_string())),
+        );
+        out
+    }
+
+    /// The message's photos as the @ menu offers them, by their place among
+    /// its attachments.
+    pub(crate) fn photo_mentions(&self) -> Vec<Mention> {
+        self.attachments
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| a.kind == attach::Kind::Photo)
+            .map(|(at, a)| Mention {
+                kind: "photo",
+                id: (at + 1).to_string(),
+                name: mentions::photo_name(at as u32 + 1),
+                details: vec![a.name.clone()],
+            })
             .collect()
     }
 
@@ -237,7 +279,10 @@ impl Composer {
         self.text = format!("{before}{after}");
         self.cursor = before.len();
         self.mention_active = 0;
-        self.mentioned.push(mention);
+        // A photo's or person's name stands for itself in the text.
+        if matches!(mention.kind, "agent" | "task") {
+            self.mentioned.push(mention);
+        }
         ComposerAction::Changed
     }
 
@@ -828,7 +873,7 @@ impl Composer {
         let mut lines: Vec<Line<'static>> = Vec::new();
         if matches.is_empty() {
             let words = if term.is_empty() {
-                "No agents or tasks to mention".to_owned()
+                "Nothing to mention".to_owned()
             } else {
                 format!("Nothing matches “{term}”")
             };
@@ -1475,5 +1520,44 @@ mod tests {
                 "  seven",
             ]
         );
+    }
+
+    #[test]
+    fn photos_are_named_by_place_and_renumbered_when_one_goes() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str, bytes: &[u8]| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            Attachment::from_path(&path).unwrap()
+        };
+        let png = b"\x89PNG\r\n\x1a\nphoto";
+        let keys = ChatKeys::default();
+        let mut composer = Composer::default();
+        composer
+            .attach(vec![
+                file("a.png", png),
+                file("notes.txt", b"words"),
+                file("b.png", png),
+            ])
+            .unwrap();
+        let offered: Vec<String> = composer
+            .photo_mentions()
+            .into_iter()
+            .map(|m| m.name)
+            .collect();
+        assert_eq!(offered, ["Photo 1", "Photo 3"]);
+        typed(
+            &mut composer,
+            &keys,
+            "compare @Photo 3 with @Photo 1, not @Photo 2",
+        );
+        assert_eq!(
+            composer.references(),
+            [("photo", "1".to_owned()), ("photo", "3".to_owned())]
+        );
+        // The first photo goes: its name with it, the third becomes the second.
+        composer.remove_chip(0);
+        assert_eq!(composer.text(), "compare @Photo 2 with , not @Photo 1");
+        assert_eq!(composer.references(), [("photo", "2".to_owned())]);
     }
 }

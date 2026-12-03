@@ -63,6 +63,10 @@ pub(crate) enum Pending {
     ForceStop(String),
     Interrupt(String),
     Queue(String),
+    /// A shared chat's other people, for the @ menu.
+    People(String),
+    /// A note to a shared chat's people.
+    Note(String),
 }
 
 struct Request {
@@ -94,6 +98,11 @@ pub(crate) struct Model {
     tasks_asked: bool,
     /// Each chat's slash commands, as `agents commands` listed them.
     pub commands: HashMap<String, Vec<(String, String)>>,
+    /// A shared chat's other people, name and display name, as `notes
+    /// people` listed them once the chat opened.
+    pub people: HashMap<String, Vec<(String, String)>>,
+    /// Chats a note went to, for the view to empty their composer.
+    pub notes_sent: Vec<String>,
     /// Frames to write, taken by the view.
     pub outbox: Vec<Value>,
     /// What the owner should read: words, and whether they warn.
@@ -153,6 +162,8 @@ impl Model {
             open: None,
             chats: HashMap::new(),
             commands: HashMap::new(),
+            people: HashMap::new(),
+            notes_sent: Vec::new(),
             tasks: Vec::new(),
             tasks_asked: false,
             outbox: Vec::new(),
@@ -282,6 +293,7 @@ impl Model {
             self.resume_uploads();
             // Agents may have changed while away: each chat asks again.
             self.commands.clear();
+            self.people.clear();
             self.tasks_asked = false;
             if let Some(open) = self.open.clone() {
                 self.ask_commands(&open);
@@ -502,7 +514,7 @@ impl Model {
                     _ => self.toast = Some((message, true)),
                 }
             }
-            "agents_result" => {
+            "agents_result" | "notes_result" => {
                 let Some(id) = frame["request"].as_str().map(str::to_owned) else {
                     return Changed::default();
                 };
@@ -584,6 +596,24 @@ impl Model {
                 }
             }
             (Pending::Rename(_) | Pending::Interrupt(_) | Pending::Queue(_), Ok(_)) => {}
+            (Pending::People(topic), Ok(value)) => {
+                let people = value["people"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|person| {
+                        let name = person["name"].as_str().filter(|n| !n.is_empty())?;
+                        let shown = person["display_name"].as_str().filter(|n| !n.is_empty())?;
+                        Some((name.to_owned(), shown.to_owned()))
+                    })
+                    .collect();
+                self.people.insert(topic.clone(), people);
+            }
+            // A read: no one to name; the next connection asks again.
+            (Pending::People(topic), Err(_)) => {
+                self.people.insert(topic.clone(), Vec::new());
+            }
+            (Pending::Note(topic), Ok(_)) => self.notes_sent.push(topic.clone()),
             (_, Err(message)) => self.toast = Some((message, true)),
         }
         let topic = topic_of(&request.kind);
@@ -755,6 +785,46 @@ impl Model {
         }
     }
 
+    /// Asks for a shared chat's other people, once each time it opens.
+    pub(crate) fn ask_people(&mut self, topic: &str) {
+        let shared = self
+            .topic(topic)
+            .is_some_and(|t| t.shared.is_some() || !t.shares.is_empty());
+        let asking = self
+            .requests
+            .values()
+            .any(|r| r.kind == Pending::People(topic.to_owned()));
+        if !shared || asking || self.people.contains_key(topic) || !self.online() {
+            return;
+        }
+        let request = self.next_id("req");
+        self.outbox.push(json!({"type": "notes", "action": "people", "args": {"topic": topic}, "request": request}));
+        self.requests.insert(
+            request,
+            Request {
+                kind: Pending::People(topic.to_owned()),
+                again: None,
+            },
+        );
+    }
+
+    /// Writes a note to a shared chat's people, naming them by `name`: never
+    /// to its agent.
+    pub(crate) fn note(&mut self, topic: &str, text: &str, people: &[String]) {
+        self.request(
+            Pending::Note(topic.to_owned()),
+            json!({"type": "notes", "action": "add", "args": {"topic": topic, "text": text.trim(), "mentions": people}}),
+            false,
+        );
+    }
+
+    /// Whether a note to the chat is on its way.
+    pub(crate) fn noting(&self, topic: &str) -> bool {
+        self.requests
+            .values()
+            .any(|r| r.kind == Pending::Note(topic.to_owned()))
+    }
+
     /// Whether a chat's slash commands are on their way.
     pub(crate) fn commands_loading(&self, topic: &str) -> bool {
         self.requests
@@ -790,6 +860,8 @@ impl Model {
         self.ui(topic);
         self.mark_read(topic);
         self.ask_commands(topic);
+        // Who shares it may have changed since: asked again once named.
+        self.people.remove(topic);
     }
 
     /// Marks the chat read up to its newest agent message, as the apps do
@@ -885,7 +957,9 @@ fn topic_of(kind: &Pending) -> String {
         | Pending::Stop(t)
         | Pending::ForceStop(t)
         | Pending::Interrupt(t)
-        | Pending::Queue(t) => t.clone(),
+        | Pending::Queue(t)
+        | Pending::People(t)
+        | Pending::Note(t) => t.clone(),
     }
 }
 
