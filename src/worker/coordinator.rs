@@ -152,6 +152,25 @@ fn remember_master(master: Option<crate::coordinator::MasterWorker>, publish: &d
     }
 }
 
+const APP_FILE: &str = "app.json";
+
+/// What the coordinator last said of its own app, kept in `directory`.
+fn told_app(directory: &Path) -> Option<String> {
+    std::fs::read(directory.join(APP_FILE))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Option<String>>(&bytes).ok())
+        .flatten()
+}
+
+/// Keeps what the coordinator said of its own app in `directory`: whether it changed.
+fn remember_app(directory: &Path, app_url: Option<&str>) -> Result<bool> {
+    if told_app(directory).as_deref() == app_url {
+        return Ok(false);
+    }
+    write_private(&directory.join(APP_FILE), &serde_json::to_vec(&app_url)?)?;
+    Ok(true)
+}
+
 /// The `[coordinator]` table of the config at `path`, read alone and often:
 /// the link follows a `join` or `leave` without a restart.
 fn settings(path: &Path) -> Option<Settings> {
@@ -174,6 +193,7 @@ pub fn status() -> CoordinatorStatusReply {
     status.leases = super::leases::held();
     status.master = enrollment().and_then(|_| told_master());
     status.proxies = super::proxies::told().filter(|proxies| proxies.any());
+    status.app_url = enrollment().and_then(|_| told_app(&directory()));
     status
 }
 
@@ -196,6 +216,7 @@ fn set(publish: &Publish, state: LinkState, url: Option<&str>, worker_id: Option
                 leases: Vec::new(),
                 master: None,
                 proxies: None,
+                app_url: None,
             });
             true
         }
@@ -394,9 +415,15 @@ fn linked(
             worker_id,
             master,
             proxies,
+            app_url,
             ..
         } if worker_id == enrolled.worker_id => {
             remember_master(master, &deliver);
+            match remember_app(&directory(), app_url.as_deref()) {
+                Ok(true) => publish(&Event::Coordinator),
+                Ok(false) => {}
+                Err(error) => eprintln!("Coordinator link: keeping its app's address: {error:#}"),
+            }
             // Its proxies serve this worker's agents and sandboxes from now on.
             super::proxies::remember(&proxies);
         }
@@ -549,23 +576,7 @@ fn linked(
 fn app_url(path: &Path) -> Option<String> {
     let raw = std::fs::read_to_string(path).ok()?;
     let table: toml::Table = toml::from_str(&raw).ok()?;
-    let app = table.get("plugins")?.get(vendetta_plugins::APP)?;
-    if app.get("enabled").and_then(toml::Value::as_bool) == Some(false) {
-        return None;
-    }
-    endpoint_of(app.get("public_url")?.as_str()?)
-}
-
-/// `https://host:port/` as `wss://host:port/v1`; `http` as `ws`.
-fn endpoint_of(url: &str) -> Option<String> {
-    let (scheme, rest) = url.trim_end_matches('/').split_once("://")?;
-    let scheme = match scheme {
-        "https" | "wss" => "wss",
-        "http" | "ws" => "ws",
-        _ => return None,
-    };
-    let rest = rest.strip_suffix("/v1").unwrap_or(rest);
-    (!rest.is_empty()).then(|| format!("{scheme}://{rest}/v1"))
+    crate::coordinator::app_url(table.get("plugins")?.as_table()?)
 }
 
 /// Files this worker's projects with the coordinator's when a sync was
@@ -860,6 +871,7 @@ pub fn leave(config: Option<PathBuf>) -> Result<()> {
             .with_context(|| format!("Write {}", path.display()))?;
     }
     let _ = std::fs::remove_file(directory().join(MASTER_FILE));
+    let _ = std::fs::remove_file(directory().join(APP_FILE));
     let _ = std::fs::remove_file(directory().join("proxies.json"));
     // The schedules this worker ran are its own again; the others' go.
     if let Some(enrolled) = &enrolled
@@ -1095,6 +1107,7 @@ mod tests {
 
     #[test]
     fn the_app_endpoint_is_its_public_url_as_a_websocket() {
+        use crate::coordinator::app_endpoint as endpoint_of;
         assert_eq!(
             endpoint_of("https://arch.example.ts.net:8743/").as_deref(),
             Some("wss://arch.example.ts.net:8743/v1")
@@ -1104,6 +1117,21 @@ mod tests {
             Some("ws://127.0.0.1:9/v1")
         );
         assert_eq!(endpoint_of("ftp://x"), None);
+    }
+
+    #[test]
+    fn the_coordinators_app_is_kept_until_it_changes() {
+        let directory = tempfile::tempdir().unwrap();
+        let directory = directory.path();
+        assert_eq!(told_app(directory), None);
+        assert!(remember_app(directory, Some("wss://fleet-app.example/v1")).unwrap());
+        assert!(!remember_app(directory, Some("wss://fleet-app.example/v1")).unwrap());
+        assert_eq!(
+            told_app(directory).as_deref(),
+            Some("wss://fleet-app.example/v1")
+        );
+        assert!(remember_app(directory, None).unwrap());
+        assert_eq!(told_app(directory), None);
     }
 
     #[test]

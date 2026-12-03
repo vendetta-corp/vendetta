@@ -82,6 +82,9 @@ fn text(status: &CoordinatorStatusReply, now_ms: i64) -> String {
             served.join(", ")
         ));
     }
+    if let Some(url) = &status.app_url {
+        lines.push(format!("app        {url}"));
+    }
     if status.leases.is_empty() {
         lines.push("leases     none held".into());
     }
@@ -140,6 +143,7 @@ mod tests {
                 git: vec!["git.example.dev".into()],
                 tools: false,
             }),
+            app_url: Some("wss://fleet-app.example/v1".into()),
         };
         assert_eq!(
             text(&status, 181_000),
@@ -147,6 +151,7 @@ mod tests {
              worker id  aa\n\
              master     desk (this worker)\n\
              proxies    Claude, git (git.example.dev) from the coordinator\n\
+             app        wss://fleet-app.example/v1\n\
              leases     telegram (epoch 3, 1 min left)\n"
         );
     }

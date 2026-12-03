@@ -269,6 +269,9 @@ pub enum Own {
         /// The proxies this coordinator runs for its workers (`proxies.rs`).
         #[serde(default)]
         proxies: Proxies,
+        /// Its own app, `wss://…/v1`; none while it runs none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        app_url: Option<String>,
     },
     /// Worker to coordinator: pipe `s` of the worker's, joined to `socket`
     /// (`claude.sock`, `git.sock`, or `shared/mcp/NAME.sock`) in the folder
@@ -406,6 +409,29 @@ pub fn endpoint(url: &str) -> Result<String> {
     Ok(format!("{scheme}://{rest}/v1/worker"))
 }
 
+/// The app endpoint these `[plugins]` tables run, as devices reach it:
+/// `[plugins.app] public_url` as `wss://HOST[:PORT]/v1`; none while it is off
+/// or has none.
+pub fn app_url(plugins: &toml::Table) -> Option<String> {
+    let app = plugins.get(vendetta_plugins::APP)?;
+    if app.get("enabled").and_then(toml::Value::as_bool) == Some(false) {
+        return None;
+    }
+    app_endpoint(app.get("public_url")?.as_str()?)
+}
+
+/// `https://host:port/` as `wss://host:port/v1`; `http` as `ws`.
+pub fn app_endpoint(url: &str) -> Option<String> {
+    let (scheme, rest) = url.trim_end_matches('/').split_once("://")?;
+    let scheme = match scheme {
+        "https" | "wss" => "wss",
+        "http" | "ws" => "ws",
+        _ => return None,
+    };
+    let rest = rest.strip_suffix("/v1").unwrap_or(rest);
+    (!rest.is_empty()).then(|| format!("{scheme}://{rest}/v1"))
+}
+
 pub use vendetta_protocol::now_ms_i64 as now_ms;
 pub use vendetta_secrets::sealed::random;
 
@@ -424,6 +450,25 @@ pub const MAX_STATE: u64 = 64 * 1024 * 1024;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn its_app_url_is_the_app_tables_public_url_while_on() {
+        let plugins = |raw: &str| Config::parse(raw).unwrap().plugins;
+        assert_eq!(
+            app_url(&plugins(
+                "[plugins.app]\npublic_url = 'https://fleet.example:8743/'\n"
+            ))
+            .as_deref(),
+            Some("wss://fleet.example:8743/v1")
+        );
+        assert_eq!(
+            app_url(&plugins(
+                "[plugins.app]\nenabled = false\npublic_url = 'wss://fleet.example/v1'\n"
+            )),
+            None
+        );
+        assert_eq!(app_url(&plugins("")), None);
+    }
 
     #[test]
     fn a_coordinators_config_takes_its_own_sections_only() {
