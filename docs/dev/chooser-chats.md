@@ -45,6 +45,9 @@ Rust with tests, never into `apps/tui`; only drawing and keys are the chooser's 
 - A team update (origin `worker`, name "Team update") is a card drawn from
   `team::entries` over the kit's shown text: a row per member, its quote's first line
   until Enter opens it (`unfolded`).
+- The transcript is drawn again only when its chat changes, or when a clock it shows
+  (the working row's time, a running timer) next reads differently (`changes_at`):
+  the clocks count each second with no frame or key.
 - Ctrl+o opens only an agent in one of this machine's terminals; one on another worker
   says where it runs.
 
@@ -56,7 +59,10 @@ and the link against a test WebSocket server. `VENDETTA_TUI_APP_URL` and
 worker and pairing, for live tests.
 
 Changes here also run `python3 tests/tmux_chats.py`: the chooser in an owned tmux server
-pairs through the worker, lists, opens, sends to, and follows omp stand-ins, queues to one
+pairs through the worker, lists, opens, sends to, and follows omp stand-ins (Working, a
+reply mid-turn, and the turn's end each drawn within `VENDETTA_TEST_TMUX_CHATS_LIVE_MS` of
+the app frame a second connection gets, and `VENDETTA_TEST_TMUX_CHATS_EVENT_MS` of the
+agent writing it; the working clock counting up), queues to one
 while it works, searches, renames, and deletes, refused while the agent works. Behind the
 real app plugin, a stand-in worker's agents ask a question, wait on an approval, take an
 interrupt (the header reads Stopping until it is answered), and hold 300 messages, drawn

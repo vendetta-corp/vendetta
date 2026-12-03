@@ -59,6 +59,10 @@ APP = build.BIN / 'vendetta-app'
 SCREEN_MS = int(os.environ.get('VENDETTA_TEST_TMUX_CHATS_MS', '20000'))
 # How long opening a long chat may take to draw its newest message.
 OPEN_MS = int(os.environ.get('VENDETTA_TEST_TMUX_CHATS_OPEN_MS', '2000'))
+# How long the chooser may take to draw a state change or reply the app plugin sent.
+LIVE_MS = int(os.environ.get('VENDETTA_TEST_TMUX_CHATS_LIVE_MS', '600'))
+# How long an agent's status record or transcript write may take to show.
+EVENT_MS = int(os.environ.get('VENDETTA_TEST_TMUX_CHATS_EVENT_MS', '1500'))
 # The chat list's columns, at the test's 160-column client.
 LIST_WIDTH = 56
 
@@ -190,6 +194,48 @@ class Pane:
     def shows(self, *words, description=None):
         return self.until(lambda text: all(word in text for word in words),
                           description or f'The screen never showed {words}')
+
+
+class Observer:
+    """A second connection on the chooser's device, as the web app is one: when each
+    frame reached a client, to time what the chooser draws against."""
+
+    def __init__(self, port, token):
+        self.client = Client(port)
+        self.client.send({'type': 'hello', 'token': token, 'epoch': '', 'cursor': '0'})
+        self.client.until(lambda f: f['type'] in ('snapshot', 'welcome'), 'The observer got no snapshot')
+        self.lock = threading.Lock()
+        self.seen = []
+        threading.Thread(target=self.read, daemon=True).start()
+
+    def read(self):
+        self.client.sock.settimeout(None)
+        while True:
+            try:
+                frame = self.client.receive()
+            except (OSError, EOFError, ValueError):
+                return
+            with self.lock:
+                self.seen.append((time.monotonic(), frame))
+
+    def since(self, mark, predicate, description):
+        """When the first frame after `mark` that `predicate` holds for arrived."""
+        def found():
+            with self.lock:
+                return next((at for at, frame in self.seen if at >= mark and predicate(frame)), None)
+        return wait(found, description)
+
+
+def timed(pane, observer, mark, predicate, frame, description):
+    """Waits for the screen `predicate` holds for, then the app frame that caused it,
+    for an event made at `mark`: the milliseconds from the frame to the screen (the
+    chooser's own delay) and from the event to the screen."""
+    pane.until(predicate, description)
+    shown = time.monotonic()
+    sent = observer.since(mark, frame, f'The app plugin sent no frame for: {description}')
+    print(f'TIMING {description}: app frame {round((sent - mark) * 1000)} ms after the event, '
+          f'drawn {round((shown - sent) * 1000)} ms later', flush=True)
+    return round((shown - sent) * 1000), round((shown - mark) * 1000)
 
 
 def key(kind, *parts):
@@ -536,14 +582,36 @@ def main():
         print('PASS a typed message reaches the agent once, its bubble shows a receipt, '
               'and the Markdown reply draws its heading, list, code block, and table')
 
-        # Live: the agent goes Working, then a reply arrives with no key pressed.
+        # Live: the agent goes Working, then a reply arrives with no key pressed, each
+        # drawn within LIVE_MS of the app plugin sending it, as a second client gets it.
+        observer = Observer(port, kept['token'])
+
+        def planner_state(state):
+            return lambda f: isinstance(f.get('topic'), dict) and f['topic'].get('title') == 'Planner' \
+                and f['topic'].get('state') == state
+        mark = time.monotonic()
         hook(hooks, planner['pid'], 'running')
-        pane.until(lambda text: sum('Working' in line for line in text.splitlines()) >= 2,
-                   'The row and header did not both show Working')
+        working = timed(pane, observer, mark, lambda text: sum('Working' in line for line in text.splitlines()) >= 2,
+                        planner_state('running'), 'The row and header did not both show Working')
+        # Every clock in seconds shown (the transcript's working row; the row and
+        # header count minutes) counts up each second with no key pressed.
+        def clocks(text):
+            return re.findall(r'Working · (\d+s)', text)
+        first = pane.until(lambda text: clocks(text), 'The transcript showed no working clock')
+        pane.until(lambda text: clocks(text) and all(a != b for a, b in zip(clocks(text), clocks(first))),
+                   f'A Working clock stayed at {clocks(first)}', timeout_ms=2500)
+        mark = time.monotonic()
         (fixtures / f'say-{planner["pid"]}').write_text('Seedlings are in.')
+        replied = timed(pane, observer, mark, lambda text: 'Seedlings are in.' in text,
+                        lambda f: 'Seedlings are in.' in json.dumps(f), 'A new reply was not drawn without input')
+        mark = time.monotonic()
         hook(hooks, planner['pid'], 'idle')
-        pane.shows('Seedlings are in.', description='A new reply was not drawn without input')
-        pane.until(lambda text: 'Working' not in text, 'Working stayed after the turn ended')
+        ended = timed(pane, observer, mark, lambda text: 'Working' not in text, planner_state('idle'),
+                      'Working stayed after the turn ended')
+        for name, (drawn, total) in (('Working', working), ('the reply', replied), ('the turn end', ended)):
+            assert drawn <= LIVE_MS, f'{name} drew {drawn} ms after the app plugin sent it (limit {LIVE_MS} ms)'
+            assert total <= EVENT_MS, f'{name} drew {total} ms after the agent wrote it (limit {EVENT_MS} ms)'
+        observer.client.close()
         # Read as it arrived, while the owner was in the message box of the open chat.
         pane.until(lambda text: any(re.match(r'^\s*\d \S Planner\s*$', line[:LIST_WIDTH])
                                     for line in text.splitlines()),

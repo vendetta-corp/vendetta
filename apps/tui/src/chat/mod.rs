@@ -1466,7 +1466,10 @@ impl ChatView {
     fn draw_transcript(&mut self, frame: &mut Frame, area: Rect, topic: &Topic, now: i64) {
         self.height = area.height as usize;
         let fresh = self.drawn.as_ref().is_some_and(|d| {
-            d.topic == topic.id && d.width == area.width && d.generation == self.generation
+            d.topic == topic.id
+                && d.width == area.width
+                && d.generation == self.generation
+                && d.transcript.changes_at.is_none_or(|at| now < at)
         });
         if !fresh {
             let window = self.model.ui(&topic.id).window;

@@ -515,3 +515,47 @@ fn retry_sends_retry_history_and_retrying_reads_loading_history() {
     view.key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL));
     assert!(view.model.outbox.is_empty());
 }
+
+#[test]
+fn the_working_rows_time_counts_up_with_no_frame_arriving() {
+    let started = 1_800_000_000_000_i64;
+    let mut snapshot = fixture("sync.json").remove(0);
+    let running = snapshot["topics"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|t| t["id"] == "t1")
+        .unwrap();
+    running["turn_started_ms"] = json!(started);
+    let mut view = view(&[snapshot]);
+    view.open_chat("t1");
+    let icons = IconSet::detect(vendetta_protocol::Icons::Text);
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 30)).unwrap();
+    let mut working_at = |view: &mut ChatView, now: i64| {
+        terminal
+            .draw(|frame| view.draw_chat(frame, frame.area(), &icons, now))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        (0..30)
+            .map(|y| {
+                (0..120)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .find(|line| line.contains("Working ·"))
+            .map(|line| line.trim().to_owned())
+            .expect("the working row")
+    };
+    let first = working_at(&mut view, started + 5_000);
+    assert!(first.ends_with("Working · 5s"), "{first}");
+    let generation = view.generation;
+    // The next second redraws it from the held chat, as the loop's wake does.
+    let later = working_at(&mut view, started + 6_000);
+    assert!(later.ends_with("Working · 6s"), "{later}");
+    assert_eq!(view.generation, generation);
+    // Within the second, the drawn transcript is kept.
+    let kept = view.drawn.as_ref().unwrap().transcript.changes_at;
+    assert_eq!(kept, Some(started + 7_000));
+    working_at(&mut view, started + 6_500);
+    assert_eq!(view.drawn.as_ref().unwrap().transcript.changes_at, kept);
+}
