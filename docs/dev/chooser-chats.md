@@ -109,6 +109,9 @@ Rust with tests, never into `apps/tui`; only drawing and keys are the chooser's 
 - With nothing to connect to (the app plugin off, the worker down or starting, a
   refused pairing), Chats reads where to connect again every 5 s and on Ctrl+r,
   in the owner's words, never a refusal's codes.
+- A chat's row ends with its age, and says its draft ("Draft: …") or else its last
+  words (the kit's `row_preview`) on a second line when every row fits so, otherwise after
+  its title; nothing while it needs the owner, whose state says it.
 - Tab and Shift+Tab (the kit's `nextWaiting`, `previousWaiting`) open the next chat
   needing the owner by `waiting::next`, over every chat of the layout whatever the search
   shows: a question or approval, then an unread finished turn, then any unread; never a

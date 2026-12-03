@@ -318,6 +318,106 @@ pub(crate) struct Cursor<'a> {
     pub picked: &'a std::collections::HashSet<String>,
     /// The keys go to the list.
     pub focused: bool,
+    /// Each chat's unsent draft, by topic: the open one's as typed.
+    pub drafts: &'a std::collections::HashMap<String, String>,
+}
+
+/// What a row says under its title, as the apps' second line: its draft,
+/// else its last words; nothing while it needs the owner, whose state says it.
+fn subtitle(model: &Model, topic: &Topic, draft: Option<&str>) -> Option<(bool, String)> {
+    if let Some(draft) = draft.map(str::trim).filter(|d| !d.is_empty()) {
+        return Some((true, first_line(draft)));
+    }
+    let state = model.state_of(topic)?;
+    if state.needs_attention() {
+        return None;
+    }
+    model
+        .chat
+        .row_preview(Some(&topic.id), state)
+        .map(|words| first_line(&words))
+        .filter(|words| !words.is_empty())
+        .map(|words| (false, words))
+}
+
+fn first_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// `text` cut to `width` cells, with an ellipsis when cut.
+fn clip(text: &str, width: usize) -> String {
+    use unicode_width::UnicodeWidthChar;
+    if unicode_width::UnicodeWidthStr::width(text) <= width {
+        return text.to_owned();
+    }
+    let mut out = String::new();
+    let mut used = 0;
+    for c in text.chars() {
+        let w = c.width().unwrap_or(0);
+        if used + w + 1 > width {
+            break;
+        }
+        used += w;
+        out.push(c);
+    }
+    if width > 0 {
+        out.push('…');
+    }
+    out
+}
+
+/// A chat's row: its line, then its age at the right edge, and its draft or
+/// last words, beneath it in `two` lines, else after it where there is room.
+fn chat_item(
+    mut line: Line<'static>,
+    words: Option<(bool, String)>,
+    age: String,
+    depth: u32,
+    width: usize,
+    two: bool,
+) -> ListItem<'static> {
+    let muted = Style::default().fg(MUTED);
+    let words_spans = |words: &(bool, String), room: usize| -> Vec<Span<'static>> {
+        let (draft, text) = words;
+        let lead = if *draft { "Draft: " } else { "" };
+        let text = clip(text, room.saturating_sub(lead.len()));
+        if text.is_empty() {
+            return Vec::new();
+        }
+        let mut spans = Vec::new();
+        if *draft {
+            spans.push(Span::styled(
+                lead,
+                Style::default().fg(crate::dialog::YELLOW),
+            ));
+        }
+        spans.push(Span::styled(text, muted));
+        spans
+    };
+    let age_width = if age.is_empty() { 0 } else { age.len() + 1 };
+    let used = line.width();
+    if !two && let Some(words) = &words {
+        let room = width.saturating_sub(used + 3 + age_width);
+        if room >= 8 {
+            line.spans.push(Span::styled(" · ", muted));
+            line.spans.extend(words_spans(words, room));
+        }
+    }
+    let used = line.width();
+    if age_width > 0 && used + age_width <= width {
+        line.spans
+            .push(Span::raw(" ".repeat(width - used - age.len())));
+        line.spans.push(Span::styled(age, muted));
+    }
+    match words.filter(|_| two) {
+        Some(words) => {
+            let indent = 5 + 2 * depth as usize;
+            let mut second = vec![Span::raw(" ".repeat(indent))];
+            second.extend(words_spans(&words, width.saturating_sub(indent)));
+            ListItem::new(vec![line, Line::from(second)])
+        }
+        None => ListItem::new(line),
+    }
 }
 
 /// Draws the list in `area`.
@@ -335,8 +435,13 @@ pub(crate) fn draw(
         page: pending_page,
         picked,
         focused,
+        drafts,
     } = cursor;
     let mut chat_index = 0;
+    // Two lines a chat when every row fits so, as the apps' rows read.
+    let chats = rows.iter().filter(|row| row.topic().is_some()).count();
+    let two = usize::from(area.height) >= rows.len() + chats;
+    let width = usize::from(area.width);
     let items: Vec<ListItem> = rows
         .iter()
         .map(|row| match row {
@@ -364,7 +469,9 @@ pub(crate) fn draw(
                         if model.open.as_deref() == Some(topic) {
                             line = line.style(Style::default().add_modifier(Modifier::BOLD));
                         }
-                        ListItem::new(line)
+                        let words = subtitle(model, chat, drafts.get(topic).map(String::as_str));
+                        let age = vendetta_kit::words::ago(model.chat.activity(chat), now_ms);
+                        chat_item(line, words, age, *depth, width, two)
                     }
                     None => ListItem::new(""),
                 }

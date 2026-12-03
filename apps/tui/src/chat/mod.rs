@@ -441,6 +441,21 @@ impl ChatView {
         self.selected = self.selected.min(self.rows.len().saturating_sub(1));
     }
 
+    /// Each chat's unsent draft: those kept, and the open one's as typed.
+    fn drafts(&self) -> std::collections::HashMap<String, String> {
+        let mut drafts: std::collections::HashMap<String, String> = self
+            .model
+            .chats
+            .iter()
+            .filter(|(_, ui)| !ui.draft.trim().is_empty())
+            .map(|(topic, ui)| (topic.clone(), ui.draft.clone()))
+            .collect();
+        if let Some(topic) = &self.composer_topic {
+            drafts.insert(topic.clone(), self.composer.text().to_owned());
+        }
+        drafts
+    }
+
     /// Each chat's unread replies, by its conversation's hash and its fleet
     /// key's, for the switcher's rows.
     pub(crate) fn unread_by_conversation(&self) -> std::collections::HashMap<String, usize> {
@@ -1749,6 +1764,7 @@ impl ChatView {
                         page: self.page,
                         picked: &self.picked,
                         focused: self.focus == Focus::List,
+                        drafts: &self.drafts(),
                     },
                     icons,
                     now,

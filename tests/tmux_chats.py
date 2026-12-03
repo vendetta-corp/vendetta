@@ -640,7 +640,8 @@ def main():
             assert total <= EVENT_MS, f'{name} drew {total} ms after the agent wrote it (limit {EVENT_MS} ms)'
         observer.client.close()
         # Read as it arrived, while the owner was in the message box of the open chat.
-        pane.until(lambda text: any(re.match(r'^\s*\d \S Planner\s*$', line[:LIST_WIDTH])
+        pane.until(lambda text: any(re.match(r'^\s*\d \S Planner\b', line[:LIST_WIDTH])
+                                    and not re.search(r'Planner\s+\d+\b', line[:LIST_WIDTH])
                                     for line in text.splitlines()),
                    'The open chat\'s row kept an unread count')
         print('PASS the row and header follow the agent going Working, and a new reply draws without input')
