@@ -76,6 +76,7 @@ fn host() -> Host {
         commands: None,
         deliveries: VecDeque::new(),
         serving: Default::default(),
+        shells: Vec::new(),
     }
 }
 #[test]
@@ -218,7 +219,6 @@ fn a_background_shell_that_listens_steadily_serves_and_a_plain_one_works() {
             .unwrap()
     };
     let ready = dir.path().join("ready");
-    let mut plain = shell("bplain", "import time; time.sleep(30)");
     let mut server = shell(
         "bserve",
         &format!(
@@ -255,6 +255,11 @@ fn a_background_shell_that_listens_steadily_serves_and_a_plain_one_works() {
     host.persist().unwrap();
     let served = read(&host);
     // A plain long command beside it keeps it working.
+    let mut plain = shell("bplain", "import time; time.sleep(30)");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while background_shells(std::process::id()).len() < 2 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
     let seq = host.seq + 1;
     host.control(
         "/state",
@@ -285,6 +290,66 @@ fn a_background_shell_that_listens_steadily_serves_and_a_plain_one_works() {
     assert!(served.background[0].serving, "{served:?}");
     assert_eq!(working.state, State::Running, "{working:?}");
     assert!(!working.background[1].serving, "{working:?}");
+}
+#[cfg(target_os = "linux")]
+#[test]
+fn a_background_shell_the_mod_no_longer_names_still_keeps_the_turn_running() {
+    use std::process::Command;
+    let dir = tempfile::tempdir().unwrap();
+    let tasks = dir.path().join("tasks");
+    fs::create_dir(&tasks).unwrap();
+    // A Claude stand-in whose background shell outputs to `tasks/<id>.output`.
+    let mut claude = Command::new("sh")
+        .arg("-c")
+        .arg("sleep 30 > \"$0/bjob.output\" & wait")
+        .arg(&tasks)
+        .spawn()
+        .unwrap();
+    let mut host = host();
+    host.identity.pid = claude.id();
+    host.hook = dir.path().join("claude-native.json");
+    let read = |host: &Host| -> HookRecord {
+        serde_json::from_slice(&fs::read(&host.hook).unwrap()).unwrap()
+    };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while background_shells(claude.id()).is_empty() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let snapshot = |host: &mut Host, background: &str| {
+        let seq = host.seq + 1;
+        let body = format!(
+            r#"{{"v":1,"seq":{seq},"session_id":"session","cwd":"/tmp","state":"idle","can_submit":true,"background":{background}}}"#
+        );
+        host.control("/state", body.as_bytes()).unwrap();
+    };
+    // While a subagent works, the Mod's list stands: a subagent's own commands
+    // run under Claude too.
+    snapshot(&mut host, r#"[{"id":"a1","kind":"subagent"}]"#);
+    let subagent = read(&host);
+    // A Mod reloaded by a deploy restores the idle loop and knows nothing of the
+    // turn that started the job: the helper finds it under Claude.
+    snapshot(&mut host, "[]");
+    let kept = read(&host);
+    // Its end leaves the ended turn idle.
+    for pid in vendetta_harness::serving::children(claude.id()) {
+        let _ = Command::new("kill").arg(pid.to_string()).status();
+    }
+    let _ = claude.wait();
+    assert!(host.judge_servers(Instant::now()));
+    host.persist().unwrap();
+    let ended = read(&host);
+    assert_eq!(subagent.background.len(), 1, "{subagent:?}");
+    assert_eq!(
+        kept.background,
+        vec![Background {
+            id: "bjob".into(),
+            kind: BackgroundKind::Shell,
+            serving: false
+        }]
+    );
+    assert_eq!(kept.background_shown().state, State::Running);
+    assert!(ended.background.is_empty(), "{ended:?}");
+    assert_eq!(ended.background_shown().state, State::Idle);
 }
 #[test]
 fn a_turn_ended_on_the_usage_limit_is_recorded_limited_until_another_starts() {

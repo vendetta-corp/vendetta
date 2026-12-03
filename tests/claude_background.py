@@ -11,11 +11,14 @@ sent meanwhile runs as one typed then would. The subagent's report wakes the
 session into an ordinary new turn, which starts a long job in the background
 whose fifth process down listens on TCP, as a test run's worker does: running
 once it ends while that job runs, past the time a server takes to be judged
-one, the server marked as serving and the job not. The job's end, which Claude
+one, the server marked as serving and the job not. A deploy then restarts the
+worker and changes the Mod, which Claude reloads: the job still keeps it running,
+found in Claude's process tree. The job's end, which Claude
 reports by waking it, leaves it idle while the server still runs.
 The native record names both as Claude's Stop and agent list report them: this
 fails when Claude changes that shape. Nothing touches the terminal.
 """
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -198,7 +201,8 @@ def main():
              'claude', '--permission-mode', 'default')
         screen = lambda: tmux('capture-pane', '-p', '-t', 'background')
         wait(lambda: '❯' in screen(), lambda: f'Claude did not start:\n{screen()}')
-        with owned_worker.worker(BINARY, socket, root / 'config.toml', env, root / 'worker.log'):
+        with owned_worker.worker(BINARY, socket, root / 'config.toml', env, root / 'worker.log') as first, \
+                contextlib.ExitStack() as restarted:
             control = Control(owned_worker.control_socket(env))
 
             def claude():
@@ -276,6 +280,31 @@ def main():
             while time.monotonic() < held:
                 assert state('running'), f'With its job running, the session read {claude()}:\n{screen()}'
                 assert shells() == [False, True], f'The job read as a server: {background()}'
+                time.sleep(.2)
+            assert REST_READ not in screen(), f'The job ended too soon:\n{screen()}'
+
+            # A deploy while the job runs: the worker restarts, and the Mod's files change, so
+            # Claude reloads it in the idle session and a new helper starts. Neither knows the job
+            # from the turn that left it: they find it in Claude's process tree.
+            helpers = {path.name for path in (root / 'state' / 'vendetta').glob('claude-native-*.json')}
+            control.close()
+            control = None
+            subprocess.run([str(BINARY), '--socket', socket, '--config', str(root / 'config.toml'),
+                            'notify', 'stop'], env=env, capture_output=True, timeout=45)
+            first.wait(timeout=30)
+            for script in (config / 'skills/vendetta/hooks').glob('*.js'):
+                with script.open('a') as mod:
+                    mod.write('\n// A deploy changed the Mod.\n')
+            wait(lambda: {path.name for path in (root / 'state' / 'vendetta').glob('claude-native-*.json')} - helpers,
+                 lambda: 'Claude did not reload the changed Mod', timeout=60)
+            restarted.enter_context(owned_worker.worker(BINARY, socket, root / 'config.toml', env, root / 'worker.log'))
+            control = Control(owned_worker.control_socket(env))
+            wait(lambda: shells() == [False, True] or None,
+                 lambda: f'After the restart and reload, the job and server were lost: {background()}', timeout=30)
+            for _ in range(10):
+                agent = state('running')
+                assert agent and (agent.get('background') or {}).get('jobs', 0) >= 1, \
+                    f'After the restart and reload, with its job running, the session read {claude()}'
                 time.sleep(.2)
             assert REST_READ not in screen(), f'The job ended too soon:\n{screen()}'
             JOB_GATE.touch()
