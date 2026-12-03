@@ -375,3 +375,26 @@ fn people_default_yields_to_an_existing_custom_capital_u() {
     assert_eq!(legacy.label(Action::People), "");
     assert_eq!(legacy.action(shift_u), Some(Action::Down));
 }
+
+#[test]
+fn chat_keys_read_their_own_table() {
+    use crate::chat::keymap::ChatAction;
+    let keys: Keys =
+        toml::from_str("down = ['j']\n[chat]\nnewAgent = ['Ctrl+n']\nreply = []").unwrap();
+    let ctrl_n = KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL);
+    assert_eq!(keys.chat.action(ctrl_n, false), Some(ChatAction::NewAgent));
+    assert_eq!(
+        keys.chat
+            .action(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE), false),
+        // Reply unbound, `y` is a list page's letter again.
+        Some(ChatAction::ListPage('y'))
+    );
+    let error = toml::from_str::<Keys>("[chat]\nnewAgent = ['o']")
+        .err()
+        .unwrap();
+    assert!(
+        error.to_string().contains("overview and newAgent"),
+        "{error}"
+    );
+    assert!(toml::from_str::<Keys>("[chat]\nnope = ['o']").is_err());
+}
