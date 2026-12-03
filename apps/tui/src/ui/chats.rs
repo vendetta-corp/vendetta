@@ -122,6 +122,39 @@ impl App {
             .map(Pane::location)
     }
 
+    /// Selects in the switcher the agent outside this host's terminals whose
+    /// chat `hashes` names, with its screen in the preview: false when there
+    /// is none, or no screen to read.
+    pub(super) fn show_worker_screen(&mut self, hashes: &[String]) -> bool {
+        let own = self.chats_own_worker().map(str::to_owned);
+        let Some(index) = self.unplaced.iter().position(|agent| {
+            self.sandbox(agent.pid).is_some_and(|sandbox| {
+                !sandbox.paneless
+                    && crate::chat::conversation_hashes(&sandbox.conversation_key, own.as_deref())
+                        .iter()
+                        .any(|hash| hashes.contains(hash))
+            })
+        }) else {
+            return false;
+        };
+        let project = self.unplaced_project(&self.unplaced[index]);
+        self.expanded.insert(project, true);
+        self.rebuild();
+        let Some(row) = self
+            .rows
+            .iter()
+            .position(|row| row.hostless() == Some(index))
+        else {
+            return false;
+        };
+        self.focus = Focus::Tree;
+        self.selected = row;
+        self.keep_visible();
+        self.chat_panel = false;
+        self.chats_shown = false;
+        true
+    }
+
     fn chats_own_worker(&self) -> Option<&str> {
         self.chats.as_ref().and_then(ChatView::own_worker)
     }
@@ -177,6 +210,9 @@ impl App {
                 let hashes: Vec<String> = conversation.into_iter().chain(fleet_key).collect();
                 match self.chat_pane(&hashes) {
                     Some(target) => return Ok(Some(Flow::Exit(Some(target)))),
+                    // A sandbox's, a shared one's, or another worker's: its
+                    // screen, read-only, in the switcher's preview.
+                    None if self.show_worker_screen(&hashes) => {}
                     None => {
                         self.error = match worker {
                             Some(worker) => format!("This agent runs on {}", clean(&worker)),

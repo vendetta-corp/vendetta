@@ -152,6 +152,11 @@ impl App {
             let hashes: Vec<String> = conversation.into_iter().chain(fleet_key).collect();
             match self.chat_pane(&hashes) {
                 Some(target) => return Some(Flow::Exit(Some(target))),
+                // Its screen, read-only, in the chat's place.
+                None if self.worker_screen().is_some() => {
+                    self.chat_typing = false;
+                    self.chat_panel = false;
+                }
                 None => {
                     self.error = match worker {
                         Some(worker) => format!("This agent runs on {}", clean(&worker)),
