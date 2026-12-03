@@ -368,17 +368,34 @@ pub(super) fn write_includes(
     Ok(())
 }
 
-/// Whether git's global config is this worker's to add to: `GIT_CONFIG_GLOBAL`
-/// names one, or the state folder is `HOME`'s own. A worker with a state
-/// folder elsewhere (a test's, an instance's) shares `HOME` with the user's,
-/// whose `~/.gitconfig` it must leave alone.
-fn owns_global_config(
+/// Why git's global config is not this worker's to add to, or `None` when it
+/// is: `GIT_CONFIG_GLOBAL` names one, or the state folder is `HOME`'s own. A
+/// worker with a state folder elsewhere (a test's, an instance's) shares
+/// `HOME` with the user's, whose `~/.gitconfig` it must leave alone.
+fn not_own_global_config(
     state: &Path,
     home: Option<&std::ffi::OsStr>,
     named: Option<&std::ffi::OsStr>,
-) -> bool {
-    named.is_some_and(|named| !named.is_empty())
-        || home.is_some_and(|home| Path::new(home).join(".local/state/vendetta") == state)
+) -> Option<String> {
+    let own = home.map(|home| Path::new(home).join(".local/state/vendetta"));
+    if named.is_some_and(|named| !named.is_empty()) || own.as_deref() == Some(state) {
+        return None;
+    }
+    Some(format!(
+        "the state folder {} is not {}, and GIT_CONFIG_GLOBAL is unset",
+        state.display(),
+        own.map_or_else(|| "$HOME's".to_owned(), |own| own.display().to_string())
+    ))
+}
+
+/// Whether `git config --show-scope --get-all include.path` lists `include`
+/// in the global scope: `~/.gitconfig`, `$XDG_CONFIG_HOME/git/config`, or
+/// `GIT_CONFIG_GLOBAL`'s file. `--global` reads only `~/.gitconfig` while it
+/// exists.
+fn included_globally(listed: &str, include: &str) -> bool {
+    listed
+        .lines()
+        .any(|line| line.split_once('\t') == Some(("global", include)))
 }
 
 /// This user's git includes the providers' root gitconfig, once, while any
@@ -388,25 +405,30 @@ pub(super) fn include_in_git(state: &Path) -> Result<()> {
     if crate::people::person::is_person() {
         return Ok(());
     }
+    let include = state.join("providers").join(GITCONFIG);
+    let include = include.to_str().context("The state folder is not UTF-8")?;
+    let listed = std::process::Command::new("git")
+        .args(["config", "--show-scope", "--get-all", "include.path"])
+        .current_dir("/")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .context("Run git config")?;
+    if included_globally(&String::from_utf8_lossy(&listed.stdout), include) {
+        return Ok(());
+    }
     // git reads the process's own variables, never the isolated ones.
-    if !owns_global_config(
+    if let Some(reason) = not_own_global_config(
         state,
         std::env::var_os("HOME").as_deref(),
         std::env::var_os("GIT_CONFIG_GLOBAL").as_deref(),
     ) {
-        return Ok(());
-    }
-    let include = state.join("providers").join(GITCONFIG);
-    let include = include.to_str().context("The state folder is not UTF-8")?;
-    let listed = std::process::Command::new("git")
-        .args(["config", "--global", "--get-all", "include.path"])
-        .stdin(std::process::Stdio::null())
-        .output()
-        .context("Run git config")?;
-    if String::from_utf8_lossy(&listed.stdout)
-        .lines()
-        .any(|line| line == include)
-    {
+        static SAID: std::sync::Once = std::sync::Once::new();
+        SAID.call_once(|| {
+            eprintln!(
+                "Providers' git include: not added to your global git config: {reason}. \
+                 Your git reaches connected providers once it includes {include}."
+            )
+        });
         return Ok(());
     }
     let added = std::process::Command::new("git")
@@ -553,16 +575,29 @@ mod tests {
         let home = Some(std::ffi::OsStr::new("/home/me"));
         let own = Path::new("/home/me/.local/state/vendetta");
         let test = Path::new("/tmp/vt-x/state/vendetta");
-        assert!(owns_global_config(own, home, None));
-        assert!(!owns_global_config(test, home, None));
-        assert!(!owns_global_config(
-            test,
-            home,
-            Some(std::ffi::OsStr::new(""))
-        ));
+        assert_eq!(not_own_global_config(own, home, None), None);
+        assert_eq!(
+            not_own_global_config(test, home, None).as_deref(),
+            Some(
+                "the state folder /tmp/vt-x/state/vendetta is not \
+                 /home/me/.local/state/vendetta, and GIT_CONFIG_GLOBAL is unset"
+            )
+        );
+        assert!(not_own_global_config(test, home, Some(std::ffi::OsStr::new(""))).is_some());
         let named = Some(std::ffi::OsStr::new("/tmp/vt-x/global.gitconfig"));
-        assert!(owns_global_config(test, home, named));
-        assert!(!owns_global_config(own, None, None));
+        assert_eq!(not_own_global_config(test, home, named), None);
+        assert!(not_own_global_config(own, None, None).is_some());
+    }
+
+    #[test]
+    fn the_include_counts_in_any_global_file_alone() {
+        let include = "/home/me/.local/state/vendetta/providers/gitconfig";
+        let listed = format!("command\t{include}\nlocal\t{include}\nglobal\t/other/gitconfig\n");
+        assert!(!included_globally(&listed, include));
+        assert!(included_globally(
+            &format!("{listed}global\t{include}\n"),
+            include
+        ));
     }
 
     #[test]
