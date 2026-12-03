@@ -29,7 +29,7 @@ One checker, `scripts/dev-hooks/check.py`, holds the rules; each harness calls i
   same block.
 - Any error of the checker's own is silent: a hook never blocks for a bug here.
 - `.githooks/pre-commit` refuses a commit whose staged Rust files rustfmt would change, reading
-  what is staged. The owner opts in once for every checkout:
+  what is staged; `third_party/` keeps upstream's formatting. The owner opts in once for every checkout:
   `git -C ~/projects/vendetta config core.hooksPath .githooks`; agents never set it.
 
 ## Validation

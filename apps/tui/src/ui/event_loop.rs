@@ -1516,6 +1516,97 @@ mod tests {
         }
     }
 
+    /// Two Escapes that reach the terminal in one read are two Escapes: the
+    /// test writes ESC ESC to a pty at once, and a copy of this test reading
+    /// that pty as its terminal names the keys crossterm gives it.
+    #[cfg(unix)]
+    #[test]
+    fn two_escapes_in_one_read_are_two_escapes() {
+        use std::io::{Read as _, Write as _};
+        use std::os::fd::{FromRawFd, OwnedFd};
+        const CHILD: &str = "VENDETTA_TEST_DOUBLE_ESC_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            crossterm::terminal::enable_raw_mode().unwrap();
+            let mut keys = Vec::new();
+            while keys.len() < 2 && event::poll(Duration::from_secs(5)).unwrap() {
+                if let Event::Key(key) = event::read().unwrap() {
+                    keys.push(format!(
+                        "{:?}{}",
+                        key.code,
+                        if key.modifiers.is_empty() { "" } else { "+mod" }
+                    ));
+                }
+            }
+            let _ = crossterm::terminal::disable_raw_mode();
+            println!("KEYS {}", keys.join(", "));
+            return;
+        }
+        let (mut master, slave) = {
+            let (mut master, mut slave) = (0, 0);
+            // SAFETY: openpty writes two descriptors this test then owns.
+            let opened = unsafe {
+                libc::openpty(
+                    &mut master,
+                    &mut slave,
+                    std::ptr::null_mut(),
+                    std::ptr::null(),
+                    std::ptr::null(),
+                )
+            };
+            assert_eq!(opened, 0, "openpty: {}", std::io::Error::last_os_error());
+            // SAFETY: both are open and owned by nothing else.
+            unsafe {
+                (
+                    std::fs::File::from_raw_fd(master),
+                    OwnedFd::from_raw_fd(slave),
+                )
+            }
+        };
+        // Raw already, so the line discipline hands both bytes over as they are,
+        // and both written before the reader starts: one read takes them.
+        // SAFETY: termios is plain data, filled by tcgetattr.
+        unsafe {
+            let mut termios = std::mem::zeroed::<libc::termios>();
+            assert_eq!(
+                libc::tcgetattr(std::os::fd::AsRawFd::as_raw_fd(&slave), &mut termios),
+                0
+            );
+            libc::cfmakeraw(&mut termios);
+            assert_eq!(
+                libc::tcsetattr(
+                    std::os::fd::AsRawFd::as_raw_fd(&slave),
+                    libc::TCSANOW,
+                    &termios
+                ),
+                0
+            );
+        }
+        master.write_all(b"\x1b\x1b").unwrap();
+        let name = concat!(module_path!(), "::two_escapes_in_one_read_are_two_escapes");
+        let name = name.split_once("::").map_or(name, |(_, rest)| rest);
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([name, "--exact", "--nocapture", "--test-threads=1"])
+            .env(CHILD, "1")
+            .stdin(std::process::Stdio::from(slave))
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut out = String::new();
+        child
+            .stdout
+            .take()
+            .unwrap()
+            .read_to_string(&mut out)
+            .unwrap();
+        assert!(child.wait().unwrap().success(), "{out}");
+        let keys = out
+            .lines()
+            .find_map(|line| line.split_once("KEYS ").map(|(_, keys)| keys))
+            .unwrap_or_else(|| panic!("{out}"));
+        assert_eq!(keys, "Esc, Esc");
+    }
+
     #[test]
     fn modified_keys_are_asked_for_unless_tmux_sends_them_as_xterm_does() {
         assert!(xterm_format(Some("xterm")));
