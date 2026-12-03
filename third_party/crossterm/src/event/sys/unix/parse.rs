@@ -638,6 +638,25 @@ pub(crate) fn parse_csi_special_key_code(buffer: &[u8]) -> io::Result<Option<Int
             (KeyModifiers::NONE, KeyEventKind::Press, KeyEventState::NONE)
         };
 
+    // Patched: xterm's modifyOtherKeys form, `CSI 27 ; mod ; code ~`,
+    // which tmux sends with `extended-keys-format xterm` (Shift+Enter, Alt+Enter,
+    // Ctrl+J): the key is `code`, a character or a control key's code.
+    if first == 27 {
+        let code = next_parsed::<u32>(&mut split)?;
+        let keycode = match code {
+            8 | 127 => KeyCode::Backspace,
+            9 if modifiers.contains(KeyModifiers::SHIFT) => KeyCode::BackTab,
+            9 => KeyCode::Tab,
+            13 => KeyCode::Enter,
+            27 => KeyCode::Esc,
+            code => KeyCode::Char(char::from_u32(code).ok_or_else(could_not_parse_event_error)?),
+        };
+        let input_event = Event::Key(KeyEvent::new_with_kind_and_state(
+            keycode, modifiers, kind, state,
+        ));
+        return Ok(Some(InternalEvent::Event(input_event)));
+    }
+
     let keycode = match first {
         1 | 7 => KeyCode::Home,
         2 => KeyCode::Insert,
@@ -1500,6 +1519,39 @@ mod tests {
                 KeyCode::PageDown,
                 KeyModifiers::CONTROL,
                 KeyEventKind::Release,
+            )))),
+        );
+    }
+
+    #[test]
+    fn test_parse_csi_modify_other_keys() {
+        // Patched: Shift+Enter, Alt+Enter, Ctrl+J, Ctrl+Shift+a.
+        assert_eq!(
+            parse_event(b"\x1B[27;2;13~", false).unwrap(),
+            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
+                KeyCode::Enter,
+                KeyModifiers::SHIFT
+            )))),
+        );
+        assert_eq!(
+            parse_event(b"\x1B[27;3;13~", false).unwrap(),
+            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
+                KeyCode::Enter,
+                KeyModifiers::ALT
+            )))),
+        );
+        assert_eq!(
+            parse_event(b"\x1B[27;5;106~", false).unwrap(),
+            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
+                KeyCode::Char('j'),
+                KeyModifiers::CONTROL
+            )))),
+        );
+        assert_eq!(
+            parse_event(b"\x1B[27;2;9~", false).unwrap(),
+            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
+                KeyCode::BackTab,
+                KeyModifiers::SHIFT
             )))),
         );
     }

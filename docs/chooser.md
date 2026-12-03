@@ -201,9 +201,8 @@ terminal pane (another worker's or a sandbox's agent: its screen, read-only, in 
 selected project. `vendetta tui --chats`, or `start = "chats"` under `[tui]`,
 opens the chooser on Chats.
 
-Alt+Enter or Ctrl+J start a new line anywhere. Shift+Enter does too, except in a tmux
-whose `extended-keys-format` is `xterm`: the chooser can't read keys in that form, so
-there Shift+Enter is Enter. `set -s extended-keys-format csi-u` gives it back.
+Shift+Enter, Alt+Enter, or Ctrl+J start a new line, in tmux with either
+`extended-keys-format` too.
 
 To attach files, paste their paths or `file://` URIs, press Ctrl+V for the
 clipboard's image or copied files, or press Ctrl+F to type a path, with Tab

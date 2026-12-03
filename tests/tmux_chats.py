@@ -526,7 +526,7 @@ def main():
         subprocess.run([*tmux, '-f', '/dev/null', 'new-session', '-d', '-s', 'home', '-c', str(home),
                         'sleep 900'], env=env, check=True)
         stack.callback(lambda: subprocess.run([*tmux, 'kill-server'], env=env, capture_output=True))
-        # Modified keys in xterm's form, which the chooser can't read: it must not ask for them.
+        # Modified keys in xterm's form (`CSI 27;…~`), which the chooser reads.
         subprocess.run([*tmux, 'set', '-s', 'extended-keys', 'on'], env=env, check=True)
         subprocess.run([*tmux, 'set', '-s', 'extended-keys-format', 'xterm'], env=env, check=True)
         log = temp / 'worker.log'
@@ -699,6 +699,8 @@ def main():
         pane.keys('C-u')
         pane.until(lambda text: text.count('feed the worms') == before, 'Ctrl+U did not clear the recalled text')
         pane.type('line one')
+        pane.keys('S-Enter')
+        pane.type('and a half')
         pane.keys('M-Enter')
         pane.type('line two ask @Err')
         menu = pane.shows('Tab or Enter name it', description='@ did not offer the chats to name')
@@ -707,22 +709,27 @@ def main():
         pane.shows('@Errands', description='Tab did not name Errands')
         pane.type('today')
         written = chat_of(pane.screen())
-        assert any('line two ask @Errands today' in line and 'line one' not in line for line in written.splitlines()), \
+        lines = written.splitlines()
+        assert any('and a half' in line and 'line one' not in line for line in lines), \
+            f'Shift+Enter did not start a new line:\n{written}'
+        assert any('line two ask @Errands today' in line and 'and a half' not in line for line in lines), \
             f'Alt+Enter did not start a new line:\n{written}'
         assert inputs.read_bytes().count(b'line one') == 0, 'Alt+Enter sent the message'
         pane.keys('Enter')
         wait(lambda: b'@Errands today' in inputs.read_bytes(),
              lambda: f'The message naming Errands did not reach the agent: {worker_log()}')
         typed = inputs.read_bytes().decode(errors='replace')
-        assert re.search(r'line one\s+line two ask @Errands today', typed), typed[-400:]
+        assert re.search(r'line one\s+and a half\s+line two ask @Errands today', typed), typed[-400:]
         assert re.search(r'Vendetta references:\s+- @Errands: Vendetta agent', typed), typed[-600:]
         pane.shows('Answered: line one', description='The reply to the mention did not draw')
-        print('PASS ↑ recalls the last message, Alt+Enter starts a line under xterm-format keys, '
+        print('PASS ↑ recalls the last message, Shift+Enter and Alt+Enter start a line under xterm-format keys, '
               'and @ names a chat whose reference reaches the agent')
 
         # An unsent draft is kept: its row says so, it is in tui-drafts.json (0600), and it comes back.
         pane.type('half a thought')
         pane.keys('Escape')
+        # One Escape at a time: two in one read come as Alt+Esc.
+        pane.until(lambda text: 'Esc close' in text, 'Esc did not leave the message box')
         pane.keys('Escape')
         listed = pane.until(lambda text: 'Draft: half a thought' in list_of(text),
                             'The row did not show the chat\'s draft')
