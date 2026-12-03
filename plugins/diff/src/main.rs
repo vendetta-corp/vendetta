@@ -443,7 +443,7 @@ impl Plugin {
             }
             return git::place_from_files(&top, said["branch"].as_str().map(str::to_owned)).ok();
         }
-        let cwd = std::fs::read_link(format!("/proc/{}/cwd", live.pid)).ok()?;
+        let cwd = vendetta_protocol::process::cwd(live.pid)?;
         git::place(&cwd).ok()
     }
 

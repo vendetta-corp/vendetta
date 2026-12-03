@@ -950,8 +950,7 @@ fn agent_place(control: &mut Control, _name: &str, arguments: Value) -> Result<V
         .get(&id)
         .map(|identity| identity.pid)
         .context("Unknown agent handle; call list_agents first")?;
-    let cwd =
-        std::fs::read_link(format!("/proc/{pid}/cwd")).context("Its working directory is gone")?;
+    let cwd = vendetta_protocol::process::cwd(pid).context("Its working directory is gone")?;
     let place = crate::people::sandboxes::inside::with_place(json!({"cwd": cwd.to_string_lossy()}));
     let text = |key: &str| place[key].as_str().map(str::to_owned);
     Ok(serde_json::to_value(WorkTree {
@@ -969,7 +968,7 @@ fn caller_identity(control: &mut Control, _name: &str, arguments: Value) -> Resu
     let agent = if owner { None } else { control.launcher() };
     let cwd = control
         .peer
-        .and_then(|pid| std::fs::read_link(format!("/proc/{pid}/cwd")).ok())
+        .and_then(vendetta_protocol::process::cwd)
         .map(|path| path.display().to_string());
     Ok(serde_json::to_value(Caller {
         owner: owner || agent.is_none(),

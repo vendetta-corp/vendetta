@@ -45,7 +45,7 @@ pub(crate) fn build_info() -> vendetta_protocol::BuildInfo {
 /// person whose worker's differs from the admin's is `outdated`.
 pub(crate) fn build() -> &'static str {
     static BUILD: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    BUILD.get_or_init(|| build_of(std::path::Path::new("/proc/self/exe")))
+    BUILD.get_or_init(|| build_of(&crate::people::admin::jobs::own_program()))
 }
 
 /// The build of the executable at `path`, as [`build`] reads its own; empty
@@ -117,4 +117,12 @@ pub(crate) fn route(control: &mut Control, name: &str, args: &Value) -> Result<O
         _ => overview::route(control, name, args),
     }
     .map(Some)
+}
+
+#[cfg(test)]
+mod build_tests {
+    #[test]
+    fn this_build_hashes_its_own_program() {
+        assert_eq!(super::build().len(), 16, "{:?}", super::build());
+    }
 }

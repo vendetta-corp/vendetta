@@ -119,9 +119,9 @@ fn manager(pid: u32, name: &str) -> Option<Manager> {
         .then_some(Manager::Systemd(unit))
 }
 
-/// The `--config` and `--socket` a process was started with (Linux).
+/// The `--config` and `--socket` a process was started with.
 fn arguments(pid: u32) -> (Option<PathBuf>, Option<PathBuf>) {
-    let Ok(raw) = std::fs::read(format!("/proc/{pid}/cmdline")) else {
+    let Some(raw) = vendetta_protocol::process::command_line(pid) else {
         return (None, None);
     };
     let words: Vec<String> = raw
@@ -250,11 +250,8 @@ fn end(pid: u32, start: &str) {
 /// this one's, with its start: a worker, whatever its lock or state says.
 fn workers_here() -> Vec<(u32, String)> {
     let state = vendetta_protocol::state_directory();
-    let mut found: Vec<(u32, String)> = std::fs::read_dir("/proc")
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|entry| entry.file_name().to_str()?.parse::<u32>().ok())
+    let mut found: Vec<(u32, String)> = vendetta_protocol::process::table()
+        .into_keys()
         .filter(|pid| *pid != std::process::id())
         .filter(|pid| {
             vendetta_protocol::process::command_line(*pid).is_some_and(|line| {
@@ -272,7 +269,7 @@ fn workers_here() -> Vec<(u32, String)> {
         .map(|pid| (pid, vendetta_protocol::process::process_start(pid)))
         .filter(|(_, start)| !start.is_empty())
         .collect();
-    // Also the process that answers, where /proc says nothing (macOS).
+    // Also the process that answers, should the table miss it.
     if let Some((pid, _)) = answering()
         && !found.iter().any(|(known, _)| *known == pid)
     {
@@ -398,4 +395,34 @@ fn unhealthy(before: &Before, expected: &str) -> Result<Option<String>> {
         }
     }
     Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_processs_config_and_socket_come_from_its_command_line() {
+        let mut child = std::process::Command::new("python3")
+            .args(["-c", "import time; time.sleep(30)"])
+            .args(["--config", "/a/config.toml", "--socket", "/a/notify.sock"])
+            .spawn()
+            .unwrap();
+        // Until it has exec'd python3.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut read = arguments(child.id());
+        while read.0.is_none() && std::time::Instant::now() < deadline {
+            std::thread::yield_now();
+            read = arguments(child.id());
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        assert_eq!(
+            read,
+            (
+                Some(PathBuf::from("/a/config.toml")),
+                Some(PathBuf::from("/a/notify.sock"))
+            )
+        );
+    }
 }

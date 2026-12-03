@@ -4706,6 +4706,7 @@ dependencies = [
  "libc",
  "serde",
  "serde_json",
+ "vendetta-protocol",
  "vendetta-provision",
 ]
 
