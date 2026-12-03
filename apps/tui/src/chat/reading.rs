@@ -38,6 +38,8 @@ impl ChatView {
             self.model.toast = Some(("Nothing to act on yet.".into(), false));
             return;
         };
+        // Where the menu draws, over the open chat.
+        self.focus = Focus::Chat;
         self.menu = Some(Menu {
             entries: actions::entries(&message, actions::opens_here()),
             message: message.id,
