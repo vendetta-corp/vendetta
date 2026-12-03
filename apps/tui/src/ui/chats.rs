@@ -200,8 +200,22 @@ impl App {
             }
         }
         let outcome = chats.key(key);
+        self.chat_outcome(outcome, terminals, launch_terminal)
+    }
+
+    /// Acts on what the Chats view, or the preview's chat, handed back.
+    pub(super) fn chat_outcome(
+        &mut self,
+        outcome: Outcome,
+        terminals: &Terminals,
+        launch_terminal: &Option<String>,
+    ) -> Result<Option<Flow>> {
         match outcome {
             Outcome::Stay => {}
+            Outcome::ToChats(key) => {
+                self.show_chats();
+                return self.chat_event(Event::Key(key), terminals, launch_terminal);
+            }
             Outcome::Terminal {
                 conversation,
                 fleet_key,

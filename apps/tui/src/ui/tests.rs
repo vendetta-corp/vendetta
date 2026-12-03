@@ -5315,17 +5315,27 @@ fn the_preview_shows_the_selected_agents_chat_and_alt_v_switches_to_its_terminal
     assert!(app.chat_typing);
     for c in "hi".chars() {
         assert!(
-            app.chat_panel_event(Event::Key(crossterm::event::KeyEvent::new(
-                KeyCode::Char(c),
-                KeyModifiers::empty()
-            )))
+            app.chat_panel_event(
+                Event::Key(crossterm::event::KeyEvent::new(
+                    KeyCode::Char(c),
+                    KeyModifiers::empty()
+                )),
+                terminals,
+                &None
+            )
+            .unwrap()
             .is_none()
         );
     }
-    app.chat_panel_event(Event::Key(crossterm::event::KeyEvent::new(
-        KeyCode::Enter,
-        KeyModifiers::empty(),
-    )));
+    app.chat_panel_event(
+        Event::Key(crossterm::event::KeyEvent::new(
+            KeyCode::Enter,
+            KeyModifiers::empty(),
+        )),
+        terminals,
+        &None,
+    )
+    .unwrap();
     let sent = app.chats.as_ref().unwrap().outbox();
     assert!(
         sent.iter()
@@ -5334,10 +5344,15 @@ fn the_preview_shows_the_selected_agents_chat_and_alt_v_switches_to_its_terminal
     );
     // Esc leaves the box, Esc again the chat; Alt+v shows the terminal.
     for _ in 0..2 {
-        app.chat_panel_event(Event::Key(crossterm::event::KeyEvent::new(
-            KeyCode::Esc,
-            KeyModifiers::empty(),
-        )));
+        app.chat_panel_event(
+            Event::Key(crossterm::event::KeyEvent::new(
+                KeyCode::Esc,
+                KeyModifiers::empty(),
+            )),
+            terminals,
+            &None,
+        )
+        .unwrap();
     }
     assert!(!app.chat_typing);
     press(&mut app, KeyCode::Char('v'), KeyModifiers::ALT);
@@ -5349,6 +5364,40 @@ fn the_preview_shows_the_selected_agents_chat_and_alt_v_switches_to_its_terminal
     assert!(!app.chat_panel_shown());
     press(&mut app, KeyCode::Char('v'), KeyModifiers::ALT);
     assert!(app.chat_panel_shown());
+}
+
+#[test]
+fn the_previews_chat_takes_every_key_the_chats_view_does() {
+    let terminals = &crate::terminal::tests::terminals("/unused".into());
+    let key = |code| Event::Key(crossterm::event::KeyEvent::new(code, KeyModifiers::empty()));
+    let writing = || {
+        let mut app = chat_panel_fixture(crate::config::PreviewShow::Chat);
+        app.follow_chat_panel();
+        app.enter_chat_panel();
+        // Out of the message box, onto the messages.
+        app.chat_panel_event(key(KeyCode::Esc), terminals, &None)
+            .unwrap();
+        assert!(app.chat_typing);
+        app
+    };
+    // A screen's key opens it, as in Chats: Tasks says what it needs here.
+    let mut app = writing();
+    app.chat_panel_event(key(KeyCode::Char('t')), terminals, &None)
+        .unwrap();
+    assert!(!app.chat_typing);
+    assert!(app.error.starts_with("Tasks need"), "{}", app.error);
+    // The list's keys go to the Chats view: m opens the Master there.
+    let mut app = writing();
+    app.chat_panel_event(key(KeyCode::Char('m')), terminals, &None)
+        .unwrap();
+    assert!(app.chats_shown);
+    let open = app.chats.as_ref().and_then(|c| c.open()).unwrap();
+    assert!(open.master, "{:?}", open.title);
+    // Backspace (Back) returns to the agents.
+    let mut app = writing();
+    app.chat_panel_event(key(KeyCode::Backspace), terminals, &None)
+        .unwrap();
+    assert!(!app.chat_typing && !app.chats_shown);
 }
 
 #[test]

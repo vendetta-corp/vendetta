@@ -18,9 +18,10 @@ chooser: [chooser.md](chooser.md); Chats: [chooser-chats.md](chooser-chats.md).
 
 - The preview shows the selected agent's terminal or its chat (owner, 2026-12-03):
   Alt+v switches, `[tui.preview] show` picks the first, per profile. The chat is
-  Chats' own `ChatView` with only the open chat drawn and the list's keys ignored;
-  its message box takes keys only after Shift+Enter, and Esc leaves the box, then the
-  chat. An agent in a sandbox, shared, or on another worker shows the screen the
+  Chats' own `ChatView` with only the open chat drawn; after Shift+Enter its keys act
+  as in Chats (`ui::chats::chat_outcome`): a screen's key opens it, the list's keys
+  (`m`, Tab, `/`, Alt+↓…) go on to the Chats view, and Esc leaves the box, then the
+  chat, as Back does. An agent in a sandbox, shared, or on another worker shows the screen the
   worker's `screen` reads (routed through the coordinator), once a second, labelled
   read-only; one in no pane anywhere shows its chat with the reason on one line.
 - Once Chats has its link, each agent's row and history entry shows its chat's unread

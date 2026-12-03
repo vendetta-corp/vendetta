@@ -101,6 +101,9 @@ pub(crate) enum Outcome {
     Schedules,
     People,
     Settings,
+    /// A key of the list's, which the preview's chat has none of: the
+    /// Chats view takes it.
+    ToChats(KeyEvent),
 }
 
 enum Start {
@@ -1764,11 +1767,11 @@ impl ChatView {
             self.focus = Focus::Chat;
         }
         match self.keys.action(key, self.focus == Focus::Composer) {
-            // The list's keys have no list here.
+            // Closing it, or going back, returns to the agents.
+            Some(ChatAction::CloseChat | ChatAction::Back) => Outcome::Hide,
+            // The list's keys have no list here: the Chats view takes them.
             Some(
-                ChatAction::CloseChat
-                | ChatAction::Back
-                | ChatAction::Chats
+                ChatAction::Chats
                 | ChatAction::SearchChats
                 | ChatAction::NextChat
                 | ChatAction::PreviousChat
@@ -1777,7 +1780,7 @@ impl ChatView {
                 | ChatAction::ListPage(_)
                 | ChatAction::Master
                 | ChatAction::TalkToMaster,
-            ) => Outcome::Stay,
+            ) => Outcome::ToChats(key),
             // A digit presses the open card's button, never opens a row.
             Some(ChatAction::Row(digit)) if self.focus == Focus::Chat => {
                 self.pick_card(char::from(b'0' + digit));
