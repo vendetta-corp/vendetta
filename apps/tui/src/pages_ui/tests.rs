@@ -1000,6 +1000,31 @@ fn a_settings_route_opens_the_settings_tab() {
 }
 
 #[test]
+fn settings_opens_before_the_plugins_are_read_and_fills_in_after() {
+    let (sender, results) = mpsc::sync_channel(8);
+    let (refresh, _requests) = mpsc::sync_channel(8);
+    let log: Log = Arc::default();
+    let mut screen = Screen::with(results, refresh, Worker::Log(log, agents()), false);
+    screen.open_settings();
+    assert!(screen.shows_settings());
+    sender
+        .send(Read {
+            contributions: Some(json!({"version": 1, "contributions": [
+                {"plugin": "dashboard", "id": "overview", "slot": "nav", "label": "Overview",
+                    "home": true, "on": {"page": "overview"}},
+                {"plugin": "vendetta", "id": "secrets", "slot": "settings", "label": "Secrets",
+                    "on": {"page": "secrets"}},
+            ]})),
+            ..Read::default()
+        })
+        .unwrap();
+    screen.poll();
+    // Still Settings, not the home page, with the plugin's row.
+    assert!(screen.shows_settings());
+    assert!(draw(&screen, 120, 30).contains("Secrets"));
+}
+
+#[test]
 fn always_asks_first_and_deny_is_two_as_on_an_approval() {
     let (mut screen, _sender, log) = with_secrets();
     draw(&screen, 140, 30);
