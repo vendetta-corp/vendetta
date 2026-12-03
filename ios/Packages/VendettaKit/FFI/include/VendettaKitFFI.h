@@ -838,6 +838,11 @@ RustBuffer uniffi_vendetta_kit_fn_func_provider_flow(RustBuffer flow, RustCallSt
 RustBuffer uniffi_vendetta_kit_fn_func_provider_status_line(RustBuffer status, RustBuffer account, RustBuffer detail, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_QUESTION_SHOWS_BUTTONS
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_QUESTION_SHOWS_BUTTONS
+int8_t uniffi_vendetta_kit_fn_func_question_shows_buttons(int8_t has_buttons, RustBuffer answerable, RustBuffer shared, int8_t approval, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_RESTART_OFFERS_FORCE
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_RESTART_OFFERS_FORCE
 int8_t uniffi_vendetta_kit_fn_func_restart_offers_force(RustBuffer message, RustCallStatus *_Nonnull out_status
@@ -2017,6 +2022,12 @@ uint16_t uniffi_vendetta_kit_checksum_func_provider_flow(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_PROVIDER_STATUS_LINE
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_PROVIDER_STATUS_LINE
 uint16_t uniffi_vendetta_kit_checksum_func_provider_status_line(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_QUESTION_SHOWS_BUTTONS
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_QUESTION_SHOWS_BUTTONS
+uint16_t uniffi_vendetta_kit_checksum_func_question_shows_buttons(void
     
 );
 #endif

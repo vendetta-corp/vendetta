@@ -10454,6 +10454,21 @@ public func providerStatusLine(status: String, account: String?, detail: String?
 })
 }
 /**
+ * Whether a question's or approval's buttons show, from its wire `answerable`
+ * JSON (none when it has none) and the chat's share: `linked` in another
+ * person's chat, none in one's own.
+ */
+public func questionShowsButtons(hasButtons: Bool, answerable: String?, shared: Bool?, approval: Bool) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_question_shows_buttons(
+        FfiConverterBool.lower(hasButtons),
+        FfiConverterOptionString.lower(answerable),
+        FfiConverterOptionBool.lower(shared),
+        FfiConverterBool.lower(approval),$0
+    )
+})
+}
+/**
  * Whether a refused restart's message asks to offer Force restart.
  */
 public func restartOffersForce(message: String) -> Bool  {
@@ -11602,6 +11617,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_provider_status_line() != 4241) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_question_shows_buttons() != 38639) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_restart_offers_force() != 1470) {

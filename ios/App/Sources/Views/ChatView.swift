@@ -350,7 +350,7 @@ struct ChatView: View {
                     if let info, info.state == .approval {
                         ChatApprovalBanner(
                             info: info,
-                            answerable: messages.contains { $0.approval != nil && $0.approval?.decision == nil && !$0.buttons.isEmpty })
+                            answerable: messages.contains { $0.approval != nil && $0.approval?.decision == nil && $0.showsButtons(shared: info.shared) })
                     }
                     if let topic, let pins = info?.pins, !pins.isEmpty {
                         PinnedPagesBar(
@@ -538,7 +538,7 @@ struct ChatView: View {
             latest: latest, running: info?.state == .running,
             lastInRun: last, reply: { replyTo = $0 }, open: { reading = $0 },
             toggle: { toggleCollapsed(message.id, proxy) }, thread: thread, place: place,
-            collapsed: model.isCollapsed(message.id)
+            collapsed: model.isCollapsed(message.id), shared: info?.shared
         )
         .equatable()
         .padding(.top, first ? 8 : 0)

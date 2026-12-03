@@ -1,5 +1,6 @@
 // Native views of the router's question menus, as the server describes them.
 import type { Choice, Message } from "./models";
+import { questionShowsButtons } from "./rust";
 import type * as Wire from "./wire";
 
 export interface QuestionOption {
@@ -49,6 +50,18 @@ export function questionCard(message: Message): QuestionCard | undefined {
     extras: card.extras,
     submitsOnPick: card.submits_on_pick,
   };
+}
+
+/**
+ * Whether a question's or approval's buttons show: it has some, its agent
+ * takes an answer from here now, and this person may give it. In another
+ * person's chat (`shared`) questions are answered while the sharer answers;
+ * approvals stay the sharer's.
+ */
+export function showsButtons(message: Pick<Message, "buttons" | "question" | "approval">, shared: Wire.SharedFrom | undefined): boolean {
+  const approval = !!message.approval;
+  const answerable = approval ? message.approval?.answerable : message.question?.answerable;
+  return questionShowsButtons(message.buttons.length > 0, answerable ? JSON.stringify(answerable) : undefined, shared ? shared.state === "linked" : undefined, approval);
 }
 
 /** A question menu that takes no more answers: its card stays, without buttons. */

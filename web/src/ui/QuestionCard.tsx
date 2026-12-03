@@ -10,9 +10,13 @@ import { store } from "../model/store";
 import { AnswerableNote } from "./ApprovalCard";
 import { Button, cx } from "./common";
 
-/** `onReply` puts the composer in reply to the card: Other / custom and the note are typed there. */
-export function QuestionCard({ card, message, onReply }: { card: Card; message: Message; onReply?: (m: Message) => void }) {
+/**
+ * `onReply` puts the composer in reply to the card: Other / custom and the note are typed there.
+ * Without `buttons` (`showsButtons`) its options show but take no answer from here.
+ */
+export function QuestionCard({ card, message, buttons = true, onReply }: { card: Card; message: Message; buttons?: boolean; onReply?: (m: Message) => void }) {
   const [pending, setPending] = useState<string | null>(null);
+  const note = buttons ? undefined : answerableNote(message.question?.answerable);
   // Multi-select ticks the router acknowledges only with a toast; keep the card live.
   const [toggled, setToggled] = useState<Set<string>>(new Set());
   useEffect(() => {
@@ -57,7 +61,7 @@ export function QuestionCard({ card, message, onReply }: { card: Card; message: 
                 role={card.multi ? "checkbox" : "radio"}
                 aria-checked={ticked}
                 className={cx("option", ticked && "is-on")}
-                disabled={pending !== null}
+                disabled={!buttons || pending !== null}
                 onClick={() => {
                   if (card.multi) {
                     setToggled((current) => {
@@ -88,7 +92,7 @@ export function QuestionCard({ card, message, onReply }: { card: Card; message: 
           {extra}
         </p>
       ))}
-      {card.actions.length > 0 && (
+      {buttons && card.actions.length > 0 && (
         <div className="question__actions">
           {card.actions.map((button) => {
             const primary = button.text === "Submit" || button.text === "Done";
@@ -100,6 +104,7 @@ export function QuestionCard({ card, message, onReply }: { card: Card; message: 
           })}
         </div>
       )}
+      {!buttons && note && <AnswerableNote note={note} />}
     </section>
   );
 }

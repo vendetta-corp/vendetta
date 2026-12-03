@@ -9,6 +9,9 @@ struct QuestionCardView: View {
     let message: Message
     /// Makes the chat's composer reply to this card, as a row's Reply does.
     var reply: (Message) -> Void = { _ in }
+    /// Whether its buttons show (`Message.showsButtons`); without them its
+    /// options show but take no answer from here.
+    var buttons = true
     @State private var pending: String?
     /// Multi-select ticks the router has acknowledged only with a toast; it
     /// keeps its buttons live instead of redrawing the card.
@@ -40,7 +43,7 @@ struct QuestionCardView: View {
                 ForEach(card.options) { option in
                     Hairline()
                     let ticked = option.selected != toggled.contains(option.button.data)
-                    OptionRow(option: option, selected: ticked, multi: card.multi, busy: pending != nil) {
+                    OptionRow(option: option, selected: ticked, multi: card.multi, busy: !buttons || pending != nil) {
                         if card.multi {
                             Haptics.select()
                             toggled.formSymmetricDifference([option.button.data])
@@ -55,8 +58,11 @@ struct QuestionCardView: View {
             ForEach(card.extras, id: \.self) { extra in
                 Text(extra).font(.footnote).foregroundStyle(Quiet.muted)
             }
-            if !card.actions.isEmpty {
+            if buttons && !card.actions.isEmpty {
                 FlowButtons(buttons: card.actions, busy: pending != nil) { tap($0) }
+            }
+            if !buttons, let note = Approvals.note(message.question?.answerable) {
+                ApprovalNote(text: note)
             }
         }
         .padding(14)

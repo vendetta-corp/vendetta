@@ -5,7 +5,7 @@ import * as chat from "../kit/chatState";
 import { displayName, unread } from "../kit/chatState";
 import { type ChatRow, type Message, type Pin, latestLine, sandboxDown, parseToolLine, rowMessages, sameRun, simpleSandbox, simpleState, simpleWorking, startable, stateLabel, turnStart, unreachableWorker } from "../kit/models";
 import { workerUnreachableNote } from "../kit/rust";
-import { isResolvedMenu } from "../kit/question";
+import { isResolvedMenu, showsButtons } from "../kit/question";
 import type * as Wire from "../kit/wire";
 import { groupPlaces } from "../kit/approval";
 import { canShare, shareText } from "./share";
@@ -755,7 +755,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
         />
       )}
       <ConnectionBanner />
-      {info?.state === "approval" && <ApprovalBanner project={project} call={(info.tools ?? []).filter((t) => !t.done).at(-1)} answerable={messages.some((m) => m.approval && !m.approval.decision && m.buttons.length > 0)} />}
+      {info?.state === "approval" && <ApprovalBanner project={project} call={(info.tools ?? []).filter((t) => !t.done).at(-1)} answerable={messages.some((m) => m.approval && !m.approval.decision && showsButtons(m, shared))} />}
       <div
         className="chat__scroll"
         // Laying out the rest of its first page after opening.
@@ -827,6 +827,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
                 onRead={onRead}
                 onJump={jumpTo}
                 place={"message" in row && row.message === message ? place : "none"}
+                shared={shared}
               />
             );
             const toggle = () =>

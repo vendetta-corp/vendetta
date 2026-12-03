@@ -349,6 +349,22 @@ test.describe("shares", () => {
     await expect(page.getByLabel("Message", { exact: true })).toBeVisible();
   });
 
+  test("a shared chat's approvals stay the sharer's while its questions are answered here", async ({ page }) => {
+    await open(page, "#/topic/ts2", ["/command-approval?topic=ts2", "/ask?topic=ts2"]);
+    const chat = page.locator(".chat__column");
+    const approval = chat.getByTestId("approval-card");
+    const question = chat.getByRole("region", { name: "Question" });
+    await expect(approval.locator(".approval-card__title")).toHaveText("Deploy to staging");
+    await expect(approval.getByRole("button")).toHaveCount(0);
+    await expect(question.getByRole("radio", { name: /Staging/ })).toBeEnabled();
+    await expect(question.locator(".question__actions").getByRole("button").first()).toBeVisible();
+    // While the sharer is out of reach, the question takes no answer from here either.
+    await fetch(`${MOCK}/sharing/peer?name=ana&state=unreachable`);
+    await expect(question.getByRole("radio", { name: /Staging/ })).toBeDisabled();
+    await expect(question.locator(".question__actions")).toHaveCount(0);
+    await fetch(`${MOCK}/sharing/peer?name=ana&state=linked`);
+  });
+
   test("New agent and + on a shared project start at the sharer's, and are gone while they are out of reach", async ({ page }) => {
     await open(page, "#/project/" + encodeURIComponent("recipes · Ana"));
     const plus = page.locator(".sidebar").getByRole("button", { name: "Start an agent in recipes · Ana" });

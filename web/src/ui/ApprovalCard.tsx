@@ -12,8 +12,9 @@ import { ToolIcon } from "./Markdown";
  * dialog's own buttons. Once answered it folds to one quiet line saying how it
  * ended, which opens on a click; one that can no longer be answered from here
  * says how it still can be, or why not. Approvals in a row share one panel.
+ * `buttons`: whether its buttons show (`showsButtons`); in another person's chat they stay the sharer's.
  */
-export function ApprovalCard({ card, message, place }: { card: Card; message: Message; place: GroupPlace }) {
+export function ApprovalCard({ card, message, place, buttons: shown }: { card: Card; message: Message; place: GroupPlace; buttons: boolean }) {
   const [opened, setOpened] = useState(false);
   const [pressed, setPressed] = useState<string | null>(null);
   useEffect(() => setPressed(null), [message.buttons]);
@@ -50,7 +51,7 @@ export function ApprovalCard({ card, message, place }: { card: Card; message: Me
           {card.code && <Code code={card.code} folded={card.code_folded} />}
           {card.diff.length > 0 && <Diff lines={card.diff} folded={card.diff_folded} />}
           {card.reason && <p className="approval-card__reason">{card.reason}</p>}
-          {card.open && buttons.length > 0 && (
+          {card.open && shown && buttons.length > 0 && (
             <div className="approval-card__actions">
               {buttons.map((button) => (
                 <Button
