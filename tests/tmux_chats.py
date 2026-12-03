@@ -18,15 +18,18 @@ and reaches the agent as its private copy, shows as its 📄 line, and Enter ope
 `VENDETTA_TUI_OPENER`, a 0600 copy fetched from the app. `/` filters the list by name and Esc
 clears it; F2 on the selected row renames the chat through the worker; Delete asks, is
 refused while the agent works, and once it is idle removes the chat and stops its agent.
-`?` shows the shortcuts and Ctrl+g goes back to the switcher.
+`?` shows the shortcuts and Ctrl+g goes back to the switcher. Beside the list with no chat
+open, and in an empty chat, Chats says what to do.
 
 A second chooser with `--profile chats` (`preview.show = "chat"`, `exit_on_jump =
-false`) shows the selected agent's chat in the preview, sends from it, and Alt+v
+false`) links at once, so an unread reply shows beside its agent until its chat shows,
+shows the selected agent's chat in the preview, sends from it, and Alt+v
 switches to its terminal and back; `q` and a jump leave it open, Ctrl+C closes it.
 
 Then a second chooser, pointed by `VENDETTA_TUI_APP_URL` and `VENDETTA_TUI_APP_TOKEN`
 at another real app plugin whose worker is a stand-in, as tests/app_sandbox.py runs
-it, with four agents: one asks a native question, the card shows the options, a digit
+it, with four agents (the top line counts the two needing you, and Tab and Shift+Tab open
+each in turn): one asks a native question, the card shows the options, a digit
 answers, the stand-in gets that choice once, and the card resolves; one waits on a
 permission dialog, its card shows the tool, its folded command, and Allow once and
 Deny, a digit allows it once, and the card resolves; a pasted photo reaches that agent once as the
@@ -584,6 +587,8 @@ def main():
         pane.keys(digit)
         opened = pane.until(lambda text: re.search(r'Planner\s+Ready', text) and 'Enter to write a message' in text,
                             'Opening the row did not open the Planner\'s chat')
+        assert 'No messages yet' in opened, f'The empty chat said nothing:\n{opened}'
+        assert 'No chat open' in listed, f'Nothing beside the list said how to open a chat:\n{listed}'
         hint = next(line for line in opened.splitlines() if 'Enter to write a message' in line)
         assert hint.rstrip().endswith('Enter to write a message'), f'The hint line kept other text: {hint!r}'
 
@@ -874,6 +879,12 @@ def main():
                                    env=env, capture_output=True, text=True, check=True).stdout.strip()
         kept = Pane(tmux, permanent, client)
         kept.shows('VENDETTA', description='The profile\'s chooser did not draw its switcher')
+        # A permanent chooser links at once: an unread reply shows beside the agent in the history.
+        hook(hooks, planner['pid'], 'running')
+        (fixtures / f'say-{planner["pid"]}').write_text('Seedlings watered.')
+        hook(hooks, planner['pid'], 'idle')
+        kept.until(lambda text: re.search(r'Planner\s+1\b', text),
+                   'The switcher did not show the Planner\'s unread reply')
         kept.keys('/')
         kept.type('garden')
         kept.keys('Enter')
@@ -881,6 +892,9 @@ def main():
         kept.until(lambda text: 'Alt+e write · Alt+v terminal' in text and 'Beds noted.' in text
                    and 'Preview ·' not in text,
                    'The profile\'s preview did not show the Planner\'s chat')
+        kept.until(lambda text: 'Seedlings watered.' in text and not re.search(r'Planner\s+1\b', text),
+                   'Showing the Planner\'s chat did not read its reply')
+        print('PASS a permanent chooser shows an agent\'s unread reply beside it until its chat shows')
         kept.keys('M-e')
         kept.until(lambda text: 'Alt+e/Alt+q return' in text, 'Alt+e did not enter the preview\'s chat')
         kept.type('from the preview')
@@ -965,6 +979,20 @@ def main():
                 digit = next(re.search(r'\b(\d)\b', line).group(1) for line in lines
                              if name in line and re.search(r'\b\d\b', line))
                 asker.keys(digit)
+            # What waits: counted on the top line; Tab opens each chat needing you in turn.
+            asker.until(lambda text: '2 need you' in text.splitlines()[0],
+                        'The top line did not count the chats needing you')
+            asker.keys('Tab')
+            asker.until(lambda text: re.search(r'! Approver\s+Approval', chat_of(text)),
+                        'Tab did not open the first chat needing you')
+            asker.keys('Tab')
+            asker.until(lambda text: re.search(r'\? Asker\s+Question', chat_of(text)),
+                        'Tab did not open the next chat needing you')
+            asker.keys('BTab')
+            asker.until(lambda text: re.search(r'! Approver\s+Approval', chat_of(text)),
+                        'Shift+Tab did not go back')
+            asker.keys('Escape')
+            print('PASS the top line counts the chats needing you, and Tab and Shift+Tab open each in turn')
             open_chat('Asker', listed)
             card = asker.shows('Which tree first?', 'Apple', 'Pear', 'Plum',
                                description='The question card did not show its options')
