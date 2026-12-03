@@ -1338,3 +1338,110 @@ pub fn switcher_rank(
         .map(|i| i as u32)
         .collect()
 }
+
+// MARK: Keymap (`keymap`): overrides, letters, and keys go in and out as JSON.
+
+/// The actions as JSON: `[{id, label, group, keys}]`, in their order.
+#[wasm_bindgen(js_name = keymapActions)]
+pub fn keymap_actions() -> String {
+    let actions: Vec<_> = crate::keymap::ACTIONS
+        .iter()
+        .map(|a| serde_json::json!({"id": a.name, "label": a.label, "group": a.group, "keys": a.keys}))
+        .collect();
+    serde_json::Value::from(actions).to_string()
+}
+
+/// The message box's own keys as JSON: `[{label, keys}]`.
+#[wasm_bindgen(js_name = keymapFixed)]
+pub fn keymap_fixed() -> String {
+    let fixed: Vec<_> = crate::keymap::FIXED
+        .iter()
+        .map(|f| serde_json::json!({"label": f.label, "keys": f.keys}))
+        .collect();
+    serde_json::Value::from(fixed).to_string()
+}
+
+/// A binding read as `{mods, key}` JSON, modifiers in order; none when it is none.
+#[wasm_bindgen(js_name = keymapParse)]
+pub fn keymap_parse(text: &str, mac: bool) -> Option<String> {
+    serde_json::to_string(&crate::keymap::parse(text, mac)?).ok()
+}
+
+#[wasm_bindgen(js_name = keymapNormalize)]
+pub fn keymap_normalize(text: &str, mac: bool) -> Option<String> {
+    crate::keymap::normalize(text, mac)
+}
+
+#[wasm_bindgen(js_name = keymapLabel)]
+pub fn keymap_label(binding: &str, mac: bool) -> String {
+    crate::keymap::label(binding, mac)
+}
+
+#[wasm_bindgen(js_name = keymapHint)]
+pub fn keymap_hint(binding: &str, mac: bool) -> String {
+    crate::keymap::hint(binding, mac)
+}
+
+fn json_or_default<T: serde::de::DeserializeOwned + Default>(text: &str) -> T {
+    serde_json::from_str(text).unwrap_or_default()
+}
+
+/// Each action's then each screen's keys, as `[[id, keys]]` JSON, from the
+/// overrides, screens (`[{id, title, key?}]`), and their letters (`{id: letter}`).
+#[wasm_bindgen(js_name = keymapResolve)]
+pub fn keymap_resolve(overrides: &str, mac: bool, navs: &str, letters: &str) -> String {
+    let navs: Vec<crate::keymap::NavEntry> = json_or_default(navs);
+    let keys = crate::keymap::resolve(
+        &json_or_default(overrides),
+        mac,
+        &navs,
+        &json_or_default(letters),
+    );
+    serde_json::to_string(&keys).unwrap_or_default()
+}
+
+/// The overrides after setting one id's keys (`keys` JSON, `null` resets), as JSON.
+#[wasm_bindgen(js_name = keymapRebind)]
+pub fn keymap_rebind(overrides: &str, id: &str, keys: &str, mac: bool) -> String {
+    let keys: Option<Vec<String>> = json_or_default(keys);
+    let next = crate::keymap::rebind(&json_or_default(overrides), id, keys.as_deref(), mac);
+    serde_json::to_string(&next).unwrap_or_default()
+}
+
+/// Kept overrides (any JSON) read back, as JSON.
+#[wasm_bindgen(js_name = keymapReadOverrides)]
+pub fn keymap_read_overrides(raw: &str, mac: bool) -> String {
+    let raw: serde_json::Value = json_or_default(raw);
+    serde_json::to_string(&crate::keymap::read_overrides(&raw, mac)).unwrap_or_default()
+}
+
+#[wasm_bindgen(js_name = keymapRowKey)]
+pub fn keymap_row_key(index: u32, pages: Vec<String>) -> Option<String> {
+    crate::keymap::row_key(index as usize, &pages)
+}
+
+#[wasm_bindgen(js_name = keymapRowIndex)]
+pub fn keymap_row_index(key: &str, pages: Vec<String>) -> Option<u32> {
+    crate::keymap::row_index(key, &pages).map(|i| i as u32)
+}
+
+/// Plugin screens' letters as `{id: letter}` JSON (`keymap::nav_letters`).
+#[wasm_bindgen(js_name = keymapNavLetters)]
+pub fn keymap_nav_letters(navs: &str, taken: Vec<String>, kept: &str) -> String {
+    let navs: Vec<crate::keymap::NavEntry> = json_or_default(navs);
+    let taken = taken.into_iter().collect();
+    serde_json::to_string(&crate::keymap::nav_letters(
+        &navs,
+        &taken,
+        &json_or_default(kept),
+    ))
+    .unwrap_or_default()
+}
+
+/// The bare letters bound now, lower-cased (`keymap::bound_letters`).
+#[wasm_bindgen(js_name = keymapBoundLetters)]
+pub fn keymap_bound_letters(overrides: &str, mac: bool) -> Vec<String> {
+    crate::keymap::bound_letters(&json_or_default(overrides), mac)
+        .into_iter()
+        .collect()
+}
