@@ -97,8 +97,15 @@ fn replies_are_markdown_and_owner_messages_sit_right_with_receipts() {
             .unwrap_or_else(|| panic!("no {needle:?} in {lines:#?}"))
             .clone()
     };
-    // Right-aligned: the line ends 2 columns before the edge.
-    assert_eq!(right("Make the table").len(), 48);
+    // Right-aligned on its block, whose 1-column padding ends 2 columns
+    // before the edge.
+    assert_eq!(right("Make the table").len(), 47);
+    let block = drawn
+        .lines
+        .iter()
+        .find(|line| line.to_string().contains("Make the table"))
+        .unwrap();
+    assert_eq!(block.width(), 48);
     assert!(right("You · ").ends_with(" · Read"));
     for expected in [
         "  Done",
@@ -233,7 +240,7 @@ fn an_interrupted_turn_is_marked() {
 /// Each line as its spans, every styled one tagged with its colours and
 /// modifiers: what a terminal's cells show.
 fn cells(lines: &[Line<'static>]) -> Vec<String> {
-    use crate::dialog::{BLUE, GREEN, MAUVE, MUTED, PEACH, RED, YELLOW};
+    use crate::dialog::{BLUE, FG, GREEN, MAUVE, MUTED, PEACH, RAISED, RED, YELLOW};
     let color = |color: Option<ratatui::style::Color>| match color {
         None => "",
         Some(c) if c == MUTED => "muted",
@@ -243,6 +250,8 @@ fn cells(lines: &[Line<'static>]) -> Vec<String> {
         Some(c) if c == YELLOW => "yellow",
         Some(c) if c == RED => "red",
         Some(c) if c == MAUVE => "mauve",
+        Some(c) if c == FG => "fg",
+        Some(c) if c == RAISED => "raised",
         Some(_) => "other",
     };
     lines
@@ -381,7 +390,11 @@ fn your_message_sits_right_and_an_agents_reply_is_named() {
     assert_eq!(
         cells(&drawn.lines),
         [
-            format!("{}Ship it", " ".repeat(31)),
+            // Yours on a raised block, 1 column of it each side.
+            format!(
+                "{}‹bg:raised› ‹fg bg:raised›Ship it‹bg:raised›",
+                " ".repeat(29)
+            ),
             format!(
                 "{}‹blue bold›You‹muted› · {} · Read",
                 " ".repeat(20),

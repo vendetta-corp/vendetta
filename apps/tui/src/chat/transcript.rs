@@ -6,7 +6,7 @@
 //! word them; the running turn ends in its working row.
 use super::cards::{self, CardHit};
 use super::markdown::{clip, dim, emphasis, inline, markdown_lines, paragraph, spans_width, wrap};
-use crate::dialog::{BLUE, GREEN, MAUVE, MUTED, RED, YELLOW};
+use crate::dialog::{BLUE, FG, GREEN, MAUVE, MUTED, RAISED, RED, YELLOW};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use std::collections::HashSet;
@@ -485,12 +485,13 @@ impl Drawing<'_> {
         ]));
     }
 
-    /// The owner's own message: on the right, then its time and what became of it.
+    /// The owner's own message: on the right, on a raised block one column
+    /// wider each side than its text, then its time and what became of it.
     fn own(&mut self, message: &Message) {
         let bubble = (self.width * 4 / 5).max(16).min(self.width);
         self.reply_quote(message, true);
         let start = self.lines.len();
-        self.content(message, bubble);
+        self.content(message, bubble.saturating_sub(2).max(1));
         let right = |line: Line<'static>, width: usize| {
             let pad = width.saturating_sub(line.width());
             let mut spans = vec![Span::raw(" ".repeat(pad))];
@@ -498,12 +499,20 @@ impl Drawing<'_> {
             Line::from(spans)
         };
         let body: Vec<Line<'static>> = self.lines.drain(start..).collect();
-        let indent = body.iter().map(Line::width).max().unwrap_or(0);
+        let text = body.iter().map(Line::width).max().unwrap_or(0);
+        let block = Style::default().bg(RAISED);
         for line in body {
             // Lines keep their left edge: the block sits right.
-            let pad = self.width.saturating_sub(indent);
-            let mut spans = vec![Span::raw(" ".repeat(pad))];
-            spans.extend(line.spans);
+            let fill = text.saturating_sub(line.width());
+            let mut spans = vec![
+                Span::raw(" ".repeat(self.width.saturating_sub(text + 2))),
+                Span::styled(" ", block),
+            ];
+            spans.extend(line.spans.into_iter().map(|span| {
+                let style = Style::default().fg(FG).patch(line.style).patch(span.style);
+                span.style(style.bg(RAISED))
+            }));
+            spans.push(Span::styled(" ".repeat(fill + 1), block));
             self.lines.push(Line::from(spans));
         }
         let mut meta = vec![
