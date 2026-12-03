@@ -44,6 +44,15 @@ pub(crate) struct Transcript {
     pub lines: Vec<Line<'static>>,
     pub spans: Vec<(String, Range<usize>)>,
     pub cards: Vec<CardHit>,
+    /// When a clock it shows (the working row's time, a running timer)
+    /// next reads differently: drawn again from then.
+    pub changes_at: Option<i64>,
+}
+
+/// The next instant past `now_ms` a clock counting whole seconds from
+/// `anchor_ms` (up or down) reads differently.
+fn next_second(anchor_ms: i64, now_ms: i64) -> i64 {
+    now_ms + 1000 - (now_ms - anchor_ms).rem_euclid(1000)
 }
 
 const GUTTER: usize = 2;
@@ -74,6 +83,7 @@ pub(crate) fn transcript(
         spans: Vec::new(),
         cards: Vec::new(),
         headed: false,
+        changes_at: None,
     };
     let places = approval::group_places(
         &rows
@@ -117,6 +127,7 @@ pub(crate) fn transcript(
             .turn_started_ms
             .unwrap_or_else(|| models::turn_start(messages, now_ms));
         let elapsed = models::elapsed_text((now_ms - since) as f64 / 1000.0);
+        out.ticks(next_second(since, now_ms));
         if !out.lines.is_empty() {
             out.lines.push(Line::default());
         }
@@ -129,6 +140,7 @@ pub(crate) fn transcript(
         lines,
         spans,
         cards,
+        changes_at,
         ..
     } = out;
     let selected = view
@@ -154,6 +166,7 @@ pub(crate) fn transcript(
         lines,
         spans,
         cards,
+        changes_at,
     }
 }
 
@@ -168,9 +181,15 @@ struct Drawing<'a> {
     cards: Vec<CardHit>,
     /// The message drawn starts a row: an agent's names it.
     headed: bool,
+    changes_at: Option<i64>,
 }
 
 impl Drawing<'_> {
+    /// A clock drawn here next reads differently at `at`.
+    fn ticks(&mut self, at: i64) {
+        self.changes_at = Some(self.changes_at.map_or(at, |soonest| soonest.min(at)));
+    }
+
     fn text(&mut self, text: &str, style: Style) {
         let lines = paragraph(text, style, self.width, &[], &[]);
         self.lines.extend(lines);
@@ -280,6 +299,9 @@ impl Drawing<'_> {
         if let Some(timer) = &message.timer {
             let state = match timer.state {
                 TimerState::Running => {
+                    if timer.ends_ms > self.now_ms {
+                        self.ticks(next_second(timer.ends_ms, self.now_ms));
+                    }
                     models::timer_clock(models::timer_remaining(timer.ends_ms, self.now_ms))
                 }
                 TimerState::Done => "done".to_owned(),

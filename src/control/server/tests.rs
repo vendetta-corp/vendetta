@@ -1050,3 +1050,27 @@ fn a_launchd_jobs_pid_is_its_own_never_a_nested_sections() {
     assert_eq!(launchd_pid(stopped), None);
     assert_eq!(launchd_pid("\tpid = 1\n"), None);
 }
+
+#[test]
+fn a_missing_transcript_is_looked_up_again_when_its_turn_starts() {
+    let looked = |state: &str, ago: Duration| Transcript {
+        session_id: "s".into(),
+        path: None,
+        resolved: Instant::now() - ago,
+        state: state.into(),
+        stamp: None,
+    };
+    // Idle and just looked up: not again until the slow retry.
+    assert!(!resolve_again(&looked("idle", Duration::ZERO), "idle"));
+    assert!(resolve_again(&looked("idle", RESOLVE_RETRY), "idle"));
+    // The turn that writes it starts: at once, and each second while it runs.
+    assert!(resolve_again(&looked("idle", Duration::ZERO), "running"));
+    assert!(!resolve_again(
+        &looked("running", Duration::ZERO),
+        "running"
+    ));
+    assert!(resolve_again(
+        &looked("running", RESOLVE_RUNNING),
+        "running"
+    ));
+}
