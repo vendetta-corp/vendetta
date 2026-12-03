@@ -751,7 +751,7 @@ impl Router {
             });
             self.save()?;
             self.active()?;
-            self.transport
+            self.effect()?
                 .send_image(&update.destination, &image, None)
                 .map_err(|_| anyhow::anyhow!("Requested photo delivery outcome is uncertain"))?;
             self.state.notices.pop();
@@ -1027,7 +1027,7 @@ impl Router {
             if document.kept {
                 // Kept by the transport as a file: copied, never held whole.
                 self.beat();
-                let source = self.transport.kept_file(document);
+                let source = self.transport.unrecorded().kept_file(document);
                 let source = self.input_preflight(update, source)?;
                 let path = self.media.put_file(
                     &source,
@@ -1066,7 +1066,7 @@ impl Router {
                 );
             }
             self.beat();
-            let bytes = self.transport.download_document(document);
+            let bytes = self.transport.unrecorded().download_document(document);
             let bytes = self.input_preflight(update, bytes)?;
             document_bytes = document_bytes.saturating_add(bytes.len());
             if document_bytes > 40 * 1024 * 1024 {
@@ -1133,7 +1133,7 @@ impl Router {
                 return self.rejected_input(update, Refusal::TooLarge, "A photo exceeds the 8 MiB per-image limit. Nothing was submitted; no file fallback was used.");
             }
             self.beat();
-            let image = match self.transport.download(photo) {
+            let image = match self.transport.unrecorded().download(photo) {
                 Ok(image) => image,
                 Err(error) => {
                     delivery_event(DeliveryEvent::PreflightFailed, update, Some(&error));
@@ -1365,7 +1365,7 @@ impl Router {
             && let Some(id) = update.message_id.as_deref()
         {
             // Local and final, like a voice note's transcript: never replayed.
-            let _ = self.transport.show_spoken(
+            let _ = self.effect()?.show_spoken(
                 &update.destination,
                 id,
                 &pending.transcripts(),
@@ -1376,9 +1376,11 @@ impl Router {
             // Native display is preferred; it is local and final, so a refusal
             // falls back to the notice rather than replaying anything.
             let native = update.message_id.as_deref().is_some_and(|id| {
-                self.transport
-                    .show_transcription(&update.destination, id, &transcript)
-                    .unwrap_or(false)
+                self.effect_or_skip().is_some_and(|transport| {
+                    transport
+                        .show_transcription(&update.destination, id, &transcript)
+                        .unwrap_or(false)
+                })
             });
             if !native {
                 self.notice(
@@ -1486,7 +1488,7 @@ impl Router {
             && self.active().is_ok()
         {
             match self
-                .transport
+                .effect()?
                 .acknowledge_input(&update.destination, message_id, outcome)
             {
                 Err(error) => delivery_event(DeliveryEvent::ReactionFailed, update, Some(&error)),
@@ -1504,7 +1506,7 @@ impl Router {
             if let Some(message_id) = member.message_id.as_deref() {
                 self.active()?;
                 if let Err(error) =
-                    self.transport
+                    self.effect()?
                         .acknowledge_input(&update.destination, message_id, outcome)
                 {
                     delivery_event(DeliveryEvent::ReactionFailed, member, Some(&error));

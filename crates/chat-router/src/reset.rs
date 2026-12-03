@@ -241,9 +241,11 @@ impl Router {
         topic.state = Some(agent.state);
         topic.observed_ms = None;
         topic.pending = None;
-        // StateFile marks a failed commit broken; active() then blocks every
-        // subsequent control operation until restart loads the durable binding.
-        self.save()
+        // Written now: StateFile marks a failed commit broken; active() then
+        // blocks every subsequent control operation until restart loads the
+        // durable binding.
+        self.save()?;
+        self.commit()
     }
 
     /// The core's own deletion journal, never a caller-chosen directory.
@@ -253,11 +255,12 @@ impl Router {
     }
 
     pub(super) fn transition_deletion(
-        &self,
+        &mut self,
         id: &str,
         expected: DeletionState,
         next: DeletionState,
     ) -> Result<()> {
+        self.commit()?;
         self.control.call(
             "deletions_transition",
             json!({"id":id,"expected":expected,"next":next}),
@@ -408,7 +411,7 @@ impl Router {
         if self.personal_destination(&destination) {
             self.notice_parts(&destination, &[])?;
         }
-        let message_id = self.transport.send_tracked(&destination, &parts[0])?;
+        let message_id = self.effect()?.send_tracked(&destination, &parts[0])?;
         self.delete_confirmations.insert(
             key.clone(),
             DeleteConfirmation {
@@ -450,7 +453,7 @@ impl Router {
         // become authority to retry a destructive operation.
         let confirmation = self.delete_confirmations.remove(&key).unwrap();
         let yes = callback.data.ends_with(":yes");
-        self.transport.answer_callback(
+        self.effect()?.answer_callback(
             &callback.id,
             if yes {
                 "Deletion accepted; verifying the exact target."
@@ -458,14 +461,14 @@ impl Router {
                 "Deletion cancelled."
             },
         )?;
-        self.transport
+        self.effect()?
             .clear_keyboard(&confirmation.destination, &confirmation.message_id)?;
         let message = self.transport.render_progress(if yes {
             "Deletion accepted and in progress. The exact target is being verified; deletion has not yet succeeded."
         } else {
             "Deletion cancelled. The agent and topic were kept."
         })?;
-        self.transport.edit(
+        self.effect()?.edit(
             &confirmation.destination,
             &confirmation.message_id,
             &message,
@@ -662,7 +665,7 @@ impl Router {
         self.state.topics[index].pending = Some(Pending::DeleteTopic { sequence });
         self.save()?;
         self.active()?;
-        self.transport.delete_topic(&destination).map_err(|_| {
+        self.effect()?.delete_topic(&destination).map_err(|_| {
             anyhow::anyhow!("Topic deletion outcome is uncertain; it will not be replayed")
         })?;
         let topic = &mut self.state.topics[index];

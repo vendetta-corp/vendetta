@@ -828,6 +828,9 @@ pub struct StateFile {
     pub broken: bool,
     #[cfg(not(feature = "testing"))]
     pub(crate) broken: bool,
+    /// Whole-file writes, for tests that count them.
+    #[cfg(test)]
+    pub(crate) writes: usize,
 }
 
 impl StateFile {
@@ -867,6 +870,8 @@ impl StateFile {
             stamp: None,
             written: cursors::Written::default(),
             broken: false,
+            #[cfg(test)]
+            writes: 0,
         };
         let Some(mut file) = store.existing()? else {
             return Ok((store, None));
@@ -922,6 +927,10 @@ impl StateFile {
             "Messaging state exceeds size limit"
         );
         self.write_checked(&self.path.clone(), &raw)?;
+        #[cfg(test)]
+        {
+            self.writes += 1;
+        }
         self.written = cursors::Written::loaded(&raw, state);
         Ok(())
     }
@@ -1480,9 +1489,12 @@ pub struct Router {
     #[cfg(not(feature = "testing"))]
     pub(crate) control: Backend,
     #[cfg(feature = "testing")]
-    pub transport: Box<dyn Transport>,
+    pub transport: crate::Effects,
     #[cfg(not(feature = "testing"))]
-    pub(crate) transport: Box<dyn Transport>,
+    pub(crate) transport: crate::Effects,
+    /// The state changed since it was last written: [`Router::commit`]
+    /// writes it before the next effect, and each tick ends with it.
+    unsaved: bool,
     /// Shared with the threads that transcribe a marked send's recordings.
     #[cfg(feature = "testing")]
     pub transcriber: Option<Arc<dyn vendetta_transcription::Transcriber>>,
@@ -1712,7 +1724,8 @@ impl Router {
             store,
             state,
             control,
-            transport,
+            transport: crate::Effects::new(transport),
+            unsaved: false,
             transcriber: transcriber.map(Arc::from),
             spoken: Vec::new(),
             spoken_places: crate::spoken::Places::default(),
@@ -1958,7 +1971,7 @@ impl Router {
             .context("Invalid schedule run eligibility")
     }
 
-    fn reminder_receipt(&self, schedule: &str, status: &str, agent: &Agent) -> Result<()> {
+    fn reminder_receipt(&mut self, schedule: &str, status: &str, agent: &Agent) -> Result<()> {
         let Some((service, current)) = self.run_status(schedule, agent)? else {
             return Ok(());
         };
@@ -1967,6 +1980,7 @@ impl Router {
             return Ok(());
         }
         ensure!(current == "submitted", "Schedule run is not submitted");
+        self.commit()?;
         self.control.call(
             "service_call",
             json!({"service": service, "method": "run_receipt",
@@ -2059,9 +2073,69 @@ impl Router {
         Ok(())
     }
 
+    /// Records that the state changed. It is written once, by [`commit`],
+    /// before the next effect (a transport change or a worker call that
+    /// changes something) and at each tick's start and end: what an effect
+    /// depends on is always on disk before it, and saves between two effects
+    /// are one write.
+    ///
+    /// [`commit`]: Router::commit
+    #[track_caller]
     pub(crate) fn save(&mut self) -> Result<()> {
+        crate::trace::counted("save", std::panic::Location::caller());
+        self.unsaved = true;
+        Ok(())
+    }
+
+    /// A test's state, written now.
+    #[cfg(test)]
+    pub(crate) fn persist(&mut self) -> Result<()> {
+        self.save()?;
+        self.commit()
+    }
+
+    /// Writes the state if it changed since it was last written.
+    #[track_caller]
+    pub(crate) fn commit(&mut self) -> Result<()> {
+        if !self.unsaved {
+            return Ok(());
+        }
         // Shutdown stops new work, not durable acknowledgment of a completed mutation.
-        crate::trace::timed("save", || self.store.save(&mut self.state))
+        let at = std::panic::Location::caller();
+        crate::trace::timed_at("commit", at, || self.store.save(&mut self.state))?;
+        self.unsaved = false;
+        Ok(())
+    }
+
+    /// Commits for an effect whose caller has no error to return: false,
+    /// said once, when the state could not be written, and the effect must
+    /// not run.
+    #[track_caller]
+    pub(crate) fn commit_or_skip(&mut self) -> bool {
+        match self.commit() {
+            Ok(()) => true,
+            Err(error) => {
+                eprintln!(
+                    "Messaging state could not be written; a change waits: {}",
+                    crate::diagnostic(&error)
+                );
+                false
+            }
+        }
+    }
+
+    /// [`Router::effect`] for a caller with no error to return: `None`, and
+    /// the effect skipped, when the state could not be written.
+    #[track_caller]
+    pub(crate) fn effect_or_skip(&mut self) -> Option<&mut dyn Transport> {
+        self.commit_or_skip().then(|| self.transport.unrecorded())
+    }
+
+    /// The transport to change, once what the change depends on is written.
+    #[track_caller]
+    pub(crate) fn effect(&mut self) -> Result<&mut dyn Transport> {
+        self.commit()?;
+        Ok(self.transport.unrecorded())
     }
 
     /// The worker's harnesses as it listed them on connect.
@@ -2093,6 +2167,11 @@ impl Router {
     #[track_caller]
     pub(crate) fn call(&mut self, name: &str, args: Value) -> Result<Value> {
         self.active()?;
+        // A call that may change the worker is an effect: what led to it is
+        // written first. Reads skip the write.
+        if !is_observation(name) {
+            self.commit()?;
+        }
         match self.control.call(name, args) {
             Ok(value) => Ok(value),
             // A refusal reached nothing: the owner reads why.
@@ -2119,9 +2198,9 @@ impl Router {
         send: impl FnOnce(&mut Self) -> Result<T>,
     ) -> Result<T> {
         let alerting = !agent.managers.is_empty();
-        self.transport.set_alerting(alerting);
+        self.transport.unrecorded().set_alerting(alerting);
         let result = send(self);
-        self.transport.set_alerting(false);
+        self.transport.unrecorded().set_alerting(false);
         result
     }
 
@@ -2133,7 +2212,7 @@ impl Router {
             self.active()?;
             // Best effort, as the outcome it explains: never a notice instead.
             let _ = self
-                .transport
+                .effect()?
                 .explain_rejection(destination, &message_id, text);
             return Ok(());
         }
@@ -2188,13 +2267,13 @@ impl Router {
             self.active()?;
             if let Some(index) = menu_topic {
                 let id = self
-                    .transport
+                    .effect()?
                     .send_tracked(destination, part)
                     .map_err(|_| anyhow::anyhow!("Question menu send outcome is uncertain"))?;
                 ensure!(bounded(&id, 256), "Invalid question menu receipt");
                 self.state.topics[index].question_menus.push(id);
             } else {
-                self.transport.send(destination, part).map_err(|_| {
+                self.effect()?.send(destination, part).map_err(|_| {
                     anyhow::anyhow!(
                         "Messaging notice outcome is uncertain; it will not be replayed"
                     )
@@ -2208,14 +2287,17 @@ impl Router {
 
     pub(crate) fn tick(&mut self) -> Result<()> {
         crate::trace::begin();
-        let ticked = self.tick_traced();
+        // What changed between ticks, as a configuration did, is written first.
+        let ticked = self.commit().and_then(|()| self.tick_traced());
+        // Every change the tick made is written, also when it failed partway.
+        let committed = self.commit();
         crate::trace::end();
-        ticked
+        ticked.and(committed)
     }
 
     fn tick_traced(&mut self) -> Result<()> {
         self.active()?;
-        self.transport.new_tick();
+        self.transport.unrecorded().new_tick();
         self.apply_events();
         crate::trace::phase("events");
         self.deliver_alerts();
@@ -2302,8 +2384,11 @@ impl Router {
             .filter(|topic| !topic.deleted)
             .filter_map(|topic| topic.destination.clone())
             .collect();
+        // What the poll's offset says was consumed is written before it.
+        self.commit()?;
         let mut updates = self
             .transport
+            .unrecorded()
             .poll(self.state.offset, &destinations, &self.state.history)
             .map_err(|_| anyhow::anyhow!("Messaging update poll failed"))?;
         updates.sort_by_key(|update| update.sequence);
@@ -3297,7 +3382,7 @@ impl Router {
                 subtitles.push((path, label));
                 continue;
             }
-            let pinned = self.transport.pin_media(destination, anchor, kind, &path);
+            let pinned = self.effect()?.pin_media(destination, anchor, kind, &path);
             if kind == Linked::Video {
                 let place = pinned
                     .as_ref()
@@ -3325,7 +3410,7 @@ impl Router {
         }
         // Tracks go with the videos kept, and are listed on their blobs.
         if !subtitles.is_empty() || videos.iter().any(|(_, place)| place.is_some()) {
-            notes.extend(self.transport.attach_tracks(
+            notes.extend(self.effect()?.attach_tracks(
                 destination,
                 anchor,
                 &videos,
@@ -3404,3 +3489,26 @@ pub mod harness;
 
 #[cfg(test)]
 mod tests;
+
+/// Worker methods that change nothing the router's state records: reads, and
+/// `report_shown`, redone from memory. Any other call commits saves first.
+fn is_observation(method: &str) -> bool {
+    method.starts_with("read_")
+        || method.starts_with("list_")
+        || matches!(
+            method,
+            "agent_info"
+                | "agent_notes"
+                | "alerts"
+                | "coordinator_status"
+                | "harnesses"
+                | "idle_agent_status"
+                | "live"
+                | "overview"
+                | "people"
+                | "process_gone"
+                | "project_colors"
+                | "prompts"
+                | "report_shown"
+        )
+}

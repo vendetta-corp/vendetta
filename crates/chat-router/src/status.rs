@@ -57,7 +57,7 @@ impl Router {
             }
         };
         self.active()?;
-        self.transport.answer_view(&callback.id, &rendered)
+        self.effect()?.answer_view(&callback.id, &rendered)
     }
 
     pub(crate) fn status_callback(&mut self, update: &Incoming) -> Result<()> {
@@ -186,7 +186,7 @@ impl Router {
                 );
             }
             if let Some(id) = &receipt.message_id {
-                if self.transport.reconcile_status(destination, id, rendered)? {
+                if self.effect()?.reconcile_status(destination, id, rendered)? {
                     return Ok(());
                 }
                 // Only a confirmed missing message clears its exact receipt.
@@ -198,7 +198,7 @@ impl Router {
             self.set_status_receipt(dashboard, index, receipt.clone());
             self.save()?;
             self.active()?;
-            let id = match self.transport.create_status(destination, rendered) {
+            let id = match self.effect()?.create_status(destination, rendered) {
                 Ok(crate::StatusCreateOutcome::Created(id)) => id,
                 Ok(crate::StatusCreateOutcome::Uncertain) => {
                     bail!("Status creation outcome is uncertain");
@@ -220,7 +220,7 @@ impl Router {
             self.save()?;
             self.active()?;
             ensure!(
-                self.transport
+                self.effect()?
                     .reconcile_status(destination, &id, rendered)?,
                 "Created status disappeared"
             );

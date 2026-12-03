@@ -14,7 +14,7 @@ fn uncertain_progress_retires_without_replay_once_its_turn_is_over() {
         additional_message_ids: Vec::new(),
         uncertain: true,
     });
-    router.save().unwrap();
+    router.persist().unwrap();
     // Progress goes out as tracked sends and edits; approval notices are plain sends.
     let before = {
         let h = harness.lock();

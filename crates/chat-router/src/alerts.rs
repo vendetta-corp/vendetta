@@ -117,9 +117,12 @@ impl Router {
                 .then(|| alert.origin.as_ref().and_then(shown_origin))
                 .flatten();
             let origin = origin.as_ref();
+            if !self.commit_or_skip() {
+                return;
+            }
             let _ = match alert.state {
                 State::Pending if alert.at_ms - alert.set_ms >= TIMER_MS => {
-                    self.transport.timer_started(
+                    self.transport.unrecorded().timer_started(
                         destination,
                         alert.id,
                         &alert.text,
@@ -129,11 +132,17 @@ impl Router {
                     )
                 }
                 State::Pending => Ok(()),
-                State::Fired => {
-                    self.transport
-                        .alert(destination, alert.id, &alert.text, alert.sound, origin)
-                }
-                State::Cancelled => self.transport.timer_cancelled(destination, alert.id),
+                State::Fired => self.transport.unrecorded().alert(
+                    destination,
+                    alert.id,
+                    &alert.text,
+                    alert.sound,
+                    origin,
+                ),
+                State::Cancelled => self
+                    .transport
+                    .unrecorded()
+                    .timer_cancelled(destination, alert.id),
             };
         }
     }

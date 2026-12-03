@@ -1,0 +1,39 @@
+//! When the router's state reaches disk. `Router::save` only marks it
+//! changed; `Router::commit` writes it, once, before the next effect and at
+//! each tick's start and end. An effect is anything another party sees: a
+//! transport change (send, edit, rename, create, delete) or a worker call
+//! that is not a read. So every effect finds all it depends on on disk, a
+//! crash between that write and the effect leaves an intent that is never
+//! replayed, and the saves between two effects cost one write.
+//!
+//! Reach an effect through `Router::effect`, which commits first. Where that
+//! borrow does not fit, `commit()` and then `unrecorded()`, with no save
+//! between them. `unrecorded()` alone is only for this process's own
+//! bookkeeping and live views the next tick redraws (tools, subagents, the
+//! progress strip). `Router::call` commits before any method
+//! `is_observation` does not name.
+
+use crate::Transport;
+
+pub struct Effects(Box<dyn Transport>);
+
+impl Effects {
+    pub(crate) fn new(transport: Box<dyn Transport>) -> Self {
+        Self(transport)
+    }
+
+    /// The transport without a commit: for this process's own bookkeeping
+    /// (quiet and alerting toggles, the tick's start, the inbox), live views
+    /// with no receipt, or an effect right after the caller's own `commit()`.
+    pub fn unrecorded(&mut self) -> &mut dyn Transport {
+        &mut *self.0
+    }
+}
+
+impl std::ops::Deref for Effects {
+    type Target = dyn Transport;
+
+    fn deref(&self) -> &Self::Target {
+        &*self.0
+    }
+}

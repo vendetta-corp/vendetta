@@ -330,7 +330,7 @@ fn local_delete_rejects_replacement_or_changed_destination_without_dispatch() {
             harness.lock().agents.clear();
             router.state.topics[0].destination.as_mut().unwrap().thread =
                 Some("replacement".into());
-            router.save().unwrap();
+            router.persist().unwrap();
         }
         router.tick().unwrap();
         assert!(harness.lock().deleted_topics.is_empty());
@@ -394,7 +394,7 @@ fn orphan(harness: &Arc<Mutex<Harness>>, router: &mut Router) {
         h.history.clear();
     }
     router.state.topics[0].closed = true;
-    router.save().unwrap();
+    router.persist().unwrap();
 }
 
 #[test]
@@ -455,7 +455,7 @@ fn a_prompt_to_another_workers_chat_out_of_reach_says_so_and_never_to_delete_it(
     router.state.topics[0].conversation_key =
         vendetta_protocol::worker_key("00112233aabbccdd", "vendetta:conversation:v1/3:omp/3:abc")
             .unwrap();
-    router.save().unwrap();
+    router.persist().unwrap();
     update(&mut router, &harness, 1, "hello", false);
     router.tick().unwrap();
     let texts = sent_texts(&harness);

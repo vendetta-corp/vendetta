@@ -214,7 +214,7 @@ impl Router {
         let callback = update.callback.as_ref().context("Missing Cancel press")?;
         let message = callback.message_id.clone();
         if self.cancel_held(&update.destination, &message)? {
-            let _ = self.transport.input_delivery(
+            let _ = self.effect()?.input_delivery(
                 &update.destination,
                 &message,
                 Some(Receipt::Cancelled),
@@ -232,7 +232,7 @@ impl Router {
         match self.call("cancel_prompt", json!({"prompt": prompt})) {
             Ok(reply) if reply["cancelled"] == true => {
                 self.receipts.tracked.remove(&prompt);
-                let _ = self.transport.input_delivery(
+                let _ = self.effect()?.input_delivery(
                     &update.destination,
                     &message,
                     Some(Receipt::Cancelled),
@@ -269,9 +269,12 @@ impl Router {
         ) else {
             return;
         };
-        let _ = self
-            .transport
-            .input_delivery(destination, message, Some(delivery));
+        if self.commit_or_skip() {
+            let _ =
+                self.transport
+                    .unrecorded()
+                    .input_delivery(destination, message, Some(delivery));
+        }
         if delivery != Receipt::Waiting {
             return;
         }
@@ -329,11 +332,17 @@ impl Router {
             .iter()
             .filter(|listed| listed.cancellable && listed.delivery == Some(Receipt::Waiting))
         {
-            if let Some(tracked) = self.receipts.tracked.get_mut(&listed.prompt)
-                && !tracked.cancellable
+            if self
+                .receipts
+                .tracked
+                .get(&listed.prompt)
+                .is_some_and(|tracked| !tracked.cancellable)
+                && self.commit_or_skip()
+                && let Some(tracked) = self.receipts.tracked.get_mut(&listed.prompt)
             {
                 tracked.cancellable = self
                     .transport
+                    .unrecorded()
                     .input_cancellable(&tracked.destination, &tracked.message)
                     .unwrap_or(false);
             }
@@ -352,13 +361,15 @@ impl Router {
             let Some(tracked) = self.receipts.tracked.remove(&prompt) else {
                 continue;
             };
-            let shown = self
-                .transport
-                .input_delivery(&tracked.destination, &tracked.message, delivery)
-                .unwrap_or(false);
+            let shown = self.commit_or_skip()
+                && self
+                    .transport
+                    .unrecorded()
+                    .input_delivery(&tracked.destination, &tracked.message, delivery)
+                    .unwrap_or(false);
             if delivery == Some(Receipt::Dropped) && !shown {
-                if self.transport.capabilities().owner_chat {
-                    let _ = self.transport.acknowledge_input(
+                if self.transport.capabilities().owner_chat && self.commit_or_skip() {
+                    let _ = self.transport.unrecorded().acknowledge_input(
                         &tracked.destination,
                         &tracked.message,
                         crate::InputOutcome::Rejected,

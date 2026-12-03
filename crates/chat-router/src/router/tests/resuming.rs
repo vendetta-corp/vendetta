@@ -258,7 +258,7 @@ fn observed_exact_resume_recovers_after_restart_without_replaying_input() {
             sequence: 1,
             previous_process: previous,
         });
-        router.save().unwrap();
+        router.persist().unwrap();
         drop(router);
         {
             let mut h = harness.lock();

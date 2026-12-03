@@ -666,13 +666,13 @@ impl Router {
             .push_back(retained);
         // Where the owner's message shows it, it waits behind the others.
         if let Some(message) = update.message_id.as_deref() {
-            let _ = self.transport.input_delivery(
+            let _ = self.effect()?.input_delivery(
                 &update.destination,
                 message,
                 Some(crate::app_wire::Receipt::Waiting),
             );
             let _ = self
-                .transport
+                .effect()?
                 .input_cancellable(&update.destination, message);
         }
         Ok(())

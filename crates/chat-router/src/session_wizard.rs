@@ -316,7 +316,7 @@ impl Router {
             chunk: 0,
         });
         self.save()?;
-        let id = self.transport.send_tracked(&destination, &parts[0])?;
+        let id = self.effect()?.send_tracked(&destination, &parts[0])?;
         ensure!(bounded(&id, 128), "Invalid menu receipt");
         self.state.session_receipts.push(Receipt {
             destination: destination.clone(),
@@ -357,7 +357,7 @@ impl Router {
         self.save()?;
         if let Some(receipt) = wizard.and_then(|wizard| wizard.receipt) {
             self.active()?;
-            let _ = self.transport.clear_keyboard(&destination, &receipt);
+            let _ = self.effect()?.clear_keyboard(&destination, &receipt);
         }
         Ok(Some(destination))
     }
@@ -514,7 +514,7 @@ impl Router {
             self.save()?;
             if let Some(receipt) = wizard.and_then(|wizard| wizard.receipt) {
                 self.active()?;
-                let _ = self.transport.clear_keyboard(&update.destination, &receipt);
+                let _ = self.effect()?.clear_keyboard(&update.destination, &receipt);
             }
             self.notice(
                 &update.destination,
@@ -744,7 +744,7 @@ impl Router {
             self.save()?;
             if let Some(receipt) = wizard.receipt {
                 self.active()?;
-                let _ = self.transport.clear_keyboard(&update.destination, &receipt);
+                let _ = self.effect()?.clear_keyboard(&update.destination, &receipt);
             }
             self.notice(
                 &update.destination,
@@ -1037,7 +1037,7 @@ impl Router {
                 chunk: 0,
             });
             self.save()?;
-            let receipt = self.transport.send_tracked(&destination, &parts[0])?;
+            let receipt = self.effect()?.send_tracked(&destination, &parts[0])?;
             ensure!(bounded(&receipt, 128), "Invalid initial prompt receipt");
             self.state.session_receipts.push(Receipt {
                 destination,

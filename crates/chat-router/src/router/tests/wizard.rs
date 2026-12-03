@@ -890,6 +890,8 @@ fn session_wizard_restart_draft_and_retired_replies_never_become_prompts() {
         &mut router.control,
         Backend::script(|_, _| bail!("replaced")),
     );
+    // The tick that handled it ends with its commit.
+    router.commit().unwrap();
     drop(router);
     let mut router = reopen(&directory, &harness);
     router.control = control;
@@ -1187,6 +1189,7 @@ fn session_wizard_full_receipt_history_remains_usable_and_evicted_replies_fail_c
             .iter()
             .any(|r| r["id"] == "retired-0")
     );
+    router.commit().unwrap();
     drop(router);
     let mut router = reopen(&directory, &harness);
     for target in [dest, destination(None)] {
@@ -1223,7 +1226,7 @@ fn checkpoint_reopens_with_a_completed_launch_whose_profile_names_no_harness() {
         .unwrap()
     };
     router.state.session_launches = vec![launch(Some("launched-conversation"))];
-    router.save().unwrap();
+    router.persist().unwrap();
     drop(router);
     let router = reopen(&directory, &harness);
     assert!(router.state.root_session_binding(
@@ -1233,7 +1236,7 @@ fn checkpoint_reopens_with_a_completed_launch_whose_profile_names_no_harness() {
     let mut router = router;
     // A pending launch is still checked as a profile the worker takes.
     router.state.session_launches = vec![launch(None)];
-    router.save().unwrap();
+    router.persist().unwrap();
     drop(router);
     let reopened = Router::open(
         directory.path().join("state.json"),

@@ -296,8 +296,8 @@ impl Router {
         for made in [&mut self.chats.made, &mut self.chats.kept] {
             made.retain(|_, (_, at)| now.duration_since(*at) < MUTE_SETTLE);
         }
-        if self.chats.told.as_ref() != Some(&chats) {
-            self.transport.set_chats(&chats);
+        if self.chats.told.as_ref() != Some(&chats) && self.commit_or_skip() {
+            self.transport.unrecorded().set_chats(&chats);
             self.chats.told = Some(chats);
         }
     }

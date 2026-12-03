@@ -1,12 +1,13 @@
 # Chat router
 
-Rules for `crates/chat-router`: routing between agents and one chat platform, its checkpoints, and the `Transport` trait each platform implements. The chat plugins (`plugins/telegram`, `plugins/discord`, `plugins/app`) each run it; its rules below hold for every platform. `src/plugin.rs`: what their binaries share.
+Rules for `crates/chat-router`: routing agents to one chat platform, its checkpoints, and the `Transport` trait. The Telegram, Discord, and app plugins each run it; its rules below hold for every platform. `src/plugin.rs`: what their binaries share.
 
 ## Files
 
 - `src/transport.rs`: the `Transport` trait, owner input, rendered messages, `StatusDrawing`, and shared settings and limits. Platform differences are `Transport` methods or `Capabilities`, never platform names; checkpoints name their platform.
 - `src/run.rs`: each platform's router thread.
 - `src/router.rs`: the router's state and loop; owner input runs `src/input.rs`'s stages in order, guards before submission; areas in `#[path]` files beside it: `targets.rs` (discovery, Master, exact agent), `asking.rs` (todos, questions, approvals), `running.rs` (progress, replies), `progress.rs` (Progress), `status.rs` (status cards, dashboard), `voice.rs` (voice notes, marked sends), `topics.rs` (adopting, renaming, archiving, history), `reset.rs` (/new, /delete, /stop, deletions).
+- `src/effects.rs`: when saves reach disk; read it before adding an effect.
 - `src/router/harness.rs`: scripted worker (`Harness`) and fake transport, also for plugins' `src/router_tests/` (`testing`; internals via `src/testing.rs`). Tests: `src/router/tests/`.
 
 ## Behavior to preserve

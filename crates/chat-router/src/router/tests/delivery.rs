@@ -200,7 +200,7 @@ fn process_replacement_never_retires_shutdown_delivery_or_interrupt_uncertainty(
         router.tick().unwrap();
         router.state.offset = Some(2);
         router.state.topics[0].pending = Some(pending.clone());
-        router.save().unwrap();
+        router.persist().unwrap();
         harness.lock().agents[0]["process_key"] = json!(current);
         update(&mut router, &harness, 2, "must remain blocked", false);
         let _ = router.tick();
@@ -259,7 +259,7 @@ fn claimed_history_message_is_not_replayed_after_interrupted_delivery() {
         sequence: 1,
         destination: destination.clone(),
     });
-    router.save().unwrap();
+    router.persist().unwrap();
     drop(router);
     harness.lock().rich_updates.push(historical_update(
         2,

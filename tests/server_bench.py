@@ -420,7 +420,7 @@ def main():
         env[variable] = str(directory)
     if args.dir:
         # The state, where messaging saves, on the given disk.
-        env['XDG_STATE_HOME'] = tempfile.mkdtemp(prefix='mxperf-state-', dir=args.dir)
+        env['XDG_STATE_HOME'] = tempfile.mkdtemp(prefix='s-', dir=args.dir)
     env['VENDETTA_NTFY_ALLOW_LOCAL_HTTP'] = '1'
     PROSE[0] = args.prose
     if args.scan_ms:
@@ -550,7 +550,7 @@ while True:
         if args.router_trace is not None and log_path.exists():
             ticks = [line for line in log_path.read_text(errors='replace').splitlines() if 'router tick' in line]
             print(f'router ticks over {args.router_trace} ms: {len(ticks)}')
-            print('\n'.join(ticks[-60:]))
+            print('\n'.join(ticks))
         if args.keep:
             print(f'kept {root}')
         else:

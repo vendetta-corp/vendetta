@@ -35,6 +35,7 @@ fn app_chats_show_muted_and_stay_quiet_but_for_alerts() {
     let destination = router.state.topics[0].destination.clone().unwrap();
     router
         .transport
+        .unrecorded()
         .alert(
             Some(&destination),
             7,

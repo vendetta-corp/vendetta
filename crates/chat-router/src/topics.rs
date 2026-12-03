@@ -123,7 +123,7 @@ impl Router {
         self.state.projects.push(group);
         self.save()?;
         self.active()?;
-        let id = self.transport.create_group(project, &shown).map_err(|_| {
+        let id = self.effect()?.create_group(project, &shown).map_err(|_| {
             anyhow::anyhow!(
                 "Project category creation outcome is uncertain; it will not be replayed"
             )
@@ -245,7 +245,7 @@ impl Router {
             let (first, rename) = (group.project == vendetta_protocol::CHATS, !group.named);
             self.active()?;
             if self
-                .transport
+                .effect()?
                 .arrange_group(&id, &name, rename, first)
                 .is_ok()
                 && rename
@@ -275,7 +275,7 @@ impl Router {
             && self.arranged.insert(thread)
         {
             self.active()?;
-            let _ = self.transport.place_first(&destination);
+            let _ = self.effect()?.place_first(&destination);
         }
         Ok(())
     }
@@ -493,7 +493,7 @@ impl Router {
         let mut adopted = false;
         let original_destination = match self.session_destination(agent) {
             Some(destination) => Some(destination),
-            None => match self.transport.opened_for(agent) {
+            None => match self.effect()?.opened_for(agent) {
                 crate::Opened::None => None,
                 crate::Opened::Hold => return Ok(()),
                 crate::Opened::Bind(destination) => Some(destination),
@@ -617,8 +617,10 @@ impl Router {
         self.save()?;
         if self.state.topics[index].destination.is_none() {
             self.active()?;
+            self.commit()?;
             let destination = self
                 .transport
+                .unrecorded()
                 .create(&self.state.topics[index].name, group.as_deref())
                 .map_err(|_| {
                     anyhow::anyhow!("Topic creation outcome is uncertain; it will not be replayed")
@@ -722,7 +724,7 @@ impl Router {
     fn retire_duplicate(&mut self, newer: usize, older: usize) -> Result<()> {
         if let Some(destination) = self.state.topics[newer].destination.clone() {
             self.active()?;
-            self.transport
+            self.effect()?
                 .delete_topic(&destination)
                 .context("Deleting a second chat of one conversation")?;
         }
@@ -809,7 +811,7 @@ impl Router {
                 Some(now.saturating_add(RENAME_RECHECK.as_millis() as i64));
             self.save()?;
             self.active()?;
-            match self.transport.confirm_rename(&destination, &target) {
+            match self.effect()?.confirm_rename(&destination, &target) {
                 Ok(true) => {
                     self.state.topics[index].name = target;
                     self.state.topics[index].rename = None;
@@ -832,7 +834,7 @@ impl Router {
             Some(now.saturating_add(RENAME_RECHECK.as_millis() as i64));
         self.save()?;
         self.active()?;
-        match self.transport.rename(&destination, &name) {
+        match self.effect()?.rename(&destination, &name) {
             Ok(RenameOutcome::Applied) => {
                 self.state.topics[index].name = name;
                 self.state.topics[index].rename = None;
@@ -906,12 +908,15 @@ impl Router {
                         entry.files = crate::replies::reply_files(&entry.text, &agent.cwd);
                     }
                 }
-                self.transport.show_history(destination, &entries)
+                self.effect()
+                    .and_then(|transport| transport.show_history(destination, &entries))
             });
         match result {
             Ok(()) => {
                 self.history_retry.remove(&agent.conversation_key);
-                self.transport.history_failed(destination, false);
+                if let Some(transport) = self.effect_or_skip() {
+                    transport.history_failed(destination, false);
+                }
             }
             Err(error) if error.downcast_ref::<crate::HistoryDeferred>().is_some() => {
                 // Over this tick's budget: shown on a later one.
@@ -921,7 +926,9 @@ impl Router {
                 // A sandbox or harness restarting, a link down: the chat would
                 // stay without its history, so it is read again later.
                 let after = self.history_failed(&agent.conversation_key);
-                self.transport.history_failed(destination, true);
+                if let Some(transport) = self.effect_or_skip() {
+                    transport.history_failed(destination, true);
+                }
                 eprintln!(
                     "Conversation history unavailable for an app topic ({}), read again in {} s: {error:#}",
                     crate::router::delivery_diagnostics::cause_of(&error),
@@ -958,7 +965,7 @@ impl Router {
     /// agent's at once, an exited one's with the next few; a chat with no
     /// failed read waiting says so at once.
     pub(super) fn retry_history(&mut self, agents: &[Agent]) {
-        for destination in self.transport.take_history_retries() {
+        for destination in self.transport.unrecorded().take_history_retries() {
             let Some(key) = self
                 .state
                 .topics
@@ -966,12 +973,16 @@ impl Router {
                 .find(|topic| topic.destination.as_ref() == Some(&destination))
                 .map(|topic| topic.conversation_key.clone())
             else {
-                self.transport.history_failed(&destination, false);
+                if let Some(transport) = self.effect_or_skip() {
+                    transport.history_failed(&destination, false);
+                }
                 continue;
             };
             if self.history_retry.remove(&key).is_none() {
                 // Read since, or never failed in this process.
-                self.transport.history_failed(&destination, false);
+                if let Some(transport) = self.effect_or_skip() {
+                    transport.history_failed(&destination, false);
+                }
                 continue;
             }
             self.history_shown.remove(&key);
@@ -1063,12 +1074,15 @@ impl Router {
                         message.files = crate::replies::reply_files(&message.text, Path::new(cwd));
                     }
                 }
-                self.transport.show_history(&destination, &messages)
+                self.effect()
+                    .and_then(|transport| transport.show_history(&destination, &messages))
             })();
             match result {
                 Ok(()) => {
                     self.history_retry.remove(&key);
-                    self.transport.history_failed(&destination, false);
+                    if let Some(transport) = self.effect_or_skip() {
+                        transport.history_failed(&destination, false);
+                    }
                 }
                 Err(error) if error.downcast_ref::<crate::HistoryDeferred>().is_some() => {
                     // Over this tick's budget: later.
@@ -1076,7 +1090,9 @@ impl Router {
                 }
                 Err(error) => {
                     let after = self.history_failed(&key);
-                    self.transport.history_failed(&destination, true);
+                    if let Some(transport) = self.effect_or_skip() {
+                        transport.history_failed(&destination, true);
+                    }
                     if sandboxes::refused(&error).is_none() {
                         eprintln!(
                             "An exited chat's history is unavailable, read again in {} s: {error:#}",
@@ -1110,7 +1126,7 @@ impl Router {
             .and_then(|entries| {
                 let mut prompts: Vec<_> = entries.into_iter().filter(|entry| entry.owner).collect();
                 self.label_prompts(&agent.conversation_key, &mut prompts);
-                self.transport.show_history(destination, &prompts)
+                self.effect()?.show_history(destination, &prompts)
             });
         if let Err(error) = result {
             eprintln!("Agent prompts unavailable for an app topic: {error:#}");

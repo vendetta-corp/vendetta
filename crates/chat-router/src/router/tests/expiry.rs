@@ -16,7 +16,7 @@ fn uncertain_topic_deletion_expires_as_deleted_without_another_request() {
     let (directory, harness, mut router) = platform_fixture("idle", true);
     router.tick().unwrap();
     router.state.topics[0].pending = Some(Pending::DeleteTopic { sequence: 0 });
-    router.save().unwrap();
+    router.persist().unwrap();
     router.tick().unwrap();
     assert!(router.state.topics[0].pending.is_some());
     backdate_fences(&mut router);
@@ -46,7 +46,7 @@ fn unconfirmed_input_settles_at_the_first_look_with_one_notice_and_is_never_rese
     let (directory, harness, mut router) = platform_fixture("idle", true);
     router.tick().unwrap();
     router.state.topics[0].pending = Some(Pending::Input { sequence: 0 });
-    router.save().unwrap();
+    router.persist().unwrap();
     router.tick().unwrap();
     router.tick().unwrap();
     assert!(router.state.topics[0].pending.is_none());
@@ -75,7 +75,7 @@ fn uncertain_notice_intents_expire_without_resending() {
         destination: destination.clone(),
         chunk: 0,
     });
-    router.save().unwrap();
+    router.persist().unwrap();
     router.tick().ok();
     assert!(router.notice_pending(&destination));
     let sent = harness.lock().sent.len();
