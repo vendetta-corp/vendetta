@@ -44,6 +44,8 @@ pub(super) fn locate(
             path.is_absolute() && !path.to_string_lossy().chars().any(char::is_control),
             "Transcript path is not safe"
         );
+        // A path from before sandboxes' rename names the file it moved to.
+        let path = PathBuf::from(crate::renamed(&path.to_string_lossy()));
         let path = fs::canonicalize(path).context("Transcript file is unavailable")?;
         ensure!(path.is_file(), "Transcript file is unavailable");
         let (_, cwd) = session_metadata(kit, &path, id)

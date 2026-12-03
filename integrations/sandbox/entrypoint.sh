@@ -1,6 +1,6 @@
 #!/bin/sh
-# A project sandbox's main process: its tmux and worker. Claude's settings are
-# seeded only where missing; the Mod is refreshed on every start.
+# A project sandbox's main process: its tmux, worker, and scheduler. Claude's
+# settings are seeded only where missing; the Mod is refreshed on every start.
 set -e
 : "${VENDETTA_SANDBOX:?the sandbox name}"
 : "${VENDETTA_PROJECT_DIR:?the clone}"
@@ -45,4 +45,9 @@ case "${VENDETTA_CLAUDE_PROXY:-socket}" in
 esac
 /usr/bin/tmux -L vendetta has-session -t "=$VENDETTA_SANDBOX" 2>/dev/null \
     || /usr/bin/tmux -L vendetta new-session -d -s "$VENDETTA_SANDBOX" -c "$VENDETTA_PROJECT_DIR"
+# Its schedules, which its agents add here: its own scheduler beside its worker,
+# as the host's unit runs one, started again whenever it exits. Their state is
+# in the state volume, so a recreate keeps them; a one-time run missed while the
+# sandbox was down runs once on start.
+(while :; do /usr/local/bin/vendetta schedule run >/dev/null 2>&1; sleep 5; done) &
 exec /usr/local/bin/vendetta notify run

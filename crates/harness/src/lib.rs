@@ -36,8 +36,8 @@ pub use install::{Extension, ExtensionFile, install_extension_file};
 pub use plugin::*;
 pub use run::{declare, run};
 pub use session::{
-    ResumeTarget, SessionLayout, complete_line, header_identity, resume_from_file, safe_session_id,
-    session_metadata, session_metadata_file,
+    ResumeTarget, SessionLayout, complete_line, header_identity, renamed, resume_from_file,
+    safe_session_id, session_metadata, session_metadata_file,
 };
 pub use tools::{tool_call, tool_line};
 pub use transcript::{
