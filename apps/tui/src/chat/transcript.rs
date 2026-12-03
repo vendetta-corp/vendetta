@@ -136,7 +136,9 @@ pub(crate) fn transcript(
     if rows.earlier {
         out.lines.push(Line::styled("↑ Earlier messages", dim()));
     }
+    // The row before's message, while it can head a run; the day it ended.
     let mut previous: Option<&Message> = None;
+    let mut last_day: Option<i64> = None;
     for (index, row) in rows.rows.iter().enumerate() {
         let joined = !row.folded
             && matches!(
@@ -144,7 +146,8 @@ pub(crate) fn transcript(
                 GroupPlace::Middle | GroupPlace::Last
             );
         let first = &rows.shown[row.messages[0]];
-        let new_day = previous.is_none_or(|p| day(p.ts) != day(first.ts));
+        let new_day = last_day.is_none_or(|last| last != day(first.ts));
+        last_day = row.messages.last().map(|&at| day(rows.shown[at].ts));
         if new_day {
             if !out.lines.is_empty() {
                 out.lines.push(Line::default());

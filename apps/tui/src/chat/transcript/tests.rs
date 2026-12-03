@@ -614,6 +614,17 @@ fn a_new_day_opens_with_its_date_and_a_run_names_its_sender_once() {
     assert_eq!(heads, 3, "{lines:#?}");
     let third = lines.iter().position(|l| l == "third").unwrap();
     assert!(!lines[third - 2].starts_with("Deploy"), "{lines:#?}");
+    // A folded run carries its day on: the reply after it opens none.
+    let mut turn = turn();
+    turn.push(at("done", NOW - 10_000));
+    let drawn = transcript(&turn, &named("Deploy"), 80, NOW, &options(false));
+    let lines = text(&drawn.lines);
+    assert!(
+        lines.iter().any(|l| l.contains("▸ 3 in-between")),
+        "{lines:#?}"
+    );
+    let days = lines.iter().filter(|l| l.trim().starts_with("──")).count();
+    assert_eq!(days, 1, "{lines:#?}");
 }
 
 #[test]
