@@ -304,7 +304,7 @@ listen = "{relay_socket}"
             wait(lambda: listed().get('state') not in (None, 'running'),
                  lambda: f'the sandbox to read unreachable: {listed()}', timeout=120)
             status = run([*cli, 'status', name], env=env, check=False).stdout
-            assert 'The remote remote cannot be reached over SSH' in status and 'image unknown' in status, status
+            assert 'The host remote cannot be reached over SSH' in status and 'image unknown' in status, status
             vm.start()
             wait(vm.up, 'the remote to boot again', timeout=BOOT_S, every=2)
             wait(lambda: listed().get('state') == 'running', lambda: f'the sandbox after the remote is back: {listed()}',
