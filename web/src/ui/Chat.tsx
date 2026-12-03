@@ -124,6 +124,26 @@ function tidyMenu(items: MenuItem[]): MenuItem[] {
   return kept;
 }
 
+/** A chat whose history could not be read: says so with Retry, or that it is read again; `above` its messages, in place of the empty chat without. */
+function HistoryUnread({ topic, state, above }: { topic: string; state: Wire.TopicHistory; above: boolean }) {
+  return (
+    <div className={cx("chat__history", above && "is-above")} data-testid="chat-history">
+      {state === "retrying" ? (
+        <Empty icon={<Spinner size={22} label="Loading history" />} title="Loading history" />
+      ) : (
+        <Empty
+          title="Couldn't load this chat's history"
+          action={
+            <Button size="sm" icon={<RefreshCw size={14} />} onClick={() => store.retryHistory(topic)}>
+              Retry
+            </Button>
+          }
+        />
+      )}
+    </div>
+  );
+}
+
 /**
  * `command`: an agent's chat beside the command screen, with a way to close.
  * `beside`: a chat beside a page, with Open chat and, with `onClose`, a way to hide it.
@@ -796,9 +816,10 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
               )}
             </div>
           )}
-          {!messages.length && loading && <Empty icon={<Spinner size={22} label={loading} />} title={loading} />}
-          {!messages.length && !loading && away && <Empty title={`${away.name} can't be reached`}>{direct ? "Its messages show once the coordinator is back." : "Its messages show once it links again."}</Empty>}
-          {!messages.length && !loading && !info?.start && !away && (
+          {topic && info?.history && <HistoryUnread topic={topic} state={info.history} above={messages.length > 0} />}
+          {!messages.length && !info?.history && loading && <Empty icon={<Spinner size={22} label={loading} />} title={loading} />}
+          {!messages.length && !info?.history && !loading && away && <Empty title={`${away.name} can't be reached`}>{direct ? "Its messages show once the coordinator is back." : "Its messages show once it links again."}</Empty>}
+          {!messages.length && !info?.history && !loading && !info?.start && !away && (
             <Empty title="No messages yet">
               {topic ? "Send a prompt to start." : "Vendetta commands go here."}
             </Empty>

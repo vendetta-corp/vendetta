@@ -68,7 +68,8 @@ export const topics: Record<string, J> = {
   // In project sandboxes: one running, whose screen the worker reads through it, and one stopped, its conversation exited.
   // Its agent runs an older Claude than a launch starts now: Restart moves it.
   t9: { id: "t9", title: "Pantry sync", state: "idle", group: "g-groceries", master: false, read: "0", created_ms: now - 70 * minute, stale_build: { running: "2.1.330", installed: "2.1.334" } },
-  t10: { id: "t10", title: "Watering plan", state: "exited", group: "g-garden", master: false, read: "0", created_ms: now - 8 * 60 * minute },
+  // Its stopped sandbox's transcript could not be read: Retry reads it (`retry_history`).
+  t10: { id: "t10", title: "Watering plan", state: "exited", group: "g-garden", master: false, read: "0", created_ms: now - 8 * 60 * minute, history: "failed" },
   // A manager in docs-site whose member runs in acme-art.shop: listed beneath it, tagged with its name everywhere else.
   t11: { id: "t11", title: "Docs lead", state: "idle", group: "g-docs", master: false, manager: true, read: "0", created_ms: now - 20 * 60 * minute },
   // Muted, as agents a manager starts are: its unread messages never join a total.

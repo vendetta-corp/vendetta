@@ -155,6 +155,8 @@ export interface Topic {
   stoppingMs?: number;
   /** Its agent runs an older build of its harness than a launch starts now, with each version where known: Restart moves it. Live state, never saved. */
   staleBuild?: Wire.StaleBuild;
+  /** Its history could not be read (`failed`: "Couldn't load this chat's history" with Retry), or is read again (`retrying`). Live state, never saved. */
+  history?: Wire.TopicHistory;
   /** Its conversation's hash, as `vendetta://conversation/HASH` names it, while it has one. */
   conversation?: string;
   /** Its conversation as every endpoint of the fleet names it, by which a switch of endpoints finds it again. */
