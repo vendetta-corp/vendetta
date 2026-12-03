@@ -556,3 +556,27 @@ fn a_multi_select_press_ticks_its_option_until_the_card_changes() {
     view.generation += 1;
     assert!(ticks(&mut view).iter().all(|line| line.contains("[ ]")));
 }
+
+#[test]
+fn a_toast_goes_after_a_while_and_a_warning_stays_longer() {
+    use std::time::{Duration, Instant};
+    let mut view = view(&fixture("sync.json")[..1]);
+    let start = Instant::now();
+    view.model.toast = Some(("Deleted".into(), false));
+    view.expire_toast(start);
+    view.expire_toast(start + Duration::from_secs(3));
+    assert!(view.model.toast.is_some());
+    view.expire_toast(start + Duration::from_secs(4));
+    assert!(view.model.toast.is_none());
+    view.model.toast = Some(("Offline. Nothing was sent.".into(), true));
+    view.expire_toast(start);
+    view.expire_toast(start + Duration::from_secs(5));
+    assert!(view.model.toast.is_some());
+    // Another toast starts its own time.
+    view.model.toast = Some(("Stopping".into(), false));
+    view.expire_toast(start + Duration::from_secs(6));
+    view.expire_toast(start + Duration::from_secs(9));
+    assert!(view.model.toast.is_some());
+    view.expire_toast(start + Duration::from_secs(10));
+    assert!(view.model.toast.is_none());
+}
