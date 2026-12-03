@@ -34,7 +34,8 @@ file its prompt names, shows as its 🖼 line, and Enter opens it; Ctrl+X interr
 turn once, its header reading Stopping until the stand-in answers, then Ready with the
 turn marked; and one with NOTES messages draws its newest within
 VENDETTA_TEST_TMUX_CHATS_OPEN_MS, Home past the top loads older ones (the app's
-`older`) back to the first, and End jumps to the newest. A manager's chat draws its team
+`older`) back to the first under its day, and End jumps to the newest; `f` finds a
+note and `.` copies it. A manager's chat draws its team
 update, in the relay's words, as a card: a row a member, its quote open until Enter folds
 it, and none of the prompt's preamble.
 """
@@ -1080,6 +1081,10 @@ def main():
                 asker.keys('Home')
                 asker.until(lambda text: text != before and 'Loading earlier messages' not in text,
                             'Home past the top changed nothing')
+            # The first message's day opens the chat; the marker says the newest is below.
+            day = time.strftime('%A %-d %B %Y', time.localtime(1_700_000_001))
+            top = asker.screen()
+            assert day in chat_of(top) and '↓ Newest · End' in top, f'No day or marker:\n{top}'
             assert f'Note {NOTES:03}' not in asker.screen()
             asker.keys('End')
             asker.until(lambda text: f'Note {NOTES:03}' in text and 'Note 001' not in text
@@ -1095,7 +1100,21 @@ def main():
                         f'The long chat did not draw its newest message within {OPEN_MS} ms', OPEN_MS)
             print(f'PASS a {NOTES}-message chat draws its newest in {first_open:.0f} ms, '
                   f'{(time.monotonic() - started) * 1000:.0f} ms with all held; Home past the top loads older '
-                  'ones to the first, and End jumps to the newest')
+                  'ones to the first under its day, and End jumps to the newest')
+            # Find: the match selected and shown, then a message's actions copy it.
+            asker.keys('f')
+            asker.type('note 150')
+            asker.keys('Enter')
+            asker.until(lambda text: '1 of 1' in text and 'Note 150' in chat_of(text),
+                        'Find did not show its match')
+            asker.keys('.')
+            asker.shows('Copy text', 'Read in full', 'Reply', description='. did not open the message\'s actions')
+            asker.keys('1')
+            asker.until(lambda text: 'Copied' in text and 'Read in full' not in text,
+                        'Copy text did not copy and close the actions')
+            asker.keys('Escape')
+            asker.until(lambda text: 'Find ' not in chat_of(text), 'Esc did not close find')
+            print('PASS find selects its match; . copies a message')
             asker.keys('q')
         except BaseException:
             app_log.flush()

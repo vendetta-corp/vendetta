@@ -21,6 +21,8 @@ Rust with tests, never into `apps/tui`; only drawing and keys are the chooser's 
   conversation hash, else chat ID.
 - `apps/tui/src/chat/{transcript,cards,composer,keymap,help}.rs`: the transcript, cards,
   composer, keys, and help drawn.
+- `apps/tui/src/chat/{actions,reader,find,reading}.rs`: a message's actions, Read in
+  full, find in the chat, and their keys on the view.
 - `apps/tui/src/ui/chats.rs`: the switch between the agents and Chats, `o` on an agent,
   Ctrl+o to its pane, and New agent through the launch dialog.
 
@@ -86,6 +88,16 @@ Rust with tests, never into `apps/tui`; only drawing and keys are the chooser's 
   Tab or Enter names one, and the send or queue carries `mentions` for the ones the
   text still names (`mentions::references`). People and photos are the apps' only.
 - A toast on the bottom line goes after 4 s, a warning after 9 s, as the apps'.
+- The transcript marks each day it crosses (`day_divider`) and names a run of one
+  sender's messages once (the kit's `rows::same_run`). Web links carry their target
+  in their span's underline colour (`markdown::link_of`) until `transcript` reads it
+  off into `links`; the view makes them OSC 8 hyperlinks a cell at a time.
+- Selection after a scroll starts from the messages on screen. The wheel scrolls the
+  transcript or moves the list, in Chats and in the preview's chat.
+- `.` (`actions.rs`), Shift+C, Read in full (`reader.rs`, the mouse left to the
+  terminal while it shows), and `f` (`find.rs`: every held message, unfolded) are
+  wired in `reading.rs`. Copying is OSC 52 (`crate::clipboard`). A link opens only
+  where `actions::opens_here`: not over SSH.
 - Ctrl+o opens only an agent in one of this machine's terminals; one on another worker
   says where it runs.
 
