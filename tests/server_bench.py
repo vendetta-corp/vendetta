@@ -16,7 +16,7 @@ Usage, after cargo build --release --locked:
                                   [--prose] [--claude-records N] [--peer] [--scan-ms MS]
                                   [--strace THREAD] [--perf THREAD] [--processes N]
                                   [--lifecycle N] [--peer-polls HZ] [--listers HZ]
-                                  [--connections N] [--runtimes N]
+                                  [--connections N] [--runtimes N] [--dir PATH] [--router-trace MS]
 Run it under `tests/slot --integration`, before and after a change; windows of 300 s or
 more keep status bursts from phase-locking with the worker's scan grid.
 
@@ -36,12 +36,16 @@ person's side open a link connection and list agents HZ times a second, as a per
 worker resolving a stale handle does. --listers HZ has one process subscribe on a
 connection and list agents and history on another HZ times a second, as the app does.
 --runtimes N starts N idle Python processes, which discovery checks as it would an agent's runtime.
+It also times an idle agent's state changes reaching the app while others run. --dir PATH
+puts the owned state directory on that disk, where messaging's saves pay its fsync costs.
+--router-trace MS prints the app router's ticks over MS, by phase and control method.
 --connections N opens N more subscribed connections that each list agents once, and prints
 the worker's threads, memory and context switches a second before and after, idle.
 """
 import argparse
 import base64
 import collections
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -395,6 +399,10 @@ def main():
                         help='listings on an unsubscribed connection of a subscribed process, HZ a second')
     parser.add_argument('--connections', type=int, default=0, metavar='N',
                         help="what N more subscribed control connections cost the worker, idle")
+    parser.add_argument('--dir', type=Path, metavar='PATH',
+                        help="where the owned state directory goes (default under /tmp); a disk's fsync costs show only on it")
+    parser.add_argument('--router-trace', type=int, metavar='MS',
+                        help="print the app router's ticks slower than MS, by phase and control method")
     parser.add_argument('--strace', metavar='THREAD', help="count syscalls of the worker's threads so named, idle")
     parser.add_argument('--perf', metavar='THREAD',
                         help="sample the worker's threads so named while agents run, with perf; "
@@ -410,10 +418,15 @@ def main():
         directory = root / variable.lower()
         directory.mkdir(mode=0o700)
         env[variable] = str(directory)
+    if args.dir:
+        # The state, where messaging saves, on the given disk.
+        env['XDG_STATE_HOME'] = tempfile.mkdtemp(prefix='mxperf-state-', dir=args.dir)
     env['VENDETTA_NTFY_ALLOW_LOCAL_HTTP'] = '1'
     PROSE[0] = args.prose
     if args.scan_ms:
         env['VENDETTA_TEST_AGENT_SCAN_MS'] = str(args.scan_ms)
+    if args.router_trace is not None:
+        env['VENDETTA_ROUTER_TRACE'] = str(args.router_trace)
     env['TERM'] = 'xterm-256color'
     state = Path(env['XDG_STATE_HOME']) / 'vendetta'
     history = state / 'history'
@@ -534,10 +547,16 @@ while True:
         if people:
             people.stop()
         subprocess.run([*tmux, 'kill-server'], env=env, capture_output=True)
+        if args.router_trace is not None and log_path.exists():
+            ticks = [line for line in log_path.read_text(errors='replace').splitlines() if 'router tick' in line]
+            print(f'router ticks over {args.router_trace} ms: {len(ticks)}')
+            print('\n'.join(ticks[-60:]))
         if args.keep:
             print(f'kept {root}')
         else:
             shutil.rmtree(root, ignore_errors=True)
+            if args.dir:
+                shutil.rmtree(env['XDG_STATE_HOME'], ignore_errors=True)
 
 
 def bench(args, env, root, state, agents, projects, plugin, port, worker, stop, people=None):
@@ -776,9 +795,35 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop, 
     live.sock.settimeout(30)
     latencies = []
 
+    states = []
+
+    def topic_state(frame, state, conversation):
+        """Whether this frame shows the chat of `conversation` in `state`."""
+        topic = frame.get('topic') if frame.get('type') == 'topic' else None
+        return isinstance(topic, dict) and topic.get('conversation') == conversation \
+            and topic.get('state') == state
+
     def replies():
         target = agents[args.running]
+        flipper = agents[args.running + 1] if len(agents) > args.running + 1 else None
+        if flipper:
+            # Its chat, as the app names conversations: a hash of the key.
+            listed = next(a for a in control.call('list_agents')['agents']
+                          if a['pid'] == flipper['record']['pid'])
+            conversation = hashlib.sha256(listed['conversation_key'].encode()).hexdigest()[:32]
         for n in range(4):
+            if flipper:
+                # A turn starting and ending: each state change's frame on the app.
+                for wanted in ('running', 'idle'):
+                    write_record(state, dict(flipper['record'], state=wanted,
+                                             updated_ms=int(time.time() * 1000), detail=f'{wanted} {n}'))
+                    started = time.perf_counter()
+                    try:
+                        live.until(lambda f: topic_state(f, wanted, conversation), wanted, timeout=20)
+                        states.append(1000 * (time.perf_counter() - started))
+                    except AssertionError:
+                        states.append(float('inf'))
+                    time.sleep(.5)
             time.sleep(3.5)
             text = f'bench reply {n} {time.time()}'
             with target['path'].open('a') as out:
@@ -805,6 +850,9 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop, 
     windowed.set()
     timer.join()
     print('reply to app under load (ms):', ' '.join(f'{v:.0f}' for v in latencies))
+    if states:
+        print('state change to app under load (ms):', ' '.join(f'{v:.0f}' for v in states),
+              f' median {statistics.median(states):.0f}')
     try:
         live.until(lambda f: False, 'drain', timeout=2)
     except AssertionError:

@@ -17,6 +17,7 @@ pub mod service;
 pub mod spoken;
 #[cfg(feature = "testing")]
 pub mod testing;
+mod trace;
 mod transport;
 pub use transport::*;
 

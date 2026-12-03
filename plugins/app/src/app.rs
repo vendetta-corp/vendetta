@@ -286,6 +286,9 @@ pub(crate) struct State {
     /// Each bound chat's conversation key, as the router last reported it.
     /// Never persisted.
     conversation_keys: HashMap<String, String>,
+    /// Each bound chat's state as the worker last listed its agent, shown
+    /// before the router's saved name catches up (`watch_states`). Never persisted.
+    live_states: HashMap<String, TopicState>,
     /// On a worker's own app, its id in its coordinator's fleet, while it has one.
     worker_id: Option<String>,
     /// Each project record's name by id, as `list_projects` last gave it.
@@ -471,6 +474,7 @@ impl Hub {
                 own_worker: None,
                 locals: HashSet::new(),
                 conversation_keys: HashMap::new(),
+                live_states: HashMap::new(),
                 worker_id: None,
                 checkouts: HashMap::new(),
                 project_names: HashMap::new(),

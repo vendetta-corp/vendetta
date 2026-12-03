@@ -1126,3 +1126,26 @@ fn changes_sent_again_after_a_dropped_link_run_once_and_reads_run_again() {
     assert_eq!(next_of(&mut socket, "error")["id"], "u");
     assert_eq!(fixture.hub.lock().command(&device, "u"), None);
 }
+
+#[test]
+fn listed_agents_give_their_chats_state_and_unknown_ones_none() {
+    let agent = |key: &str, state: &str, question: bool| {
+        json!({"id":key,"provider":"omp","conversation_key":key,"process_key":key,
+            "session_id":"s","project":"p","title":"T","state":state,"question_pending":question})
+    };
+    let states = watchers::live_states(&json!({"agents": [
+        agent("running", "running", false),
+        agent("idle", "idle", false),
+        agent("asking", "running", true),
+        agent("approval", "approval", false),
+        agent("unknown", "unknown", false),
+        {"conversation_key": "malformed"},
+    ]}));
+    use crate::app::TopicState;
+    assert_eq!(states.get("running"), Some(&TopicState::Running));
+    assert_eq!(states.get("idle"), Some(&TopicState::Idle));
+    assert_eq!(states.get("asking"), Some(&TopicState::Question));
+    assert_eq!(states.get("approval"), Some(&TopicState::Approval));
+    assert_eq!(states.get("unknown"), None);
+    assert_eq!(states.len(), 4);
+}
