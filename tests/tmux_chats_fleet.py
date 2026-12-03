@@ -168,7 +168,7 @@ def main():
         digit = re.match(r'^\s*(\d)', row).group(1)
         chooser.keys(digit)
         chooser.until(lambda text: 'Enter to write a message' in text
-                      and any(re.search(r'\S omp\s+Ready\s+b$', line[LIST_WIDTH:].strip()) for line in text.splitlines()),
+                      and any(re.search(r'\S omp\s+Ready\s+(\S.* · )?b$', line[LIST_WIDTH:].strip()) for line in text.splitlines()),
                       'Opening B\'s row did not open its chat, its header naming B')
         chooser.keys('Enter')
         chooser.type('hello from a')
