@@ -1,10 +1,12 @@
 //! Agent Markdown for a terminal: the kit's blocks (`markdown::blocks`)
 //! drawn as lines of a given width, with inline bold, italic, code,
 //! strikethrough, and links. Links show their text underlined and a web
-//! URL dimmed after it, as OSC 8 hyperlinks are not safe in ratatui's buffer.
+//! URL dimmed after it; their spans carry which link they are (`links`) for
+//! the transcript to make them OSC 8 hyperlinks where they land.
 use crate::dialog::{BLUE, MUTED, PEACH};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
+use std::cell::RefCell;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use vendetta_kit::markdown::{self, Block, BlockItem};
 
@@ -45,6 +47,73 @@ fn quoted(style: Style) -> Style {
 }
 
 const RULE: ratatui::style::Color = ratatui::style::Color::Rgb(88, 91, 112);
+
+// MARK: Links
+
+thread_local! {
+    /// The web links styled since `take_links`, by id.
+    static LINKS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+/// `style` marked as the link to `url`: its id in the underline colour, which
+/// nothing else in the chat sets, for `link_of` to read off once the line is
+/// placed.
+fn link_style(style: Style, url: &str) -> Style {
+    let id = LINKS.with(|links| {
+        let mut links = links.borrow_mut();
+        match links.iter().position(|known| known == url) {
+            Some(id) => Some(id),
+            None if links.len() < 1 << 16 => {
+                links.push(url.to_owned());
+                Some(links.len() - 1)
+            }
+            None => None,
+        }
+    });
+    match id {
+        Some(id) => style.underline_color(Color::Rgb(0, (id >> 8) as u8, id as u8)),
+        None => style,
+    }
+}
+
+/// The link a span's style marks, and the style without the mark.
+pub(crate) fn link_of(style: Style) -> Option<(usize, Style)> {
+    match style.underline_color {
+        Some(Color::Rgb(0, high, low)) => {
+            let mut plain = style;
+            plain.underline_color = None;
+            Some(((usize::from(high) << 8) | usize::from(low), plain))
+        }
+        _ => None,
+    }
+}
+
+/// The links marked since the last call, by id, forgotten here.
+pub(crate) fn take_links() -> Vec<String> {
+    LINKS.with(|links| std::mem::take(&mut *links.borrow_mut()))
+}
+
+/// A bare web address at the start of `rest`: how many bytes it runs,
+/// without the punctuation that ends a sentence around it.
+fn bare_url(rest: &str) -> Option<usize> {
+    if !is_web(rest) {
+        return None;
+    }
+    let mut end = rest
+        .find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '`'))
+        .unwrap_or(rest.len());
+    loop {
+        let body = &rest[..end];
+        let last = body.chars().next_back()?;
+        let unbalanced = last == ')' && body.matches('(').count() < body.matches(')').count();
+        if matches!(last, '.' | ',' | ';' | ':' | '!' | '?' | '\'' | '*' | '_') || unbalanced {
+            end -= last.len_utf8();
+        } else {
+            break;
+        }
+    }
+    (end > "https://".len()).then_some(end)
+}
 
 fn code_style() -> Style {
     Style::default().fg(PEACH)
@@ -176,10 +245,17 @@ fn code(language: Option<&str>, text: &str, width: usize) -> Vec<Line<'static>> 
         ),
     ])];
     for line in text.replace('\t', "    ").split('\n') {
-        for piece in hard_wrap(line, inner) {
+        for (at, piece) in hard_wrap(line, inner).into_iter().enumerate() {
             let pad = inner.saturating_sub(piece.width());
+            // A line too long for the box goes on under a mark, so it never
+            // reads as a line of its own.
+            let lead = if at == 0 {
+                Span::styled("│ ", rule())
+            } else {
+                Span::styled("│↪", rule())
+            };
             out.push(Line::from(vec![
-                Span::styled("│ ", rule()),
+                lead,
                 Span::styled(piece, code_style()),
                 Span::raw(" ".repeat(pad)),
                 Span::styled(" │", rule()),
@@ -422,9 +498,14 @@ pub(crate) fn inline(text: &str, base: Style) -> Vec<Span<'static>> {
                 .style(base)
                 .fg(BLUE)
                 .add_modifier(Modifier::UNDERLINED);
-            out.spans.extend(inline(label, style));
-            if is_web(target) && label != target && strip_scheme(target) != label {
-                out.push(format!(" ({target})"), dim());
+            if is_web(target) {
+                let style = link_style(style, target);
+                out.spans.extend(inline(label, style));
+                if label != target && strip_scheme(target) != label {
+                    out.push(format!(" ({target})"), link_style(dim(), target));
+                }
+            } else {
+                out.spans.extend(inline(label, style));
             }
             at += 1 + end + 1 + taken;
             continue;
@@ -436,9 +517,26 @@ pub(crate) fn inline(text: &str, base: Style) -> Vec<Span<'static>> {
             let target = &rest[1..end];
             out.push(
                 target.to_owned(),
-                Style::default().fg(BLUE).add_modifier(Modifier::UNDERLINED),
+                link_style(
+                    Style::default().fg(BLUE).add_modifier(Modifier::UNDERLINED),
+                    target,
+                ),
             );
             at += end + 1;
+            continue;
+        }
+        if (c == 'h')
+            && !before.is_some_and(char::is_alphanumeric)
+            && let Some(end) = bare_url(rest)
+        {
+            let target = &rest[..end];
+            let style = out
+                .marks
+                .style(base)
+                .fg(BLUE)
+                .add_modifier(Modifier::UNDERLINED);
+            out.push(target.to_owned(), link_style(style, target));
+            at += end;
             continue;
         }
         if rest.starts_with("**") || rest.starts_with("__") {
@@ -695,6 +793,45 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn web_links_and_bare_addresses_carry_their_target() {
+        take_links();
+        let lines = markdown_lines(
+            "Read [the log](https://example.com/runs/42), https://example.com/raw.txt. Or (https://a.io/x_(y)) and [chat](vendetta://conversation/ab)",
+            200,
+        );
+        let links = take_links();
+        assert_eq!(
+            links,
+            [
+                "https://example.com/runs/42",
+                "https://example.com/raw.txt",
+                "https://a.io/x_(y)"
+            ]
+        );
+        let target =
+            |content: &str| link_of(styled(&lines, content).style).map(|(id, _)| links[id].clone());
+        assert_eq!(
+            target("log").as_deref(),
+            Some("https://example.com/runs/42")
+        );
+        assert_eq!(
+            target("(https://example.com/runs/42)").as_deref(),
+            Some("https://example.com/runs/42")
+        );
+        assert_eq!(
+            target("https://example.com/raw.txt").as_deref(),
+            Some("https://example.com/raw.txt")
+        );
+        assert_eq!(
+            target("https://a.io/x_(y)").as_deref(),
+            Some("https://a.io/x_(y)")
+        );
+        assert_eq!(target("chat"), None);
+        let (_, plain) = link_of(styled(&lines, "log").style).unwrap();
+        assert_eq!(plain.underline_color, None);
+    }
+
+    #[test]
     fn lists_nest_and_hang() {
         let lines = markdown_lines(
             "- first item that wraps around\n  - nested\n- [x] done\n- [ ] todo\n\n1. one\n2. two",
@@ -754,7 +891,7 @@ pub(crate) mod tests {
                 "╭─ rust ───────────╮",
                 "│ fn main() {}     │",
                 "│     long_line_he │",
-                "│ re()             │",
+                "│↪re()             │",
                 "╰──────────────────╯",
             ]
         );

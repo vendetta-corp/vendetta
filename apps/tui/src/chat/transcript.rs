@@ -5,7 +5,9 @@
 //! notes, Progress, alerts, timers, media, and cards are drawn as the apps
 //! word them; the running turn ends in its working row.
 use super::cards::{self, CardHit};
-use super::markdown::{clip, dim, emphasis, inline, markdown_lines, paragraph, spans_width, wrap};
+use super::markdown::{
+    clip, dim, emphasis, inline, link_of, markdown_lines, paragraph, spans_width, take_links, wrap,
+};
 use crate::dialog::{BLUE, FG, GREEN, MAUVE, MUTED, RAISED, RED, YELLOW};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -72,12 +74,22 @@ pub(crate) struct Transcript {
     pub changes_at: Option<i64>,
     /// Photos to place, by blob ID, where the terminal draws images.
     pub wanted: Vec<String>,
+    /// Where web links landed, for the view to make them hyperlinks.
+    pub links: Vec<LinkHit>,
 }
 
 /// The next instant past `now_ms` a clock counting whole seconds from
 /// `anchor_ms` (up or down) reads differently.
 fn next_second(anchor_ms: i64, now_ms: i64) -> i64 {
     now_ms + 1000 - (now_ms - anchor_ms).rem_euclid(1000)
+}
+
+/// A web link's columns on one line of the transcript.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct LinkHit {
+    pub line: usize,
+    pub columns: Range<usize>,
+    pub url: std::sync::Arc<str>,
 }
 
 /// The selection mark's columns on the left, and as many kept clear on the
@@ -94,6 +106,7 @@ pub(crate) fn transcript(
     options: &RowsOptions,
 ) -> Transcript {
     let rows = rows::chat_rows(messages, options);
+    take_links();
     let room = usize::from(width).saturating_sub(2 * GUTTER).max(16);
     let inner = match view.cap {
         0 => room,
@@ -123,20 +136,36 @@ pub(crate) fn transcript(
     if rows.earlier {
         out.lines.push(Line::styled("↑ Earlier messages", dim()));
     }
+    let mut previous: Option<&Message> = None;
     for (index, row) in rows.rows.iter().enumerate() {
         let joined = !row.folded
             && matches!(
                 places[row.messages[0]],
                 GroupPlace::Middle | GroupPlace::Last
             );
+        let first = &rows.shown[row.messages[0]];
+        let new_day = previous.is_none_or(|p| day(p.ts) != day(first.ts));
+        if new_day {
+            if !out.lines.is_empty() {
+                out.lines.push(Line::default());
+            }
+            out.lines.push(day_divider(first.ts, out.width));
+        }
         if !out.lines.is_empty() && !joined {
             out.lines.push(Line::default());
         }
+        // A run of one sender's messages names it once, as the apps head it.
+        let continues = previous.is_some_and(|p| !row.folded && rows::same_run(p, first, day));
+        previous = if row.folded {
+            None
+        } else {
+            row.messages.last().map(|&at| &rows.shown[at])
+        };
         let start = out.lines.len();
         if row.folded {
             out.folded(row, Some(index) == rows.working);
         } else {
-            out.headed = !joined;
+            out.headed = !joined && !continues;
             out.message(&rows.shown[row.messages[0]]);
             out.headed = false;
         }
@@ -177,6 +206,8 @@ pub(crate) fn transcript(
         .as_ref()
         .and_then(|id| spans.iter().find(|(span, _)| span == id))
         .map(|(_, range)| range.clone());
+    let urls: Vec<std::sync::Arc<str>> = take_links().into_iter().map(Into::into).collect();
+    let mut links = Vec::new();
     let lines = lines
         .into_iter()
         .enumerate()
@@ -187,7 +218,32 @@ pub(crate) fn transcript(
                 Span::raw("  ")
             };
             let mut spans = vec![Span::raw(" ".repeat(margin)), gutter];
-            spans.extend(line.spans);
+            let mut column = margin + GUTTER;
+            for mut span in line.spans {
+                let width = span.width();
+                if let Some((id, plain)) = link_of(span.style) {
+                    span.style = plain;
+                    if let Some(url) = urls.get(id) {
+                        match links.last_mut() {
+                            // One link's words in a row are one hit.
+                            Some(LinkHit {
+                                line,
+                                columns,
+                                url: last,
+                            }) if *line == at && columns.end == column && last == url => {
+                                columns.end += width;
+                            }
+                            _ => links.push(LinkHit {
+                                line: at,
+                                columns: column..column + width,
+                                url: url.clone(),
+                            }),
+                        }
+                    }
+                }
+                column += width;
+                spans.push(span);
+            }
             Line::from(spans).style(line.style)
         })
         .collect();
@@ -197,6 +253,7 @@ pub(crate) fn transcript(
         cards,
         changes_at,
         wanted,
+        links,
     }
 }
 
@@ -801,6 +858,43 @@ fn change_word(kind: ProgressChangeKind) -> &'static str {
         ProgressChangeKind::Blocked => "Blocked",
         ProgressChangeKind::Abandoned => "Abandoned",
     }
+}
+
+/// A message time's calendar day in the local zone, as days since the era.
+pub(crate) fn day(ts: i64) -> i64 {
+    use chrono::{Datelike, TimeZone};
+    chrono::Local
+        .timestamp_millis_opt(ts)
+        .single()
+        .map_or(ts / 86_400_000, |at| i64::from(at.num_days_from_ce()))
+}
+
+/// The line that opens a day: its date centered between rules, with the
+/// year when it is not this one.
+fn day_divider(ts: i64, width: usize) -> Line<'static> {
+    use chrono::{Datelike, TimeZone};
+    let label = chrono::Local
+        .timestamp_millis_opt(ts)
+        .single()
+        .map(|at| {
+            if at.year() == chrono::Local::now().year() {
+                at.format("%A %-d %B").to_string()
+            } else {
+                at.format("%A %-d %B %Y").to_string()
+            }
+        })
+        .unwrap_or_default();
+    let label = format!(" {label} ");
+    let rule = width.saturating_sub(label.chars().count()) / 2;
+    let rule = rule.min(12);
+    let pad = width.saturating_sub(label.chars().count() + rule * 2) / 2;
+    Line::from(vec![
+        Span::raw(" ".repeat(pad)),
+        Span::styled(
+            format!("{}{label}{}", "─".repeat(rule), "─".repeat(rule)),
+            dim(),
+        ),
+    ])
 }
 
 /// A message's time of day, in the local zone.

@@ -55,11 +55,26 @@ fn draw(
     running: bool,
 ) -> (Transcript, Vec<String>) {
     let drawn = transcript(messages, view, width, NOW, &options(running));
-    let lines = text(&drawn.lines)
-        .into_iter()
-        .map(|line| line.trim_end().to_owned())
-        .collect();
+    let lines = after_day(
+        text(&drawn.lines)
+            .into_iter()
+            .map(|line| line.trim_end().to_owned())
+            .collect(),
+    );
     (drawn, lines)
+}
+
+/// Lines after the day the first message opens: its divider and the blank
+/// line under it, which tests of what follows leave out.
+fn after_day<T: AsRef<str>>(mut lines: Vec<T>) -> Vec<T> {
+    let day = |line: &T| {
+        let line = line.as_ref();
+        line.contains("── ") && line.contains(" November 2023 ")
+    };
+    if lines.first().is_some_and(day) {
+        lines.drain(..2.min(lines.len()));
+    }
+    lines
 }
 
 /// The transcript as a terminal shows it, through ratatui's test backend.
@@ -257,7 +272,7 @@ fn cells(lines: &[Line<'static>]) -> Vec<String> {
         Some(c) if c == RAISED => "raised",
         Some(_) => "other",
     };
-    lines
+    let all: Vec<String> = lines
         .iter()
         .map(|line| {
             // Neighbours of one style as one run, as the cells show them.
@@ -302,7 +317,8 @@ fn cells(lines: &[Line<'static>]) -> Vec<String> {
                 .trim_end()
                 .to_owned()
         })
-        .collect()
+        .collect();
+    after_day(all)
 }
 
 fn named(agent: &str) -> TranscriptView {
@@ -567,5 +583,67 @@ fn progress_from_the_servers_frames() {
         lines
             .iter()
             .any(|line| line.starts_with("  Progress · 1/5 · "))
+    );
+}
+
+#[test]
+fn a_new_day_opens_with_its_date_and_a_run_names_its_sender_once() {
+    let at = |id: &str, ts: i64| {
+        message(
+            json!({"id": id, "topic": "t1", "from": "agent", "ts": ts, "kind": "text", "text": id, "format": "markdown"}),
+        )
+    };
+    let day = 86_400_000;
+    let messages = [
+        at("first", NOW - 3 * day),
+        at("second", NOW - 120_000),
+        at("third", NOW - 60_000),
+        at("fourth", NOW - 60_000 + vendetta_kit::rows::RUN_GAP_MS),
+    ];
+    let drawn = transcript(&messages, &named("Deploy"), 80, NOW, &options(false));
+    let lines: Vec<String> = text(&drawn.lines)
+        .into_iter()
+        .map(|line| line.trim().to_owned())
+        .collect();
+    let days: Vec<&String> = lines.iter().filter(|l| l.starts_with("──")).collect();
+    assert_eq!(days.len(), 2, "{lines:#?}");
+    // Another year's day names its year.
+    assert!(days[1].contains(" November 2023 "), "{lines:#?}");
+    // A head for the first, the second after a day, and the fourth after a gap.
+    let heads = lines.iter().filter(|l| l.starts_with("Deploy · ")).count();
+    assert_eq!(heads, 3, "{lines:#?}");
+    let third = lines.iter().position(|l| l == "third").unwrap();
+    assert!(!lines[third - 2].starts_with("Deploy"), "{lines:#?}");
+}
+
+#[test]
+fn web_links_land_where_they_are_drawn() {
+    let messages = [agent(
+        "a1",
+        "See [the log](https://x.io/run) or https://y.io/raw.",
+    )];
+    let drawn = transcript(&messages, &named("Deploy"), 80, NOW, &options(false));
+    let at = |hit: &LinkHit| -> String {
+        let line: String = text(&drawn.lines[hit.line..=hit.line]).concat();
+        line.chars()
+            .skip(hit.columns.start)
+            .take(hit.columns.len())
+            .collect()
+    };
+    let hits: Vec<(String, &str)> = drawn.links.iter().map(|hit| (at(hit), &*hit.url)).collect();
+    assert_eq!(
+        hits,
+        [
+            ("the log (https://x.io/run)".to_owned(), "https://x.io/run"),
+            ("https://y.io/raw".to_owned(), "https://y.io/raw"),
+        ]
+    );
+    // The mark is read off: the cells draw no underline colour.
+    assert!(
+        drawn
+            .lines
+            .iter()
+            .flat_map(|line| &line.spans)
+            .all(|span| span.style.underline_color.is_none())
     );
 }

@@ -164,6 +164,52 @@ pub(crate) struct ChatView {
 const TOAST: std::time::Duration = std::time::Duration::from_secs(4);
 const WARNING: std::time::Duration = std::time::Duration::from_secs(9);
 
+/// Makes the web links shown OSC 8 hyperlinks, a cell at a time so any
+/// cell the terminal redraws alone stays one: terminals that read them open
+/// the link on a click, the rest ignore them. `origin` is which transcript
+/// line each of `area`'s rows shows.
+fn hyperlinks(
+    buffer: &mut ratatui::buffer::Buffer,
+    area: Rect,
+    origin: &[Option<usize>],
+    links: &[transcript::LinkHit],
+) {
+    use ratatui::buffer::CellDiffOption;
+    use std::hash::{Hash, Hasher};
+    for (row, line) in origin.iter().enumerate().take(area.height as usize) {
+        let Some(line) = line else { continue };
+        for link in links.iter().filter(|link| link.line == *line) {
+            // Control characters would end the sequence early.
+            if link.url.chars().any(char::is_control) {
+                continue;
+            }
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            link.url.hash(&mut hasher);
+            let open = format!("\x1b]8;id={:x};{}\x1b\\", hasher.finish() as u32, link.url);
+            let y = area.y + row as u16;
+            for column in link.columns.clone() {
+                let Ok(x) = u16::try_from(column) else { break };
+                if x >= area.width {
+                    break;
+                }
+                let Some(cell) = buffer.cell_mut((area.x + x, y)) else {
+                    break;
+                };
+                let symbol = cell.symbol().to_owned();
+                // The rest of a wide character.
+                if symbol.is_empty() {
+                    continue;
+                }
+                let width = unicode_width::UnicodeWidthStr::width(symbol.as_str()).max(1) as u16;
+                cell.set_symbol(&format!("{open}{symbol}\x1b]8;;\x1b\\"));
+                cell.set_diff_option(CellDiffOption::ForcedWidth(
+                    std::num::NonZeroU16::new(width).expect("at least one"),
+                ));
+            }
+        }
+    }
+}
+
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1812,6 +1858,16 @@ impl ChatView {
         let end = lines.len().saturating_sub(scroll);
         let start = end.saturating_sub(height);
         let mut shown: Vec<Line> = lines[start..end].to_vec();
+        // Which transcript line each shown one is: none for a note.
+        let mut origin: Vec<Option<usize>> = (start..end).map(Some).collect();
+        let mut note_above = |shown: &mut Vec<Line>, line: Line<'static>| {
+            if shown.len() >= height && !shown.is_empty() {
+                shown.remove(0);
+                origin.remove(0);
+            }
+            shown.insert(0, line);
+            origin.insert(0, None);
+        };
         if start == 0 && (drawn.earlier || self.model.chat.has_older(Some(&topic.id))) {
             let loading = self.model.chat.loading_older(Some(&topic.id));
             let note = if loading {
@@ -1819,18 +1875,13 @@ impl ChatView {
             } else {
                 "PgUp for earlier messages"
             };
-            if shown.len() >= height && !shown.is_empty() {
-                shown.remove(0);
-            }
-            shown.insert(0, Line::styled(note, Style::default().fg(MUTED)));
+            note_above(&mut shown, Line::styled(note, Style::default().fg(MUTED)));
         }
         if let Some(note) = self.history_note(topic) {
-            if shown.len() >= height && !shown.is_empty() {
-                shown.remove(0);
-            }
-            shown.insert(0, note);
+            note_above(&mut shown, note);
         }
         frame.render_widget(Paragraph::new(shown), area);
+        hyperlinks(frame.buffer_mut(), area, &origin, &drawn.transcript.links);
         if scroll > 0 {
             let below = Rect {
                 y: area.y + area.height.saturating_sub(1),
