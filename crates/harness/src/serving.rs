@@ -9,16 +9,14 @@
 //! another program (a test run's worker, a build's helper), and a Unix or UDP
 //! socket (an ssh control master, an agent) leave it work. [`Judge`] decides
 //! only once a reading held [`SETTLE`], so a job whose listeners come and go
-//! does not flap. Read from `/proc`, bounded; elsewhere nothing serves, so
-//! every shell counts as work.
+//! does not flap. Read bounded, from `/proc` on Linux and `libproc` on macOS;
+//! elsewhere nothing serves, so every shell counts as work.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
 /// The most processes of one tree read.
 const MAX_PROCESSES: usize = 256;
-/// The most threads of one process whose children are read.
-const MAX_THREADS: usize = 256;
 /// The most descriptors of one tree read.
 const MAX_DESCRIPTORS: usize = 4096;
 /// How far below the shell a listener counts: its command (1), what that runs
@@ -27,7 +25,7 @@ pub const MAX_DEPTH: usize = 3;
 /// How long a reading holds before the judgment follows it.
 pub const SETTLE: Duration = Duration::from_secs(5);
 
-/// The listening TCP sockets, by inode, held by the shell `pid` or a process
+/// The listening TCP sockets, by inode (macOS: the kernel's socket handle), held by the shell `pid` or a process
 /// at most [`MAX_DEPTH`] levels below it.
 pub fn listeners(pid: u32) -> HashSet<u64> {
     imp::listeners(pid)
@@ -104,11 +102,52 @@ pub fn listening(tcp: &[&str]) -> HashSet<u64> {
     inodes
 }
 
+/// `pid` and its descendants at most [`MAX_DEPTH`] levels below it, at most
+/// [`MAX_PROCESSES`], each process's children read by `children`.
+fn tree(pid: u32, children: impl Fn(u32) -> Vec<u32>) -> Vec<u32> {
+    let mut seen = vec![pid];
+    let mut queue = VecDeque::from([(pid, 0)]);
+    while let Some((next, depth)) = queue.pop_front() {
+        if depth >= MAX_DEPTH {
+            continue;
+        }
+        for child in children(next) {
+            if seen.len() >= MAX_PROCESSES {
+                return seen;
+            }
+            if !seen.contains(&child) {
+                seen.push(child);
+                queue.push_back((child, depth + 1));
+            }
+        }
+    }
+    seen
+}
+
+/// A socket's handle when it is a listening TCP socket, from the fields
+/// macOS's `socket_info` gives: its family, protocol, and options.
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+fn listening_tcp(family: i32, protocol: i32, options: i16, handle: u64) -> Option<u64> {
+    /// `AF_INET`, `AF_INET6` (30 on macOS), `IPPROTO_TCP`, `SO_ACCEPTCONN`.
+    const INET: i32 = 2;
+    const INET6: i32 = 30;
+    const TCP: i32 = 6;
+    const ACCEPTING: i16 = 0x0002;
+    ((family == INET || family == INET6)
+        && protocol == TCP
+        && options & ACCEPTING != 0
+        && handle != 0)
+        .then_some(handle)
+}
+
 #[cfg(target_os = "linux")]
 mod imp {
-    use super::{MAX_DEPTH, MAX_DESCRIPTORS, MAX_PROCESSES, MAX_THREADS};
-    use std::collections::{HashSet, VecDeque};
+    use super::{MAX_DESCRIPTORS, tree};
+    use std::collections::HashSet;
     use std::fs;
+
+    /// The most threads of one process whose children are read.
+    const MAX_THREADS: usize = 256;
 
     pub fn children(pid: u32) -> Vec<u32> {
         let Ok(threads) = fs::read_dir(format!("/proc/{pid}/task")) else {
@@ -124,27 +163,6 @@ mod imp {
             }
         }
         children
-    }
-
-    /// `pid` and its descendants at most [`MAX_DEPTH`] levels below it.
-    fn tree(pid: u32) -> Vec<u32> {
-        let mut seen = vec![pid];
-        let mut queue = VecDeque::from([(pid, 0)]);
-        while let Some((next, depth)) = queue.pop_front() {
-            if depth >= MAX_DEPTH {
-                continue;
-            }
-            for child in children(next) {
-                if seen.len() >= MAX_PROCESSES {
-                    return seen;
-                }
-                if !seen.contains(&child) {
-                    seen.push(child);
-                    queue.push_back((child, depth + 1));
-                }
-            }
-        }
-        seen
     }
 
     fn sockets(pids: &[u32]) -> HashSet<u64> {
@@ -176,7 +194,7 @@ mod imp {
     }
 
     pub fn listeners(pid: u32) -> HashSet<u64> {
-        let mut held = sockets(&tree(pid));
+        let mut held = sockets(&tree(pid, children));
         if held.is_empty() {
             return held;
         }
@@ -189,7 +207,134 @@ mod imp {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
+mod imp {
+    use super::{MAX_DESCRIPTORS, MAX_PROCESSES, listening_tcp, tree};
+    use std::collections::HashSet;
+    use std::ffi::c_int;
+    use std::{mem, ptr};
+
+    /// `struct proc_fileinfo` from `<sys/proc_info.h>`, which `libc` does not carry.
+    #[allow(dead_code)]
+    #[repr(C)]
+    struct FileInfo {
+        open_flags: u32,
+        status: u32,
+        offset: libc::off_t,
+        kind: i32,
+        guard_flags: u32,
+    }
+
+    /// The start of `struct socket_fdinfo`: its file, then `socket_info` up to
+    /// `soi_options`. The kernel writes the whole struct, so it reads into
+    /// [`SOCKET_BUFFER`] bytes.
+    #[allow(dead_code)]
+    #[repr(C)]
+    struct SocketPrefix {
+        file: FileInfo,
+        stat: libc::vinfo_stat,
+        handle: u64,
+        pcb: u64,
+        socket_type: c_int,
+        protocol: c_int,
+        family: c_int,
+        options: i16,
+    }
+
+    const _: () = assert!(mem::offset_of!(SocketPrefix, handle) == 160);
+    const _: () = assert!(mem::offset_of!(SocketPrefix, options) == 188);
+
+    /// More than `sizeof(struct socket_fdinfo)` (792 bytes).
+    const SOCKET_BUFFER: usize = 2048;
+    const PROC_PIDFDSOCKETINFO: c_int = 3;
+
+    pub fn children(pid: u32) -> Vec<u32> {
+        let Ok(pid) = libc::pid_t::try_from(pid) else {
+            return Vec::new();
+        };
+        let mut pids = vec![0 as c_int; MAX_PROCESSES];
+        let bytes = (pids.len() * mem::size_of::<c_int>()) as c_int;
+        // SAFETY: the kernel writes at most `bytes` into the vector and
+        // returns how many pids it wrote.
+        let count = unsafe { libc::proc_listchildpids(pid, pids.as_mut_ptr().cast(), bytes) };
+        pids.truncate(count.clamp(0, MAX_PROCESSES as c_int) as usize);
+        pids.into_iter()
+            .filter(|child| *child > 0)
+            .map(|child| child as u32)
+            .collect()
+    }
+
+    /// Process `pid`'s socket descriptors among its first `room`, and how
+    /// many descriptors were read.
+    fn socket_fds(pid: u32, room: usize) -> (usize, Vec<c_int>) {
+        let size = mem::size_of::<libc::proc_fdinfo>();
+        let mut fds: Vec<libc::proc_fdinfo> = (0..room)
+            .map(|_| libc::proc_fdinfo {
+                proc_fd: 0,
+                proc_fdtype: 0,
+            })
+            .collect();
+        // SAFETY: the kernel writes at most the vector's size in bytes into it.
+        let written = unsafe {
+            libc::proc_pidinfo(
+                pid as c_int,
+                libc::PROC_PIDLISTFDS,
+                0,
+                fds.as_mut_ptr().cast(),
+                (fds.len() * size) as c_int,
+            )
+        };
+        fds.truncate(written.max(0) as usize / size);
+        let sockets = fds
+            .iter()
+            .filter(|fd| fd.proc_fdtype == libc::PROX_FDTYPE_SOCKET as u32)
+            .map(|fd| fd.proc_fd)
+            .collect();
+        (fds.len(), sockets)
+    }
+
+    fn listening(pid: u32, fd: c_int) -> Option<u64> {
+        let mut buffer = [0_u64; SOCKET_BUFFER / 8];
+        // SAFETY: the kernel writes at most SOCKET_BUFFER bytes into the buffer.
+        let written = unsafe {
+            libc::proc_pidfdinfo(
+                pid as c_int,
+                fd,
+                PROC_PIDFDSOCKETINFO,
+                buffer.as_mut_ptr().cast(),
+                SOCKET_BUFFER as c_int,
+            )
+        };
+        if written < mem::size_of::<SocketPrefix>() as c_int {
+            return None;
+        }
+        // SAFETY: the buffer is 8-aligned and holds at least a SocketPrefix
+        // the kernel wrote, all of whose fields are plain integers.
+        let socket = unsafe { ptr::read(buffer.as_ptr().cast::<SocketPrefix>()) };
+        listening_tcp(
+            socket.family,
+            socket.protocol,
+            socket.options,
+            socket.handle,
+        )
+    }
+
+    pub fn listeners(pid: u32) -> HashSet<u64> {
+        let mut held = HashSet::new();
+        let mut room = MAX_DESCRIPTORS;
+        for pid in tree(pid, children) {
+            if room == 0 {
+                break;
+            }
+            let (read, sockets) = socket_fds(pid, room);
+            room = room.saturating_sub(read.max(1));
+            held.extend(sockets.into_iter().filter_map(|fd| listening(pid, fd)));
+        }
+        held
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 mod imp {
     use std::collections::HashSet;
     pub fn children(_pid: u32) -> Vec<u32> {
@@ -210,6 +355,34 @@ mod tests {
             0: 0100007F:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 101 1 0 100 0 0 10 0\n   \
             1: 0100007F:9C40 0100007F:1F90 01 00000000:00000000 00:00000000 00000000  1000        0 102 1 0 20 4 30 10 -1\n";
         assert_eq!(listening(&[tcp]), HashSet::from([101]));
+    }
+
+    #[test]
+    fn macos_sockets_listen_when_tcp_and_accepting() {
+        // AF_INET6 TCP with SO_ACCEPTCONN among other options.
+        assert_eq!(listening_tcp(30, 6, 0x0006, 7), Some(7));
+        assert_eq!(listening_tcp(2, 6, 0x0002, 8), Some(8));
+        // Connected TCP, a Unix listener, UDP, and an unnamed socket.
+        assert_eq!(listening_tcp(2, 6, 0x0004, 9), None);
+        assert_eq!(listening_tcp(1, 0, 0x0002, 10), None);
+        assert_eq!(listening_tcp(2, 17, 0x0002, 11), None);
+        assert_eq!(listening_tcp(2, 6, 0x0002, 0), None);
+    }
+
+    #[test]
+    fn the_tree_stops_at_its_depth_and_size() {
+        // 1 → 2 → 3 → 4 → 5: the shell and three levels below it.
+        let chain = |pid: u32| if pid < 5 { vec![pid + 1] } else { Vec::new() };
+        assert_eq!(tree(1, chain), [1, 2, 3, 4]);
+        // A process with more children than MAX_PROCESSES.
+        let wide = |pid: u32| {
+            if pid == 1 {
+                (2..1000).collect()
+            } else {
+                Vec::new()
+            }
+        };
+        assert_eq!(tree(1, wide).len(), MAX_PROCESSES);
     }
 
     #[test]
@@ -236,7 +409,7 @@ mod tests {
         }
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     mod live {
         use super::super::*;
         use std::io::{BufRead, BufReader};

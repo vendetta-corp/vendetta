@@ -396,12 +396,17 @@ fn background_shells(root: u32) -> Vec<(String, u32)> {
     vendetta_harness::serving::children(root)
         .into_iter()
         .filter_map(|pid| {
-            let output = fs::read_link(format!("/proc/{pid}/fd/1")).ok()?;
-            let parent = output.parent()?.file_name()?;
-            let id = output.file_name()?.to_str()?.strip_suffix(".output")?;
-            (parent == "tasks" && !id.is_empty()).then(|| (id.to_owned(), pid))
+            let output = vendetta_protocol::process::descriptor(pid, 1)?;
+            Some((task_id(&output)?, pid))
         })
         .collect()
+}
+
+/// The task id a background shell's output file `tasks/<id>.output` names.
+fn task_id(output: &Path) -> Option<String> {
+    let parent = output.parent()?.file_name()?;
+    let id = output.file_name()?.to_str()?.strip_suffix(".output")?;
+    (parent == "tasks" && !id.is_empty()).then(|| id.to_owned())
 }
 
 /// The harness this helper serves.

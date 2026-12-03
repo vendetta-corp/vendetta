@@ -200,7 +200,7 @@ fn background_work_keeps_a_finished_turn_running() {
     let record: NativeRecord = serde_json::from_slice(&fs::read(&host.hook).unwrap()).unwrap();
     assert_eq!(record.known.map(|known| known.state), Some(State::Running));
 }
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn a_background_shell_that_listens_steadily_serves_and_a_plain_one_works() {
     use std::process::{Command, Stdio};
@@ -291,7 +291,7 @@ fn a_background_shell_that_listens_steadily_serves_and_a_plain_one_works() {
     assert_eq!(working.state, State::Running, "{working:?}");
     assert!(!working.background[1].serving, "{working:?}");
 }
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn a_background_shell_the_mod_no_longer_names_still_keeps_the_turn_running() {
     use std::process::Command;
@@ -1532,4 +1532,17 @@ fn a_snapshot_reads_a_refused_login_and_an_older_mod_without_one() {
     assert!(!Snapshot::read(base.as_bytes()).unwrap().auth_failed);
     let failed = base.replace("\"v\":1", "\"auth_failed\":true,\"v\":1");
     assert!(Snapshot::read(failed.as_bytes()).unwrap().auth_failed);
+}
+
+#[test]
+fn a_background_shells_task_id_comes_from_its_output_file() {
+    let id = |path: &str| task_id(Path::new(path));
+    assert_eq!(
+        id("/tmp/claude/x/tasks/b9oldjzet.output").as_deref(),
+        Some("b9oldjzet")
+    );
+    assert_eq!(id("/tmp/claude/x/other/b9oldjzet.output"), None);
+    assert_eq!(id("/tmp/claude/x/tasks/.output"), None);
+    assert_eq!(id("/tmp/claude/x/tasks/b9oldjzet.log"), None);
+    assert_eq!(id("/dev/ttys003"), None);
 }
