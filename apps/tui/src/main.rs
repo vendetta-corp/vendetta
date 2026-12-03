@@ -1,6 +1,7 @@
 //! `vendetta-tui`, run as `vendetta tui`: the chooser in the terminal. A client of the user's worker,
 //! through its control socket, and of the terminal terminals, through theirs.
 
+mod chat;
 mod chooser_layout;
 mod clipboard;
 mod config;
