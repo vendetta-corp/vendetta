@@ -406,8 +406,8 @@ tracks that call it.
     (0700): `vsock.sock`, `passt.sock`, `api.sock`. The serial console is the unit's journal.
   - `exec_command`'s argv is `vendetta-provision-microvm exec --dir DIR NAME [--user U]
     [--workdir W] [--tty] [--env K=V]… -- ARGV` (`--dir` added: the record holds the
-    token and the socket). A sandbox's default user is the image's `Config.User`; a
-    host's `root`; an empty command is `bash -l`.
+    token and the socket). A sandbox's default user is `agent` (the guest stage's
+    config names `root`); a host's `root`; an empty command is `bash -l`.
   - `create` and `start` return once the guest agent runs `true`. `stop` powers off
     through the agent (ACPI's power button when the agent is down), 20 s, then stops
     the unit. `build_command` adds `--target guest`. `run_once` with volumes is refused
