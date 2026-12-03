@@ -358,6 +358,13 @@ pub(crate) fn dispatch(
     schedule: &Schedule,
 ) -> Result<Value> {
     let schedule = &renamed(schedule);
+    // A harness its plugin declared since this scheduler started, as on a
+    // sandbox's first start, is known to the run; any other says so below.
+    let _ = crate::agents::harness_link::while_starting(&schedule.provider, || {
+        crate::agents::harness::registry::id_of(&schedule.provider)
+            .map(|_| ())
+            .context("unknown harness")
+    });
     if let Some(placement) = &schedule.placement {
         return dispatch_placed(host, schedule, placement);
     }
