@@ -44,7 +44,8 @@ pub enum Command {
         #[arg(long, value_name = "PERSON")]
         person: Option<String>,
     },
-    /// Move a stopped sandbox onto the current image, keeping its volumes and clone.
+    /// Move a stopped sandbox onto the current image, keeping its volumes and clone;
+    /// with --stop, the conversations running in it resume after.
     Recreate {
         name: String,
         /// Stop it first if it runs.
@@ -501,8 +502,18 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
         Command::Recreate { name, stop, .. } => {
             let sandbox = context.sandbox(&name)?;
             refuse_attached(&sandbox, "updated")?;
+            let running = context
+                .owned(&sandbox)?
+                .is_some_and(|container| container.status == Status::Running);
+            // Its open conversations, resumed on the same conversations after.
+            let keys = if running && stop {
+                super::updates::running_conversations(&name)
+            } else {
+                Vec::new()
+            };
             recreate(&context, &sandbox, stop)?;
             linked(&context, &sandbox);
+            super::updates::resume(&keys);
             Ok(())
         }
         Command::Remove { name, purge, force } => {

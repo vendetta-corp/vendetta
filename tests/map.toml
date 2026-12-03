@@ -1087,6 +1087,15 @@ exclusive = "container-runtime"  # waits out a schedule's time across a recreate
 note = "Schedules added inside an owned sandbox: one a few seconds out fires into its agent; a one-time one whose time passes while the sandbox is stopped and recreated fires once when it is back, its transcript named under the pre-rename folder."
 
 [[test]]
+run = "python3 tests/sandbox_recreate.py"
+paths = ["src/people/sandboxes/updates.rs", "src/people/sandboxes/cli.rs", "tests/sandbox_recreate.py"]
+before = ["itest", "sandbox"]
+needs = "Docker or Podman"
+dirs = "real"  # rootless Podman
+exclusive = "container-runtime"  # stops and recreates a container while its agents run
+note = "Recreating a running owned sandbox with --stop resumes exactly the two agents that were running, each on its own conversation, and not one the owner closed before."
+
+[[test]]
 run = "python3 tests/secrets_sandboxes.py"
 paths = ["src/people/sandboxes/secrets.rs", "src/people/secrets/**", "src/secrets/**", "crates/secrets/**", "tests/secrets_sandboxes.py"]
 before = ["itest", "sandbox"]

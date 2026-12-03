@@ -93,10 +93,11 @@ fn busy(agent: &Value) -> bool {
     )
 }
 
-/// What comes back after a recreate: the conversations the owner had open,
-/// never a declared one (its file starts it) or a Master (its worker does).
+/// What comes back after a recreate: every conversation that was running,
+/// declared ones too (a file the host does not trust starts nothing), never a
+/// Master (its worker does).
 fn resumable(agent: &Value) -> Option<String> {
-    if !agent["declared"].is_null() || agent["master"] == true {
+    if agent["master"] == true {
         return None;
     }
     agent["conversation_key"]
@@ -105,9 +106,24 @@ fn resumable(agent: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// The conversations running in `sandbox` now, to resume once it is made
+/// again; none when no worker answers.
+pub(super) fn running_conversations(sandbox: &str) -> Vec<String> {
+    match worker().and_then(|client| agents(&client, sandbox)) {
+        Ok(live) => live.iter().filter_map(resumable).collect(),
+        Err(error) => {
+            println!(
+                "{sandbox}: its agents are not resumed, the worker did not list them: {error:#}"
+            );
+            Vec::new()
+        }
+    }
+}
+
 /// Resumes each conversation through the worker, as `vendetta agent resume`
-/// does, once its history lists it exited; one that will not is named.
-fn resume(keys: &[String]) {
+/// does, once its history lists it exited; one that will not is named. One
+/// already running (its project file's reconciler got there first) is back.
+pub(super) fn resume(keys: &[String]) {
     let Ok(program) = std::env::current_exe() else {
         return;
     };
@@ -123,7 +139,7 @@ fn resume(keys: &[String]) {
                 Duration::from_secs(150),
             );
             match ran {
-                Ok(output) if output.success() => break,
+                Ok(output) if output.success() || already_running(&output.stderr) => break,
                 Ok(_) | Err(_) if Instant::now() < deadline => {
                     std::thread::sleep(Duration::from_secs(3));
                 }
@@ -138,6 +154,10 @@ fn resume(keys: &[String]) {
             }
         }
     }
+}
+
+fn already_running(stderr: &str) -> bool {
+    stderr.contains("Conversation is already running")
 }
 
 /// The work itself: `update-all` in the worker's job, or in a terminal
@@ -478,7 +498,7 @@ mod tests {
         );
         assert_eq!(
             resumable(&json!({"conversation_key": "k", "declared": {"id": "a"}})),
-            None
+            Some("k".into())
         );
         assert_eq!(
             resumable(&json!({"conversation_key": "k", "master": true})),
