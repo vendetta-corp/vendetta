@@ -249,6 +249,8 @@ fn parse(value: &str) -> Result<Binding> {
 #[derive(Clone)]
 pub struct Keys {
     bindings: BTreeMap<Action, Vec<(String, Binding)>>,
+    /// The Chats view's keys, `[tui.keys.chat]` by the apps' action IDs.
+    pub(crate) chat: crate::chat::keymap::ChatKeys,
     digits: String,
     alphabet: String,
     prefixes: String,
@@ -271,6 +273,7 @@ impl Default for Keys {
             digits: "0123456789".into(),
             alphabet: "abcdefghijklmnopqrstuvwxyz".into(),
             prefixes: String::new(),
+            chat: crate::chat::keymap::ChatKeys::default(),
         };
         keys.validate().expect("Valid default shortcuts");
         keys
@@ -283,6 +286,8 @@ impl<'de> Deserialize<'de> for Keys {
         struct Overrides {
             jump_digits: Option<String>,
             jump_alphabet: Option<String>,
+            #[serde(default)]
+            chat: BTreeMap<String, Vec<String>>,
             #[serde(flatten)]
             bindings: BTreeMap<Action, Vec<String>>,
         }
@@ -294,6 +299,8 @@ impl<'de> Deserialize<'de> for Keys {
         if let Some(alphabet) = overrides.jump_alphabet {
             keys.alphabet = alphabet;
         }
+        keys.chat =
+            crate::chat::keymap::ChatKeys::new(&overrides.chat).map_err(D::Error::custom)?;
         // A pre-existing custom binding wins over the new scheduling default.
         if !overrides.bindings.contains_key(&Action::Schedule)
             && overrides
