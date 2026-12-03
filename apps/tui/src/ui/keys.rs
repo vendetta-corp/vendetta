@@ -633,6 +633,8 @@ fn handle(
         Some(Action::Search) => app.begin_search(),
         Some(Action::Jump) => app.begin_jump(String::new()),
         Some(Action::Switcher) => app.mode = Mode::Switcher(Default::default()),
+        Some(Action::Chats) => app.toggle_chats(),
+        Some(Action::OpenChat) => app.open_agent_chat(),
         Some(Action::Help) => {
             app.help_scroll = 0;
             app.mode = Mode::Help;

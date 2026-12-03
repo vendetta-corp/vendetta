@@ -142,7 +142,7 @@ mod tests {
             "Jump to a chat by name",
             "Alt+↓  J",
             "Ctrl+Enter  Alt+Q",
-            "Ctrl+T",
+            "Ctrl+G",
             "Switcher or Chats",
         ] {
             assert!(shown.contains(text), "{text:?} in\n{shown}");

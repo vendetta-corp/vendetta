@@ -102,7 +102,7 @@ const ADDED: &[(ActionId, &[&str])] = &[
 
 /// The terminal's own actions: ID, label, default keys.
 const TERMINAL: &[(&str, ChatAction, &str, &[&str])] = &[
-    ("toggleView", ToggleView, "Switcher or Chats", &["Ctrl+t"]),
+    ("toggleView", ToggleView, "Switcher or Chats", &["Ctrl+g"]),
     (
         "openPane",
         OpenPane,
@@ -680,7 +680,7 @@ mod tests {
         assert_eq!(at(ch('q')), Some(ListPage('q')));
         assert_eq!(at(ch('y')), Some(Reply));
         assert_eq!(
-            at(press(KeyCode::Char('t'), KeyModifiers::CONTROL)),
+            at(press(KeyCode::Char('g'), KeyModifiers::CONTROL)),
             Some(ToggleView)
         );
         assert_eq!(
@@ -723,7 +723,7 @@ mod tests {
         assert_eq!(typing(press(KeyCode::Left, KeyModifiers::ALT)), None);
         // Chords that leave it alone act.
         assert_eq!(
-            typing(press(KeyCode::Char('t'), KeyModifiers::CONTROL)),
+            typing(press(KeyCode::Char('g'), KeyModifiers::CONTROL)),
             Some(ToggleView)
         );
         assert_eq!(

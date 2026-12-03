@@ -9,6 +9,8 @@ pub use vendetta_ui_common::icons::Icons;
 #[derive(Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
+    /// The view it opens on: the agents (`switcher`) or the chats.
+    pub start: Start,
     pub view: View,
     pub focus: Focus,
     pub expand: Expand,
@@ -35,6 +37,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            start: Start::Switcher,
             view: View::Agents,
             focus: Focus::Tree,
             expand: Expand::Tabs,
@@ -115,6 +118,16 @@ impl Config {
         );
         Ok(config)
     }
+}
+
+/// The view the chooser opens on.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Start {
+    /// The agents, by project.
+    Switcher,
+    /// The chats, as the apps show them.
+    Chats,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, clap::ValueEnum)]

@@ -1139,7 +1139,7 @@ impl Chat {
     /// transcript history held here.
     pub fn known_keys(&self, limit: usize) -> Vec<String> {
         let mut all: Vec<&Message> = self.state.messages.values().flatten().collect();
-        all.sort_by(|a, b| b.ts.cmp(&a.ts));
+        all.sort_by_key(|a| std::cmp::Reverse(a.ts));
         all.into_iter()
             .flat_map(|m| m.same.iter().flatten().cloned())
             .take(limit)

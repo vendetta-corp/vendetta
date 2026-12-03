@@ -1,0 +1,261 @@
+//! The Chats view's keys and list, over a model fed fixture frames, and the
+//! link against a WebSocket server of the test's own.
+use super::*;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use serde_json::{Value, json};
+use session::{Credentials, Incoming, Settings};
+use std::path::Path;
+
+fn fixture(name: &str) -> Vec<Value> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/app")
+        .join(name);
+    let raw: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    raw["frames"].as_array().unwrap().clone()
+}
+
+fn view(frames: &[Value]) -> ChatView {
+    let mut model = Model::new(None);
+    model.apply(Incoming::Link(Link::Online));
+    for frame in frames {
+        model.apply(Incoming::Frame(frame.clone()));
+    }
+    model.outbox.clear();
+    let mut view = ChatView::with(
+        Start::Detached,
+        model,
+        &crate::config::Config::default(),
+        None,
+    );
+    view.rebuild();
+    view
+}
+
+fn press(view: &mut ChatView, code: KeyCode) -> Outcome {
+    view.key(KeyEvent::new(code, KeyModifiers::empty()))
+}
+
+fn typed(view: &mut ChatView, text: &str) {
+    for c in text.chars() {
+        press(view, KeyCode::Char(c));
+    }
+}
+
+#[test]
+fn the_list_shows_the_master_then_each_project_with_its_chats() {
+    let view = view(&fixture("sync.json")[..1]);
+    let rows: Vec<String> = view
+        .rows
+        .iter()
+        .map(|row| match row {
+            list::Row::Section { title, .. } => format!("# {title}"),
+            list::Row::Chat { topic, depth } => format!("{depth} {topic}"),
+        })
+        .collect();
+    assert_eq!(rows[0], "0 t0");
+    assert_eq!(rows[1], "# vendetta");
+    // Working first, as the apps order a project's chats.
+    assert_eq!(rows[2], "0 t1");
+    assert!(rows.contains(&"0 t2".to_owned()));
+}
+
+#[test]
+fn search_filters_by_title_and_enter_opens_the_first_match() {
+    let mut view = view(&fixture("sync.json")[..1]);
+    press(&mut view, KeyCode::Char('/'));
+    assert_eq!(view.focus, Focus::Search);
+    typed(&mut view, "revi");
+    let chats: Vec<&str> = view.rows.iter().filter_map(list::Row::topic).collect();
+    assert_eq!(chats, ["t2"]);
+    press(&mut view, KeyCode::Enter);
+    press(&mut view, KeyCode::Enter);
+    assert_eq!(view.model.open.as_deref(), Some("t2"));
+    // Opening it read it.
+    assert!(
+        view.model
+            .outbox
+            .iter()
+            .any(|f| f["type"] == "read" && f["topic"] == "t2")
+    );
+}
+
+#[test]
+fn a_digit_opens_its_row_and_the_composer_sends_to_the_open_chat() {
+    let mut view = view(&fixture("sync.json")[..1]);
+    // 1 is the Master, 2 the first project's first chat.
+    press(&mut view, KeyCode::Char('2'));
+    assert_eq!(view.model.open.as_deref(), Some("t1"));
+    assert_eq!(view.focus, Focus::Chat);
+    view.model.outbox.clear();
+    press(&mut view, KeyCode::Enter);
+    assert_eq!(view.focus, Focus::Composer);
+    typed(&mut view, "go on");
+    press(&mut view, KeyCode::Enter);
+    let send = &view.model.outbox[0];
+    assert_eq!(send["type"], "send");
+    assert_eq!(send["topic"], "t1");
+    assert_eq!(send["text"], "go on");
+    assert!(view.composer.text().is_empty());
+    // Ctrl+Enter queues it for after the turn instead.
+    typed(&mut view, "later");
+    view.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL));
+    let queued = view.model.outbox.last().unwrap();
+    assert_eq!(
+        (queued["type"].as_str(), queued["action"].as_str()),
+        (Some("queue"), Some("add"))
+    );
+}
+
+#[test]
+fn drafts_stay_with_their_chat() {
+    let mut view = view(&fixture("sync.json")[..1]);
+    view.open_chat("t1");
+    view.focus = Focus::Composer;
+    typed(&mut view, "half");
+    press(&mut view, KeyCode::Esc);
+    view.open_chat("t2");
+    assert!(view.composer.text().is_empty());
+    view.open_chat("t1");
+    assert_eq!(view.composer.text(), "half");
+}
+
+#[test]
+fn ctrl_x_interrupts_a_running_turn_and_asks_before_stopping_an_idle_agent() {
+    let mut view = view(&fixture("sync.json")[..1]);
+    view.open_chat("t1");
+    view.model.outbox.clear();
+    view.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+    assert_eq!(view.model.outbox[0]["action"], "interrupt");
+    view.open_chat("t2");
+    view.model.outbox.clear();
+    view.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+    assert!(view.model.outbox.is_empty());
+    assert!(matches!(view.dialog, Some(Dialog::Stop { .. })));
+    press(&mut view, KeyCode::Enter);
+    assert_eq!(view.model.outbox[0]["action"], "stop");
+}
+
+#[test]
+fn rename_and_delete_go_through_agents_requests_after_asking() {
+    let mut view = view(&fixture("sync.json")[..1]);
+    view.open_chat("t2");
+    view.model.outbox.clear();
+    press(&mut view, KeyCode::F(2));
+    view.key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+    typed(&mut view, "Audit");
+    press(&mut view, KeyCode::Enter);
+    assert_eq!(
+        view.model.outbox[0]["args"],
+        json!({"topic": "t2", "name": "Audit"})
+    );
+    press(&mut view, KeyCode::Delete);
+    assert!(matches!(view.dialog, Some(Dialog::Delete { .. })));
+    press(&mut view, KeyCode::Enter);
+    assert_eq!(view.model.outbox[1]["action"], "delete");
+}
+
+#[test]
+fn the_view_hands_the_chooser_its_screens_and_new_agent() {
+    let mut view = view(&fixture("sync.json")[..1]);
+    assert_eq!(press(&mut view, KeyCode::Char('t')), Outcome::Tasks);
+    assert_eq!(press(&mut view, KeyCode::Char('r')), Outcome::Schedules);
+    // From a project's chat, New agent starts in that project.
+    press(&mut view, KeyCode::Down);
+    press(&mut view, KeyCode::Down);
+    assert_eq!(
+        press(&mut view, KeyCode::Char('n')),
+        Outcome::NewAgent {
+            project: "vendetta".into(),
+            cwd: String::new()
+        }
+    );
+}
+
+#[test]
+fn an_agents_chat_is_found_by_its_conversation_hash() {
+    let key = "conversation-key";
+    let hash = vendetta_protocol::reference::conversation_hash(key);
+    let mut frames = fixture("sync.json")[..1].to_vec();
+    frames[0]["topics"][1]["conversation"] = json!(hash);
+    let mut view = view(&frames);
+    assert!(view.open_conversation(key));
+    assert_eq!(view.model.open.as_deref(), Some("t1"));
+    // One no chat names yet opens once it does.
+    assert!(!view.open_conversation("other"));
+    assert!(view.model.wanted.is_some());
+}
+
+#[test]
+fn the_link_says_hello_inflates_frames_and_carries_requests() {
+    use std::io::Write;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut socket = tungstenite::accept(stream).unwrap();
+        let hello: Value = serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap();
+        let snapshot = fixture("sync.json")[0].to_string();
+        let mut deflated = flate2::write::DeflateEncoder::new(Vec::new(), Default::default());
+        deflated.write_all(snapshot.as_bytes()).unwrap();
+        socket
+            .send(tungstenite::Message::binary(deflated.finish().unwrap()))
+            .unwrap();
+        let request = loop {
+            let message = socket.read().unwrap();
+            if message.is_text() {
+                break serde_json::from_str::<Value>(message.to_text().unwrap()).unwrap();
+            }
+        };
+        (hello, request)
+    });
+    let session = Session::start(
+        Settings {
+            url: format!("ws://127.0.0.1:{port}/v1"),
+            local: None,
+            own_worker: None,
+            credentials: Credentials::Token("secret".into()),
+            keep: false,
+        },
+        None,
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut online = false;
+    let mut snapshot = None;
+    while snapshot.is_none() && std::time::Instant::now() < deadline {
+        match session
+            .incoming
+            .recv_timeout(std::time::Duration::from_millis(200))
+        {
+            Ok(Incoming::Link(Link::Online)) => online = true,
+            Ok(Incoming::Frame(frame)) => snapshot = Some(frame),
+            _ => {}
+        }
+    }
+    assert!(online);
+    assert_eq!(snapshot.unwrap()["epoch"], "a");
+    session.send(&json!({"type": "read", "topic": "t1", "upto": "102"}));
+    let (hello, request) = server.join().unwrap();
+    assert_eq!(
+        hello,
+        json!({"type": "hello", "token": "secret", "epoch": "", "cursor": "0"})
+    );
+    assert_eq!(request["type"], "read");
+}
+
+#[test]
+fn chords_act_from_the_message_box_and_plain_keys_type() {
+    let mut view = view(&fixture("sync.json")[..1]);
+    view.open_chat("t1");
+    press(&mut view, KeyCode::Enter);
+    assert_eq!(view.focus, Focus::Composer);
+    typed(&mut view, "t1");
+    assert_eq!(view.composer.text(), "t1");
+    assert_eq!(
+        view.key(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL)),
+        Outcome::Hide
+    );
+    assert!(matches!(
+        view.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL)),
+        Outcome::Terminal { .. }
+    ));
+}

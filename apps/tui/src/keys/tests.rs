@@ -125,6 +125,10 @@ fn team_keys_act_in_the_tree_only_and_yield_to_a_custom_binding() {
     assert_eq!(keys.action(char('M')), Some(Action::Release));
     // On a page, m marks a diff's line and M sends the marks.
     assert_eq!(keys.page_action(char('m')), Some(Action::Mark));
+    // o opens a chat from the tree as from a page.
+    assert_eq!(keys.action(char('o')), Some(Action::OpenChat));
+    assert_eq!(keys.page_action(char('o')), Some(Action::OpenChat));
+    assert!(!keys.prefixes.contains('o'));
     assert_eq!(keys.page_action(char('M')), Some(Action::SendMarks));
     assert!((10..1000).all(|i| !keys.hint(i, 1000).starts_with('m')));
     // A page's own key on m leaves the tree's.
@@ -397,4 +401,20 @@ fn chat_keys_read_their_own_table() {
         "{error}"
     );
     assert!(toml::from_str::<Keys>("[chat]\nnope = ['o']").is_err());
+}
+
+#[test]
+fn the_chats_switch_yields_to_a_key_the_owner_bound() {
+    let ctrl_t = KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL);
+    let ctrl_g = KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL);
+    assert_eq!(Keys::default().action(ctrl_t), Some(Action::ClearTags));
+    assert_eq!(Keys::default().action(ctrl_g), Some(Action::Chats));
+    let keys: Keys = toml::from_str("clear_tags = ['Ctrl+g']").unwrap();
+    assert_eq!(keys.action(ctrl_g), Some(Action::ClearTags));
+    assert_eq!(keys.label(Action::Chats), "");
+    let keys: Keys = toml::from_str("chats = ['F3']").unwrap();
+    assert_eq!(
+        keys.action(KeyEvent::new(KeyCode::F(3), KeyModifiers::empty())),
+        Some(Action::Chats)
+    );
 }
