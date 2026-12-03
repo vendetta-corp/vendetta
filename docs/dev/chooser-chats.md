@@ -41,3 +41,9 @@ Rust with tests, never into `apps/tui`; only drawing and keys are the chooser's 
 and the link against a test WebSocket server. `VENDETTA_TUI_APP_URL` and
 `VENDETTA_TUI_APP_TOKEN` point Chats at a given app endpoint and token, skipping the
 worker and pairing, for live tests.
+
+Changes here also run `python3 tests/tmux_chats.py`: the chooser in an owned tmux server
+pairs through the worker, lists, opens, sends to, and follows omp stand-ins, and answers a
+stand-in worker's question behind the real app plugin. Endpoint and fleet changes run
+`python3 tests/tmux_chats_fleet.py`: a linked worker's `app_url`, and the chooser on it
+opening and messaging another worker's chat on the coordinator's app.
