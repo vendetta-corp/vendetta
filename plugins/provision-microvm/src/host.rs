@@ -1,6 +1,6 @@
 //! The host contract (docs/plugins.md, "Writing a host provisioner"): a
 //! micro VM with an OS disk over the `host` image's base and a home disk
-//! (`/home` and `/var/lib/vendetta`, virtio serial `home`) that outlives
+//! (virtio serial `home`, mounted at `/home` by the seed) that outlives
 //! updates. Its worker joins the coordinator from the seed on first boot.
 
 use crate::{
@@ -17,7 +17,7 @@ use vendetta_provision::{
 };
 use vendetta_vm::{
     disk,
-    seed::{self, Seed},
+    seed::{self, Seed, SeedVolume},
     settings::bytes,
 };
 
@@ -157,7 +157,10 @@ impl Vms<'_> {
                 env: Vec::new(),
                 workdir: None,
                 pids: None,
-                volumes: Vec::new(),
+                volumes: vec![SeedVolume {
+                    serial: HOME_SERIAL.into(),
+                    path: "/home".into(),
+                }],
                 config: Some(spec.config.clone()),
                 enroll: Some(spec.enroll.clone()),
             };
