@@ -674,6 +674,12 @@ final class AppModel {
         ])
     }
 
+    /// The owner's Retry on a chat whose history could not be read: Vendetta
+    /// reads it again at once, and the chat's `history` says how that went.
+    func retryHistory(_ topic: String) {
+        send(["type": "retry_history", "topic": .string(topic)])
+    }
+
     func rowCount(_ topic: String?, from index: Int, _ options: RowsOptions) -> Int {
         chat.rowCount(topic, from: index, options)
     }

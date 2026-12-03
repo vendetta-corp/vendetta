@@ -893,7 +893,9 @@ struct ChatPreview: View {
                 .padding(.vertical, 10)
                 .background(.bar)
             Group {
-                if messages.isEmpty {
+                if messages.isEmpty, feed.topic?.history != nil {
+                    ContentUnavailableView("Couldn't load this chat's history", systemImage: "exclamationmark.triangle")
+                } else if messages.isEmpty {
                     ContentUnavailableView("No messages yet", systemImage: "bubble.left.and.bubble.right")
                 } else {
                     // Anchored to the bottom whatever height the menu allows: the newest show.
