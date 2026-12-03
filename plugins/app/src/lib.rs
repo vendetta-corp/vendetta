@@ -146,6 +146,32 @@ pub fn validate(settings: &Settings, master: &vendetta_protocol::Master) -> Resu
 
 pub use app_devices::pairing as app_pairing;
 
+/// The address devices are given, once `start` asked the worker where it moved it.
+static PUBLIC_URL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// What the app adds to its service: its endpoint, and `pair`.
+pub fn apps(settings: &Settings) -> vendetta_chat_router::service::Apps {
+    vendetta_chat_router::service::Apps {
+        endpoint: settings.endpoint(),
+        pair,
+    }
+}
+
+/// `pair`: a new pairing code, as `vendetta app pair --json` makes, with the
+/// loopback address a client on this host reaches and the one devices use.
+fn pair(
+    directory: &std::path::Path,
+    endpoint: &vendetta_protocol::services::Endpoint,
+) -> Result<serde_json::Value> {
+    let code = app_pairing::begin(directory)?;
+    Ok(serde_json::json!({
+        "code": code,
+        "url": format!("ws://{}/v1", endpoint.listen),
+        "public_url": PUBLIC_URL.get().unwrap_or(&endpoint.public_url),
+        "expires_ms": app_pairing::expires_ms(),
+    }))
+}
+
 /// Starts the app's endpoint and its router.
 pub fn start(
     mut settings: Settings,
@@ -158,6 +184,7 @@ pub fn start(
     if let Some(url) = vendetta_chat_router::service::address_in_use(&serving.control, PLUGIN) {
         settings.public_url = url;
     }
+    let _ = PUBLIC_URL.set(settings.public_url.clone());
     let app = settings.app();
     let options = Arc::new(app_server::Options {
         directory: serving.directory.clone(),
@@ -190,6 +217,27 @@ pub fn start(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pair_answers_a_code_that_redeems_and_the_loopback_address() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let directory = dir.path().join("notifications");
+        std::fs::create_dir(&directory).unwrap();
+        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let endpoint = vendetta_protocol::services::Endpoint {
+            listen: "127.0.0.1:8790".into(),
+            public_url: "wss://host.example/v1".into(),
+        };
+        let before = vendetta_protocol::now_ms_i64() as u64;
+        let answer = pair(&directory, &endpoint).unwrap();
+        assert_eq!(answer["url"], "ws://127.0.0.1:8790/v1");
+        assert_eq!(answer["public_url"], "wss://host.example/v1");
+        assert!(answer["expires_ms"].as_u64().unwrap() > before + 60_000);
+        let code = answer["code"].as_str().unwrap();
+        let store = app_devices::store_for(&directory);
+        store.redeem(code, "Terminal on host").unwrap();
+    }
 
     #[test]
     fn the_app_always_gets_marked_thinking_and_tool_calls() {

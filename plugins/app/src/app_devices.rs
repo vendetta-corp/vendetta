@@ -372,6 +372,11 @@ pub mod pairing {
         super::PAIRING_TTL.as_secs() / 60
     }
 
+    /// When a code started now expires, in Unix milliseconds.
+    pub fn expires_ms() -> u64 {
+        super::now_ms() as u64 + super::PAIRING_TTL.as_millis() as u64
+    }
+
     pub fn devices(directory: &Path) -> Result<Value> {
         let devices = super::store_for(directory).read()?;
         Ok(Value::Array(
