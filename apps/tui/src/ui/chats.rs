@@ -34,6 +34,10 @@ impl App {
                 &agent.session_id,
             ));
         }
+        // A sandbox's, a shared one's, or another worker's: its wrapped key.
+        if let Some(sandbox) = self.selected_sandbox() {
+            return Some(sandbox.conversation_key.clone());
+        }
         if let Some(entry) = self.selected_entry() {
             return Some(live_key(&entry.provider, entry.pid, &entry.session_id));
         }

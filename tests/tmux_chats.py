@@ -624,7 +624,7 @@ def main():
                    and 'Preview ·' not in text,
                    'The profile\'s preview did not show the Planner\'s chat')
         kept.keys('M-e')
-        kept.until(lambda text: 'Chat · Alt+q' in text, 'Alt+e did not enter the preview\'s chat')
+        kept.until(lambda text: 'Chat · Alt+e/Alt+q return' in text, 'Alt+e did not enter the preview\'s chat')
         kept.type('from the preview')
         kept.keys('Enter')
         wait(lambda: b'from the preview' in inputs.read_bytes(),
