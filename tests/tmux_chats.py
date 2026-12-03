@@ -1095,7 +1095,7 @@ def main():
 
             # A long chat: the newest draw within OPEN_MS; older ones come past the top; End is the newest.
             asker.keys('Escape')
-            listed = asker.until(lambda text: 'Archive' in list_of(text) and f'Note {NOTES:03}' not in text,
+            listed = asker.until(lambda text: 'Archive' in list_of(text) and f'Note {NOTES:03}' not in chat_of(text),
                                  'Esc did not close the chat')
             started = time.monotonic()
             open_chat('Archive', listed)
@@ -1104,7 +1104,7 @@ def main():
                         f'The long chat did not draw its newest message within {OPEN_MS} ms', OPEN_MS)
             first_open = (time.monotonic() - started) * 1000
             deadline = time.monotonic() + SCREEN_MS / 1000
-            while 'Note 001' not in asker.screen():
+            while 'Note 001' not in chat_of(asker.screen()):
                 assert time.monotonic() < deadline, f'Paging up never reached Note 001:\n{asker.screen()}'
                 before = asker.screen()
                 asker.keys('Home')
@@ -1114,13 +1114,13 @@ def main():
             day = time.strftime('%A %-d %B %Y', time.localtime(1_700_000_001))
             top = asker.screen()
             assert day in chat_of(top) and '↓ Newest · End' in top, f'No day or marker:\n{top}'
-            assert f'Note {NOTES:03}' not in asker.screen()
+            assert f'Note {NOTES:03}' not in chat_of(asker.screen())
             asker.keys('End')
-            asker.until(lambda text: f'Note {NOTES:03}' in text and 'Note 001' not in text
+            asker.until(lambda text: f'Note {NOTES:03}' in chat_of(text) and 'Note 001' not in chat_of(text)
                         and '· End' not in text, 'End did not jump to the newest message')
             # Again, with every message held.
             asker.keys('Escape')
-            listed = asker.until(lambda text: 'Archive' in list_of(text) and f'Note {NOTES:03}' not in text,
+            listed = asker.until(lambda text: 'Archive' in list_of(text) and f'Note {NOTES:03}' not in chat_of(text),
                                  'Esc did not close the chat')
             started = time.monotonic()
             open_chat('Archive', listed)
