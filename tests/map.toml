@@ -1093,7 +1093,7 @@ before = ["itest", "sandbox"]
 needs = "Docker or Podman"
 dirs = "real"  # rootless Podman
 exclusive = "container-runtime"  # stops and recreates a container while its agents run
-note = "Recreating a running owned sandbox with --stop resumes exactly the two agents that were running, each on its own conversation, and not one the owner closed before."
+note = "Recreating a running owned sandbox with --stop resumes exactly the two agents that were running, each on its own conversation, not one the owner closed before, and names one with no turn yet as not restored."
 
 [[test]]
 run = "python3 tests/secrets_sandboxes.py"

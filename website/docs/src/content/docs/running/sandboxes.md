@@ -192,7 +192,7 @@ project already has it, which the refusal names.
 | `vendetta sandbox image refresh` | Gets it again when this install's differs from the last one (keeping a pinned Claude), and recreates stopped sandboxes onto it; running ones are named, never stopped. |
 | `vendetta sandbox create NAME` | For a listed project: clones the repo, creates the volumes, and starts the container. |
 | `vendetta sandbox start NAME` / `stop NAME` | Stopping ends every agent; they show as exited and resume later. |
-| `vendetta sandbox recreate NAME [--stop]` | Moves a stopped sandbox onto the current image, keeping its login, history, and clone. With `--stop`, a running one is stopped first, and every conversation that was running in it resumes after, on the same conversation. |
+| `vendetta sandbox recreate NAME [--stop]` | Moves a stopped sandbox onto the current image, keeping its login, history, and clone. With `--stop`, a running one is stopped first, and every conversation that was running in it resumes after, on the same conversation; an agent that had no turn yet has nothing to resume and is named as not restored. |
 | `vendetta sandbox remove NAME [--purge [--force]]` | Removes the container. `--purge` also deletes its volumes (login, transcripts, history) and the clone; branches not yet fetched need `--force`. |
 | `vendetta sandbox status [NAME] [--json]` | State (as your worker reads it while it runs, with why a sandbox cannot be reached), image (current only when it is what this install builds), memory, link, agents, and unfetched branches. |
 | `vendetta sandbox login NAME` | Runs `claude` inside, for `/login`: only for a project that does not have your Claude ([sharing](/running/people/#sharing)). |

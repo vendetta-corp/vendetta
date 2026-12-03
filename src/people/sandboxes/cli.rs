@@ -506,14 +506,14 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
                 .owned(&sandbox)?
                 .is_some_and(|container| container.status == Status::Running);
             // Its open conversations, resumed on the same conversations after.
-            let keys = if running && stop {
+            let restore = if running && stop {
                 super::updates::running_conversations(&name)
             } else {
-                Vec::new()
+                super::updates::Restore::default()
             };
             recreate(&context, &sandbox, stop)?;
             linked(&context, &sandbox);
-            super::updates::resume(&keys);
+            super::updates::resume(&context, &sandbox, &restore);
             Ok(())
         }
         Command::Remove { name, purge, force } => {

@@ -47,7 +47,9 @@ Read with people.md, which points here. File notes for sandboxes (`src/people/sa
   install and while a sandbox is behind. Stopped sandboxes are recreated at once, running
   ones one at a time once none of their agents is mid-turn (asked of the worker), their open
   conversations resumed after; then images nothing uses go, here and on SSH hosts. `sandbox
-  recreate --stop` resumes the same way. Declared agents are resumed too: the reconciler
+  recreate --stop` resumes the same way. Each is resumed inside, by `vendetta agent resume`
+  in the container: its worker reads its own history, which the host's copy trails. An agent with no transcript yet (no
+  turn taken) is not history, so it is named as not restored. Declared agents are resumed too: the reconciler
   starts nothing of a file the host does not trust, and one it resumed first reads as back. A recreate
   writes `.updating` (its pid and start time) in the sandbox's folder; while that process
   lives the link reads the sandbox `updating`, whatever the runtime says, and refuses

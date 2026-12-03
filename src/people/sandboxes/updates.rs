@@ -106,37 +106,99 @@ fn resumable(agent: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// The conversations running in `sandbox` now, to resume once it is made
-/// again; none when no worker answers.
-pub(super) fn running_conversations(sandbox: &str) -> Vec<String> {
-    match worker().and_then(|client| agents(&client, sandbox)) {
-        Ok(live) => live.iter().filter_map(resumable).collect(),
+/// The conversations whose transcript the worker's history names: only those
+/// can be resumed. A live agent's listing names none; its history entry does
+/// once it has taken a turn.
+fn transcribed(client: &vendetta_protocol::Client) -> Result<HashSet<String>> {
+    let history = client.call("list_history", json!({"limit": 2000}))?;
+    Ok(history["entries"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|entry| {
+            !entry["session_file"]
+                .as_str()
+                .unwrap_or_default()
+                .is_empty()
+        })
+        .filter_map(|entry| entry["conversation_key"].as_str().map(str::to_owned))
+        .collect())
+}
+
+/// What a recreate brings back of a sandbox's running agents.
+#[derive(Default)]
+pub(super) struct Restore {
+    /// Conversations resumed on the same conversation after.
+    keys: Vec<String>,
+    /// Agents that had no turn yet, named as not restored.
+    lost: Vec<String>,
+}
+
+impl Restore {
+    fn of(live: &[Value], transcribed: &HashSet<String>) -> Self {
+        let mut restore = Self::default();
+        for agent in live {
+            let Some(key) = resumable(agent) else {
+                continue;
+            };
+            if !transcribed.contains(&key) {
+                let title = agent["title"].as_str().unwrap_or_default();
+                restore.lost.push(format!("{title} ({key})"));
+            } else {
+                restore.keys.push(key);
+            }
+        }
+        restore
+    }
+}
+
+/// The agents running in `sandbox` now, to restore once it is made again;
+/// none when no worker answers.
+pub(super) fn running_conversations(sandbox: &str) -> Restore {
+    let listed = worker().and_then(|client| Ok((agents(&client, sandbox)?, transcribed(&client)?)));
+    match listed {
+        Ok((live, transcribed)) => Restore::of(&live, &transcribed),
         Err(error) => {
             println!(
                 "{sandbox}: its agents are not resumed, the worker did not list them: {error:#}"
             );
-            Vec::new()
+            Restore::default()
         }
     }
 }
 
-/// Resumes each conversation through the worker, as `vendetta agent resume`
-/// does, once its history lists it exited; one that will not is named. One
-/// already running (its project file's reconciler got there first) is back.
-pub(super) fn resume(keys: &[String]) {
-    let Ok(program) = std::env::current_exe() else {
-        return;
+/// Resumes each conversation inside the sandbox, as `vendetta agent resume`
+/// there does: its worker reads its own history, which the host's copy
+/// trails until the link is back. One whose history does not list it exited
+/// yet is tried again for a while, then named. One already running (its
+/// project file's reconciler got there first) is back.
+pub(super) fn resume(context: &Sandboxes, sandbox: &super::Sandbox, restore: &Restore) {
+    for agent in &restore.lost {
+        println!("Not restored {agent}: it had no turn yet, so no conversation to resume");
+    }
+    let keys = &restore.keys;
+    let runtime = match context.on(sandbox) {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            println!("{}: its agents are not resumed: {error:#}", sandbox.name);
+            return;
+        }
     };
     for key in keys {
+        // The host names each with the sandbox's prefix; inside it is bare.
+        let inner = match vendetta_protocol::sandbox_identity(key) {
+            Some((name, inner)) if name == sandbox.name => inner,
+            _ => {
+                println!("Not resumed {key}: not a key of {}", sandbox.name);
+                continue;
+            }
+        };
         let deadline = Instant::now() + Duration::from_secs(90);
         loop {
-            let ran = super::provisioner::bounded(
-                {
-                    let mut command = std::process::Command::new(&program);
-                    command.args(["agent", "resume", key]);
-                    command
-                },
-                Duration::from_secs(150),
+            let ran = runtime.exec(
+                &sandbox.container,
+                None,
+                &["vendetta", "agent", "resume", inner],
             );
             match ran {
                 Ok(output) if output.success() || already_running(&output.stderr) => break,
@@ -237,11 +299,18 @@ pub fn run(
                 index += 1;
                 continue;
             }
+            let restore = match transcribed(client) {
+                Ok(transcribed) => Restore::of(&live, &transcribed),
+                Err(error) => {
+                    println!("{}: reading its history: {error:#}", sandbox.name);
+                    index += 1;
+                    continue;
+                }
+            };
             let sandbox = running.remove(index);
-            let keys: Vec<String> = live.iter().filter_map(resumable).collect();
             println!("Updating {}", sandbox.name);
             match super::cli::recreate(&context, &sandbox, true) {
-                Ok(()) => resume(&keys),
+                Ok(()) => resume(&context, &sandbox, &restore),
                 Err(error) => {
                     println!("{}: {error:#}", sandbox.name);
                     failed.push(sandbox.name.clone());
@@ -485,6 +554,20 @@ mod tests {
                 "git.example.dev/o/vendetta-machine:latest"
             ]
         );
+    }
+
+    #[test]
+    fn an_agent_with_no_turn_yet_is_named_not_resumed() {
+        let restore = Restore::of(
+            &[
+                json!({"conversation_key": "a"}),
+                json!({"conversation_key": "b", "title": "Fresh"}),
+                json!({"conversation_key": "c", "master": true}),
+            ],
+            &["a".to_owned(), "c".to_owned()].into(),
+        );
+        assert_eq!(restore.keys, ["a"]);
+        assert_eq!(restore.lost, ["Fresh (b)"]);
     }
 
     #[test]

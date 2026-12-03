@@ -3,9 +3,10 @@
 and a synthetic loopback model (tests/sandbox_model.py) only.
 
 An owned host worker links an owned sandbox (`vendetta-test-*` container, volumes, and
-image) and starts three Claude agents in it; the owner closes one. Recreating the
-running sandbox brings back exactly the two that were running, each on its own
-conversation, and not the closed one.
+image) and starts three Claude agents in it, each given a turn; the owner closes one,
+and a fourth is started with no turn. Recreating the running sandbox brings back
+exactly the two that were running with a conversation, each on its own, not the closed
+one, and names the fourth as not restored: it has no transcript to resume.
 
 Everything it creates is removed by exact name; nothing is pruned.
 
@@ -93,21 +94,42 @@ listen = "{relay_socket}"
                            timeout=240)
             wait(lambda: len(sessions(('idle',))) == 3 or None, 'three sandbox agents to idle', timeout=180)
             agents = [a for a in sandbox_agents(owner) if a.get('session_id')]
+            # A conversation is history, and resumable, once Claude has written its transcript:
+            # after its first turn.
+            for agent in agents:
+                assert owner.call('send_message', {'id': agent['id'], 'text': 'hello'}).get('submitted')
+
+            def transcripts():
+                listed = run([*inside, 'sh', '-c', 'ls ~/.claude/projects/*/'], check=False).stdout
+                return all(f"{a['session_id']}.jsonl" in listed for a in agents) or None
+            wait(transcripts, 'each agent\'s transcript', timeout=120)
+            wait(lambda: len(sessions(('idle',))) == 3 or None, 'three agents idle after their turn', timeout=120)
             closed = agents[0]
             owner.call('close_agent', {'id': closed['id']}, timeout=120)
             kept = sorted(a['session_id'] for a in agents[1:])
             wait(lambda: sessions() == kept or None, 'the closed agent to exit', timeout=60)
-            print('PASS two sandbox agents run, one exited')
+            wait(lambda: any(e.get('sandbox') and e['exited'] and e.get('session_id') == closed['session_id']
+                             for e in owner.call('list_history')['entries']) or None,
+                 'the closed conversation in history, exited', timeout=60)
+            # One more, running but with no turn yet: no transcript, so nothing to resume.
+            owner.call('create_agent', {'project': name, 'provider': 'claude', 'cwd': str(repo)}, timeout=240)
+            fresh = wait(lambda: next((a for a in sandbox_agents(owner) if a.get('session_id')
+                                       and a['session_id'] not in kept and a['state'] == 'idle'), None),
+                         'the agent with no turn to idle', timeout=120)
+            print('PASS two sandbox agents run, one exited, one has had no turn')
 
-            run([*cli, 'recreate', name, '--stop'], env=env, timeout=600)
+            recreated = run([*cli, 'recreate', name, '--stop'], env=env, timeout=600)
             wait(lambda: sessions(('idle', 'input')) == kept or None,
-                 lambda: f'the two running conversations to resume; listed {sessions()}', timeout=240)
+                 lambda: f'the two running conversations to resume; listed {sessions()}; '
+                 f'recreate said {recreated.stdout}{recreated.stderr}', timeout=240)
+            assert f"Not restored" in recreated.stdout and fresh['conversation_key'] in recreated.stdout, \
+                recreated.stdout
             live = [a for a in sandbox_agents(owner) if a.get('session_id')]
             assert len(live) == 2, live
             assert all(a['process_key'] not in {b['process_key'] for b in agents} for a in live), live
             assert closed['session_id'] not in sessions(), 'the closed conversation came back'
             print('PASS recreate --stop resumes exactly the conversations that were running, '
-                  'each on its own conversation')
+                  'each on its own conversation, and names the one with no turn as not restored')
     finally:
         model.terminate()
         model.wait()
