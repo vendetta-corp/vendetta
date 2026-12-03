@@ -293,6 +293,23 @@ pub fn run(
         )?;
         let mut events = event::EventStream::new();
         let mut event_context = std::task::Context::from_waker(&waker);
+        // Leaves the chooser for `target`; with `exit_on_jump` off, shows it
+        // and stays, and only Abort (`abort`) closes the chooser.
+        macro_rules! leave {
+            ($target:expr, $abort:expr) => {{
+                let target: Option<TerminalRef> = $target;
+                if app.config.exit_on_jump || $abort {
+                    return Ok(target);
+                }
+                if let Some(target) = target {
+                    app.visit_target(&target);
+                    if let Err(error) = terminals.show(client.as_deref(), &target) {
+                        app.error = error.to_string();
+                    }
+                }
+                continue;
+            }};
+        }
         loop {
             if app.close {
                 return Ok(None);
@@ -327,7 +344,7 @@ pub fn run(
                 && let Some(target) =
                     overview_outcome(&mut app, outcome, &terminals, &launch_terminal)?
             {
-                return Ok(target);
+                leave!(target, false);
             }
             if let Some((clean, message)) = app.stopping.as_ref().and_then(|r| r.try_recv().ok()) {
                 if clean {
@@ -408,7 +425,7 @@ pub fn run(
             if let Some(dialog) = &mut app.session_dialog
                 && let Some(Ok(target)) = dialog.outcome()
             {
-                return Ok(Some(target));
+                leave!(Some(target), false);
             }
             if let Some(dialog) = &mut app.launch_dialog {
                 dialog.adopt_default_provider();
@@ -573,22 +590,28 @@ pub fn run(
                 app.error = "The preview pane closed or restarted.".into();
             }
             let size = terminal.size()?;
-            let preview_visible = app.schedule_manager.is_none()
+            let preview_shown = app.schedule_manager.is_none()
                 && app.tasks_screen.is_none()
                 && app.people_screen.is_none()
                 && app.overview.is_none()
                 && !app.chats_shown
                 && app.preview_visible(size.width, size.height)
-                && (app.selected_pane().is_some() || app.selected_sandbox().is_some())
                 && !matches!(app.mode, Mode::Help);
-            let capturing = preview_visible;
-            // A sandbox agent's screen comes from the worker, by its process key.
-            let target = preview_visible
+            // The selected agent's chat in the preview takes no capture.
+            let chat_panel = preview_shown && app.chat_panel_shown();
+            if chat_panel {
+                app.follow_chat_panel();
+            }
+            // An agent in no pane here (a sandbox's, another worker's) shows
+            // the screen its worker reads, by its process key.
+            let capturing = preview_shown
+                && !chat_panel
+                && (app.selected_pane().is_some() || app.worker_screen().is_some());
+            let target = capturing
                 .then(|| {
                     app.selected_pane().map(Pane::location).or_else(|| {
-                        app.selected_sandbox().map(|sandbox| {
-                            TerminalRef::new(SANDBOX_PREVIEW.into(), sandbox.process_key.clone())
-                        })
+                        app.worker_screen()
+                            .map(|key| TerminalRef::new(SANDBOX_PREVIEW.into(), key))
                     })
                 })
                 .flatten();
@@ -602,7 +625,7 @@ pub fn run(
                 let screens = app.sandbox_screens.get_or_insert_with(|| {
                     crate::sandboxes_ui::Screens::new(terminals.socket(), screens_wake.clone())
                 });
-                screens.want(Some((key, preview_interval)));
+                screens.want(Some((key, WORKER_SCREEN_INTERVAL)));
                 let pane = target
                     .clone()
                     .unwrap_or_else(|| TerminalRef::new(String::new(), String::new()));
@@ -657,6 +680,9 @@ pub fn run(
                 app.interaction = None;
                 app.error = "Preview is hidden; returned to navigation.".into();
             }
+            if app.chat_typing && (app.preview_area.is_empty() || !app.chat_panel_shown()) {
+                app.chat_typing = false;
+            }
             let wait = if capturing {
                 preview_interval
                     .saturating_sub(app.preview_time.elapsed())
@@ -675,6 +701,7 @@ pub fn run(
                     continue;
                 }
             };
+            let abort = aborts(&app, &event);
             if let Event::Key(key) = &event
                 && key.kind != KeyEventKind::Release
                 && app.config.keys.action(*key) == Some(Action::FocusMaster)
@@ -699,7 +726,7 @@ pub fn run(
                 match keyed {
                     Keyed::Stay => {}
                     Keyed::Close => app.close_keyed_screen(),
-                    Keyed::Quit => return Ok(None),
+                    Keyed::Quit => leave!(None, abort),
                 }
                 continue;
             }
@@ -730,19 +757,25 @@ pub fn run(
                 if let Some(target) =
                     overview_outcome(&mut app, outcome, &terminals, &launch_terminal)?
                 {
-                    return Ok(target);
+                    leave!(target, abort);
                 }
                 continue;
             }
             // The Chats view takes the rest, in place of the agents.
             if app.chats_shown {
                 match app.chat_event(event, &terminals, &launch_terminal)? {
-                    Some(Flow::Exit(target)) => return Ok(target),
+                    Some(Flow::Exit(target)) => leave!(target, abort),
                     Some(Flow::Native) => {
                         native = true;
                         return Ok(None);
                     }
                     Some(Flow::Stay) | None => {}
+                }
+                continue;
+            }
+            if app.chat_typing {
+                if let Some(Flow::Exit(target)) = app.chat_panel_event(event) {
+                    leave!(target, abort);
                 }
                 continue;
             }
@@ -785,7 +818,7 @@ pub fn run(
             }
             match keys::event(&mut app, event, &terminals, &launch_terminal)? {
                 Flow::Stay => {}
-                Flow::Exit(target) => return Ok(target),
+                Flow::Exit(target) => leave!(target, abort),
                 Flow::Native => {
                     native = true;
                     return Ok(None);
@@ -819,6 +852,17 @@ pub fn run(
     }
     shown
 }
+
+/// Whether `event` is the chooser's Abort, which closes it from anywhere,
+/// whatever `exit_on_jump` says.
+fn aborts(app: &App, event: &Event) -> bool {
+    matches!(event, Event::Key(key)
+        if key.kind != KeyEventKind::Release
+            && app.config.keys.action(*key) == Some(Action::Abort))
+}
+
+/// How often the preview reads a screen through the worker.
+const WORKER_SCREEN_INTERVAL: Duration = Duration::from_secs(1);
 
 /// The preview's server key for a sandbox agent's screen, which the worker
 /// serves: never a tmux server's.

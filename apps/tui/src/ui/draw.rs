@@ -1663,6 +1663,10 @@ impl App {
 
     /// The selected pane's terminal, live, in `rect`.
     pub(super) fn draw_preview(&mut self, frame: &mut Frame, rect: Rect, compact: bool) {
+        if self.chat_panel_shown() {
+            self.draw_chat_panel(frame, rect);
+            return;
+        }
         // A project file that needs the owner, or a declared agent not running
         // yet, shows why in place of a terminal.
         if self.interaction.is_none()
@@ -1684,6 +1688,8 @@ impl App {
             return;
         }
         let selected = self.selected_pane().cloned();
+        // A screen only its worker reads: shown, never typed into.
+        let remote = self.worker_screen().is_some();
         let title = selected
             .as_ref()
             .map(|p| {
@@ -1697,7 +1703,16 @@ impl App {
                     format!(" Preview · {} ", p.id)
                 }
             })
-            .unwrap_or_else(|| " Preview ".into());
+            .unwrap_or_else(|| {
+                if remote {
+                    format!(
+                        " Screen · read-only · {} chat ",
+                        self.config.keys.label(Action::PreviewChat)
+                    )
+                } else {
+                    " Preview ".into()
+                }
+            });
         let block = Block::default()
             .borders(Borders::ALL)
             .border_style(Style::default().fg(if self.interaction.is_some() {

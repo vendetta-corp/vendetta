@@ -79,6 +79,9 @@ struct Cli {
     /// Open on the Chats view (overrides [tui] start).
     #[arg(long, global = true)]
     chats: bool,
+    /// Apply [tui.profiles.NAME] over [tui] (overrides [tui] profile).
+    #[arg(long, global = true)]
+    profile: Option<String>,
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -87,10 +90,16 @@ struct Cli {
 enum Command {
     /// Open the chooser in a popup on the explicit originating tmux client.
     Popup,
+    /// Check [tui] and every profile, as `vendetta config check` does.
+    Check,
 }
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
+    if let Some(Command::Check) = cli.command {
+        config::Config::load(cli.config.clone(), cli.profile.as_deref())?;
+        return Ok(());
+    }
     let socket = match cli.socket.clone() {
         Some(socket) => Some(socket),
         // Outside tmux, the worker's own tmux server, whether or not it runs.
@@ -102,7 +111,7 @@ fn main() -> Result<()> {
         let client = cli.client.as_deref().context("popup requires --client")?;
         return popup(&terminals, client, &cli);
     }
-    let mut config = config::Config::load(cli.config.clone())?;
+    let mut config = config::Config::load(cli.config.clone(), cli.profile.as_deref())?;
     if let Some(focus) = cli.focus {
         config.focus = focus;
     }
@@ -136,6 +145,12 @@ fn popup(terminals: &terminal::Terminals, viewport: &str, cli: &Cli) -> Result<(
     // The tree asked for by name, over a config that opens on history.
     if cli.focus == Some(config::Focus::Tree) {
         command.extend(["--focus".to_owned(), "tree".to_owned()]);
+    }
+    if let Some(profile) = &cli.profile {
+        command.extend(["--profile".to_owned(), profile.clone()]);
+    }
+    if cli.chats {
+        command.push("--chats".to_owned());
     }
     let command: Vec<&str> = command.iter().map(String::as_str).collect();
     terminals.popup(viewport, view.title(), &command)

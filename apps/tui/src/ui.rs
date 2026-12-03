@@ -886,6 +886,12 @@ struct App {
     pub(crate) chats: Option<crate::chat::ChatView>,
     /// Whether the Chats view shows, in place of the agents.
     pub(crate) chats_shown: bool,
+    /// The preview shows the selected agent's chat in place of its terminal.
+    pub(crate) chat_panel: bool,
+    /// The preview's chat takes the keys.
+    pub(crate) chat_typing: bool,
+    /// The conversation the preview's chat was last opened for.
+    pub(crate) chat_panel_key: Option<String>,
     /// Where New agent from the Chats view starts: its project and folder.
     chat_place: Option<(String, String)>,
     /// A New agent from the Chats view: its chat opens once it is listed.
@@ -1316,6 +1322,9 @@ impl App {
             overview: None,
             chats: None,
             chats_shown: false,
+            chat_panel: config.preview.show == crate::config::PreviewShow::Chat,
+            chat_typing: false,
+            chat_panel_key: None,
             chat_place: None,
             chats_launch: false,
             launch_dialog: None,
@@ -3558,6 +3567,7 @@ fn chooser_ancestor(pid: u32) -> bool {
     false
 }
 
+mod chat_panel;
 mod chats;
 mod draw;
 mod event_loop;

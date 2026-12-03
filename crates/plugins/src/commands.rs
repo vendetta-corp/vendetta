@@ -32,6 +32,13 @@ pub struct Registered {
     pub(crate) argv: Vec<String>,
 }
 
+impl Registered {
+    /// What runs, before the global options and the rest of the arguments.
+    pub fn argv(&self) -> &[String] {
+        &self.argv
+    }
+}
+
 /// The commands the config's enabled plugins register, and why any were not.
 #[derive(Debug, Default)]
 pub struct Commands {

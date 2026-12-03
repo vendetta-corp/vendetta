@@ -24,7 +24,7 @@ impl App {
 
     /// The conversation key of the agent the selection names: a pane's
     /// agent, one outside every terminal, or a history entry's.
-    fn selected_conversation(&self) -> Option<String> {
+    pub(super) fn selected_conversation(&self) -> Option<String> {
         if let Some(pane) = self.selected_pane()
             && let Some(agent) = pane.agents.first()
         {
@@ -58,7 +58,7 @@ impl App {
     }
 
     /// The pane of the agent whose conversation a chat names by `hashes`.
-    fn chat_pane(&self, hashes: &[String]) -> Option<TerminalRef> {
+    pub(super) fn chat_pane(&self, hashes: &[String]) -> Option<TerminalRef> {
         self.panes
             .iter()
             .find(|pane| {

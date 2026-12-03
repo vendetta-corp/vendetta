@@ -5224,3 +5224,153 @@ fn an_agent_at_its_usage_limit_has_its_own_icon_colour_and_label() {
     // A limited manager is limited, never team working.
     assert_eq!(Shown::of(State::Limited, true), Shown::Limited);
 }
+
+/// An agent's pane, and the Chats view's sync with its chat, "Review" (t2).
+fn chat_panel_fixture(show: crate::config::PreviewShow) -> App {
+    let mut config = Config {
+        icons: vendetta_ui_common::icons::Icons::Text,
+        ..tree()
+    };
+    config.preview.show = show;
+    config.preview.min_width = 60;
+    let mut app = App::new(config);
+    app.icons = IconSet::detect(vendetta_ui_common::icons::Icons::Text);
+    let mut fixture = panes();
+    fixture[2].agents.push(vendetta_protocol::agent::Agent {
+        provider: "omp".parse().unwrap(),
+        title: "Review".into(),
+        pid: 201,
+        session_id: "s-201".into(),
+        state: State::Idle,
+        question_pending: false,
+        detail: String::new(),
+        updated_ms: 0,
+        source: String::new(),
+        cwd: "/tmp/project".into(),
+        bridge_stale_ms: None,
+        limit_resets_ms: None,
+        auth_failed: None,
+        background: None,
+        turn_started_ms: None,
+    });
+    app.panes = fixture;
+    app.rebuild();
+    app.selected = app
+        .rows
+        .iter()
+        .position(|row| row.target(&app.panes).is_some_and(|t| t.target == "%2"))
+        .or_else(|| {
+            app.rows
+                .iter()
+                .position(|row| row_agents(row, &app.panes, &app.unplaced).next().is_some())
+        })
+        .unwrap();
+    let key = app.selected_conversation().unwrap();
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/app/sync.json");
+    let raw: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let mut sync = raw["frames"][0].clone();
+    for topic in sync["topics"].as_array_mut().unwrap() {
+        if topic["id"] == "t2" {
+            topic["conversation"] =
+                serde_json::json!(vendetta_protocol::reference::conversation_hash(&key));
+        }
+    }
+    app.chats = Some(crate::chat::ChatView::detached(&[sync]));
+    app
+}
+
+#[test]
+fn the_preview_shows_the_selected_agents_chat_and_alt_v_switches_to_its_terminal() {
+    let terminals = &crate::terminal::tests::terminals("/unused".into());
+    let press = |app: &mut App, code: KeyCode, modifiers: KeyModifiers| {
+        keys::event(
+            app,
+            Event::Key(crossterm::event::KeyEvent::new(code, modifiers)),
+            terminals,
+            &None,
+        )
+        .unwrap()
+    };
+    // `[tui.preview] show = "chat"`: the chat first.
+    let mut app = chat_panel_fixture(crate::config::PreviewShow::Chat);
+    assert!(app.chat_panel_shown());
+    app.follow_chat_panel();
+    assert_eq!(
+        app.chats
+            .as_ref()
+            .and_then(|c| c.open())
+            .map(|t| t.id.as_str()),
+        Some("t2")
+    );
+    let screen = rendered(&mut app, 160, 40);
+    assert!(
+        screen.contains(" Chat · Shift+Enter write · Alt+v terminal "),
+        "{screen}"
+    );
+    assert!(!screen.contains("Preview ·"), "{screen}");
+    // Shift+Enter writes in it; Enter sends to its chat.
+    press(&mut app, KeyCode::Enter, KeyModifiers::SHIFT);
+    assert!(app.chat_typing);
+    for c in "hi".chars() {
+        assert!(
+            app.chat_panel_event(Event::Key(crossterm::event::KeyEvent::new(
+                KeyCode::Char(c),
+                KeyModifiers::empty()
+            )))
+            .is_none()
+        );
+    }
+    app.chat_panel_event(Event::Key(crossterm::event::KeyEvent::new(
+        KeyCode::Enter,
+        KeyModifiers::empty(),
+    )));
+    let sent = app.chats.as_ref().unwrap().outbox();
+    assert!(
+        sent.iter()
+            .any(|f| f["type"] == "send" && f["topic"] == "t2" && f["text"] == "hi"),
+        "{sent:?}"
+    );
+    // Esc leaves the box, Esc again the chat; Alt+v shows the terminal.
+    for _ in 0..2 {
+        app.chat_panel_event(Event::Key(crossterm::event::KeyEvent::new(
+            KeyCode::Esc,
+            KeyModifiers::empty(),
+        )));
+    }
+    assert!(!app.chat_typing);
+    press(&mut app, KeyCode::Char('v'), KeyModifiers::ALT);
+    assert!(!app.chat_panel_shown());
+    let screen = rendered(&mut app, 160, 40);
+    assert!(screen.contains("Preview ·"), "{screen}");
+    // The default shows the terminal; Alt+v the chat.
+    let mut app = chat_panel_fixture(crate::config::PreviewShow::Terminal);
+    assert!(!app.chat_panel_shown());
+    press(&mut app, KeyCode::Char('v'), KeyModifiers::ALT);
+    assert!(app.chat_panel_shown());
+}
+
+#[test]
+fn an_agent_outside_every_pane_shows_its_chat_with_why() {
+    let mut app = chat_panel_fixture(crate::config::PreviewShow::Terminal);
+    let agent = app.panes[2].agents.pop().unwrap();
+    app.unplaced = vec![agent];
+    app.rebuild();
+    app.selected = app
+        .rows
+        .iter()
+        .position(|row| row.hostless() == Some(0))
+        .unwrap();
+    assert!(
+        app.chat_only()
+            .is_some_and(|why| why.starts_with("Runs outside tmux"))
+    );
+    assert!(app.chat_panel_shown());
+    app.follow_chat_panel();
+    let screen = rendered(&mut app, 160, 40);
+    assert!(screen.contains("Runs outside tmux · pid 201"), "{screen}");
+    // Alt+v has no terminal to switch to.
+    app.toggle_chat_panel();
+    assert!(app.chat_panel_shown());
+}

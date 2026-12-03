@@ -565,6 +565,19 @@ fn handle(
                 }
             }
         }
+        Some(Action::PreviewChat) => app.toggle_chat_panel(),
+        Some(Action::PreviewEnter) if app.chat_panel_shown() => app.enter_chat_panel(),
+        Some(Action::PreviewUp | Action::PreviewDown | Action::PreviewFollow)
+            if app.chat_panel_shown() =>
+        {
+            if let Some(chats) = app.chats.as_mut() {
+                chats.scroll_panel(match action {
+                    Some(Action::PreviewUp) => 3,
+                    Some(Action::PreviewDown) => -3,
+                    _ => 0,
+                });
+            }
+        }
         Some(Action::PreviewEnter) => {
             if let Some(pane) = app.selected_pane().cloned() {
                 match crate::preview::capture(terminals, &pane.location()).and_then(|preview| {
@@ -582,6 +595,11 @@ fn handle(
                 }
             } else if app.selected_sandbox().is_some() {
                 app.error = sandbox_typing(&app.config.keys);
+            } else if app.worker_screen().is_some() {
+                app.error = format!(
+                    "Its screen here is read-only; {} shows its chat.",
+                    app.config.keys.label(Action::PreviewChat)
+                );
             } else {
                 app.error = "Select a live pane to enter its terminal.".into();
             }

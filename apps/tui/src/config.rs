@@ -11,6 +11,9 @@ pub use vendetta_ui_common::icons::Icons;
 pub struct Config {
     /// The view it opens on: the agents (`switcher`) or the chats.
     pub start: Start,
+    /// Whether a jump closes the chooser, as the popup does; off, it shows
+    /// the agent and stays, and only Abort closes it.
+    pub exit_on_jump: bool,
     pub view: View,
     pub focus: Focus,
     pub expand: Expand,
@@ -32,12 +35,16 @@ pub struct Config {
     /// The shared `[master]`.
     #[serde(skip)]
     pub master: vendetta_protocol::Master,
+    /// The profile applied over `[tui]`, by name.
+    #[serde(skip)]
+    pub profile: Option<String>,
 }
 
 impl Default for Config {
     fn default() -> Self {
         Self {
             start: Start::Switcher,
+            exit_on_jump: true,
             view: View::Agents,
             focus: Focus::Tree,
             expand: Expand::Tabs,
@@ -53,15 +60,14 @@ impl Default for Config {
             compact: Compact::default(),
             icons: Icons::Auto,
             master: vendetta_protocol::Master::default(),
+            profile: None,
         }
     }
 }
 
-/// What the TUI reads of the whole file; every other section is the worker's.
+/// The shared sections the TUI reads besides `[tui]`; every other is the worker's.
 #[derive(Deserialize)]
-struct File {
-    #[serde(default)]
-    tui: Config,
+struct Shared {
     #[serde(default = "auto")]
     icons: Icons,
     #[serde(default)]
@@ -72,25 +78,104 @@ fn auto() -> Icons {
     Icons::Auto
 }
 
+/// `over`'s keys over `base`'s, tables merged key by key.
+fn merged(base: &toml::Table, over: &toml::Table) -> toml::Table {
+    let mut out = base.clone();
+    for (key, value) in over {
+        let value = match (out.get(key), value) {
+            (Some(toml::Value::Table(base)), toml::Value::Table(over)) => {
+                toml::Value::Table(merged(base, over))
+            }
+            _ => value.clone(),
+        };
+        out.insert(key.clone(), value);
+    }
+    out
+}
+
 impl Config {
-    /// The config at `explicit`, else the default file, else the defaults.
-    pub fn load(explicit: Option<PathBuf>) -> Result<Self> {
+    /// The config at `explicit`, else the default file, else the defaults,
+    /// with `profile`, else `[tui] profile`, over `[tui]`.
+    pub fn load(explicit: Option<PathBuf>, profile: Option<&str>) -> Result<Self> {
         let (path, named) = vendetta_protocol::config_path(explicit);
         if !named && !path.exists() {
+            anyhow::ensure!(
+                profile.is_none(),
+                "No profile {:?}: {} does not exist",
+                profile.unwrap_or_default(),
+                path.display()
+            );
             return Ok(Self::default());
         }
         let raw =
             std::fs::read_to_string(&path).with_context(|| format!("Read {}", path.display()))?;
-        Self::parse(&raw, &path)
+        Self::parse_profile(&raw, &path, profile)
     }
 
+    #[cfg(test)]
     pub(crate) fn parse(raw: &str, path: &Path) -> Result<Self> {
-        let file: File =
-            toml::from_str(raw).with_context(|| format!("Parse {}", path.display()))?;
+        Self::parse_profile(raw, path, None)
+    }
+
+    /// The file's `[tui]` with `profile`, else its `profile`, over it; every
+    /// profile is checked, chosen or not.
+    pub(crate) fn parse_profile(raw: &str, path: &Path, profile: Option<&str>) -> Result<Self> {
+        let parse = || format!("Parse {}", path.display());
+        let file: toml::Table = toml::from_str(raw).with_context(parse)?;
+        let shared: Shared = toml::Value::Table(file.clone())
+            .try_into()
+            .with_context(parse)?;
+        let mut tui = match file.get("tui") {
+            None => toml::Table::new(),
+            Some(toml::Value::Table(tui)) => tui.clone(),
+            Some(_) => anyhow::bail!("{}: tui must be a table", path.display()),
+        };
+        let profiles = match tui.remove("profiles") {
+            None => toml::Table::new(),
+            Some(toml::Value::Table(profiles)) => profiles,
+            Some(_) => anyhow::bail!("{}: tui.profiles must be a table", path.display()),
+        };
+        let default = match tui.remove("profile") {
+            None => None,
+            Some(toml::Value::String(name)) => Some(name),
+            Some(_) => anyhow::bail!("{}: tui.profile must be a profile's name", path.display()),
+        };
+        let mut chosen = None;
+        let name = profile.map(str::to_owned).or(default);
+        for (each, over) in &profiles {
+            let toml::Value::Table(over) = over else {
+                anyhow::bail!("{}: tui.profiles.{each} must be a table", path.display());
+            };
+            ensure!(
+                !over.contains_key("profile") && !over.contains_key("profiles"),
+                "{}: tui.profiles.{each} cannot set profile or profiles",
+                path.display()
+            );
+            let config = Self::build(&shared, merged(&tui, over), path)
+                .with_context(|| format!("tui.profiles.{each}"))?;
+            if name.as_deref() == Some(each.as_str()) {
+                chosen = Some(config);
+            }
+        }
+        let mut config = match (&name, chosen) {
+            (Some(_), Some(config)) => config,
+            (Some(name), None) => {
+                anyhow::bail!("{}: no profile {name:?} in [tui.profiles]", path.display())
+            }
+            (None, _) => Self::build(&shared, tui, path)?,
+        };
+        config.profile = name;
+        Ok(config)
+    }
+
+    fn build(shared: &Shared, tui: toml::Table, path: &Path) -> Result<Self> {
+        let tui: Config = toml::Value::Table(tui)
+            .try_into()
+            .with_context(|| format!("Parse {} [tui]", path.display()))?;
         let config = Config {
-            icons: file.icons,
-            master: file.master,
-            ..file.tui
+            icons: shared.icons,
+            master: shared.master.clone(),
+            ..tui
         };
         ensure!(
             (250..=60_000).contains(&config.refresh_ms),
@@ -223,6 +308,8 @@ pub struct Preview {
     pub enabled: bool,
     pub min_width: u16,
     pub fps: u16,
+    /// What the panel shows of an agent at first: its terminal or its chat.
+    pub show: PreviewShow,
 }
 
 impl Default for Preview {
@@ -231,8 +318,19 @@ impl Default for Preview {
             enabled: true,
             min_width: 120,
             fps: 30,
+            show: PreviewShow::Terminal,
         }
     }
+}
+
+/// What the preview panel shows of the selected agent.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum PreviewShow {
+    /// Its terminal, live.
+    Terminal,
+    /// Its chat: the transcript and the message box.
+    Chat,
 }
 
 #[derive(Clone, Deserialize)]
@@ -385,6 +483,61 @@ mod tests {
             !parsed("[tui]\nrelative_jumps = false")
                 .unwrap()
                 .relative_jumps
+        );
+    }
+
+    #[test]
+    fn profiles_override_tui_and_each_is_checked() {
+        let file = "[tui]\nprofile = 'picker'\nsort = 'name'\n[tui.preview]\nfps = 20\n\
+                    [tui.profiles.picker]\n\
+                    [tui.profiles.chats]\nstart = 'chats'\nexit_on_jump = false\n\
+                    preview.show = 'chat'\nkeys.preview_chat = ['Alt+c']\n";
+        let path = Path::new("config.toml");
+        let picker = Config::parse(file, path).unwrap();
+        assert_eq!(picker.profile.as_deref(), Some("picker"));
+        assert!(picker.exit_on_jump);
+        assert_eq!(picker.start, Start::Switcher);
+        assert_eq!(picker.preview.show, PreviewShow::Terminal);
+        let chats = Config::parse_profile(file, path, Some("chats")).unwrap();
+        assert_eq!(chats.start, Start::Chats);
+        assert!(!chats.exit_on_jump);
+        // Tables merge key by key: the profile's show beside [tui]'s fps.
+        assert_eq!(chats.preview.show, PreviewShow::Chat);
+        assert_eq!(chats.preview.fps, 20);
+        assert!(chats.sort == Sort::Name);
+        assert_eq!(chats.keys.label(crate::keys::Action::PreviewChat), "Alt+c");
+        assert_eq!(picker.keys.label(crate::keys::Action::PreviewChat), "Alt+v");
+        // No profile named: [tui] alone.
+        let plain = Config::parse("[tui.profiles.chats]\nstart = 'chats'", path).unwrap();
+        assert_eq!(plain.start, Start::Switcher);
+        assert_eq!(plain.profile, None);
+
+        let Err(unknown) = Config::parse_profile(file, path, Some("nope")) else {
+            panic!("no profile nope")
+        };
+        assert!(
+            format!("{unknown:#}").contains("no profile \"nope\""),
+            "{unknown:#}"
+        );
+        for invalid in [
+            "[tui.profiles.bad]\ntypo = 1",
+            "[tui.profiles.bad]\npreview.fps = 0",
+            "[tui.profiles.bad]\nprofile = 'x'",
+            "[tui.profiles.bad.profiles.x]",
+            "[tui]\nprofile = 'missing'",
+            "[tui]\nprofiles = 1",
+            "[tui.preview]\nshow = 'both'",
+            "[tui]\nexit_on_jump = 'no'",
+        ] {
+            assert!(Config::parse(invalid, path).is_err(), "{invalid}");
+        }
+        // A bad profile names itself, though another is chosen.
+        let Err(error) = Config::parse("[tui.profiles.bad]\ntypo = 1", path) else {
+            panic!("bad profile")
+        };
+        assert!(
+            format!("{error:#}").contains("tui.profiles.bad"),
+            "{error:#}"
         );
     }
 }

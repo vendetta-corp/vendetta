@@ -48,6 +48,7 @@ pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
             };
             let loaded = Loaded::read(&path)?;
             vendetta_plugins::commands::report(&loaded.config.plugins, &crate::builtin_commands());
+            check_tui(&loaded, &path)?;
             println!("{} is valid", path.display());
             Ok(())
         }
@@ -66,6 +67,44 @@ pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
             Ok(())
         }
     }
+}
+
+/// `[tui]` and its profiles, by the chooser's own `check`, when a plugin
+/// registers `vendetta tui`: the worker reads none of it.
+fn check_tui(loaded: &Loaded, path: &Path) -> Result<()> {
+    let Ok(commands) =
+        vendetta_plugins::commands::resolve(&loaded.config.plugins, &crate::builtin_commands())
+    else {
+        return Ok(());
+    };
+    let Some((program, leading)) = commands
+        .find("tui")
+        .and_then(|tui| tui.argv().split_first())
+    else {
+        return Ok(());
+    };
+    let output = match std::process::Command::new(program)
+        .args(leading)
+        .arg("--config")
+        .arg(path)
+        .arg("check")
+        .stdin(std::process::Stdio::null())
+        .output()
+    {
+        Ok(output) => output,
+        Err(error) => {
+            eprintln!("[tui] not checked: run {program}: {error}");
+            return Ok(());
+        }
+    };
+    anyhow::ensure!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+            .trim()
+            .trim_start_matches("Error: ")
+    );
+    Ok(())
 }
 
 /// The config file as read: parsed and validated, and its tables as written.
