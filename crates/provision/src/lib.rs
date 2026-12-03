@@ -3,7 +3,10 @@
 //! core runs once per call (`vendetta-provision-NAME call REQUEST`), never a
 //! supervised process: [`Driver`] is the core's side, [`run`] a provisioner's
 //! `main`. Each call is bounded by its deadline, its process group killed past
-//! it; nothing retries.
+//! it; nothing retries. [`host`] is the host contract the same programs
+//! may answer as `host REQUEST`.
+
+pub mod host;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -297,10 +300,31 @@ pub struct ImageUser {
 }
 
 /// What a provisioner's sandboxes run, in Go's names (`linux`, `amd64`, `arm64`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Description {
     pub os: String,
     pub arch: String,
+    /// It mounts nothing of this host's (`spec.binds` must be empty): the
+    /// core copies in what it would bind, as for an SSH host's sandbox,
+    /// while the image stays this host's. VM runtimes.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub no_binds: bool,
+    /// A VM runtime's: whether it can run VMs here now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vm: Option<VmSupport>,
+}
+
+fn is_false(flag: &bool) -> bool {
+    !*flag
+}
+
+/// Whether VMs run here: `/dev/kvm` writable, the VMM and its helpers
+/// found; `reason` says what is missing when not.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VmSupport {
+    pub available: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// An architecture in Go's names, as either runtime or `uname -m` writes it.
@@ -441,10 +465,35 @@ impl Driver {
             request,
             program: self.program.clone(),
             settings: self.settings.clone(),
-            deadline_ms: deadline.as_millis().try_into().unwrap_or(u64::MAX),
+            deadline_ms: deadline_ms(deadline),
         };
+        self.invoke("call", serde_json::to_string(&call)?, method, deadline)
+    }
+
+    /// Runs one host call (`host REQUEST`) and reads its answer.
+    pub fn host<T: DeserializeOwned>(
+        &self,
+        request: host::HostRequest,
+        deadline: Duration,
+    ) -> Result<T> {
+        let method = request.method();
+        let call = host::HostCall {
+            request,
+            settings: self.settings.clone(),
+            deadline_ms: deadline_ms(deadline),
+        };
+        self.invoke("host", serde_json::to_string(&call)?, method, deadline)
+    }
+
+    fn invoke<T: DeserializeOwned>(
+        &self,
+        verb: &str,
+        request: String,
+        method: &str,
+        deadline: Duration,
+    ) -> Result<T> {
         let mut command = Command::new(&self.path);
-        command.arg("call").arg(serde_json::to_string(&call)?);
+        command.arg(verb).arg(request);
         let command = self.prepare(command);
         // Its stderr is the caller's: what it says reaches the log or terminal.
         let ran = bounded_with(command, deadline + GRACE, false)
@@ -476,20 +525,37 @@ impl Driver {
     }
 }
 
+fn deadline_ms(deadline: Duration) -> u64 {
+    deadline.as_millis().try_into().unwrap_or(u64::MAX)
+}
+
 /// What a provisioner does: one call, its answer as JSON.
 pub trait Provisioner {
     fn call(&self, call: Call) -> Result<Value>;
+
+    /// One host call; a provisioner that makes no hosts refuses it.
+    fn host(&self, call: host::HostCall) -> Result<Value> {
+        bail!(
+            "{}: {} makes no hosts",
+            host::NOT_SUPPORTED,
+            call.request.method()
+        )
+    }
 }
 
-/// A provisioner's `main`: `call REQUEST` answers one call on stdout.
+/// A provisioner's `main`: `call REQUEST` answers one call on stdout, and
+/// `host REQUEST` one host call.
 pub fn run(provisioner: &impl Provisioner) -> ! {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let answer = match arguments.as_slice() {
         [verb, request] if verb == "call" => serde_json::from_str::<Call>(request)
             .context("A malformed call")
             .and_then(|call| provisioner.call(call)),
+        [verb, request] if verb == "host" => serde_json::from_str::<host::HostCall>(request)
+            .context("A malformed host call")
+            .and_then(|call| provisioner.host(call)),
         _ => {
-            eprintln!("Usage: {} call REQUEST", program_name("NAME"));
+            eprintln!("Usage: {} call|host REQUEST", program_name("NAME"));
             std::process::exit(2);
         }
     };

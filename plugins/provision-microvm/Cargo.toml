@@ -1,0 +1,16 @@
+[package]
+name = "vendetta-provision-microvm"
+version = "0.1.0"
+edition = "2024"
+description = "Sandboxes and hosts as VMs: a Cloud Hypervisor micro VM under a systemd user unit, networked by passt"
+license = "AGPL-3.0-only"
+
+[[bin]]
+name = "vendetta-provision-microvm"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+serde_json.workspace = true
+vendetta-provision = { path = "../../crates/provision" }
+vendetta-vm = { path = "../../crates/vm" }

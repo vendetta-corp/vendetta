@@ -4711,6 +4711,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "vendetta-provision-microvm"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "vendetta-provision",
+ "vendetta-vm",
+]
+
+[[package]]
 name = "vendetta-provision-podman"
 version = "0.1.0"
 dependencies = [
@@ -4726,6 +4736,16 @@ dependencies = [
  "serde_json",
  "vendetta-provision",
  "vendetta-provision-docker",
+]
+
+[[package]]
+name = "vendetta-provision-vm"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "vendetta-provision",
+ "vendetta-vm",
 ]
 
 [[package]]
@@ -5026,6 +5046,17 @@ dependencies = [
  "vendetta-kit",
  "vendetta-protocol",
  "vendetta-terminal",
+]
+
+[[package]]
+name = "vendetta-vm"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "libc",
+ "serde",
+ "serde_json",
+ "vendetta-provision",
 ]
 
 [[package]]

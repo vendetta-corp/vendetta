@@ -25,6 +25,8 @@ bin vendetta-terminal-kitty
 bin vendetta-provision-docker
 bin vendetta-provision-podman
 bin vendetta-provision-ssh
+bin vendetta-provision-vm
+bin vendetta-provision-microvm
 bin vendetta-shortcuts
 bin vendetta-dictation
 bin vendetta-webhooks

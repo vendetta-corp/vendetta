@@ -7,7 +7,8 @@ the coordinator's enrollment and proxies (docs/coordinator.md), and leaves #41's
 Kubernetes provisioner to its own issue. #57 (`machine-provision`) is not on main yet;
 it runs through the link and needs nothing VM-specific.
 
-Status: design, 2026-12-04. Open decisions at the end.
+Status: decided 2026-12-04 (decisions at the end); track 0 (contract, stubs, wire shapes)
+merged; tracks A-D next.
 
 ## Spike (2026-12-04, this host)
 
@@ -164,16 +165,17 @@ systemd user unit `vendetta-microvm@NAME.service` with its passt). Both:
 ### Core changes
 
 - **No binds without a remote host.** Today `Sandbox::remote()` (an SSH host) means both
-  "mounts nothing" and "the image lives elsewhere". Split it: `mounts()` comes from the
-  provisioner's `describe` `binds`, `remote()` stays the SSH host. A VM sandbox takes the
+  "mounts nothing" and "the image lives elsewhere". Split it: `mounts()` is false when the
+  provisioner's `describe` says `no_binds`, `remote()` stays the SSH host. A VM sandbox takes the
   SSH path's copy-in (the clone as a volume made from a bundle, read-only folders copied
   in as root when their fingerprint changes, branches as bundles), keeps this host's
   image (no save/load), and keeps everything else of a local sandbox.
-- **Runtime per project:** `[sandboxes] runtime` stays the default; a project's record in
-  `sandboxes/projects.json` gets `runtime`, set at `add` (`--runtime container|vm|microvm`;
-  `container` is `[sandboxes] container_runtime`, default today's `runtime` value).
-  `Runtime::for_sandbox` reads it. Changing it on an existing project is refused for now:
-  remove and add again.
+- **Runtime per project:** a project's record in `sandboxes/projects.json` gets
+  `runtime`, a provisioner name (`docker`, `podman`, `vm`, `microvm`), set at `add`
+  (`--runtime NAME`, `sandbox_project_create` `runtime`); `[sandboxes] runtime` is the
+  default for new projects, and a record without one takes it, as today. The apps' Container
+  is the container runtime `sandbox_runtimes` lists first. `Runtime::for_sandbox` reads it.
+  Changing it on an existing project is refused for now: remove and add again.
 - **Config:**
 
   ```toml
@@ -206,9 +208,9 @@ between calls but the VMs themselves). The same two binaries serve it.
 
 | Method | Params | Answer |
 |---|---|---|
-| `describe` | | `{kinds, kvm, max: {cpus, memory}, budget: {used, total, free}}` |
+| `describe` | | `{kinds, support: {available, reason?}, max_cpus, max_memory, budget: {used, total, free}}` |
 | `hosts` | | `{NAME: {status, cpus, memory, disk, disk_used, image, enrolled}}` |
-| `create` | `spec`: `name`, `image`, `cpus`, `memory`, `disk`, `enroll: {url, code, worker_name, tags}` | `null`: the disks, the seed, started |
+| `create` | `spec`: `name`, `image`, `cpus`, `memory`, `disk`, `config`, `enroll: {url, code, worker_name, tags}` | `null`: the disks, the seed, started |
 | `start`, `stop` | `name` | `null` |
 | `update` | `name`, `image` | `null`: a new OS overlay on the new base; the home disk stays |
 | `destroy` | `name` | `null`: the VM and every disk of it |
@@ -265,7 +267,7 @@ can make, defaults, budget). Fleet routing sends each to the parent named by `at
 - **VM host (#61):** yes. The `host` image has rootless Podman; container sandboxes run
   inside as on any host (that is #61's "runs an agent and a sandbox"). Their image is
   pulled inside, on `home.img`: about 1.2 GiB allocated per host, counted in the budget.
-- **Micro VM host (#62):** agents only (recommended). Its point is a light worker that
+- **Micro VM host (#62):** agents only (decided). Its point is a light worker that
   starts in seconds; container sandboxes inside would need the same 1.2 GiB image per host
   and the Podman store on its disk, and the VM boundary already isolates the whole
   worker. Same `host` image, with sandboxes refused by its seeded config
@@ -286,70 +288,157 @@ can make, defaults, budget). Fleet routing sends each to the parent named by `at
 - iOS is the reference; web and the chooser follow. The chooser gets `vendetta host` parity
   in its fleet view only if the owner asks.
 
-## Decisions to make
+## Decisions (owner, 2026-12-04)
 
-1. **#62 sandboxes inside a micro VM host:** recommended agents only; container
-   sandboxes later by config.
-2. **Suspend and snapshots:** recommended none in v1. A recreate replaces the disposable
-   OS overlay and keeps the volumes, so a "snapshot before recreate" protects nothing the
-   container path does not. A memory snapshot is RAM-sized on disk (2 GiB per sandbox)
-   against the disk budget, and the boot is 2-3 s. Later: pause (`ch-remote pause`, in
-   RAM) for idle micro VMs.
-3. **Claude for host VMs:** the coordinator's proxies (exists today). Alternative, the
-   parent worker's proxies served into the host over vsock, is a new path; recommended
-   only if the coordinator runs no Claude proxy.
-4. **GPU passthrough (#59):** out of v1: it needs `qemu:///system`, VFIO binding, and root.
-   `[vms] libvirt` can name the system URI later.
-5. **Cloud VMs (#59, #61):** a later provisioner on the same host contract, one provider at
-   a time.
-6. **Image publishing:** CI publishes `-guest` and `-host` beside the sandbox image
-   (+2 × ~1.3 GiB in the registry), or installs build them locally from the pulled sandbox
-   image (adds about a minute and a Debian mirror at install). Recommended: CI.
+1. **#62:** a micro VM host runs agents only; container sandboxes inside come later by
+   config (`[sandboxes] runtime` in its seeded config), no new code.
+2. **No suspend or snapshots in v1.** A recreate replaces the disposable OS overlay and
+   keeps the volumes, so a snapshot before recreate protects nothing the container path
+   does not; a memory snapshot is RAM-sized on disk against the budget, and the boot is
+   2-3 s. Pausing idle micro VMs (`ch-remote pause`, in RAM) may come later.
+3. **Host VMs take Claude and git from the coordinator's proxies** over their link, as any
+   joined worker. No parent-worker proxy path.
+4. **No GPU passthrough in v1** (`qemu:///system`, VFIO, root). `[vms] libvirt` can name
+   the system URI later.
+5. **Cloud VMs later**, a provisioner on the same host contract, one provider at a time.
+6. **CI publishes the `-guest` and `-host` images** beside the sandbox image, labelled
+   with the same commit and sources hash; installs pull them as they pull the sandbox one.
 
 ## Tracks
 
-Contract first: track 0 lands before the others start; then A-D in parallel, E after D's
-methods merge.
+Track 0 is merged: the wire types and stubs every track codes against. A, B, C, and D
+run in parallel; E starts once D's methods are merged. Each track keeps to its files;
+`tests/map.toml` is append-only per track, and `Cargo.lock` is regenerated on rebase.
+A public signature of a track 0 stub changes only through the manager, who tells the
+tracks that call it.
 
-| Track | Owns | Delivers |
-|---|---|---|
-| 0. Contract (one builder, short) | `crates/provision` (host contract types, `describe` `binds`/`kvm`), `crates/vm` public API stubs, docs/plugins.md both contracts | Wire types and doc; everything below compiles against them |
-| A. VM library + guest | `crates/vm`, `vendetta-guest`, `integrations/sandbox/Dockerfile` `guest`/`host` targets and their units, `.forgejo/workflows/sandbox-image.yml` | Pipeline, budget, volumes, seed, vsock client and agent; unit tests on a small tar fixture (owners kept, budget refusal, seed contents, agent token and exit codes over a socket pair) |
-| B. `plugins/provision-vm` | that plugin, `tests/sandbox_vm.py`, `tests/host_vm.py` | libvirt session, both contracts |
-| C. `plugins/provision-microvm` | that plugin, `tests/sandbox_microvm.py`, `tests/host_microvm.py` | Cloud Hypervisor + passt under user units, both contracts |
-| D. Core | `src/people/sandboxes/` (`mounts()`, per-project runtime), `src/hosts/`, `src/coordinator/enroll.rs` (`coordinator_invite_for`, `provisioned_by`), `crates/protocol` + docs/protocol.md, docs/sandboxes.md, new docs/hosts.md, config.example.toml, the skills if agent-facing wording changes | CLI, methods, routing, containment; unit tests with a stand-in provisioner |
-| E. Apps | `ios/`, `web/`, `apps/tui` | New sandbox project runtime, New host, host page |
+### 0. Contract (merged)
 
-B and C both wait on A's API (not its implementation): they start against the stubs.
-`tests/map.toml`: each track appends its own entries only.
+- `crates/provision`: `Description` `no_binds` and `vm` (`VmSupport`); `host.rs`
+  (`HostRequest`, `HostCall`, `HostSpec`, `Enroll` (its code never in `Debug`),
+  `HostInfo`, `HostDescription`, `Budget`, `NOT_SUPPORTED`); `Provisioner::host` (default
+  refuses); `run` takes `host REQUEST`; `Driver::host`.
+- `crates/vm`: `settings` (`VmSettings` from `[vms]`, `bytes`), `layout`, `support::probe`,
+  `guest` (`PORT`, `Dial`, `Hello`, `Tty`, `Frame` and its framing, tested), `volume::serial`;
+  stubs answering "not built yet": `budget`, `image`, `disk`, `volume`, `seed`, `guest::exec`.
+- `plugins/provision-{vm,microvm}`: crates with `Libvirt` and `CloudHypervisor` refusing
+  every call; in the workspace's default members and `integrations/binaries.txt`.
+- `crates/protocol/src/rpc/hosts.rs`: `sandbox_runtimes`, `host_options`, `host_list`,
+  `host_create`, `host_start`, `host_stop`, `host_update`, `host_destroy`,
+  `coordinator_invite_for`, and the refusals `host_busy`, `provisioned_host`,
+  `host_needs_coordinator`. Not in any `schemas()` yet: the schema test refuses a listed
+  method the worker does not serve.
+- docs/plugins.md: `describe`'s new fields and "Writing a host provisioner".
+
+### A. VM library and guest
+
+- **Owns:** `crates/vm/**`; `integrations/sandbox/Dockerfile` (new `guest` and `host`
+  stages after the sandbox stage, which stays as it is); `integrations/sandbox/guest/**`
+  (units, the seed generator, modules-load); `.forgejo/workflows/sandbox-image.yml`;
+  `tests/vms_image.py`.
+- **Builds:** the stubs; `vendetta-guest` (a bin in `crates/vm`, built into the guest image,
+  not installed on hosts); the guest's boot contract below; CI publishing `-guest` and
+  `-host`.
+- **Guest boot contract** (B and C code against it): direct kernel boot, cmdline `root=/dev/vda
+  rw console=ttyS0 quiet`; the OS disk is the first virtio disk, the seed has serial
+  `seed`, each volume `volume::serial(name)`; `vendetta-guest` listens on vsock `PORT` as
+  soon as `multi-user` starts; `exec` of `systemctl poweroff` as root shuts down; a sandbox
+  guest starts `vendetta-sandbox.service` (the entrypoint, the seed's env, workdir, and
+  `TasksMax`), a host guest `vendetta-enroll.service` (once) then the worker and scheduler.
+- **Tests:** unit tests on a small tar fixture (owners and modes kept in the ext4, read with
+  `debugfs`; a base made once per image id; prune keeps backed bases; the budget refuses
+  with `vm_disk_budget` naming the figures; seed contents; the agent refusing a wrong token,
+  exit codes, signals as 128 + n, a pty's resize, over a Unix socket pair).
+  `tests/vms_image.py` (`exclusive = "kvm"`): the test sandbox image's `guest` target into
+  a base, booted with bare `qemu-system-x86_64` and with `cloud-hypervisor-static`, `id`
+  through the agent in each, everything deleted after; skipped with its reason.
+
+### B. `plugins/provision-vm` (libvirt session)
+
+- **Owns:** `plugins/provision-vm/**`, `tests/vms_provision_vm.py`.
+- **Codes against:** `vendetta_provision::{Provisioner, Call, Request, Spec, Description,
+  VmSupport, host::*}`; `vendetta_vm::{settings, layout, budget, image, disk, volume, seed,
+  guest, support}`; the guest boot contract (A).
+- **Builds:** both contracts per "Sandboxes in VMs" and "Hosts": domains in
+  `[vms] libvirt` (`qemu:///session`), passt user networking, vhost-vsock with
+  `<cid auto='yes'/>` (the CID read back from `virsh dumpxml`), memory balloon with free
+  page reporting, `on_crash=restart` and autostart, `setup`'s `vendetta-vms.service`;
+  `main` answers `exec NAME [--user U] [--workdir W] [--env K=V]… [--tty] -- ARGV` through
+  `guest::exec` with `Dial::Kernel`, before `vendetta_provision::run`. Until A's stages
+  land, a guest image can be made as the spike did (the sandbox image plus
+  `linux-image-cloud-amd64 systemd-sysv udev`).
+- **Tests:** unit tests against a stand-in `virsh` (`VENDETTA_TEST_VMM`: records argv,
+  answers from fixtures): domain XML (disk order and serials, vsock, passt, no host
+  paths beyond the VM's folder), states, refusals (`save_command`, `load_command`
+  `not_supported`). `tests/vms_provision_vm.py` (`exclusive = "kvm"`): the contract by
+  `vendetta-provision-vm call|host` alone: `create` → `exec` → `containers` and `stats` →
+  `stop`/`start` → `remove`, and `host create` with a stand-in enrollment → `hosts` →
+  `destroy`; a 2 GiB budget refused; teardown asserts no domain of its prefix and an empty
+  `[vms] dir`.
+
+### C. `plugins/provision-microvm` (Cloud Hypervisor)
+
+- **Owns:** `plugins/provision-microvm/**`, `tests/vms_provision_microvm.py`.
+- **Codes against:** as B.
+- **Builds:** both contracts with `cloud-hypervisor-static` and `ch-remote-static`
+  (`[vms]` may name paths), each VM `vendetta-microvm@NAME.service` (a user unit the
+  plugin writes; `Restart=on-failure`; enabled while started) with its `passt
+  --vhost-user` beside it in the unit, hybrid vsock at a 0600 socket in the VM's runtime
+  folder, qcow2 OS disk with `backing_files=on` (check a raw backing file first; keep a
+  qcow2 base if it fails and tell A), balloon with free page reporting, landlock and seccomp
+  on; `exec` as B with `Dial::Hybrid`.
+- **Tests:** unit tests against stand-in `ch-remote` and `systemctl` (unit text, argv, states).
+  `tests/vms_provision_microvm.py` (`exclusive = "kvm"`): as B's, plus `create` to a
+  shell answering within `VENDETTA_TEST_MICROVM_START_MS` (10 s); teardown asserts no
+  `vendetta-microvm@` unit of its prefix and an empty `[vms] dir`.
+
+### D. Core
+
+- **Owns:** `src/people/sandboxes/**` (`mounts()`, the per-project `runtime`, `[vms]` as
+  settings, `sandbox_runtimes`); `src/hosts/**` (new: `made.json`, the jobs, `vendetta
+  host`, `vendetta vm prune`); the method tables and server arms in `src/control/**`;
+  `crates/protocol/src/rpc/{hosts,people}.rs` (registering each method in `schemas()` as
+  it is served; `sandbox_project_create` gets `runtime` and `size: VmSize`);
+  `src/coordinator/**` (`coordinator_invite_for` over a worker link, `provisioned_by` in the
+  registry, the credential seal and leases refusing a provisioned worker); `src/config.rs`
+  (`[vms]`); `docs/protocol.md`, `docs/schema/`, `docs/sandboxes.md`, new `docs/hosts.md`,
+  `docs/coordinator.md`, `config.example.toml`, `docs/dev/{sandboxes,people}.md`, new
+  `docs/dev/hosts.md` with its root `AGENTS.md` row; `tests/vms_sandbox.py`,
+  `tests/vms_host.py`.
+- **Codes against:** `vendetta_provision::Driver::{call, host}` and `host::*`; the
+  protocol shapes in `rpc/hosts.rs`; `vendetta_vm::{settings, image::prune}`.
+- **Tests:** unit tests with a stand-in provisioner (a script answering both contracts): a
+  `no_binds` sandbox gets no binds and takes the copy-in path while keeping this host's
+  image; a project's `runtime` picks its provisioner; `host create` refused without a
+  coordinator, the code only in the `create` call (never a log or the job's steps), destroy
+  refused `host_busy` naming the agents; on an owned coordinator, `coordinator_invite_for`
+  owner-only over a link, a provisioned worker refused a credential approval and a lease.
+  End to end, once B and C merge (`exclusive = "kvm"`, `--kind vm|microvm`):
+  `tests/vms_sandbox.py` (add → a stand-in agent answers → attach pane → recreate keeps the
+  clone and the Claude volume → a proxy socket answers through the link → remove `--purge`)
+  and `tests/vms_host.py` (create → linked on an owned coordinator → an agent runs there →
+  for `vm`, a container sandbox there → destroy refused while it runs → destroy).
+
+### E. Apps (after D's methods merge)
+
+- **Owns:** `ios/`, `web/`, `apps/tui`, `plugins/app` if a frame is needed.
+- New sandbox project's runtime choice from `sandbox_runtimes`; New host from
+  `host_options`; the host page from `host_list` and the `host_*` jobs. iOS first.
 
 ## Tests
 
-- **Unit (no KVM):** `crates/vm` as in track A; each provisioner against a stand-in VMM
-  (`VENDETTA_TEST_VMM`: a script that records argv and answers like `virsh`/`ch-remote`);
-  the core's host commands against a stand-in host provisioner and an owned coordinator.
-- **Owned-host integration** (each `exclusive = "kvm"`: memory and timing): build the
-  test's own image tag, run on owned workers and an owned coordinator, own XDG folders,
-  own `[vms] dir` under the test's state folder, a 12 GiB budget.
-  - `sandbox_vm.py`, `sandbox_microvm.py`: add → agent (stand-in harness) answers → attach
-    pane shows its tmux → recreate keeps the clone and the Claude volume → a proxy socket
-    answers through the link → remove `--purge`. The micro VM one asserts the agent's
-    shell within `VENDETTA_TEST_MICROVM_START_MS` (default 10 s).
-  - `host_vm.py`: create → `linked` on the coordinator → an agent runs there → a container
-    sandbox there → destroy refused while it runs → destroy. `host_microvm.py`: the same
-    without the sandbox, plus stop/start.
-  - A budget case: a 2 GiB budget refuses `create` with `vm_disk_budget`.
-  - Each skips with its reason: no `/dev/kvm` (or not writable), no `qemu-system-x86_64`/`virsh`
-    or `cloud-hypervisor-static`, no `passt`, no libvirt session.
-  - Teardown deletes every domain, unit, disk, base, and test image it made, then asserts
-    its `[vms] dir` is empty and no `vendetta-microvm@` unit or session domain of its prefix is left.
-- Disk per run: one base (~1.2 GiB) plus overlays and volumes, removed at the end.
+Every VM test: owned workers and coordinator, its own XDG folders and `[vms] dir` with a
+12 GiB budget, its own image tags; `exclusive = "kvm"`; skipped with the reason (no
+writable `/dev/kvm`, no `qemu-system-x86_64` or `virsh`, no `cloud-hypervisor-static`, no
+`passt`, no libvirt session); teardown deletes every domain, unit, disk, base, and image it
+made and asserts its `[vms] dir` is empty. One base (~1.2 GiB) plus overlays per run.
+Names avoid `tests/sandboxes_vm.py`, which is the SSH host test on a VM.
 
 ## Order
 
 1. Track 0, merged.
-2. A, B, C, D in parallel (B and C on A's stubs; B first finishes `sandbox_vm.py`).
-3. D's methods merged → E.
-4. Integration tests per track, then one `run.py --changed main --run` on the batch.
-5. Docs: docs/sandboxes.md (runtimes), docs/hosts.md, docs/plugins.md, the website's
-   sandbox page, config.example.toml.
+2. A, B, C, D in parallel. A lands the `guest` stage first: B and C boot it.
+3. B and C merged → D's end-to-end tests. D's methods merged → E.
+4. One `run.py --changed main --run` on the batch.
+5. Docs: docs/sandboxes.md (runtimes), docs/hosts.md, the website's sandbox page,
+   config.example.toml (D).
