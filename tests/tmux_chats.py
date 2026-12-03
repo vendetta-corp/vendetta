@@ -513,6 +513,9 @@ def main():
         config.write_text('icons = "text"\n' + owned_worker.tmux_table(sock)
                           + f'[plugins.app]\nlisten = "127.0.0.1:{port}"\n'
                           f'public_url = "wss://app.example.invalid:{port}/v1"\n'
+                          # The owner's chat keys: half a page on Ctrl+U and Ctrl+D, the newest on G too.
+                          '[tui.keys.chat]\nhalfPageUp = ["Ctrl+u"]\nhalfPageDown = ["Ctrl+d"]\n'
+                          'bottom = ["End", "G"]\n'
                           # A permanent chooser: the agent's chat in the preview, open after a jump.
                           '[tui.profiles.chats]\nexit_on_jump = false\npreview.show = "chat"\n'
                           'keys.preview_enter = ["Alt+e"]\n')
@@ -801,6 +804,21 @@ def main():
         pane.shows('Beds noted.', description='The reply after the file was not drawn')
         print('PASS a pasted path and a picked file become chips, ↑ ← Del and Backspace remove them, '
               'a file goes with the message to the agent, shows by kind, and Enter opens it')
+
+        # [tui.keys.chat]: Ctrl+U and Ctrl+D scroll half a page outside the message box, and
+        # the footer and the newest marker show the owner's keys.
+        pane.keys('G')
+        bottom = pane.until(lambda text: 'Beds noted.' in chat_of(text) and '↓ Newest' not in text,
+                            'G did not go to the newest message')
+        assert 'Ctrl+U/Ctrl+D half page' in bottom, f'The footer did not show the bound keys:\n{bottom}'
+        pane.keys('C-u')
+        pane.until(lambda text: '↓ Newest · End' in text and 'Beds noted.' not in chat_of(text),
+                   'Ctrl+U did not scroll the transcript up')
+        pane.keys('C-d')
+        pane.until(lambda text: '↓ Newest' not in text and 'Beds noted.' in chat_of(text),
+                   'Ctrl+D did not scroll back to the newest')
+        print('PASS bound Ctrl+U and Ctrl+D scroll half a page outside the message box, '
+              'and the footer shows them')
 
         # Search: / filters the list by name; Esc clears it.
         pane.keys('Escape')
