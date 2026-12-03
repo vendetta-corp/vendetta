@@ -2291,10 +2291,14 @@ impl ChatView {
             };
             frame.render_widget(Clear, below);
             // What arrived since it was last read, as the apps' jump badge.
-            let words = match self.model.chat.unread(Some(&topic.id)) {
-                0 => "↓ Newest · End".to_owned(),
-                1 => "↓ 1 new · End".to_owned(),
-                count => format!("↓ {count} new · End"),
+            let what = match self.model.chat.unread(Some(&topic.id)) {
+                0 => "↓ Newest".to_owned(),
+                1 => "↓ 1 new".to_owned(),
+                count => format!("↓ {count} new"),
+            };
+            let words = match self.keys.label(ChatAction::Bottom) {
+                Some(key) => format!("{what} · {key}"),
+                None => what,
             };
             frame.render_widget(
                 Paragraph::new(Line::styled(words, Style::default().fg(YELLOW)))
