@@ -743,7 +743,7 @@ fn a_stopped_queue_says_so_and_r_resumes_it() {
         (frame["action"].as_str(), frame["text"].as_str()),
         (Some("add"), Some("lost one"))
     );
-    assert!(view.model.chat.state.dropped.get("t1").is_none());
+    assert!(!view.model.chat.state.dropped.contains_key("t1"));
 }
 
 #[test]
