@@ -384,6 +384,9 @@ Claude proxy socket: never another's, a worker's socket, or your files.
 - A schedule in a sandbox project starts a new agent in the sandbox, or with `--reuse`
   prompts the conversation its first run started there, resumed once exited and replaced
   only once the sandbox no longer has it. An exact `--session-id` is the host's only.
+- A schedule its agents add inside (`vendetta schedule add`) is the sandbox's own: its
+  scheduler, beside its worker, runs it, and keeps it across a stop or recreate. A
+  one-time run missed while the sandbox was down runs once when it starts again.
 - `vendetta secret` works inside a sandbox: its worker hands the call to the host, which
   asks you for approval there as for any agent (the card names the sandbox), and values
   come back only into the command `exec` runs inside. No vault or provider runs in a
