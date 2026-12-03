@@ -121,8 +121,9 @@ Rust with tests, never into `apps/tui`; only drawing and keys are the chooser's 
   needing the owner by `waiting::next`, over every chat of the layout whatever the search
   shows: a question or approval, then an unread finished turn, then any unread; never a
   muted chat's unread. With none, "Nothing else needs you."
-- Ctrl+o opens only an agent in one of this machine's terminals; one on another worker
-  says where it runs.
+- Ctrl+o opens an agent in one of this machine's terminals; one in a sandbox, shared, or
+  on another worker shows in the switcher, selected, its screen read-only in the preview;
+  one in no pane anywhere says where it runs.
 
 ## Validation
 

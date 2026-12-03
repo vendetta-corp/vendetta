@@ -11,8 +11,9 @@ endpoints are loopback without TLS, while that name is the coordinator's `wss://
 public URL, so the chooser in A's tmux reaches the coordinator's app through
 `VENDETTA_TUI_APP_URL` and a token paired there: it lists B's chat with B's worker
 named, opens it, and sends a message that reaches B's agent once and is answered.
-In the switcher, B's agent's preview shows the screen B reads through the
-coordinator, labelled read-only, and Alt+v switches it to the agent's chat.
+Ctrl+o on B's chat goes to the switcher with B's agent selected, its preview the
+screen B reads through the coordinator, labelled read-only; Alt+v switches it to the
+agent's chat.
 """
 import contextlib
 import json
@@ -161,8 +162,9 @@ def main():
                     return lines[at + 1]
             return None
         # Each chat names its worker once the coordinator's app has bound it.
-        listed = chooser.until(lambda text: (row_of(text, 'b-project') or '').endswith(' b')
-                               and (row_of(text, 'a-project') or '').endswith(' a'),
+        # The worker's name, then the row's age or last words.
+        listed = chooser.until(lambda text: re.search(r'  b(\s|$)', row_of(text, 'b-project') or '')
+                               and re.search(r'  a(\s|$)', row_of(text, 'a-project') or ''),
                                'Chats did not list both workers\' chats, each naming its worker')
         row = row_of(listed, 'b-project')
         digit = re.match(r'^\s*(\d)', row).group(1)
@@ -183,6 +185,14 @@ def main():
             b'hello from a' not in (workers['a']['fixtures'] / f'input-{agents["a"]["pid"]}').read_bytes()
         print('PASS the chooser lists B\'s chat with its worker, and a message sent there reaches B\'s agent '
               'once and is answered')
+
+        # Ctrl+o on B's chat: the switcher, B's agent selected, its screen read-only in the preview.
+        chooser.keys('C-o')
+        chooser.until(lambda text: 'VENDETTA' in text and 'Screen · read-only' in text and 'FIXTURE READY' in text,
+                      lambda: f'Ctrl+o did not show B\'s agent\'s screen: {log("a")}')
+        print('PASS Ctrl+o on another worker\'s chat shows its agent\'s screen, read-only, in the switcher')
+        chooser.keys('C-g')
+        chooser.shows('Enter to write a message', description='Ctrl+g did not go back to Chats')
 
         # Ctrl+g: in the switcher, B's agent shows the screen B reads, read-only, and Alt+v its chat.
         chooser.keys('C-g')

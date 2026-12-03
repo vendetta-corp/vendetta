@@ -204,7 +204,7 @@ restarts too, and its row says "Draft:". Up in an empty message box brings back
 what you sent in that chat; Ctrl+z undoes, Ctrl+u at a line's start joins it to the
 line above, and Alt+e gives a long message the chat's full height. Agents in the switcher show their chat's unread replies beside their titles once Chats has connected. Ctrl+x interrupts a running turn or
 stops an idle agent, F2 renames, Delete deletes, Ctrl+o opens the agent's
-terminal pane, and `?` lists every key. `n` starts a new agent in the
+terminal pane (another worker's or a sandbox's agent: its screen, read-only, in the switcher), and `?` lists every key. `n` starts a new agent in the
 selected project. `vendetta tui --chats`, or `start = "chats"` under `[tui]`,
 opens the chooser on Chats.
 
