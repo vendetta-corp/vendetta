@@ -476,7 +476,8 @@ impl ChatView {
         let ui = self.model.ui(topic);
         let draft = ui.draft.clone();
         let reply = ui.reply_to.clone();
-        self.composer.set_text(&draft);
+        let mentioned = ui.mentioned.clone();
+        self.composer.restore(&draft, mentioned);
         self.composer.reply_to = reply;
         self.composer_topic = Some(topic.to_owned());
         self.generation += 1;
@@ -491,18 +492,38 @@ impl ChatView {
         if let Some(topic) = self.composer_topic.take() {
             let text = self.composer.text().to_owned();
             let reply = self.composer.reply_to.clone();
-            self.remember_draft(&topic, &text);
+            let mentioned = self.composer.mentioned().to_vec();
+            self.remember_draft(&topic);
             self.drafts.save(true);
             let ui = self.model.ui(&topic);
             ui.draft = text;
             ui.reply_to = reply;
+            ui.mentioned = mentioned;
         }
     }
 
-    /// Keeps a chat's draft for the next run.
-    fn remember_draft(&mut self, topic: &str, text: &str) {
+    /// Keeps the composer's draft, its reply and what it names, as `topic`'s
+    /// for the next run.
+    fn remember_draft(&mut self, topic: &str) {
+        let draft = drafts::Draft {
+            text: self.composer.text().to_owned(),
+            reply_to: self.composer.reply_to.clone(),
+            mentions: self
+                .composer
+                .mentioned()
+                .iter()
+                .map(|m| (m.kind.to_owned(), m.id.clone(), m.name.clone()))
+                .collect(),
+        };
         if let Some(chat) = self.model.topic(topic) {
-            self.drafts.set(drafts::key(chat), text);
+            self.drafts.set(drafts::key(chat), draft);
+        }
+    }
+
+    /// Drops `topic`'s kept draft, as it went.
+    fn forget_draft(&mut self, topic: &str) {
+        if let Some(chat) = self.model.topic(topic) {
+            self.drafts.set(drafts::key(chat), drafts::Draft::default());
         }
     }
 
@@ -511,24 +532,39 @@ impl ChatView {
         if self.drafts.kept.is_empty() {
             return;
         }
-        let found: Vec<(String, String)> = self
+        let found: Vec<(String, drafts::Draft)> = self
             .model
             .chat
             .state
             .topics
             .values()
-            .filter_map(|t| Some((t.id.clone(), self.drafts.get(&drafts::key(t))?.to_owned())))
+            .filter_map(|t| Some((t.id.clone(), self.drafts.get(&drafts::key(t))?.clone())))
             .collect();
-        for (topic, text) in found {
+        for (topic, draft) in found {
+            let mentioned: Vec<composer::Mention> = draft
+                .mentions
+                .iter()
+                .filter_map(|(kind, id, name)| {
+                    Some(composer::Mention {
+                        kind: composer::Mention::kind_of(kind)?,
+                        id: id.clone(),
+                        name: name.clone(),
+                        details: Vec::new(),
+                    })
+                })
+                .collect();
             if self.composer_topic.as_deref() == Some(topic.as_str()) {
                 if self.composer.text().is_empty() {
-                    self.composer.set_text(&text);
+                    self.composer.restore(&draft.text, mentioned);
+                    self.composer.reply_to = draft.reply_to;
                 }
                 continue;
             }
             let ui = self.model.ui(&topic);
             if ui.draft.is_empty() {
-                ui.draft = text;
+                ui.draft = draft.text;
+                ui.reply_to = draft.reply_to;
+                ui.mentioned = mentioned;
             }
         }
     }
@@ -536,8 +572,7 @@ impl ChatView {
     /// Writes the drafts at once, as the chooser closes.
     pub(crate) fn save_drafts(&mut self) {
         if let Some(topic) = self.composer_topic.clone() {
-            let text = self.composer.text().to_owned();
-            self.remember_draft(&topic, &text);
+            self.remember_draft(&topic);
         }
         self.drafts.save(true);
     }
@@ -621,8 +656,7 @@ impl ChatView {
         if self.focus == Focus::Composer
             && let Some(topic) = self.composer_topic.clone()
         {
-            let text = self.composer.text().to_owned();
-            self.remember_draft(&topic, &text);
+            self.remember_draft(&topic);
             self.drafts.save(false);
         }
     }
@@ -1139,8 +1173,7 @@ impl ChatView {
                     self.model.ask_tasks();
                 }
                 if let Some(topic) = self.composer_topic.clone() {
-                    let text = self.composer.text().to_owned();
-                    self.remember_draft(&topic, &text);
+                    self.remember_draft(&topic);
                     self.drafts.save(false);
                 }
             }
@@ -1251,11 +1284,12 @@ impl ChatView {
         }
         self.composer.set_text("");
         self.composer.reply_to = None;
-        self.remember_draft(&topic, "");
+        self.forget_draft(&topic);
         self.drafts.save(true);
         let ui = self.model.ui(&topic);
         ui.draft.clear();
         ui.reply_to = None;
+        ui.mentioned.clear();
         ui.view.scroll = 0;
         ui.view.selected = None;
         self.generation += 1;

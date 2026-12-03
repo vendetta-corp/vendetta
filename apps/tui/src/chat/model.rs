@@ -24,6 +24,8 @@ pub(crate) struct ChatUi {
     pub draft: String,
     /// The message the composer replies to, and its quote.
     pub reply_to: Option<(String, String)>,
+    /// What the draft names with @.
+    pub mentioned: Vec<super::composer::Mention>,
     /// How many of the newest rows the transcript shows.
     pub window: usize,
 }

@@ -75,8 +75,8 @@ Rust with tests, never into `apps/tui`; only drawing and keys are the chooser's 
   loop (PNG, JPEG via `zune-jpeg`, WebP), shrunk to 480 px, sent once as a `U=1` virtual
   placement, and drawn as Unicode placeholder cells. Elsewhere, and in a panel narrower than
   the image, they are their 🖼 line.
-- Each chat's unsent draft is kept in `tui-drafts.json` in the state directory, mode
-  0600, as the apps keep theirs on the device: written while typing (at most every
+- Each chat's unsent draft, with the message it replies to and what it names with @, is
+  kept in `tui-drafts.json` in the state directory, mode 0600, as the apps keep theirs on the device: written while typing (at most every
   2 s), on leaving a chat, and as the chooser closes; a send drops it. Only the owner's
   own unsent text goes there: the owner's unsent TUI drafts are the exception to never
   persisting prompts or messages (`tui-drafts.json`, 0600, owner 2026-12-03). Another

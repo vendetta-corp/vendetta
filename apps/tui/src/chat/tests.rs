@@ -625,21 +625,32 @@ fn a_draft_outlives_the_chooser_and_shows_on_its_row() {
         let mut view = view(&fixture("sync.json")[..1]);
         view.drafts = drafts::Drafts::at(path.clone());
         view.open_chat("t1");
-        press(&mut view, KeyCode::Enter);
+        // A reply naming someone with @.
+        drawn(&mut view, 120, 30);
+        press(&mut view, KeyCode::Up);
+        press(&mut view, KeyCode::Char('y'));
+        assert!(view.composer.reply_to.is_some());
+        typed(&mut view, "@");
+        drawn(&mut view, 120, 30);
+        press(&mut view, KeyCode::Tab);
         typed(&mut view, "half a thought");
+        assert!(!view.composer.references().is_empty());
         // Closing the chooser keeps it.
     }
-    assert_eq!(
-        drafts::Drafts::at(path.clone()).get("t1"),
-        Some("half a thought")
-    );
+    let kept = drafts::Drafts::at(path.clone()).get("t1").cloned().unwrap();
+    assert!(kept.text.ends_with("half a thought"), "{kept:?}");
+    assert!(kept.reply_to.is_some(), "{kept:?}");
+    assert_eq!(kept.mentions.len(), 1, "{kept:?}");
     let mut view = view(&fixture("sync.json")[..1]);
     view.drafts = drafts::Drafts::at(path.clone());
     view.rebuild();
     let screen = drawn(&mut view, 120, 20).join("\n");
-    assert!(screen.contains("Draft: half a thought"), "{screen}");
+    assert!(screen.contains("Draft: @"), "{screen}");
     view.open_chat("t1");
-    assert_eq!(view.composer.text(), "half a thought");
+    assert_eq!(view.composer.text(), kept.text);
+    // Its reply and what it named come back with it.
+    assert_eq!(view.composer.reply_to, kept.reply_to);
+    assert_eq!(view.composer.references().len(), 1);
     // Sent, it is no draft anywhere.
     press(&mut view, KeyCode::Enter);
     press(&mut view, KeyCode::Enter);
