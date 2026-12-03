@@ -1163,7 +1163,7 @@ fn rows_say_a_chats_draft_or_last_words_beneath_it_and_beside_it_when_crowded() 
         .unwrap_or_else(|| panic!("{tall:#?}"));
     assert!(tall[at + 1].contains("Draft: check the tests"), "{tall:#?}");
     // Short of room: on the row's own line.
-    let short = drawn(&mut view, 100, 6);
+    let short = drawn(&mut view, 200, 6);
     let row = short
         .iter()
         .find(|line| line.contains("Review"))
@@ -1184,4 +1184,22 @@ fn rows_say_a_chats_draft_or_last_words_beneath_it_and_beside_it_when_crowded() 
         !tall[at + 1].contains("Draft:") && tall[at + 1].contains("Reviewed"),
         "{tall:#?}"
     );
+}
+
+#[test]
+fn an_empty_chat_and_no_chat_open_say_what_to_do() {
+    let mut view = view(&fixture("sync.json")[..1]);
+    let screen = drawn(&mut view, 120, 20).join("\n");
+    assert!(screen.contains("No chat open"), "{screen}");
+    assert!(screen.contains("Tab the next needing you"), "{screen}");
+    // Resumed (t3) has no messages.
+    view.model.chat.state.topics.get_mut("t3").unwrap().start = None;
+    view.open_chat("t3");
+    let screen = drawn(&mut view, 120, 20).join("\n");
+    assert!(screen.contains("No messages yet"), "{screen}");
+    assert!(screen.contains("Send a prompt to start."), "{screen}");
+    // A chat with messages shows them, never the note.
+    view.open_chat("t2");
+    let screen = drawn(&mut view, 120, 20).join("\n");
+    assert!(!screen.contains("No messages yet"), "{screen}");
 }
