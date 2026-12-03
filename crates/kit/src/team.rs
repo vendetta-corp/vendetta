@@ -79,12 +79,16 @@ const CHAT: &str = ") [chat](";
 /// The line before the members still waiting on the manager
 /// (src/agents/relay.rs `WAITING_LINE`).
 const WAITING: &str = "Still waiting on you, idle since you were told:";
+/// How a reminder's line begins (src/agents/relay.rs `REMINDER_LINE`).
+const REMINDER: &str = "Reminder: ";
 
 /// The update as Markdown for the apps; none when the text is not one.
+/// Wording it does not know shows as the relay wrote it, never dropping the
+/// lines it can read.
 #[cfg_attr(feature = "ffi", uniffi::export(name = "team_shown"))]
 #[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen(js_name = teamShown))]
 pub fn shown(text: &str) -> Option<String> {
-    let (lead, rest) = text.split_once('\n')?;
+    let (lead, rest) = text.split_once('\n').unwrap_or((text, ""));
     if !lead.starts_with(LEAD) {
         return None;
     }
@@ -98,41 +102,50 @@ pub fn shown(text: &str) -> Option<String> {
             continue;
         }
         if let Some(quote) = line.strip_prefix("  >") {
-            let event = shown.last_mut()?;
-            event.push_str("\n>");
-            event.push_str(quote);
+            match shown.last_mut() {
+                Some(event) => {
+                    event.push_str("\n>");
+                    event.push_str(quote);
+                }
+                None => shown.push(format!(">{quote}")),
+            }
+        } else if let Some(reminder) = line.strip_prefix(REMINDER) {
+            // Its first sentence; the rest is what the manager must do.
+            let sentence = reminder
+                .split_once(". ")
+                .map_or(reminder, |(first, _)| first);
+            shown.push(format!("{REMINDER}{}.", sentence.trim_end_matches('.')));
         } else if line == WAITING {
             shown.push(line.to_owned());
-        } else if let Some(more) = line.strip_prefix("- And ") {
-            let (count, _) = more.split_once(" more events")?;
+        } else if let Some(count) = line
+            .strip_prefix("- And ")
+            .and_then(|more| more.split_once(" more events"))
+            .map(|(count, _)| count)
+        {
             shown.push(format!("And {count} more events."));
+        } else if let Some(member) = line.strip_prefix("- \"").and_then(member) {
+            shown.push(member);
         } else {
-            shown.push(member(line.strip_prefix("- \"")?)?);
+            shown.push(line.trim().to_owned());
         }
     }
     (!shown.is_empty()).then(|| shown.join("\n\n"))
 }
 
-/// `TITLE" (provider, project, key) [chat](LINK) EVENT` as one line.
+/// `TITLE" (provider, project, key, when) [chat](LINK) EVENT` as one line:
+/// the title linking to its chat, then the event in plain words.
 fn member(line: &str) -> Option<String> {
     let chat_at = line.find(CHAT)?;
     let title = &line[..line[..chat_at].rfind("\" (")?];
     let rest = &line[chat_at + CHAT.len()..];
     let (chat, event) = rest.split_once(')')?;
     let event = event.trim();
-    let words = if let Some(reply) = event.strip_prefix("finished its turn: [reply](") {
-        format!("finished its turn: [reply]({}", reply.trim_end())
-    } else if let Some(change) = event.strip_prefix("finished its turn. Change: [") {
-        format!("finished its turn. Change: [{}", change.trim_end())
+    let words = if event.starts_with("asks a question") {
+        "asks a question"
+    } else if event == "waits on a permission dialog only the owner can answer." {
+        "needs approval"
     } else {
-        match event {
-            "finished its turn." => "finished its turn".into(),
-            "waits on a permission dialog only the owner can answer." => "needs approval".into(),
-            "reported an error." => "reported an error".into(),
-            "exited." => "exited".into(),
-            _ if event.starts_with("asks a question") => "asks a question".into(),
-            _ => return None,
-        }
+        event.strip_suffix('.').unwrap_or(event)
     };
     // A title's brackets would end the link early.
     let title: String = title
@@ -144,6 +157,60 @@ fn member(line: &str) -> Option<String> {
         })
         .collect();
     Some(format!("[{title}]({chat}) {words}"))
+}
+
+/// One entry of an update in its shown form: a member's event, or a line
+/// of its own, each with the reply it quotes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Entry {
+    Member {
+        title: String,
+        chat: String,
+        /// The event, as Markdown: its reply's and change's links in it.
+        words: String,
+        quote: Option<String>,
+    },
+    Line {
+        text: String,
+        quote: Option<String>,
+    },
+}
+
+/// An update's shown form (what [`shown`] made) as its entries, for a client
+/// that draws it as a card.
+pub fn entries(shown: &str) -> Vec<Entry> {
+    shown
+        .split("\n\n")
+        .filter(|block| !block.trim().is_empty())
+        .map(|block| {
+            let mut lines = block.lines();
+            let head = lines.next().unwrap_or_default();
+            let quoted: Vec<&str> = lines
+                .map(|line| {
+                    let line = line.strip_prefix('>').unwrap_or(line);
+                    line.strip_prefix(' ').unwrap_or(line)
+                })
+                .collect();
+            let quote = (!quoted.is_empty()).then(|| quoted.join("\n"));
+            if let Some(rest) = head.strip_prefix('[')
+                && let Some((title, rest)) = rest.split_once("](")
+                && let Some((chat, words)) = rest.split_once(") ")
+                && chat.starts_with("vendetta://conversation/")
+            {
+                Entry::Member {
+                    title: title.to_owned(),
+                    chat: chat.to_owned(),
+                    words: words.to_owned(),
+                    quote,
+                }
+            } else {
+                Entry::Line {
+                    text: head.to_owned(),
+                    quote,
+                }
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -185,5 +252,36 @@ mod tags {
         assert_eq!(name.chars().count(), NAME_LIMIT);
         assert!(name.ends_with('…'));
         assert_eq!(shortened("Docs lead ", 4), "Doc…");
+    }
+}
+
+#[cfg(test)]
+mod cards {
+    use super::*;
+
+    #[test]
+    fn a_shown_update_reads_back_as_member_rows_and_lines() {
+        let text = "Vendetta team update: x\nReminder: you have not acted on these members since their team update. Act now.\n\n- \"Deploy [1]\" (claude, p, k, just now) [chat](vendetta://conversation/a) finished its turn; 2 background jobs still running: [reply](vendetta://conversation/a/reply/b)\n  > First line.\n  >\n  > Second line.\n- odd line";
+        let shown = shown(text).unwrap();
+        assert_eq!(
+            entries(&shown),
+            vec![
+                Entry::Line {
+                    text: "Reminder: you have not acted on these members since their team update."
+                        .into(),
+                    quote: None,
+                },
+                Entry::Member {
+                    title: "Deploy (1)".into(),
+                    chat: "vendetta://conversation/a".into(),
+                    words: "finished its turn; 2 background jobs still running: [reply](vendetta://conversation/a/reply/b)".into(),
+                    quote: Some("First line.\n\nSecond line.".into()),
+                },
+                Entry::Line {
+                    text: "- odd line".into(),
+                    quote: None,
+                },
+            ]
+        );
     }
 }
