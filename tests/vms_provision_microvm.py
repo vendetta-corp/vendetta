@@ -12,8 +12,8 @@ as root, `destroy`. A 2 GiB budget refuses a base. Teardown removes every unit, 
 volume, base, and image it made, and asserts its `[vms] dir` held nothing else.
 
 Skipped, with the reason, without a writable /dev/kvm, cloud-hypervisor-static, passt,
-Podman, a systemd user manager, or the image's binaries (tests/fixtures/sandbox_build.py,
-which builds vendetta-guest and vendetta-provision-podman beside the sandbox's).
+Podman, a systemd user manager, or the sandbox image's binaries (tests/fixtures/sandbox_build.py);
+it builds vendetta-guest and vendetta-provision-podman on the image's Debian the same way.
 VENDETTA_TEST_MICROVM_IMAGE and VENDETTA_TEST_MICROVM_HOST_IMAGE name prebuilt images
 instead, which it keeps.
 """
@@ -27,12 +27,11 @@ import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from fixtures import build  # noqa: E402
+from fixtures import build, sandbox_build  # noqa: E402
 
 PROVISIONER = build.BIN / 'vendetta-provision-microvm'
-SANDBOX_BIN = Path(os.environ.get('VENDETTA_SANDBOX_BIN') or build.ROOT / 'target/sandbox/bin')
-CONTEXT_BINARIES = ('vendetta', 'vendetta-terminal-tmux', 'vendetta-diff', 'vendetta-apps',
-                    'vendetta-harness-claude', 'vendetta-guest', 'vendetta-provision-podman')
+# The VM stages' own binaries, beside the sandbox's (`[before] sandbox`).
+VM_BINARIES = {'vendetta-guest': 'vendetta-vm', 'vendetta-provision-podman': 'vendetta-provision-podman'}
 START_S = int(os.environ.get('VENDETTA_TEST_MICROVM_START_MS', '10000')) / 1000
 PREFIX = f'vt-mvm-{os.getpid()}'
 CODE = 'ENROLLCODE-' + os.urandom(8).hex()
@@ -87,21 +86,41 @@ class Provisioner:
         return answer['error']
 
 
+def vm_binaries():
+    """vendetta-guest and vendetta-provision-podman, built on the image's Debian as the
+    sandbox's binaries are (tests/fixtures/sandbox_build.py)."""
+    target = sandbox_build.TARGET
+    cargo_home = target / 'cargo-home'
+    cargo_home.mkdir(parents=True, exist_ok=True)
+    packages = [arg for name, package in VM_BINARIES.items() for arg in ('-p', package, '--bin', name)]
+    subprocess.run([
+        'podman', 'run', '--rm',
+        '-v', f'{build.ROOT}:/src:ro', '-v', f'{target}:/target', '-v', f'{cargo_home}:/cargo',
+        '-e', 'CARGO_TARGET_DIR=/target', '-e', 'CARGO_HOME=/cargo',
+        '-e', 'PATH=/usr/local/cargo/bin:/usr/bin:/bin',
+        '-w', '/src', sandbox_build.base(),
+        'cargo', 'build', '--profile', 'itest', '--locked', *packages,
+    ], check=True)
+    return {name: target / 'itest' / name for name in VM_BINARIES}
+
+
 def context(scratch):
     """The build context the core's `image build --local` gives, with the VM stages' binaries."""
-    # Each built in the image's Debian, not linked to this host's build.
-    missing = [name for name in CONTEXT_BINARIES
-               if not (SANDBOX_BIN / name).is_file() or (SANDBOX_BIN / name).is_symlink()]
+    missing = [name for name in sandbox_build.IMAGE_BINARIES
+               if not (sandbox_build.SANDBOX_BIN / name).is_file()]
     if missing:
         skip(f'{", ".join(missing)} not built for the image: python3 tests/fixtures/sandbox_build.py')
     dockerfile = (build.ROOT / 'integrations/sandbox/Dockerfile').read_text()
     if ' AS guest' not in dockerfile or ' AS host' not in dockerfile:
         skip('integrations/sandbox/Dockerfile has no guest and host stages')
     folder = scratch / 'context'
-    shutil.copytree(build.ROOT / 'integrations/sandbox', folder / 'integrations/sandbox')
+    (folder / 'integrations/sandbox').mkdir(parents=True)
     shutil.copy(build.ROOT / 'integrations/sandbox/Dockerfile', folder / 'Dockerfile')
-    for name in CONTEXT_BINARIES:
-        shutil.copy(SANDBOX_BIN / name, folder / name)
+    shutil.copy(build.ROOT / 'integrations/sandbox/entrypoint.sh', folder / 'integrations/sandbox/entrypoint.sh')
+    for name in sandbox_build.IMAGE_BINARIES:
+        shutil.copy(sandbox_build.SANDBOX_BIN / name, folder / name)
+    for name, path in vm_binaries().items():
+        shutil.copy(path, folder / name)
     return folder
 
 
