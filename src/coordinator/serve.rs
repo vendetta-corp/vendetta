@@ -133,9 +133,6 @@ impl Connection {
 
 pub fn run() -> Result<()> {
     vendetta_protocol::exit_on_panic();
-    // Before its config is read: old names first, then the tools plugin.
-    crate::migrate::on_start(None, true);
-    crate::tools::migrate::on_start(None, true);
     let config = super::Config::load(&super::config_path())?;
     let state = super::state_directory();
     std::fs::DirBuilder::new()

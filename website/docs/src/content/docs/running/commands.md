@@ -24,7 +24,7 @@ Every command of the `vendetta` binary, for whoever runs it or scripts it. This 
 | Command | What it does |
 | --- | --- |
 | [`vendetta snapshot`](#vendetta-snapshot) | Print a live snapshot as JSON |
-| [`vendetta migrate`](#vendetta-migrate) | Move configs and stored state onto this install's names. The worker and the coordinator run it at start; a second run changes nothing |
+| [`vendetta migrate`](#vendetta-migrate) | Move configs and stored state onto this install's names. Every other command runs it first; a second run changes nothing |
 | [`vendetta agent`](#vendetta-agent) | Control other agents through the Vendetta worker |
 | [`vendetta service`](#vendetta-service) | Services plugins serve: list them, or call one's method through the worker |
 | [`vendetta master-start`](#vendetta-master-start) | Start the configured Master through the shared guarded managed launcher |
@@ -72,7 +72,7 @@ vendetta snapshot [OPTIONS]
 
 ## `vendetta migrate`
 
-Move configs and stored state onto this install's names. The worker and the coordinator run it at start; a second run changes nothing
+Move configs and stored state onto this install's names. Every other command runs it first; a second run changes nothing
 
 ```text
 vendetta migrate [OPTIONS]
