@@ -230,7 +230,10 @@ pub(crate) fn assign(values: &mut Vec<Value>) -> Sandboxes {
             .collect();
         let conversation_key = value["conversation_key"]
             .as_str()
-            .filter(|key| sandbox_like(key))
+            .filter(|key| match &worker {
+                Some(_) => vendetta_protocol::worker_identity(key).is_some(),
+                None => sandbox_like(key),
+            })
             .unwrap_or(&key)
             .to_owned();
         let handle = handle(&key);
@@ -671,9 +674,10 @@ mod tests {
         .unwrap();
         let worker = json!({"id": id, "name": "vm", "pid": 1339509, "pane": "%0", "window": "@0",
             "session": "$0"});
+        let conversation = vendetta_protocol::worker_key(id, &inner(77)).unwrap();
         let mut values = vec![
             json!({"provider": "claude", "pid": 0, "pane": "", "project": "shop", "process_key": own,
-                "worker": worker}),
+                "conversation_key": conversation, "worker": worker}),
             json!({"provider": "claude", "pid": 0, "pane": "", "project": "groceries", "process_key": sandboxd,
                 "worker": worker, "sandbox": {"name": "groceries", "state": "running", "pid": 170,
                 "pane": "%3", "window": "@1", "session": "$0", "host_pane": null}}),
@@ -692,10 +696,17 @@ mod tests {
             sandboxes[&(values[1]["pid"].as_u64().unwrap() as u32)].name,
             "groceries"
         );
-        assert_eq!(
-            sandboxes[&(values[0]["pid"].as_u64().unwrap() as u32)].state,
-            SandboxState::Running
-        );
+        let own = &sandboxes[&(values[0]["pid"].as_u64().unwrap() as u32)];
+        assert_eq!(own.state, SandboxState::Running);
+        // Its chat is found by its own wrapped conversation key; it has a pane there.
+        assert_eq!(own.conversation_key, conversation);
+        assert!(!own.paneless);
+        // One in no pane on its worker has no screen to read.
+        let mut paneless = vec![json!({"provider": "claude", "pid": 0, "pane": "",
+            "process_key": vendetta_protocol::worker_key(id, &inner(5)).unwrap(),
+            "worker": {"id": id, "name": "vm", "pane": ""}})];
+        let sandboxes = assign(&mut paneless);
+        assert!(sandboxes.values().all(|agent| agent.paneless));
     }
 
     #[test]

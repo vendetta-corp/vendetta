@@ -272,8 +272,10 @@ listen = "{relay_socket}"
             print('PASS the sandbox agent is listed under its project with the badge, live in the history')
 
             select_agent(title)
-            shown(lambda s: 'SYNTHETIC REPLY' in s and 'hello sandbox' in s, 'the preview to show the sandbox agent\'s screen')
-            print('PASS the read-only preview shows the agent\'s screen from its sandbox')
+            shown(lambda s: 'SYNTHETIC REPLY' in s and 'hello sandbox' in s
+                  and 'Screen · read-only · Alt+v chat' in s,
+                  'the preview to show the sandbox agent\'s screen, labelled read-only')
+            print('PASS the read-only preview shows the agent\'s screen from its sandbox, labelled read-only')
 
             key('S-Enter')
             shown(lambda s: 'not in sandboxes yet' in s, 'the preview key to say typing is not in sandboxes yet')
