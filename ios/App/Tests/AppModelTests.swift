@@ -1887,6 +1887,44 @@ final class AppModelTests: XCTestCase {
         XCTAssertNil(model.state.topics["t-running"]?.stoppingMs)
     }
 
+    func testAChatWhoseHistoryFailedRetriesAndGetsItsMessages() async throws {
+        defer {
+            MockSocket.historyFailed = [:]
+            MockSocket.historyRetries = []
+            MockSocket.historyRetryFails = false
+            MockSocket.historyRetryTakes = 1_500_000_000
+        }
+        MockSocket.historyFailed = ["t-docs": "failed"]
+        MockSocket.historyRetries = []
+        MockSocket.historyRetryFails = true
+        MockSocket.historyRetryTakes = 300_000_000
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        // Its history could not be read: the topic says so, and it has no messages.
+        XCTAssertEqual(model.state.topics["t-docs"]?.history, .failed)
+        XCTAssertNil(model.state.topics["t-running"]?.history)
+        XCTAssertTrue(model.feed("t-docs").messages.isEmpty)
+        // Retry sends `retry_history`; it reads `retrying`, then `failed` again.
+        model.retryHistory("t-docs")
+        let sent = await wait { MockSocket.historyRetries == ["t-docs"] }
+        XCTAssertTrue(sent)
+        let tried = await wait { model.state.topics["t-docs"]?.history == .retrying }
+        XCTAssertTrue(tried)
+        let failedAgain = await wait { model.state.topics["t-docs"]?.history == .failed }
+        XCTAssertTrue(failedAgain)
+        XCTAssertTrue(model.feed("t-docs").messages.isEmpty)
+        // Retried again and read: its messages arrive and `history` goes.
+        MockSocket.historyRetryFails = false
+        model.retryHistory("t-docs")
+        let retrying = await wait { model.state.topics["t-docs"]?.history == .retrying }
+        XCTAssertTrue(retrying)
+        let read = await wait { model.state.topics["t-docs"]?.history == nil }
+        XCTAssertTrue(read)
+        XCTAssertFalse(model.feed("t-docs").messages.isEmpty)
+        XCTAssertEqual(MockSocket.historyRetries, ["t-docs", "t-docs"])
+    }
+
     func testRestartClearsAnOlderBuildAndAsksBeforeForcingABusyAgent() async throws {
         defer { MockSocket.restarted = [:] }
         let model = model()

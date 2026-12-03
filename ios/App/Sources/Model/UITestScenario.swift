@@ -394,6 +394,19 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     static let stubborn = "t-payments"
     /// Chats whose agent runs an older build of its harness, until restarted.
     static let staleBuilds: [String: JSON] = ["t-checklist": ["running": "2.1.330", "installed": "2.1.331"]]
+    /// Chats whose history read failed (`MUX_HISTORY_FAILED=t-docs,…`), `failed`
+    /// or `retrying`, until a Retry reads it: they show none of their messages
+    /// but the newest `MUX_HISTORY_KEEP` (0) meanwhile.
+    nonisolated(unsafe) static var historyFailed: [String: String] = Dictionary(
+        uniqueKeysWithValues: (ProcessInfo.processInfo.environment["MUX_HISTORY_FAILED"] ?? "")
+            .split(separator: ",").map { (String($0), "failed") })
+    nonisolated(unsafe) static var historyKept = Int(ProcessInfo.processInfo.environment["MUX_HISTORY_KEEP"] ?? "") ?? 0
+    /// A Retry's read fails again (`MUX_HISTORY_RETRY=fail`).
+    nonisolated(unsafe) static var historyRetryFails = ProcessInfo.processInfo.environment["MUX_HISTORY_RETRY"] == "fail"
+    /// How long a Retry's read takes, in nanoseconds (`MUX_HISTORY_RETRY_MS`, 1500).
+    nonisolated(unsafe) static var historyRetryTakes = UInt64(ProcessInfo.processInfo.environment["MUX_HISTORY_RETRY_MS"] ?? "").map { $0 * 1_000_000 } ?? 1_500_000_000
+    /// The chats each `retry_history` named, in turn.
+    nonisolated(unsafe) static var historyRetries: [String] = []
     /// Chats the restart action restarted: whether each was forced.
     nonisolated(unsafe) static var restarted: [String: Bool] = [:]
     /// How many times the app read `history`.
@@ -1481,6 +1494,26 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 "type": "older_result", "request": frame["request"], "topic": frame["topic"], "before": frame["before"],
                 "messages": .array(Array(held.suffix(limit))), "more": .bool(held.count > limit),
             ])
+        case "retry_history":
+            // As the server: `retrying` at once, then the messages and no `history`, or `failed` again.
+            let topic = frame["topic"].string ?? ""
+            Self.historyRetries.append(topic)
+            guard Self.historyFailed[topic] == "failed" else { break }
+            Self.historyFailed[topic] = "retrying"
+            if let changed = topicJSON(topic) { event(["type": "topic", "topic": changed]) }
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: Self.historyRetryTakes)
+                guard Self.historyFailed[topic] == "retrying" else { return }
+                if Self.historyRetryFails {
+                    Self.historyFailed[topic] = "failed"
+                } else {
+                    Self.historyFailed[topic] = nil
+                    for message in self.snapshot()["messages"].array ?? [] where message["topic"].string == topic {
+                        self.event(["type": "message", "message": message])
+                    }
+                }
+                if let changed = self.topicJSON(topic) { self.event(["type": "topic", "topic": changed]) }
+            }
         case "ping":
             push(["type": "pong"])
         case "read":

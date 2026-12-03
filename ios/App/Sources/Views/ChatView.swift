@@ -144,6 +144,10 @@ struct ChatView: View {
                 // The tracker keeps the end, or the row the reader reads, in place as
                 // rows above settle from their estimated heights.
                 LazyVStack(spacing: 2) {
+                    // Its history could not be read: said above what it has, never an empty chat.
+                    if let info, let history = info.history, !messages.isEmpty {
+                        ChatHistoryRow(history: history) { model.retryHistory(info.id) }
+                    }
                     if drawn.earlier {
                         Button {
                             shown = window + Self.page
@@ -158,7 +162,10 @@ struct ChatView: View {
                         // Vendetta holds older ones: they load as the reader reaches the top.
                         OlderRow(loading: model.loadingOlder(topic))
                     }
-                    if messages.isEmpty, let topic, model.awaitingHistory.contains(topic) {
+                    if messages.isEmpty, let info, let history = info.history {
+                        ChatHistoryUnavailable(history: history) { model.retryHistory(info.id) }
+                            .padding(.top, 80)
+                    } else if messages.isEmpty, let topic, model.awaitingHistory.contains(topic) {
                         ProgressView("Loading history")
                             .padding(.top, 120)
                     } else if messages.isEmpty && starting {
@@ -1705,6 +1712,65 @@ private struct OlderRow: View {
         .frame(maxWidth: .infinity, minHeight: 36)
         .accessibilityHidden(!loading)
         .accessibilityIdentifier("older-messages")
+    }
+}
+
+/// A chat with no messages whose history could not be read: says so with
+/// Retry, or that it is read again.
+private struct ChatHistoryUnavailable: View {
+    let history: WireTopicHistory
+    let retry: () -> Void
+
+    var body: some View {
+        switch history {
+        case .failed:
+            ContentUnavailableView {
+                Label(ChatHistoryRow.failed, systemImage: "exclamationmark.triangle")
+                    .accessibilityIdentifier("chat-history-failed")
+            } description: {
+                Text("Vendetta reads it again on its own.")
+            } actions: {
+                Button("Retry", action: retry)
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("chat-history-retry")
+            }
+        case .retrying:
+            ProgressView("Loading history")
+                .padding(.top, 40)
+                .accessibilityIdentifier("chat-history-retrying")
+        }
+    }
+}
+
+/// Above a chat's messages, while its history could not be read: says so
+/// with Retry, or that it is read again.
+private struct ChatHistoryRow: View {
+    static let failed = "Couldn't load this chat's history"
+    let history: WireTopicHistory
+    let retry: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            switch history {
+            case .failed:
+                Image(systemName: "exclamationmark.triangle").foregroundStyle(Quiet.muted)
+                Text(Self.failed).font(Quiet.Fonts.meta).foregroundStyle(Quiet.ink2)
+                    .accessibilityIdentifier("chat-history-failed")
+                Spacer(minLength: 8)
+                Button("Retry", action: retry)
+                    .font(Quiet.Fonts.chip)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .accessibilityIdentifier("chat-history-retry")
+            case .retrying:
+                ProgressView().controlSize(.small)
+                Text("Loading history").font(Quiet.Fonts.meta).foregroundStyle(Quiet.muted)
+                    .accessibilityIdentifier("chat-history-retrying")
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(.horizontal, 4)
+        .frame(maxWidth: .infinity, minHeight: 44)
     }
 }
 

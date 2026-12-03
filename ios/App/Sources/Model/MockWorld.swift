@@ -206,6 +206,8 @@ extension MockSocket {
         if id == ProcessInfo.processInfo.environment["MUX_TURN_STARTED"], topic["state"] == "running" {
             topic["turn_started_ms"] = .number((Date().timeIntervalSince1970 * 1000).rounded() - 15 * 60_000)
         }
+        // Its history could not be read (MUX_HISTORY_FAILED), until a Retry reads it.
+        if let history = historyFailed[id] { topic["history"] = .string(history) }
         // Its agent ran on after the owner's Stop.
         if let since = stoppingSince[id], topic["state"] != "exited" { topic["stopping_ms"] = .number(since) }
         if let pins = pins[id], !pins.isEmpty { topic["pins"] = .array(pins) }
@@ -569,6 +571,12 @@ extension MockSocket {
         }
         if !Self.windowed.isEmpty {
             all = all.filter { Self.windowed[$0["topic"].string ?? ""] == nil } + Self.windowed.values.flatMap { $0 }
+        }
+        // A chat whose history could not be read has only its newest few.
+        for topic in Self.historyFailed.keys {
+            let held = all.filter { $0["topic"].string == topic }.sorted { ($0["ts"].number ?? 0) < ($1["ts"].number ?? 0) }
+            let dropped = Set(held.dropLast(Self.historyKept).compactMap { $0["id"].string })
+            all.removeAll { $0["topic"].string == topic && dropped.contains($0["id"].string ?? "") }
         }
         snapshot["messages"] = .array(all)
         snapshot["older"] = .array(Self.olderHeld.filter { !$0.value.isEmpty }.keys.sorted().map(JSON.string))
