@@ -9,7 +9,7 @@ use super::markdown::{clip, dim};
 use crate::dialog::{BLUE, FG, SURFACE};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Frame;
-use ratatui::layout::Rect;
+use ratatui::layout::{Position, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
@@ -333,9 +333,16 @@ impl Composer {
             .collect()
     }
 
-    pub(crate) fn draw(&self, frame: &mut Frame, area: Rect, commands: &[(String, String)]) {
+    /// The box in `area`; where its cursor goes, for the caller to show
+    /// only while the box has the keys.
+    pub(crate) fn draw(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        commands: &[(String, String)],
+    ) -> Option<Position> {
         if area.width < 4 || area.height == 0 {
-            return;
+            return None;
         }
         let width = usize::from(area.width);
         let mut lines = vec![Line::styled("─".repeat(width), dim())];
@@ -378,10 +385,8 @@ impl Composer {
         frame.render_widget(Paragraph::new(lines), area);
         let y = area.y + (head + cursor_row - first) as u16;
         let x = area.x + 2 + cursor_column.min(inner) as u16;
-        if y < area.bottom() {
-            frame.set_cursor_position((x.min(area.right().saturating_sub(1)), y));
-        }
         self.draw_menu(frame, area, commands);
+        (y < area.bottom()).then(|| Position::new(x.min(area.right().saturating_sub(1)), y))
     }
 
     /// The matching commands above the box, the highlighted one marked.
@@ -475,7 +480,7 @@ mod tests {
             .draw(|frame| {
                 let box_height = composer.height(width, height * 3);
                 let area = Rect::new(0, height - box_height, width, box_height);
-                composer.draw(frame, area, commands);
+                let _ = composer.draw(frame, area, commands);
             })
             .unwrap();
         let buffer = terminal.backend().buffer();

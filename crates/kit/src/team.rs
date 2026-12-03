@@ -3,7 +3,8 @@
 //! members (`src/relay.rs`, `notice`), as the apps show it: one line per
 //! member with its name linking to its chat, the event in plain words, and
 //! its reply's link, then the quote; no preamble, provider, project, or
-//! conversation key. The manager gets the prompt unchanged.
+//! conversation key. The manager gets the prompt unchanged. Wording it does
+//! not know shows as the relay wrote it, beside the lines it can read.
 
 /// How many characters of a manager's name a member's tag keeps.
 pub const NAME_LIMIT: usize = 24;
@@ -83,8 +84,6 @@ const WAITING: &str = "Still waiting on you, idle since you were told:";
 const REMINDER: &str = "Reminder: ";
 
 /// The update as Markdown for the apps; none when the text is not one.
-/// Wording it does not know shows as the relay wrote it, never dropping the
-/// lines it can read.
 #[cfg_attr(feature = "ffi", uniffi::export(name = "team_shown"))]
 #[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen(js_name = teamShown))]
 pub fn shown(text: &str) -> Option<String> {

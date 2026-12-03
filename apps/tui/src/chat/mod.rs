@@ -1284,6 +1284,12 @@ impl ChatView {
         Line::from(spans)
     }
 
+    /// Whether the terminal's cursor shows: only in the message box being
+    /// written in, never over its idle hint.
+    fn shows_cursor(&self) -> bool {
+        self.focus == Focus::Composer
+    }
+
     fn hints(&self) -> String {
         match self.focus {
             Focus::Composer => "Enter send · Alt+Enter new line · Ctrl+Enter/Alt+Q queue · Esc leave".into(),
@@ -1357,7 +1363,11 @@ impl ChatView {
                 }
                 let empty: Vec<(String, String)> = Vec::new();
                 let commands = self.model.commands.get(&topic.id).unwrap_or(&empty);
-                self.composer.draw(frame, area, commands);
+                let cursor = self.composer.draw(frame, area, commands);
+                // The terminal's cursor only in a box that takes the keys.
+                if let Some(at) = cursor.filter(|_| self.shows_cursor()) {
+                    frame.set_cursor_position(at);
+                }
                 if self.focus == Focus::Composer
                     && let Some((_, typing)) = &self.panel_hint
                 {

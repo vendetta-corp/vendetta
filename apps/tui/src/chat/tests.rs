@@ -86,9 +86,12 @@ fn a_digit_opens_its_row_and_the_composer_sends_to_the_open_chat() {
     press(&mut view, KeyCode::Char('2'));
     assert_eq!(view.model.open.as_deref(), Some("t1"));
     assert_eq!(view.focus, Focus::Chat);
+    // The cursor stays hidden over the idle box's hint.
+    assert!(!view.shows_cursor());
     view.model.outbox.clear();
     press(&mut view, KeyCode::Enter);
     assert_eq!(view.focus, Focus::Composer);
+    assert!(view.shows_cursor());
     typed(&mut view, "go on");
     press(&mut view, KeyCode::Enter);
     let send = &view.model.outbox[0];
