@@ -5,12 +5,21 @@ edition = "2024"
 description = "Sandboxes and hosts as VMs: a full VM under libvirt's session (QEMU/KVM)"
 license = "AGPL-3.0-only"
 
+[lib]
+path = "src/lib.rs"
+
 [[bin]]
 name = "vendetta-provision-vm"
 path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
+libc.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 vendetta-provision = { path = "../../crates/provision" }
+vendetta-provision-docker = { path = "../provision-docker" }
 vendetta-vm = { path = "../../crates/vm" }
+
+[dev-dependencies]
+tempfile.workspace = true
