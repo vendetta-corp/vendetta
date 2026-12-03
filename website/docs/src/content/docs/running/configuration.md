@@ -184,6 +184,31 @@ filter = ["f"]
 switch = ["t"]
 ```
 
+### Chat shortcuts
+
+The Chats view's keys, and the switcher's chat (Alt+v), go under `[tui.keys.chat]` by
+the action names its `?` lists. A letter's case is its Shift, and Mod is Ctrl. Moving
+through a chat acts only outside the message box, so a key the box uses for editing,
+such as Ctrl+U, keeps that meaning while you type. A key another chat action already
+takes is refused, and so is 1–9. Help and the footer show your bindings, and
+`[tui.profiles.NAME]` may set its own.
+
+| Action | Moves | Default |
+|---|---|---|
+| `scrollUp`, `scrollDown` | a page | PageUp, PageDown |
+| `halfPageUp`, `halfPageDown` | half a page | none |
+| `lineUp`, `lineDown` | a line | none |
+| `top`, `bottom` | to the oldest or newest message | Home, End |
+| `selectPrevious`, `selectNext` | to the previous or next message | Up and k, Down and j |
+
+Scroll half a page with Ctrl+U and Ctrl+D:
+
+```toml
+[tui.keys.chat]
+halfPageUp = ["Ctrl+u"]
+halfPageDown = ["Ctrl+d"]
+```
+
 ## Secrets
 
 A credential may come from your password manager through the worker, wherever a plugin

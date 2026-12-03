@@ -182,7 +182,8 @@ not be told; the footer says why.
 Hints count from the selected row (`relative_jumps`) and, by default, only select;
 press Enter to open (`confirm_jumps`). Hint letters skip command keys, so a hint
 never triggers a command. The mouse wheel scrolls the list or preview, and a click
-selects. All keys can be [remapped](/running/configuration/#custom-shortcuts).
+selects. All keys can be [remapped](/running/configuration/#custom-shortcuts), the chat's
+under [`[tui.keys.chat]`](/running/configuration/#chat-shortcuts).
 
 ### Chats
 

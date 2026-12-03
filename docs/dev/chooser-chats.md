@@ -81,6 +81,11 @@ Rust with tests, never into `apps/tui`; only drawing and keys are the chooser's 
   own unsent text goes there: the owner's unsent TUI drafts are the exception to never
   persisting prompts or messages (`tui-drafts.json`, 0600, owner 2026-12-03). Another
   chat's draft shows on its row as "Draft: …", unless it waits on a question or approval.
+- Keys (`keymap.rs`): `[tui.keys.chat]` by the kit's action IDs and the terminal's own
+  (`TERMINAL`). A key two actions take, or 1–9, is refused when the config loads, so
+  `vendetta tui check` refuses it too. Moving actions (`ChatAction::moves`) never act in
+  the message box, whose editing chords keep their meaning; the open chat's footer is
+  built from the bindings (`chat_hints`).
 - The chooser asks for modified keys (`CSI > 4;2 m`) except in a tmux whose
   `extended-keys-format` is `xterm`: crossterm drops its `CSI 27;…~` keys, Alt+Enter
   and Ctrl+J among them.

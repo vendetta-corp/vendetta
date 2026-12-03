@@ -761,6 +761,17 @@ previous_file = ["["] # the previous file of a diff
 # newAgent = ["n"]
 # listPages = ["a", "b", "q", "w", "z"]
 # reply = ["y"]
+# Moving through a chat acts outside the message box only, so Ctrl+U still edits there.
+# scrollUp = ["PageUp"]
+# scrollDown = ["PageDown"]
+# halfPageUp = ["Ctrl+u"] # unbound by default
+# halfPageDown = ["Ctrl+d"] # unbound by default
+# lineUp = [] # one line
+# lineDown = []
+# top = ["Home"]
+# bottom = ["End"]
+# selectPrevious = ["Up", "k"]
+# selectNext = ["Down", "j"]
 # stop = ["Ctrl+x"]
 # retryHistory = ["Ctrl+r"] # load a chat's history again after it failed
 # attachFile = ["Ctrl+f"] # attach a file by its path, Tab completing it
