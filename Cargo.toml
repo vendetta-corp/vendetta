@@ -126,6 +126,7 @@ lto = true
 codegen-units = 1
 panic = "abort"
 
-# crossterm 0.29 with one fix: ESC ESC in one read is two Escapes (third_party/crossterm/PATCHES.md).
+# crossterm 0.29 with two fixes: ESC ESC in one read is two Escapes, and xterm's
+# `CSI 27;…~` modified keys are read (third_party/crossterm/PATCHES.md).
 [patch.crates-io]
 crossterm = { path = "third_party/crossterm" }

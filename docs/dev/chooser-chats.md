@@ -86,9 +86,9 @@ Rust with tests, never into `apps/tui`; only drawing and keys are the chooser's 
   `vendetta tui check` refuses it too. Moving actions (`ChatAction::moves`) never act in
   the message box, whose editing chords keep their meaning; the open chat's footer is
   built from the bindings (`chat_hints`).
-- The chooser asks for modified keys (`CSI > 4;2 m`) except in a tmux whose
-  `extended-keys-format` is `xterm`: crossterm drops its `CSI 27;…~` keys, Alt+Enter
-  and Ctrl+J among them.
+- The chooser asks for modified keys (`CSI > 4;2 m`). tmux's `extended-keys-format
+  xterm` sends them as `CSI 27;…~`, which upstream crossterm 0.29 drops; the patched
+  copy in `third_party/crossterm` (`PATCHES.md`) reads it.
 - Two Escapes read in one chunk are two Escapes: crossterm is patched for it
   (`third_party/crossterm/PATCHES.md`; upstream drops the second). One that comes as
   Alt+Esc, as tmux may send a quick Esc Esc, `event_loop::escapes` makes two again
