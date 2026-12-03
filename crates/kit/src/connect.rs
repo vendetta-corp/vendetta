@@ -290,6 +290,29 @@ impl Endpoints {
     }
 }
 
+/// How long an app waits before it connects again: 0.5 s, then 1, 2, 4, 8,
+/// 15, and 30 s from then on, each times a jitter the app picks (0.8 to 1.2),
+/// until a connection is welcomed and [`Backoff::reset`] starts it over.
+#[derive(Clone, Debug, Default)]
+pub struct Backoff {
+    attempt: usize,
+}
+
+impl Backoff {
+    pub const STEPS: [f64; 7] = [0.5, 1.0, 2.0, 4.0, 8.0, 15.0, 30.0];
+
+    /// The next wait, in seconds.
+    pub fn next(&mut self, jitter: f64) -> f64 {
+        let step = Self::STEPS[self.attempt.min(Self::STEPS.len() - 1)];
+        self.attempt += 1;
+        step * jitter
+    }
+
+    pub fn reset(&mut self) {
+        self.attempt = 0;
+    }
+}
+
 /// The chat's note in the composer's place while its worker is out of reach:
 /// `direct`, because the app is direct to another worker; else, because the
 /// coordinator does not hear that worker.
@@ -321,6 +344,16 @@ mod tests {
             worker_unreachable_note("box", false),
             "box isn't linked to the coordinator. What shows is the last it sent; send again once it's back."
         );
+    }
+
+    #[test]
+    fn backoff_doubles_to_half_a_minute_and_starts_over() {
+        let mut backoff = Backoff::default();
+        let waits: Vec<f64> = (0..9).map(|_| backoff.next(1.0)).collect();
+        assert_eq!(waits, [0.5, 1.0, 2.0, 4.0, 8.0, 15.0, 30.0, 30.0, 30.0]);
+        assert_eq!(backoff.next(0.8), 24.0);
+        backoff.reset();
+        assert_eq!(backoff.next(1.2), 0.6);
     }
 
     fn workers() -> Vec<Worker> {

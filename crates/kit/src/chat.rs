@@ -17,6 +17,8 @@ pub const MAX_MESSAGES: usize = 1500;
 pub const UNCONFIRMED: &str = "Not confirmed";
 /// The saved state's format; a state saved in another one starts over from the server.
 pub const FORMAT: u32 = 3;
+/// The most content keys a `hello` lists as `known`.
+pub const KNOWN_KEYS: usize = 8000;
 
 pub fn key(topic: Option<&str>) -> String {
     topic.unwrap_or(ROOT).to_owned()
@@ -1121,6 +1123,35 @@ impl Chat {
 
     pub fn list(&self, k: &str) -> &[Message] {
         self.state.messages.get(k).map_or(&[], Vec::as_slice)
+    }
+
+    /// The owner's message sent under `client_id`, its local placeholder or the server's copy.
+    pub fn find_local(&self, client_id: &str) -> Option<&Message> {
+        self.state
+            .messages
+            .values()
+            .flatten()
+            .find(|m| m.from == Sender::Owner && m.client_id.as_deref() == Some(client_id))
+    }
+
+    /// Content keys (`same`) of the messages held, newest first, at most
+    /// `limit`: a `hello` lists them as `known`, so a snapshot leaves out the
+    /// transcript history held here.
+    pub fn known_keys(&self, limit: usize) -> Vec<String> {
+        let mut all: Vec<&Message> = self.state.messages.values().flatten().collect();
+        all.sort_by(|a, b| b.ts.cmp(&a.ts));
+        all.into_iter()
+            .flat_map(|m| m.same.iter().flatten().cloned())
+            .take(limit)
+            .collect()
+    }
+
+    /// When a chat was last active, as the list orders it: its newest
+    /// message's time, else when it was made.
+    pub fn activity(&self, topic: &Topic) -> i64 {
+        self.list(&topic.id)
+            .last()
+            .map_or(topic.created_ms, |m| m.ts)
     }
 
     /// What a chat's row says under its title while its agent is in
