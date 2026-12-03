@@ -110,9 +110,11 @@ Rust with tests, never into `apps/tui`; only drawing and keys are the chooser's 
   where `actions::opens_here`: not over SSH. On the owner's own message
   (`actions::own_entries`), as the apps' menu: Send now (`n:now`, while the agent
   works) and Cancel (`n:cancel`, while `cancellable`) on a waiting one, Send again on a
-  failed or refused one without files (a failed one under its client ID; either names
-  what it named, kept in memory for the newest `MENTIONS_KEPT` sends), and Discard
-  on a failed one.
+  failed or refused one (`Model::can_send_again`; a failed one under its client ID) with
+  its reply, files, and mentions: the newest `SENDS_KEPT` sends keep their files (clipboard
+  copies too) and mentions in memory (`resendable`); a refused one from before a restart
+  names what the kit read from its references block (`Message::mentions`), files not
+  held offering only Discard. Discard on a failed one.
 - With nothing to connect to (the app plugin off, the worker down or starting, a
   refused pairing), Chats reads where to connect again every 5 s and on Ctrl+r,
   in the owner's words, never a refusal's codes.

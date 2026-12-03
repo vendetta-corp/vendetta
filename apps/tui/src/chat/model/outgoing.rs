@@ -62,8 +62,15 @@ pub(crate) enum Arrived {
     Preview { blob: String, bytes: Vec<u8> },
 }
 
-/// How many recent sends keep what they named, for Send again.
-pub(super) const MENTIONS_KEPT: usize = 64;
+/// How many recent sends keep their files and mentions, for Send again.
+pub(super) const SENDS_KEPT: usize = 64;
+
+/// What a send went with, to send it again as it was.
+#[derive(Clone, Default)]
+pub(crate) struct Resend {
+    attachments: Vec<Attachment>,
+    mentions: Vec<(String, String)>,
+}
 
 impl Model {
     /// Sends the owner's message with its attachments; its local copy shows
@@ -79,44 +86,116 @@ impl Model {
         self.send_as(None, topic, text, reply_to, attachments, mentions)
     }
 
+    /// Whether Send again can send `message` as it was: text, or files
+    /// this run still holds.
+    pub(crate) fn can_send_again(&self, message: &models::Message) -> bool {
+        if !message.offers_send_again() {
+            return false;
+        }
+        let shown = shown_text(message);
+        if message.blobs.is_empty() {
+            return !shown.is_empty();
+        }
+        self.kept(message)
+            .is_some_and(|kept| kept.attachments.len() == message.blobs.len())
+    }
+
+    fn kept(&self, message: &models::Message) -> Option<&Resend> {
+        let client = message.client_id.as_ref()?;
+        self.resendable
+            .iter()
+            .find(|(id, _)| id == client)
+            .map(|(_, kept)| kept)
+    }
+
     /// Send again on the owner's failed or refused message, as the apps' menu
-    /// offers it. A failed one goes under its own client ID, so a copy
-    /// Vendetta got before the link dropped runs once; a refused one goes
-    /// anew. Its files are not kept to send again.
+    /// offers it: its words, reply, files, and what it named. A failed one
+    /// goes under its own client ID, so a copy Vendetta got before the link
+    /// dropped runs once; a refused one goes anew. Files are kept while the
+    /// chooser runs; what it named comes from this run, else from the
+    /// references block Vendetta kept with it.
     pub(crate) fn send_again(&mut self, message: &models::Message) {
-        let (Some(topic), Some(text)) = (message.topic.clone(), message.resend_text()) else {
-            self.toast = Some(("Nothing to send.".into(), true));
+        let Some(topic) = message.topic.clone() else {
             return;
         };
-        if !message.offers_send_again() || !message.blobs.is_empty() {
+        if !self.can_send_again(message) {
+            self.toast = Some((
+                if message.blobs.is_empty() {
+                    "Nothing to send."
+                } else {
+                    "Its files are no longer here: attach them again."
+                }
+                .into(),
+                true,
+            ));
             return;
         }
+        let text = shown_text(message);
         let reply = message.reply_to.clone();
-        // It names what it named the first time.
-        let kept: Vec<(String, String)> = message
-            .client_id
+        let kept = self.kept(message).cloned();
+        let attachments = kept
             .as_ref()
-            .and_then(|client| self.mentioned.iter().find(|(id, _)| id == client))
-            .map(|(_, kept)| kept.clone())
+            .map(|kept| kept.attachments.clone())
             .unwrap_or_default();
-        let mentions: Vec<(&str, String)> = kept
+        let named: Vec<(String, String)> = match &kept {
+            Some(kept) => kept.mentions.clone(),
+            None => self.named_in(message, !attachments.is_empty()),
+        };
+        let mentions: Vec<(&str, String)> = named
             .iter()
-            .map(|(kind, id)| (kind.as_str(), id.clone()))
+            .filter_map(|(kind, id)| {
+                Some((crate::chat::composer::Mention::kind_of(kind)?, id.clone()))
+            })
             .collect();
         match (message.delivery, &message.client_id) {
             (Some(models::Delivery::Failed), Some(id)) => {
                 let id = id.clone();
                 self.chat.discard(&id);
                 self.settled(&id);
-                self.send_as(Some(id), &topic, &text, reply.as_deref(), &[], &mentions);
+                self.send_as(
+                    Some(id),
+                    &topic,
+                    &text,
+                    reply.as_deref(),
+                    &attachments,
+                    &mentions,
+                );
             }
             _ => {
-                self.send(&topic, &text, reply.as_deref(), &[], &mentions);
+                self.send(&topic, &text, reply.as_deref(), &attachments, &mentions);
             }
         }
     }
 
-    /// Discard on the owner's failed message: it goes from the chat.
+    /// What a message's references block named, as a send names it: an
+    /// agent by its chat here, a task by its ID, a photo only `with_files`.
+    fn named_in(&self, message: &models::Message, with_files: bool) -> Vec<(String, String)> {
+        message
+            .mentions
+            .clone()
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|link| match link.kind {
+                vendetta_kit::mentions::LinkKind::Agent => {
+                    let hash = link.link.rsplit('/').next()?;
+                    let topic = self
+                        .chat
+                        .state
+                        .topics
+                        .values()
+                        .find(|t| t.conversation.as_deref() == Some(hash))?;
+                    Some(("agent".to_owned(), topic.id.clone()))
+                }
+                vendetta_kit::mentions::LinkKind::Task => Some(("task".to_owned(), link.id)),
+                vendetta_kit::mentions::LinkKind::Photo => {
+                    with_files.then(|| ("photo".to_owned(), link.id))
+                }
+            })
+            .collect()
+    }
+
+    /// Discard on the owner's failed message: it goes from the chat, with
+    /// the files kept to send it again.
     pub(crate) fn discard_failed(&mut self, message: &models::Message) {
         if message.delivery == Some(models::Delivery::Failed)
             && let Some(id) = &message.client_id
@@ -124,7 +203,21 @@ impl Model {
             let id = id.clone();
             self.chat.discard(&id);
             self.settled(&id);
-            self.mentioned.retain(|(kept, _)| *kept != id);
+            self.forget_resend(&id);
+        }
+    }
+
+    /// Lets go of what a send kept to go again: its clipboard images too,
+    /// unless the send still needs them.
+    fn forget_resend(&mut self, client_id: &str) {
+        let Some(at) = self.resendable.iter().position(|(id, _)| id == client_id) else {
+            return;
+        };
+        let (_, kept) = self.resendable.remove(at).expect("a kept send");
+        if !self.leftover.contains_key(client_id) {
+            for file in kept.attachments {
+                file.discard();
+            }
         }
     }
 
@@ -149,16 +242,21 @@ impl Model {
             }
         };
         let client_id = client_id.unwrap_or_else(|| self.next_id("tui"));
-        self.mentioned.retain(|(id, _)| *id != client_id);
-        if !mentions.is_empty() {
-            let kept = mentions
-                .iter()
-                .map(|(kind, id)| ((*kind).to_owned(), id.clone()))
-                .collect();
-            self.mentioned.push_back((client_id.clone(), kept));
-            if self.mentioned.len() > MENTIONS_KEPT {
-                self.mentioned.pop_front();
-            }
+        self.resendable.retain(|(id, _)| *id != client_id);
+        self.resendable.push_back((
+            client_id.clone(),
+            Resend {
+                attachments: attachments.to_vec(),
+                mentions: mentions
+                    .iter()
+                    .map(|(kind, id)| ((*kind).to_owned(), id.clone()))
+                    .collect(),
+            },
+        ));
+        if self.resendable.len() > SENDS_KEPT
+            && let Some((oldest, _)) = self.resendable.front().cloned()
+        {
+            self.forget_resend(&oldest);
         }
         let mut wire = Vec::new();
         let mut blobs = Vec::new();
@@ -373,8 +471,12 @@ impl Model {
                 self.outbox
                     .push(json!({"type": "upload_cancel", "upload": upload}));
             }
+            // A clipboard image stays while Send again may want it.
+            let kept = self.resendable.iter().any(|(id, _)| id == client_id);
             for file in leftover.files {
-                file.discard();
+                if !kept {
+                    file.discard();
+                }
             }
         }
         let prefix = format!("local-{client_id}-");
@@ -515,4 +617,10 @@ impl Model {
             }
         }
     }
+}
+
+/// A message's words as the owner wrote them (the kit keeps Vendetta's
+/// references block apart, as `mentions`), or a voice note's transcript.
+fn shown_text(message: &models::Message) -> String {
+    message.resend_text().unwrap_or_default()
 }
