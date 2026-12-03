@@ -305,6 +305,8 @@ pub fn run(
             crossterm::style::Print(if modified_keys { "\x1b[>4;2m" } else { "" })
         )?;
         let mut events = event::EventStream::new();
+        // The second Escape of an Alt+Esc split by `escapes`.
+        let mut pending: Option<Event> = None;
         let mut event_context = std::task::Context::from_waker(&waker);
         // Leaves the chooser for `target`; with `exit_on_jump` off, shows it
         // and stays, and only Abort (`abort`) closes the chooser.
@@ -707,16 +709,27 @@ pub fn run(
             } else {
                 Duration::from_millis(100)
             };
-            let event = match futures_core::Stream::poll_next(
-                std::pin::Pin::new(&mut events),
-                &mut event_context,
-            ) {
-                std::task::Poll::Ready(Some(event)) => event?,
-                std::task::Poll::Ready(None) => return Ok(None),
-                std::task::Poll::Pending => {
-                    let _ = wake_receiver.recv_timeout(wait);
-                    continue;
-                }
+            let event = match pending.take() {
+                Some(event) => event,
+                None => match futures_core::Stream::poll_next(
+                    std::pin::Pin::new(&mut events),
+                    &mut event_context,
+                ) {
+                    std::task::Poll::Ready(Some(event)) => event?,
+                    std::task::Poll::Ready(None) => return Ok(None),
+                    std::task::Poll::Pending => {
+                        let _ = wake_receiver.recv_timeout(wait);
+                        continue;
+                    }
+                },
+            };
+            // A pane typed into gets Alt+Esc as it came.
+            let event = if app.interaction.is_some() {
+                event
+            } else {
+                let (event, second) = escapes(event);
+                pending = second;
+                event
             };
             let abort = aborts(&app, &event);
             if let Event::Key(key) = &event
@@ -871,6 +884,27 @@ pub fn run(
         snapshot.save();
     }
     shown
+}
+
+/// Two Escapes read in one chunk (a quick double Esc, or one over SSH or
+/// tmux) arrive as Alt+Esc; the chooser takes them as the two they were.
+fn escapes(event: Event) -> (Event, Option<Event>) {
+    use crossterm::event::{KeyEvent, KeyModifiers};
+    match event {
+        Event::Key(key)
+            if key.code == KeyCode::Esc
+                && key.kind != KeyEventKind::Release
+                && key.modifiers == KeyModifiers::ALT =>
+        {
+            let esc = Event::Key(KeyEvent::new_with_kind(
+                KeyCode::Esc,
+                KeyModifiers::NONE,
+                key.kind,
+            ));
+            (esc.clone(), Some(esc))
+        }
+        event => (event, None),
+    }
 }
 
 /// Whether `event` is the chooser's Abort, which closes it from anywhere,
@@ -1456,6 +1490,25 @@ fn large_icon_requests(icons: &IconSet) -> Vec<(String, char, [u8; 3])> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn alt_escape_is_two_escapes_and_other_keys_pass() {
+        use crossterm::event::{KeyEvent, KeyModifiers};
+        let key = |code, modifiers| Event::Key(KeyEvent::new(code, modifiers));
+        let esc = key(KeyCode::Esc, KeyModifiers::NONE);
+        assert_eq!(
+            escapes(key(KeyCode::Esc, KeyModifiers::ALT)),
+            (esc.clone(), Some(esc.clone()))
+        );
+        assert_eq!(escapes(esc.clone()), (esc, None));
+        for other in [
+            key(KeyCode::Esc, KeyModifiers::ALT | KeyModifiers::SHIFT),
+            key(KeyCode::Char('q'), KeyModifiers::ALT),
+            key(KeyCode::Enter, KeyModifiers::ALT),
+        ] {
+            assert_eq!(escapes(other.clone()), (other, None));
+        }
+    }
 
     #[test]
     fn modified_keys_are_asked_for_unless_tmux_sends_them_as_xterm_does() {
