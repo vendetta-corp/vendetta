@@ -5,7 +5,7 @@
 //! notes, Progress, alerts, timers, media, and cards are drawn as the apps
 //! word them; the running turn ends in its working row.
 use super::cards::{self, CardHit};
-use super::markdown::{clip, dim, inline, markdown_lines, paragraph, spans_width, wrap};
+use super::markdown::{clip, dim, emphasis, inline, markdown_lines, paragraph, spans_width, wrap};
 use crate::dialog::{BLUE, GREEN, MAUVE, MUTED, RED, YELLOW};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -15,7 +15,7 @@ use vendetta_app_wire::{OriginKind, PlanStatus, ProgressChangeKind, Receipt, Tim
 use vendetta_kit::approval::{self, GroupPlace};
 use vendetta_kit::models::{self, Delivery, Format, Kind, Message, Sender};
 use vendetta_kit::rows::{self, ChatRows, RowsOptions};
-use vendetta_kit::{question, words};
+use vendetta_kit::{question, team, words};
 
 /// What the owner did to the transcript: the rows and cards opened, the
 /// message selected, and how far it is scrolled; and what of the chat it
@@ -32,6 +32,8 @@ pub(crate) struct TranscriptView {
     pub shared: Option<bool>,
     /// When the running turn began (the topic's `turn_started_ms`).
     pub turn_started_ms: Option<i64>,
+    /// The agent's name, above each of its replies.
+    pub agent: Option<String>,
 }
 
 /// The drawn transcript: its lines, which lines each row and message took
@@ -45,6 +47,9 @@ pub(crate) struct Transcript {
 }
 
 const GUTTER: usize = 2;
+/// The widest a transcript's text runs, as the apps cap theirs; a wider
+/// panel centers it.
+pub(crate) const READING: usize = 104;
 
 /// `messages`, a chat's whole list as the engine holds it, drawn `width`
 /// columns wide at `now_ms`.
@@ -56,7 +61,9 @@ pub(crate) fn transcript(
     options: &RowsOptions,
 ) -> Transcript {
     let rows = rows::chat_rows(messages, options);
-    let inner = usize::from(width).saturating_sub(GUTTER).max(16);
+    let room = usize::from(width).saturating_sub(GUTTER).max(16);
+    let inner = room.min(READING);
+    let margin = (room - inner) / 2;
     let mut out = Drawing {
         view,
         rows: &rows,
@@ -66,6 +73,7 @@ pub(crate) fn transcript(
         lines: Vec::new(),
         spans: Vec::new(),
         cards: Vec::new(),
+        headed: false,
     };
     let places = approval::group_places(
         &rows
@@ -75,10 +83,7 @@ pub(crate) fn transcript(
             .collect::<Vec<_>>(),
     );
     if rows.earlier {
-        out.lines.push(Line::styled(
-            "↑ Earlier messages",
-            dim().add_modifier(Modifier::ITALIC),
-        ));
+        out.lines.push(Line::styled("↑ Earlier messages", dim()));
     }
     for (index, row) in rows.rows.iter().enumerate() {
         let joined = !row.folded
@@ -93,7 +98,9 @@ pub(crate) fn transcript(
         if row.folded {
             out.folded(row, Some(index) == rows.working);
         } else {
+            out.headed = !joined;
             out.message(&rows.shown[row.messages[0]]);
+            out.headed = false;
         }
         // One mark a row, as the apps draw it.
         if row
@@ -101,10 +108,7 @@ pub(crate) fn transcript(
             .iter()
             .any(|&at| rows.interrupted.contains(&rows.shown[at].id))
         {
-            out.lines.push(Line::styled(
-                "■ Interrupted",
-                dim().add_modifier(Modifier::ITALIC),
-            ));
+            out.lines.push(Line::styled("■ Interrupted", dim()));
         }
         out.spans.push((row.id.clone(), start..out.lines.len()));
     }
@@ -141,7 +145,7 @@ pub(crate) fn transcript(
             } else {
                 Span::raw("  ")
             };
-            let mut spans = vec![gutter];
+            let mut spans = vec![Span::raw(" ".repeat(margin)), gutter];
             spans.extend(line.spans);
             Line::from(spans).style(line.style)
         })
@@ -162,6 +166,8 @@ struct Drawing<'a> {
     lines: Vec<Line<'static>>,
     spans: Vec<(String, Range<usize>)>,
     cards: Vec<CardHit>,
+    /// The message drawn starts a row: an agent's names it.
+    headed: bool,
 }
 
 impl Drawing<'_> {
@@ -188,11 +194,7 @@ impl Drawing<'_> {
             let last = &self.rows.shown[*row.messages.last().unwrap()];
             let line = models::latest_line(&last.text);
             if !line.is_empty() {
-                let style = if last.is_thinking {
-                    dim().add_modifier(Modifier::ITALIC)
-                } else {
-                    dim()
-                };
+                let style = dim();
                 spans.push(Span::styled(" · ", dim()));
                 let room = self.width.saturating_sub(spans_width(&spans));
                 spans.push(Span::styled(clip(&line, room), style));
@@ -245,19 +247,29 @@ impl Drawing<'_> {
             self.own(message);
             return;
         }
+        if self.headed && is_reply(message) {
+            let name = self
+                .view
+                .agent
+                .as_deref()
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .unwrap_or("Agent");
+            self.one_line(vec![
+                Span::styled(name.to_owned(), dim().add_modifier(Modifier::BOLD)),
+                Span::styled(format!(" · {}", time(message.ts)), dim()),
+            ]);
+        }
         self.reply_quote(message, false);
         if message.is_thinking {
-            self.lines.push(Line::styled(
-                "✻ Thinking",
-                dim().add_modifier(Modifier::ITALIC),
-            ));
+            self.lines.push(Line::styled("✻ Thinking", dim()));
             let lines = markdown_lines(&message.text, self.width as u16);
             self.lines.extend(lines.into_iter().map(|line| {
                 Line::from(
                     line.spans
                         .into_iter()
                         .map(|s| {
-                            let style = s.style.fg(MUTED).add_modifier(Modifier::ITALIC);
+                            let style = s.style.fg(MUTED);
                             s.style(style)
                         })
                         .collect::<Vec<_>>(),
@@ -396,7 +408,7 @@ impl Drawing<'_> {
         if message.kind == Kind::Voice
             && let Some(transcript) = &message.transcript
         {
-            self.text(transcript, Style::default().add_modifier(Modifier::ITALIC));
+            self.text(transcript, emphasis(Style::default()));
         }
         if !message.text.is_empty() {
             let lines = match message.format {
@@ -442,7 +454,7 @@ impl Drawing<'_> {
         };
         self.lines.push(Line::from(vec![
             Span::raw(" ".repeat(pad)),
-            Span::styled(line, dim().add_modifier(Modifier::ITALIC)),
+            Span::styled(line, dim()),
         ]));
     }
 
@@ -485,6 +497,10 @@ impl Drawing<'_> {
     /// A prompt someone or something else sent in the owner's place: a card
     /// labelled with its sender.
     fn origin_card(&mut self, message: &Message, origin: &vendetta_app_wire::Origin) {
+        if is_team_update(message) {
+            self.team_update(message);
+            return;
+        }
         let bar = Style::default().fg(MAUVE);
         let (lead, name) = models::origin_label(origin);
         let mut head = vec![Span::styled("┃ ", bar), Span::styled(lead, dim())];
@@ -507,6 +523,90 @@ impl Drawing<'_> {
         let body: Vec<Line<'static>> = self.lines.drain(start..).collect();
         for line in body {
             let mut spans = vec![Span::styled("┃ ", bar)];
+            spans.extend(line.spans);
+            self.lines.push(Line::from(spans));
+        }
+    }
+
+    /// A team update as a card: its title, then a row a member with the
+    /// first line of what it said, opened whole by Enter.
+    fn team_update(&mut self, message: &Message) {
+        let bar = Span::styled("▎ ", dim());
+        let open = self.view.unfolded.contains(&message.id);
+        let width = self.width.saturating_sub(2);
+        let entries = team::entries(&message.text);
+        let mut head = vec![
+            Span::styled("Team update", Style::default().add_modifier(Modifier::BOLD)),
+            Span::styled(format!(" · {}", time(message.ts)), dim()),
+        ];
+        let mut body: Vec<Line<'static>> = Vec::new();
+        for entry in &entries {
+            let quote = match entry {
+                team::Entry::Member {
+                    title,
+                    words,
+                    quote,
+                    ..
+                } => {
+                    let (glyph, color) = member_state(words);
+                    let mut spans = vec![
+                        Span::styled(format!("{glyph} "), Style::default().fg(color)),
+                        Span::styled(title.clone(), Style::default().add_modifier(Modifier::BOLD)),
+                        Span::raw("  "),
+                    ];
+                    spans.extend(inline(&compact(words), dim()));
+                    body.extend(wrap(&spans, width, Vec::new(), vec![Span::raw("  ")]));
+                    quote
+                }
+                team::Entry::Line { text, quote } => {
+                    if text.starts_with("Reminder: ") {
+                        head.push(Span::styled(" · Reminder", Style::default().fg(YELLOW)));
+                    } else {
+                        body.extend(paragraph(text, dim(), width, &[], &[]));
+                    }
+                    quote
+                }
+            };
+            let Some(quote) = quote.as_deref().filter(|q| !q.trim().is_empty()) else {
+                continue;
+            };
+            if open {
+                let lines = markdown_lines(quote, width.saturating_sub(4) as u16);
+                body.extend(lines.into_iter().map(|line| {
+                    let mut spans = vec![Span::raw("  "), Span::styled("▎ ", dim())];
+                    spans.extend(line.spans.into_iter().map(|span| {
+                        let style = if span.style.fg.is_none() {
+                            span.style.fg(MUTED)
+                        } else {
+                            span.style
+                        };
+                        span.style(style)
+                    }));
+                    Line::from(spans)
+                }));
+            } else {
+                let mut lines = quote.lines().map(plain).filter(|line| !line.is_empty());
+                let first = lines.next().unwrap_or_default();
+                let more = lines.count();
+                let tail = if more > 0 {
+                    format!("  +{more} more")
+                } else {
+                    String::new()
+                };
+                let room = width.saturating_sub(4 + tail.chars().count());
+                body.push(Line::from(vec![
+                    Span::raw("  "),
+                    Span::styled("▸ ", dim()),
+                    Span::styled(clip(&first, room), dim()),
+                    Span::styled(tail, dim()),
+                ]));
+            }
+        }
+        self.lines.push(Line::from(
+            std::iter::once(bar.clone()).chain(head).collect::<Vec<_>>(),
+        ));
+        for line in body {
+            let mut spans = vec![bar.clone()];
             spans.extend(line.spans);
             self.lines.push(Line::from(spans));
         }
@@ -542,6 +642,57 @@ impl Drawing<'_> {
                 self.lines.extend(lines);
             }
         }
+    }
+}
+
+/// Whether `message` is an agent's reply in words, its name above it;
+/// cards, alerts, and timers name themselves.
+fn is_reply(message: &Message) -> bool {
+    message.from == Sender::Agent
+        && !message.is_thinking
+        && message.timer.is_none()
+        && message.alert.is_none()
+        && message.answered.is_none()
+        && message.approval.is_none()
+        && message.progress.is_none()
+        && message.progress_update.is_none()
+        && message.question.is_none()
+        && message.secret.is_none()
+        && !rows::is_resolved_question(message)
+}
+
+/// Whether `message` is a team update the worker sent, drawn as a card.
+pub(crate) fn is_team_update(message: &Message) -> bool {
+    message.origin.as_ref().is_some_and(|origin| {
+        origin.kind == OriginKind::Worker && origin.name.as_deref() == Some("Team update")
+    }) && team::entries(&message.text)
+        .iter()
+        .any(|entry| matches!(entry, team::Entry::Member { .. }))
+}
+
+/// A member's event in fewer words, its links kept: "finished · 2
+/// background jobs · reply".
+fn compact(words: &str) -> String {
+    words
+        .replacen("finished its turn", "finished", 1)
+        .replace(" still running", "")
+        .replace("; ", " · ")
+        .replace(": [reply](", " · [reply](")
+        .replace(". Change: [", " · Change: [")
+        .replace(" Change: [", " · Change: [")
+        .replace(" · · ", " · ")
+}
+
+/// A member's state as its glyph and colour, from the words of its event.
+fn member_state(words: &str) -> (&'static str, ratatui::style::Color) {
+    if words.starts_with("finished") {
+        ("●", GREEN)
+    } else if words.starts_with("asks a question") || words.starts_with("needs approval") {
+        ("●", YELLOW)
+    } else if words.starts_with("reported an error") || words.starts_with("hit its provider") {
+        ("●", RED)
+    } else {
+        ("○", MUTED)
     }
 }
 

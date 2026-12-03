@@ -196,7 +196,7 @@ def main():
                                f'{log("a")} {log("coordinator")}')
         assert 'on b' in screen, screen
         chooser.keys('M-v')
-        chooser.until(lambda text: 'Chat · ' in text and 'Answered: hello from a' in text
+        chooser.until(lambda text: 'write · Alt+v terminal' in text and 'Answered: hello from a' in text
                       and 'Screen · read-only' not in text,
                       'Alt+v did not show B\'s agent\'s chat in the preview')
         chooser.keys('M-v')

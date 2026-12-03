@@ -5306,7 +5306,7 @@ fn the_preview_shows_the_selected_agents_chat_and_alt_v_switches_to_its_terminal
     );
     let screen = rendered(&mut app, 160, 40);
     assert!(
-        screen.contains(" Chat · Shift+Enter write · Alt+v terminal "),
+        screen.contains("Shift+Enter write · Alt+v terminal"),
         "{screen}"
     );
     assert!(!screen.contains("Preview ·"), "{screen}");

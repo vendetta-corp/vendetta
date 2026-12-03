@@ -121,6 +121,9 @@ pub(crate) struct ChatView {
     drawn: Option<Drawn>,
     /// The transcript's height when last drawn.
     height: usize,
+    /// The preview's keys: in the message box's place while it is idle,
+    /// and on its top rule while it is written in.
+    panel_hint: Option<(String, String)>,
     wake: Option<mpsc::SyncSender<()>>,
     /// This worker's id in its coordinator's fleet, which wraps its
     /// conversations' keys there.
@@ -172,6 +175,7 @@ impl ChatView {
             generation: 0,
             drawn: None,
             height: 0,
+            panel_hint: None,
             wake,
             own_worker: None,
         }
@@ -488,6 +492,7 @@ impl ChatView {
                             .any(|c| c.message == id && !c.choices.is_empty())
                     });
                     vendetta_kit::rows::is_resolved_question(&message)
+                        || transcript::is_team_update(&message)
                         || message.answered.is_some()
                         || (message.approval.is_some() && !pending)
                 });
@@ -1123,7 +1128,16 @@ impl ChatView {
     }
 
     /// The open chat alone, its transcript and message box, in the preview.
-    pub(crate) fn draw_panel(&mut self, frame: &mut Frame, area: Rect, icons: &IconSet) {
+    /// The open chat in the preview's place; `hints` its keys while idle
+    /// and while written in.
+    pub(crate) fn draw_panel(
+        &mut self,
+        frame: &mut Frame,
+        area: Rect,
+        icons: &IconSet,
+        hints: (String, String),
+    ) {
+        self.panel_hint = Some(hints);
         let words = match &self.start {
             Start::Planning(_) => Some("Connecting to the app plugin…".to_owned()),
             Start::Off(why) => Some(why.clone()),
@@ -1298,8 +1312,9 @@ impl ChatView {
             self.composer.height(area.width, area.height)
                 + u16::from(self.composer.reply_to.is_some())
         };
+        // The title row, then a blank line before the transcript.
         let [header, body, queued, composer] = Layout::vertical([
-            Constraint::Length(1),
+            Constraint::Length(2),
             Constraint::Min(1),
             Constraint::Length(queue.len().min(3) as u16),
             Constraint::Length(composer_height),
@@ -1343,6 +1358,22 @@ impl ChatView {
                 let empty: Vec<(String, String)> = Vec::new();
                 let commands = self.model.commands.get(&topic.id).unwrap_or(&empty);
                 self.composer.draw(frame, area, commands);
+                if self.focus == Focus::Composer
+                    && let Some((_, typing)) = &self.panel_hint
+                {
+                    let words = format!(" {typing} ");
+                    let width = (words.chars().count() as u16).min(area.width);
+                    let rule = Rect {
+                        x: area.x + area.width - width,
+                        width,
+                        height: 1,
+                        ..area
+                    };
+                    frame.render_widget(
+                        Paragraph::new(Line::styled(words, Style::default().fg(MUTED))),
+                        rule,
+                    );
+                }
                 if self.focus != Focus::Composer && self.composer.text().is_empty() {
                     let line = Rect {
                         y: area.y + area.height.saturating_sub(1),
@@ -1351,11 +1382,13 @@ impl ChatView {
                     };
                     // Over the composer's own hint, which is longer.
                     frame.render_widget(Clear, line);
+                    let hint = self
+                        .panel_hint
+                        .as_ref()
+                        .map(|(idle, _)| idle.clone())
+                        .unwrap_or_else(|| "Enter to write a message".to_owned());
                     frame.render_widget(
-                        Paragraph::new(Line::styled(
-                            "Enter to write a message",
-                            Style::default().fg(MUTED),
-                        )),
+                        Paragraph::new(Line::styled(hint, Style::default().fg(MUTED))),
                         line,
                     );
                 }
@@ -1387,9 +1420,20 @@ impl ChatView {
             format!("  {doing}"),
             Style::default().fg(MUTED),
         ));
-        if let Some(worker) = &topic.worker {
+        // Where it runs: its project, then its worker.
+        let project = topic
+            .group
+            .as_ref()
+            .and_then(|id| self.model.chat.state.groups.get(id))
+            .map(|group| group.name.as_str());
+        let place: Vec<&str> = [project, topic.worker.as_ref().map(|w| w.name.as_str())]
+            .into_iter()
+            .flatten()
+            .filter(|part| !part.is_empty())
+            .collect();
+        if !place.is_empty() {
             spans.push(Span::styled(
-                format!("  {}", worker.name),
+                format!("  {}", place.join(" · ")),
                 Style::default().fg(MUTED),
             ));
         }
@@ -1436,6 +1480,7 @@ impl ChatView {
                 .as_ref()
                 .map(|s| s.state == vendetta_app_wire::PeerState::Linked);
             view.turn_started_ms = topic.turn_started_ms;
+            view.agent = Some(topic.title.clone());
             let built = transcript::transcript(messages, &view, area.width, now, &options);
             self.drawn = Some(Drawn {
                 topic: topic.id.clone(),
