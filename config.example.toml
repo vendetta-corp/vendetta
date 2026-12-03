@@ -763,6 +763,8 @@ previous_file = ["["] # the previous file of a diff
 # reply = ["y"]
 # stop = ["Ctrl+x"]
 # retryHistory = ["Ctrl+r"] # load a chat's history again after it failed
+# attachFile = ["Ctrl+f"] # attach a file by its path, Tab completing it
+# pasteImage = ["Ctrl+v"] # attach the clipboard's image or files, else paste its text
 
 # Secrets from your password manager (docs/configuration.md, "Secrets"). Loosening
 # applies once you run `vendetta secret confirm`.

@@ -21,6 +21,7 @@ imagesize = { version = "0.15", default-features = false, features = ["jpeg", "p
 libc = "0.2.189"
 percent-encoding = "2"
 png = "0.18"
+zune-jpeg = "0.4"
 pulldown-cmark = { version = "0.13", default-features = false }
 ring = "0.17"
 psl = "2"

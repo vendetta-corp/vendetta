@@ -281,6 +281,8 @@ pub(crate) struct Session {
     commands: mpsc::Sender<Command>,
     pub incoming: mpsc::Receiver<Incoming>,
     pub resume: Arc<Mutex<Resume>>,
+    /// The endpoint connected to last, `ws://` or `wss://`: its `/media/` URLs.
+    pub url: Arc<Mutex<String>>,
 }
 
 impl Session {
@@ -290,16 +292,22 @@ impl Session {
         let (sender, incoming) = mpsc::channel();
         let resume = Arc::new(Mutex::new(Resume::default()));
         let shared = resume.clone();
+        let url = Arc::new(Mutex::new(settings.url.clone()));
+        let current = url.clone();
         std::thread::Builder::new()
             .name("chat-link".into())
             .spawn(move || {
-                Connection::new(settings, receiver, Reporter { sender, wake }, shared).run();
+                let mut connection =
+                    Connection::new(settings, receiver, Reporter { sender, wake }, shared);
+                connection.url = current;
+                connection.run();
             })
             .expect("spawn the chat link");
         Self {
             commands,
             incoming,
             resume,
+            url,
         }
     }
 
@@ -466,6 +474,8 @@ struct Connection {
     commands: mpsc::Receiver<Command>,
     reporter: Reporter,
     resume: Arc<Mutex<Resume>>,
+    /// Where it connects now, for the view's media URLs.
+    url: Arc<Mutex<String>>,
     backoff: Backoff,
     fresh: bool,
     workers: Vec<Worker>,
@@ -493,6 +503,7 @@ impl Connection {
             commands,
             reporter,
             resume,
+            url: Arc::default(),
             backoff: Backoff::default(),
             fresh: false,
             workers: Vec::new(),
@@ -504,6 +515,9 @@ impl Connection {
     fn run(mut self) {
         loop {
             let url = self.target();
+            if let Ok(mut current) = self.url.lock() {
+                current.clone_from(&url);
+            }
             if !self.reporter.report(Incoming::Link(Link::Connecting)) {
                 return;
             }

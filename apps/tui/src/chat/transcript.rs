@@ -37,6 +37,10 @@ pub(crate) struct TranscriptView {
     /// `[tui] chat_width`: the widest the text runs, centered past it; 0
     /// runs it the panel's width.
     pub cap: usize,
+    /// The terminal draws images: photos show inline once placed.
+    pub graphics: bool,
+    /// Photos placed in the terminal, by blob ID.
+    pub images: std::collections::HashMap<String, super::images::Placement>,
 }
 
 /// The drawn transcript: its lines, which lines each row and message took
@@ -50,6 +54,8 @@ pub(crate) struct Transcript {
     /// When a clock it shows (the working row's time, a running timer)
     /// next reads differently: drawn again from then.
     pub changes_at: Option<i64>,
+    /// Photos to place, by blob ID, where the terminal draws images.
+    pub wanted: Vec<String>,
 }
 
 /// The next instant past `now_ms` a clock counting whole seconds from
@@ -87,6 +93,7 @@ pub(crate) fn transcript(
         lines: Vec::new(),
         spans: Vec::new(),
         cards: Vec::new(),
+        wanted: Vec::new(),
         headed: false,
         changes_at: None,
     };
@@ -146,6 +153,7 @@ pub(crate) fn transcript(
         spans,
         cards,
         changes_at,
+        wanted,
         ..
     } = out;
     let selected = view
@@ -172,6 +180,7 @@ pub(crate) fn transcript(
         spans,
         cards,
         changes_at,
+        wanted,
     }
 }
 
@@ -184,6 +193,7 @@ struct Drawing<'a> {
     lines: Vec<Line<'static>>,
     spans: Vec<(String, Range<usize>)>,
     cards: Vec<CardHit>,
+    wanted: Vec<String>,
     /// The message drawn starts a row: an agent's names it.
     headed: bool,
     changes_at: Option<i64>,
@@ -430,6 +440,17 @@ impl Drawing<'_> {
     /// Its text and attachments: Markdown, or plain text as sent.
     fn content(&mut self, message: &Message, width: usize) {
         for blob in &message.blobs {
+            // A photo inline where the terminal draws it, else its line.
+            if models::is_image(blob) && self.view.graphics {
+                match self.view.images.get(&blob.id) {
+                    Some(&placed) if usize::from(placed.1) <= width => {
+                        self.lines.extend(super::images::rows(placed));
+                        continue;
+                    }
+                    Some(_) => {}
+                    None => self.wanted.push(blob.id.clone()),
+                }
+            }
             self.lines.push(attachment(message, blob, width));
         }
         if message.kind == Kind::Voice
@@ -809,9 +830,9 @@ fn receipt(message: &Message) -> Vec<Span<'static>> {
 /// An attachment as one line: what it is, its name, and its size.
 fn attachment(message: &Message, blob: &models::Blob, width: usize) -> Line<'static> {
     let (glyph, what) = if models::is_image(blob) {
-        ("▣", "Photo")
+        ("🖼", "Photo")
     } else if models::is_video(blob) {
-        ("▶", "Video")
+        ("🎞", "Video")
     } else if message.kind == Kind::Voice {
         ("🎤", "Voice message")
     } else if message.kind == Kind::Speech {
@@ -821,7 +842,7 @@ fn attachment(message: &Message, blob: &models::Blob, width: usize) -> Line<'sta
     } else if blob.mime == "text/html" {
         ("◫", "Page")
     } else {
-        ("▤", "Document")
+        ("📄", "File")
     };
     let mut parts = vec![blob.file_name.clone().unwrap_or_else(|| what.to_owned())];
     if let Some(seconds) = blob.duration {

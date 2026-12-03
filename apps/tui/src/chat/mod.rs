@@ -3,9 +3,12 @@
 //! on the left (`list`), the open chat on the right (`transcript`, `cards`,
 //! `composer`), one at a time on compact terminals. Only drawing and keys are
 //! the terminal's own; `model` holds the state, `session` the link.
+pub(crate) mod attach;
+mod attaching;
 pub(crate) mod cards;
 pub(crate) mod composer;
 pub(crate) mod help;
+pub(crate) mod images;
 pub(crate) mod keymap;
 pub(crate) mod list;
 pub(crate) mod markdown;
@@ -45,9 +48,21 @@ pub(crate) enum Focus {
 /// A question over the view.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Dialog {
-    Rename { topic: String, name: String },
-    Delete { topics: Vec<String> },
-    Stop { topic: String },
+    Rename {
+        topic: String,
+        name: String,
+    },
+    /// Ctrl+F: a file's path, Tab completing it from `matches`.
+    Attach {
+        input: String,
+        matches: Vec<String>,
+    },
+    Delete {
+        topics: Vec<String>,
+    },
+    Stop {
+        topic: String,
+    },
 }
 
 /// What the chooser does for a key the view handed back.
@@ -130,6 +145,10 @@ pub(crate) struct ChatView {
     /// This worker's id in its coordinator's fleet, which wraps its
     /// conversations' keys there.
     own_worker: Option<String>,
+    /// Photos and chips drawn inline where the terminal draws images.
+    images: images::Images,
+    /// Ctrl+V's clipboard read, off the loop.
+    clipboard: Option<mpsc::Receiver<Result<attach::Clip, String>>>,
 }
 
 fn now_ms() -> i64 {
@@ -179,8 +198,10 @@ impl ChatView {
             drawn: None,
             height: 0,
             panel_hint: None,
+            images: images::Images::new(wake.clone()),
             wake,
             own_worker: None,
+            clipboard: None,
         }
     }
 
@@ -215,7 +236,8 @@ impl ChatView {
                 self.absorb(incoming, &mut changed);
             }
         }
-        self.settle(changed)
+        let delivered = self.deliver();
+        self.settle(changed) || delivered
     }
 
     fn absorb(&mut self, incoming: session::Incoming, changed: &mut Changed) {
@@ -360,14 +382,20 @@ impl ChatView {
 
     pub(crate) fn paste(&mut self, text: &str) {
         match self.focus {
-            Focus::Composer => self.composer.paste(text),
+            Focus::Composer => {
+                if !self.paste_files(text) {
+                    self.composer.paste(text);
+                }
+            }
             Focus::Search => {
                 self.filter.query.push_str(&crate::dialog::one_line(text));
                 self.rebuild();
             }
             Focus::List | Focus::Chat if self.model.open.is_some() => {
                 self.focus = Focus::Composer;
-                self.composer.paste(text);
+                if !self.paste_files(text) {
+                    self.composer.paste(text);
+                }
             }
             _ => {}
         }
@@ -375,6 +403,7 @@ impl ChatView {
 
     pub(crate) fn key(&mut self, key: KeyEvent) -> Outcome {
         let outcome = self.handle(key);
+        self.deliver();
         self.flush();
         outcome
     }
@@ -569,11 +598,16 @@ impl ChatView {
             ChatAction::FocusComposer => {
                 if self.focus == Focus::List {
                     self.open_selected();
-                } else if open.is_some() && !(self.focus == Focus::Chat && self.toggle_selected()) {
+                } else if open.is_some()
+                    && !(self.focus == Focus::Chat
+                        && (self.toggle_selected() || self.open_attachments()))
+                {
                     self.focus = Focus::Composer;
                 }
             }
             ChatAction::SendDraft => self.send(false),
+            ChatAction::AttachFile => self.prompt_file(),
+            ChatAction::PasteImage => self.paste_clipboard(),
             ChatAction::CloseChat => {
                 if open.is_some() {
                     self.close_chat();
@@ -767,7 +801,7 @@ impl ChatView {
                     self.stop(&topic);
                 }
             }
-            ComposerAction::Changed | ComposerAction::None => {}
+            ComposerAction::Changed | ComposerAction::None | ComposerAction::Removed => {}
         }
         Outcome::Stay
     }
@@ -780,7 +814,8 @@ impl ChatView {
             return;
         };
         let text = self.composer.text().trim().to_owned();
-        if text.is_empty() {
+        let attached = !self.composer.attachments().is_empty();
+        if text.is_empty() && !attached {
             return;
         }
         if let Some(note) = self
@@ -792,11 +827,27 @@ impl ChatView {
             return;
         }
         let starting = self.model.topic(&topic).is_some_and(|t| t.start.is_some());
+        if (queue || starting) && attached {
+            self.model.toast = Some((
+                "Attachments go with a send, not the queue: send it once the agent is ready."
+                    .into(),
+                false,
+            ));
+            return;
+        }
         if queue || starting {
             self.model.queue(&topic, &text);
         } else {
             let reply = self.composer.reply_to.as_ref().map(|(id, _)| id.clone());
-            self.model.send(&topic, &text, reply.as_deref());
+            let attachments = self.composer.attachments().to_vec();
+            if self
+                .model
+                .send(&topic, &text, reply.as_deref(), &attachments)
+                .is_none()
+            {
+                return;
+            }
+            self.composer.take_attachments();
         }
         self.composer.set_text("");
         self.composer.reply_to = None;
@@ -1002,6 +1053,10 @@ impl ChatView {
         let confirm = key.code == KeyCode::Enter;
         if key.code == KeyCode::Esc {
             self.dialog = None;
+            return;
+        }
+        if matches!(dialog, Dialog::Attach { .. }) {
+            self.prompt_key(key);
             return;
         }
         match dialog {
@@ -1318,7 +1373,7 @@ impl ChatView {
         let composer_height = if unreachable.is_some() {
             2
         } else {
-            self.composer.height(area.width, area.height)
+            self.composer.height(area.width, area.height, &self.images)
                 + u16::from(self.composer.reply_to.is_some())
         };
         // The title row, then a blank line before the transcript.
@@ -1366,7 +1421,7 @@ impl ChatView {
                 }
                 let empty: Vec<(String, String)> = Vec::new();
                 let commands = self.model.commands.get(&topic.id).unwrap_or(&empty);
-                let cursor = self.composer.draw(frame, area, commands);
+                let cursor = self.composer.draw(frame, area, commands, &self.images);
                 // The terminal's cursor only in a box that takes the keys.
                 if let Some(at) = cursor.filter(|_| self.shows_cursor()) {
                     frame.set_cursor_position(at);
@@ -1498,7 +1553,10 @@ impl ChatView {
             view.turn_started_ms = topic.turn_started_ms;
             view.agent = Some(topic.title.clone());
             view.cap = self.chat_width;
+            view.graphics = self.images.enabled();
+            view.images = self.images.blobs();
             let built = transcript::transcript(messages, &view, area.width, now, &options);
+            let wanted = built.wanted.clone();
             self.drawn = Some(Drawn {
                 topic: topic.id.clone(),
                 width: area.width,
@@ -1506,6 +1564,7 @@ impl ChatView {
                 transcript: built,
                 earlier,
             });
+            self.want_previews(wanted);
         }
         let Some(drawn) = &self.drawn else {
             return;
@@ -1582,6 +1641,27 @@ impl ChatView {
 
     fn draw_dialog(&self, frame: &mut Frame, dialog: &Dialog) {
         let (title, body, danger) = match dialog {
+            Dialog::Attach { input, matches } => {
+                let mut body = format!("{input}▏\n");
+                for name in matches.iter().take(attaching::PROMPT_ROWS) {
+                    body.push_str(&format!("  {name}\n"));
+                }
+                if matches.len() > attaching::PROMPT_ROWS {
+                    body.push_str(&format!(
+                        "  +{} more\n",
+                        matches.len() - attaching::PROMPT_ROWS
+                    ));
+                }
+                body.push_str("\nTab complete · Enter attach · Esc cancel");
+                let inner = crate::dialog::modal(frame, "Attach a file", 72, 14);
+                frame.render_widget(
+                    Paragraph::new(body)
+                        .style(Style::default().fg(FG))
+                        .wrap(Wrap { trim: false }),
+                    inner,
+                );
+                return;
+            }
             Dialog::Rename { name, .. } => (
                 "Rename",
                 format!("{name}▏\n\nEnter rename · an empty name restores its own · Esc cancel"),

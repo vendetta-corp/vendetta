@@ -38,7 +38,7 @@ Rust with tests, never into `apps/tui`; only drawing and keys are the chooser's 
   chat's history" with Ctrl+R Retry (`retryHistory`, which sends `retry_history`) above
   any messages, never an empty chat; "Loading history…" while retrying.
 - The transcript runs the panel's width less 2 columns each side (the left 2 are the selection gutter); `[tui] chat_width` (`TranscriptView::cap`) caps it, centered.
-  It paints no backgrounds, so light terminals read it too; quotes are a dim bar and
+  Replies paint no backgrounds; quotes are a dim bar and
   muted text, inline code a peach foreground. Italic is kept to Markdown emphasis and
   voice transcripts, and dropped when `TERM` starts `screen`: tmux draws italic there
   reversed, as boxes. An agent's reply carries its name and time above it.
@@ -50,6 +50,25 @@ Rust with tests, never into `apps/tui`; only drawing and keys are the chooser's 
 - The transcript is drawn again only when its chat changes, or when a clock it shows
   (the working row's time, a running timer) next reads differently (`changes_at`):
   the clocks count each second with no frame or key.
+- Attachments (`attach.rs`, `attaching.rs`, `model/outgoing.rs`): a bracketed paste whose
+  every word is an absolute path, `~/` path, or `file://` URI of a file attaches those files;
+  Ctrl+V (`pasteImage`) reads the clipboard off the loop (`wl-paste`, `xclip`, `osascript`:
+  files it names, else an image kept 0600 under `$XDG_RUNTIME_DIR/vendetta-tui/clipboard-PID`,
+  else its text, typed); Ctrl+F (`attachFile`) is the path prompt. Kinds and limits follow
+  `docs/app-protocol.md` and the web's `upload.ts`: JPEG/PNG/WebP up to 8 MiB are photos,
+  MP4/QuickTime videos, the rest files; videos and files over 20 MiB (or past 32 MiB inline
+  together) upload first, at most 4. The local copy shows at once; uploads resume with
+  `upload_start` after a dropped link and are cancelled once the send is taken or refused.
+  Attachments cannot be queued.
+- Enter on a message with attachments opens each: a local copy as it is, a video or a file
+  too large to fetch through its `media` URL, anything else fetched to a 0600 file under
+  `open-PID`, then `xdg-open` (`open` on macOS; `VENDETTA_TUI_OPENER` in tests). Both
+  folders go when the chooser leaves.
+- Photos and photo chips draw inline through Kitty graphics (`images.rs`) when
+  `graphics::Graphics::detect` finds Kitty, or tmux passing through to it: decoded off the
+  loop (PNG, JPEG via `zune-jpeg`, WebP), shrunk to 480 px, sent once as a `U=1` virtual
+  placement, and drawn as Unicode placeholder cells. Elsewhere, and in a panel narrower than
+  the image, they are their 🖼 line.
 - Ctrl+o opens only an agent in one of this machine's terminals; one on another worker
   says where it runs.
 
