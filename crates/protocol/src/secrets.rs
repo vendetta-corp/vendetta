@@ -841,7 +841,7 @@ pub struct Policy {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub approvals: BTreeMap<String, bool>,
     /// systemd user units whose processes may call `secret_fill`, such as
-    /// `brave-mcp.service`.
+    /// `brave-mcp.service`; on macOS, launchd job labels.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fillers: Vec<String>,
 }

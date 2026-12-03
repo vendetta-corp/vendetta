@@ -1031,3 +1031,22 @@ fn notice(agent: &str, text: &str) -> vendetta_protocol::rpc::plugins::Notificat
         ..Default::default()
     }
 }
+
+#[test]
+fn a_launchd_jobs_pid_is_its_own_never_a_nested_sections() {
+    let print = "gui/501/dev.example.brave-mcp = {\n\
+        \tactive count = 1\n\
+        \tpath = /Users/a/Library/LaunchAgents/dev.example.brave-mcp.plist\n\
+        \tstate = running\n\
+        \tendpoints = {\n\
+        \t\tpid = 77\n\
+        \t}\n\
+        \tpid = 4321\n\
+        \timmediate reason = speculative\n\
+        }\n";
+    assert_eq!(launchd_pid(print), Some(4321));
+    // A job that is loaded but not running has no pid.
+    let stopped = "gui/501/dev.example.brave-mcp = {\n\tstate = not running\n\tendpoints = {\n\t\tpid = 77\n\t}\n}\n";
+    assert_eq!(launchd_pid(stopped), None);
+    assert_eq!(launchd_pid("\tpid = 1\n"), None);
+}

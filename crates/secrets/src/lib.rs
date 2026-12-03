@@ -1157,11 +1157,18 @@ impl Secrets {
         self.reveal_for(who, ask, None, stop)
     }
 
-    /// Whether a process in systemd user unit `unit` may call `secret_fill`:
-    /// `[secrets] fillers` names it, as confirmed.
+    /// Whether a process in systemd user unit (macOS: launchd job) `unit`
+    /// may call `secret_fill`: `[secrets] fillers` names it, as confirmed.
     pub fn filler(&self, unit: &str) -> bool {
         self.effective()
             .is_ok_and(|policy| policy.fillers.iter().any(|known| known == unit))
+    }
+
+    /// The fillers `[secrets] fillers` names, as confirmed.
+    pub fn fillers(&self) -> Vec<String> {
+        self.effective()
+            .map(|policy| policy.fillers.clone())
+            .unwrap_or_default()
     }
 
     /// A signed token naming the process key of the agent that asks

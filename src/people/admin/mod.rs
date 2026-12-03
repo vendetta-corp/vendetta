@@ -140,6 +140,13 @@ pub(crate) fn route(control: &mut Control, name: &str, args: &Value) -> Result<O
             let wire::Jobs {} = parse(args)?;
             answer(wire::JobList { jobs: jobs::list() })
         }
+        // People are systemd units: refused on a Mac before a job starts.
+        "people_add" | "people_update" | "people_master" | "people_remove_plan"
+        | "people_remove"
+            if cfg!(target_os = "macos") && std::env::var_os("VENDETTA_INSTANCE_BIN").is_none() =>
+        {
+            anyhow::bail!("{}", crate::people::members::system::UNSUPPORTED)
+        }
         // The admin's host agents too, as `vendetta people` in a terminal.
         "people_add" => {
             let args: wire::PeopleAdd = parse(args)?;
@@ -542,11 +549,8 @@ fn resume_cut_off() {
 
 /// Whether a `vendetta sandbox project add` for `name` runs now.
 fn create_running(name: &str) -> bool {
-    let Ok(entries) = std::fs::read_dir("/proc") else {
-        return false;
-    };
-    entries.flatten().any(|entry| {
-        let Ok(argv) = std::fs::read(entry.path().join("cmdline")) else {
+    vendetta_protocol::process::table().into_keys().any(|pid| {
+        let Some(argv) = vendetta_protocol::process::command_line(pid) else {
             return false;
         };
         let words: Vec<&[u8]> = argv.split(|byte| *byte == 0).collect();

@@ -27,7 +27,7 @@ A recording can be up to 32 MiB of Ogg or WebM Opus, M4A, MP3, or WAV, and up to
 refused. It goes to the service in parts of about two minutes, each ending at a
 pause, one after another, all within ten minutes; if any part fails, the whole
 recording does. Formats other than 16-bit mono WAV are converted with `ffmpeg` on
-Linux and refused elsewhere. A part that fails on the connection or a busy service
+Linux and macOS and refused elsewhere. A part that fails on the connection or a busy service
 (HTTP 408, 429, or 5xx) is tried again up to three times, 1, 2, then 4 seconds apart;
 any other failure is final. Neither the plugin nor the worker
 keeps audio or transcripts; dictation keeps a recording only until its text is delivered
