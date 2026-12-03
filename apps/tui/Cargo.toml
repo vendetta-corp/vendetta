@@ -41,3 +41,4 @@ zune-jpeg.workspace = true
 vendetta-protocol = { path = "../../crates/protocol", features = ["isolated-dirs"] }
 vendetta-tmux = { path = "../../crates/tmux" }
 tempfile.workspace = true
+libc.workspace = true
