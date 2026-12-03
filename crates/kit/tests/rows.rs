@@ -150,3 +150,27 @@ fn a_reply_to_the_question_card_itself_folds_into_its_thread() {
     assert_eq!(ids(threads[0].run.iter()), ["1001", "1002", "1003"]);
     assert_eq!(ids(shown.iter()), ["1001", "1004", "1005"]);
 }
+
+#[test]
+fn a_run_is_one_sender_a_few_minutes_apart_on_one_day() {
+    let at = |id: &str, from: &str, ts: i64| json!({"id": id, "kind": "text", "rev": 0, "ts": ts, "from": from, "format": "markdown", "text": id});
+    let base = 1_700_000_000_000;
+    let messages = held(&json!([
+        at("a1", "agent", base),
+        at("a2", "agent", base + 60_000),
+        at("o1", "owner", base + 120_000),
+        at("a3", "agent", base + 180_000),
+        at("a4", "agent", base + 180_000 + rows::RUN_GAP_MS),
+        at("a5", "agent", base + 180_000 + rows::RUN_GAP_MS + 1000),
+    ]));
+    let by = |id: &str| messages.iter().find(|m| m.id == id).unwrap();
+    // Days of an hour, so a5 starts one of its own.
+    let day = |ts: i64| (ts - base) / 3_600_000;
+    let hour = |ts: i64| (ts - base - 180_000 - rows::RUN_GAP_MS) / 1000;
+    assert!(rows::same_run(by("a1"), by("a2"), day));
+    assert!(!rows::same_run(by("a2"), by("o1"), day));
+    assert!(!rows::same_run(by("o1"), by("a3"), day));
+    assert!(!rows::same_run(by("a3"), by("a4"), day));
+    assert!(rows::same_run(by("a4"), by("a5"), day));
+    assert!(!rows::same_run(by("a4"), by("a5"), hour));
+}
