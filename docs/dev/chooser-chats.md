@@ -15,6 +15,8 @@ Rust with tests, never into `apps/tui`; only drawing and keys are the chooser's 
 - `apps/tui/src/chat/list.rs`: the chat list: the kit's tree, search, row hints, and lines.
 - `apps/tui/src/chat/mod.rs`: `ChatView`: focus, keys, dialogs, and the panels;
   `Outcome` hands the chooser New agent, its screens, and a terminal pane.
+- `apps/tui/src/chat/queue.rs`: the queue dialog (`Q`), as the apps': edit, move,
+  remove, clear, resume, and what a restart dropped.
 - `apps/tui/src/chat/drafts.rs`: drafts kept across runs, by `fleet_key`, else
   conversation hash, else chat ID.
 - `apps/tui/src/chat/{transcript,cards,composer,keymap,help}.rs`: the transcript, cards,
