@@ -89,7 +89,9 @@ class Provisioner:
 
 def context(scratch):
     """The build context the core's `image build --local` gives, with the VM stages' binaries."""
-    missing = [name for name in CONTEXT_BINARIES if not (SANDBOX_BIN / name).is_file()]
+    # Each built in the image's Debian, not linked to this host's build.
+    missing = [name for name in CONTEXT_BINARIES
+               if not (SANDBOX_BIN / name).is_file() or (SANDBOX_BIN / name).is_symlink()]
     if missing:
         skip(f'{", ".join(missing)} not built for the image: python3 tests/fixtures/sandbox_build.py')
     dockerfile = (build.ROOT / 'integrations/sandbox/Dockerfile').read_text()
