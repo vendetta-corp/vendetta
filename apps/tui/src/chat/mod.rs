@@ -427,8 +427,17 @@ impl ChatView {
         }
     }
 
+    /// The chat Rename and Delete act on: in the list, its selected row;
+    /// else the open chat.
+    fn acted_on(&self) -> Option<String> {
+        match self.focus {
+            Focus::List => self.selected_topic().or_else(|| self.model.open.clone()),
+            _ => self.model.open.clone().or_else(|| self.selected_topic()),
+        }
+    }
+
     fn rename(&mut self) -> Outcome {
-        if let Some(topic) = self.model.open.clone().or_else(|| self.selected_topic()) {
+        if let Some(topic) = self.acted_on() {
             let name = self
                 .model
                 .topic(&topic)
@@ -443,7 +452,7 @@ impl ChatView {
         let mut topics: Vec<String> = self.picked.iter().cloned().collect();
         topics.sort();
         if topics.is_empty() {
-            topics.extend(self.model.open.clone().or_else(|| self.selected_topic()));
+            topics.extend(self.acted_on());
         }
         if !topics.is_empty() {
             self.dialog = Some(Dialog::Delete { topics });
