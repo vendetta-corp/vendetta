@@ -9,7 +9,7 @@ use super::markdown::{clip, dim, emphasis, inline, markdown_lines, paragraph, sp
 use crate::dialog::{BLUE, GREEN, MAUVE, MUTED, RED, YELLOW};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use vendetta_app_wire::{OriginKind, PlanStatus, ProgressChangeKind, Receipt, TimerState};
 use vendetta_kit::approval::{self, GroupPlace};
@@ -34,6 +34,22 @@ pub(crate) struct TranscriptView {
     pub turn_started_ms: Option<i64>,
     /// The agent's name, above each of its replies.
     pub agent: Option<String>,
+    /// Multi-select options pressed here, by message, while the message is
+    /// as it was then (`card_print`).
+    pub toggled: HashMap<String, (u64, HashSet<String>)>,
+}
+
+/// What a card was drawn from: a press here counts only until it changes.
+pub(crate) fn card_print(message: &Message) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    message.text.hash(&mut hasher);
+    for row in &message.buttons {
+        for button in row {
+            button.data.hash(&mut hasher);
+        }
+    }
+    hasher.finish()
 }
 
 /// The drawn transcript: its lines, which lines each row and message took
@@ -363,7 +379,14 @@ impl Drawing<'_> {
         {
             let buttons =
                 question::shows_buttons(true, page.answerable.as_ref(), self.view.shared, false);
-            let (lines, hit) = cards::question_card(message, page, buttons, self.width);
+            let empty = HashSet::new();
+            let toggled = self
+                .view
+                .toggled
+                .get(&message.id)
+                .filter(|(print, _)| *print == card_print(message))
+                .map_or(&empty, |(_, set)| set);
+            let (lines, hit) = cards::question_card(message, page, toggled, buttons, self.width);
             self.lines.extend(lines);
             self.cards.extend(hit);
             return;

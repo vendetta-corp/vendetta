@@ -883,6 +883,27 @@ impl ChatView {
             self.composer.reply_to = Some((card.message.clone(), choice.label.clone()));
             self.focus = Focus::Composer;
         } else {
+            if choice.toggles
+                && let Some(print) = self
+                    .model
+                    .chat
+                    .shown(card.topic.as_deref(), &card.message)
+                    .map(|message| transcript::card_print(&message))
+                && let Some(topic) = self.model.open.clone()
+            {
+                // The router answers a toggle with a toast: the tick is kept here.
+                let toggled = &mut self.model.ui(&topic).view.toggled;
+                let entry = toggled
+                    .entry(card.message.clone())
+                    .or_insert_with(|| (print, HashSet::new()));
+                if entry.0 != print {
+                    *entry = (print, HashSet::new());
+                }
+                if !entry.1.remove(&choice.data) {
+                    entry.1.insert(choice.data.clone());
+                }
+                self.generation += 1;
+            }
             self.model
                 .press(card.topic.as_deref(), &card.message, &choice.data);
         }

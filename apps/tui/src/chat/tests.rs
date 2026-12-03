@@ -515,3 +515,44 @@ fn retry_sends_retry_history_and_retrying_reads_loading_history() {
     view.key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL));
     assert!(view.model.outbox.is_empty());
 }
+
+/// The fixture's first question page, made a multi-select.
+fn multi_question() -> ChatView {
+    let mut frames = fixture("question.json")[..3].to_vec();
+    let message = &mut frames[2]["message"];
+    message["question"]["multi"] = json!(true);
+    view(&frames)
+}
+
+#[test]
+fn a_multi_select_press_ticks_its_option_until_the_card_changes() {
+    let mut view = multi_question();
+    press(&mut view, KeyCode::Char('1'));
+    assert_eq!(view.model.open.as_deref(), Some("t1"));
+    let ticks = |view: &mut ChatView| -> Vec<String> {
+        drawn(view, 100, 30)
+            .into_iter()
+            .filter(|line| line.contains("[x]") || line.contains("[ ]"))
+            .map(|line| line.trim().to_owned())
+            .collect()
+    };
+    assert!(ticks(&mut view)[0].contains("[ ] Every manager"));
+    view.model.outbox.clear();
+    press(&mut view, KeyCode::Char('1'));
+    // The router hears the press; the tick shows here, as the router only toasts it.
+    assert_eq!(view.model.outbox[0]["type"], "press");
+    let shown = ticks(&mut view);
+    assert!(shown[0].contains("[x] Every manager"), "{shown:?}");
+    assert!(shown[1].contains("[ ] One lead manager"), "{shown:?}");
+    // Again, it clears.
+    press(&mut view, KeyCode::Char('1'));
+    assert!(ticks(&mut view)[0].contains("[ ] Every manager"));
+    press(&mut view, KeyCode::Char('2'));
+    assert!(ticks(&mut view)[1].contains("[x] One lead manager"));
+    // A new page of the card starts from what the router says.
+    let mut next = fixture("question.json")[3].clone();
+    next["message"]["question"]["multi"] = json!(true);
+    view.model.apply(Incoming::Frame(next));
+    view.generation += 1;
+    assert!(ticks(&mut view).iter().all(|line| line.contains("[ ]")));
+}
