@@ -695,6 +695,36 @@ pub fn run(
                 }
                 app.preview_pane = Some(pane);
             }
+            // Alt+Shift+E: the message in the owner's editor, the chooser
+            // aside meanwhile; the event stream goes too, or it would read the
+            // editor's keys.
+            if let Some(text) = app.chats.as_mut().and_then(|chats| chats.take_edit()) {
+                if let Some(chats) = app.chats.as_mut() {
+                    chats.hide_images();
+                }
+                events = event::EventStream::new();
+                let _ = execute!(
+                    std::io::stdout(),
+                    event::DisableMouseCapture,
+                    event::DisableBracketedPaste,
+                    crossterm::style::Print("\x1b[>4;0m"),
+                    crossterm::terminal::LeaveAlternateScreen
+                );
+                let _ = crossterm::terminal::disable_raw_mode();
+                let edited = crate::chat::editor::edit(&text);
+                crossterm::terminal::enable_raw_mode()?;
+                execute!(
+                    std::io::stdout(),
+                    crossterm::terminal::EnterAlternateScreen,
+                    event::EnableMouseCapture,
+                    event::EnableBracketedPaste,
+                    crossterm::style::Print("\x1b[>4;2m")
+                )?;
+                terminal.clear()?;
+                if let Some(chats) = app.chats.as_mut() {
+                    chats.edited(edited);
+                }
+            }
             terminal.draw(|f| app.draw(f))?;
             if std::mem::take(&mut app.file_open_changed) {
                 save_file_open(&app.file_open);

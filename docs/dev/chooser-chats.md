@@ -17,6 +17,9 @@ Rust with tests, never into `apps/tui`; only drawing and keys are the chooser's 
   `Outcome` hands the chooser New agent, its screens, and a terminal pane.
 - `apps/tui/src/chat/queue.rs`: the queue dialog (`Q`), as the apps': edit, move,
   remove, clear, resume, and what a restart dropped.
+- `apps/tui/src/chat/editor.rs`: Alt+Shift+E, the message in the owner's editor: a 0600
+  file under the runtime folder, gone once read back. `event_loop` runs it with the event
+  stream dropped (its reader thread would take the editor's keys) and the screen restored.
 - `apps/tui/src/chat/drafts.rs`: drafts kept across runs, by `fleet_key`, else
   conversation hash, else chat ID.
 - `apps/tui/src/chat/{transcript,cards,composer,keymap,help}.rs`: the transcript, cards,
