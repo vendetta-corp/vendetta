@@ -1341,6 +1341,9 @@ impl ChatView {
 
     fn hints(&self) -> String {
         match self.focus {
+            Focus::Composer if self.composer.menu_open() => {
+                "Tab complete · ↑↓ pick · Enter send as typed · Esc close the menu".into()
+            }
             Focus::Composer => "Enter send · Alt+Enter new line · Ctrl+Enter/Alt+Q queue · Esc leave".into(),
             Focus::Search => "Type to filter · Enter keep · Esc clear".into(),
             Focus::Chat => "↑↓ select · PgUp/PgDn scroll · Enter message · y reply · 1–9 pick · Ctrl+O terminal · Esc close · ? keys".into(),
@@ -1412,7 +1415,8 @@ impl ChatView {
                 }
                 let empty: Vec<(String, String)> = Vec::new();
                 let commands = self.model.commands.get(&topic.id).unwrap_or(&empty);
-                let cursor = self.composer.draw(frame, area, commands);
+                let loading = self.model.commands_loading(&topic.id);
+                let cursor = self.composer.draw(frame, area, commands, loading);
                 // The terminal's cursor only in a box that takes the keys.
                 if let Some(at) = cursor.filter(|_| self.shows_cursor()) {
                     frame.set_cursor_position(at);

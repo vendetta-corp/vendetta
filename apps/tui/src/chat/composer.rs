@@ -340,6 +340,7 @@ impl Composer {
         frame: &mut Frame,
         area: Rect,
         commands: &[(String, String)],
+        loading: bool,
     ) -> Option<Position> {
         if area.width < 4 || area.height == 0 {
             return None;
@@ -385,15 +386,37 @@ impl Composer {
         frame.render_widget(Paragraph::new(lines), area);
         let y = area.y + (head + cursor_row - first) as u16;
         let x = area.x + 2 + cursor_column.min(inner) as u16;
-        self.draw_menu(frame, area, commands);
+        self.draw_menu(frame, area, commands, loading);
         (y < area.bottom()).then(|| Position::new(x.min(area.right().saturating_sub(1)), y))
     }
 
-    /// The matching commands above the box, the highlighted one marked.
-    fn draw_menu(&self, frame: &mut Frame, area: Rect, commands: &[(String, String)]) {
+    /// Whether the command menu shows above the box.
+    pub(crate) fn menu_open(&self) -> bool {
+        self.query().is_some() && !self.shown.borrow().is_empty()
+    }
+
+    /// The matching commands above the box, the highlighted one marked,
+    /// their descriptions in one column, and which of how many show when
+    /// more match than fit; "Loading commands…" while they are on their way.
+    fn draw_menu(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        commands: &[(String, String)],
+        loading: bool,
+    ) {
         let matches = self.matches(commands);
         *self.shown.borrow_mut() = matches.iter().map(|&at| commands[at].0.clone()).collect();
+        let width = usize::from(area.width);
         if matches.is_empty() {
+            if loading && self.query().is_some() && area.y > 0 {
+                let rect = Rect::new(area.x, area.y - 1, area.width, 1);
+                frame.render_widget(Clear, rect);
+                frame.render_widget(
+                    Paragraph::new(Line::styled("Loading commands…", dim())),
+                    rect,
+                );
+            }
             return;
         }
         let active = self.active.map(|at| at.min(matches.len() - 1));
@@ -405,14 +428,22 @@ impl Composer {
             .skip(first)
             .take(MENU_ROWS)
             .collect();
-        let height = (shown.len() as u16).min(area.y);
+        let more = matches.len() > shown.len();
+        let rows = shown.len() + usize::from(more);
+        let height = (rows as u16).min(area.y);
         if height == 0 {
             return;
         }
         let rect = Rect::new(area.x, area.y - height, area.width, height);
-        let width = usize::from(area.width);
         let query = self.query().unwrap_or("");
-        let lines: Vec<Line<'static>> = shown
+        // Descriptions start in one column, after the longest name shown.
+        let column = shown
+            .iter()
+            .map(|&at| commands[at].0.width() + 1)
+            .max()
+            .unwrap_or(0)
+            .min(width / 2);
+        let mut lines: Vec<Line<'static>> = shown
             .iter()
             .enumerate()
             .map(|(row, &at)| {
@@ -436,9 +467,10 @@ impl Composer {
                     None => spans.push(Span::styled(name.clone(), base)),
                 }
                 let used = name.width() + 1;
-                let room = width.saturating_sub(used + 2);
+                let gap = column.saturating_sub(used) + 2;
+                let room = width.saturating_sub(used + gap);
                 if room > 4 && !description.is_empty() {
-                    spans.push(Span::styled("  ", base));
+                    spans.push(Span::styled(" ".repeat(gap), base));
                     spans.push(Span::styled(
                         clip(description, room),
                         base.fg(crate::dialog::MUTED),
@@ -449,8 +481,20 @@ impl Composer {
                 Line::from(spans)
             })
             .collect();
+        if more {
+            lines.push(Line::styled(
+                format!(
+                    "{}–{} of {} · ↑↓ for more",
+                    first + 1,
+                    first + shown.len(),
+                    matches.len()
+                ),
+                dim(),
+            ));
+        }
+        let skip = lines.len().saturating_sub(usize::from(height));
         frame.render_widget(Clear, rect);
-        frame.render_widget(Paragraph::new(lines), rect);
+        frame.render_widget(Paragraph::new(lines.split_off(skip)), rect);
     }
 }
 
@@ -475,12 +519,22 @@ mod tests {
         width: u16,
         height: u16,
     ) -> Vec<String> {
+        drawn(composer, commands, false, width, height)
+    }
+
+    fn drawn(
+        composer: &Composer,
+        commands: &[(String, String)],
+        loading: bool,
+        width: u16,
+        height: u16,
+    ) -> Vec<String> {
         let mut terminal = ratatui::Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal
             .draw(|frame| {
                 let box_height = composer.height(width, height * 3);
                 let area = Rect::new(0, height - box_height, width, box_height);
-                let _ = composer.draw(frame, area, commands);
+                let _ = composer.draw(frame, area, commands, loading);
             })
             .unwrap();
         let buffer = terminal.backend().buffer();
@@ -588,7 +642,8 @@ mod tests {
         let mut composer = Composer::new();
         typed(&mut composer, &keys, "/c");
         let shown = screen(&composer, &commands(), 40, 8);
-        assert_eq!(shown[2], "/clear  Start over");
+        // Descriptions start in one column.
+        assert_eq!(shown[2], "/clear    Start over");
         assert_eq!(shown[3], "/compact  Compact the conversation");
         assert_eq!(shown[7], "› /c");
         // Enter sends what is typed until an arrow highlights a command.
@@ -622,6 +677,32 @@ mod tests {
             composer.key(press(KeyCode::Esc, KeyModifiers::empty()), &keys),
             ComposerAction::Leave
         );
+    }
+
+    #[test]
+    fn the_menu_says_which_of_how_many_show_and_when_it_loads() {
+        let keys = ChatKeys::default();
+        let many: Vec<(String, String)> = (1..=9)
+            .map(|n| (format!("cmd{n}"), format!("Command {n}")))
+            .collect();
+        let mut composer = Composer::new();
+        typed(&mut composer, &keys, "/c");
+        let shown = screen(&composer, &many, 40, 12);
+        assert_eq!(shown[3], "/cmd1  Command 1");
+        assert_eq!(shown[9], "1–6 of 9 · ↑↓ for more");
+        assert!(composer.menu_open());
+        // The window follows the highlighted command.
+        for _ in 0..8 {
+            composer.key(press(KeyCode::Down, KeyModifiers::empty()), &keys);
+        }
+        let shown = screen(&composer, &many, 40, 12);
+        assert_eq!(shown[3], "/cmd3  Command 3");
+        assert_eq!(shown[9], "3–8 of 9 · ↑↓ for more");
+        // Before the chat's commands arrive.
+        let shown = drawn(&composer, &[], true, 40, 6);
+        assert_eq!(shown[3], "Loading commands…");
+        let shown = drawn(&composer, &[], false, 40, 6);
+        assert!(shown.iter().all(|line| !line.contains("Loading")));
     }
 
     #[test]
