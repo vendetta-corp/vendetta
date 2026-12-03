@@ -5,9 +5,11 @@
 //! the terminal's own; `model` holds the state, `session` the link.
 pub(crate) mod attach;
 mod attaching;
+pub(crate) mod actions;
 pub(crate) mod cards;
 pub(crate) mod composer;
 mod drafts;
+pub(crate) mod find;
 pub(crate) mod help;
 pub(crate) mod images;
 pub(crate) mod keymap;
@@ -15,6 +17,8 @@ pub(crate) mod list;
 pub(crate) mod markdown;
 pub(crate) mod model;
 mod queue;
+pub(crate) mod reader;
+mod reading;
 pub(crate) mod session;
 pub(crate) mod transcript;
 
@@ -136,6 +140,15 @@ pub(crate) struct ChatView {
     help: bool,
     /// How far down the shortcuts overlay is scrolled.
     help_scroll: usize,
+    /// A message's actions (`.`), its full text, and find in the chat.
+    menu: Option<actions::Menu>,
+    reader: Option<reader::Reader>,
+    find: Option<find::Find>,
+    /// A message to scroll to and select once the transcript is drawn.
+    reveal: Option<String>,
+    /// Tests: what was put on the clipboard.
+    #[cfg(test)]
+    copied: Vec<String>,
     dialog: Option<Dialog>,
     /// Chats picked with `x`, for Delete.
     picked: HashSet<String>,
@@ -259,6 +272,12 @@ impl ChatView {
             page: None,
             help: false,
             help_scroll: 0,
+            menu: None,
+            reader: None,
+            find: None,
+            reveal: None,
+            #[cfg(test)]
+            copied: Vec::new(),
             dialog: None,
             picked: HashSet::new(),
             toast_shown: None,
@@ -555,6 +574,9 @@ impl ChatView {
             self.dialog_key(key);
             return Outcome::Stay;
         }
+        if self.reading_key(key) {
+            return Outcome::Stay;
+        }
         if matches!(self.start, Start::Planning(_) | Start::Off(_)) {
             return match self.keys.action(key, false) {
                 Some(ChatAction::CheatSheet) => {
@@ -774,6 +796,9 @@ impl ChatView {
             ChatAction::Sharing => return Outcome::People,
             ChatAction::Settings => return Outcome::Settings,
             ChatAction::Reply => self.reply(),
+            ChatAction::MessageActions => self.open_menu(),
+            ChatAction::CopyMessage => self.copy_message(),
+            ChatAction::FindInChat => self.start_find(),
             ChatAction::Stop => {
                 if let Some(topic) = open {
                     self.stop(&topic);
@@ -1503,6 +1528,7 @@ impl ChatView {
             ),
             None => self.draw_chat(frame, area, icons, now_ms()),
         }
+        self.draw_reader(frame, area);
     }
 
     // MARK: Drawing
@@ -1610,6 +1636,7 @@ impl ChatView {
         if self.help {
             help::draw_help(frame, area, &self.keys, &mut self.help_scroll);
         }
+        self.draw_reader(frame, area);
     }
 
     fn top_line(&self) -> Line<'static> {
@@ -1698,6 +1725,7 @@ impl ChatView {
         .areas(area);
         frame.render_widget(Paragraph::new(self.header(&topic, icons, now)), header);
         self.draw_transcript(frame, body, &topic, now);
+        self.draw_find_and_menu(frame, body);
         if !queue.is_empty() {
             frame.render_widget(Paragraph::new(queue), queued);
         }
@@ -1880,11 +1908,13 @@ impl ChatView {
         });
         if !fresh {
             let window = self.model.ui(&topic.id).window;
+            let finding = self.find.is_some();
             let options = vendetta_kit::rows::RowsOptions {
-                rows: window,
+                // Finding shows every message held, none folded, as the apps.
+                rows: if finding { usize::MAX } else { window },
                 show_thinking: false,
                 show_tool_calls: true,
-                fold_responses: true,
+                fold_responses: !finding,
                 running: topic.state == AgentState::Running,
             };
             let messages = self.model.chat.list(&topic.id);
@@ -1914,6 +1944,11 @@ impl ChatView {
                 earlier,
             });
             self.want_previews(wanted);
+        }
+        if self.reveal.is_some() {
+            self.reveal_drawn(&topic.id);
+            // Built again with the match selected.
+            return self.draw_transcript(frame, area, topic, now);
         }
         let Some(drawn) = &self.drawn else {
             return;
