@@ -59,6 +59,21 @@ pub(crate) struct Composer {
     drawn_width: Cell<Option<usize>>,
     /// The sent message recalled, newest first, and its text as recalled.
     recalled: Option<(usize, String)>,
+    /// The text and cursor before each change, for Ctrl+Z; typing groups by word.
+    undo: Vec<(String, usize)>,
+    /// What the last change was, while the next of the same kind joins it.
+    grouping: Option<Grouping>,
+    /// The box fills the chat (Alt+E), as the apps' Expand.
+    pub expanded: bool,
+}
+
+/// How many changes Ctrl+Z goes back.
+const UNDO: usize = 200;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Grouping {
+    Typing,
+    Deleting,
 }
 
 impl Composer {
@@ -75,12 +90,43 @@ impl Composer {
         self.cursor = self.text.len();
         self.active = None;
         self.dismissed = None;
+        self.undo.clear();
+        self.grouping = None;
+        if self.text.is_empty() {
+            self.expanded = false;
+        }
     }
 
     /// Pasted text goes in at the cursor as typed, line breaks and all.
     pub(crate) fn paste(&mut self, text: &str) {
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
+        self.checkpoint(None);
         self.insert(&text);
+    }
+
+    /// Keeps the text as it is for Ctrl+Z, unless this change joins the last.
+    fn checkpoint(&mut self, grouping: Option<Grouping>) {
+        // A new word starts a new step: typing after a space.
+        let word = grouping == Some(Grouping::Typing)
+            && self.text[..self.cursor].ends_with(char::is_whitespace);
+        if grouping.is_none() || grouping != self.grouping || word {
+            if self.undo.len() == UNDO {
+                self.undo.remove(0);
+            }
+            self.undo.push((self.text.clone(), self.cursor));
+        }
+        self.grouping = grouping;
+    }
+
+    fn undo(&mut self) -> ComposerAction {
+        let Some((text, cursor)) = self.undo.pop() else {
+            return ComposerAction::None;
+        };
+        self.text = text;
+        self.cursor = cursor;
+        self.active = None;
+        self.grouping = None;
+        ComposerAction::Changed
     }
 
     fn insert(&mut self, text: &str) {
@@ -138,6 +184,7 @@ impl Composer {
             return ComposerAction::Send;
         }
         if composer.newline.contains(&key) {
+            self.checkpoint(None);
             self.insert("\n");
             return ComposerAction::Changed;
         }
@@ -145,6 +192,11 @@ impl Composer {
             return ComposerAction::Queue;
         }
         if composer.leave.contains(&key) {
+            // A box that fills the chat goes back to its size first.
+            if self.expanded {
+                self.expanded = false;
+                return ComposerAction::None;
+            }
             return ComposerAction::Leave;
         }
         if composer.stop.contains(&key) {
@@ -159,12 +211,23 @@ impl Composer {
         let before = self.text.len();
         let moved = |this: &mut Composer, to: usize| {
             this.cursor = to;
+            this.grouping = None;
             ComposerAction::None
         };
         match event.code {
             KeyCode::Char(c) if !ctrl && !alt => {
+                self.checkpoint(Some(Grouping::Typing));
                 self.insert(c.encode_utf8(&mut [0; 4]));
                 return ComposerAction::Changed;
+            }
+            KeyCode::Char('z') if ctrl => return self.undo(),
+            KeyCode::Char('e') if alt => {
+                self.expanded = !self.expanded;
+                return ComposerAction::None;
+            }
+            // At a line's start, the line break before it goes.
+            KeyCode::Char('u') if ctrl && self.cursor == self.line_start() => {
+                self.delete(self.previous_char()..self.cursor);
             }
             KeyCode::Char('a') if ctrl => return moved(self, self.line_start()),
             KeyCode::Char('e') if ctrl => return moved(self, self.line_end()),
@@ -262,6 +325,9 @@ impl Composer {
         if range.is_empty() {
             return;
         }
+        // One character at a time groups; a word or a line is a step of its own.
+        let single = self.text[range.clone()].chars().count() == 1;
+        self.checkpoint(single.then_some(Grouping::Deleting));
         self.cursor = range.start;
         self.text.replace_range(range, "");
         self.active = None;
@@ -393,6 +459,10 @@ impl Composer {
     /// rule, the quote replied to, and its text's rows, at most a third of
     /// the chat (three rows at least).
     pub(crate) fn height(&self, width: u16, chat_height: u16) -> u16 {
+        // Full height leaves the chat its title and one row.
+        if self.expanded {
+            return chat_height.saturating_sub(3).max(3);
+        }
         let rows = self.rows(usize::from(width.saturating_sub(2))).len() as u16;
         let wanted = 1 + u16::from(self.reply_to.is_some()) + rows.max(1);
         wanted.min((chat_height / 3).max(3))
@@ -426,7 +496,27 @@ impl Composer {
             return None;
         }
         let width = usize::from(area.width);
-        let mut lines = vec![Line::styled("─".repeat(width), dim())];
+        let inner = width.saturating_sub(2);
+        let rows = self.rows(inner);
+        let head = 1 + usize::from(self.reply_to.is_some());
+        // More rows than show: how many lines the text holds, on the rule.
+        let rule = if rows.len() > usize::from(area.height).saturating_sub(head) {
+            let count = self.text.split('\n').count();
+            let words = format!(
+                "─ {count} {} · Alt+E {} ",
+                if count == 1 { "line" } else { "lines" },
+                if self.expanded {
+                    "smaller"
+                } else {
+                    "full height"
+                }
+            );
+            let rest = width.saturating_sub(words.width());
+            clip(&format!("{words}{}", "─".repeat(rest)), width)
+        } else {
+            "─".repeat(width)
+        };
+        let mut lines = vec![Line::styled(rule, dim())];
         if let Some((_, quote)) = &self.reply_to {
             let lead = "↩ Replying to ";
             let room = width.saturating_sub(lead.width() + 1);
@@ -436,9 +526,7 @@ impl Composer {
                 Span::styled(clip(first, room), dim()),
             ]));
         }
-        let inner = width.saturating_sub(2);
         self.drawn_width.set(Some(inner));
-        let rows = self.rows(inner);
         let (cursor_row, cursor_column) = rows
             .iter()
             .enumerate()
@@ -763,6 +851,72 @@ mod tests {
         composer.set_text("draft");
         assert_eq!(step(&mut composer, KeyCode::Up), ComposerAction::None);
         assert_eq!(composer.text(), "draft");
+    }
+
+    #[test]
+    fn ctrl_z_undoes_by_word_and_ctrl_u_joins_lines() {
+        let keys = ChatKeys::default();
+        let mut composer = Composer::new();
+        let ctrl = |composer: &mut Composer, c| {
+            composer.key(press(KeyCode::Char(c), KeyModifiers::CONTROL), &keys)
+        };
+        typed(&mut composer, &keys, "hello big world");
+        ctrl(&mut composer, 'z');
+        assert_eq!(composer.text(), "hello big ");
+        ctrl(&mut composer, 'z');
+        assert_eq!(composer.text(), "hello ");
+        typed(&mut composer, &keys, "there");
+        composer.key(press(KeyCode::Backspace, KeyModifiers::empty()), &keys);
+        composer.key(press(KeyCode::Backspace, KeyModifiers::empty()), &keys);
+        assert_eq!(composer.text(), "hello the");
+        // The two backspaces are one step.
+        ctrl(&mut composer, 'z');
+        assert_eq!(composer.text(), "hello there");
+        composer.paste("\nsecond line");
+        ctrl(&mut composer, 'u');
+        assert_eq!(composer.text(), "hello there\n");
+        // At a line's start, Ctrl+U takes the line break, then the line above.
+        ctrl(&mut composer, 'u');
+        assert_eq!(composer.text(), "hello there");
+        ctrl(&mut composer, 'u');
+        assert_eq!(composer.text(), "");
+        ctrl(&mut composer, 'z');
+        ctrl(&mut composer, 'z');
+        ctrl(&mut composer, 'z');
+        assert_eq!(composer.text(), "hello there\nsecond line");
+        ctrl(&mut composer, 'z');
+        assert_eq!(composer.text(), "hello there");
+        // A new text starts over.
+        composer.set_text("");
+        assert_eq!(ctrl(&mut composer, 'z'), ComposerAction::None);
+    }
+
+    #[test]
+    fn a_long_text_says_its_lines_and_alt_e_gives_it_the_chat() {
+        let keys = ChatKeys::default();
+        let mut composer = Composer::new();
+        composer.paste(
+            &(1..=40)
+                .map(|n| format!("line {n}"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        );
+        let shown = screen(&composer, &[], 40, 8);
+        assert!(
+            shown[0].starts_with("─ 40 lines · Alt+E full height ─"),
+            "{shown:#?}"
+        );
+        assert_eq!(composer.height(40, 30), 10);
+        composer.key(press(KeyCode::Char('e'), KeyModifiers::ALT), &keys);
+        assert_eq!(composer.height(40, 30), 27);
+        // Esc first makes it smaller, then leaves the box.
+        let esc = press(KeyCode::Esc, KeyModifiers::empty());
+        assert_eq!(composer.key(esc, &keys), ComposerAction::None);
+        assert_eq!(composer.height(40, 30), 10);
+        assert_eq!(composer.key(esc, &keys), ComposerAction::Leave);
+        // A short text has a plain rule.
+        composer.set_text("short");
+        assert_eq!(screen(&composer, &[], 40, 4)[2], "─".repeat(40));
     }
 
     #[test]

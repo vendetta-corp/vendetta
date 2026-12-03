@@ -562,6 +562,12 @@ impl ChatKeys {
             "In an empty box: what you sent here, older and newer".to_owned(),
             vec!["↑".to_owned(), "↓".to_owned()],
         ));
+        out.push(("Message box", "Undo".to_owned(), vec!["Ctrl+Z".to_owned()]));
+        out.push((
+            "Message box",
+            "The box at full height, and back".to_owned(),
+            vec!["Alt+E".to_owned()],
+        ));
         for (_, chat, label, _) in TERMINAL {
             out.push(("Terminal", (*label).to_owned(), self.labels(*chat)));
         }
