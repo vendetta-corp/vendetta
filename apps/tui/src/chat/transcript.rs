@@ -1,0 +1,655 @@
+//! An open chat's transcript as terminal lines: the kit's rows
+//! (`rows::chat_rows`) drawn with a two-column gutter that marks the
+//! selected message. The owner's own messages sit right with their receipt;
+//! replies are Markdown; in-between responses fold to one line; origins,
+//! notes, Progress, alerts, timers, media, and cards are drawn as the apps
+//! word them; the running turn ends in its working row.
+use super::cards::{self, CardHit};
+use super::markdown::{clip, dim, inline, markdown_lines, paragraph, spans_width, wrap};
+use crate::dialog::{BLUE, GREEN, MAUVE, MUTED, RED, YELLOW};
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
+use std::collections::HashSet;
+use std::ops::Range;
+use vendetta_app_wire::{OriginKind, PlanStatus, ProgressChangeKind, Receipt, TimerState};
+use vendetta_kit::approval::{self, GroupPlace};
+use vendetta_kit::models::{self, Delivery, Format, Kind, Message, Sender};
+use vendetta_kit::rows::{self, ChatRows, RowsOptions};
+use vendetta_kit::{question, words};
+
+/// What the owner did to the transcript: the rows and cards opened, the
+/// message selected, and how far it is scrolled; and what of the chat it
+/// draws by.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct TranscriptView {
+    /// Folded runs (`responses-…` row IDs), settled approvals, and resolved
+    /// questions opened, by ID.
+    pub unfolded: HashSet<String>,
+    pub selected: Option<String>,
+    /// Lines from the bottom; the caller draws the window.
+    pub scroll: usize,
+    /// The chat's share: `Some(linked)` in another person's chat.
+    pub shared: Option<bool>,
+    /// When the running turn began (the topic's `turn_started_ms`).
+    pub turn_started_ms: Option<i64>,
+}
+
+/// The drawn transcript: its lines, which lines each row and message took
+/// (by row ID and message ID; a folded run's messages too once opened), and
+/// the cards with buttons.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Transcript {
+    pub lines: Vec<Line<'static>>,
+    pub spans: Vec<(String, Range<usize>)>,
+    pub cards: Vec<CardHit>,
+}
+
+const GUTTER: usize = 2;
+
+/// `messages`, a chat's whole list as the engine holds it, drawn `width`
+/// columns wide at `now_ms`.
+pub(crate) fn transcript(
+    messages: &[Message],
+    view: &TranscriptView,
+    width: u16,
+    now_ms: i64,
+    options: &RowsOptions,
+) -> Transcript {
+    let rows = rows::chat_rows(messages, options);
+    let inner = usize::from(width).saturating_sub(GUTTER).max(16);
+    let mut out = Drawing {
+        view,
+        rows: &rows,
+        all: messages,
+        width: inner,
+        now_ms,
+        lines: Vec::new(),
+        spans: Vec::new(),
+        cards: Vec::new(),
+    };
+    let places = approval::group_places(
+        &rows
+            .shown
+            .iter()
+            .map(|m| m.approval.is_some() && !m.is_own())
+            .collect::<Vec<_>>(),
+    );
+    if rows.earlier {
+        out.lines.push(Line::styled(
+            "↑ Earlier messages",
+            dim().add_modifier(Modifier::ITALIC),
+        ));
+    }
+    for (index, row) in rows.rows.iter().enumerate() {
+        let joined = !row.folded
+            && matches!(
+                places[row.messages[0]],
+                GroupPlace::Middle | GroupPlace::Last
+            );
+        if !out.lines.is_empty() && !joined {
+            out.lines.push(Line::default());
+        }
+        let start = out.lines.len();
+        if row.folded {
+            out.folded(row, Some(index) == rows.working);
+        } else {
+            out.message(&rows.shown[row.messages[0]]);
+        }
+        // One mark a row, as the apps draw it.
+        if row
+            .messages
+            .iter()
+            .any(|&at| rows.interrupted.contains(&rows.shown[at].id))
+        {
+            out.lines.push(Line::styled(
+                "■ Interrupted",
+                dim().add_modifier(Modifier::ITALIC),
+            ));
+        }
+        out.spans.push((row.id.clone(), start..out.lines.len()));
+    }
+    if options.running {
+        let since = view
+            .turn_started_ms
+            .unwrap_or_else(|| models::turn_start(messages, now_ms));
+        let elapsed = models::elapsed_text((now_ms - since) as f64 / 1000.0);
+        if !out.lines.is_empty() {
+            out.lines.push(Line::default());
+        }
+        out.lines.push(Line::from(vec![
+            Span::styled("● ", Style::default().fg(YELLOW)),
+            Span::styled(format!("Working · {elapsed}"), dim()),
+        ]));
+    }
+    let Drawing {
+        lines,
+        spans,
+        cards,
+        ..
+    } = out;
+    let selected = view
+        .selected
+        .as_ref()
+        .and_then(|id| spans.iter().find(|(span, _)| span == id))
+        .map(|(_, range)| range.clone());
+    let lines = lines
+        .into_iter()
+        .enumerate()
+        .map(|(at, line)| {
+            let gutter = if selected.as_ref().is_some_and(|range| range.contains(&at)) {
+                Span::styled("▌ ", Style::default().fg(BLUE))
+            } else {
+                Span::raw("  ")
+            };
+            let mut spans = vec![gutter];
+            spans.extend(line.spans);
+            Line::from(spans).style(line.style)
+        })
+        .collect();
+    Transcript {
+        lines,
+        spans,
+        cards,
+    }
+}
+
+struct Drawing<'a> {
+    view: &'a TranscriptView,
+    rows: &'a ChatRows,
+    all: &'a [Message],
+    width: usize,
+    now_ms: i64,
+    lines: Vec<Line<'static>>,
+    spans: Vec<(String, Range<usize>)>,
+    cards: Vec<CardHit>,
+}
+
+impl Drawing<'_> {
+    fn text(&mut self, text: &str, style: Style) {
+        let lines = paragraph(text, style, self.width, &[], &[]);
+        self.lines.extend(lines);
+    }
+
+    fn one_line(&mut self, spans: Vec<Span<'static>>) {
+        let lines = wrap(&spans, self.width, Vec::new(), vec![Span::raw("  ")]);
+        self.lines.extend(lines);
+    }
+
+    /// A run of in-between responses: one line, opened to each of them.
+    fn folded(&mut self, row: &rows::Row, working: bool) {
+        let open = self.view.unfolded.contains(&row.id);
+        let arrow = if open { "▾" } else { "▸" };
+        let mut spans = vec![Span::styled(
+            format!("{arrow} {}", rows::folded_label(row.messages.len())),
+            dim(),
+        )];
+        // While the turn works, the newest line of what it said.
+        if working && !open {
+            let last = &self.rows.shown[*row.messages.last().unwrap()];
+            let line = models::latest_line(&last.text);
+            if !line.is_empty() {
+                let style = if last.is_thinking {
+                    dim().add_modifier(Modifier::ITALIC)
+                } else {
+                    dim()
+                };
+                spans.push(Span::styled(" · ", dim()));
+                let room = self.width.saturating_sub(spans_width(&spans));
+                spans.push(Span::styled(clip(&line, room), style));
+            }
+            self.lines.push(Line::from(spans));
+        } else {
+            self.one_line(spans);
+        }
+        if open {
+            for &at in &row.messages {
+                self.lines.push(Line::default());
+                let start = self.lines.len();
+                let message = &self.rows.shown[at];
+                self.message(message);
+                self.spans
+                    .push((message.id.clone(), start..self.lines.len()));
+            }
+        }
+    }
+
+    fn message(&mut self, message: &Message) {
+        let open = self.view.unfolded.contains(&message.id);
+        let thread = self.rows.threads.iter().find(|t| t.id == message.id);
+        if let Some(note) = &message.note {
+            let to: Vec<&str> = note
+                .mentions
+                .iter()
+                .map(|p| p.display_name.as_str())
+                .collect();
+            let mut head = vec![Span::styled(
+                note.by.display_name.clone(),
+                Style::default().fg(MAUVE).add_modifier(Modifier::BOLD),
+            )];
+            if !to.is_empty() {
+                head.push(Span::styled(format!(" → {}", to.join(", ")), dim()));
+            }
+            head.push(Span::styled(format!(" · {}", time(message.ts)), dim()));
+            self.one_line(head);
+            let lines = markdown_lines(&message.text, self.width as u16);
+            self.lines.extend(lines);
+            return;
+        }
+        if message.from == Sender::Owner
+            && let Some(origin) = &message.origin
+        {
+            self.origin_card(message, origin);
+            return;
+        }
+        if message.is_own() {
+            self.own(message);
+            return;
+        }
+        self.reply_quote(message, false);
+        if message.is_thinking {
+            self.lines.push(Line::styled(
+                "✻ Thinking",
+                dim().add_modifier(Modifier::ITALIC),
+            ));
+            let lines = markdown_lines(&message.text, self.width as u16);
+            self.lines.extend(lines.into_iter().map(|line| {
+                Line::from(
+                    line.spans
+                        .into_iter()
+                        .map(|s| {
+                            let style = s.style.fg(MUTED).add_modifier(Modifier::ITALIC);
+                            s.style(style)
+                        })
+                        .collect::<Vec<_>>(),
+                )
+            }));
+            return;
+        }
+        if let Some(timer) = &message.timer {
+            let state = match timer.state {
+                TimerState::Running => {
+                    models::timer_clock(models::timer_remaining(timer.ends_ms, self.now_ms))
+                }
+                TimerState::Done => "done".to_owned(),
+                TimerState::Cancelled => "cancelled".to_owned(),
+            };
+            let mut spans = vec![
+                Span::styled("⏱ ", Style::default().fg(YELLOW)),
+                Span::raw(plain(&message.text)),
+                Span::styled(format!(" · {state}"), dim()),
+            ];
+            spans.extend(self.sounded_by(message));
+            self.one_line(spans);
+            return;
+        }
+        if let Some(sound) = message.alert {
+            let mut spans = vec![
+                Span::styled("🔔 ", Style::default().fg(YELLOW)),
+                Span::raw(plain(&message.text)),
+                Span::styled(format!(" · {}", models::alert_label(sound)), dim()),
+            ];
+            spans.extend(self.sounded_by(message));
+            self.one_line(spans);
+            return;
+        }
+        if rows::is_resolved_question(message) {
+            let run = thread.map_or(std::slice::from_ref(message), |t| t.run.as_slice());
+            let ending = thread.map_or(rows::Ending::Resolved, |t| t.ending);
+            let lines = cards::resolved_question(run, ending, open, self.width);
+            self.lines.extend(lines);
+            return;
+        }
+        if let Some(answered) = &message.answered {
+            let run = thread.map(|t| t.run.as_slice());
+            let lines = cards::answered_card(answered, run, open, self.width);
+            self.lines.extend(lines);
+            return;
+        }
+        if message.approval.is_some() {
+            let answerable = message
+                .approval
+                .as_ref()
+                .and_then(|a| a.answerable.as_ref());
+            let buttons = question::shows_buttons(
+                !message.buttons.is_empty(),
+                answerable,
+                self.view.shared,
+                true,
+            );
+            let (lines, hit) = cards::approval_card(message, open, buttons, self.width);
+            self.lines.extend(lines);
+            self.cards.extend(hit);
+            return;
+        }
+        if message.format == Format::ProgressCard
+            && let Some(progress) = &message.progress
+        {
+            self.progress_card(progress);
+            return;
+        }
+        if message.format == Format::ProgressUpdate
+            && let Some(update) = &message.progress_update
+        {
+            let changes: Vec<String> = update
+                .changes
+                .iter()
+                .map(|change| format!("{} {}", change_word(change.kind), change.item.text))
+                .collect();
+            self.one_line(vec![
+                Span::styled(
+                    format!("Progress · {}/{}", update.done, update.total),
+                    dim(),
+                ),
+                Span::raw(format!(" · {}", changes.join(", "))),
+            ]);
+            return;
+        }
+        if let Some(page) = message
+            .question
+            .as_ref()
+            .filter(|_| !message.buttons.is_empty())
+        {
+            let buttons =
+                question::shows_buttons(true, page.answerable.as_ref(), self.view.shared, false);
+            let (lines, hit) = cards::question_card(message, page, buttons, self.width);
+            self.lines.extend(lines);
+            self.cards.extend(hit);
+            return;
+        }
+        if message.secret.is_some() {
+            self.one_line(vec![
+                Span::styled("🔑 ", Style::default().fg(YELLOW)),
+                Span::raw(plain(&message.text)),
+            ]);
+        } else {
+            self.content(message, self.width);
+        }
+        if !message.buttons.is_empty() {
+            let (lines, hit) = cards::choice_buttons(message, self.width);
+            self.lines.extend(lines);
+            self.cards.push(hit);
+        }
+        if message.reply_prompt {
+            self.lines.push(Line::styled("↩ Reply to answer", dim()));
+        }
+    }
+
+    /// What a root-chat alert or timer says sounded it.
+    fn sounded_by(&self, message: &Message) -> Vec<Span<'static>> {
+        message
+            .origin
+            .as_ref()
+            .map(|origin| {
+                vec![Span::styled(
+                    format!(" · {}", models::origin_title(origin)),
+                    dim(),
+                )]
+            })
+            .unwrap_or_default()
+    }
+
+    /// Its text and attachments: Markdown, or plain text as sent.
+    fn content(&mut self, message: &Message, width: usize) {
+        for blob in &message.blobs {
+            self.lines.push(attachment(message, blob, width));
+        }
+        if message.kind == Kind::Voice
+            && let Some(transcript) = &message.transcript
+        {
+            self.text(transcript, Style::default().add_modifier(Modifier::ITALIC));
+        }
+        if !message.text.is_empty() {
+            let lines = match message.format {
+                Format::Plain | Format::Styled if message.from == Sender::Agent => {
+                    paragraph(&message.text, Style::default(), width, &[], &[])
+                }
+                _ => markdown_lines(&message.text, width as u16),
+            };
+            self.lines.extend(lines);
+        }
+        let marks = message.marks.as_ref().map_or(0, Vec::len)
+            + message.page_marks.as_ref().map_or(0, Vec::len);
+        if marks > 0 {
+            let words = if marks == 1 {
+                "1 mark".to_owned()
+            } else {
+                format!("{marks} marks")
+            };
+            self.lines.push(Line::styled(format!("✎ {words}"), dim()));
+        }
+    }
+
+    /// The message it replies to, as a quiet line above it.
+    fn reply_quote(&mut self, message: &Message, right: bool) {
+        let quoted = if let Some(target) = &message.reply_to {
+            self.all
+                .iter()
+                .find(|m| &m.id == target)
+                .map(|m| m.preview())
+                .unwrap_or_else(|| "A message".to_owned())
+        } else if let Some(item) = &message.progress_item {
+            format!("Progress: {}", item.text)
+        } else {
+            return;
+        };
+        let room = self.width.saturating_sub(4);
+        let line = format!("↱ {}", clip(&quoted, room));
+        let pad = if right {
+            self.width
+                .saturating_sub(spans_width(&[Span::raw(line.clone())]))
+        } else {
+            0
+        };
+        self.lines.push(Line::from(vec![
+            Span::raw(" ".repeat(pad)),
+            Span::styled(line, dim().add_modifier(Modifier::ITALIC)),
+        ]));
+    }
+
+    /// The owner's own message: on the right, then its time and what became of it.
+    fn own(&mut self, message: &Message) {
+        let bubble = (self.width * 4 / 5).max(16).min(self.width);
+        self.reply_quote(message, true);
+        let start = self.lines.len();
+        self.content(message, bubble);
+        let right = |line: Line<'static>, width: usize| {
+            let pad = width.saturating_sub(line.width());
+            let mut spans = vec![Span::raw(" ".repeat(pad))];
+            spans.extend(line.spans);
+            Line::from(spans)
+        };
+        let body: Vec<Line<'static>> = self.lines.drain(start..).collect();
+        let indent = body.iter().map(Line::width).max().unwrap_or(0);
+        for line in body {
+            // Lines keep their left edge: the block sits right.
+            let pad = self.width.saturating_sub(indent);
+            let mut spans = vec![Span::raw(" ".repeat(pad))];
+            spans.extend(line.spans);
+            self.lines.push(Line::from(spans));
+        }
+        let mut meta = vec![
+            Span::styled(
+                "You",
+                Style::default().fg(BLUE).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(format!(" · {}", time(message.ts)), dim()),
+        ];
+        meta.extend(receipt(message));
+        let lines = wrap(&meta, self.width, Vec::new(), Vec::new());
+        for line in lines {
+            let line = right(line, self.width);
+            self.lines.push(line);
+        }
+    }
+
+    /// A prompt someone or something else sent in the owner's place: a card
+    /// labelled with its sender.
+    fn origin_card(&mut self, message: &Message, origin: &vendetta_app_wire::Origin) {
+        let bar = Style::default().fg(MAUVE);
+        let (lead, name) = models::origin_label(origin);
+        let mut head = vec![Span::styled("┃ ", bar), Span::styled(lead, dim())];
+        if let Some(name) = name {
+            head.push(Span::styled(
+                format!(" {name}"),
+                Style::default().fg(MAUVE).add_modifier(Modifier::BOLD),
+            ));
+        }
+        if origin.kind == OriginKind::Person
+            && let Some(via) = &origin.via
+            && let Some(name) = &via.name
+        {
+            head.push(Span::styled(format!(" · {name}"), dim()));
+        }
+        head.push(Span::styled(format!(" · {}", time(message.ts)), dim()));
+        self.lines.push(Line::from(head));
+        let start = self.lines.len();
+        self.content(message, self.width.saturating_sub(2));
+        let body: Vec<Line<'static>> = self.lines.drain(start..).collect();
+        for line in body {
+            let mut spans = vec![Span::styled("┃ ", bar)];
+            spans.extend(line.spans);
+            self.lines.push(Line::from(spans));
+        }
+    }
+
+    fn progress_card(&mut self, progress: &vendetta_app_wire::Progress) {
+        let summary = &progress.summary;
+        self.lines.push(Line::from(vec![
+            Span::styled("Progress", Style::default().add_modifier(Modifier::BOLD)),
+            Span::styled(format!(" · {}/{}", summary.done, summary.total), dim()),
+        ]));
+        for phase in &progress.phases {
+            if !phase.name.is_empty() {
+                self.text(&phase.name, dim().add_modifier(Modifier::BOLD));
+            }
+            for item in &phase.items {
+                let (glyph, glyph_style, text_style) = match item.status {
+                    PlanStatus::Done => ("✓", Style::default().fg(GREEN), dim()),
+                    PlanStatus::Active => (
+                        "●",
+                        Style::default().fg(YELLOW),
+                        Style::default().add_modifier(Modifier::BOLD),
+                    ),
+                    PlanStatus::Pending => ("○", dim(), Style::default()),
+                    PlanStatus::Blocked => ("✗", Style::default().fg(RED), Style::default()),
+                    PlanStatus::Abandoned => {
+                        ("⊘", dim(), dim().add_modifier(Modifier::CROSSED_OUT))
+                    }
+                };
+                let mut spans = vec![Span::styled(format!("{glyph} "), glyph_style)];
+                spans.extend(inline(&item.text, text_style));
+                let lines = wrap(&spans, self.width, Vec::new(), vec![Span::raw("  ")]);
+                self.lines.extend(lines);
+            }
+        }
+    }
+}
+
+/// Text on one line, links as their labels.
+fn plain(text: &str) -> String {
+    let text = models::link_labels(text).replace(['*', '`'], "");
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn change_word(kind: ProgressChangeKind) -> &'static str {
+    match kind {
+        ProgressChangeKind::Added => "Added",
+        ProgressChangeKind::Removed => "Removed",
+        ProgressChangeKind::Pending => "Pending",
+        ProgressChangeKind::Started => "Started",
+        ProgressChangeKind::Done => "Done",
+        ProgressChangeKind::Blocked => "Blocked",
+        ProgressChangeKind::Abandoned => "Abandoned",
+    }
+}
+
+/// A message's time of day, in the local zone.
+fn time(ts: i64) -> String {
+    use chrono::TimeZone;
+    chrono::Local
+        .timestamp_millis_opt(ts)
+        .single()
+        .map(|at| at.format("%H:%M").to_string())
+        .unwrap_or_default()
+}
+
+/// What became of the owner's message: once Vendetta took it, what the
+/// agent did with it; else how far it got.
+fn receipt(message: &Message) -> Vec<Span<'static>> {
+    let failed = matches!(
+        message.delivery,
+        Some(Delivery::Failed | Delivery::Rejected)
+    );
+    let (text, style) = match (message.receipt, message.delivery) {
+        (Some(receipt), _) if !failed => match receipt {
+            Receipt::Waiting => ("◷ Waiting".to_owned(), Style::default().fg(YELLOW)),
+            Receipt::Read => ("Read".to_owned(), dim()),
+            Receipt::Dropped => ("Not delivered".to_owned(), Style::default().fg(RED)),
+            Receipt::Cancelled => ("Cancelled".to_owned(), dim()),
+        },
+        (_, Some(Delivery::Sending)) => ("Sending…".to_owned(), dim()),
+        (_, Some(Delivery::Queued)) => ("✓".to_owned(), dim()),
+        (_, Some(Delivery::Delivered)) => ("✓✓".to_owned(), dim()),
+        (_, Some(Delivery::Accepted)) => ("✓".to_owned(), Style::default().fg(GREEN)),
+        (_, Some(Delivery::Rejected)) => (
+            format!(
+                "Not taken: {}",
+                message
+                    .reason
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|r| !r.is_empty())
+                    .unwrap_or("The agent didn't take it")
+            ),
+            Style::default().fg(RED),
+        ),
+        (_, Some(Delivery::Failed)) => (
+            format!(
+                "Not sent{}",
+                message
+                    .error
+                    .as_deref()
+                    .map(|e| format!(": {e}"))
+                    .unwrap_or_default()
+            ),
+            Style::default().fg(RED),
+        ),
+        _ => return Vec::new(),
+    };
+    vec![Span::styled(" · ", dim()), Span::styled(text, style)]
+}
+
+/// An attachment as one line: what it is, its name, and its size.
+fn attachment(message: &Message, blob: &models::Blob, width: usize) -> Line<'static> {
+    let (glyph, what) = if models::is_image(blob) {
+        ("▣", "Photo")
+    } else if models::is_video(blob) {
+        ("▶", "Video")
+    } else if message.kind == Kind::Voice {
+        ("🎤", "Voice message")
+    } else if message.kind == Kind::Speech {
+        ("♪", "Spoken reply")
+    } else if blob.mime.starts_with("audio/") {
+        ("♪", "Audio")
+    } else if blob.mime == "text/html" {
+        ("◫", "Page")
+    } else {
+        ("▤", "Document")
+    };
+    let mut parts = vec![blob.file_name.clone().unwrap_or_else(|| what.to_owned())];
+    if let Some(seconds) = blob.duration {
+        parts.push(models::timer_clock(i64::from(seconds)));
+    } else if let Some(ms) = blob.duration_ms {
+        parts.push(models::timer_clock(i64::from(ms / 1000)));
+    }
+    if models::is_gone(blob.size) {
+        parts.push("no longer kept".to_owned());
+    } else {
+        parts.push(words::file_size(u64::from(blob.size)));
+    }
+    let text = clip(&format!("{glyph} {}", parts.join(" · ")), width);
+    Line::styled(text, dim())
+}
+
+#[cfg(test)]
+mod tests;
