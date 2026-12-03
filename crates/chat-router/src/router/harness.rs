@@ -277,6 +277,11 @@ pub struct Harness {
     pub send_attempts: usize,
     pub creates: usize,
     pub renamed: Vec<String>,
+    /// The state file to read at each effect (a rename, send, edit, topic
+    /// creation, or mutating worker call) into `effect_states`: what a
+    /// crash at that effect would leave.
+    pub effect_state: Option<PathBuf>,
+    pub effect_states: Vec<(String, Value)>,
     pub rename_outcomes: std::collections::VecDeque<RenameOutcome>,
     pub fail_rename_read: bool,
     pub rename_reads: usize,
@@ -677,6 +682,7 @@ impl Transport for FakeTransport {
     }
     fn create(&mut self, _name: &str, group: Option<&str>) -> Result<Destination> {
         let mut harness = self.0.lock();
+        harness.record_effect("create");
         if harness.groups_projects {
             let path = harness.group_state_path.as_ref().expect("group state path");
             let state: State = serde_json::from_slice(&fs::read(path)?).unwrap();
@@ -701,6 +707,7 @@ impl Transport for FakeTransport {
     }
     fn rename(&mut self, _destination: &Destination, name: &str) -> Result<RenameOutcome> {
         let mut harness = self.0.lock();
+        harness.record_effect(&format!("rename {name}"));
         harness.rename_reads += 1;
         ensure!(!harness.fail_rename_read, "pre-dispatch read failed");
         harness.renamed.push(name.into());
@@ -825,6 +832,7 @@ impl Transport for FakeTransport {
         message: &super::super::Rendered,
     ) -> Result<()> {
         let mut harness = self.0.lock();
+        harness.record_effect("edit");
         harness
             .edits
             .push((destination.clone(), id.into(), message.payload.clone()));
@@ -881,6 +889,11 @@ impl Transport for FakeTransport {
     }
     fn send(&mut self, _destination: &Destination, message: &super::super::Rendered) -> Result<()> {
         let mut harness = self.0.lock();
+        let text = message.payload["text"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        harness.record_effect(&format!("send {text}"));
         // Discord refuses a control it does not route, before any request.
         if harness.discord
             && let Some(valid) = harness.discord_callbacks
@@ -1027,6 +1040,18 @@ pub fn destination(thread: Option<&str>) -> Destination {
     }
 }
 
+impl Harness {
+    fn record_effect(&mut self, effect: &str) {
+        let Some(path) = self.effect_state.clone() else {
+            return;
+        };
+        let (_, state) = StateFile::open(path).unwrap();
+        let state = state.expect("state written before an effect");
+        self.effect_states
+            .push((effect.into(), serde_json::to_value(&state).unwrap()));
+    }
+}
+
 pub fn agent(state: &str) -> Value {
     json!({"id":"live-a","provider":"omp","conversation_key":"conversation-a","process_key":"process-a",
             "session_id":"session-a","project":"project","title":"Worker","state":state,
@@ -1162,6 +1187,9 @@ pub fn open_with(
     let script = move |name: &str, args: Value| -> Result<Value> {
         let mut harness = control_harness.lock();
         harness.calls.push((name.into(), args.clone()));
+        if !super::is_observation(name) {
+            harness.record_effect(name);
+        }
         if let Some(refusal) = &harness.refuse_reads
             && name == "read_agent_messages"
         {

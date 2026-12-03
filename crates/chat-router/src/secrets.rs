@@ -236,7 +236,7 @@ impl Router {
         let parts = self.secret_parts(request, &token, None)?;
         let count = parts.len();
         // Only the owner answers it: it sounds even in a muted chat.
-        self.transport.set_alerting(true);
+        self.transport.unrecorded().set_alerting(true);
         let sent = (|| -> Result<()> {
             for (chunk, part) in parts.iter().enumerate() {
                 self.active()?;
@@ -248,7 +248,7 @@ impl Router {
                 self.active()?;
                 if chunk + 1 == count {
                     let message = self
-                        .transport
+                        .effect()?
                         .send_tracked(&destination, part)
                         .map_err(|_| anyhow::anyhow!("Secret card send outcome is uncertain"))?;
                     ensure!(bounded(&message, 256), "Invalid secret card receipt");
@@ -260,7 +260,7 @@ impl Router {
                         expires_ms: request.expires_ms,
                     });
                 } else {
-                    self.transport.send(&destination, part).map_err(|_| {
+                    self.effect()?.send(&destination, part).map_err(|_| {
                         anyhow::anyhow!(
                             "Messaging notice outcome is uncertain; it will not be replayed"
                         )
@@ -271,7 +271,7 @@ impl Router {
             }
             Ok(())
         })();
-        self.transport.set_alerting(false);
+        self.transport.unrecorded().set_alerting(false);
         sent
     }
 
@@ -328,14 +328,14 @@ impl Router {
             .filter(|parts| parts.len() == 1)
             .and_then(|mut parts| parts.pop());
         let shown = edited.is_some_and(|part| {
-            self.transport
-                .edit(&card.destination, &card.message, &part)
-                .is_ok()
+            self.effect_or_skip().is_some_and(|transport| {
+                transport
+                    .edit(&card.destination, &card.message, &part)
+                    .is_ok()
+            })
         });
-        if !shown {
-            let _ = self
-                .transport
-                .clear_keyboard(&card.destination, &card.message);
+        if !shown && let Some(transport) = self.effect_or_skip() {
+            let _ = transport.clear_keyboard(&card.destination, &card.message);
         }
     }
 

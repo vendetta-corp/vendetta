@@ -147,9 +147,12 @@ impl Router {
             let live = note.at_ms >= self.person_notes.started_ms;
             // A note is handed on once, shown or not: never posted twice.
             self.person_notes.seen.insert(key.to_owned(), note.id);
-            let _ = self
-                .transport
-                .show_person_note(&destination, &note, live, &me);
+            if self.commit_or_skip() {
+                let _ =
+                    self.transport
+                        .unrecorded()
+                        .show_person_note(&destination, &note, live, &me);
+            }
         }
     }
 }

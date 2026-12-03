@@ -63,7 +63,7 @@ fn delivered_final_reference_waits_for_every_chunk_and_survives_restart() {
         let previous = final_reference(directory.path(), "previous");
         let reference = final_reference(directory.path(), "multipart");
         router.state.topics[0].final_reference = Some(previous.clone());
-        router.save().unwrap();
+        router.persist().unwrap();
         let mut value = batch("complete", &[("multipart", "one|two|three")], false);
         value["messages"][0]["final_reference"] = json!(reference);
         {
@@ -155,7 +155,7 @@ fn a_checkpoint_from_before_read_aloud_uploads_were_removed_still_opens() {
     fs::write(&path, serde_json::to_vec(&state).unwrap()).unwrap();
     let mut router = reopen(&directory, &harness);
     assert_eq!(router.state.topics.len(), 1);
-    router.save().unwrap();
+    router.persist().unwrap();
     let saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     assert!(saved["topics"][0].get("speech_intent").is_none());
 }

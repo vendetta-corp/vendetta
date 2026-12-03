@@ -513,7 +513,7 @@ fn master_reset_checkpoint_rejects_unbounded_or_unpinned_authority() {
     let (_directory, harness, mut router) = reset_fixture();
     update(&mut router, &harness, 1, "/new", false);
     router.tick().unwrap();
-    router.state.validate(router.transport.as_ref()).unwrap();
+    router.state.validate(&*router.transport).unwrap();
     let original = serde_json::to_value(&router.state).unwrap();
     for (field, value) in [
         ("sequence", json!(-1)),
@@ -529,10 +529,7 @@ fn master_reset_checkpoint_rejects_unbounded_or_unpinned_authority() {
         let mut changed = original.clone();
         changed["topics"][0]["pending"][field] = value;
         let state: State = serde_json::from_value(changed).unwrap();
-        assert!(
-            state.validate(router.transport.as_ref()).is_err(),
-            "{field}"
-        );
+        assert!(state.validate(&*router.transport).is_err(), "{field}");
     }
     for process in [
         "unknown",
@@ -542,10 +539,7 @@ fn master_reset_checkpoint_rejects_unbounded_or_unpinned_authority() {
         let mut changed = original.clone();
         changed["topics"][0]["process_key"] = json!(process);
         let state: State = serde_json::from_value(changed).unwrap();
-        assert!(
-            state.validate(router.transport.as_ref()).is_err(),
-            "{process}"
-        );
+        assert!(state.validate(&*router.transport).is_err(), "{process}");
     }
 }
 

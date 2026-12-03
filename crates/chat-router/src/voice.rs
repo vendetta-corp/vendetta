@@ -14,7 +14,9 @@ impl Router {
         if transcriber.is_some() == self.transcriber.is_some() {
             return;
         }
-        self.transport.offer_transcription(transcriber.is_some());
+        self.transport
+            .unrecorded()
+            .offer_transcription(transcriber.is_some());
         self.transcriber = transcriber.map(Arc::from);
     }
 
@@ -127,7 +129,7 @@ impl Router {
         let mut clips = Vec::with_capacity(recordings.len());
         for (kind, label, voice) in recordings {
             self.beat();
-            let audio = match self.transport.download_voice(&voice) {
+            let audio = match self.transport.unrecorded().download_voice(&voice) {
                 Ok(audio) => audio,
                 Err(error) if marked.is_some() => {
                     return self.rejected_input(
@@ -478,7 +480,7 @@ impl Router {
         self.save()?;
         self.active()?;
         let message_id = self
-            .transport
+            .effect()?
             .send_tracked(&update.destination, &parts[0])
             .map_err(|_| {
                 anyhow::anyhow!("Messaging notice outcome is uncertain; it will not be replayed")
@@ -520,7 +522,7 @@ impl Router {
                 "This retry has expired. Send or forward the voice note again.",
             );
             let _ = self
-                .transport
+                .effect()?
                 .clear_keyboard(&update.destination, &callback.message_id);
             return Ok(());
         };
@@ -530,7 +532,7 @@ impl Router {
         retry.update.sequence = update.sequence;
         self.callback_notice(update, "Fetching and transcribing the voice note again.");
         let _ = self
-            .transport
+            .effect()?
             .clear_keyboard(&retry.destination, &retry.message_id);
         self.handle(&retry.update)
     }

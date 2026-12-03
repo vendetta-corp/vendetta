@@ -68,6 +68,26 @@ pub(crate) fn timed<T>(name: &str, work: impl FnOnce() -> T) -> T {
     result
 }
 
+/// Times a save under `name` and where it was asked for, so a tick says
+/// which steps saved.
+pub(crate) fn timed_at<T>(
+    name: &str,
+    at: &std::panic::Location<'_>,
+    work: impl FnOnce() -> T,
+) -> T {
+    if limit().is_none() {
+        return work();
+    }
+    let file = at.file().rsplit('/').next().unwrap_or_default();
+    timed(&format!("{name}@{file}:{}", at.line()), work)
+}
+
+/// Counts a request named `name` made at `at` that costs nothing itself,
+/// such as a save the next commit writes.
+pub(crate) fn counted(name: &str, at: &std::panic::Location<'_>) {
+    timed_at(name, at, || ());
+}
+
 /// The tick ended: said when it ran past the limit.
 pub(crate) fn end() {
     let Some(limit) = limit() else {

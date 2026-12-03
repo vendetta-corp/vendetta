@@ -398,14 +398,18 @@ impl Router {
             .is_some_and(|shown| shown.process_key != agent.process_key)
         {
             self.progress.remove(&key);
-            self.transport.show_progress(&destination, None);
+            self.transport
+                .unrecorded()
+                .show_progress(&destination, None);
         }
         let old = self.progress.get(&key);
         let comparison = compare(old.map(|shown| &shown.list), list.as_ref());
         let Some(list) = list else {
             if matches!(comparison, Comparison::Cleared) {
                 self.progress.remove(&key);
-                self.transport.show_progress(&destination, None);
+                self.transport
+                    .unrecorded()
+                    .show_progress(&destination, None);
             }
             return Ok(false);
         };
@@ -416,7 +420,9 @@ impl Router {
                 let id = next_number(&mut self.progress_number).to_string();
                 let rev = next_number(&mut self.progress_number);
                 let progress = wire_progress(&id, rev, &list, &ids);
-                self.transport.show_progress(&destination, Some(&progress));
+                self.transport
+                    .unrecorded()
+                    .show_progress(&destination, Some(&progress));
                 self.progress.insert(
                     key.clone(),
                     Shown {
@@ -459,7 +465,9 @@ impl Router {
                 let shown = self.progress.get_mut(&key).expect("held");
                 shown.progress = wire_progress(&plan, rev, &shown.list, &shown.ids);
                 let progress = shown.progress.clone();
-                self.transport.show_progress(&destination, Some(&progress));
+                self.transport
+                    .unrecorded()
+                    .show_progress(&destination, Some(&progress));
                 if changed {
                     self.post_update(index, &key, before, before_ids);
                 }
@@ -475,6 +483,10 @@ impl Router {
         let Some(destination) = self.state.topics[index].destination.clone() else {
             return;
         };
+        // What the edit below depends on is written; nothing here saves before it.
+        if !self.commit_or_skip() {
+            return;
+        }
         let shown = self.progress.get(key).expect("held");
         let held = shown.update.as_ref().filter(|held| {
             self.transport
@@ -494,10 +506,14 @@ impl Router {
         };
         if let Some((message_id, found)) = edit {
             let update = update(found);
-            let edited = self
+            let rendered = self
                 .transport
-                .render_progress_update(&update, &update_text(&update))
-                .and_then(|rendered| self.transport.edit(&destination, &message_id, &rendered));
+                .render_progress_update(&update, &update_text(&update));
+            let edited = rendered.and_then(|rendered| {
+                self.transport
+                    .unrecorded()
+                    .edit(&destination, &message_id, &rendered)
+            });
             if edited.is_ok() {
                 return;
             }
@@ -543,10 +559,10 @@ impl Router {
             shown.update = None;
         }
         self.end_running_message(index, key);
-        self.transport.set_quiet(true);
+        self.transport.unrecorded().set_quiet(true);
         let mut last = None;
         for part in &rendered {
-            match self.transport.send_tracked(&destination, part) {
+            match self.effect().ok()?.send_tracked(&destination, part) {
                 Ok(id) => last = Some(id),
                 Err(error) => {
                     eprintln!(
@@ -559,7 +575,7 @@ impl Router {
                 }
             }
         }
-        self.transport.set_quiet(false);
+        self.transport.unrecorded().set_quiet(false);
         last
     }
 

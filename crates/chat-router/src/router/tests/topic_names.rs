@@ -260,7 +260,7 @@ fn unknown_rename_target_never_reads_or_replays_and_lifecycle_continues() {
     let (directory, harness, mut router) = fixture("idle");
     router.tick().unwrap();
     router.state.topics[0].rename = Some(RenameIntent { name: None });
-    router.save().unwrap();
+    router.persist().unwrap();
     drop(router);
     let mut resumed = reopen(&directory, &harness);
     {
@@ -458,7 +458,7 @@ fn cosmetic_intent_never_overwrites_an_uncertain_reply() {
     router.state.topics[0].rename = Some(RenameIntent {
         name: Some("✓ project / Previous title".into()),
     });
-    router.save().unwrap();
+    router.persist().unwrap();
     harness.lock().agents[0]["title"] = json!("New title");
     update(&mut router, &harness, 2, "must not submit", false);
     router.tick().unwrap();

@@ -86,7 +86,7 @@ fn a_merged_topic_keeps_its_delivered_final_and_loads_again() {
     listed_as(&harness, &on_b());
     router.tick().unwrap();
     router.state.topics[0].final_reference = Some(final_on_b(directory.path()));
-    router.save().unwrap();
+    router.persist().unwrap();
     // The relay moves to B: the topic takes B's own form of the key, and its
     // delivered final, read on B itself now, follows.
     harness.lock().fleet_id = Some(B.into());
@@ -117,7 +117,7 @@ fn of_two_topics_of_one_conversation_the_retired_one_loads_again_too() {
         conversation: inner(),
         ..final_reference(directory.path(), "newer")
     });
-    router.save().unwrap();
+    router.persist().unwrap();
     harness.lock().fleet_id = Some(B.into());
     router.tick().unwrap();
     assert_eq!(live(&router).len(), 1);

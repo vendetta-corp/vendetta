@@ -94,7 +94,7 @@ impl Observed {
 
 impl Router {
     pub(crate) fn set_inbox(&mut self, inbox: Arc<Inbox>) {
-        self.transport.set_inbox(inbox.clone());
+        self.transport.unrecorded().set_inbox(inbox.clone());
         self.observed = Observed {
             inbox: Some(inbox),
             ..Observed::default()

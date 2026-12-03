@@ -35,7 +35,7 @@ fn age_pending_delivery(router: &mut Router) {
         panic!("missing pending reply");
     };
     *started_ms = Some(chrono::Utc::now().timestamp_millis() - 900_001);
-    router.save().unwrap();
+    router.persist().unwrap();
 }
 
 #[test]
@@ -72,7 +72,7 @@ fn pending_delivery_timeout_initializes_undated_receipt_once() {
         unreachable!()
     };
     *started_ms = None;
-    router.save().unwrap();
+    router.persist().unwrap();
     let attempts = harness.lock().send_attempts;
     router.tick().unwrap();
     let Some(Pending::Reply {
@@ -110,7 +110,7 @@ fn pending_delivery_timeout_boundary_persists_skip_before_next_send() {
         unreachable!()
     };
     *started_ms = Some(1000);
-    router.save().unwrap();
+    router.persist().unwrap();
     let attempts = harness.lock().send_attempts;
     router.expire_pending_deliveries(900_999).unwrap();
     assert!(router.state.topics[0].pending.is_some());
@@ -179,7 +179,7 @@ fn transcript_reset_still_preserves_incomplete_delivery_checkpoint() {
     // A partial checkpoint without an uncertain in-flight send is still not
     // safe to discard when its source transcript has changed.
     router.state.topics[0].pending = None;
-    router.save().unwrap();
+    router.persist().unwrap();
     let mut reset = batch("rewritten", &[], false);
     reset["reset"] = json!(true);
     harness
@@ -335,6 +335,6 @@ fn an_unconfirmed_reply_holds_back_only_its_chat() {
     assert_eq!(harness.lock().send_attempts, sends);
     // Nor does any other uncertain operation mark messaging unavailable: only its chat waits.
     router.state.topics[0].pending = Some(Pending::Blocked);
-    router.save().unwrap();
+    router.persist().unwrap();
     router.tick().unwrap();
 }

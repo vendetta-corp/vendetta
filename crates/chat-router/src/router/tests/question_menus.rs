@@ -166,7 +166,7 @@ fn question_buttons_bind_to_topic_and_never_become_terminal_input() {
     let menu_id = harness.lock().send_attempts.to_string();
     // An already-visible menu can lack a saved receipt at worker startup.
     router.state.topics[0].question_menus.clear();
-    router.save().unwrap();
+    router.persist().unwrap();
     let data = button(&harness, "2");
     click(
         &harness,

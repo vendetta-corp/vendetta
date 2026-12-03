@@ -111,7 +111,7 @@ impl Router {
         }
         self.active()?;
         let listed: Option<Vec<String>> = threads.map(|threads| threads.iter().cloned().collect());
-        match self.transport.move_chats(from, into, listed.as_deref()) {
+        match self.effect()?.move_chats(from, into, listed.as_deref()) {
             Ok(true) => {}
             Ok(false) => return Ok(()),
             Err(error) => {

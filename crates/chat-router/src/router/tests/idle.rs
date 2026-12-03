@@ -174,7 +174,7 @@ fn reopen_idle(directory: &TempDir, harness: &Arc<Mutex<Harness>>) -> Router {
 fn idle_timeout_restart_keeps_elapsed_inactivity() {
     let (directory, harness, mut router) = idle_fixture();
     age_idle(&mut router);
-    router.save().unwrap();
+    router.persist().unwrap();
     drop(router);
     let mut router = reopen_idle(&directory, &harness);
     router.check_idle_timeouts().unwrap();
@@ -197,7 +197,7 @@ fn idle_timeout_activity_or_a_new_process_during_downtime_restarts_grace() {
                 .unwrap()
                 .since_ms = i64::MAX;
         }
-        router.save().unwrap();
+        router.persist().unwrap();
         drop(router);
         match change {
             "activity" => harness.lock().idle_activity = Some("turn while stopped".into()),

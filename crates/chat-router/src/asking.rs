@@ -43,11 +43,11 @@ impl Router {
         self.save()?;
         for id in menus {
             let _ = self
-                .transport
+                .effect()?
                 .clear_unanswerable(&destination, &id, answerable.clone());
         }
         if let Some(menu) = approval {
-            let _ = self.transport.settle_approval(
+            let _ = self.effect()?.settle_approval(
                 &destination,
                 &menu.message,
                 crate::app_wire::ApprovalDecision::Closed,
@@ -181,7 +181,7 @@ impl Router {
         let mut cleared = true;
         for id in menus {
             self.active()?;
-            cleared &= self.transport.clear_keyboard(&destination, &id).is_ok();
+            cleared &= self.effect()?.clear_keyboard(&destination, &id).is_ok();
         }
         Ok(cleared)
     }
@@ -256,13 +256,13 @@ impl Router {
         let key = agent.conversation_key.clone();
         self.hold_question_input(update, &key, &agent.process_key)?;
         if let Some(message) = update.message_id.as_deref() {
-            let _ = self.transport.input_delivery(
+            let _ = self.effect()?.input_delivery(
                 &update.destination,
                 message,
                 Some(crate::app_wire::Receipt::Waiting),
             );
             let _ = self
-                .transport
+                .effect()?
                 .input_cancellable(&update.destination, message);
         }
         Ok(())
@@ -296,7 +296,12 @@ impl Router {
             return false;
         };
         part.payload["question"] = card;
-        self.transport.edit(destination, menu, part).is_ok()
+        self.commit_or_skip()
+            && self
+                .transport
+                .unrecorded()
+                .edit(destination, menu, part)
+                .is_ok()
     }
 
     pub(crate) fn sync_question(
@@ -393,7 +398,7 @@ impl Router {
         self.save()?;
         self.active()?;
         let id = self
-            .transport
+            .effect()?
             .request_reply(destination, text)
             .map_err(|_| anyhow::anyhow!("Question reply prompt outcome is uncertain"))?;
         ensure!(bounded(&id, 128), "Invalid question reply prompt receipt");
@@ -437,7 +442,7 @@ impl Router {
             } else {
                 Why::Restarted
             };
-            let _ = self.transport.settle_approval(
+            let _ = self.effect()?.settle_approval(
                 &destination,
                 &menu.message,
                 crate::app_wire::ApprovalDecision::Closed,
@@ -474,7 +479,7 @@ impl Router {
             if chunk + 1 == count {
                 let message = self
                     .approval_send(agent, |router| {
-                        router.transport.send_tracked(&destination, part)
+                        router.effect()?.send_tracked(&destination, part)
                     })
                     .map_err(|_| anyhow::anyhow!("Approval send outcome is uncertain"))?;
                 ensure!(bounded(&message, 256), "Invalid approval receipt");
@@ -485,7 +490,7 @@ impl Router {
                     token: token.clone(),
                 });
             } else {
-                self.approval_send(agent, |router| router.transport.send(&destination, part))
+                self.approval_send(agent, |router| router.effect()?.send(&destination, part))
                     .map_err(|_| {
                         anyhow::anyhow!(
                             "Messaging notice outcome is uncertain; it will not be replayed"
@@ -579,7 +584,7 @@ impl Router {
         use crate::app_wire::ApprovalDecision;
         let Some(agent) = current else {
             let answerable = self.gone_as(&key, &menu.process_key);
-            let _ = self.transport.settle_approval(
+            let _ = self.effect()?.settle_approval(
                 &update.destination,
                 &menu.message,
                 ApprovalDecision::Closed,
@@ -608,7 +613,7 @@ impl Router {
             ),
             Err(_) => (ApprovalDecision::Closed, None),
         };
-        let _ = self.transport.settle_approval(
+        let _ = self.effect()?.settle_approval(
             &update.destination,
             &menu.message,
             decision,
@@ -632,16 +637,26 @@ impl Router {
     }
 
     pub(super) fn callback_notice(&mut self, update: &Incoming, text: &str) {
-        if let Some(callback) = &update.callback {
-            let _ = self.transport.answer_callback(&callback.id, text);
+        if let Some(callback) = &update.callback
+            && self.commit_or_skip()
+        {
+            let _ = self
+                .transport
+                .unrecorded()
+                .answer_callback(&callback.id, text);
         }
     }
 
     /// A press that did nothing, or whose outcome is unknown, says so as a
     /// warning where the platform shows one.
     pub(super) fn callback_refusal(&mut self, update: &Incoming, text: &str) {
-        if let Some(callback) = &update.callback {
-            let _ = self.transport.answer_callback_refusal(&callback.id, text);
+        if let Some(callback) = &update.callback
+            && self.commit_or_skip()
+        {
+            let _ = self
+                .transport
+                .unrecorded()
+                .answer_callback_refusal(&callback.id, text);
         }
     }
 
@@ -851,10 +866,12 @@ impl Router {
         };
         // Forgotten before the cleanup, which is never retried.
         menus.remove(at);
-        if self.save().is_ok() {
-            let _ = self
-                .transport
-                .clear_unanswerable(&update.destination, &menu, answerable);
+        if self.save().is_ok() && self.commit_or_skip() {
+            let _ = self.transport.unrecorded().clear_unanswerable(
+                &update.destination,
+                &menu,
+                answerable,
+            );
         }
     }
 

@@ -252,7 +252,9 @@ impl Router {
                 (activity, destination)
             })
             .collect();
-        self.transport.live_activities(&shown);
+        if self.commit_or_skip() {
+            self.transport.unrecorded().live_activities(&shown);
+        }
     }
 }
 
@@ -349,7 +351,9 @@ impl Router {
         let master = self.personal_master.as_ref().map(|(key, _)| key.clone());
         self.read_usage(&overview, master.as_deref());
         source.usage = shown_usage(&self.live.usage);
-        self.transport.live_status(&source);
+        if self.commit_or_skip() {
+            self.transport.unrecorded().live_status(&source);
+        }
     }
 
     /// Rereads each provider's usage at most every [`USAGE_EVERY`], or at

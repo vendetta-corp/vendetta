@@ -135,7 +135,7 @@ fn restart_left_input_on(telegram: bool) {
     router.tick().unwrap();
     router.state.topics[0].pending = Some(Pending::Input { sequence: 1 });
     router.state.offset = Some(2);
-    router.save().unwrap();
+    router.persist().unwrap();
     drop(router);
     let mut resumed = reopen(&directory, &harness);
     resumed.tick().unwrap();

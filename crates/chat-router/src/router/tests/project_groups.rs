@@ -48,7 +48,7 @@ fn project_categories_and_conversation_bindings_survive_restart() {
             message_id: 42,
         })
         .unwrap();
-    router.save().unwrap();
+    router.persist().unwrap();
     drop(router);
     {
         let mut harness = harness.lock();
@@ -134,7 +134,7 @@ fn interrupted_category_intent_blocks_its_project_after_restart() {
         id: None,
         named: true,
     });
-    router.save().unwrap();
+    router.persist().unwrap();
     drop(router);
     let mut router = reopen(&directory, &harness);
     // The project's chats wait on its category; messaging stays available.
@@ -237,14 +237,14 @@ fn grouped_state_rejects_bogus_bindings_and_ungrouped_transports() {
     }
     for value in malformed {
         let state: State = serde_json::from_value(value).unwrap();
-        assert!(state.validate(router.transport.as_ref()).is_err());
+        assert!(state.validate(&*router.transport).is_err());
     }
     harness.lock().groups_projects = false;
-    assert!(router.state.validate(router.transport.as_ref()).is_err());
+    assert!(router.state.validate(&*router.transport).is_err());
     router.state.projects.clear();
-    assert!(router.state.validate(router.transport.as_ref()).is_err());
+    assert!(router.state.validate(&*router.transport).is_err());
     router.state.topics[0].destination.as_mut().unwrap().group = None;
-    router.state.validate(router.transport.as_ref()).unwrap();
+    router.state.validate(&*router.transport).unwrap();
 }
 
 #[test]

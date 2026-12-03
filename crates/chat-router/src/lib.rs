@@ -4,6 +4,7 @@
 
 pub mod app_wire;
 pub mod backend;
+mod effects;
 pub mod inbox;
 pub mod marks;
 pub mod photo_cache;
@@ -18,6 +19,7 @@ pub mod spoken;
 #[cfg(feature = "testing")]
 pub mod testing;
 mod trace;
+pub use effects::Effects;
 mod transport;
 pub use transport::*;
 
