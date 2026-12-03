@@ -1,5 +1,13 @@
 import { describe, expect, test } from "vitest";
-import { ACTIONS, type KeyPress, boundLetters, clash, conflicts, navLetters, fromEvent, rowIndex, rowKey, hint, label, match, normalize, parse, readOverrides, rebind, refusal, reserved, resolve, warning } from "./keymap";
+import { ACTIONS, FIXED, type KeyPress, boundLetters, clash, conflicts, navLetters, fromEvent, rowIndex, rowKey, hint, label, match, normalize, parse, readOverrides, rebind, refusal, reserved, resolve, warning } from "./keymap";
+
+interface Fixture {
+  actions: unknown[];
+  fixed: unknown[];
+  normalize: { text: string; mac: boolean; normal: string | null }[];
+  labels: { binding: string; mac: boolean; label: string; hint: string }[];
+}
+const fixture = Object.values(import.meta.glob<Fixture>("../../../fixtures/kit/keymap.json", { eager: true, import: "default" }))[0];
 
 const press = (key: string, code: string, mods: Partial<KeyPress> = {}): KeyPress => ({ key, code, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...mods });
 
@@ -263,5 +271,22 @@ describe("plugin screens' letters", () => {
     const navs = [{ id: "nav:diff/changes" as const, title: "Changes" }];
     expect(resolve({}, false, navs, { "nav:diff/changes": "g" }).get("nav:diff/changes")).toEqual(["G"]);
     expect(resolve({ "nav:diff/changes": ["Alt+G"] }, false, navs, { "nav:diff/changes": "g" }).get("nav:diff/changes")).toEqual(["Alt+G"]);
+  });
+});
+
+describe("the kit's keymap", () => {
+  test("is the table and grammar the fixture holds", () => {
+    expect(ACTIONS).toEqual(fixture.actions);
+    expect(FIXED).toEqual(fixture.fixed);
+    for (const c of fixture.normalize) expect(normalize(c.text, c.mac), `${c.text} ${c.mac}`).toBe(c.normal ?? undefined);
+    for (const c of fixture.labels) {
+      expect(label(c.binding, c.mac)).toBe(c.label);
+      expect(hint(c.binding, c.mac)).toBe(c.hint);
+    }
+  });
+
+  test("reads Space and + presses as their keys", () => {
+    expect(fromEvent(press(" ", "Space"), false)).toBe("Space");
+    expect(fromEvent(press("+", "Equal", { shiftKey: true }), false)).toBe("+");
   });
 });

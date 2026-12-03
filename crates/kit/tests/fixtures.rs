@@ -3,7 +3,7 @@
 //! server keep that behaviour.
 use serde_json::Value;
 use std::path::Path;
-use vendetta_kit::{commands, fold, markdown, mentions, speakable};
+use vendetta_kit::{commands, fold, keymap, markdown, mentions, speakable};
 
 fn fixture(name: &str) -> Value {
     let path =
@@ -265,6 +265,44 @@ fn approval_cards_fold_commands_and_edits_and_group_in_runs() {
         assert_eq!(
             serde_json::to_value(approval::group_places(&flags)).unwrap(),
             case["places"]
+        );
+    }
+}
+
+#[test]
+fn keymap_is_the_table_and_grammar_every_client_reads() {
+    let case = fixture("keymap");
+    let actions: Vec<Value> = keymap::ACTIONS
+        .iter()
+        .map(|a| serde_json::json!({"id": a.name, "label": a.label, "group": a.group, "keys": a.keys}))
+        .collect();
+    assert_eq!(Value::from(actions), case["actions"]);
+    let fixed: Vec<Value> = keymap::FIXED
+        .iter()
+        .map(|f| serde_json::json!({"label": f.label, "keys": f.keys}))
+        .collect();
+    assert_eq!(Value::from(fixed), case["fixed"]);
+    for n in case["normalize"].as_array().unwrap() {
+        let text = str_of(&n["text"]);
+        let mac = n["mac"].as_bool().unwrap();
+        assert_eq!(
+            keymap::normalize(text, mac).as_deref(),
+            n["normal"].as_str(),
+            "{text:?} mac={mac}"
+        );
+    }
+    for l in case["labels"].as_array().unwrap() {
+        let binding = str_of(&l["binding"]);
+        let mac = l["mac"].as_bool().unwrap();
+        assert_eq!(
+            keymap::label(binding, mac),
+            str_of(&l["label"]),
+            "{binding:?} mac={mac}"
+        );
+        assert_eq!(
+            keymap::hint(binding, mac),
+            str_of(&l["hint"]),
+            "{binding:?} mac={mac}"
         );
     }
 }

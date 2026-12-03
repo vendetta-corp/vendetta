@@ -1,0 +1,439 @@
+{
+  "description": "The keymap's actions, the message box's fixed keys, and the binding grammar every client shares (crates/kit/src/keymap.rs).",
+  "actions": [
+    {
+      "id": "overview",
+      "label": "Overview",
+      "group": "Go to",
+      "keys": [
+        "O"
+      ]
+    },
+    {
+      "id": "tasks",
+      "label": "Tasks",
+      "group": "Go to",
+      "keys": [
+        "T"
+      ]
+    },
+    {
+      "id": "calendar",
+      "label": "Calendar",
+      "group": "Go to",
+      "keys": [
+        "C"
+      ]
+    },
+    {
+      "id": "schedules",
+      "label": "Schedules",
+      "group": "Go to",
+      "keys": [
+        "R"
+      ]
+    },
+    {
+      "id": "sharing",
+      "label": "Sharing",
+      "group": "Go to",
+      "keys": [
+        "E"
+      ]
+    },
+    {
+      "id": "settings",
+      "label": "Settings",
+      "group": "Go to",
+      "keys": [
+        "S"
+      ]
+    },
+    {
+      "id": "master",
+      "label": "Master",
+      "group": "Go to",
+      "keys": [
+        "M"
+      ]
+    },
+    {
+      "id": "chats",
+      "label": "Chats",
+      "group": "Go to",
+      "keys": [
+        "L"
+      ]
+    },
+    {
+      "id": "history",
+      "label": "History",
+      "group": "Go to",
+      "keys": [
+        "H"
+      ]
+    },
+    {
+      "id": "tree",
+      "label": "Tree layout",
+      "group": "Go to",
+      "keys": [
+        "U"
+      ]
+    },
+    {
+      "id": "projects",
+      "label": "Projects layout",
+      "group": "Go to",
+      "keys": [
+        "P"
+      ]
+    },
+    {
+      "id": "back",
+      "label": "Back",
+      "group": "Go to",
+      "keys": [
+        "Backspace",
+        "Alt+ArrowLeft"
+      ]
+    },
+    {
+      "id": "searchChats",
+      "label": "Search chats",
+      "group": "Go to",
+      "keys": [
+        "/"
+      ]
+    },
+    {
+      "id": "switcher",
+      "label": "Jump to a chat by name",
+      "group": "Go to",
+      "keys": [
+        "Mod+K"
+      ]
+    },
+    {
+      "id": "newAgent",
+      "label": "New agent",
+      "group": "Chats",
+      "keys": [
+        "N"
+      ]
+    },
+    {
+      "id": "selectAgents",
+      "label": "Select agents",
+      "group": "Chats",
+      "keys": [
+        "X"
+      ]
+    },
+    {
+      "id": "markAllRead",
+      "label": "Mark all as read",
+      "group": "Chats",
+      "keys": [
+        "Shift+R"
+      ]
+    },
+    {
+      "id": "talkToMaster",
+      "label": "Talk to Master",
+      "group": "Chats",
+      "keys": [
+        "V"
+      ]
+    },
+    {
+      "id": "command",
+      "label": "Command",
+      "group": "Chats",
+      "keys": [
+        "K"
+      ]
+    },
+    {
+      "id": "nextChat",
+      "label": "Next chat",
+      "group": "Chats",
+      "keys": [
+        "Alt+ArrowDown"
+      ]
+    },
+    {
+      "id": "previousChat",
+      "label": "Previous chat",
+      "group": "Chats",
+      "keys": [
+        "Alt+ArrowUp"
+      ]
+    },
+    {
+      "id": "listPages",
+      "label": "Rows past the ninth: a letter, then 1–9",
+      "group": "Lists",
+      "keys": [
+        "A",
+        "B",
+        "Q",
+        "W",
+        "Y",
+        "Z"
+      ]
+    },
+    {
+      "id": "focusComposer",
+      "label": "Message box",
+      "group": "This chat",
+      "keys": [
+        "Enter"
+      ]
+    },
+    {
+      "id": "markRead",
+      "label": "Mark as read",
+      "group": "This chat",
+      "keys": [
+        "Alt+R"
+      ]
+    },
+    {
+      "id": "sendDraft",
+      "label": "Send the message, from anywhere but a text box",
+      "group": "This chat",
+      "keys": [
+        "Shift+Enter"
+      ]
+    },
+    {
+      "id": "closeChat",
+      "label": "Close the chat",
+      "group": "This chat",
+      "keys": [
+        "Escape"
+      ]
+    },
+    {
+      "id": "cheatSheet",
+      "label": "Keyboard shortcuts",
+      "group": "Help",
+      "keys": [
+        "?"
+      ]
+    }
+  ],
+  "fixed": [
+    {
+      "label": "Send",
+      "keys": [
+        "Enter"
+      ]
+    },
+    {
+      "label": "New line, in the message box",
+      "keys": [
+        "Shift+Enter"
+      ]
+    },
+    {
+      "label": "Add to queue",
+      "keys": [
+        "Mod+Enter"
+      ]
+    },
+    {
+      "label": "Leave the message box",
+      "keys": [
+        "Escape"
+      ]
+    }
+  ],
+  "normalize": [
+    {
+      "text": "shift+alt+k",
+      "mac": false,
+      "normal": "Alt+Shift+K"
+    },
+    {
+      "text": "Ctrl+K",
+      "mac": false,
+      "normal": "Mod+K"
+    },
+    {
+      "text": "Cmd+K",
+      "mac": true,
+      "normal": "Mod+K"
+    },
+    {
+      "text": "Meta+K",
+      "mac": true,
+      "normal": "Mod+K"
+    },
+    {
+      "text": "Ctrl+K",
+      "mac": true,
+      "normal": "Ctrl+K"
+    },
+    {
+      "text": "Meta+K",
+      "mac": false,
+      "normal": "Meta+K"
+    },
+    {
+      "text": "alt+down",
+      "mac": false,
+      "normal": "Alt+ArrowDown"
+    },
+    {
+      "text": "esc",
+      "mac": false,
+      "normal": "Escape"
+    },
+    {
+      "text": "Mod++",
+      "mac": false,
+      "normal": "Mod++"
+    },
+    {
+      "text": "+",
+      "mac": false,
+      "normal": "+"
+    },
+    {
+      "text": "f5",
+      "mac": false,
+      "normal": "F5"
+    },
+    {
+      "text": "Shift+?",
+      "mac": false,
+      "normal": "?"
+    },
+    {
+      "text": "?",
+      "mac": false,
+      "normal": "?"
+    },
+    {
+      "text": "Shift+1",
+      "mac": false,
+      "normal": "Shift+1"
+    },
+    {
+      "text": " space ",
+      "mac": false,
+      "normal": "Space"
+    },
+    {
+      "text": "option+shift+/",
+      "mac": true,
+      "normal": "Alt+/"
+    },
+    {
+      "text": "",
+      "mac": false,
+      "normal": null
+    },
+    {
+      "text": "Ctrl+",
+      "mac": false,
+      "normal": null
+    },
+    {
+      "text": "Hyper+K",
+      "mac": false,
+      "normal": null
+    },
+    {
+      "text": "Ctrl+Banana",
+      "mac": false,
+      "normal": null
+    },
+    {
+      "text": "++",
+      "mac": false,
+      "normal": null
+    },
+    {
+      "text": "F25",
+      "mac": false,
+      "normal": null
+    }
+  ],
+  "labels": [
+    {
+      "binding": "Mod+K",
+      "mac": true,
+      "label": "⌘K",
+      "hint": "⌘K"
+    },
+    {
+      "binding": "Mod+K",
+      "mac": false,
+      "label": "Ctrl K",
+      "hint": "Ctrl+K"
+    },
+    {
+      "binding": "Alt+Shift+1",
+      "mac": true,
+      "label": "⌥⇧1",
+      "hint": "⌥⇧1"
+    },
+    {
+      "binding": "Alt+ArrowDown",
+      "mac": false,
+      "label": "Alt ↓",
+      "hint": "Alt+↓"
+    },
+    {
+      "binding": "Ctrl+Alt+J",
+      "mac": true,
+      "label": "⌃⌥J",
+      "hint": "⌃⌥J"
+    },
+    {
+      "binding": "Meta+J",
+      "mac": false,
+      "label": "Win J",
+      "hint": "Win+J"
+    },
+    {
+      "binding": "Mod++",
+      "mac": false,
+      "label": "Ctrl +",
+      "hint": "Ctrl++"
+    },
+    {
+      "binding": "Escape",
+      "mac": true,
+      "label": "Esc",
+      "hint": "Esc"
+    },
+    {
+      "binding": "Backspace",
+      "mac": true,
+      "label": "⌫",
+      "hint": "⌫"
+    },
+    {
+      "binding": "Backspace",
+      "mac": false,
+      "label": "Backspace",
+      "hint": "Backspace"
+    },
+    {
+      "binding": "/",
+      "mac": true,
+      "label": "/",
+      "hint": "/"
+    },
+    {
+      "binding": "Alt+\\",
+      "mac": true,
+      "label": "⌥\\",
+      "hint": "⌥\\"
+    }
+  ]
+}
