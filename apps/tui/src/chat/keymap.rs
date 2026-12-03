@@ -54,8 +54,15 @@ pub(crate) enum ChatAction {
     Reply,
     /// Stop the open chat's agent, or force stop one a Stop did not end.
     Stop,
+    /// The transcript a page up or down; in the list, a page of rows.
     ScrollUp,
     ScrollDown,
+    /// Half a page up or down.
+    HalfPageUp,
+    HalfPageDown,
+    /// One line up or down.
+    LineUp,
+    LineDown,
     /// The oldest loaded message.
     Top,
     /// The newest message.
@@ -79,6 +86,25 @@ pub(crate) enum ChatAction {
 }
 
 use ChatAction::*;
+
+impl ChatAction {
+    /// Whether it moves through the transcript or the list.
+    pub(crate) fn moves(self) -> bool {
+        matches!(
+            self,
+            ScrollUp
+                | ScrollDown
+                | HalfPageUp
+                | HalfPageDown
+                | LineUp
+                | LineDown
+                | Top
+                | Bottom
+                | SelectPrevious
+                | SelectNext
+        )
+    }
+}
 
 /// The kit's actions by ID; `command` (voice) has no place in a terminal.
 const KIT: &[(ActionId, ChatAction)] = &[
@@ -150,8 +176,17 @@ const TERMINAL: &[(&str, ChatAction, &str, &[&str])] = &[
         &["Up", "k"],
     ),
     ("selectNext", SelectNext, "Next message", &["Down", "j"]),
-    ("scrollUp", ScrollUp, "Scroll up", &["PageUp"]),
-    ("scrollDown", ScrollDown, "Scroll down", &["PageDown"]),
+    ("scrollUp", ScrollUp, "Scroll up a page", &["PageUp"]),
+    (
+        "scrollDown",
+        ScrollDown,
+        "Scroll down a page",
+        &["PageDown"],
+    ),
+    ("halfPageUp", HalfPageUp, "Scroll up half a page", &[]),
+    ("halfPageDown", HalfPageDown, "Scroll down half a page", &[]),
+    ("lineUp", LineUp, "Scroll up a line", &[]),
+    ("lineDown", LineDown, "Scroll down a line", &[]),
     ("top", Top, "Oldest message", &["Home"]),
     ("bottom", Bottom, "Newest message", &["End"]),
     (
@@ -544,6 +579,21 @@ impl ChatKeys {
             .iter()
             .find(|(_, keys)| keys.contains(&key))
             .map(|(action, _)| *action)
+            // Moving through the transcript is for outside the box, whose
+            // keys (Ctrl+U, Ctrl+D) keep their editing meaning there.
+            .filter(|action| !(in_composer && action.moves()))
+    }
+
+    /// The keys of `up` and `down` as the footer shows them: `↑↓`, `PgUp/PgDn`;
+    /// none while either is unbound.
+    pub(crate) fn pair(&self, up: ChatAction, down: ChatAction) -> Option<String> {
+        let (up, down) = (self.label(up)?, self.label(down)?);
+        let arrows = |key: &str| key.chars().count() == 1;
+        Some(if arrows(&up) && arrows(&down) {
+            format!("{up}{down}")
+        } else {
+            format!("{up}/{down}")
+        })
     }
 
     /// The action's first key, as help shows it.
@@ -815,6 +865,62 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    #[test]
+    fn movement_keys_bind_outside_the_message_box_only() {
+        let ctrl = |c| press(KeyCode::Char(c), KeyModifiers::CONTROL);
+        // Unbound by default; PgUp and PgDn page as before.
+        let defaults = ChatKeys::default();
+        assert_eq!(defaults.action(ctrl('u'), false), None);
+        assert_eq!(
+            defaults.action(press(KeyCode::PageUp, KeyModifiers::empty()), false),
+            Some(ScrollUp)
+        );
+        assert_eq!(
+            defaults.pair(ScrollUp, ScrollDown).as_deref(),
+            Some("PgUp/PgDn")
+        );
+        assert_eq!(
+            defaults.pair(SelectPrevious, SelectNext).as_deref(),
+            Some("↑↓")
+        );
+        assert_eq!(defaults.pair(HalfPageUp, HalfPageDown), None);
+        let keys = ChatKeys::new(&overrides(&[
+            ("halfPageUp", &["Ctrl+u"]),
+            ("halfPageDown", &["Ctrl+d"]),
+            ("lineUp", &["Ctrl+y"]),
+            ("lineDown", &["Ctrl+e"]),
+            ("scrollUp", &["PageUp", "Ctrl+b"]),
+        ]))
+        .unwrap();
+        assert_eq!(keys.action(ctrl('u'), false), Some(HalfPageUp));
+        assert_eq!(keys.action(ctrl('d'), false), Some(HalfPageDown));
+        assert_eq!(keys.action(ctrl('y'), false), Some(LineUp));
+        assert_eq!(keys.action(ctrl('b'), false), Some(ScrollUp));
+        assert_eq!(
+            keys.pair(HalfPageUp, HalfPageDown).as_deref(),
+            Some("Ctrl+U/Ctrl+D")
+        );
+        // In the message box Ctrl+U deletes the line and Ctrl+B is the box's too.
+        for c in ['u', 'd', 'y', 'e', 'b'] {
+            assert_eq!(keys.action(ctrl(c), true), None, "Ctrl+{c}");
+        }
+        // Help lists them with the owner's keys.
+        let help = keys.help();
+        assert!(
+            help.iter()
+                .any(|(_, label, bound)| label == "Scroll up half a page"
+                    && bound == &["Ctrl+U".to_owned()])
+        );
+        // A key another chat action takes outside the box is refused.
+        let clash = ChatKeys::new(&overrides(&[("halfPageDown", &["y"])])).unwrap_err();
+        assert!(
+            clash.to_string().contains("reply and halfPageDown"),
+            "{clash}"
+        );
+        let clash = ChatKeys::new(&overrides(&[("lineDown", &["Ctrl+o"])])).unwrap_err();
+        assert!(clash.to_string().contains("openPane"), "{clash}");
     }
 
     #[test]

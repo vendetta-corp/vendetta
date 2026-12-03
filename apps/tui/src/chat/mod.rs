@@ -926,9 +926,22 @@ impl ChatView {
                     _ => self.move_selection(by),
                 }
             }
-            ChatAction::ScrollUp | ChatAction::ScrollDown => {
-                let height = self.height.max(1) as isize;
-                let up = action == ChatAction::ScrollUp;
+            ChatAction::ScrollUp
+            | ChatAction::ScrollDown
+            | ChatAction::HalfPageUp
+            | ChatAction::HalfPageDown
+            | ChatAction::LineUp
+            | ChatAction::LineDown => {
+                let page = self.height.max(1) as isize;
+                let height = match action {
+                    ChatAction::HalfPageUp | ChatAction::HalfPageDown => (page / 2).max(1),
+                    ChatAction::LineUp | ChatAction::LineDown => 1,
+                    _ => page,
+                };
+                let up = matches!(
+                    action,
+                    ChatAction::ScrollUp | ChatAction::HalfPageUp | ChatAction::LineUp
+                );
                 match self.focus {
                     Focus::Chat => self.scroll(if up { height } else { -height }),
                     _ => self.move_selection(if up { -height } else { height }),
@@ -1866,6 +1879,31 @@ impl ChatView {
         self.focus == Focus::Composer
     }
 
+    /// The open chat's footer, with the owner's keys, most needed first.
+    fn chat_hints(&self) -> String {
+        use ChatAction as A;
+        let keys = &self.keys;
+        let mut hints: Vec<String> = Vec::new();
+        let mut add = |key: Option<String>, what: &str| {
+            if let Some(key) = key {
+                hints.push(format!("{key} {what}"));
+            }
+        };
+        add(keys.label(A::FocusComposer), "message");
+        add(keys.label(A::CloseChat), "close");
+        add(keys.label(A::NextWaiting), "needs you");
+        add(keys.pair(A::SelectPrevious, A::SelectNext), "select");
+        add(keys.pair(A::ScrollUp, A::ScrollDown), "scroll");
+        add(keys.pair(A::HalfPageUp, A::HalfPageDown), "half page");
+        add(keys.label(A::MessageActions), "actions");
+        add(keys.label(A::FindInChat), "find");
+        add(keys.label(A::Reply), "reply");
+        add(Some("1–9".to_owned()), "pick");
+        add(keys.label(A::OpenPane), "terminal");
+        add(keys.label(A::CheatSheet), "keys");
+        hints.join(" · ")
+    }
+
     /// The footer's keys, most needed first; the last, `?`, always shows.
     fn hints(&self) -> String {
         match self.focus {
@@ -1875,9 +1913,11 @@ impl ChatView {
             Focus::Composer if self.composer.menu_open() => {
                 "Tab complete · ↑↓ pick · Enter send as typed · Esc close the menu".into()
             }
-            Focus::Composer => "Enter send · Alt+Enter new line · Ctrl+Enter/Alt+Q queue · Esc leave".into(),
+            Focus::Composer => {
+                "Enter send · Alt+Enter new line · Ctrl+Enter/Alt+Q queue · Esc leave".into()
+            }
             Focus::Search => "Type to filter · Enter keep · Esc clear".into(),
-            Focus::Chat => "Enter message · Esc close · Tab needs you · ↑↓ select · PgUp/PgDn scroll · . actions · f find · y reply · 1–9 pick · Ctrl+O terminal · ? keys".into(),
+            Focus::Chat => self.chat_hints(),
             Focus::List => "1–9 open · Tab needs you · / search · n new · Ctrl+G agents · Ctrl+O terminal · ? keys".into(),
         }
     }

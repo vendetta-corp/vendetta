@@ -525,6 +525,29 @@ mod tests {
         assert!(chats.sort == Sort::Name);
         assert_eq!(chats.keys.label(crate::keys::Action::PreviewChat), "Alt+c");
         assert_eq!(picker.keys.label(crate::keys::Action::PreviewChat), "Alt+v");
+        // The chat's keys too, and a clash in a profile is refused.
+        let file = "[tui.keys.chat]\nhalfPageUp = ['Ctrl+u']\n\
+                    [tui.profiles.vi]\nkeys.chat.halfPageDown = ['Ctrl+d']\n";
+        use crate::chat::keymap::ChatAction;
+        let vi = Config::parse_profile(file, path, Some("vi")).unwrap();
+        assert_eq!(
+            vi.keys.chat.label(ChatAction::HalfPageUp).as_deref(),
+            Some("Ctrl+U")
+        );
+        assert_eq!(
+            vi.keys.chat.label(ChatAction::HalfPageDown).as_deref(),
+            Some("Ctrl+D")
+        );
+        let plain = Config::parse(file, path).unwrap();
+        assert_eq!(plain.keys.chat.label(ChatAction::HalfPageDown), None);
+        let bad = format!("{file}[tui.profiles.bad]\nkeys.chat.lineDown = ['Ctrl+o']\n");
+        let Err(bad) = Config::parse_profile(&bad, path, Some("bad")) else {
+            panic!("a clash in a profile was taken");
+        };
+        assert!(
+            format!("{bad:#}").contains("openPane and lineDown"),
+            "{bad:#}"
+        );
         // No profile named: [tui] alone.
         let plain = Config::parse("[tui.profiles.chats]\nstart = 'chats'", path).unwrap();
         assert_eq!(plain.start, Start::Switcher);
