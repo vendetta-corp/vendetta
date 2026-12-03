@@ -860,16 +860,61 @@ fn stale(config_path: Option<&Path>, state: &Path, coordinator_only: bool) -> bo
             })
 }
 
-/// At a worker's or coordinator's start, before its config is read: a run
-/// whenever something is still on the old names, which after the first is
-/// only what an old process wrote meanwhile.
-pub fn on_start(config_path: Option<&Path>, coordinator_only: bool) {
+/// First thing in every `vendetta` command, before anything reads a config:
+/// the worker's renames and the tools plugin's move, and for a coordinator
+/// command the coordinator's too. One process runs them; the rest wait on
+/// its lock, then find them done.
+pub fn before_config(config_path: Option<&Path>, coordinator: bool) {
+    let worker = vendetta_protocol::state_directory();
+    let coordinator_state = crate::coordinator::state_directory();
+    let due = |state: &Path, config_path, coordinator_only| {
+        !current(config_path, state, coordinator_only) || !crate::tools::migrate::done(state)
+    };
+    if !due(&worker, config_path, false) && !(coordinator && due(&coordinator_state, None, true)) {
+        return;
+    }
+    let _lock = lock(&worker);
+    on_start(config_path, false);
+    crate::tools::migrate::on_start(config_path, false);
+    if coordinator {
+        on_start(None, true);
+        crate::tools::migrate::on_start(None, true);
+    }
+}
+
+/// `<state>/migrate/lock`, held until dropped; none when it can't be made.
+fn lock(state: &Path) -> Option<std::fs::File> {
+    let folder = state.join("migrate");
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&folder)
+        .ok()?;
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .open(folder.join("lock"))
+        .ok()?;
+    file.lock().ok()?;
+    Some(file)
+}
+
+/// Whether a run marked done and nothing has an old name since.
+fn current(config_path: Option<&Path>, state: &Path, coordinator_only: bool) -> bool {
+    state.join(MARKER).exists() && !stale(config_path, state, coordinator_only)
+}
+
+/// A run whenever something is still on the old names, which after the
+/// first is only what an old process wrote meanwhile.
+fn on_start(config_path: Option<&Path>, coordinator_only: bool) {
     let state = if coordinator_only {
         crate::coordinator::state_directory()
     } else {
         vendetta_protocol::state_directory()
     };
-    if state.join(MARKER).exists() && !stale(config_path, &state, coordinator_only) {
+    if current(config_path, &state, coordinator_only) {
         return;
     }
     let (plan, state) = run(config_path, true, coordinator_only);

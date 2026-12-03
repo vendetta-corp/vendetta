@@ -184,8 +184,8 @@ it is away its tools stay listed and a call says it is offline; a skill keeps it
 On a clash another worker's tool is named `WORKER__SERVER__TOOL`. `offer = false` keeps a
 worker's own from the others.
 
-An install that ran the Claude proxy before this plugin moves onto it at the worker's (or
-coordinator's) next start: `[plugins.tools]` is added to each config that ran the proxy, with
+An install that ran the Claude proxy before this plugin moves onto it at the next `vendetta`
+command, the worker's or coordinator's start among them: `[plugins.tools]` is added to each config that ran the proxy, with
 what `[plugins.claude-proxy.share]` held, and the old file is kept beside it as
 `config.toml.before-tools`. `vendetta tools migrate --dry-run` (`--coordinator` for
 `coordinator.toml`) prints what that changes; `~/.local/state/vendetta/tools/migrate.log`

@@ -399,8 +399,13 @@ pub fn command(config_path: Option<&Path>, dry_run: bool, coordinator_only: bool
     Ok(())
 }
 
-/// At a worker's or coordinator's start: the run, once.
-pub fn on_start(config_path: Option<&Path>, coordinator_only: bool) {
+/// Whether the run is done for the install whose state is `state`.
+pub(crate) fn done(state: &Path) -> bool {
+    state.join(MARKER).exists()
+}
+
+/// Before a config is read (`crate::migrate::before_config`): the run, once.
+pub(crate) fn on_start(config_path: Option<&Path>, coordinator_only: bool) {
     let state = if coordinator_only {
         crate::coordinator::state_directory()
     } else {

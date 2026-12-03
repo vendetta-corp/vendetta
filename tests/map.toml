@@ -1224,7 +1224,7 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/tools_migrate.py"
-paths = ["src/tools/migrate.rs", "src/coordinator/serve.rs", "src/coordinator/mod.rs", "src/worker/notifications.rs", "src/people/person.rs", "src/config.rs", "tests/tools_migrate.py"]
+paths = ["src/main.rs", "src/tools/migrate.rs", "src/coordinator/serve.rs", "src/coordinator/mod.rs", "src/worker/notifications.rs", "src/people/person.rs", "src/config.rs", "tests/tools_migrate.py"]
 before = ["itest"]
 
 [[test]]
@@ -1267,6 +1267,12 @@ run = "python3 tests/migrate.py"
 paths = ["src/migrate.rs", "src/people/sandboxes/projects.rs", "src/people/sandboxes/mod.rs", "src/people/person.rs", "src/config.rs", "tests/migrate.py"]
 before = ["itest"]
 note = "`vendetta migrate` on a fixture install from before sandboxes (owner config with every old table, state, a sandbox project's repo, a person, a coordinator): the dry run changes nothing, a run moves everything, a second run nothing."
+
+[[test]]
+run = "python3 tests/migrate_first.py"
+paths = ["src/main.rs", "src/migrate.rs", "src/tools/migrate.rs", "src/worker/notifications.rs", "src/coordinator/serve.rs", "src/config.rs", "tests/migrate_first.py"]
+before = ["itest"]
+note = "Every command migrates before it reads the config: an owned worker started on a config with the old tables comes up first try, migrated; a later command moves old names again; migrate --dry-run changes nothing."
 
 [[test]]
 run = "python3 tests/config_reload.py"

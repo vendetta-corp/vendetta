@@ -103,8 +103,8 @@ enum ApiCommand {
 enum Action {
     /// Print a live snapshot as JSON.
     Snapshot,
-    /// Move configs and stored state onto this install's names. The worker
-    /// and the coordinator run it at start; a second run changes nothing.
+    /// Move configs and stored state onto this install's names. Every other
+    /// command runs it first; a second run changes nothing.
     Migrate {
         /// Print what would change, and change nothing.
         #[arg(long)]
@@ -371,11 +371,19 @@ pub(crate) fn builtin_commands() -> Vec<String> {
 /// Before the arguments are parsed: the config file named ahead of the
 /// command, and whether the help or a plugin command may need plugins'
 /// commands, which a built-in's run never reads.
-fn plugin_listing() -> (Option<PathBuf>, bool) {
+fn plugin_listing(name: Option<&str>) -> bool {
+    name.is_none_or(|name| name == "help" || !builtin_commands().iter().any(|known| known == name))
+}
+
+/// The global `--config`, wherever it is, and the first two command words,
+/// before clap parses: what runs ahead of it needs them.
+fn command_words(arguments: impl IntoIterator<Item = String>) -> (Option<PathBuf>, Vec<String>) {
     let mut config = None;
-    let mut arguments = std::env::args().skip(1);
+    let mut words = Vec::new();
+    let mut arguments = arguments.into_iter();
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
+            "--" => break,
             "--config" => config = arguments.next().map(PathBuf::from),
             "--socket" | "--client" => {
                 arguments.next();
@@ -384,14 +392,11 @@ fn plugin_listing() -> (Option<PathBuf>, bool) {
                 config = argument.strip_prefix("--config=").map(PathBuf::from);
             }
             _ if argument.starts_with('-') => {}
-            name => {
-                let builtin =
-                    name != "help" && builtin_commands().iter().any(|known| known == name);
-                return (config, !builtin);
-            }
+            _ if words.len() < 2 => words.push(argument),
+            _ => {}
         }
     }
-    (config, true)
+    (config, words)
 }
 
 /// The `--config` among a plugin command's own arguments.
@@ -428,8 +433,20 @@ fn plugin_commands(config: Option<PathBuf>) -> Result<vendetta_plugins::commands
 
 fn main() -> Result<()> {
     vendetta_protocol::few_arenas();
+    let (config_path, words) = command_words(std::env::args().skip(1));
+    // Old names move before anything reads a config, except for `migrate`
+    // itself, whose dry run changes nothing.
+    let migrate = match words.as_slice() {
+        [first, ..] if first == "migrate" => true,
+        [first, second, ..] => first == "tools" && second == "migrate",
+        _ => false,
+    };
+    if !migrate {
+        let coordinator = words.first().is_some_and(|word| word == "coordinator");
+        migrate::before_config(config_path.as_deref(), coordinator);
+    }
     // Plugin commands under their own heading; an unreadable config lists none.
-    let (config_path, listing) = plugin_listing();
+    let listing = plugin_listing(words.first().map(String::as_str));
     let listed = listing.then(|| plugin_commands(config_path).ok()).flatten();
     let mut command = Cli::command();
     if let Some(help) = listed
@@ -730,6 +747,27 @@ mod cli_tests {
         assert_eq!(own("--config=/c.toml"), Some("/c.toml".into()));
         assert_eq!(own("--socket /s"), None);
         assert_eq!(own("-- --config /c.toml"), None);
+    }
+
+    /// What runs before clap: the global `--config` and the command's words.
+    #[test]
+    fn command_words_skip_global_options() {
+        let words = |line: &str| super::command_words(line.split(' ').map(str::to_owned));
+        assert_eq!(
+            words("--socket /s --config /c.toml tools migrate --dry-run"),
+            (
+                Some("/c.toml".into()),
+                vec!["tools".into(), "migrate".into()]
+            )
+        );
+        assert_eq!(
+            words("--config=/c.toml notify run"),
+            (Some("/c.toml".into()), vec!["notify".into(), "run".into()])
+        );
+        assert_eq!(
+            words("notify run --config /c.toml -- --config /no.toml"),
+            (Some("/c.toml".into()), vec!["notify".into(), "run".into()])
+        );
     }
 
     #[test]
