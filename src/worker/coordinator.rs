@@ -171,6 +171,36 @@ fn remember_app(directory: &Path, app_url: Option<&str>) -> Result<bool> {
     Ok(true)
 }
 
+/// Asks the coordinator for its own app's address, on a thread and channel
+/// of its own, once per link. A coordinator that does not know the call
+/// answers an error, and then there is none.
+fn ask_app(link: &Arc<crate::coordinator::link::Link>, hooks: &Arc<crate::worker::fleet::Hooks>) {
+    let (link, hooks) = (link.clone(), hooks.clone());
+    let _ = thread::Builder::new()
+        .name("coordinator app".into())
+        .spawn(move || {
+            let told = link
+                .lease()
+                .and_then(|mut lease| {
+                    lease.call(
+                        "coordinator_app",
+                        serde_json::json!({}),
+                        Duration::from_secs(20),
+                    )
+                })
+                .map(|answer| answer["app_url"].as_str().map(str::to_owned))
+                .unwrap_or_else(|error| {
+                    eprintln!("Coordinator link: its app's address: {error:#}");
+                    None
+                });
+            match remember_app(&directory(), told.as_deref()) {
+                Ok(true) => (hooks.deliver)(&Event::Coordinator),
+                Ok(false) => {}
+                Err(error) => eprintln!("Coordinator link: keeping its app's address: {error:#}"),
+            }
+        });
+}
+
 /// The `[coordinator]` table of the config at `path`, read alone and often:
 /// the link follows a `join` or `leave` without a restart.
 fn settings(path: &Path) -> Option<Settings> {
@@ -415,15 +445,9 @@ fn linked(
             worker_id,
             master,
             proxies,
-            app_url,
             ..
         } if worker_id == enrolled.worker_id => {
             remember_master(master, &deliver);
-            match remember_app(&directory(), app_url.as_deref()) {
-                Ok(true) => publish(&Event::Coordinator),
-                Ok(false) => {}
-                Err(error) => eprintln!("Coordinator link: keeping its app's address: {error:#}"),
-            }
             // Its proxies serve this worker's agents and sandboxes from now on.
             super::proxies::remember(&proxies);
         }
@@ -452,6 +476,7 @@ fn linked(
     }
     crate::worker::fleet::changed(hooks);
     crate::projects::registry::want_sync();
+    ask_app(&link, hooks);
     up();
     let check = vendetta_protocol::timer("COORDINATOR_POLL", Duration::from_secs(2));
     let mut checked = Instant::now();
