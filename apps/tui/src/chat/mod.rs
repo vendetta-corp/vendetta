@@ -134,6 +134,8 @@ pub(crate) struct ChatView {
     /// A page letter typed, waiting for its digit.
     page: Option<char>,
     help: bool,
+    /// How far down the shortcuts overlay is scrolled.
+    help_scroll: usize,
     dialog: Option<Dialog>,
     /// Chats picked with `x`, for Delete.
     picked: HashSet<String>,
@@ -142,6 +144,9 @@ pub(crate) struct ChatView {
     drawn: Option<Drawn>,
     /// The transcript's height when last drawn.
     height: usize,
+    /// Where the transcript and the list were last drawn, for the wheel.
+    transcript_area: Rect,
+    list_area: Rect,
     /// The preview's keys: in the message box's place while it is idle,
     /// and on its top rule while it is written in.
     panel_hint: Option<(String, String)>,
@@ -253,6 +258,7 @@ impl ChatView {
             composer_topic: None,
             page: None,
             help: false,
+            help_scroll: 0,
             dialog: None,
             picked: HashSet::new(),
             toast_shown: None,
@@ -260,6 +266,8 @@ impl ChatView {
             generation: 0,
             drawn: None,
             height: 0,
+            transcript_area: Rect::default(),
+            list_area: Rect::default(),
             panel_hint: None,
             images: images::Images::new(wake.clone()),
             wake,
@@ -527,7 +535,20 @@ impl ChatView {
     fn handle(&mut self, key: KeyEvent) -> Outcome {
         self.model.toast = None;
         if self.help {
-            self.help = false;
+            // Arrows and pages scroll the overlay; any other key closes it.
+            let by: isize = match key.code {
+                KeyCode::Down | KeyCode::Char('j') => 1,
+                KeyCode::Up | KeyCode::Char('k') => -1,
+                KeyCode::PageDown | KeyCode::Char(' ') => 10,
+                KeyCode::PageUp => -10,
+                KeyCode::Home => isize::MIN / 2,
+                KeyCode::End => isize::MAX / 2,
+                _ => {
+                    self.help = false;
+                    return Outcome::Stay;
+                }
+            };
+            self.help_scroll = (self.help_scroll as isize).saturating_add(by).max(0) as usize;
             return Outcome::Stay;
         }
         if self.dialog.is_some() {
@@ -538,6 +559,7 @@ impl ChatView {
             return match self.keys.action(key, false) {
                 Some(ChatAction::CheatSheet) => {
                     self.help = true;
+                    self.help_scroll = 0;
                     Outcome::Stay
                 }
                 _ => Outcome::Stay,
@@ -741,7 +763,10 @@ impl ChatView {
                     self.rebuild();
                 }
             }
-            ChatAction::CheatSheet => self.help = true,
+            ChatAction::CheatSheet => {
+                self.help = true;
+                self.help_scroll = 0;
+            }
             ChatAction::Overview => return Outcome::Overview,
             ChatAction::Tasks => return Outcome::Tasks,
             ChatAction::Calendar => return Outcome::Calendar,
@@ -1176,13 +1201,34 @@ impl ChatView {
         }
         let height = self.height.max(1);
         let view = &mut self.model.ui(&topic).view;
+        let bottom = total.saturating_sub(view.scroll);
+        let top = bottom.saturating_sub(height);
+        // The marker of what is below covers the last line while scrolled.
+        let seen = bottom - usize::from(view.scroll > 0 && bottom > top);
+        let shows = |range: &std::ops::Range<usize>| range.start < seen && range.end > top;
+        let whole = |range: &std::ops::Range<usize>| range.start >= top && range.end <= seen;
+        // A selection scrolled out of sight starts again from what shows.
         let at = view
             .selected
             .as_ref()
-            .and_then(|id| ids.iter().position(|(i, _)| i == id));
+            .and_then(|id| ids.iter().position(|(i, _)| i == id))
+            .filter(|&at| shows(&ids[at].1));
         let next = match at {
-            None if by < 0 => ids.len() - 1,
-            None => return,
+            // Up from the lowest message showing, Down from the highest.
+            None if by < 0 => ids
+                .iter()
+                .rposition(|(_, range)| whole(range))
+                .or_else(|| ids.iter().rposition(|(_, range)| shows(range)))
+                .unwrap_or(ids.len() - 1),
+            None if view.scroll == 0 => return,
+            None => match ids
+                .iter()
+                .position(|(_, range)| whole(range))
+                .or_else(|| ids.iter().position(|(_, range)| shows(range)))
+            {
+                Some(first) => first,
+                None => return,
+            },
             Some(at) => {
                 let next = at as isize + by;
                 if next >= ids.len() as isize {
@@ -1204,6 +1250,23 @@ impl ChatView {
             view.scroll = total.saturating_sub(range.end);
         }
         self.generation += 1;
+    }
+
+    /// The mouse wheel: over the transcript it scrolls it, over the list it
+    /// moves the list's selection, three lines a notch as the switcher's.
+    pub(crate) fn mouse(&mut self, mouse: crossterm::event::MouseEvent) {
+        use crossterm::event::MouseEventKind;
+        let by: isize = match mouse.kind {
+            MouseEventKind::ScrollUp => 3,
+            MouseEventKind::ScrollDown => -3,
+            _ => return,
+        };
+        let at = ratatui::layout::Position::new(mouse.column, mouse.row);
+        if self.transcript_area.contains(at) && self.model.open.is_some() {
+            self.scroll(by);
+        } else if self.list_area.contains(at) {
+            self.move_selection(-by);
+        }
     }
 
     /// Scrolls the open chat by `by` lines, up when positive. Past the top it
@@ -1421,6 +1484,8 @@ impl ChatView {
         hints: (String, String),
     ) {
         self.panel_hint = Some(hints);
+        self.list_area = Rect::default();
+        self.transcript_area = Rect::default();
         let words = match &self.start {
             Start::Planning(_) => Some("Connecting to the app plugin…".to_owned()),
             Start::Off(why) => Some(why.clone()),
@@ -1503,6 +1568,8 @@ impl ChatView {
             } else {
                 (Some(body), None)
             };
+            self.list_area = list_area.unwrap_or_default();
+            self.transcript_area = Rect::default();
             if let Some(area) = list_area {
                 list::draw(
                     frame,
@@ -1531,15 +1598,17 @@ impl ChatView {
             Some((text, warning)) => {
                 Line::styled(text, Style::default().fg(if warning { RED } else { FG }))
             }
-            None => Line::styled(self.hints(), Style::default().fg(MUTED)),
+            None => Line::styled(
+                fit_hints(&self.hints(), bottom.width.into()),
+                Style::default().fg(MUTED),
+            ),
         };
         frame.render_widget(Paragraph::new(line), bottom);
         if let Some(dialog) = &self.dialog {
             self.draw_dialog(frame, dialog);
         }
         if self.help {
-            let area = centered(area, 72, 24);
-            help::draw_help(frame, area, &self.keys);
+            help::draw_help(frame, area, &self.keys, &mut self.help_scroll);
         }
     }
 
@@ -1602,7 +1671,7 @@ impl ChatView {
             }
             Focus::Composer => "Enter send · Alt+Enter new line · Ctrl+Enter/Alt+Q queue · Esc leave".into(),
             Focus::Search => "Type to filter · Enter keep · Esc clear".into(),
-            Focus::Chat => "↑↓ select · PgUp/PgDn scroll · Enter message · y reply · 1–9 pick · Ctrl+O terminal · Esc close · ? keys".into(),
+            Focus::Chat => "↑↓ select · PgUp/PgDn scroll · Enter message · . actions · f find · y reply · 1–9 pick · Ctrl+O terminal · Esc close · ? keys".into(),
             Focus::List => "1–9 open · / search · n new · Ctrl+G agents · Ctrl+O terminal · ? keys".into(),
         }
     }
@@ -1802,6 +1871,7 @@ impl ChatView {
 
     fn draw_transcript(&mut self, frame: &mut Frame, area: Rect, topic: &Topic, now: i64) {
         self.height = area.height as usize;
+        self.transcript_area = area;
         let fresh = self.drawn.as_ref().is_some_and(|d| {
             d.topic == topic.id
                 && d.width == area.width
@@ -1889,12 +1959,15 @@ impl ChatView {
                 ..area
             };
             frame.render_widget(Clear, below);
+            // What arrived since it was last read, as the apps' jump badge.
+            let words = match self.model.chat.unread(Some(&topic.id)) {
+                0 => "↓ Newest · End".to_owned(),
+                1 => "↓ 1 new · End".to_owned(),
+                count => format!("↓ {count} new · End"),
+            };
             frame.render_widget(
-                Paragraph::new(Line::styled(
-                    "↓ New below · End",
-                    Style::default().fg(YELLOW),
-                ))
-                .alignment(Alignment::Right),
+                Paragraph::new(Line::styled(words, Style::default().fg(YELLOW)))
+                    .alignment(Alignment::Right),
                 below,
             );
         }
@@ -2032,15 +2105,36 @@ fn rows_wrapped(text: &str, width: usize) -> usize {
         .sum()
 }
 
-fn centered(area: Rect, width: u16, height: u16) -> Rect {
-    let width = width.min(area.width);
-    let height = height.min(area.height);
-    Rect::new(
-        area.x + (area.width - width) / 2,
-        area.y + (area.height - height) / 2,
-        width,
-        height,
-    )
+/// Hints, `·`-separated, that fit in `width` columns: whole ones from the
+/// start, and the last (`? keys`) kept while any other fits beside it.
+fn fit_hints(hints: &str, width: usize) -> String {
+    use unicode_width::UnicodeWidthStr;
+    if hints.width() <= width {
+        return hints.to_owned();
+    }
+    let parts: Vec<&str> = hints.split(" · ").collect();
+    let Some((last, rest)) = parts.split_last() else {
+        return String::new();
+    };
+    let mut kept: Vec<&str> = Vec::new();
+    for part in rest {
+        let mut next = kept.clone();
+        next.push(part);
+        next.push(last);
+        if next.join(" · ").width() > width {
+            break;
+        }
+        kept.push(part);
+    }
+    if kept.is_empty() {
+        return if last.width() <= width {
+            (*last).to_owned()
+        } else {
+            String::new()
+        };
+    }
+    kept.push(last);
+    kept.join(" · ")
 }
 
 /// The hashes a chat may name an agent's conversation by: its own key's on

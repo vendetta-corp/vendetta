@@ -826,3 +826,87 @@ fn the_working_rows_time_counts_up_with_no_frame_arriving() {
     working_at(&mut view, started + 6_500);
     assert_eq!(view.drawn.as_ref().unwrap().transcript.changes_at, kept);
 }
+
+/// Sync's chats, with "Review" (t2) holding `count` agent notes ten minutes apart.
+fn long_chat(count: usize) -> ChatView {
+    let mut frames = fixture("sync.json")[..1].to_vec();
+    let messages = frames[0]["messages"].as_array_mut().unwrap();
+    for n in 1..=count {
+        messages.push(
+            json!({"format": "markdown", "from": "agent", "id": format!("{}", 5000 + n),
+            "kind": "text", "text": format!("Note {n:03}"), "topic": "t2",
+            "ts": 1_700_000_000_000i64 + n as i64 * 600_000}),
+        );
+    }
+    let mut view = view(&frames);
+    view.open_chat("t2");
+    view
+}
+
+fn scrolled(view: &mut ChatView) -> usize {
+    view.model.ui("t2").view.scroll
+}
+
+#[test]
+fn selecting_after_scrolling_starts_from_what_shows() {
+    let mut view = long_chat(40);
+    drawn(&mut view, 80, 20);
+    press(&mut view, KeyCode::PageUp);
+    press(&mut view, KeyCode::PageUp);
+    let screen = drawn(&mut view, 80, 20).join("\n");
+    let scroll = scrolled(&mut view);
+    assert!(scroll > 0);
+    // Up picks the lowest message showing, where the reader is, and stays there.
+    press(&mut view, KeyCode::Up);
+    let selected = view.model.ui("t2").view.selected.clone().unwrap();
+    let note = format!("Note {:03}", selected.parse::<usize>().unwrap() - 5000);
+    assert!(screen.contains(&note), "{note} not in\n{screen}");
+    assert_eq!(scrolled(&mut view), scroll);
+    // Scrolled away again, Down starts from the highest showing.
+    drawn(&mut view, 80, 20);
+    press(&mut view, KeyCode::PageUp);
+    press(&mut view, KeyCode::PageUp);
+    let screen = drawn(&mut view, 80, 20).join("\n");
+    press(&mut view, KeyCode::Down);
+    let selected = view.model.ui("t2").view.selected.clone().unwrap();
+    let note = format!("Note {:03}", selected.parse::<usize>().unwrap() - 5000);
+    assert!(screen.contains(&note), "{note} not in\n{screen}");
+}
+
+#[test]
+fn the_wheel_scrolls_the_transcript_and_the_marker_says_what_is_below() {
+    use crossterm::event::{MouseEvent, MouseEventKind};
+    let mut view = long_chat(40);
+    let screen = drawn(&mut view, 120, 20).join("\n");
+    assert!(!screen.contains("· End"), "{screen}");
+    let wheel = |kind, column| MouseEvent {
+        kind,
+        column,
+        row: 10,
+        modifiers: KeyModifiers::empty(),
+    };
+    // The list is on the left, the transcript on the right.
+    view.mouse(wheel(MouseEventKind::ScrollUp, 100));
+    assert_eq!(scrolled(&mut view), 3);
+    let screen = drawn(&mut view, 120, 20).join("\n");
+    assert!(screen.contains("↓ Newest · End"), "{screen}");
+    view.mouse(wheel(MouseEventKind::ScrollDown, 100));
+    assert_eq!(scrolled(&mut view), 0);
+    let before = view.selected;
+    view.mouse(wheel(MouseEventKind::ScrollUp, 2));
+    assert_ne!(view.selected, before);
+    assert_eq!(scrolled(&mut view), 0);
+}
+
+#[test]
+fn hints_drop_whole_words_and_keep_help_last() {
+    let hints = "↑↓ select · PgUp/PgDn scroll · Enter message · ? keys";
+    assert_eq!(fit_hints(hints, 80), hints);
+    assert_eq!(
+        fit_hints(hints, 40),
+        "↑↓ select · PgUp/PgDn scroll · ? keys"
+    );
+    assert_eq!(fit_hints(hints, 20), "↑↓ select · ? keys");
+    assert_eq!(fit_hints(hints, 8), "? keys");
+    assert_eq!(fit_hints(hints, 3), "");
+}

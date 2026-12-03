@@ -1083,7 +1083,7 @@ def main():
             assert f'Note {NOTES:03}' not in asker.screen()
             asker.keys('End')
             asker.until(lambda text: f'Note {NOTES:03}' in text and 'Note 001' not in text
-                        and 'New below' not in text, 'End did not jump to the newest message')
+                        and '· End' not in text, 'End did not jump to the newest message')
             # Again, with every message held.
             asker.keys('Escape')
             listed = asker.until(lambda text: 'Archive' in list_of(text) and f'Note {NOTES:03}' not in text,
