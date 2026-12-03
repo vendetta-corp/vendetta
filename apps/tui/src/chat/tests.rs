@@ -136,6 +136,31 @@ fn an_open_chat_outside_the_message_box_shows_only_how_to_write() {
 }
 
 #[test]
+fn a_reply_to_the_open_chat_is_read_while_the_owner_types() {
+    let frames = fixture("sync.json");
+    let mut view = view(&frames[..1]);
+    press(&mut view, KeyCode::Char('2'));
+    press(&mut view, KeyCode::Enter);
+    assert_eq!(view.focus, Focus::Composer);
+    view.model.outbox.clear();
+    let reply = frames
+        .iter()
+        .find(|f| f["type"] == "message" && f["message"]["topic"] == "t1")
+        .unwrap();
+    let mut changed = model::Changed::default();
+    view.absorb(Incoming::Frame(reply.clone()), &mut changed);
+    view.settle(changed);
+    assert!(
+        view.model
+            .outbox
+            .iter()
+            .any(|f| f["type"] == "read" && f["topic"] == "t1"),
+        "{:?}",
+        view.model.outbox
+    );
+}
+
+#[test]
 fn drafts_stay_with_their_chat() {
     let mut view = view(&fixture("sync.json")[..1]);
     view.open_chat("t1");
