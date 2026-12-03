@@ -83,6 +83,8 @@ Rust with tests, never into `apps/tui`; only drawing and keys are the chooser's 
 - The chooser asks for modified keys (`CSI > 4;2 m`) except in a tmux whose
   `extended-keys-format` is `xterm`: crossterm drops its `CSI 27;…~` keys, Alt+Enter
   and Ctrl+J among them.
+- Two Escapes read in one chunk arrive as Alt+Esc; `event_loop::escapes` makes them two
+  again everywhere but a pane being typed into, so Esc Esc leaves the box and the chat.
 - `@` in the message box offers the apps' mentions: the Master, each chat with its
   project, then open tasks (a `tasks` request, once a connection, after the first @);
   Tab or Enter names one, and the send or queue carries `mentions` for the ones the
