@@ -59,7 +59,7 @@ pub struct Coordinator {
     pub proxies: super::Proxies,
     /// Each worker's targets of them, as it last answered (`proxies.rs`).
     pub proxy_targets: super::proxies::Targets,
-    /// Its own app's address, told each worker at its welcome.
+    /// Its own app's address, which a worker asks for (`coordinator_app`).
     pub app_url: Option<String>,
 }
 
@@ -810,6 +810,9 @@ fn worker_call(coordinator: &Coordinator, id: &str, method: &str, params: Value)
         return Ok(answer);
     }
     match method {
+        // Asked once per link; a worker whose coordinator predates it hears
+        // "Unknown method" and knows of no app.
+        "coordinator_app" => return Ok(json!({ "app_url": coordinator.app_url })),
         "schedules_commit" => {
             let fleet = coordinator.schedule_fleet();
             return Ok(serde_json::to_value(
@@ -853,7 +856,6 @@ fn session_loop(
             build: coordinator.registry.build().clone(),
             master: master_told.clone(),
             proxies: coordinator.proxies.clone(),
-            app_url: coordinator.app_url.clone(),
         }),
     )?;
     socket

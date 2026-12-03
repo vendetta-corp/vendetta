@@ -13,9 +13,8 @@ use serde::{Deserialize, Serialize};
 /// together, so there is never a second. 2: the coordinator's proxies, as
 /// pipes (`connect`) and the welcome's `proxies`. 3: one proxy target per
 /// sandbox and host, each pipe naming its `target`, and `proxy_folders`.
-/// 5: a worker's `sandboxes`, and targets named `sandbox:`. 6: the
-/// welcome's `app_url`.
-pub const LINK_PROTOCOL: u32 = 6;
+/// 5: a worker's `sandboxes`, and targets named `sandbox:`.
+pub const LINK_PROTOCOL: u32 = 5;
 
 /// A worker method that needs a coordinator, called on a worker with none.
 pub const COORDINATOR_OFF: &str = "coordinator_off";

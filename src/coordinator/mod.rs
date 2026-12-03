@@ -269,9 +269,6 @@ pub enum Own {
         /// The proxies this coordinator runs for its workers (`proxies.rs`).
         #[serde(default)]
         proxies: Proxies,
-        /// Its own app, `wss://…/v1`; none while it runs none.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        app_url: Option<String>,
     },
     /// Worker to coordinator: pipe `s` of the worker's, joined to `socket`
     /// (`claude.sock`, `git.sock`, or `shared/mcp/NAME.sock`) in the folder
