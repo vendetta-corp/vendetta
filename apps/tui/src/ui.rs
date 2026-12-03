@@ -882,6 +882,14 @@ struct App {
     tasks_screen: Option<crate::tasks_ui::Screen>,
     people_screen: Option<crate::people_ui::Screen>,
     overview: Option<crate::pages_ui::Screen>,
+    /// The Chats view, kept once opened so its link stays up.
+    pub(crate) chats: Option<crate::chat::ChatView>,
+    /// Whether the Chats view shows, in place of the agents.
+    pub(crate) chats_shown: bool,
+    /// Where New agent from the Chats view starts: its project and folder.
+    chat_place: Option<(String, String)>,
+    /// A New agent from the Chats view: its chat opens once it is listed.
+    chats_launch: bool,
     launch_dialog: Option<crate::launch_ui::Dialog>,
     /// Enter asked for the launch dialog: on a sandbox project with
     /// nothing here to open.
@@ -1306,6 +1314,10 @@ impl App {
             tasks_screen: None,
             people_screen: None,
             overview: None,
+            chats: None,
+            chats_shown: false,
+            chat_place: None,
+            chats_launch: false,
             launch_dialog: None,
             new_agent_wanted: false,
             team_dialog: None,
@@ -1516,6 +1528,9 @@ impl App {
     /// history entry, pane, agent, or schedule, else those of the project it
     /// is under, such as past schedules'.
     fn launch_place(&self) -> Option<(String, String)> {
+        if let Some(place) = &self.chat_place {
+            return Some(place.clone());
+        }
         if let Some(entry) = self.selected_entry() {
             return Some((self.entry_project(entry).to_owned(), entry.cwd.clone()));
         }
@@ -3543,6 +3558,7 @@ fn chooser_ancestor(pid: u32) -> bool {
     false
 }
 
+mod chats;
 mod draw;
 mod event_loop;
 mod keys;

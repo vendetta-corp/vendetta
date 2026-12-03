@@ -60,6 +60,7 @@ actions! {
     Calendar: "Personal tasks on a week calendar" => ["C"],
     People: "People and what each has from you, read-only" => ["U"],
     Overview: "Overview: the agents by what they need from you, and the plugins' other pages" => ["w", "Alt+w"],
+    Chats: "Switch between the agents and the chats, as the apps show them" => ["Ctrl+g"],
     NewAgent: "Launch a new agent in its project's Agents tab" => ["n"],
     NewSession: "Create and open an ordinary tmux session" => ["N"],
     Preview: "Toggle right preview" => ["v"],
@@ -95,7 +96,7 @@ actions! {
     Abort: "Close chooser from any mode" => ["Ctrl+c"],
     Prompt: "Send the selected agent a message" => ["i"],
     Actions: "The selected card's actions menu; right-click opens it too" => ["a", "Menu", "Shift+F10"],
-    OpenChat: "Open the chat the selected row names, such as an app in use's agent" => ["o"],
+    OpenChat: "Open the selected agent's chat, or the chat a page's row names" => ["o"],
     Interrupt: "Interrupt the selected agent's running turn" => [],
     ProjectColor: "Choose the selected card's project color" => ["c"],
     Filter: "Narrow the page by its filters" => ["f"],
@@ -114,7 +115,6 @@ use Action::*;
 const PAGE: &[Action] = &[
     Prompt,
     Actions,
-    OpenChat,
     Interrupt,
     ProjectColor,
     Filter,
@@ -127,6 +127,7 @@ const PAGE: &[Action] = &[
 
 /// The tree's actions the overview takes too.
 const SHARED: &[Action] = &[
+    OpenChat,
     Down,
     Up,
     Collapse,
@@ -384,6 +385,19 @@ impl<'de> Deserialize<'de> for Keys {
         {
             keys.bindings.insert(Action::Switcher, Vec::new());
         }
+        // The view switch and the agent's chat yield to a binding the owner already has on their keys.
+        for (action, key) in [(Action::Chats, "Ctrl+g"), (Action::OpenChat, "o")] {
+            if !overrides.bindings.contains_key(&action)
+                && overrides
+                    .bindings
+                    .iter()
+                    .filter(|(bound, _)| !PAGE.contains(bound))
+                    .flat_map(|(_, values)| values)
+                    .any(|value| parse(value).ok() == parse(key).ok())
+            {
+                keys.bindings.insert(action, Vec::new());
+            }
+        }
         if !overrides.bindings.contains_key(&Action::Keep)
             && overrides
                 .bindings
@@ -622,6 +636,7 @@ impl Keys {
                     Search,
                     Jump,
                     Switcher,
+                    OpenChat,
                     OtherPlace,
                     FocusHistory,
                     FocusMaster,
@@ -632,6 +647,7 @@ impl Keys {
                 "View",
                 &[
                     Overview,
+                    Chats,
                     People,
                     CycleView,
                     Attention,

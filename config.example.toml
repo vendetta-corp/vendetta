@@ -519,6 +519,9 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 
 [tui]
 # The terminal chooser, `vendetta tui`, which checks these when it opens.
+# The view it opens on: switcher (the agents) or chats (as the apps show them,
+# through the app plugin); Ctrl+G switches, and `vendetta tui --chats` opens on chats.
+start = "switcher"
 # Initial filter: all, agents, or a provider's id (codex, omp, claude, ...).
 view = "agents"
 focus = "tree" # tree (the projects, in the projects view) or history; --focus overrides this for one opening

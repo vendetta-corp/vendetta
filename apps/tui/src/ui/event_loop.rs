@@ -7,6 +7,7 @@ pub fn run(
     client: Option<String>,
     config: Config,
     overview: bool,
+    chats: bool,
 ) -> Result<()> {
     // Capture the invoking context before asynchronous discovery or navigation.
     // An explicit popup client takes precedence over inherited pane variables.
@@ -278,6 +279,9 @@ pub fn run(
             app.wake.clone(),
         ));
     }
+    if chats {
+        app.show_chats();
+    }
     let mut terminal = ratatui::init();
     let mut native = false;
     let result = (|| -> Result<Option<TerminalRef>> {
@@ -304,6 +308,9 @@ pub fn run(
                     .collect();
             }
             app.poll_screens();
+            if let Some(chats) = app.chats.as_mut() {
+                chats.poll();
+            }
             if let Some(ranges) = icons_checked.as_ref().and_then(|r| r.try_recv().ok())
                 && ranges != app.icons.ranges()
             {
@@ -553,6 +560,7 @@ pub fn run(
                                     app.panes.iter().position(|pane| pane.location() == target)
                             {
                                 app.reveal(index);
+                                app.launched_chat(index);
                                 app.launched_target = None;
                             }
                         }
@@ -569,6 +577,7 @@ pub fn run(
                 && app.tasks_screen.is_none()
                 && app.people_screen.is_none()
                 && app.overview.is_none()
+                && !app.chats_shown
                 && app.preview_visible(size.width, size.height)
                 && (app.selected_pane().is_some() || app.selected_sandbox().is_some())
                 && !matches!(app.mode, Mode::Help);
@@ -722,6 +731,18 @@ pub fn run(
                     overview_outcome(&mut app, outcome, &terminals, &launch_terminal)?
                 {
                     return Ok(target);
+                }
+                continue;
+            }
+            // The Chats view takes the rest, in place of the agents.
+            if app.chats_shown {
+                match app.chat_event(event, &terminals, &launch_terminal)? {
+                    Some(Flow::Exit(target)) => return Ok(target),
+                    Some(Flow::Native) => {
+                        native = true;
+                        return Ok(None);
+                    }
+                    Some(Flow::Stay) | None => {}
                 }
                 continue;
             }

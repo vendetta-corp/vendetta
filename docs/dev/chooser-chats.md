@@ -1,0 +1,43 @@
+# Chooser: Chats
+
+The chooser's Chats view (Ctrl+g, `vendetta tui --chats`, `[tui] start = "chats"`) is a
+client of the app plugin's WebSocket transport and wire (`crates/app-wire`), as the web
+and iOS apps are. Its model is the kit (`crates/kit`): `chat::Chat`, `tree`, `rows`,
+`connect`, `start`, `stop`, `words`. Chat logic the apps share goes into the kit as pure
+Rust with tests, never into `apps/tui`; only drawing and keys are the chooser's own.
+
+## Files
+
+- `apps/tui/src/chat/session.rs`: the link: pairing, the saved device, the endpoint,
+  `hello`, inflating frames, pings, backoff, and the fleet's workers (`connect::Endpoints`).
+- `apps/tui/src/chat/model.rs`: the kit's `Chat` fed the link's frames; requests with
+  their ids, sends held until answered, and what changed for drawing.
+- `apps/tui/src/chat/list.rs`: the chat list: the kit's tree, search, row hints, and lines.
+- `apps/tui/src/chat/mod.rs`: `ChatView`: focus, keys, dialogs, and the panels;
+  `Outcome` hands the chooser New agent, its screens, and a terminal pane.
+- `apps/tui/src/chat/{transcript,cards,composer,keymap,help}.rs`: the transcript, cards,
+  composer, keys, and help drawn.
+- `apps/tui/src/ui/chats.rs`: the switch between the agents and Chats, `o` on an agent,
+  Ctrl+o to its pane, and New agent through the launch dialog.
+
+## Behavior to preserve
+
+- The chooser pairs once, as "Terminal on HOSTNAME", through the worker's
+  `service_call {service: "app", method: "pair"}`, and keeps the token in
+  `tui-app.json` in the state directory, mode 0600. A linked worker's chooser talks to the
+  coordinator's app (`coordinator_status.app_url`), others to the local one. With the
+  app plugin off, Chats says so and sends nothing.
+- A send shows at once and goes again once after a dropped link; one still unanswered
+  then fails. Only stop and interrupt are asked again; other requests settle as
+  uncertain. A send to a starting agent goes to its queue.
+- Opening a chat reads it. Long chats draw a window of the newest messages; older ones
+  are asked for only past the top.
+- Ctrl+o opens only an agent in one of this machine's terminals; one on another worker
+  says where it runs.
+
+## Validation
+
+`cargo nextest run -p vendetta-tui chat`: the model and view fed `fixtures/app` frames,
+and the link against a test WebSocket server. `VENDETTA_TUI_APP_URL` and
+`VENDETTA_TUI_APP_TOKEN` point Chats at a given app endpoint and token, skipping the
+worker and pairing, for live tests.

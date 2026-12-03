@@ -41,7 +41,7 @@ fn declaration(platform: &str, apps: bool) -> Value {
     if apps {
         methods.insert(
             0,
-            json!({"name": ENDPOINT, "deadline_ms": 2000, "max_calls": 4}),
+            json!({"name": ENDPOINT, "callers": ["owner"], "deadline_ms": 2000, "max_calls": 4}),
         );
         // A code pairs a device with the owner's account: only the owner asks.
         methods

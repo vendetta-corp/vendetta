@@ -525,6 +525,14 @@ impl App {
         if let Some(screen) = self.overview.as_mut() {
             screen.settle();
         }
+        if self.chats_shown && self.overview.is_none() {
+            self.draw_chats(frame);
+            // New agent, started from the chats, shows over them.
+            if let Some(dialog) = self.dialog() {
+                dialog.draw(frame, &self.context());
+            }
+            return;
+        }
         if let Some(screen) = &self.overview {
             let status = if !self.error.is_empty() {
                 Some((crate::sandboxes_ui::refusal(&self.error), true))

@@ -1,0 +1,791 @@
+//! The chat view's state: the kit's chat engine fed the link's frames, the
+//! link's state, and what this device keeps per chat (its transcript view and
+//! draft). Requests go out through `outbox` as the apps send them; what a
+//! frame changed comes back as [`Changed`], so the view redraws only that.
+use super::session::{Incoming, Link, Resume};
+use super::transcript::TranscriptView;
+use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+use vendetta_kit::chat::{Chat, Effect, KNOWN_KEYS};
+use vendetta_kit::connect::Worker;
+use vendetta_kit::models::{AgentState, Delivery, Sender, Topic};
+
+/// How many rows an open chat's window holds at first, and grows by.
+pub(crate) const WINDOW: usize = 60;
+
+/// What this device keeps of one chat while the TUI runs.
+#[derive(Default)]
+pub(crate) struct ChatUi {
+    pub view: TranscriptView,
+    pub draft: String,
+    /// The message the composer replies to, and its quote.
+    pub reply_to: Option<(String, String)>,
+    /// How many of the newest rows the transcript shows.
+    pub window: usize,
+}
+
+/// What one report changed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Changed {
+    /// The chat list: titles, states, unread counts, order.
+    pub list: bool,
+    /// The open chat's messages, queue, or header.
+    pub open: bool,
+    /// The link's state or endpoint.
+    pub link: bool,
+}
+
+impl Changed {
+    pub(crate) fn any(self) -> bool {
+        self.list || self.open || self.link
+    }
+
+    fn merge(&mut self, other: Changed) {
+        self.list |= other.list;
+        self.open |= other.open;
+        self.link |= other.link;
+    }
+}
+
+/// A request awaiting its result, by its `request` id.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Pending {
+    Commands(String),
+    Rename(String),
+    Delete(String),
+    Stop(String),
+    ForceStop(String),
+    Interrupt(String),
+    Queue(String),
+}
+
+struct Request {
+    kind: Pending,
+    /// A stop or interrupt goes again once when its connection drops
+    /// unanswered (docs/app-protocol.md, Requests): its frame, and whether
+    /// it went again.
+    again: Option<(Value, bool)>,
+}
+
+/// A send the last connection wrote and heard nothing of.
+struct Unanswered {
+    frame: Value,
+    again: bool,
+}
+
+pub(crate) struct Model {
+    pub chat: Chat,
+    pub link: Link,
+    /// The worker serving directly while the coordinator is silent.
+    pub direct: Option<Worker>,
+    /// The fleet's workers, as the last frame named them.
+    pub workers: Vec<Worker>,
+    /// The chat shown, by topic.
+    pub open: Option<String>,
+    pub chats: HashMap<String, ChatUi>,
+    /// Each chat's slash commands, as `agents commands` listed them.
+    pub commands: HashMap<String, Vec<(String, String)>>,
+    /// Frames to write, taken by the view.
+    pub outbox: Vec<Value>,
+    /// What the owner should read: words, and whether they warn.
+    pub toast: Option<(String, bool)>,
+    /// Chats a request is running for, to show it.
+    pub busy: HashSet<String>,
+    /// A conversation, by its hash, to open once a chat names it: a new agent's.
+    pub wanted: Option<(String, std::time::Instant)>,
+    resume: Option<Arc<Mutex<Resume>>>,
+    unanswered: HashMap<String, Unanswered>,
+    requests: HashMap<String, Request>,
+    /// Lost sends already sent again, or that could not be.
+    resent: HashSet<String>,
+    ids: u64,
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
+/// The text a `result` failed with.
+fn failure(frame: &Value) -> String {
+    frame["message"]
+        .as_str()
+        .unwrap_or("Vendetta refused it")
+        .to_owned()
+}
+
+impl Model {
+    pub(crate) fn new(resume: Option<Arc<Mutex<Resume>>>) -> Self {
+        Self {
+            chat: Chat::new(),
+            link: Link::Connecting,
+            direct: None,
+            workers: Vec::new(),
+            open: None,
+            chats: HashMap::new(),
+            commands: HashMap::new(),
+            outbox: Vec::new(),
+            toast: None,
+            busy: HashSet::new(),
+            wanted: None,
+            resume,
+            unanswered: HashMap::new(),
+            requests: HashMap::new(),
+            resent: HashSet::new(),
+            ids: 0,
+        }
+    }
+
+    /// An ID unique on this device, across runs: for a send's `client_id`
+    /// and a request's `request`.
+    pub(crate) fn next_id(&mut self, prefix: &str) -> String {
+        self.ids += 1;
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        format!("{prefix}-{}-{nanos:x}-{}", std::process::id(), self.ids)
+    }
+
+    pub(crate) fn online(&self) -> bool {
+        self.link == Link::Online
+    }
+
+    pub(crate) fn topic(&self, id: &str) -> Option<&Topic> {
+        self.chat.state.topics.get(id)
+    }
+
+    pub(crate) fn ui(&mut self, topic: &str) -> &mut ChatUi {
+        self.chats
+            .entry(topic.to_owned())
+            .or_insert_with(|| ChatUi {
+                window: WINDOW,
+                ..ChatUi::default()
+            })
+    }
+
+    /// Whether a chat is out of reach (docs/app-protocol.md, Workers).
+    pub(crate) fn unreachable(&self, topic: &Topic) -> Option<String> {
+        let worker = topic.worker.as_ref()?;
+        let direct = self.direct.as_ref();
+        let out = match direct {
+            Some(direct) => direct.id != worker.id,
+            None => self.workers.iter().any(|known| {
+                known.id == worker.id && known.state == vendetta_app_wire::WorkerState::Unreachable
+            }),
+        };
+        out.then(|| vendetta_kit::connect::worker_unreachable_note(&worker.name, direct.is_some()))
+    }
+
+    // MARK: Reports
+
+    /// Takes one report of the link.
+    pub(crate) fn apply(&mut self, incoming: Incoming) -> Changed {
+        match incoming {
+            Incoming::Link(link) => self.link_changed(link),
+            Incoming::Frame(frame) => self.frame(&frame),
+            Incoming::Endpoint { direct, workers } => {
+                self.direct = direct;
+                if !workers.is_empty() {
+                    self.workers = workers;
+                }
+                Changed {
+                    list: true,
+                    open: true,
+                    link: true,
+                }
+            }
+            Incoming::Paired { error } => {
+                if let Some(error) = error {
+                    self.toast = Some((
+                        format!("Paired, but the device could not be kept: {error}"),
+                        true,
+                    ));
+                }
+                Changed {
+                    link: true,
+                    ..Changed::default()
+                }
+            }
+        }
+    }
+
+    fn link_changed(&mut self, link: Link) -> Changed {
+        let mut changed = Changed {
+            link: true,
+            ..Changed::default()
+        };
+        if link != Link::Online && self.link == Link::Online {
+            // Sends the old connection carried hear nothing more: each goes
+            // again once on the next; one that already did waits as failed.
+            self.unanswered.retain(|_, held| !held.again);
+            let keep: Vec<String> = self.unanswered.keys().cloned().collect();
+            if !self.chat.fail_unconfirmed_except(&keep).is_empty() {
+                changed.open = true;
+            }
+            let dropped: Vec<String> = self
+                .requests
+                .iter()
+                .filter(|(_, r)| r.again.as_ref().is_none_or(|(_, sent)| *sent))
+                .map(|(id, _)| id.clone())
+                .collect();
+            for id in dropped {
+                self.settle(
+                    &id,
+                    Err("The connection dropped before Vendetta replied; check the chat before trying again.".into()),
+                );
+            }
+            self.keep_resume(true);
+        }
+        if link == Link::Online && self.link != Link::Online {
+            self.link = link;
+            self.send_unanswered();
+            // Agents may have changed while away: each chat asks again.
+            self.commands.clear();
+            if let Some(open) = self.open.clone() {
+                self.ask_commands(&open);
+            }
+            return changed;
+        }
+        if let Link::Refused { message, .. } = &link {
+            self.toast = Some((message.clone(), true));
+        }
+        self.link = link;
+        changed
+    }
+
+    /// Sends, stops, and interrupts the last connection wrote and heard
+    /// nothing of go again once, under the same IDs.
+    fn send_unanswered(&mut self) {
+        let ids: Vec<String> = self.unanswered.keys().cloned().collect();
+        for client_id in ids {
+            let sending = self
+                .chat
+                .find_local(&client_id)
+                .is_some_and(|m| m.delivery == Some(Delivery::Sending));
+            let held = self.unanswered.get_mut(&client_id).expect("listed");
+            if held.again || !sending {
+                if !sending {
+                    self.unanswered.remove(&client_id);
+                }
+                continue;
+            }
+            held.again = true;
+            let frame = held.frame.clone();
+            self.outbox.push(frame);
+        }
+        for request in self.requests.values_mut() {
+            if let Some((frame, sent)) = &mut request.again
+                && !*sent
+            {
+                *sent = true;
+                self.outbox.push(frame.clone());
+            }
+        }
+    }
+
+    /// Where the next `hello` resumes; known keys only when asked, as they cost a pass.
+    fn keep_resume(&self, known: bool) {
+        let Some(resume) = &self.resume else {
+            return;
+        };
+        let Ok(mut resume) = resume.lock() else {
+            return;
+        };
+        resume.epoch.clone_from(&self.chat.state.epoch);
+        resume.seq = self.chat.state.seq;
+        if known {
+            resume.known = self.chat.known_keys(KNOWN_KEYS);
+        }
+    }
+
+    fn frame(&mut self, frame: &Value) -> Changed {
+        let effects = self.chat.apply(frame);
+        let mut changed = self.changes();
+        let events: Vec<&Value> = if frame["type"] == "events" {
+            frame["events"]
+                .as_array()
+                .map(|list| list.iter().collect())
+                .unwrap_or_default()
+        } else {
+            vec![frame]
+        };
+        for effect in effects {
+            changed.merge(self.effect(effect, frame, &events));
+        }
+        // Not every event reaches the engine's effects: the lost sends come as they are.
+        for event in &events {
+            if event["type"] == "lost" {
+                self.send_lost(event);
+                changed.open = true;
+            }
+        }
+        if let Some((conversation, since)) = self.wanted.clone() {
+            let found = self
+                .chat
+                .state
+                .topics
+                .values()
+                .find(|t| {
+                    t.conversation.as_deref() == Some(&conversation)
+                        || t.fleet_key.as_deref() == Some(&conversation)
+                })
+                .map(|t| t.id.clone());
+            if let Some(topic) = found {
+                self.wanted = None;
+                self.open_chat(&topic);
+                changed.list = true;
+                changed.open = true;
+            } else if since.elapsed() > std::time::Duration::from_secs(30) {
+                self.wanted = None;
+            }
+        }
+        self.keep_resume(false);
+        changed
+    }
+
+    /// What the engine says changed, as the view redraws it.
+    fn changes(&mut self) -> Changed {
+        let changes = self.chat.take_changes();
+        if changes.is_empty() {
+            return Changed::default();
+        }
+        let open = self.open.as_deref();
+        let open_changed = open.is_some_and(|open| {
+            changes.topics.contains(open) || changes.messages.contains_key(open)
+        }) || changes.queues
+            || changes.progress
+            || changes.dropped;
+        Changed {
+            // Titles, states, unread counts, and activity all show in the list.
+            list: !changes.topics.is_empty() || changes.groups || !changes.messages.is_empty(),
+            open: open_changed,
+            link: false,
+        }
+    }
+
+    fn effect(&mut self, effect: Effect, frame: &Value, events: &[&Value]) -> Changed {
+        let passed = |index: Option<usize>| match index {
+            Some(index) => events.get(index).copied().unwrap_or(&Value::Null),
+            None => frame,
+        };
+        match effect {
+            Effect::Sent { client_id, .. } => {
+                self.unanswered.remove(&client_id);
+            }
+            Effect::SendFailed {
+                client_id,
+                message,
+                reason,
+            } => {
+                self.unanswered.remove(&client_id);
+                // A new agent still starting takes it in its queue, as the apps do.
+                if reason.as_deref() == Some("starting")
+                    && let Some(local) = self.chat.find_local(&client_id).cloned()
+                    && let Some(topic) = local.topic.clone()
+                {
+                    self.chat.discard(&client_id);
+                    self.queue(&topic, &local.text);
+                    return self.changes();
+                }
+                self.toast = Some((message, true));
+            }
+            Effect::GetMessage { topic, id } => {
+                self.outbox
+                    .push(json!({"type": "get_message", "topic": topic, "id": id}));
+            }
+            Effect::Older { topic, before } => {
+                let request = self.next_id("older");
+                self.outbox.push(json!({"type": "older", "request": request, "topic": topic, "before": before, "limit": 50}));
+            }
+            Effect::Resynced => {
+                return Changed {
+                    list: true,
+                    open: true,
+                    link: false,
+                };
+            }
+            Effect::Pass(index) => return self.passed(passed(index)),
+            Effect::Connected
+            | Effect::Paired { .. }
+            | Effect::Incoming { .. }
+            | Effect::Alerted { .. }
+            | Effect::Unshared { .. }
+            | Effect::ProjectFiles(_) => {}
+        }
+        Changed::default()
+    }
+
+    /// A frame the engine leaves to the app: results, toasts, refusals.
+    fn passed(&mut self, frame: &Value) -> Changed {
+        match frame["type"].as_str().unwrap_or_default() {
+            "toast" => {
+                if let Some(text) = frame["text"].as_str() {
+                    self.toast = Some((text.to_owned(), frame["warning"] == true));
+                }
+            }
+            "error" => {
+                let message = failure(frame);
+                match frame["id"].as_str().or(frame["request"].as_str()) {
+                    Some(id) if self.requests.contains_key(id) => {
+                        return self.settle(id, Err(message));
+                    }
+                    _ => self.toast = Some((message, true)),
+                }
+            }
+            "agents_result" => {
+                let Some(id) = frame["request"].as_str().map(str::to_owned) else {
+                    return Changed::default();
+                };
+                let outcome = if frame["ok"] == true {
+                    Ok(frame["value"].clone())
+                } else if frame["uncertain"] == true {
+                    Err(format!(
+                        "{} It may have happened; check the chat before trying again.",
+                        failure(frame)
+                    ))
+                } else {
+                    Err(failure(frame))
+                };
+                return self.settle(&id, outcome);
+            }
+            "queue_result" => {
+                let Some(id) = frame["request"].as_str().map(str::to_owned) else {
+                    return Changed::default();
+                };
+                let outcome = if frame["ok"] == false {
+                    Err(failure(frame))
+                } else {
+                    Ok(Value::Null)
+                };
+                return self.settle(&id, outcome);
+            }
+            _ => {}
+        }
+        Changed::default()
+    }
+
+    fn settle(&mut self, id: &str, outcome: Result<Value, String>) -> Changed {
+        let Some(request) = self.requests.remove(id) else {
+            return Changed::default();
+        };
+        let mut changed = Changed {
+            open: true,
+            ..Changed::default()
+        };
+        match (&request.kind, outcome) {
+            (Pending::Commands(topic), Ok(value)) => {
+                let list = value["commands"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|command| {
+                        let name = command["name"].as_str()?.trim().trim_start_matches('/');
+                        (!name.is_empty() && !name.contains(char::is_whitespace)).then(|| {
+                            (
+                                name.to_owned(),
+                                command["description"]
+                                    .as_str()
+                                    .unwrap_or_default()
+                                    .trim()
+                                    .to_owned(),
+                            )
+                        })
+                    })
+                    .fold(Vec::<(String, String)>::new(), |mut list, command| {
+                        if !list.iter().any(|(name, _)| *name == command.0) {
+                            list.push(command);
+                        }
+                        list
+                    });
+                self.commands.insert(topic.clone(), list);
+            }
+            // A read: no commands, no toast; the next open asks again.
+            (Pending::Commands(_), Err(_)) => {}
+            (Pending::Delete(topic), Ok(_)) => {
+                self.toast = Some(("Deleted".into(), false));
+                if self.open.as_deref() == Some(topic) {
+                    self.open = None;
+                }
+                changed.list = true;
+            }
+            (Pending::Stop(_) | Pending::ForceStop(_), Ok(value)) => {
+                if value["stopping"] == true {
+                    self.toast = Some(("Stopping".into(), false));
+                }
+            }
+            (Pending::Rename(_) | Pending::Interrupt(_) | Pending::Queue(_), Ok(_)) => {}
+            (_, Err(message)) => self.toast = Some((message, true)),
+        }
+        let topic = topic_of(&request.kind);
+        if !self.requests.values().any(|r| topic_of(&r.kind) == topic) {
+            self.busy.remove(&topic);
+        }
+        changed
+    }
+
+    /// Sends Vendetta lost in a restart before passing them on go again once,
+    /// under their own IDs; one this device no longer holds stays unsent.
+    fn send_lost(&mut self, event: &Value) {
+        for lost in event["sends"].as_array().into_iter().flatten() {
+            let (Some(client_id), Some(id)) = (
+                lost["client_id"].as_str(),
+                lost["id"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .or_else(|| lost["id"].as_u64().map(|n| n.to_string())),
+            ) else {
+                continue;
+            };
+            if self.unanswered.contains_key(client_id) || !self.resent.insert(client_id.into()) {
+                continue;
+            }
+            let topic = lost["topic"].as_str();
+            let copy = self
+                .chat
+                .find(topic, &id)
+                .or_else(|| self.chat.find_local(client_id))
+                .filter(|m| m.id == id && m.from == Sender::Owner)
+                .cloned();
+            let Some(copy) = copy else {
+                continue;
+            };
+            if !copy.blobs.is_empty() {
+                self.toast = Some(("Vendetta restarted before your message reached its agent; its attachments are not here to send again.".into(), true));
+                continue;
+            }
+            let mut frame = json!({"type": "send", "client_id": client_id, "topic": copy.topic, "text": copy.text});
+            if let Some(reply) = &copy.reply_to {
+                frame["reply_to"] = json!(reply);
+            }
+            self.outbox.push(frame.clone());
+            self.unanswered
+                .insert(client_id.to_owned(), Unanswered { frame, again: true });
+        }
+    }
+
+    // MARK: Requests
+
+    fn request(&mut self, kind: Pending, mut frame: Value, again: bool) {
+        if !self.online() {
+            self.toast = Some(("Offline. Nothing was sent.".into(), true));
+            return;
+        }
+        let id = self.next_id("req");
+        frame["request"] = json!(id);
+        self.busy.insert(topic_of(&kind));
+        self.outbox.push(frame.clone());
+        self.requests.insert(
+            id,
+            Request {
+                kind,
+                again: again.then_some((frame, false)),
+            },
+        );
+    }
+
+    /// Sends the owner's message; its local copy shows at once.
+    pub(crate) fn send(
+        &mut self,
+        topic: &str,
+        text: &str,
+        reply_to: Option<&str>,
+    ) -> Option<String> {
+        let text = text.trim();
+        if text.is_empty() {
+            return None;
+        }
+        let client_id = self.next_id("tui");
+        let mut local = json!({"topic": topic, "ts": now_ms(), "kind": "text", "text": text});
+        let mut frame =
+            json!({"type": "send", "client_id": client_id, "topic": topic, "text": text});
+        if let Some(reply) = reply_to {
+            local["reply_to"] = json!(reply);
+            frame["reply_to"] = json!(reply);
+        }
+        self.chat.add_outgoing(&client_id, &local);
+        if !self.online() {
+            self.chat.fail_unconfirmed_except(&[]);
+            self.toast = Some(("Offline. Not sent.".into(), true));
+            return Some(client_id);
+        }
+        self.outbox.push(frame.clone());
+        self.unanswered.insert(
+            client_id.clone(),
+            Unanswered {
+                frame,
+                again: false,
+            },
+        );
+        Some(client_id)
+    }
+
+    /// Adds a message to the chat's queue, for after the agent's turn.
+    pub(crate) fn queue(&mut self, topic: &str, text: &str) {
+        let text = text.trim();
+        if text.is_empty() {
+            return;
+        }
+        self.request(
+            Pending::Queue(topic.to_owned()),
+            json!({"type": "queue", "topic": topic, "action": "add", "text": text}),
+            false,
+        );
+    }
+
+    /// A button on a message: a card's choice, Send now (`n:now`), or Cancel (`n:cancel`).
+    pub(crate) fn press(&mut self, topic: Option<&str>, message: &str, data: &str) {
+        if !self.online() {
+            self.toast = Some(("Offline. Nothing was sent.".into(), true));
+            return;
+        }
+        let request = self.next_id("press");
+        self.outbox.push(json!({"type": "press", "topic": topic, "message": message, "data": data, "request": request}));
+    }
+
+    pub(crate) fn rename(&mut self, topic: &str, name: &str) {
+        self.request(
+            Pending::Rename(topic.to_owned()),
+            json!({"type": "agents", "action": "rename", "args": {"topic": topic, "name": name.trim()}}),
+            false,
+        );
+    }
+
+    pub(crate) fn delete(&mut self, topic: &str) {
+        self.request(
+            Pending::Delete(topic.to_owned()),
+            json!({"type": "agents", "action": "delete", "args": {"topic": topic}}),
+            false,
+        );
+    }
+
+    /// Ends the agent's running turn, as Escape in its terminal: sent again
+    /// once when its connection drops unanswered.
+    pub(crate) fn interrupt(&mut self, topic: &str) {
+        self.request(
+            Pending::Interrupt(topic.to_owned()),
+            json!({"type": "agents", "action": "interrupt", "args": {"topic": topic}}),
+            true,
+        );
+    }
+
+    /// Stops the chat's agent, or forces the stop a Stop did not finish,
+    /// as the kit's stop control says.
+    pub(crate) fn stop(&mut self, topic: &str) {
+        let stopping = self.topic(topic).and_then(|t| t.stopping_ms);
+        let control = vendetta_kit::stop::stop_control(stopping, now_ms());
+        match control.action.as_deref() {
+            Some("stop") => self.request(
+                Pending::Stop(topic.to_owned()),
+                json!({"type": "agents", "action": "stop", "args": {"topic": topic}}),
+                true,
+            ),
+            Some("force_stop") => self.request(
+                Pending::ForceStop(topic.to_owned()),
+                json!({"type": "agents", "action": "force_stop", "args": {"topic": topic}}),
+                false,
+            ),
+            _ => self.toast = Some((control.label, false)),
+        }
+    }
+
+    /// Asks for a chat's slash commands, unless they are here or on their way.
+    pub(crate) fn ask_commands(&mut self, topic: &str) {
+        let asking = self
+            .requests
+            .values()
+            .any(|r| r.kind == Pending::Commands(topic.to_owned()));
+        if asking || self.commands.contains_key(topic) || !self.online() {
+            return;
+        }
+        let request = self.next_id("req");
+        self.outbox.push(json!({"type": "agents", "action": "commands", "args": {"topic": topic}, "request": request}));
+        self.requests.insert(
+            request,
+            Request {
+                kind: Pending::Commands(topic.to_owned()),
+                again: None,
+            },
+        );
+    }
+
+    // MARK: Reading
+
+    /// Opens a chat: marks it read and asks for its commands.
+    pub(crate) fn open_chat(&mut self, topic: &str) {
+        self.open = Some(topic.to_owned());
+        self.ui(topic);
+        self.mark_read(topic);
+        self.ask_commands(topic);
+    }
+
+    /// Marks the chat read up to its newest agent message, as the apps do
+    /// on opening it and scrolling to its end.
+    pub(crate) fn mark_read(&mut self, topic: &str) {
+        if let Some(upto) = self.chat.mark_all_read(Some(topic))
+            && self.online()
+        {
+            self.outbox
+                .push(json!({"type": "read", "topic": topic, "upto": upto.to_string()}));
+        }
+    }
+
+    /// Mark all as read: every chat, in one request.
+    pub(crate) fn mark_all_read(&mut self) {
+        let topics: Vec<String> = self.chat.state.topics.keys().cloned().collect();
+        let mut reads = Vec::new();
+        for topic in topics {
+            if let Some(upto) = self.chat.mark_all_read(Some(&topic)) {
+                reads.push(json!({"topic": topic, "upto": upto.to_string()}));
+            }
+        }
+        for chunk in reads.chunks(2000) {
+            self.outbox.push(json!({"type": "read", "reads": chunk}));
+        }
+    }
+
+    /// Asks for older messages than those held, as when the owner scrolled
+    /// past the top: true when a page is on its way.
+    pub(crate) fn load_older(&mut self, topic: &str) -> bool {
+        if !self.online() {
+            return false;
+        }
+        let Some(before) = self.chat.load_older(Some(topic)) else {
+            return false;
+        };
+        let request = self.next_id("older");
+        self.outbox.push(json!({"type": "older", "request": request, "topic": topic, "before": before, "limit": 50}));
+        true
+    }
+
+    /// Opens the chat of a conversation by its hash once one names it.
+    pub(crate) fn want(&mut self, conversation: String) {
+        self.wanted = Some((conversation, std::time::Instant::now()));
+    }
+
+    /// Unread messages in a chat, as its row counts them.
+    pub(crate) fn unread(&self, topic: &str) -> usize {
+        self.chat.unread(Some(topic))
+    }
+
+    /// A chat's state as shown: none while out of reach.
+    pub(crate) fn state_of(&self, topic: &Topic) -> Option<AgentState> {
+        self.unreachable(topic).is_none().then_some(topic.state)
+    }
+}
+
+fn topic_of(kind: &Pending) -> String {
+    match kind {
+        Pending::Commands(t)
+        | Pending::Rename(t)
+        | Pending::Delete(t)
+        | Pending::Stop(t)
+        | Pending::ForceStop(t)
+        | Pending::Interrupt(t)
+        | Pending::Queue(t) => t.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests;

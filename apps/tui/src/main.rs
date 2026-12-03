@@ -76,6 +76,9 @@ struct Cli {
     /// Open on the overview dashboard; leaving it closes the chooser.
     #[arg(long, global = true)]
     overview: bool,
+    /// Open on the Chats view (overrides [tui] start).
+    #[arg(long, global = true)]
+    chats: bool,
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -103,7 +106,8 @@ fn main() -> Result<()> {
     if let Some(focus) = cli.focus {
         config.focus = focus;
     }
-    ui::run(terminals, cli.client, config, cli.overview)
+    let chats = cli.chats || config.start == config::Start::Chats;
+    ui::run(terminals, cli.client, config, cli.overview, chats)
 }
 
 /// The tmux server the worker serves, when one runs.

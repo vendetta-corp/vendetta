@@ -1,0 +1,211 @@
+//! The Chats view in the chooser: the switch between it and the agents,
+//! its keys, and what it hands back to the chooser's own screens: New agent,
+//! the overview, tasks, schedules, People, and an agent's terminal pane.
+use super::*;
+use crate::chat::{ChatView, Outcome};
+
+impl App {
+    /// Shows the Chats view, starting its link the first time.
+    pub(super) fn show_chats(&mut self) {
+        if self.chats.is_none() {
+            self.chats = Some(ChatView::new(&self.config, self.wake.clone()));
+        }
+        self.chats_shown = true;
+    }
+
+    /// Flips between the agents and the chats.
+    pub(super) fn toggle_chats(&mut self) {
+        if self.chats_shown {
+            self.chats_shown = false;
+        } else {
+            self.show_chats();
+        }
+    }
+
+    /// The conversation key of the agent the selection names: a pane's
+    /// agent, one outside every terminal, or a history entry's.
+    fn selected_conversation(&self) -> Option<String> {
+        if let Some(pane) = self.selected_pane()
+            && let Some(agent) = pane.agents.first()
+        {
+            return Some(live_key(
+                agent.provider.as_str(),
+                agent.pid,
+                &agent.session_id,
+            ));
+        }
+        if let Some(entry) = self.selected_entry() {
+            return Some(live_key(&entry.provider, entry.pid, &entry.session_id));
+        }
+        let row = self.rows.get(self.selected)?;
+        row.agents
+            .first()
+            .and_then(|index| self.unplaced.get(*index))
+            .map(|agent| live_key(agent.provider.as_str(), agent.pid, &agent.session_id))
+    }
+
+    /// `o` on an agent: its chat in the Chats view.
+    pub(super) fn open_agent_chat(&mut self) {
+        let Some(key) = self.selected_conversation().filter(|key| !key.is_empty()) else {
+            self.error = "Select an agent to open its chat.".into();
+            return;
+        };
+        self.show_chats();
+        let chats = self.chats.as_mut().expect("shown");
+        if !chats.open_conversation(&key) {
+            self.notice = "Its chat opens as soon as the app lists it.".into();
+        }
+    }
+
+    /// The pane of the agent whose conversation a chat names by `hashes`.
+    fn chat_pane(&self, hashes: &[String]) -> Option<TerminalRef> {
+        self.panes
+            .iter()
+            .find(|pane| {
+                pane.agents.iter().any(|agent| {
+                    crate::chat::conversation_hashes(
+                        &live_key(agent.provider.as_str(), agent.pid, &agent.session_id),
+                        self.chats_own_worker(),
+                    )
+                    .iter()
+                    .any(|hash| hashes.contains(hash))
+                })
+            })
+            .map(Pane::location)
+    }
+
+    fn chats_own_worker(&self) -> Option<&str> {
+        self.chats.as_ref().and_then(ChatView::own_worker)
+    }
+
+    /// Takes one event while the Chats view shows; `Some` leaves the loop.
+    pub(super) fn chat_event(
+        &mut self,
+        event: Event,
+        terminals: &Terminals,
+        launch_terminal: &Option<String>,
+    ) -> Result<Option<Flow>> {
+        let Some(chats) = self.chats.as_mut() else {
+            self.chats_shown = false;
+            return Ok(None);
+        };
+        let key = match event {
+            Event::Paste(text) => {
+                chats.paste(&text);
+                return Ok(None);
+            }
+            Event::Key(key) if key.kind != KeyEventKind::Release => key,
+            _ => return Ok(None),
+        };
+        self.error.clear();
+        self.notice.clear();
+        self.warning.clear();
+        // The chooser's own keys, but for a plain key typed into the box.
+        let chord = key.modifiers.intersects(
+            crossterm::event::KeyModifiers::CONTROL | crossterm::event::KeyModifiers::ALT,
+        );
+        if chord || !chats.typing() {
+            match self.config.keys.action(key) {
+                Some(Action::Chats) => {
+                    self.toggle_chats();
+                    return Ok(None);
+                }
+                Some(Action::Abort) => return Ok(Some(Flow::Exit(None))),
+                _ => {}
+            }
+        }
+        let outcome = chats.key(key);
+        match outcome {
+            Outcome::Stay => {}
+            Outcome::Terminal {
+                conversation,
+                fleet_key,
+                worker,
+            } => {
+                let hashes: Vec<String> = conversation.into_iter().chain(fleet_key).collect();
+                match self.chat_pane(&hashes) {
+                    Some(target) => return Ok(Some(Flow::Exit(Some(target)))),
+                    None => {
+                        self.error = match worker {
+                            Some(worker) => format!("This agent runs on {}", clean(&worker)),
+                            None => "Its agent shows in no terminal here.".into(),
+                        }
+                    }
+                }
+            }
+            Outcome::NewAgent { project, cwd } => {
+                self.chat_place = Some((project, cwd));
+                let started = keys::new_agent(self, launch_terminal, None);
+                self.chat_place = None;
+                started?;
+                self.chats_launch = self.launch_dialog.is_some();
+            }
+            Outcome::Hide => self.chats_shown = false,
+            Outcome::Switcher => {
+                self.chats_shown = false;
+                self.mode = Mode::Switcher(Default::default());
+            }
+            Outcome::History => {
+                self.chats_shown = false;
+                if self.config.history.enabled {
+                    self.focus = Focus::History;
+                }
+            }
+            Outcome::Overview | Outcome::Settings => {
+                self.overview = Some(crate::pages_ui::Screen::new(
+                    terminals.clone(),
+                    false,
+                    self.wake.clone(),
+                ));
+            }
+            Outcome::Tasks => self.open_tasks(terminals.socket(), false),
+            Outcome::Calendar => self.open_tasks(terminals.socket(), true),
+            Outcome::Schedules => self.open_schedules(terminals.socket()),
+            Outcome::People => {
+                self.people_screen = Some(crate::people_ui::Screen::new(terminals.socket()))
+            }
+        }
+        Ok(None)
+    }
+
+    /// A launch from the Chats view reached its pane: its chat opens once
+    /// the app lists it.
+    pub(super) fn launched_chat(&mut self, pane: usize) {
+        if !std::mem::take(&mut self.chats_launch) {
+            return;
+        }
+        let Some(key) = self.panes[pane]
+            .agents
+            .first()
+            .map(|agent| live_key(agent.provider.as_str(), agent.pid, &agent.session_id))
+        else {
+            return;
+        };
+        if let Some(chats) = self.chats.as_mut() {
+            chats.open_conversation(&key);
+        }
+    }
+
+    /// Draws the Chats view in place of the agents.
+    pub(super) fn draw_chats(&mut self, frame: &mut Frame) {
+        let area = frame.area();
+        let compact = self.config.compact.active(area.width, area.height);
+        let status = if !self.error.is_empty() {
+            Some((self.error.clone(), true))
+        } else if !self.notice.is_empty() {
+            Some((self.notice.clone(), false))
+        } else {
+            None
+        };
+        let Some(chats) = self.chats.as_mut() else {
+            return;
+        };
+        chats.draw(
+            frame,
+            area,
+            &self.icons,
+            compact,
+            status.as_ref().map(|(text, warn)| (text.as_str(), *warn)),
+        );
+    }
+}

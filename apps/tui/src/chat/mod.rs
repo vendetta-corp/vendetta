@@ -1,9 +1,1429 @@
-//! The chooser's Chats view: an app client of the app plugin, as web and iOS.
-// Not yet wired: the session and view merge in from the core branch.
-#![allow(dead_code)]
+//! The chooser's Chats view: a client of the app plugin's WebSocket, as the
+//! web and iOS apps are, over the shared kit's chat engine. The list of chats
+//! on the left (`list`), the open chat on the right (`transcript`, `cards`,
+//! `composer`), one at a time on compact terminals. Only drawing and keys are
+//! the terminal's own; `model` holds the state, `session` the link.
 pub(crate) mod cards;
 pub(crate) mod composer;
 pub(crate) mod help;
 pub(crate) mod keymap;
+pub(crate) mod list;
 pub(crate) mod markdown;
+pub(crate) mod model;
+pub(crate) mod session;
 pub(crate) mod transcript;
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use model::{Changed, Model};
+use ratatui::{
+    prelude::*,
+    widgets::{Clear, Paragraph, Wrap},
+};
+use session::{Link, Plan, Session};
+use std::collections::HashSet;
+use std::sync::mpsc;
+use vendetta_kit::models::{AgentState, Topic};
+use vendetta_ui_common::icons::{Icon, IconSet};
+
+use crate::dialog::{FG, MUTED, RED, YELLOW};
+use composer::{Composer, ComposerAction};
+use keymap::{ChatAction, ChatKeys};
+
+/// Where the keys go.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Focus {
+    #[default]
+    List,
+    /// The open chat's transcript: selection, scrolling, cards.
+    Chat,
+    Composer,
+    /// Typing the list's search.
+    Search,
+}
+
+/// A question over the view.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Dialog {
+    Rename { topic: String, name: String },
+    Delete { topics: Vec<String> },
+    Stop { topic: String },
+}
+
+/// What the chooser does for a key the view handed back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Outcome {
+    Stay,
+    /// New agent, in this project and folder, as the switcher's `n`.
+    NewAgent {
+        project: String,
+        cwd: String,
+    },
+    /// The open chat's agent's terminal pane: its conversation's hash, its
+    /// fleet key, and the worker it runs on when another's.
+    Terminal {
+        conversation: Option<String>,
+        fleet_key: Option<String>,
+        worker: Option<String>,
+    },
+    Switcher,
+    /// Back to the agents, Chats kept.
+    Hide,
+    History,
+    Overview,
+    Tasks,
+    Calendar,
+    Schedules,
+    People,
+    Settings,
+}
+
+enum Start {
+    /// Reading where to connect, off the UI thread.
+    Planning(mpsc::Receiver<Plan>),
+    /// Nothing to connect to: why.
+    Off(String),
+    Live(Session),
+    /// Tests: frames stay in the model's outbox.
+    #[cfg(test)]
+    Detached,
+}
+
+/// The open chat's transcript, kept until its chat, width, or view changes.
+struct Drawn {
+    topic: String,
+    width: u16,
+    generation: u64,
+    transcript: transcript::Transcript,
+    /// The window cut older held messages off.
+    earlier: bool,
+}
+
+pub(crate) struct ChatView {
+    start: Start,
+    pub model: Model,
+    keys: ChatKeys,
+    filter: list::Filter,
+    rows: Vec<list::Row>,
+    selected: usize,
+    focus: Focus,
+    composer: Composer,
+    /// The chat the composer's text is the draft of.
+    composer_topic: Option<String>,
+    /// A page letter typed, waiting for its digit.
+    page: Option<char>,
+    help: bool,
+    dialog: Option<Dialog>,
+    /// Chats picked with `x`, for Delete.
+    picked: HashSet<String>,
+    /// Bumped whenever the open chat's transcript must be built again.
+    generation: u64,
+    drawn: Option<Drawn>,
+    /// The transcript's height when last drawn.
+    height: usize,
+    wake: Option<mpsc::SyncSender<()>>,
+    /// This worker's id in its coordinator's fleet, which wraps its
+    /// conversations' keys there.
+    own_worker: Option<String>,
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
+impl ChatView {
+    /// Starts reading where to connect; the link follows on its own thread.
+    pub(crate) fn new(config: &crate::config::Config, wake: Option<mpsc::SyncSender<()>>) -> Self {
+        let planning = {
+            let wake = wake.clone();
+            crate::background(move || {
+                let plan = session::plan();
+                if let Some(wake) = wake {
+                    let _ = wake.try_send(());
+                }
+                plan
+            })
+        };
+        Self::with(Start::Planning(planning), Model::new(None), config, wake)
+    }
+
+    fn with(
+        start: Start,
+        model: Model,
+        config: &crate::config::Config,
+        wake: Option<mpsc::SyncSender<()>>,
+    ) -> Self {
+        Self {
+            start,
+            model,
+            keys: config.keys.chat.clone(),
+            filter: list::Filter::default(),
+            rows: Vec::new(),
+            selected: 0,
+            focus: Focus::List,
+            composer: Composer::new(),
+            composer_topic: None,
+            page: None,
+            help: false,
+            dialog: None,
+            picked: HashSet::new(),
+            generation: 0,
+            drawn: None,
+            height: 0,
+            wake,
+            own_worker: None,
+        }
+    }
+
+    /// Takes what the link reported and writes what the model asked to send;
+    /// true when something changed to draw.
+    pub(crate) fn poll(&mut self) -> bool {
+        let mut changed = Changed::default();
+        if let Start::Planning(planning) = &self.start {
+            match planning.try_recv() {
+                Ok(Plan::Ready(settings)) => {
+                    self.own_worker.clone_from(&settings.own_worker);
+                    let session = Session::start(settings, self.wake.clone());
+                    self.model = Model::new(Some(session.resume.clone()));
+                    self.start = Start::Live(session);
+                    changed.link = true;
+                }
+                Ok(Plan::Off(why) | Plan::Failed(why)) => {
+                    self.start = Start::Off(why);
+                    changed.link = true;
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.start = Start::Off("Reading the app plugin's endpoint failed.".into());
+                    changed.link = true;
+                }
+            }
+        }
+        if let Start::Live(session) = &self.start {
+            // Bounded: the UI thread never spends long on one batch.
+            for _ in 0..256 {
+                let Ok(incoming) = session.incoming.try_recv() else {
+                    break;
+                };
+                let applied = self.model.apply(incoming);
+                if applied.open {
+                    self.generation += 1;
+                }
+                changed.list |= applied.list;
+                changed.open |= applied.open;
+                changed.link |= applied.link;
+            }
+        }
+        self.flush();
+        if changed.list {
+            self.rebuild();
+        }
+        if changed.open && self.focus != Focus::Composer && self.at_bottom() {
+            self.mark_read();
+        }
+        changed.any()
+    }
+
+    fn flush(&mut self) {
+        if let Start::Live(session) = &self.start {
+            for frame in self.model.outbox.drain(..) {
+                session.send(&frame);
+            }
+        } else if matches!(self.start, Start::Off(_)) {
+            self.model.outbox.clear();
+        }
+    }
+
+    fn rebuild(&mut self) {
+        let selected = self.rows.get(self.selected).cloned();
+        self.rows = list::rows(&self.model, &self.filter);
+        if let Some(selected) = selected
+            && let Some(index) = self.rows.iter().position(|row| *row == selected)
+        {
+            self.selected = index;
+        }
+        self.selected = self.selected.min(self.rows.len().saturating_sub(1));
+    }
+
+    /// This worker's id in its coordinator's fleet, once known.
+    pub(crate) fn own_worker(&self) -> Option<&str> {
+        self.own_worker.as_deref()
+    }
+
+    pub(crate) fn open(&self) -> Option<&Topic> {
+        self.model.topic(self.model.open.as_deref()?)
+    }
+
+    /// Opens a chat: its draft in the composer, read, its commands asked for.
+    pub(crate) fn open_chat(&mut self, topic: &str) {
+        self.keep_draft();
+        self.model.open_chat(topic);
+        let ui = self.model.ui(topic);
+        let draft = ui.draft.clone();
+        let reply = ui.reply_to.clone();
+        self.composer.set_text(&draft);
+        self.composer.reply_to = reply;
+        self.composer_topic = Some(topic.to_owned());
+        self.generation += 1;
+        if let Some(index) = self.rows.iter().position(|row| row.topic() == Some(topic)) {
+            self.selected = index;
+        }
+        self.focus = Focus::Chat;
+        self.flush();
+    }
+
+    fn keep_draft(&mut self) {
+        if let Some(topic) = self.composer_topic.take() {
+            let text = self.composer.text().to_owned();
+            let reply = self.composer.reply_to.clone();
+            let ui = self.model.ui(&topic);
+            ui.draft = text;
+            ui.reply_to = reply;
+        }
+    }
+
+    fn close_chat(&mut self) {
+        self.keep_draft();
+        self.model.open = None;
+        self.drawn = None;
+        self.focus = Focus::List;
+    }
+
+    /// Opens the chat of an agent the switcher names, by its conversation
+    /// key, and on a coordinator its worker's id: false when no chat has it yet.
+    pub(crate) fn open_conversation(&mut self, key: &str) -> bool {
+        let hashes = conversation_hashes(key, self.own_worker.as_deref());
+        let found = self
+            .model
+            .chat
+            .state
+            .topics
+            .values()
+            .find(|t| {
+                hashes.iter().any(|hash| {
+                    t.conversation.as_deref() == Some(hash) || t.fleet_key.as_deref() == Some(hash)
+                })
+            })
+            .map(|t| t.id.clone());
+        match found {
+            Some(topic) => {
+                self.open_chat(&topic);
+                true
+            }
+            None => {
+                if let Some(hash) = hashes.into_iter().next() {
+                    self.model.want(hash);
+                }
+                false
+            }
+        }
+    }
+
+    /// The transcript's lines from the bottom it shows, and whether it is at the end.
+    fn at_bottom(&self) -> bool {
+        let Some(topic) = self.model.open.as_deref() else {
+            return false;
+        };
+        self.model
+            .chats
+            .get(topic)
+            .is_none_or(|ui| ui.view.scroll == 0)
+    }
+
+    fn mark_read(&mut self) {
+        if let Some(topic) = self.model.open.clone() {
+            self.model.mark_read(&topic);
+            self.flush();
+        }
+    }
+
+    // MARK: Keys
+
+    pub(crate) fn paste(&mut self, text: &str) {
+        match self.focus {
+            Focus::Composer => self.composer.paste(text),
+            Focus::Search => {
+                self.filter.query.push_str(&crate::dialog::one_line(text));
+                self.rebuild();
+            }
+            Focus::List | Focus::Chat if self.model.open.is_some() => {
+                self.focus = Focus::Composer;
+                self.composer.paste(text);
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) fn key(&mut self, key: KeyEvent) -> Outcome {
+        let outcome = self.handle(key);
+        self.flush();
+        outcome
+    }
+
+    fn handle(&mut self, key: KeyEvent) -> Outcome {
+        self.model.toast = None;
+        if self.help {
+            self.help = false;
+            return Outcome::Stay;
+        }
+        if self.dialog.is_some() {
+            self.dialog_key(key);
+            return Outcome::Stay;
+        }
+        if matches!(self.start, Start::Planning(_) | Start::Off(_)) {
+            return match self.keys.action(key, false) {
+                Some(ChatAction::CheatSheet) => {
+                    self.help = true;
+                    Outcome::Stay
+                }
+                _ => Outcome::Stay,
+            };
+        }
+        match self.focus {
+            Focus::Search => return self.search_key(key),
+            Focus::Composer => return self.composer_key(key),
+            Focus::List | Focus::Chat => {}
+        }
+        let page = self.page.take();
+        // Rename and Delete are the terminal's own keys, outside the kit's.
+        if key.modifiers.is_empty() {
+            match key.code {
+                KeyCode::F(2) => return self.rename(),
+                KeyCode::Delete => return self.delete(),
+                _ => {}
+            }
+        }
+        match self.keys.action(key, false) {
+            Some(ChatAction::Row(digit)) => {
+                let digit = char::from(b'0' + digit);
+                // In the open chat a digit presses the card's button.
+                if page.is_none() && self.focus == Focus::Chat && self.pick_card(digit) {
+                    return Outcome::Stay;
+                }
+                self.open_row(list::row_index(page, digit));
+                Outcome::Stay
+            }
+            // A page letter waits for its digit.
+            Some(ChatAction::ListPage(letter)) => {
+                self.page = Some(letter);
+                Outcome::Stay
+            }
+            Some(action) => self.act(action),
+            None => {
+                self.navigate(key);
+                Outcome::Stay
+            }
+        }
+    }
+
+    fn rename(&mut self) -> Outcome {
+        if let Some(topic) = self.model.open.clone().or_else(|| self.selected_topic()) {
+            let name = self
+                .model
+                .topic(&topic)
+                .map(|t| t.title.clone())
+                .unwrap_or_default();
+            self.dialog = Some(Dialog::Rename { topic, name });
+        }
+        Outcome::Stay
+    }
+
+    fn delete(&mut self) -> Outcome {
+        let mut topics: Vec<String> = self.picked.iter().cloned().collect();
+        topics.sort();
+        if topics.is_empty() {
+            topics.extend(self.model.open.clone().or_else(|| self.selected_topic()));
+        }
+        if !topics.is_empty() {
+            self.dialog = Some(Dialog::Delete { topics });
+        }
+        Outcome::Stay
+    }
+
+    /// Whether keys go to text being typed: the message box or the search.
+    pub(crate) fn typing(&self) -> bool {
+        matches!(self.focus, Focus::Composer | Focus::Search)
+    }
+
+    /// Enter on the selected folded run, settled approval, or answered
+    /// question opens or closes it; true when it was one.
+    fn toggle_selected(&mut self) -> bool {
+        let Some(topic) = self.model.open.clone() else {
+            return false;
+        };
+        let Some(id) = self.model.ui(&topic).view.selected.clone() else {
+            return false;
+        };
+        let foldable = id.starts_with("responses-")
+            || self
+                .model
+                .chat
+                .shown(Some(&topic), &id)
+                .is_some_and(|message| {
+                    let pending = self.drawn.as_ref().is_some_and(|d| {
+                        d.transcript
+                            .cards
+                            .iter()
+                            .any(|c| c.message == id && !c.choices.is_empty())
+                    });
+                    vendetta_kit::rows::is_resolved_question(&message)
+                        || message.answered.is_some()
+                        || (message.approval.is_some() && !pending)
+                });
+        if !foldable {
+            return false;
+        }
+        let unfolded = &mut self.model.ui(&topic).view.unfolded;
+        if !unfolded.remove(&id) {
+            unfolded.insert(id);
+        }
+        self.generation += 1;
+        true
+    }
+
+    fn act(&mut self, action: ChatAction) -> Outcome {
+        let open = self.model.open.clone();
+        match action {
+            ChatAction::SearchChats => self.focus = Focus::Search,
+            ChatAction::NewAgent => return self.new_agent(),
+            ChatAction::SelectAgents => {
+                if let Some(topic) = self.selected_topic()
+                    && !self.picked.remove(&topic)
+                {
+                    self.picked.insert(topic);
+                }
+            }
+            ChatAction::MarkAllRead => self.model.mark_all_read(),
+            ChatAction::MarkRead => {
+                if let Some(topic) = open.or_else(|| self.selected_topic()) {
+                    self.model.mark_read(&topic);
+                }
+            }
+            ChatAction::Master | ChatAction::TalkToMaster => {
+                let master = self
+                    .model
+                    .chat
+                    .state
+                    .topics
+                    .values()
+                    .filter(|t| t.master)
+                    .max_by_key(|t| self.model.chat.activity(t))
+                    .map(|t| t.id.clone());
+                match master {
+                    Some(master) => {
+                        self.open_chat(&master);
+                        if action == ChatAction::TalkToMaster {
+                            self.focus = Focus::Composer;
+                        }
+                    }
+                    None => self.model.toast = Some(("No Master chat yet.".into(), false)),
+                }
+            }
+            ChatAction::Chats => {
+                self.filter.project = None;
+                self.focus = Focus::List;
+                self.rebuild();
+            }
+            ChatAction::History => return Outcome::History,
+            ChatAction::Tree | ChatAction::Projects => {
+                self.filter.layout = if action == ChatAction::Tree {
+                    list::Layout::Tree
+                } else {
+                    list::Layout::Projects
+                };
+                self.filter.project = None;
+                self.rebuild();
+            }
+            ChatAction::NextChat | ChatAction::PreviousChat => {
+                self.step_chat(action == ChatAction::NextChat);
+            }
+            ChatAction::FocusComposer => {
+                if self.focus == Focus::List {
+                    self.open_selected();
+                } else if open.is_some() && !(self.focus == Focus::Chat && self.toggle_selected()) {
+                    self.focus = Focus::Composer;
+                }
+            }
+            ChatAction::SendDraft => self.send(false),
+            ChatAction::CloseChat => {
+                if open.is_some() {
+                    self.close_chat();
+                } else if !self.filter.query.is_empty() || self.filter.project.is_some() {
+                    self.filter.query.clear();
+                    self.filter.project = None;
+                    self.rebuild();
+                }
+            }
+            ChatAction::Back => {
+                if self.focus == Focus::Chat {
+                    self.focus = Focus::List;
+                } else if self.filter.project.is_some() {
+                    self.filter.project = None;
+                    self.rebuild();
+                }
+            }
+            ChatAction::CheatSheet => self.help = true,
+            ChatAction::Overview => return Outcome::Overview,
+            ChatAction::Tasks => return Outcome::Tasks,
+            ChatAction::Calendar => return Outcome::Calendar,
+            ChatAction::Schedules => return Outcome::Schedules,
+            ChatAction::Sharing => return Outcome::People,
+            ChatAction::Settings => return Outcome::Settings,
+            ChatAction::Reply => self.reply(),
+            ChatAction::Stop => {
+                if let Some(topic) = open {
+                    self.stop(&topic);
+                }
+            }
+            ChatAction::ToggleView => return Outcome::Hide,
+            ChatAction::OpenPane => return self.terminal(),
+            ChatAction::Switcher => return Outcome::Switcher,
+            ChatAction::SelectPrevious | ChatAction::SelectNext => {
+                let by = if action == ChatAction::SelectNext {
+                    1
+                } else {
+                    -1
+                };
+                match self.focus {
+                    Focus::Chat => self.select_message(by),
+                    _ => self.move_selection(by),
+                }
+            }
+            ChatAction::ScrollUp | ChatAction::ScrollDown => {
+                let height = self.height.max(1) as isize;
+                let up = action == ChatAction::ScrollUp;
+                match self.focus {
+                    Focus::Chat => self.scroll(if up { height } else { -height }),
+                    _ => self.move_selection(if up { -height } else { height }),
+                }
+            }
+            ChatAction::Top => match self.focus {
+                Focus::Chat => self.scroll(isize::MAX / 2),
+                _ => self.selected = 0,
+            },
+            ChatAction::Bottom => match self.focus {
+                Focus::Chat => {
+                    if let Some(topic) = self.model.open.clone() {
+                        let view = &mut self.model.ui(&topic).view;
+                        view.scroll = 0;
+                        view.selected = None;
+                        self.generation += 1;
+                        self.mark_read();
+                    }
+                }
+                _ => self.selected = self.rows.len().saturating_sub(1),
+            },
+            // Handled before an action is looked up.
+            ChatAction::Row(_) | ChatAction::ListPage(_) => {}
+        }
+        Outcome::Stay
+    }
+
+    /// Keys no binding names: Right opens the selected row, Left leaves the chat.
+    fn navigate(&mut self, key: KeyEvent) {
+        match (self.focus, key.code) {
+            (Focus::List, KeyCode::Right) => self.open_selected(),
+            (Focus::Chat, KeyCode::Left) => self.focus = Focus::List,
+            _ => {}
+        }
+    }
+
+    fn move_selection(&mut self, by: isize) {
+        let last = self.rows.len().saturating_sub(1) as isize;
+        self.selected = (self.selected as isize + by).clamp(0, last.max(0)) as usize;
+    }
+
+    fn selected_topic(&self) -> Option<String> {
+        self.rows.get(self.selected)?.topic().map(str::to_owned)
+    }
+
+    fn open_selected(&mut self) {
+        match self.rows.get(self.selected).cloned() {
+            Some(list::Row::Chat { topic, .. }) => self.open_chat(&topic),
+            Some(list::Row::Section { title, .. })
+                if self.filter.layout == list::Layout::Projects =>
+            {
+                self.filter.project = Some(title);
+                self.selected = 0;
+                self.rebuild();
+            }
+            _ => {}
+        }
+    }
+
+    /// Opens the `index`th chat row, as its key says.
+    fn open_row(&mut self, index: Option<usize>) {
+        let Some(index) = index else {
+            return;
+        };
+        let topic = self
+            .rows
+            .iter()
+            .filter_map(list::Row::topic)
+            .nth(index)
+            .map(str::to_owned);
+        if let Some(topic) = topic {
+            self.open_chat(&topic);
+        }
+    }
+
+    fn step_chat(&mut self, forward: bool) {
+        let chats: Vec<&str> = self.rows.iter().filter_map(list::Row::topic).collect();
+        if chats.is_empty() {
+            return;
+        }
+        let at = self
+            .model
+            .open
+            .as_deref()
+            .or(self.rows.get(self.selected).and_then(list::Row::topic))
+            .and_then(|topic| chats.iter().position(|t| *t == topic));
+        let next = match (at, forward) {
+            (None, _) => 0,
+            (Some(at), true) => (at + 1).min(chats.len() - 1),
+            (Some(at), false) => at.saturating_sub(1),
+        };
+        let topic = chats[next].to_owned();
+        self.open_chat(&topic);
+    }
+
+    fn search_key(&mut self, key: KeyEvent) -> Outcome {
+        match key.code {
+            KeyCode::Esc => {
+                self.filter.query.clear();
+                self.focus = Focus::List;
+            }
+            KeyCode::Enter => self.focus = Focus::List,
+            KeyCode::Down => {
+                self.focus = Focus::List;
+                self.move_selection(1);
+            }
+            KeyCode::Backspace => {
+                self.filter.query.pop();
+            }
+            KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                self.filter.query.clear()
+            }
+            KeyCode::Char(c) if crate::keys::plain(&key) => self.filter.query.push(c),
+            _ => return Outcome::Stay,
+        }
+        self.rebuild();
+        // The first chat that matches is the one Enter opens.
+        if let Some(first) = self.rows.iter().position(|row| row.topic().is_some()) {
+            self.selected = first;
+        }
+        Outcome::Stay
+    }
+
+    fn composer_key(&mut self, key: KeyEvent) -> Outcome {
+        // Chords the box does not read itself act as anywhere else.
+        if let Some(action) = self.keys.action(key, true) {
+            return self.act(action);
+        }
+        match self.composer.key(key, &self.keys) {
+            ComposerAction::Send => self.send(false),
+            ComposerAction::Queue => self.send(true),
+            ComposerAction::Leave => self.focus = Focus::Chat,
+            ComposerAction::Stop => {
+                if let Some(topic) = self.model.open.clone() {
+                    self.stop(&topic);
+                }
+            }
+            ComposerAction::Changed | ComposerAction::None => {}
+        }
+        Outcome::Stay
+    }
+
+    /// Sends the composer's text to the open chat, or queues it for after
+    /// the agent's turn: while the chat's new agent still starts, a send is
+    /// queued, as the apps put the composer in queue mode then.
+    fn send(&mut self, queue: bool) {
+        let Some(topic) = self.model.open.clone() else {
+            return;
+        };
+        let text = self.composer.text().trim().to_owned();
+        if text.is_empty() {
+            return;
+        }
+        if let Some(note) = self
+            .model
+            .topic(&topic)
+            .and_then(|t| self.model.unreachable(t))
+        {
+            self.model.toast = Some((note, true));
+            return;
+        }
+        let starting = self.model.topic(&topic).is_some_and(|t| t.start.is_some());
+        if queue || starting {
+            self.model.queue(&topic, &text);
+        } else {
+            let reply = self.composer.reply_to.as_ref().map(|(id, _)| id.clone());
+            self.model.send(&topic, &text, reply.as_deref());
+        }
+        self.composer.set_text("");
+        self.composer.reply_to = None;
+        let ui = self.model.ui(&topic);
+        ui.draft.clear();
+        ui.reply_to = None;
+        ui.view.scroll = 0;
+        ui.view.selected = None;
+        self.generation += 1;
+    }
+
+    fn reply(&mut self) {
+        let Some(topic) = self.model.open.clone() else {
+            return;
+        };
+        let Some(id) = self.model.ui(&topic).view.selected.clone() else {
+            self.model.toast = Some(("Select a message first (↑/↓).".into(), false));
+            return;
+        };
+        let quote = self
+            .model
+            .chat
+            .shown(Some(&topic), &id)
+            .map(|m| m.text.lines().next().unwrap_or_default().to_owned())
+            .unwrap_or_default();
+        self.composer.reply_to = Some((id, quote));
+        self.focus = Focus::Composer;
+    }
+
+    /// Ctrl+X: ends a running turn, as the apps' Stop button; else stops the
+    /// agent after asking, or forces a stop that did not end it.
+    fn stop(&mut self, topic: &str) {
+        let Some(chat) = self.model.topic(topic) else {
+            return;
+        };
+        if chat.shared.is_some() {
+            self.model.toast = Some(("Stopping it stays with its sharer.".into(), true));
+            return;
+        }
+        if chat.state == AgentState::Running && chat.stopping_ms.is_none() {
+            self.model.interrupt(topic);
+        } else if chat.state != AgentState::Exited {
+            self.dialog = Some(Dialog::Stop {
+                topic: topic.to_owned(),
+            });
+        }
+    }
+
+    /// Picks a choice of the open chat's card by its number: the selected
+    /// message's card, else the newest.
+    fn pick_card(&mut self, digit: char) -> bool {
+        let Some(index) = digit.to_digit(10).filter(|d| *d > 0) else {
+            return false;
+        };
+        let Some(drawn) = &self.drawn else {
+            return false;
+        };
+        let selected = self
+            .model
+            .open
+            .as_deref()
+            .and_then(|t| self.model.chats.get(t))
+            .and_then(|ui| ui.view.selected.clone());
+        let card = selected
+            .and_then(|id| drawn.transcript.cards.iter().find(|c| c.message == id))
+            .or_else(|| {
+                drawn
+                    .transcript
+                    .cards
+                    .iter()
+                    .rev()
+                    .find(|c| !c.choices.is_empty())
+            });
+        let Some(card) = card.cloned() else {
+            return false;
+        };
+        let Some(choice) = card.choices.get(index as usize - 1) else {
+            return false;
+        };
+        if choice.role.as_deref() == Some("reply") {
+            // Other / custom and the note: the reply to the card is the answer.
+            self.model
+                .press(card.topic.as_deref(), &card.message, &choice.data);
+            self.composer.reply_to = Some((card.message.clone(), choice.label.clone()));
+            self.focus = Focus::Composer;
+        } else {
+            self.model
+                .press(card.topic.as_deref(), &card.message, &choice.data);
+        }
+        true
+    }
+
+    fn select_message(&mut self, by: isize) {
+        let Some(topic) = self.model.open.clone() else {
+            return;
+        };
+        let Some(drawn) = &self.drawn else {
+            return;
+        };
+        let ids: Vec<(String, std::ops::Range<usize>)> = drawn.transcript.spans.clone();
+        let total = drawn.transcript.lines.len();
+        if ids.is_empty() {
+            return;
+        }
+        let height = self.height.max(1);
+        let view = &mut self.model.ui(&topic).view;
+        let at = view
+            .selected
+            .as_ref()
+            .and_then(|id| ids.iter().position(|(i, _)| i == id));
+        let next = match at {
+            None if by < 0 => ids.len() - 1,
+            None => return,
+            Some(at) => {
+                let next = at as isize + by;
+                if next >= ids.len() as isize {
+                    view.selected = None;
+                    view.scroll = 0;
+                    return;
+                }
+                next.max(0) as usize
+            }
+        };
+        view.selected = Some(ids[next].0.clone());
+        // Keep the selected message on screen.
+        let range = &ids[next].1;
+        let bottom = total.saturating_sub(view.scroll);
+        let top = bottom.saturating_sub(height);
+        if range.start < top {
+            view.scroll = total.saturating_sub(range.start + height);
+        } else if range.end > bottom {
+            view.scroll = total.saturating_sub(range.end);
+        }
+        self.generation += 1;
+    }
+
+    /// Scrolls the open chat by `by` lines, up when positive. Past the top it
+    /// shows more of the messages held, then asks Vendetta for older ones.
+    fn scroll(&mut self, by: isize) {
+        let Some(topic) = self.model.open.clone() else {
+            return;
+        };
+        let (total, earlier) = self
+            .drawn
+            .as_ref()
+            .map_or((0, false), |d| (d.transcript.lines.len(), d.earlier));
+        let height = self.height.max(1);
+        let top = total.saturating_sub(height);
+        let ui = self.model.ui(&topic);
+        let wanted = (ui.view.scroll as isize + by).max(0) as usize;
+        ui.view.scroll = wanted.min(top);
+        if wanted > top || ui.view.scroll == top && by > 0 {
+            if earlier {
+                ui.window += model::WINDOW;
+                self.generation += 1;
+            } else {
+                self.model.load_older(&topic);
+            }
+        }
+        if self.at_bottom() {
+            self.mark_read();
+        }
+    }
+
+    fn new_agent(&mut self) -> Outcome {
+        let topic = self
+            .model
+            .open
+            .clone()
+            .or_else(|| self.selected_topic())
+            .and_then(|t| self.model.topic(&t).cloned());
+        let section = self
+            .rows
+            .get(..=self.selected)
+            .unwrap_or(&self.rows)
+            .iter()
+            .rev()
+            .find_map(|row| match row {
+                list::Row::Section { title, .. } => Some(title.clone()),
+                list::Row::Chat { .. } => None,
+            });
+        let project = topic
+            .as_ref()
+            .and_then(|t| t.group.as_ref())
+            .and_then(|g| self.model.chat.state.groups.get(g))
+            .map(|g| g.name.clone())
+            .or(section)
+            .unwrap_or_default();
+        let cwd = topic
+            .and_then(|t| t.checkout)
+            .map(|c| c.path)
+            .unwrap_or_default();
+        Outcome::NewAgent { project, cwd }
+    }
+
+    fn dialog_key(&mut self, key: KeyEvent) {
+        let Some(dialog) = self.dialog.as_mut() else {
+            return;
+        };
+        let confirm = key.code == KeyCode::Enter;
+        if key.code == KeyCode::Esc {
+            self.dialog = None;
+            return;
+        }
+        match dialog {
+            Dialog::Rename { topic, name } => match key.code {
+                KeyCode::Enter => {
+                    let (topic, name) = (topic.clone(), name.clone());
+                    self.dialog = None;
+                    self.model.rename(&topic, &name);
+                }
+                KeyCode::Backspace => {
+                    name.pop();
+                }
+                KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => name.clear(),
+                KeyCode::Char(c) if crate::keys::plain(&key) => name.push(c),
+                _ => {}
+            },
+            Dialog::Delete { topics } if confirm || key.code == KeyCode::Char('y') => {
+                let topics = std::mem::take(topics);
+                self.dialog = None;
+                for topic in &topics {
+                    self.model.delete(topic);
+                    self.picked.remove(topic);
+                }
+            }
+            Dialog::Stop { topic } if confirm || key.code == KeyCode::Char('y') => {
+                let topic = topic.clone();
+                self.dialog = None;
+                self.model.stop(&topic);
+            }
+            _ => {}
+        }
+    }
+
+    /// The open chat's terminal pane, for Ctrl+O.
+    pub(crate) fn terminal(&self) -> Outcome {
+        let Some(topic) = self.open() else {
+            return Outcome::Stay;
+        };
+        Outcome::Terminal {
+            conversation: topic.conversation.clone(),
+            fleet_key: topic.fleet_key.clone(),
+            worker: topic.worker.as_ref().map(|w| w.name.clone()),
+        }
+    }
+
+    // MARK: Drawing
+
+    pub(crate) fn draw(
+        &mut self,
+        frame: &mut Frame,
+        area: Rect,
+        icons: &IconSet,
+        compact: bool,
+        status: Option<(&str, bool)>,
+    ) {
+        let now = now_ms();
+        let [top, body, bottom] = Layout::vertical([
+            Constraint::Length(1),
+            Constraint::Min(1),
+            Constraint::Length(1),
+        ])
+        .areas(area);
+        frame.render_widget(Paragraph::new(self.top_line()), top);
+        if matches!(self.start, Start::Planning(_) | Start::Off(_)) {
+            let words = match &self.start {
+                Start::Off(why) => why.clone(),
+                _ => "Connecting to the app plugin…".into(),
+            };
+            frame.render_widget(
+                Paragraph::new(words)
+                    .style(Style::default().fg(FG))
+                    .wrap(Wrap { trim: true }),
+                body.inner(Margin::new(2, 1)),
+            );
+        } else {
+            let open = self.model.open.is_some();
+            let (list_area, chat_area) = if compact {
+                if open && self.focus != Focus::List && self.focus != Focus::Search {
+                    (None, Some(body))
+                } else {
+                    (Some(body), None)
+                }
+            } else if open {
+                let [left, right] =
+                    Layout::horizontal([Constraint::Percentage(36), Constraint::Min(20)])
+                        .areas(body);
+                (Some(left), Some(right))
+            } else {
+                (Some(body), None)
+            };
+            if let Some(area) = list_area {
+                list::draw(
+                    frame,
+                    area,
+                    &self.model,
+                    &self.rows,
+                    list::Cursor {
+                        selected: self.selected,
+                        page: self.page,
+                        picked: &self.picked,
+                        focused: self.focus == Focus::List,
+                    },
+                    icons,
+                    now,
+                );
+            }
+            if let Some(area) = chat_area {
+                self.draw_chat(frame, area, icons, now);
+            }
+        }
+        let status = status
+            .map(|(text, warn)| (text.to_owned(), warn))
+            .or_else(|| self.model.toast.clone());
+        let line = match status {
+            Some((text, warning)) => {
+                Line::styled(text, Style::default().fg(if warning { RED } else { FG }))
+            }
+            None => Line::styled(self.hints(), Style::default().fg(MUTED)),
+        };
+        frame.render_widget(Paragraph::new(line), bottom);
+        if let Some(dialog) = &self.dialog {
+            self.draw_dialog(frame, dialog);
+        }
+        if self.help {
+            let area = centered(area, 72, 24);
+            help::draw_help(frame, area, &self.keys);
+        }
+    }
+
+    fn top_line(&self) -> Line<'static> {
+        let mut spans = vec![Span::styled(
+            "Chats",
+            Style::default().fg(FG).add_modifier(Modifier::BOLD),
+        )];
+        let link = match (&self.start, &self.model.link) {
+            (Start::Live(_), Link::Online) => self
+                .model
+                .direct
+                .as_ref()
+                .map(|w| (format!("Direct to {}", w.name), YELLOW)),
+            (Start::Live(_), Link::Connecting) => Some(("Connecting…".into(), YELLOW)),
+            (Start::Live(_), Link::Waiting(seconds)) => Some((
+                format!("Offline · trying again in {}s", seconds.ceil() as u64),
+                YELLOW,
+            )),
+            (Start::Live(_), Link::Refused { message, .. }) => Some((message.clone(), RED)),
+            _ => None,
+        };
+        if let Some((text, color)) = link {
+            spans.push(Span::styled(
+                format!("  {text}"),
+                Style::default().fg(color),
+            ));
+        }
+        if self.focus == Focus::Search || !self.filter.query.is_empty() {
+            spans.push(Span::styled(
+                format!("  /{}", self.filter.query),
+                Style::default().fg(FG),
+            ));
+            if self.focus == Focus::Search {
+                spans.push(Span::styled("▏", Style::default().fg(FG)));
+            }
+        }
+        if let Some(project) = &self.filter.project {
+            spans.push(Span::styled(
+                format!("  {project}"),
+                Style::default().fg(MUTED),
+            ));
+        }
+        Line::from(spans)
+    }
+
+    fn hints(&self) -> String {
+        match self.focus {
+            Focus::Composer => "Enter send · Alt+Enter new line · Ctrl+Enter/Alt+Q queue · Esc leave".into(),
+            Focus::Search => "Type to filter · Enter keep · Esc clear".into(),
+            Focus::Chat => "↑↓ select · PgUp/PgDn scroll · Enter message · y reply · 1–9 pick · Ctrl+O terminal · Esc close · ? keys".into(),
+            Focus::List => "1–9 open · / search · n new · Ctrl+G agents · Ctrl+O terminal · ? keys".into(),
+        }
+    }
+
+    fn draw_chat(&mut self, frame: &mut Frame, area: Rect, icons: &IconSet, now: i64) {
+        let Some(topic) = self.open().cloned() else {
+            return;
+        };
+        let unreachable = self.model.unreachable(&topic);
+        let queue: Vec<String> = self
+            .model
+            .chat
+            .state
+            .queues
+            .get(&topic.id)
+            .map(|q| q.items.iter().map(|i| i.text.clone()).collect())
+            .unwrap_or_default();
+        let composer_height = if unreachable.is_some() {
+            2
+        } else {
+            self.composer.height(area.width, area.height)
+                + u16::from(self.composer.reply_to.is_some())
+        };
+        let [header, body, queued, composer] = Layout::vertical([
+            Constraint::Length(1),
+            Constraint::Min(1),
+            Constraint::Length(queue.len().min(3) as u16),
+            Constraint::Length(composer_height),
+        ])
+        .areas(area);
+        frame.render_widget(Paragraph::new(self.header(&topic, icons, now)), header);
+        self.draw_transcript(frame, body, &topic, now);
+        if !queue.is_empty() {
+            let lines: Vec<Line> = queue
+                .iter()
+                .take(3)
+                .map(|text| {
+                    Line::styled(
+                        format!("Queued · {}", crate::dialog::one_line(text)),
+                        Style::default().fg(MUTED),
+                    )
+                })
+                .collect();
+            frame.render_widget(Paragraph::new(lines), queued);
+        }
+        match unreachable {
+            Some(note) => frame.render_widget(
+                Paragraph::new(note)
+                    .style(Style::default().fg(MUTED))
+                    .wrap(Wrap { trim: true }),
+                composer,
+            ),
+            None => {
+                let mut area = composer;
+                if let Some((_, quote)) = &self.composer.reply_to {
+                    frame.render_widget(
+                        Paragraph::new(Line::styled(
+                            format!("↪ {}", crate::dialog::one_line(quote)),
+                            Style::default().fg(MUTED),
+                        )),
+                        Rect { height: 1, ..area },
+                    );
+                    area.y += 1;
+                    area.height = area.height.saturating_sub(1);
+                }
+                let empty: Vec<(String, String)> = Vec::new();
+                let commands = self.model.commands.get(&topic.id).unwrap_or(&empty);
+                self.composer.draw(frame, area, commands);
+                if self.focus != Focus::Composer && self.composer.text().is_empty() {
+                    frame.render_widget(
+                        Paragraph::new(Line::styled(
+                            "Enter to write a message",
+                            Style::default().fg(MUTED),
+                        )),
+                        Rect {
+                            y: area.y + area.height.saturating_sub(1),
+                            height: 1,
+                            ..area
+                        },
+                    );
+                }
+            }
+        }
+    }
+
+    fn header(&self, topic: &Topic, icons: &IconSet, now: i64) -> Line<'static> {
+        let state = list::shown(self.model.state_of(topic));
+        let glyph = state.map_or(icons.get(Icon::Exited), |s| s.icon(icons));
+        let mut spans = vec![
+            Span::styled(
+                format!("{glyph} "),
+                Style::default().fg(crate::plugin_page::state_color(state)),
+            ),
+            Span::styled(
+                topic.title.clone(),
+                Style::default().fg(FG).add_modifier(Modifier::BOLD),
+            ),
+        ];
+        let unreachable = self.model.unreachable(topic).is_some();
+        let doing =
+            list::doing(topic, unreachable, now).unwrap_or_else(|| topic.state.label().to_owned());
+        spans.push(Span::styled(
+            format!("  {doing}"),
+            Style::default().fg(MUTED),
+        ));
+        if let Some(worker) = &topic.worker {
+            spans.push(Span::styled(
+                format!("  {}", worker.name),
+                Style::default().fg(MUTED),
+            ));
+        }
+        if let Some(shared) = &topic.shared {
+            spans.push(Span::styled(
+                format!("  Shared by {}", shared.by),
+                Style::default().fg(MUTED),
+            ));
+        }
+        if topic.state == AgentState::Running && !unreachable && topic.shared.is_none() {
+            spans.push(Span::styled("  Ctrl+X stop", Style::default().fg(MUTED)));
+        }
+        Line::from(spans)
+    }
+
+    fn draw_transcript(&mut self, frame: &mut Frame, area: Rect, topic: &Topic, now: i64) {
+        self.height = area.height as usize;
+        let fresh = self.drawn.as_ref().is_some_and(|d| {
+            d.topic == topic.id && d.width == area.width && d.generation == self.generation
+        });
+        if !fresh {
+            let window = self.model.ui(&topic.id).window;
+            let options = vendetta_kit::rows::RowsOptions {
+                rows: window,
+                show_thinking: false,
+                show_tool_calls: true,
+                fold_responses: true,
+                running: topic.state == AgentState::Running,
+            };
+            let messages = self.model.chat.list(&topic.id);
+            let earlier = vendetta_kit::rows::window_start(messages, &options) > 0;
+            let mut view = self
+                .model
+                .chats
+                .get(&topic.id)
+                .map(|ui| ui.view.clone())
+                .unwrap_or_default();
+            view.shared = topic
+                .shared
+                .as_ref()
+                .map(|s| s.state == vendetta_app_wire::PeerState::Linked);
+            view.turn_started_ms = topic.turn_started_ms;
+            let built = transcript::transcript(messages, &view, area.width, now, &options);
+            self.drawn = Some(Drawn {
+                topic: topic.id.clone(),
+                width: area.width,
+                generation: self.generation,
+                transcript: built,
+                earlier,
+            });
+        }
+        let Some(drawn) = &self.drawn else {
+            return;
+        };
+        let lines = &drawn.transcript.lines;
+        let scroll = self
+            .model
+            .chats
+            .get(&topic.id)
+            .map_or(0, |ui| ui.view.scroll);
+        let height = area.height as usize;
+        let end = lines.len().saturating_sub(scroll);
+        let start = end.saturating_sub(height);
+        let mut shown: Vec<Line> = lines[start..end].to_vec();
+        if start == 0 && (drawn.earlier || self.model.chat.has_older(Some(&topic.id))) {
+            let loading = self.model.chat.loading_older(Some(&topic.id));
+            let note = if loading {
+                "Loading earlier messages…"
+            } else {
+                "PgUp for earlier messages"
+            };
+            if shown.len() >= height && !shown.is_empty() {
+                shown.remove(0);
+            }
+            shown.insert(0, Line::styled(note, Style::default().fg(MUTED)));
+        }
+        frame.render_widget(Paragraph::new(shown), area);
+        if scroll > 0 {
+            let below = Rect {
+                y: area.y + area.height.saturating_sub(1),
+                height: 1,
+                ..area
+            };
+            frame.render_widget(Clear, below);
+            frame.render_widget(
+                Paragraph::new(Line::styled(
+                    "↓ New below · End",
+                    Style::default().fg(YELLOW),
+                ))
+                .alignment(Alignment::Right),
+                below,
+            );
+        }
+    }
+
+    fn draw_dialog(&self, frame: &mut Frame, dialog: &Dialog) {
+        let (title, body, danger) = match dialog {
+            Dialog::Rename { name, .. } => (
+                "Rename",
+                format!("{name}▏\n\nEnter rename · an empty name restores its own · Esc cancel"),
+                false,
+            ),
+            Dialog::Delete { topics } => {
+                let names: Vec<String> = topics
+                    .iter()
+                    .filter_map(|t| self.model.topic(t))
+                    .map(|t| t.title.clone())
+                    .collect();
+                (
+                    "Delete",
+                    format!(
+                        "Delete {}? Its agent stops once idle and its conversation goes; its files stay.\n\nEnter delete · Esc cancel",
+                        names.join(", ")
+                    ),
+                    true,
+                )
+            }
+            Dialog::Stop { topic } => {
+                let name = self
+                    .model
+                    .topic(topic)
+                    .map(|t| t.title.clone())
+                    .unwrap_or_default();
+                let force = self
+                    .model
+                    .topic(topic)
+                    .and_then(|t| t.stopping_ms)
+                    .is_some();
+                (
+                    if force { "Force stop" } else { "Stop" },
+                    format!(
+                        "{} {name}? Its conversation stays and can be resumed.\n\nEnter {} · Esc cancel",
+                        if force { "Force stop" } else { "Stop" },
+                        if force { "force stop" } else { "stop" }
+                    ),
+                    true,
+                )
+            }
+        };
+        let inner = if danger {
+            crate::dialog::modal_colored(frame, title, 64, 8, RED)
+        } else {
+            crate::dialog::modal(frame, title, 64, 8)
+        };
+        frame.render_widget(
+            Paragraph::new(body)
+                .style(Style::default().fg(FG))
+                .wrap(Wrap { trim: false }),
+            inner,
+        );
+    }
+}
+
+fn centered(area: Rect, width: u16, height: u16) -> Rect {
+    let width = width.min(area.width);
+    let height = height.min(area.height);
+    Rect::new(
+        area.x + (area.width - width) / 2,
+        area.y + (area.height - height) / 2,
+        width,
+        height,
+    )
+}
+
+/// The hashes a chat may name an agent's conversation by: its own key's on
+/// the agent's worker, and on a coordinator the key wrapped with that
+/// worker's id (`fleet_key`).
+pub(crate) fn conversation_hashes(key: &str, own_worker: Option<&str>) -> Vec<String> {
+    use vendetta_protocol::reference::conversation_hash;
+    let mut hashes = vec![conversation_hash(key)];
+    if vendetta_protocol::worker_identity(key).is_none()
+        && let Some(fleet) = own_worker.and_then(|own| vendetta_protocol::worker_key(own, key))
+    {
+        hashes.push(conversation_hash(&fleet));
+    }
+    hashes
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

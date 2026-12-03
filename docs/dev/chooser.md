@@ -22,7 +22,8 @@ Rules for the chooser, `vendetta tui` (`apps/tui`, binary `vendetta-tui`), and t
 - `src/chooser/titles.rs`: terminal titles and Codex conversation names.
 - `apps/tui/src/graphics.rs`: optional Kitty graphics (glyph fallbacks live in `crates/ui-common`).
 - `apps/tui/src/preview.rs`: terminal emulator and viewport scrolling.
-- `apps/tui/src/config.rs`, `apps/tui/src/keys.rs`, and `config.example.toml`: the chooser's configuration, shortcuts, and defaults.
+- `apps/tui/src/keys.rs`, `config.example.toml`: shortcuts, defaults.
+- `apps/tui/src/chat/`, `ui/chats.rs`: Chats; see `chooser-chats.md`.
 
 ## Behavior to preserve
 

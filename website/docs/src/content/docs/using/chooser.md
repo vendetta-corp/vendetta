@@ -152,6 +152,8 @@ not be told; the footer says why.
 | s | Schedules: a new one for the selection, or the selected schedule |
 | p / C | Personal tasks / their week calendar |
 | U | People, read-only |
+| Ctrl+g | [Chats](#chats): the chats as the apps show them; Ctrl+g again comes back |
+| o | The selected agent's chat, in Chats |
 | w, Alt+w | [Overview](/using/overview/) |
 | v | Toggle the preview |
 | Shift+Enter, Alt+q | Type into the previewed terminal / back to navigation |
@@ -180,6 +182,21 @@ Hints count from the selected row (`relative_jumps`) and, by default, only selec
 press Enter to open (`confirm_jumps`). Hint letters skip command keys, so a hint
 never triggers a command. The mouse wheel scrolls the list or preview, and a click
 selects. All keys can be [remapped](/running/configuration/#custom-shortcuts).
+
+### Chats
+
+Ctrl+g shows your agents' chats as the iPhone and web apps show them: the
+Master first, then each project's chats, with the open chat beside the list.
+The first time, the chooser pairs with the app plugin as a device named
+"Terminal on HOSTNAME"; on a worker linked to a coordinator it talks to the
+coordinator's app. If the app plugin is off, Chats says so.
+
+Type a number or Enter to open a chat, Enter again to write, Enter to send,
+Ctrl+Enter to queue for after the turn. Ctrl+x interrupts a running turn or
+stops an idle agent, F2 renames, Delete deletes, Ctrl+o opens the agent's
+terminal pane, and `?` lists every key. `n` starts a new agent in the
+selected project. `vendetta tui --chats`, or `start = "chats"` under `[tui]`,
+opens the chooser on Chats.
 
 ### Layout
 
