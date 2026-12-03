@@ -199,6 +199,9 @@ terminal pane, and `?` lists every key. `n` starts a new agent in the
 selected project. `vendetta tui --chats`, or `start = "chats"` under `[tui]`,
 opens the chooser on Chats.
 
+The open chat uses the panel's whole width. `chat_width` under `[tui]` caps
+it at that many columns, centered.
+
 ### Layout
 
 `[tui.layout]` in the [configuration](/running/configuration/) places the panels and sizes

@@ -103,6 +103,8 @@ pub(crate) struct ChatView {
     start: Start,
     pub model: Model,
     keys: ChatKeys,
+    /// `[tui] chat_width`.
+    chat_width: usize,
     filter: list::Filter,
     rows: Vec<list::Row>,
     selected: usize,
@@ -162,6 +164,7 @@ impl ChatView {
             start,
             model,
             keys: config.keys.chat.clone(),
+            chat_width: config.chat_width.into(),
             filter: list::Filter::default(),
             rows: Vec::new(),
             selected: 0,
@@ -1494,6 +1497,7 @@ impl ChatView {
                 .map(|s| s.state == vendetta_app_wire::PeerState::Linked);
             view.turn_started_ms = topic.turn_started_ms;
             view.agent = Some(topic.title.clone());
+            view.cap = self.chat_width;
             let built = transcript::transcript(messages, &view, area.width, now, &options);
             self.drawn = Some(Drawn {
                 topic: topic.id.clone(),

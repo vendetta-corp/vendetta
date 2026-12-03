@@ -540,6 +540,9 @@ relative_jumps = true
 # Image preparation runs in the background; ordinary badges remain usable.
 large_icons = true
 refresh_ms = 1000
+# The widest an open chat runs, in columns (at least 40), centered in a wider
+# panel; 0 runs it the panel's whole width.
+chat_width = 0
 # name, activity, or status (approval/input first)
 sort = "activity"
 

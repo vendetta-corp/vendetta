@@ -37,7 +37,7 @@ Rust with tests, never into `apps/tui`; only drawing and keys are the chooser's 
 - A chat whose history read failed (its topic's `history`) shows "Couldn't load this
   chat's history" with Ctrl+R Retry (`retryHistory`, which sends `retry_history`) above
   any messages, never an empty chat; "Loading history…" while retrying.
-- The transcript runs at most `READING` (104) columns, centered in a wider panel.
+- The transcript runs the panel's width less 2 columns each side (the left 2 are the selection gutter); `[tui] chat_width` (`TranscriptView::cap`) caps it, centered.
   It paints no backgrounds, so light terminals read it too; quotes are a dim bar and
   muted text, inline code a peach foreground. Italic is kept to Markdown emphasis and
   voice transcripts, and dropped when `TERM` starts `screen`: tmux draws italic there

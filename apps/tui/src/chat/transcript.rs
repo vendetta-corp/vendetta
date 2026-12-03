@@ -34,6 +34,9 @@ pub(crate) struct TranscriptView {
     pub turn_started_ms: Option<i64>,
     /// The agent's name, above each of its replies.
     pub agent: Option<String>,
+    /// `[tui] chat_width`: the widest the text runs, centered past it; 0
+    /// runs it the panel's width.
+    pub cap: usize,
 }
 
 /// The drawn transcript: its lines, which lines each row and message took
@@ -55,10 +58,9 @@ fn next_second(anchor_ms: i64, now_ms: i64) -> i64 {
     now_ms + 1000 - (now_ms - anchor_ms).rem_euclid(1000)
 }
 
+/// The selection mark's columns on the left, and as many kept clear on the
+/// right.
 const GUTTER: usize = 2;
-/// The widest a transcript's text runs, as the apps cap theirs; a wider
-/// panel centers it.
-pub(crate) const READING: usize = 104;
 
 /// `messages`, a chat's whole list as the engine holds it, drawn `width`
 /// columns wide at `now_ms`.
@@ -70,8 +72,11 @@ pub(crate) fn transcript(
     options: &RowsOptions,
 ) -> Transcript {
     let rows = rows::chat_rows(messages, options);
-    let room = usize::from(width).saturating_sub(GUTTER).max(16);
-    let inner = room.min(READING);
+    let room = usize::from(width).saturating_sub(2 * GUTTER).max(16);
+    let inner = match view.cap {
+        0 => room,
+        cap => room.min(cap),
+    };
     let margin = (room - inner) / 2;
     let mut out = Drawing {
         view,
