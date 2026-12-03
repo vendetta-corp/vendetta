@@ -1078,6 +1078,15 @@ paths = ["src/people/peers/**", "src/people/remote.rs", "src/people/sharing/over
 before = ["itest"]
 
 [[test]]
+run = "python3 tests/sandbox_schedules.py"
+paths = ["integrations/sandbox/entrypoint.sh", "crates/harness/src/session.rs", "crates/harness/src/served/sessions.rs", "tests/sandbox_schedules.py"]
+before = ["itest", "sandbox"]
+needs = "Docker or Podman"
+dirs = "real"  # rootless Podman
+exclusive = "container-runtime"  # waits out a schedule's time across a recreate
+note = "Schedules added inside an owned sandbox: one a few seconds out fires into its agent; a one-time one whose time passes while the sandbox is stopped and recreated fires once when it is back, its transcript named under the pre-rename folder."
+
+[[test]]
 run = "python3 tests/secrets_sandboxes.py"
 paths = ["src/people/sandboxes/secrets.rs", "src/people/secrets/**", "src/secrets/**", "crates/secrets/**", "tests/secrets_sandboxes.py"]
 before = ["itest", "sandbox"]

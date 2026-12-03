@@ -357,6 +357,7 @@ pub(crate) fn dispatch(
     host: &Arc<crate::terminals::terminal::Terminals>,
     schedule: &Schedule,
 ) -> Result<Value> {
+    let schedule = &renamed(schedule);
     if let Some(placement) = &schedule.placement {
         return dispatch_placed(host, schedule, placement);
     }
@@ -642,6 +643,18 @@ fn wake_declared(
     resuming.session_id = Some(session.to_owned());
     await_startup(control, &resuming, before, &location, &mut startup_receipt)
         .map_err(|error| uncertain(error, startup_receipt))
+}
+
+/// `schedule` with the folder and transcript it was made with read as
+/// where sandboxes' rename moved them.
+fn renamed(schedule: &Schedule) -> Schedule {
+    let mut schedule = schedule.clone();
+    schedule.cwd = vendetta_harness::renamed(&schedule.cwd);
+    schedule.session_file = schedule
+        .session_file
+        .as_deref()
+        .map(vendetta_harness::renamed);
+    schedule
 }
 
 /// The sandbox a schedule's project runs in, if it is a sandbox project.

@@ -79,28 +79,33 @@ pub fn header_identity(
     .then(|| (saved_id.into(), renamed(cwd)))
 }
 
-/// Where sandboxes' folders were, and are.
-const RENAMED: (&str, &str) = ("/vendetta/machines/", "/vendetta/sandboxes/");
+/// Where sandboxes' folders were, and are: as a path, and as Claude names a
+/// folder for its transcripts (each `/` a `-`).
+const RENAMED: [(&str, &str); 2] = [
+    ("/vendetta/machines/", "/vendetta/sandboxes/"),
+    ("-vendetta-machines-", "-vendetta-sandboxes-"),
+];
 
-/// `cwd` under sandboxes' current folder, when it was under their old one,
-/// which a rename moved there. A transcript's header keeps the folder its
-/// conversation started in, and is its harness's own to write, so the
-/// rename's path is read as the folder it became.
-fn renamed(cwd: &str) -> String {
-    let Some(at) = cwd.find(RENAMED.0) else {
-        return cwd.into();
-    };
-    let moved = format!(
-        "{}{}{}",
-        &cwd[..at],
-        RENAMED.1,
-        &cwd[at + RENAMED.0.len()..]
-    );
-    let same = match std::fs::canonicalize(cwd) {
-        Ok(old) => std::fs::canonicalize(&moved).is_ok_and(|new| new == old),
-        Err(_) => Path::new(&moved).is_dir(),
-    };
-    if same { moved } else { cwd.into() }
+/// `path` under sandboxes' current folder, when it was under their old one,
+/// which a rename moved there: a transcript's header keeps the folder its
+/// conversation started in, and a schedule the transcript and folder it was
+/// made with, so the rename's path is read as the one it became. A path
+/// still there, or one never moved, keeps its own name.
+pub fn renamed(path: &str) -> String {
+    for (old, new) in RENAMED {
+        let Some(at) = path.find(old) else {
+            continue;
+        };
+        let moved = format!("{}{new}{}", &path[..at], &path[at + old.len()..]);
+        let same = match std::fs::canonicalize(path) {
+            Ok(old) => std::fs::canonicalize(&moved).is_ok_and(|new| new == old),
+            Err(_) => Path::new(&moved).exists(),
+        };
+        if same {
+            return moved;
+        }
+    }
+    path.into()
 }
 
 /// The saved ID and working directory the transcript at `path` names in its
@@ -154,5 +159,24 @@ mod tests {
         )
         .unwrap();
         assert_eq!(header_identity("s", old, "s", valid).unwrap().1, new);
+    }
+
+    /// A transcript in Claude's folder for the old path is read in the
+    /// folder the rename made, once only that one is there.
+    #[test]
+    fn a_transcript_under_claudes_old_sandboxes_folder_names_the_new_one() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = |name: &str| {
+            root.path()
+                .join(format!("-home-a--local-state-vendetta-{name}-a-a"))
+        };
+        let new = folder("sandboxes").join("s.jsonl");
+        std::fs::create_dir_all(new.parent().unwrap()).unwrap();
+        std::fs::write(&new, "").unwrap();
+        let old = folder("machines").join("s.jsonl");
+        assert_eq!(renamed(old.to_str().unwrap()), new.to_str().unwrap());
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        std::fs::write(&old, "").unwrap();
+        assert_eq!(renamed(old.to_str().unwrap()), old.to_str().unwrap());
     }
 }
