@@ -240,11 +240,12 @@ impl App {
                 }
             }
             Outcome::Overview | Outcome::Settings => {
-                self.overview = Some(crate::pages_ui::Screen::new(
-                    terminals.clone(),
-                    false,
-                    self.wake.clone(),
-                ));
+                let mut screen =
+                    crate::pages_ui::Screen::new(terminals.clone(), false, self.wake.clone());
+                if matches!(outcome, Outcome::Settings) {
+                    screen.open_settings();
+                }
+                self.overview = Some(screen);
             }
             Outcome::Tasks => self.open_tasks(terminals.socket(), false),
             Outcome::Calendar => self.open_tasks(terminals.socket(), true),

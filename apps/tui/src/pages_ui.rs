@@ -2040,6 +2040,12 @@ impl Screen {
         self.show(plugin, page);
     }
 
+    /// The Settings tab, as the kit's `settings` key opens it: its rows fill
+    /// in once the plugins are read.
+    pub(crate) fn open_settings(&mut self) {
+        self.open_page(SETTINGS, "settings");
+    }
+
     /// Back to the page this one was opened from; whether there was one.
     fn go_back(&mut self) -> bool {
         let Some((shown, view)) = self.back.pop() else {
