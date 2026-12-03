@@ -175,7 +175,7 @@ systemd user unit `vendetta-microvm@NAME.service` with its passt). Both:
   (`--runtime NAME`, `sandbox_project_create` `runtime`); `[sandboxes] runtime` is the
   default for new projects, and a record without one takes it, as today. The apps' Container
   is the container runtime `sandbox_runtimes` lists first. `Runtime::for_sandbox` reads it.
-  Changing it on an existing project is refused for now: remove and add again.
+  Changing it on an existing project is refused for now: remove and add again (#82).
 - **Config:**
 
   ```toml
@@ -291,16 +291,16 @@ can make, defaults, budget). Fleet routing sends each to the parent named by `at
 ## Decisions (owner, 2026-12-04)
 
 1. **#62:** a micro VM host runs agents only; container sandboxes inside come later by
-   config (`[sandboxes] runtime` in its seeded config), no new code.
+   config (`[sandboxes] runtime` in its seeded config), no new code (#81).
 2. **No suspend or snapshots in v1.** A recreate replaces the disposable OS overlay and
    keeps the volumes, so a snapshot before recreate protects nothing the container path
    does not; a memory snapshot is RAM-sized on disk against the budget, and the boot is
-   2-3 s. Pausing idle micro VMs (`ch-remote pause`, in RAM) may come later.
+   2-3 s. Pausing idle micro VMs (`ch-remote pause`, in RAM) may come later (#80).
 3. **Host VMs take Claude and git from the coordinator's proxies** over their link, as any
    joined worker. No parent-worker proxy path.
 4. **No GPU passthrough in v1** (`qemu:///system`, VFIO, root). `[vms] libvirt` can name
-   the system URI later.
-5. **Cloud VMs later**, a provisioner on the same host contract, one provider at a time.
+   the system URI later (#79).
+5. **Cloud VMs later**, a provisioner on the same host contract, one provider at a time (#41).
 6. **CI publishes the `-guest` and `-host` images** beside the sandbox image, labelled
    with the same commit and sources hash; installs pull them as they pull the sandbox one.
 
@@ -442,3 +442,4 @@ Names avoid `tests/sandboxes_vm.py`, which is the SSH host test on a VM.
 4. One `run.py --changed main --run` on the batch.
 5. Docs: docs/sandboxes.md (runtimes), docs/hosts.md, the website's sandbox page,
    config.example.toml (D).
+6. disk-guard learns the VM folder and `vendetta vm prune` (#83).
