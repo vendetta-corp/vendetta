@@ -8,12 +8,17 @@
 //! closes. The token is the seed's; a wrong one is closed with `Error` before
 //! anything runs. Kernel vsock is reachable from every local user, hence it.
 
-use crate::NOT_BUILT;
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
     io::{Read, Write},
+    os::{
+        fd::{AsRawFd, FromRawFd, OwnedFd},
+        unix::net::UnixStream,
+    },
     path::PathBuf,
+    sync::{Arc, Mutex, mpsc},
+    time::{Duration, Instant},
 };
 
 /// The agent's vsock port.
@@ -162,8 +167,260 @@ impl Frame {
 
 /// Runs `hello`'s command in the VM `dial` reaches, joined to this process's
 /// stdio (and its terminal's size when `tty`); its exit code.
-pub fn exec(_dial: &Dial, _hello: &Hello) -> Result<i32> {
-    bail!(NOT_BUILT)
+pub fn exec(dial: &Dial, hello: &Hello) -> Result<i32> {
+    let stream = connect(dial)?;
+    let mut hello = hello.clone();
+    let terminal = hello.tty.is_some() && unsafe { libc::isatty(0) } == 1;
+    if let Some(tty) = &mut hello.tty
+        && (tty.rows == 0 || tty.cols == 0)
+    {
+        let (rows, cols) = window_size().unwrap_or((24, 80));
+        tty.rows = rows;
+        tty.cols = cols;
+    }
+    let _raw = if terminal {
+        Some(RawMode::enter(0)?)
+    } else {
+        None
+    };
+    let resizes = if terminal { Some(winches()?) } else { None };
+    session(
+        stream,
+        &hello,
+        std::io::stdin(),
+        &mut std::io::stdout(),
+        &mut std::io::stderr(),
+        resizes,
+    )
+}
+
+/// Runs `true` in the VM until it answers or `timeout` passes: how a
+/// provisioner waits for a boot.
+pub fn wait_ready(dial: &Dial, token: &str, timeout: Duration) -> Result<()> {
+    let deadline = Instant::now() + timeout;
+    let hello = Hello {
+        token: token.to_owned(),
+        user: None,
+        workdir: None,
+        env: vec![],
+        command: vec!["true".into()],
+        tty: None,
+    };
+    loop {
+        let tried = connect(dial).and_then(|stream| {
+            session(
+                stream,
+                &hello,
+                std::io::empty(),
+                &mut std::io::sink(),
+                &mut std::io::sink(),
+                None,
+            )
+        });
+        match tried {
+            Ok(0) => return Ok(()),
+            Ok(code) => bail!("The guest agent ran true: exit {code}"),
+            Err(error) if Instant::now() >= deadline => {
+                return Err(error.context("The guest agent did not answer in time"));
+            }
+            // A wrong token stays wrong.
+            Err(error) if error.to_string() == "token" => return Err(error),
+            Err(_) => std::thread::sleep(Duration::from_millis(100)),
+        }
+    }
+}
+
+/// A connection to the agent: kernel vsock or a VMM's hybrid socket.
+pub fn connect(dial: &Dial) -> Result<UnixStream> {
+    match dial {
+        Dial::Kernel { cid } => {
+            let fd =
+                unsafe { libc::socket(libc::AF_VSOCK, libc::SOCK_STREAM | libc::SOCK_CLOEXEC, 0) };
+            ensure!(fd >= 0, "vsock: {}", std::io::Error::last_os_error());
+            let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+            let mut address: libc::sockaddr_vm = unsafe { std::mem::zeroed() };
+            address.svm_family = libc::AF_VSOCK as libc::sa_family_t;
+            address.svm_port = PORT;
+            address.svm_cid = *cid;
+            let connected = unsafe {
+                libc::connect(
+                    fd.as_raw_fd(),
+                    (&address as *const libc::sockaddr_vm).cast(),
+                    std::mem::size_of::<libc::sockaddr_vm>() as libc::socklen_t,
+                )
+            };
+            ensure!(
+                connected == 0,
+                "vsock {cid}:{PORT}: {}",
+                std::io::Error::last_os_error()
+            );
+            Ok(UnixStream::from(fd))
+        }
+        Dial::Hybrid { socket } => {
+            let mut stream = UnixStream::connect(socket)
+                .with_context(|| format!("Connecting to {}", socket.display()))?;
+            stream.write_all(format!("CONNECT {PORT}\n").as_bytes())?;
+            let mut line = Vec::new();
+            let mut byte = [0u8; 1];
+            while line.len() < 64 {
+                if stream.read(&mut byte)? == 0 {
+                    bail!("The VM closed vsock port {PORT}: its agent is not up");
+                }
+                if byte[0] == b'\n' {
+                    break;
+                }
+                line.push(byte[0]);
+            }
+            ensure!(
+                line.starts_with(b"OK "),
+                "The VM refused vsock port {PORT}: {}",
+                String::from_utf8_lossy(&line)
+            );
+            Ok(stream)
+        }
+    }
+}
+
+/// One command over `stream`: `input` to its stdin, its output to `out` and
+/// `err`, each terminal size `resizes` gives sent on; its exit code.
+pub fn session(
+    stream: UnixStream,
+    hello: &Hello,
+    mut input: impl Read + Send + 'static,
+    out: &mut impl Write,
+    err: &mut impl Write,
+    resizes: Option<mpsc::Receiver<(u16, u16)>>,
+) -> Result<i32> {
+    let mut line = serde_json::to_vec(hello)?;
+    line.push(b'\n');
+    let writer = Arc::new(Mutex::new(stream.try_clone()?));
+    writer
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .write_all(&line)?;
+    {
+        let writer = writer.clone();
+        std::thread::spawn(move || {
+            let mut buffer = vec![0u8; MAX_FRAME];
+            loop {
+                let frame = match input.read(&mut buffer) {
+                    Ok(0) | Err(_) => Frame::StdinEnd,
+                    Ok(n) => Frame::Stdin(buffer[..n].to_vec()),
+                };
+                let end = frame == Frame::StdinEnd;
+                let mut stream = writer.lock().unwrap_or_else(|p| p.into_inner());
+                if frame.write(&mut *stream).is_err() || end {
+                    break;
+                }
+            }
+        });
+    }
+    if let Some(resizes) = resizes {
+        let writer = writer.clone();
+        std::thread::spawn(move || {
+            for (rows, cols) in resizes {
+                let mut stream = writer.lock().unwrap_or_else(|p| p.into_inner());
+                if (Frame::Resize { rows, cols }).write(&mut *stream).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+    let mut reader = std::io::BufReader::new(stream);
+    loop {
+        match Frame::read(&mut reader)? {
+            Some(Frame::Stdout(bytes)) => {
+                out.write_all(&bytes)?;
+                out.flush()?;
+            }
+            Some(Frame::Stderr(bytes)) => {
+                err.write_all(&bytes)?;
+                err.flush()?;
+            }
+            Some(Frame::Exit(code)) => return Ok(code),
+            Some(Frame::Error(text)) => bail!("{text}"),
+            Some(_) => {}
+            None => bail!("The guest agent closed the connection"),
+        }
+    }
+}
+
+fn window_size() -> Option<(u16, u16)> {
+    let mut size: libc::winsize = unsafe { std::mem::zeroed() };
+    for fd in [0, 1, 2] {
+        if unsafe { libc::ioctl(fd, libc::TIOCGWINSZ, &mut size) } == 0 && size.ws_row > 0 {
+            return Some((size.ws_row, size.ws_col));
+        }
+    }
+    None
+}
+
+/// This terminal's sizes as it is resized (SIGWINCH).
+fn winches() -> Result<mpsc::Receiver<(u16, u16)>> {
+    static PIPE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+    extern "C" fn on_winch(_: libc::c_int) {
+        let fd = PIPE.load(std::sync::atomic::Ordering::Relaxed);
+        if fd >= 0 {
+            unsafe { libc::write(fd, [0u8].as_ptr().cast(), 1) };
+        }
+    }
+    let mut fds = [0; 2];
+    ensure!(
+        unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } == 0,
+        "pipe: {}",
+        std::io::Error::last_os_error()
+    );
+    PIPE.store(fds[1], std::sync::atomic::Ordering::Relaxed);
+    unsafe {
+        libc::signal(
+            libc::SIGWINCH,
+            on_winch as extern "C" fn(libc::c_int) as libc::sighandler_t,
+        )
+    };
+    let mut wakes = std::fs::File::from(unsafe { OwnedFd::from_raw_fd(fds[0]) });
+    let (send, receive) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut byte = [0u8; 64];
+        while wakes.read(&mut byte).is_ok_and(|n| n > 0) {
+            if let Some(size) = window_size()
+                && send.send(size).is_err()
+            {
+                break;
+            }
+        }
+    });
+    Ok(receive)
+}
+
+/// This terminal in raw mode until dropped.
+struct RawMode {
+    fd: i32,
+    saved: libc::termios,
+}
+
+impl RawMode {
+    fn enter(fd: i32) -> Result<Self> {
+        let mut saved: libc::termios = unsafe { std::mem::zeroed() };
+        ensure!(
+            unsafe { libc::tcgetattr(fd, &mut saved) } == 0,
+            "tcgetattr: {}",
+            std::io::Error::last_os_error()
+        );
+        let mut raw = saved;
+        unsafe { libc::cfmakeraw(&mut raw) };
+        ensure!(
+            unsafe { libc::tcsetattr(fd, libc::TCSANOW, &raw) } == 0,
+            "tcsetattr: {}",
+            std::io::Error::last_os_error()
+        );
+        Ok(Self { fd, saved })
+    }
+}
+
+impl Drop for RawMode {
+    fn drop(&mut self) {
+        unsafe { libc::tcsetattr(self.fd, libc::TCSANOW, &self.saved) };
+    }
 }
 
 #[cfg(test)]

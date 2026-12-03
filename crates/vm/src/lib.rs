@@ -4,6 +4,7 @@
 //! It names no VMM: `plugins/provision-vm` (libvirt) and
 //! `plugins/provision-microvm` (Cloud Hypervisor) drive theirs.
 
+pub mod agent;
 pub mod budget;
 pub mod disk;
 pub mod guest;
@@ -14,5 +15,10 @@ pub mod settings;
 pub mod support;
 pub mod volume;
 
-/// What a stub of this crate answers until its track builds it.
-pub(crate) const NOT_BUILT: &str = "not built yet (docs/dev/plans/vms.md)";
+mod tar;
+mod util;
+
+pub use util::allocated;
+
+#[cfg(test)]
+mod tests;

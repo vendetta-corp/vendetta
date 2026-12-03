@@ -3,10 +3,26 @@
 //! and `mke2fs -d` makes a sparse raw ext4 of the tar, with no root and every
 //! owner kept; its kernel and initrd are copied out of `/boot`.
 
-use crate::{NOT_BUILT, budget::Budget, layout::Layout};
-use anyhow::{Result, bail};
+use crate::{
+    budget::{self, Budget},
+    layout::Layout,
+    util::{allocated, run, write_file},
+};
+use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+/// The least a base's filesystem holds; the OS disk grows it to its own size.
+pub const MIN_ROOTFS: u64 = 4 << 30;
+/// A base's files.
+pub const ROOTFS: &str = "rootfs.raw";
+pub const KERNEL: &str = "vmlinuz";
+pub const INITRD: &str = "initrd.img";
+const META: &str = "meta.json";
+
+/// The labels CI puts on the images (`integrations/sandbox/Dockerfile`).
+const SOURCES_LABEL: &str = "dev.vendetta.sources";
+const COMMIT_LABEL: &str = "org.opencontainers.image.revision";
 
 /// What a base was made from: the image's id and labels.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,22 +52,288 @@ pub struct Images {
     pub program: PathBuf,
 }
 
-/// `image_id`'s base, made when missing (within the budget).
-pub fn base_for(
-    _layout: &Layout,
-    _budget: &Budget,
-    _images: &Images,
-    _image_id: &str,
-) -> Result<Base> {
-    bail!(NOT_BUILT)
+impl Images {
+    /// `[vms] images`, a program on `PATH` or a path.
+    pub fn from_settings(settings: &crate::settings::VmSettings) -> Result<Self> {
+        let program = if settings.images.contains('/') {
+            PathBuf::from(&settings.images)
+        } else {
+            vendetta_provision::find_on_path(&settings.images)
+                .with_context(|| format!("{} is not installed ([vms] images)", settings.images))?
+        };
+        Ok(Self { program })
+    }
+
+    /// `reference`'s id and labels; `None` when there is no such image.
+    fn inspect(&self, reference: &str) -> Result<Option<(String, serde_json::Value)>> {
+        let output = std::process::Command::new(&self.program)
+            .args(["image", "inspect", reference])
+            .stdin(std::process::Stdio::null())
+            .output()
+            .with_context(|| format!("Running {}", self.program.display()))?;
+        if !output.status.success() {
+            return Ok(None);
+        }
+        let found: serde_json::Value =
+            serde_json::from_slice(&output.stdout).context("A malformed image inspect")?;
+        let image = &found[0];
+        let Some(id) = image["Id"].as_str() else {
+            return Ok(None);
+        };
+        // Podman has them at the top too; Docker only in the config.
+        let labels = match &image["Config"]["Labels"] {
+            serde_json::Value::Object(_) => image["Config"]["Labels"].clone(),
+            _ => image["Labels"].clone(),
+        };
+        Ok(Some((id.to_owned(), labels)))
+    }
+}
+
+/// `image_id`'s base, made when missing (within the budget). A tag names its
+/// image too; the base is kept by the image's id.
+pub fn base_for(layout: &Layout, budget: &Budget, images: &Images, image_id: &str) -> Result<Base> {
+    let (id, labels) = images
+        .inspect(image_id)?
+        .with_context(|| format!("No image {image_id}"))?;
+    if let Some(base) = base(layout, &id)? {
+        return Ok(base);
+    }
+    let lock = budget.lock(layout)?;
+    // Another call may have made it while this one waited.
+    if let Some(base) = base(layout, &id)? {
+        return Ok(base);
+    }
+    budget.check(&lock, layout, 0)?;
+    let dir = layout.base(&id);
+    let partial = dir.with_file_name(format!(
+        ".{}.partial",
+        dir.file_name().unwrap_or_default().to_string_lossy()
+    ));
+    let _ = std::fs::remove_dir_all(&partial);
+    private_dir(&partial)?;
+    let made = (|| -> Result<()> {
+        let label = |name: &str| labels[name].as_str().unwrap_or_default().to_owned();
+        let tar = partial.join("rootfs.tar");
+        export(images, &id, &tar)?;
+        let content = std::fs::metadata(&tar)?.len();
+        let size = (content / 2 * 3).max(MIN_ROOTFS).next_multiple_of(1 << 20);
+        budget.check(&lock, layout, content)?;
+        let kernel = boot_files(&tar, &partial)?;
+        make_ext4(&partial.join(ROOTFS), size, (0, 0), Some(&tar), "rootfs")?;
+        std::fs::remove_file(&tar)?;
+        let meta = BaseMeta {
+            image_id: id.clone(),
+            sources: label(SOURCES_LABEL),
+            commit: label(COMMIT_LABEL),
+            kernel,
+        };
+        write_file(
+            &partial.join(META),
+            &serde_json::to_vec_pretty(&meta)?,
+            0o600,
+        )?;
+        std::fs::rename(&partial, &dir)?;
+        Ok(())
+    })();
+    if made.is_err() {
+        let _ = std::fs::remove_dir_all(&partial);
+    }
+    // A refusal keeps its first word for the core to read.
+    if let Err(error) = made {
+        if error.to_string().starts_with(budget::ERROR) {
+            return Err(error);
+        }
+        return Err(error.context(format!("Making the VM base of {image_id}")));
+    }
+    base(layout, &id)?.context("The base vanished")
 }
 
 /// The base of `image_id` when made.
-pub fn base(_layout: &Layout, _image_id: &str) -> Result<Option<Base>> {
-    bail!(NOT_BUILT)
+pub fn base(layout: &Layout, image_id: &str) -> Result<Option<Base>> {
+    read_base(&layout.base(image_id))
 }
 
-/// Removes every base no disk backs; the bytes freed.
-pub fn prune(_layout: &Layout) -> Result<u64> {
-    bail!(NOT_BUILT)
+fn read_base(dir: &Path) -> Result<Option<Base>> {
+    let meta = match std::fs::read(dir.join(META)) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .with_context(|| format!("A malformed {}", dir.join(META).display()))?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    Ok(Some(Base {
+        dir: dir.to_path_buf(),
+        rootfs: dir.join(ROOTFS),
+        kernel: dir.join(KERNEL),
+        initrd: dir.join(INITRD),
+        meta,
+    }))
+}
+
+/// Every base made, by image id.
+pub fn bases(layout: &Layout) -> Result<Vec<Base>> {
+    let mut found = Vec::new();
+    let entries = match std::fs::read_dir(layout.root().join("bases")) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(found),
+        Err(error) => return Err(error.into()),
+    };
+    for entry in entries {
+        if let Some(base) = read_base(&entry?.path())? {
+            found.push(base);
+        }
+    }
+    found.sort_by(|a, b| a.dir.cmp(&b.dir));
+    Ok(found)
+}
+
+/// Removes every base no disk backs, and what a failed make left; the bytes
+/// freed.
+pub fn prune(layout: &Layout) -> Result<u64> {
+    let _lock = budget::lock(layout)?;
+    let backed = crate::disk::backing_bases(layout)?;
+    let mut freed = 0;
+    let entries = match std::fs::read_dir(layout.root().join("bases")) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(error.into()),
+    };
+    for entry in entries {
+        let path = entry?.path();
+        if backed.iter().any(|dir| dir == &path) {
+            continue;
+        }
+        freed += allocated(&path)?;
+        std::fs::remove_dir_all(&path).with_context(|| format!("Removing {}", path.display()))?;
+    }
+    Ok(freed)
+}
+
+/// The flat filesystem of `image`, whiteouts applied, as a tar at `tar`.
+fn export(images: &Images, image: &str, tar: &Path) -> Result<()> {
+    let created = run(&images.program, ["create", image])?;
+    let container = created
+        .lines()
+        .last()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .context("No container id from create")?
+        .to_owned();
+    let exported = run(
+        &images.program,
+        [
+            "export".as_ref(),
+            "-o".as_ref(),
+            tar.as_os_str(),
+            container.as_ref(),
+        ],
+    );
+    let removed = run(&images.program, ["rm", "-f", container.as_str()]);
+    exported?;
+    removed?;
+    Ok(())
+}
+
+/// Copies `/boot/vmlinuz-*` and `/boot/initrd.img-*` (the newest) out of the
+/// tar into `dir`; the kernel's version.
+fn boot_files(tar: &Path, dir: &Path) -> Result<String> {
+    let names = run("tar", ["-tf".as_ref(), tar.as_os_str()])?;
+    let newest = |prefix: &str| -> Option<(String, String)> {
+        let mut found: Vec<(String, String)> = names
+            .lines()
+            .filter_map(|name| {
+                let bare = name.strip_prefix("./").unwrap_or(name);
+                let version = bare.strip_prefix(prefix)?;
+                (!version.is_empty() && !version.contains('/'))
+                    .then(|| (version.to_owned(), name.to_owned()))
+            })
+            .collect();
+        found.sort();
+        found.pop()
+    };
+    let Some((version, kernel)) = newest("boot/vmlinuz-") else {
+        bail!("The image has no kernel in /boot: build its guest target");
+    };
+    let initrd = names
+        .lines()
+        .find(|name| {
+            name.strip_prefix("./").unwrap_or(name) == format!("boot/initrd.img-{version}")
+        })
+        .with_context(|| format!("The image has no /boot/initrd.img-{version}"))?
+        .to_owned();
+    let unpacked = dir.join("boot");
+    std::fs::create_dir(&unpacked)?;
+    run(
+        "tar",
+        [
+            "-xf".as_ref(),
+            tar.as_os_str(),
+            "-C".as_ref(),
+            unpacked.as_os_str(),
+            "--no-same-owner".as_ref(),
+            kernel.as_ref(),
+            initrd.as_ref(),
+        ],
+    )?;
+    std::fs::rename(unpacked.join(&kernel), dir.join(KERNEL))?;
+    std::fs::rename(unpacked.join(&initrd), dir.join(INITRD))?;
+    std::fs::remove_dir_all(&unpacked)?;
+    for file in [KERNEL, INITRD] {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir.join(file), std::fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(version)
+}
+
+/// A sparse ext4 of `size` at `path`, its root owned by `owner`, filled from
+/// `tar` when given (owners and modes as the tar has them).
+pub(crate) fn make_ext4(
+    path: &Path,
+    size: u64,
+    owner: (u32, u32),
+    tar: Option<&Path>,
+    label: &str,
+) -> Result<()> {
+    ensure!(size >= 1 << 20, "A disk under 1 MiB");
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+        .with_context(|| format!("Making {}", path.display()))?;
+    file.set_len(size)?;
+    drop(file);
+    let mut args: Vec<std::ffi::OsString> = vec![
+        "-q".into(),
+        "-F".into(),
+        "-t".into(),
+        "ext4".into(),
+        "-L".into(),
+        label.into(),
+        "-E".into(),
+        format!(
+            "root_owner={}:{},lazy_itable_init=1,lazy_journal_init=1",
+            owner.0, owner.1
+        )
+        .into(),
+    ];
+    if let Some(tar) = tar {
+        args.push("-d".into());
+        args.push(tar.into());
+    }
+    args.push(path.into());
+    let made = run("mke2fs", &args);
+    if made.is_err() {
+        let _ = std::fs::remove_file(path);
+    }
+    made.map(drop)
+}
+
+pub(crate) fn private_dir(path: &Path) -> Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(path)
+        .with_context(|| format!("Making {}", path.display()))
 }

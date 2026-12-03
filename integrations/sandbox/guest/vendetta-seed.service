@@ -1,0 +1,16 @@
+[Unit]
+Description=Vendetta: read the seed disk
+DefaultDependencies=no
+After=systemd-remount-fs.service systemd-udevd.service local-fs.target
+Wants=systemd-udevd.service
+Before=vendetta-guest.service vendetta-sandbox.service vendetta-enroll.service systemd-user-sessions.service sysinit.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/vendetta-guest seed
+TimeoutStartSec=90
+
+[Install]
+WantedBy=sysinit.target

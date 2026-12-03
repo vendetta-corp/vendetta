@@ -1,0 +1,14 @@
+[Unit]
+Description=Vendetta: join the coordinator, once
+After=vendetta-seed.service network-online.target
+Wants=network-online.target
+Requires=vendetta-seed.service
+ConditionPathExists=!/var/lib/vendetta/enrolled
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/vendetta-guest enroll
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target

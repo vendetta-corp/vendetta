@@ -1,0 +1,14 @@
+[Unit]
+Description=Vendetta guest agent (vsock port 1024)
+After=vendetta-seed.service
+Wants=vendetta-seed.service
+
+[Service]
+ExecStart=/usr/local/sbin/vendetta-guest serve
+Restart=always
+RestartSec=1
+# Commands it runs outlive a restart of the agent.
+KillMode=process
+
+[Install]
+WantedBy=multi-user.target

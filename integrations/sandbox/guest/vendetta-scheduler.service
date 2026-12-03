@@ -1,0 +1,13 @@
+[Unit]
+Description=Vendetta schedule worker
+
+[Service]
+Type=exec
+Environment=PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8
+ExecStart=/usr/local/bin/vendetta schedule run
+Restart=always
+RestartSec=5
+KillMode=process
+
+[Install]
+WantedBy=default.target
