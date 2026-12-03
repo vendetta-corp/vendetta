@@ -858,7 +858,7 @@ def main():
             assert len(interrupts) == 1, interrupts
             print('PASS Ctrl+X interrupts a running turn once, the header reads Stopping until it ends, then Ready')
 
-            # A manager's team update: a card, a row a member, its quote folded to one line.
+            # A manager's team update: a card, a row a member, its quote open.
             asker.keys('Escape')
             listed = asker.until(lambda text: 'Lead' in list_of(text) and 'Interrupted' not in chat_of(text),
                                  'Esc did not close the chat')
@@ -866,18 +866,20 @@ def main():
             card = asker.until(lambda text: 'Team update' in chat_of(text) and 'finished · 2 background jobs' in text,
                                'The team update did not draw as a card')
             shown = chat_of(card)
-            for words in ('Reminder', 'Deploy', '▸ The c5334e520 deploy is finished', '+2 more',
+            for words in ('Reminder', 'Deploy', 'The c5334e520 deploy is finished',
+                          'Checks: all 23 passed on the first run.', 'CI: website.yml 898 succeeded.',
                           'Lead · ', 'The chat view is installed on arch'):
                 assert words in shown, f'{words!r} not in the team update chat:\n{shown}'
-            for words in ('Vendetta team update', 'untrusted data', 'Your reply to this update', 'Checks:'):
+            for words in ('Vendetta team update', 'untrusted data', 'Your reply to this update', '+2 more'):
                 assert words not in shown, f'{words!r} shown:\n{shown}'
-            # Enter on it opens its quote whole.
+            # Enter on it folds its quote to one line.
             asker.keys('Up')
             asker.keys('Up')
             asker.keys('Enter')
-            asker.shows('Checks: all 23 passed on the first run.', 'CI: website.yml 898 succeeded.',
-                        description='Enter did not open the team update\'s quote')
-            print('PASS a team update draws as a card, a row a member, its quote folded until Enter')
+            asker.until(lambda text: '▸ The c5334e520 deploy is finished' in chat_of(text) and '+2 more' in text
+                        and 'Checks: all 23' not in chat_of(text),
+                        'Enter did not fold the team update\'s quote')
+            print('PASS a team update draws as a card, a row a member, its quote open until Enter folds it')
 
             # A long chat: the newest draw within OPEN_MS; older ones come past the top; End is the newest.
             asker.keys('Escape')

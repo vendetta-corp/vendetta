@@ -23,7 +23,7 @@ use vendetta_kit::{question, team, words};
 #[derive(Clone, Debug, Default)]
 pub(crate) struct TranscriptView {
     /// Folded runs (`responses-…` row IDs), settled approvals, and resolved
-    /// questions opened, by ID.
+    /// questions opened, by ID; team updates, open by default, folded.
     pub unfolded: HashSet<String>,
     pub selected: Option<String>,
     /// Lines from the bottom; the caller draws the window.
@@ -555,11 +555,11 @@ impl Drawing<'_> {
         }
     }
 
-    /// A team update as a card: its title, then a row a member with the
-    /// first line of what it said, opened whole by Enter.
+    /// A team update as a card: its title, then a row a member with what it
+    /// said, folded by Enter to its first line.
     fn team_update(&mut self, message: &Message) {
         let bar = Span::styled("▎ ", dim());
-        let open = self.view.unfolded.contains(&message.id);
+        let open = !self.view.unfolded.contains(&message.id);
         let width = self.width.saturating_sub(2);
         let entries = team::entries(&message.text);
         let mut head = vec![
