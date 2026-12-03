@@ -103,7 +103,8 @@ Rust with tests, never into `apps/tui`; only drawing and keys are the chooser's 
   where `actions::opens_here`: not over SSH. On the owner's own message
   (`actions::own_entries`), as the apps' menu: Send now (`n:now`, while the agent
   works) and Cancel (`n:cancel`, while `cancellable`) on a waiting one, Send again on a
-  failed or refused one without files (a failed one under its client ID), and Discard
+  failed or refused one without files (a failed one under its client ID; either names
+  what it named, kept in memory for the newest `MENTIONS_KEPT` sends), and Discard
   on a failed one.
 - Ctrl+o opens only an agent in one of this machine's terminals; one on another worker
   says where it runs.
