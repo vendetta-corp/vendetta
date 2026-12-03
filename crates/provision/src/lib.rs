@@ -470,7 +470,9 @@ impl Driver {
         self.invoke("call", serde_json::to_string(&call)?, method, deadline)
     }
 
-    /// Runs one host call (`host REQUEST`) and reads its answer.
+    /// Runs one host call and reads its answer. The request goes on the
+    /// provisioner's stdin (`host -`), never its argv, which any local user
+    /// reads in `/proc`: a `create` carries an enrollment code.
     pub fn host<T: DeserializeOwned>(
         &self,
         request: host::HostRequest,
@@ -482,7 +484,10 @@ impl Driver {
             settings: self.settings.clone(),
             deadline_ms: deadline_ms(deadline),
         };
-        self.invoke("host", serde_json::to_string(&call)?, method, deadline)
+        let mut command = Command::new(&self.path);
+        command.arg("host").arg(STDIN);
+        let input = serde_json::to_vec(&call)?;
+        self.answer(command, Some(input), method, deadline)
     }
 
     fn invoke<T: DeserializeOwned>(
@@ -494,9 +499,19 @@ impl Driver {
     ) -> Result<T> {
         let mut command = Command::new(&self.path);
         command.arg(verb).arg(request);
+        self.answer(command, None, method, deadline)
+    }
+
+    fn answer<T: DeserializeOwned>(
+        &self,
+        command: Command,
+        input: Option<Vec<u8>>,
+        method: &str,
+        deadline: Duration,
+    ) -> Result<T> {
         let command = self.prepare(command);
         // Its stderr is the caller's: what it says reaches the log or terminal.
-        let ran = bounded_with(command, deadline + GRACE, false)
+        let ran = bounded_input(command, input, deadline + GRACE, false)
             .with_context(|| format!("{} {method}", self.name))?;
         let answer: Answer = serde_json::from_str(ran.stdout.trim()).with_context(|| {
             format!("{} {method} gave no answer (exit {})", self.name, ran.code)
@@ -543,17 +558,41 @@ pub trait Provisioner {
     }
 }
 
+/// The request argument that says the request is on stdin.
+pub const STDIN: &str = "-";
+
+/// The most of a request read from stdin.
+const MAX_REQUEST: u64 = 1 << 20;
+
+/// A request as given: the argument, or stdin when it is [`STDIN`].
+fn request_text(argument: &str) -> Result<String> {
+    if argument != STDIN {
+        return Ok(argument.to_owned());
+    }
+    let mut text = String::new();
+    std::io::stdin()
+        .take(MAX_REQUEST)
+        .read_to_string(&mut text)
+        .context("Read the request")?;
+    Ok(text)
+}
+
 /// A provisioner's `main`: `call REQUEST` answers one call on stdout, and
-/// `host REQUEST` one host call.
+/// `host REQUEST` one host call; a REQUEST of `-` is read from stdin, as
+/// the core sends every host call.
 pub fn run(provisioner: &impl Provisioner) -> ! {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let answer = match arguments.as_slice() {
-        [verb, request] if verb == "call" => serde_json::from_str::<Call>(request)
-            .context("A malformed call")
-            .and_then(|call| provisioner.call(call)),
-        [verb, request] if verb == "host" => serde_json::from_str::<host::HostCall>(request)
-            .context("A malformed host call")
-            .and_then(|call| provisioner.host(call)),
+        [verb, request] if verb == "call" => request_text(request).and_then(|request| {
+            serde_json::from_str::<Call>(&request)
+                .context("A malformed call")
+                .and_then(|call| provisioner.call(call))
+        }),
+        [verb, request] if verb == "host" => request_text(request).and_then(|request| {
+            serde_json::from_str::<host::HostCall>(&request)
+                .context("A malformed host call")
+                .and_then(|call| provisioner.host(call))
+        }),
         _ => {
             eprintln!("Usage: {} call|host REQUEST", program_name("NAME"));
             std::process::exit(2);
@@ -576,9 +615,23 @@ pub fn bounded(command: Command, deadline: Duration) -> Result<Ran> {
     bounded_with(command, deadline, true)
 }
 
-fn bounded_with(mut command: Command, deadline: Duration, capture_err: bool) -> Result<Ran> {
+fn bounded_with(command: Command, deadline: Duration, capture_err: bool) -> Result<Ran> {
+    bounded_input(command, None, deadline, capture_err)
+}
+
+/// [`bounded_with`], `input` written to its stdin and closed.
+fn bounded_input(
+    mut command: Command,
+    input: Option<Vec<u8>>,
+    deadline: Duration,
+    capture_err: bool,
+) -> Result<Ran> {
     let mut child = command
-        .stdin(Stdio::null())
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(if capture_err {
             Stdio::piped()
@@ -589,6 +642,14 @@ fn bounded_with(mut command: Command, deadline: Duration, capture_err: bool) -> 
         .spawn()
         .with_context(|| format!("Run {}", command.get_program().to_string_lossy()))?;
     let group = child.id() as libc::pid_t;
+    let writer = match (input, child.stdin.take()) {
+        (Some(input), Some(mut stdin)) => Some(std::thread::spawn(move || {
+            use std::io::Write;
+            // A provisioner that reads none of it ends the write; its answer says why.
+            let _ = stdin.write_all(&input);
+        })),
+        _ => None,
+    };
     let mut stdout = child.stdout.take().context("No stdout")?;
     let out = std::thread::spawn(move || {
         let mut text = Vec::new();
@@ -615,6 +676,9 @@ fn bounded_with(mut command: Command, deadline: Duration, capture_err: bool) -> 
         }
         std::thread::sleep(Duration::from_millis(10));
     };
+    if let Some(writer) = writer {
+        let _ = writer.join();
+    }
     Ok(Ran {
         code: code(status),
         stdout: String::from_utf8_lossy(&out.join().unwrap_or_default()).into_owned(),
@@ -683,6 +747,49 @@ mod tests {
             serde_json::from_str::<Call>(unit).unwrap().request,
             Request::ImageUser
         );
+    }
+
+    #[test]
+    fn host_calls_go_on_stdin_never_argv() {
+        let root = tempfile::tempdir().unwrap();
+        let program = root.path().join("vendetta-provision-stand");
+        let argv = root.path().join("argv");
+        std::fs::write(
+            &program,
+            format!(
+                "#!/bin/sh\necho \"$@\" > {}\nread -r line\ncase \"$line\" in *SECRETCODE*) echo '{{\"ok\":7}}';; *) echo '{{\"error\":\"no request\"}}';; esac\n",
+                argv.display()
+            ),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let driver = Driver {
+            name: "stand".into(),
+            path: program,
+            program: None,
+            env: Vec::new(),
+            settings: None,
+        };
+        let spec = host::HostSpec {
+            name: "lab".into(),
+            image: "img".into(),
+            cpus: 1,
+            memory: "1g".into(),
+            disk: "4G".into(),
+            config: String::new(),
+            enroll: host::Enroll {
+                url: "http://c".into(),
+                code: "SECRETCODE".into(),
+                worker_name: "lab".into(),
+                tags: vec![],
+            },
+        };
+        let answer: u32 = driver
+            .host(host::HostRequest::Create { spec }, Duration::from_secs(10))
+            .unwrap();
+        assert_eq!(answer, 7);
+        assert_eq!(std::fs::read_to_string(&argv).unwrap(), "host -\n");
     }
 
     #[test]
