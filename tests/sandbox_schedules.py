@@ -118,11 +118,11 @@ listen = "{relay_socket}"
                      '--tmux-session', name, '--prompt', f'run: sh {script} #', *extra])
 
             add('soon', at(8), 'soon.sh')
-            fired = wait(lambda: (clone / '.soon.sh.out').exists() or None,
+            wait(lambda: (clone / '.soon.sh.out').exists() or None,
                          lambda: f'the schedule to fire into its agent; history {history("soon")}', timeout=120)
             runs = history('soon')
             assert [r['status'] for r in runs] == ['succeeded'], runs
-            print('PASS a schedule added inside a sandbox fires on time into its agent', fired)
+            print('PASS a schedule added inside a sandbox fires on time into its agent')
 
             # Its transcript as a schedule made before sandboxes' rename names it.
             transcript = run([*inside, 'sh', '-c', f'ls ~/.claude/projects/*/{session}.jsonl'],
