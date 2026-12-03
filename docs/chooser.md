@@ -201,6 +201,20 @@ Alt+Enter or Ctrl+J start a new line anywhere. Shift+Enter does too, except in a
 whose `extended-keys-format` is `xterm`: the chooser can't read keys in that form, so
 there Shift+Enter is Enter. `set -s extended-keys-format csi-u` gives it back.
 
+To attach files, paste their paths or `file://` URIs, press Ctrl+V for the
+clipboard's image or copied files, or press Ctrl+F to type a path, with Tab
+completing it. Each file shows as a chip above the message box with its name,
+type, and size. ↑ picks a chip, and Del removes it; Backspace in an empty box
+removes the last chip. Photos, videos, PDFs, archives, and any other files go
+with the message, within the apps' limits: photos up to 8 MiB, other files up to
+256 MiB, and at most 4 videos or large files a message. In the transcript,
+attachments show by kind: 🖼 image, 🎞 video, 📄 file. Enter on the message opens
+them in your system viewer. In Kitty, and in tmux inside Kitty with passthrough
+on, photos show inline.
+
+Your messages sit on the right, on a raised block. The open chat uses the panel's whole width. `chat_width` under `[tui]` caps
+it at that many columns, centered.
+
 ### Layout
 
 `[tui.layout]` in the [configuration](configuration.md) places the panels and sizes
@@ -250,8 +264,8 @@ message box, as Chats draws them. Shift+Enter writes in it, Enter sends, Esc lea
 the message box and then the chat, Alt+arrows scroll it, and a digit answers a
 question's or approval's button while you are in it. Alt+v again shows the terminal.
 Its title row names the agent, its state, and where it runs; its keys show dim under
-the transcript. A team update is a card, one row per member, each quoted reply cut to
-its first line until Enter on the selected update opens it.
+the transcript. A team update is a card, one row per member, each quoted reply in full;
+Enter on the selected update folds each to its first line.
 `[tui.preview] show = "chat"` shows the chat first.
 
 ### Profiles

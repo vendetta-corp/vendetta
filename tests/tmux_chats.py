@@ -12,7 +12,10 @@ chats under their groups, opens one by its digit, draws the Markdown reply (head
 list, fenced code, table), sends a typed message that reaches the agent once with the
 owner's bubble and receipt, and follows the agent going Working and a reply arriving
 without a key pressed. Alt+Q queues a message while the agent works, shown queued, and
-the app plugin sends it once the turn ends, once. `/` filters the list by name and Esc
+the app plugin sends it once the turn ends, once. A pasted path and one picked with Ctrl+F
+(Tab completing it) become chips; ↑ ← Del and Backspace remove them; a file goes with a message
+and reaches the agent as its private copy, shows as its 📄 line, and Enter opens it through
+`VENDETTA_TUI_OPENER`, a 0600 copy fetched from the app. `/` filters the list by name and Esc
 clears it; F2 on the selected row renames the chat through the worker; Delete asks, is
 refused while the agent works, and once it is idle removes the chat and stops its agent.
 `?` shows the shortcuts and Ctrl+g goes back to the switcher.
@@ -26,13 +29,14 @@ at another real app plugin whose worker is a stand-in, as tests/app_sandbox.py r
 it, with four agents: one asks a native question, the card shows the options, a digit
 answers, the stand-in gets that choice once, and the card resolves; one waits on a
 permission dialog, its card shows the tool, its folded command, and Allow once and
-Deny, a digit allows it once, and the card resolves; Ctrl+X interrupts one's running
+Deny, a digit allows it once, and the card resolves; a pasted photo reaches that agent once as the
+file its prompt names, shows as its 🖼 line, and Enter opens it; Ctrl+X interrupts one's running
 turn once, its header reading Stopping until the stand-in answers, then Ready with the
 turn marked; and one with NOTES messages draws its newest within
 VENDETTA_TEST_TMUX_CHATS_OPEN_MS, Home past the top loads older ones (the app's
 `older`) back to the first, and End jumps to the newest. A manager's chat draws its team
-update, in the relay's words, as a card: a row a member, its quote's first line until
-Enter opens it, and none of the prompt's preamble.
+update, in the relay's words, as a card: a row a member, its quote open until Enter folds
+it, and none of the prompt's preamble.
 """
 import contextlib
 import json
@@ -59,6 +63,10 @@ APP = build.BIN / 'vendetta-app'
 SCREEN_MS = int(os.environ.get('VENDETTA_TEST_TMUX_CHATS_MS', '20000'))
 # How long opening a long chat may take to draw its newest message.
 OPEN_MS = int(os.environ.get('VENDETTA_TEST_TMUX_CHATS_OPEN_MS', '2000'))
+# How long the chooser may take to draw a state change or reply the app plugin sent.
+LIVE_MS = int(os.environ.get('VENDETTA_TEST_TMUX_CHATS_LIVE_MS', '600'))
+# How long an agent's status record or transcript write may take to show.
+EVENT_MS = int(os.environ.get('VENDETTA_TEST_TMUX_CHATS_EVENT_MS', '1500'))
 # The chat list's columns, at the test's 160-column client.
 LIST_WIDTH = 56
 
@@ -153,6 +161,18 @@ with open(temp / ("input-" + str(pid)), "ab", buffering=0) as log:
 '''
 
 
+def png():
+    """A 4×4 red PNG."""
+    import struct
+    import zlib
+
+    def chunk(kind, data):
+        return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
+    rows = b''.join(b'\0' + b'\xff\0\0' * 4 for _ in range(4))
+    return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', 4, 4, 8, 2, 0, 0, 0))
+            + chunk(b'IDAT', zlib.compress(rows)) + chunk(b'IEND', b''))
+
+
 def wait(predicate, description, timeout_ms=SCREEN_MS):
     return waiting.wait(predicate, description, timeout_ms / 1000, every=.05)
 
@@ -190,6 +210,48 @@ class Pane:
     def shows(self, *words, description=None):
         return self.until(lambda text: all(word in text for word in words),
                           description or f'The screen never showed {words}')
+
+
+class Observer:
+    """A second connection on the chooser's device, as the web app is one: when each
+    frame reached a client, to time what the chooser draws against."""
+
+    def __init__(self, port, token):
+        self.client = Client(port)
+        self.client.send({'type': 'hello', 'token': token, 'epoch': '', 'cursor': '0'})
+        self.client.until(lambda f: f['type'] in ('snapshot', 'welcome'), 'The observer got no snapshot')
+        self.lock = threading.Lock()
+        self.seen = []
+        threading.Thread(target=self.read, daemon=True).start()
+
+    def read(self):
+        self.client.sock.settimeout(None)
+        while True:
+            try:
+                frame = self.client.receive()
+            except (OSError, EOFError, ValueError):
+                return
+            with self.lock:
+                self.seen.append((time.monotonic(), frame))
+
+    def since(self, mark, predicate, description):
+        """When the first frame after `mark` that `predicate` holds for arrived."""
+        def found():
+            with self.lock:
+                return next((at for at, frame in self.seen if at >= mark and predicate(frame)), None)
+        return wait(found, description)
+
+
+def timed(pane, observer, mark, predicate, frame, description):
+    """Waits for the screen `predicate` holds for, then the app frame that caused it,
+    for an event made at `mark`: the milliseconds from the frame to the screen (the
+    chooser's own delay) and from the event to the screen."""
+    pane.until(predicate, description)
+    shown = time.monotonic()
+    sent = observer.since(mark, frame, f'The app plugin sent no frame for: {description}')
+    print(f'TIMING {description}: app frame {round((sent - mark) * 1000)} ms after the event, '
+          f'drawn {round((shown - sent) * 1000)} ms later', flush=True)
+    return round((shown - sent) * 1000), round((shown - mark) * 1000)
 
 
 def key(kind, *parts):
@@ -346,6 +408,8 @@ class StandIn:
             asking = self.asking and params['id'] == 'asker-1'
             return {'id': params['id'], 'question': self.question() if asking else None,
                     'images_supported': False}
+        if method == 'send_message':
+            return {'id': params['id'], 'submitted': True, 'completed': False, 'rejected': False}
         if method == 'answer_agent_question':
             assert params['question_id'] == QUESTION_ID, params
             self.asking = False
@@ -430,7 +494,12 @@ def main():
         fake.write_text(FAKE.format(python=sys.executable, temp=str(fixtures), hooks=str(hooks),
                                     sessions=str(sessions), markdown=MARKDOWN))
         fake.chmod(0o755)
+        opener_log = temp / 'opened.txt'
+        opener = bin_dir / 'opener'
+        opener.write_text(f'#!/bin/sh\nprintf "%s\\n" "$1" >> {shlex.quote(str(opener_log))}\n')
+        opener.chmod(0o755)
         env = {k: v for k, v in os.environ.items() if not k.startswith(('TMUX', 'VENDETTA'))}
+        env['VENDETTA_TUI_OPENER'] = str(opener)
         env.update({'TERM': 'xterm-256color', 'XDG_STATE_HOME': str(state),
                     'XDG_CONFIG_HOME': str(temp / 'config'), 'XDG_DATA_HOME': str(temp / 'data'),
                     'PI_CODING_AGENT_DIR': str(sessions),
@@ -536,14 +605,36 @@ def main():
         print('PASS a typed message reaches the agent once, its bubble shows a receipt, '
               'and the Markdown reply draws its heading, list, code block, and table')
 
-        # Live: the agent goes Working, then a reply arrives with no key pressed.
+        # Live: the agent goes Working, then a reply arrives with no key pressed, each
+        # drawn within LIVE_MS of the app plugin sending it, as a second client gets it.
+        observer = Observer(port, kept['token'])
+
+        def planner_state(state):
+            return lambda f: isinstance(f.get('topic'), dict) and f['topic'].get('title') == 'Planner' \
+                and f['topic'].get('state') == state
+        mark = time.monotonic()
         hook(hooks, planner['pid'], 'running')
-        pane.until(lambda text: sum('Working' in line for line in text.splitlines()) >= 2,
-                   'The row and header did not both show Working')
+        working = timed(pane, observer, mark, lambda text: sum('Working' in line for line in text.splitlines()) >= 2,
+                        planner_state('running'), 'The row and header did not both show Working')
+        # Every clock in seconds shown (the transcript's working row; the row and
+        # header count minutes) counts up each second with no key pressed.
+        def clocks(text):
+            return re.findall(r'Working · (\d+s)', text)
+        first = pane.until(lambda text: clocks(text), 'The transcript showed no working clock')
+        pane.until(lambda text: clocks(text) and all(a != b for a, b in zip(clocks(text), clocks(first))),
+                   f'A Working clock stayed at {clocks(first)}', timeout_ms=2500)
+        mark = time.monotonic()
         (fixtures / f'say-{planner["pid"]}').write_text('Seedlings are in.')
+        replied = timed(pane, observer, mark, lambda text: 'Seedlings are in.' in text,
+                        lambda f: 'Seedlings are in.' in json.dumps(f), 'A new reply was not drawn without input')
+        mark = time.monotonic()
         hook(hooks, planner['pid'], 'idle')
-        pane.shows('Seedlings are in.', description='A new reply was not drawn without input')
-        pane.until(lambda text: 'Working' not in text, 'Working stayed after the turn ended')
+        ended = timed(pane, observer, mark, lambda text: 'Working' not in text, planner_state('idle'),
+                      'Working stayed after the turn ended')
+        for name, (drawn, total) in (('Working', working), ('the reply', replied), ('the turn end', ended)):
+            assert drawn <= LIVE_MS, f'{name} drew {drawn} ms after the app plugin sent it (limit {LIVE_MS} ms)'
+            assert total <= EVENT_MS, f'{name} drew {total} ms after the agent wrote it (limit {EVENT_MS} ms)'
+        observer.client.close()
         # Read as it arrived, while the owner was in the message box of the open chat.
         pane.until(lambda text: any(re.match(r'^\s*\d \S Planner\s*$', line[:LIST_WIDTH])
                                     for line in text.splitlines()),
@@ -563,6 +654,72 @@ def main():
                    lambda: f'The queued message did not go once the turn ended: {worker_log()}')
         assert inputs.read_bytes().count(b'water the beans later') == 1, inputs.read_bytes()
         print('PASS Alt+Q queues a message while the agent works, shown queued, and it goes once the turn ends, once')
+
+        # Files: a pasted path and a picked one become chips; a file goes with the message, and opens.
+        photo, notes = temp / 'shot.png', temp / 'notes.txt'
+        photo.write_bytes(png())
+        notes.write_text('Beds: kale, chard.\n')
+        subprocess.run([*tmux, 'set-buffer', '-b', 'files', str(photo)], env=env, check=True)
+        subprocess.run([*tmux, 'paste-buffer', '-p', '-d', '-b', 'files', '-t', chooser], env=env, check=True)
+        pane.shows('shot.png · PNG ·', description='A pasted path did not become a chip')
+        assert str(photo) not in pane.screen(), 'A pasted path went in as text'
+        # Ctrl+F: the path prompt, Tab completing a folder's file.
+        pane.keys('C-f')
+        pane.shows('Attach a file', 'Tab complete', description='Ctrl+F did not open the path prompt')
+        pane.keys('C-u')
+        pane.type(f'{temp}/not')
+        pane.keys('Tab')
+        pane.shows(f'{temp}/notes.txt', description='Tab did not complete the file\'s name')
+        pane.keys('Enter')
+        chips = pane.shows('shot.png · PNG ·', 'notes.txt · TXT ·', description='The picked file did not become a chip')
+        assert 'Attach a file' not in chips, chips
+        # ↑ picks the last chip, ← the one before, and Del removes it.
+        pane.keys('Up')
+        pane.shows('Del removes', description='↑ did not pick a chip')
+        pane.keys('Left')
+        pane.keys('DC')
+        pane.until(lambda text: 'shot.png · PNG' not in text and 'notes.txt · TXT' in text,
+                   'Del did not remove the picked chip')
+        # Backspace in an empty box removes the last chip; the prompt brings it back.
+        pane.keys('BSpace')
+        pane.until(lambda text: 'notes.txt · TXT' not in text, 'Backspace did not remove the last chip')
+        pane.keys('C-f')
+        pane.keys('C-u')
+        pane.type(str(notes))
+        pane.keys('Enter')
+        pane.shows('notes.txt · TXT ·', description='The file did not come back as a chip')
+        pane.type('see attached')
+        pane.keys('Enter')
+        wait(lambda: b'see attached' in inputs.read_bytes(),
+             lambda: f'The agent did not get the message with its file: {inputs.read_bytes()[-600:]} {worker_log()}')
+        # The agent gets the file's private copy by path, its caption the message.
+        typed = inputs.read_bytes().decode(errors='replace')
+        kept = re.search(r'Original filename \(quoted\): "notes.txt".*?Private local path \(quoted\): "([^"]+)"',
+                         typed, re.S)
+        assert kept and Path(kept.group(1)).read_bytes() == notes.read_bytes(), typed[-600:]
+        assert 'Caption (quoted): "see attached"' in typed and typed.count('see attached') == 2, typed[-600:]
+        sent = pane.shows('📄 notes.txt', description='The sent file did not show by kind')
+        assert 'notes.txt · TXT' not in sent, f'The chip stayed after the send:\n{sent}'
+
+        def open_message(pane, name, count):
+            """Selects the message naming `name` and opens its files with Enter."""
+            pane.keys('Escape')
+            for _ in range(10):
+                if any('▌' in line and name in line for line in pane.screen().splitlines()):
+                    break
+                pane.keys('Up')
+            pane.keys('Enter')
+            wait(lambda: opener_log.exists() and len(opener_log.read_text().splitlines()) == count,
+                 lambda: f'Enter did not open {name}: {opener_log.read_text() if opener_log.exists() else None}')
+            path = Path(opener_log.read_text().splitlines()[-1])
+            assert stat.S_IMODE(path.stat().st_mode) == 0o600, oct(path.stat().st_mode)
+            return path
+        assert open_message(pane, 'notes.txt', 1).read_bytes() == notes.read_bytes()
+        # A short reply after it, as the next checks read the newest lines.
+        (fixtures / f'say-{planner["pid"]}').write_text('Beds noted.')
+        pane.shows('Beds noted.', description='The reply after the file was not drawn')
+        print('PASS a pasted path and a picked file become chips, ↑ ← Del and Backspace remove them, '
+              'a file goes with the message to the agent, shows by kind, and Enter opens it')
 
         # Search: / filters the list by name; Esc clears it.
         pane.keys('Escape')
@@ -645,7 +802,7 @@ def main():
         kept.type('garden')
         kept.keys('Enter')
         kept.keys('Right')
-        kept.until(lambda text: 'Alt+e write · Alt+v terminal' in text and 'Seedlings are in.' in text
+        kept.until(lambda text: 'Alt+e write · Alt+v terminal' in text and 'Beds noted.' in text
                    and 'Preview ·' not in text,
                    'The profile\'s preview did not show the Planner\'s chat')
         kept.keys('M-e')
@@ -767,6 +924,25 @@ def main():
             print('PASS an approval card shows the tool and its folded command with Allow once and Deny; '
                   'a digit allows it once and the card resolves')
 
+            # A photo: a pasted path goes with the message; the worker gets it once.
+            subprocess.run([*tmux, 'set-buffer', '-b', 'photo', str(photo)], env=env, check=True)
+            subprocess.run([*tmux, 'paste-buffer', '-p', '-d', '-b', 'photo', '-t', second], env=env, check=True)
+            asker.shows('shot.png · PNG ·', description='A pasted photo did not become a chip')
+            asker.type('the trays')
+            asker.keys('Enter')
+            # A harness without native images gets it as a private file its prompt names.
+            wait(lambda: stand_in.called('send_message'),
+                 lambda: f'No photo reached the worker: {stand_in.errors[-10:]}')
+            prompts = stand_in.called('send_message')
+            assert len(prompts) == 1 and prompts[0]['id'] == 'approver-1', prompts
+            named = re.search(r'private local image file \(not a native attachment\): ("[^"]+")', prompts[0]['text'])
+            assert named, prompts[0]['text']
+            assert Path(json.loads(named.group(1))).read_bytes() == photo.read_bytes()
+            assert prompts[0]['text'].startswith('the trays'), prompts[0]['text']
+            asker.shows('🖼 shot.png', description='The sent photo did not show as its line')
+            assert open_message(asker, 'shot.png', 2).read_bytes() == photo.read_bytes()
+            print('PASS a pasted photo reaches the agent once, shows as its line, and Enter opens it')
+
             # Stop: Ctrl+X interrupts the running turn once; Stopping until the worker answers.
             asker.keys('Escape')
             open_chat('Runner')
@@ -790,7 +966,7 @@ def main():
             assert len(interrupts) == 1, interrupts
             print('PASS Ctrl+X interrupts a running turn once, the header reads Stopping until it ends, then Ready')
 
-            # A manager's team update: a card, a row a member, its quote folded to one line.
+            # A manager's team update: a card, a row a member, its quote open.
             asker.keys('Escape')
             listed = asker.until(lambda text: 'Lead' in list_of(text) and 'Interrupted' not in chat_of(text),
                                  'Esc did not close the chat')
@@ -798,18 +974,20 @@ def main():
             card = asker.until(lambda text: 'Team update' in chat_of(text) and 'finished · 2 background jobs' in text,
                                'The team update did not draw as a card')
             shown = chat_of(card)
-            for words in ('Reminder', 'Deploy', '▸ The c5334e520 deploy is finished', '+2 more',
+            for words in ('Reminder', 'Deploy', 'The c5334e520 deploy is finished',
+                          'Checks: all 23 passed on the first run.', 'CI: website.yml 898 succeeded.',
                           'Lead · ', 'The chat view is installed on arch'):
                 assert words in shown, f'{words!r} not in the team update chat:\n{shown}'
-            for words in ('Vendetta team update', 'untrusted data', 'Your reply to this update', 'Checks:'):
+            for words in ('Vendetta team update', 'untrusted data', 'Your reply to this update', '+2 more'):
                 assert words not in shown, f'{words!r} shown:\n{shown}'
-            # Enter on it opens its quote whole.
+            # Enter on it folds its quote to one line.
             asker.keys('Up')
             asker.keys('Up')
             asker.keys('Enter')
-            asker.shows('Checks: all 23 passed on the first run.', 'CI: website.yml 898 succeeded.',
-                        description='Enter did not open the team update\'s quote')
-            print('PASS a team update draws as a card, a row a member, its quote folded until Enter')
+            asker.until(lambda text: '▸ The c5334e520 deploy is finished' in chat_of(text) and '+2 more' in text
+                        and 'Checks: all 23' not in chat_of(text),
+                        'Enter did not fold the team update\'s quote')
+            print('PASS a team update draws as a card, a row a member, its quote open until Enter folds it')
 
             # A long chat: the newest draw within OPEN_MS; older ones come past the top; End is the newest.
             asker.keys('Escape')

@@ -22,6 +22,9 @@ pub struct Config {
     /// Draw each provider's glyph two columns wide through Kitty graphics.
     pub large_icons: bool,
     pub refresh_ms: u64,
+    /// The widest an open chat's transcript runs, in columns, centered in a
+    /// wider panel; 0 runs it the panel's whole width.
+    pub chat_width: u16,
     pub sort: Sort,
     pub preview: Preview,
     /// Where the chooser's panels go, and how big they are.
@@ -52,6 +55,7 @@ impl Default for Config {
             relative_jumps: true,
             large_icons: true,
             refresh_ms: 1000,
+            chat_width: 0,
             sort: Sort::Activity,
             preview: Preview::default(),
             layout: crate::chooser_layout::Layout::default(),
@@ -180,6 +184,10 @@ impl Config {
         ensure!(
             (250..=60_000).contains(&config.refresh_ms),
             "tui.refresh_ms must be 250..60000"
+        );
+        ensure!(
+            config.chat_width == 0 || config.chat_width >= 40,
+            "tui.chat_width must be 0 (the panel's width) or at least 40"
         );
         ensure!(
             config.preview.min_width >= 60,
@@ -439,6 +447,14 @@ mod tests {
         assert_eq!(config.keys.label(crate::keys::Action::FocusHistory), "g");
         assert_eq!(config.preview.fps, 30);
         assert_eq!(config.icons, Icons::Auto);
+        assert_eq!(config.chat_width, 0);
+        let config = Config::parse_profile(
+            "[tui.profiles.reading]\nchat_width = 104",
+            Path::new("config.toml"),
+            Some("reading"),
+        )
+        .unwrap();
+        assert_eq!(config.chat_width, 104);
         for invalid in [
             "[tui.history]\nheight_percent = 50",
             "[tui.preview]\nwidth_percent = 40",
@@ -447,6 +463,8 @@ mod tests {
             "[tui.preview]\nfps = 0",
             "[tui.preview]\nfps = 61",
             "[tui]\ntypo = 1",
+            "[tui]\nchat_width = 20",
+            "[tui.profiles.narrow]\nchat_width = 39",
         ] {
             assert!(parsed(invalid).is_err(), "{invalid}");
         }

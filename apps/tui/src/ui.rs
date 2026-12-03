@@ -958,6 +958,8 @@ struct App {
     help_max_scroll: u16,
     icons: IconSet,
     large_icons: LargeIcons,
+    /// Kitty graphics, once checked: chats draw photos inline with them.
+    graphics: Option<crate::graphics::Graphics>,
     config: Config,
     error: String,
     preview: Option<Preview>,
@@ -1374,6 +1376,7 @@ impl App {
             // `run` reads the fonts, or what it remembers of them.
             icons: IconSet::with_ranges(config.icons, Vec::new()),
             large_icons: LargeIcons::new(),
+            graphics: None,
             config,
             error: String::new(),
             preview: None,

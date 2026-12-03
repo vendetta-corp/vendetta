@@ -61,6 +61,9 @@ pub(crate) fn agent_scan() -> Duration {
 }
 /// Transcript lookups walk provider directories; retry misses slowly.
 const RESOLVE_RETRY: Duration = Duration::from_secs(10);
+/// A running agent's missing transcript is looked up sooner: its turn is
+/// writing one, and each reply in it waits on the lookup.
+const RESOLVE_RUNNING: Duration = Duration::from_secs(1);
 
 struct Subscriber {
     topics: HashSet<Topic>,
@@ -2687,6 +2690,9 @@ struct Transcript {
     session_id: String,
     path: Option<PathBuf>,
     resolved: Instant,
+    /// The agent's state at the last lookup: a turn starting may have made
+    /// the transcript a lookup missed.
+    state: String,
     stamp: Option<(u64, u64, i64, i64)>,
 }
 
@@ -3143,19 +3149,34 @@ fn scan_agents(
                 session_id: String::new(),
                 path: None,
                 resolved: Instant::now(),
+                state: String::new(),
                 stamp: None,
             });
+        let state = agent["state"].as_str().unwrap_or_default();
         if transcript.session_id != session_id
-            || transcript.path.is_none() && transcript.resolved.elapsed() >= RESOLVE_RETRY
+            || transcript.path.is_none() && resolve_again(transcript, state)
         {
             transcript.session_id = session_id.to_owned();
             transcript.resolved = Instant::now();
+            transcript.state = state.to_owned();
             transcript.path = transcript_path(key, provider, session_id);
         }
         if transcript.path.is_none() {
             transcript.path = located(key, session_id);
         }
     }
+}
+
+/// Whether a transcript no lookup found yet is looked up again: once the
+/// agent's state changes, as when the turn that writes it starts, each
+/// [`RESOLVE_RUNNING`] while it runs, and each [`RESOLVE_RETRY`] otherwise.
+fn resolve_again(transcript: &Transcript, state: &str) -> bool {
+    let every = if state == "running" {
+        RESOLVE_RUNNING
+    } else {
+        RESOLVE_RETRY
+    };
+    transcript.state != state || transcript.resolved.elapsed() >= every
 }
 
 /// Transcripts the harnesses found for live agents, by process key: the
