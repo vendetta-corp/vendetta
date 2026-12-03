@@ -59,6 +59,8 @@ pub(crate) enum ChatAction {
     Bottom,
     SelectPrevious,
     SelectNext,
+    /// Read the open chat's history again after its read failed.
+    RetryHistory,
 }
 
 use ChatAction::*;
@@ -127,6 +129,12 @@ const TERMINAL: &[(&str, ChatAction, &str, &[&str])] = &[
     ("scrollDown", ScrollDown, "Scroll down", &["PageDown"]),
     ("top", Top, "Oldest message", &["Home"]),
     ("bottom", Bottom, "Newest message", &["End"]),
+    (
+        "retryHistory",
+        RetryHistory,
+        "Load a chat's history again after it failed",
+        &["Ctrl+r"],
+    ),
 ];
 
 /// A key as pressed: a typed letter's case is its Shift.
@@ -496,6 +504,11 @@ impl ChatKeys {
             .iter()
             .find(|(_, keys)| keys.contains(&key))
             .map(|(action, _)| *action)
+    }
+
+    /// The action's first key, as help shows it.
+    pub(crate) fn label(&self, action: ChatAction) -> Option<String> {
+        self.labels(action).into_iter().next()
     }
 
     fn labels(&self, action: ChatAction) -> Vec<String> {

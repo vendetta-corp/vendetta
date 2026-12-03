@@ -444,3 +444,71 @@ fn chords_act_from_the_message_box_and_plain_keys_type() {
         Outcome::Terminal { .. }
     ));
 }
+
+/// The sync fixture's snapshot with t1's history `failed`; `messages` false
+/// drops t1's messages, as a chat whose read failed before any arrived.
+fn failed_history(messages: bool) -> ChatView {
+    let mut snapshot = fixture("sync.json")[0].clone();
+    for topic in snapshot["topics"].as_array_mut().unwrap() {
+        if topic["id"] == "t1" {
+            topic["history"] = json!("failed");
+        }
+    }
+    if !messages {
+        snapshot["messages"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|m| m["topic"] != "t1");
+    }
+    let mut view = view(&[snapshot]);
+    press(&mut view, KeyCode::Char('2'));
+    assert_eq!(view.model.open.as_deref(), Some("t1"));
+    view.model.outbox.clear();
+    view
+}
+
+#[test]
+fn a_chat_whose_history_failed_says_so_with_retry_never_empty() {
+    let mut view = failed_history(false);
+    let screen = drawn(&mut view, 120, 30).join("\n");
+    assert!(
+        screen.contains("Couldn't load this chat's history  Ctrl+R Retry"),
+        "{screen}"
+    );
+    assert!(!screen.contains("No messages"), "{screen}");
+    // Above the messages it has.
+    let mut view = failed_history(true);
+    let lines = drawn(&mut view, 120, 30);
+    let note = lines
+        .iter()
+        .position(|l| l.contains("Couldn't load this chat's history"))
+        .expect("the note");
+    let message = lines
+        .iter()
+        .position(|l| l.contains("Looking"))
+        .expect("a message");
+    assert!(note < message, "{lines:#?}");
+}
+
+#[test]
+fn retry_sends_retry_history_and_retrying_reads_loading_history() {
+    let mut view = failed_history(false);
+    view.key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL));
+    assert_eq!(
+        view.model.outbox,
+        [json!({"type": "retry_history", "topic": "t1"})]
+    );
+    view.model.apply(Incoming::Frame(json!({
+        "type": "topic", "seq": 11,
+        "topic": {"created_ms": 1700000000000u64, "ephemeral": false, "group": "g1", "id": "t1",
+            "kept": false, "manager": false, "master": false, "muted": false, "read": "0",
+            "reload_pending": false, "state": "running", "title": "Fix it", "history": "retrying"},
+    })));
+    let screen = drawn(&mut view, 120, 30).join("\n");
+    assert!(screen.contains("Loading history"), "{screen}");
+    assert!(!screen.contains("Couldn't load"), "{screen}");
+    // Only a failed chat retries.
+    view.model.outbox.clear();
+    view.key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL));
+    assert!(view.model.outbox.is_empty());
+}
