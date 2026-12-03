@@ -264,6 +264,10 @@ pub(crate) struct State {
     stopping: HashMap<String, i64>,
     /// Each chat's agent on an older build of its harness.
     stale_builds: HashMap<String, vendetta_protocol::StaleBuild>,
+    /// The chats whose history could not be read, or is read again at Retry.
+    history: HashMap<String, wire::TopicHistory>,
+    /// The chats whose Retry the router has not taken yet.
+    history_retries: Vec<String>,
     /// When auto-delete will remove each chat's stopped conversation, as the
     /// router last reported it.
     deletes: HashMap<String, i64>,
@@ -458,6 +462,8 @@ impl Hub {
                 turns: HashMap::new(),
                 stopping: HashMap::new(),
                 stale_builds: HashMap::new(),
+                history: HashMap::new(),
+                history_retries: Vec::new(),
                 deletes: HashMap::new(),
                 sandboxes: HashMap::new(),
                 topic_workers: HashMap::new(),

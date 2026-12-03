@@ -1255,6 +1255,13 @@ pub trait Transport: Send {
     ) -> Result<()> {
         Ok(())
     }
+    /// A chat's history could not be read (`failed`), or was read: the app
+    /// says so in the chat and offers Retry.
+    fn history_failed(&mut self, _destination: &Destination, _failed: bool) {}
+    /// The chats whose owner asked to read their history again now.
+    fn take_history_retries(&mut self) -> Vec<Destination> {
+        Vec::new()
+    }
     /// Live display of a running agent's tool calls in flight, oldest first.
     fn show_tools(&mut self, _destination: &Destination, _tools: &[app_wire::ToolCall]) {}
     /// Live display of an agent's subagents its harness lists as working,

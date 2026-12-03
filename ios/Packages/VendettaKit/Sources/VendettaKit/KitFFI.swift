@@ -6725,6 +6725,10 @@ public struct KitTopic {
      * `wire::StaleBuild` as JSON, while its agent runs an older build.
      */
     public var staleBuild: String?
+    /**
+     * "failed" while its history could not be read, "retrying" after Retry.
+     */
+    public var history: String?
     public var deletesMs: Int64?
     public var sandbox: String?
     public var worker: String?
@@ -6753,7 +6757,10 @@ public struct KitTopic {
          */subagents: String?, pins: [KitPin], muted: Bool, kept: Bool, reloadPending: Bool, staleMs: Int64?, limitResetsMs: Int64?, backgroundJobs: UInt32?, backgroundSinceMs: Int64?, turnStartedMs: Int64?, stoppingMs: Int64?, 
         /**
          * `wire::StaleBuild` as JSON, while its agent runs an older build.
-         */staleBuild: String?, deletesMs: Int64?, sandbox: String?, worker: String?, checkout: String?, declared: String?, shared: String?, shares: String?, 
+         */staleBuild: String?, 
+        /**
+         * "failed" while its history could not be read, "retrying" after Retry.
+         */history: String?, deletesMs: Int64?, sandbox: String?, worker: String?, checkout: String?, declared: String?, shared: String?, shares: String?, 
         /**
          * The wire `Start`, as JSON; `start_view` words it.
          */start: String?, 
@@ -6787,6 +6794,7 @@ public struct KitTopic {
         self.turnStartedMs = turnStartedMs
         self.stoppingMs = stoppingMs
         self.staleBuild = staleBuild
+        self.history = history
         self.deletesMs = deletesMs
         self.sandbox = sandbox
         self.worker = worker
@@ -6879,6 +6887,9 @@ extension KitTopic: Equatable, Hashable {
         if lhs.staleBuild != rhs.staleBuild {
             return false
         }
+        if lhs.history != rhs.history {
+            return false
+        }
         if lhs.deletesMs != rhs.deletesMs {
             return false
         }
@@ -6937,6 +6948,7 @@ extension KitTopic: Equatable, Hashable {
         hasher.combine(turnStartedMs)
         hasher.combine(stoppingMs)
         hasher.combine(staleBuild)
+        hasher.combine(history)
         hasher.combine(deletesMs)
         hasher.combine(sandbox)
         hasher.combine(worker)
@@ -6983,6 +6995,7 @@ public struct FfiConverterTypeKitTopic: FfiConverterRustBuffer {
                 turnStartedMs: FfiConverterOptionInt64.read(from: &buf), 
                 stoppingMs: FfiConverterOptionInt64.read(from: &buf), 
                 staleBuild: FfiConverterOptionString.read(from: &buf), 
+                history: FfiConverterOptionString.read(from: &buf), 
                 deletesMs: FfiConverterOptionInt64.read(from: &buf), 
                 sandbox: FfiConverterOptionString.read(from: &buf), 
                 worker: FfiConverterOptionString.read(from: &buf), 
@@ -7021,6 +7034,7 @@ public struct FfiConverterTypeKitTopic: FfiConverterRustBuffer {
         FfiConverterOptionInt64.write(value.turnStartedMs, into: &buf)
         FfiConverterOptionInt64.write(value.stoppingMs, into: &buf)
         FfiConverterOptionString.write(value.staleBuild, into: &buf)
+        FfiConverterOptionString.write(value.history, into: &buf)
         FfiConverterOptionInt64.write(value.deletesMs, into: &buf)
         FfiConverterOptionString.write(value.sandbox, into: &buf)
         FfiConverterOptionString.write(value.worker, into: &buf)

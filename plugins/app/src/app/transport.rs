@@ -1002,6 +1002,21 @@ impl Transport for App {
         self.show_tools(destination, tools)
     }
 
+    fn history_failed(&mut self, destination: &Destination, failed: bool) {
+        let mut state = self.hub.lock();
+        let Ok(Some(topic)) = Self::check(&state, destination) else {
+            return;
+        };
+        if state.set_history_failed(&topic, failed) {
+            drop(state);
+            self.hub.changed.notify_all();
+        }
+    }
+
+    fn take_history_retries(&mut self) -> Vec<Destination> {
+        self.hub.lock().take_history_retries()
+    }
+
     fn show_subagents(&mut self, destination: &Destination, subagents: &[wire::Subagent]) {
         self.show_subagents(destination, subagents)
     }

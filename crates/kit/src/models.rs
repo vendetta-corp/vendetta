@@ -190,6 +190,10 @@ pub struct Topic {
     /// state, never saved.
     #[serde(default)]
     pub stale_build: Option<wire::StaleBuild>,
+    /// Its history could not be read (`failed`: "Couldn't load this chat's
+    /// history" with Retry), or is read again. Live state, never saved.
+    #[serde(default)]
+    pub history: Option<wire::TopicHistory>,
     /// While it is exited and not kept, or ephemeral and idle.
     pub deletes_ms: Option<i64>,
     pub sandbox: Option<wire::AgentSandbox>,
@@ -259,6 +263,7 @@ impl Topic {
                 .filter(|_| state == AgentState::Running && topic.background.is_none()),
             stopping_ms: topic.stopping_ms,
             stale_build: topic.stale_build.clone(),
+            history: topic.history,
             deletes_ms: topic
                 .deletes_ms
                 .filter(|_| topic.ephemeral || (state == AgentState::Exited && !topic.kept)),

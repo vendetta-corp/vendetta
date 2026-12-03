@@ -1574,6 +1574,7 @@ impl Chat {
             topic.turn_started_ms = None;
             topic.stopping_ms = None;
             topic.stale_build = None;
+            topic.history = None;
         }
         serde_json::to_string(&state).unwrap_or_default()
     }
