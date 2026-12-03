@@ -1743,13 +1743,11 @@ impl ChatView {
                 } else {
                     (Some(body), None)
                 }
-            } else if open {
+            } else {
                 let [left, right] =
                     Layout::horizontal([Constraint::Percentage(36), Constraint::Min(20)])
                         .areas(body);
                 (Some(left), Some(right))
-            } else {
-                (Some(body), None)
             };
             self.list_area = list_area.unwrap_or_default();
             self.transcript_area = Rect::default();
@@ -1771,7 +1769,11 @@ impl ChatView {
                 );
             }
             if let Some(area) = chat_area {
-                self.draw_chat(frame, area, icons, now);
+                if open {
+                    self.draw_chat(frame, area, icons, now);
+                } else {
+                    self.draw_no_chat(frame, area);
+                }
             }
         }
         self.expire_toast(std::time::Instant::now());
@@ -1859,6 +1861,64 @@ impl ChatView {
             Focus::Chat => "↑↓ select · PgUp/PgDn scroll · Enter message · . actions · f find · y reply · 1–9 pick · Ctrl+O terminal · Esc close · ? keys".into(),
             Focus::List => "1–9 open · / search · n new · Ctrl+G agents · Ctrl+O terminal · ? keys".into(),
         }
+    }
+
+    /// Beside the list with no chat open: how to open one.
+    fn draw_no_chat(&self, frame: &mut Frame, area: Rect) {
+        // The shortest of each action's keys: Tab, not Alt+Shift+↓.
+        let label = |action| {
+            self.keys
+                .labels(action)
+                .into_iter()
+                .min_by_key(String::len)
+                .unwrap_or_default()
+        };
+        let lines = vec![
+            Line::styled(
+                "No chat open",
+                Style::default().fg(FG).add_modifier(Modifier::BOLD),
+            ),
+            Line::default(),
+            Line::styled(
+                format!(
+                    "1–9 opens a chat · {} the next needing you · {} a new agent",
+                    label(ChatAction::NextWaiting),
+                    label(ChatAction::NewAgent),
+                ),
+                Style::default().fg(MUTED),
+            ),
+        ];
+        let top = area.height.saturating_sub(lines.len() as u16) / 3;
+        frame.render_widget(
+            Paragraph::new(lines)
+                .alignment(ratatui::layout::Alignment::Center)
+                .wrap(Wrap { trim: true }),
+            Rect {
+                y: area.y + top,
+                height: area.height - top,
+                ..area
+            },
+        );
+    }
+
+    /// An open chat with nothing to show yet, as the apps say it.
+    fn empty_note(&self, topic: &Topic) -> Option<(String, String)> {
+        if topic.start.is_some() || topic.history.is_some() {
+            return None;
+        }
+        if self.model.unreachable(topic).is_some() {
+            let name = topic
+                .worker
+                .as_ref()
+                .map_or("Its worker", |w| w.name.as_str());
+            let why = if self.model.direct.is_some() {
+                "Its messages show once the coordinator is back."
+            } else {
+                "Its messages show once it links again."
+            };
+            return Some((format!("{name} can't be reached"), why.into()));
+        }
+        Some(("No messages yet".into(), "Send a prompt to start.".into()))
     }
 
     fn draw_chat(&mut self, frame: &mut Frame, area: Rect, icons: &IconSet, now: i64) {
@@ -2120,6 +2180,25 @@ impl ChatView {
         let height = area.height as usize;
         let end = lines.len().saturating_sub(scroll);
         let start = end.saturating_sub(height);
+        if lines.is_empty()
+            && !self.model.chat.has_older(Some(&topic.id))
+            && let Some((title, words)) = self.empty_note(topic)
+        {
+            let top = area.height.saturating_sub(2) / 3;
+            frame.render_widget(
+                Paragraph::new(vec![
+                    Line::styled(title, Style::default().fg(FG).add_modifier(Modifier::BOLD)),
+                    Line::styled(words, Style::default().fg(MUTED)),
+                ])
+                .alignment(ratatui::layout::Alignment::Center),
+                Rect {
+                    y: area.y + top,
+                    height: area.height - top,
+                    ..area
+                },
+            );
+            return;
+        }
         let mut shown: Vec<Line> = lines[start..end].to_vec();
         // Which transcript line each shown one is: none for a note.
         let mut origin: Vec<Option<usize>> = (start..end).map(Some).collect();
