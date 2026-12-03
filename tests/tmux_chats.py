@@ -519,6 +519,9 @@ def main():
         subprocess.run([*tmux, '-f', '/dev/null', 'new-session', '-d', '-s', 'home', '-c', str(home),
                         'sleep 900'], env=env, check=True)
         stack.callback(lambda: subprocess.run([*tmux, 'kill-server'], env=env, capture_output=True))
+        # Modified keys in xterm's form, which the chooser can't read: it must not ask for them.
+        subprocess.run([*tmux, 'set', '-s', 'extended-keys', 'on'], env=env, check=True)
+        subprocess.run([*tmux, 'set', '-s', 'extended-keys-format', 'xterm'], env=env, check=True)
         log = temp / 'worker.log'
         stack.enter_context(owned_worker.worker(BINARY, sock, config, env, log))
         rpc = owned_worker.Control(env, 'tmux-chats')
@@ -654,6 +657,77 @@ def main():
                    lambda: f'The queued message did not go once the turn ended: {worker_log()}')
         assert inputs.read_bytes().count(b'water the beans later') == 1, inputs.read_bytes()
         print('PASS Alt+Q queues a message while the agent works, shown queued, and it goes once the turn ends, once')
+
+        # Q: the queue dialog lists what waits; d removes one, and only the rest go.
+        hook(hooks, planner['pid'], 'running')
+        pane.until(lambda text: re.search(r'Planner\s+Working', text), 'The header did not show Working')
+        for text in ('thin the carrots', 'feed the worms'):
+            pane.type(text)
+            pane.keys('M-q')
+            pane.shows(f'Queued · {text}', description=f'{text!r} was not shown queued')
+        pane.keys('Escape')
+        pane.keys('Q')
+        pane.shows('SENT IN ORDER', '1. thin the carrots', '2. feed the worms',
+                   description='Q did not list the queue in order')
+        pane.keys('d')
+        pane.until(lambda text: '1. feed the worms' in text and 'thin the carrots' not in text,
+                   'd did not remove the selected queued message')
+        pane.keys('Escape')
+        pane.until(lambda text: 'SENT IN ORDER' not in text, 'Esc did not close the queue')
+        hook(hooks, planner['pid'], 'idle')
+        pane.until(lambda text: 'Answered: feed the worms' in text and 'Queued ·' not in text,
+                   lambda: f'The rest of the queue did not go once the turn ended: {worker_log()}')
+        assert b'thin the carrots' not in inputs.read_bytes(), 'A removed queued message went'
+        print('PASS Q lists the queue in order, d removes a message, and only the rest go once the turn ends')
+
+        # ↑ in an empty box brings back the last message sent; Alt+Enter starts a new line in a
+        # tmux reporting keys as xterm does; @ names another chat and the send carries its reference.
+        pane.keys('Enter')
+        before = pane.screen().count('feed the worms')
+        pane.keys('Up')
+        pane.until(lambda text: text.count('feed the worms') == before + 1, '↑ did not bring back the last message')
+        pane.keys('C-u')
+        pane.until(lambda text: text.count('feed the worms') == before, 'Ctrl+U did not clear the recalled text')
+        pane.type('line one')
+        pane.keys('M-Enter')
+        pane.type('line two ask @Err')
+        menu = pane.shows('Tab or Enter name it', description='@ did not offer the chats to name')
+        assert 'Errands' in chat_of(menu), menu
+        pane.keys('Tab')
+        pane.shows('@Errands', description='Tab did not name Errands')
+        pane.type('today')
+        written = chat_of(pane.screen())
+        assert any('line two ask @Errands today' in line and 'line one' not in line for line in written.splitlines()), \
+            f'Alt+Enter did not start a new line:\n{written}'
+        assert inputs.read_bytes().count(b'line one') == 0, 'Alt+Enter sent the message'
+        pane.keys('Enter')
+        wait(lambda: b'@Errands today' in inputs.read_bytes(),
+             lambda: f'The message naming Errands did not reach the agent: {worker_log()}')
+        typed = inputs.read_bytes().decode(errors='replace')
+        assert re.search(r'line one\s+line two ask @Errands today', typed), typed[-400:]
+        assert re.search(r'Vendetta references:\s+- @Errands: Vendetta agent', typed), typed[-600:]
+        pane.shows('Answered: line one', description='The reply to the mention did not draw')
+        print('PASS ↑ recalls the last message, Alt+Enter starts a line under xterm-format keys, '
+              'and @ names a chat whose reference reaches the agent')
+
+        # An unsent draft is kept: its row says so, it is in tui-drafts.json (0600), and it comes back.
+        pane.type('half a thought')
+        pane.keys('Escape')
+        pane.keys('Escape')
+        listed = pane.until(lambda text: 'Draft: half a thought' in list_of(text),
+                            'The row did not show the chat\'s draft')
+        drafts = state / 'vendetta' / 'tui-drafts.json'
+        wait(lambda: drafts.exists() and 'half a thought' in drafts.read_text(), 'The draft was not kept')
+        assert stat.S_IMODE(drafts.stat().st_mode) == 0o600, oct(drafts.stat().st_mode)
+        digit = next(re.search(r'\b(\d)\b', line).group(1) for line in list_of(listed).splitlines()
+                     if 'Planner' in line and re.search(r'\b\d\b', line))
+        pane.keys(digit)
+        pane.keys('Enter')
+        pane.until(lambda text: 'half a thought' in chat_of(text) and 'Draft:' not in text,
+                   'Reopening the chat did not bring back its draft')
+        pane.keys('C-u')
+        pane.until(lambda text: 'half a thought' not in text, 'Ctrl+U did not clear the draft')
+        print('PASS an unsent draft shows on its row, is kept 0600, and comes back when the chat opens')
 
         # Files: a pasted path and a picked one become chips; a file goes with the message, and opens.
         photo, notes = temp / 'shot.png', temp / 'notes.txt'
