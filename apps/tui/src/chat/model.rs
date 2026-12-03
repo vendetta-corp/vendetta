@@ -769,6 +769,13 @@ impl Model {
         self.chat.unread(Some(topic))
     }
 
+    /// Whether an interrupt of the chat's turn waits for Vendetta's answer.
+    pub(crate) fn interrupting(&self, topic: &str) -> bool {
+        self.requests
+            .values()
+            .any(|r| matches!(&r.kind, Pending::Interrupt(t) if t == topic))
+    }
+
     /// A chat's state as shown: none while out of reach.
     pub(crate) fn state_of(&self, topic: &Topic) -> Option<AgentState> {
         self.unreachable(topic).is_none().then_some(topic.state)
