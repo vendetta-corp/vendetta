@@ -8,76 +8,7 @@ use anyhow::{Result, bail, ensure};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::collections::BTreeMap;
 
-// replaced by vendetta_kit::keymap on merge
-mod kit {
-    /// One of the apps' actions, as `web/src/kit/keymap.ts` lists it.
-    pub struct Action {
-        pub id: &'static str,
-        pub label: &'static str,
-        pub group: &'static str,
-        pub keys: &'static [&'static str],
-    }
-
-    pub struct Fixed {
-        pub label: &'static str,
-        pub keys: &'static [&'static str],
-    }
-
-    macro_rules! actions {
-        ($(($id:literal, $label:literal, $group:literal, [$($key:literal),*])),* $(,)?) => {
-            pub const ACTIONS: &[Action] = &[$(Action { id: $id, label: $label, group: $group, keys: &[$($key),*] }),*];
-        };
-    }
-
-    actions! {
-        ("overview", "Overview", "Go to", ["O"]),
-        ("tasks", "Tasks", "Go to", ["T"]),
-        ("calendar", "Calendar", "Go to", ["C"]),
-        ("schedules", "Schedules", "Go to", ["R"]),
-        ("sharing", "Sharing", "Go to", ["E"]),
-        ("settings", "Settings", "Go to", ["S"]),
-        ("master", "Master", "Go to", ["M"]),
-        ("chats", "Chats", "Go to", ["L"]),
-        ("history", "History", "Go to", ["H"]),
-        ("tree", "Tree layout", "Go to", ["U"]),
-        ("projects", "Projects layout", "Go to", ["P"]),
-        ("back", "Back", "Go to", ["Backspace", "Alt+ArrowLeft"]),
-        ("searchChats", "Search chats", "Go to", ["/"]),
-        ("switcher", "Jump to a chat by name", "Go to", ["Mod+K"]),
-        ("newAgent", "New agent", "Chats", ["N"]),
-        ("selectAgents", "Select agents", "Chats", ["X"]),
-        ("markAllRead", "Mark all as read", "Chats", ["Shift+R"]),
-        ("talkToMaster", "Talk to Master", "Chats", ["V"]),
-        ("command", "Command", "Chats", ["K"]),
-        ("nextChat", "Next chat", "Chats", ["Alt+ArrowDown"]),
-        ("previousChat", "Previous chat", "Chats", ["Alt+ArrowUp"]),
-        ("listPages", "Rows past the ninth: a letter, then 1–9", "Lists", ["A", "B", "Q", "W", "Y", "Z"]),
-        ("focusComposer", "Message box", "This chat", ["Enter"]),
-        ("markRead", "Mark as read", "This chat", ["Alt+R"]),
-        ("sendDraft", "Send the message, from anywhere but a text box", "This chat", ["Shift+Enter"]),
-        ("closeChat", "Close the chat", "This chat", ["Escape"]),
-        ("cheatSheet", "Keyboard shortcuts", "Help", ["?"]),
-    }
-
-    pub const FIXED: &[Fixed] = &[
-        Fixed {
-            label: "Send",
-            keys: &["Enter"],
-        },
-        Fixed {
-            label: "New line, in the message box",
-            keys: &["Shift+Enter"],
-        },
-        Fixed {
-            label: "Add to queue",
-            keys: &["Mod+Enter"],
-        },
-        Fixed {
-            label: "Leave the message box",
-            keys: &["Escape"],
-        },
-    ];
-}
+use vendetta_kit::keymap::{self as kit, ActionId, Chord, Modifier};
 
 /// What a key does in the Chats view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -133,40 +64,40 @@ pub(crate) enum ChatAction {
 use ChatAction::*;
 
 /// The kit's actions by ID; `command` (voice) has no place in a terminal.
-const KIT: &[(&str, ChatAction)] = &[
-    ("overview", Overview),
-    ("tasks", Tasks),
-    ("calendar", Calendar),
-    ("schedules", Schedules),
-    ("sharing", Sharing),
-    ("settings", Settings),
-    ("master", Master),
-    ("chats", Chats),
-    ("history", History),
-    ("tree", Tree),
-    ("projects", Projects),
-    ("back", Back),
-    ("searchChats", SearchChats),
-    ("switcher", Switcher),
-    ("newAgent", NewAgent),
-    ("selectAgents", SelectAgents),
-    ("markAllRead", MarkAllRead),
-    ("talkToMaster", TalkToMaster),
-    ("nextChat", NextChat),
-    ("previousChat", PreviousChat),
-    ("focusComposer", FocusComposer),
-    ("markRead", MarkRead),
-    ("sendDraft", SendDraft),
-    ("closeChat", CloseChat),
-    ("cheatSheet", CheatSheet),
+const KIT: &[(ActionId, ChatAction)] = &[
+    (ActionId::Overview, Overview),
+    (ActionId::Tasks, Tasks),
+    (ActionId::Calendar, Calendar),
+    (ActionId::Schedules, Schedules),
+    (ActionId::Sharing, Sharing),
+    (ActionId::Settings, Settings),
+    (ActionId::Master, Master),
+    (ActionId::Chats, Chats),
+    (ActionId::History, History),
+    (ActionId::Tree, Tree),
+    (ActionId::Projects, Projects),
+    (ActionId::Back, Back),
+    (ActionId::SearchChats, SearchChats),
+    (ActionId::Switcher, Switcher),
+    (ActionId::NewAgent, NewAgent),
+    (ActionId::SelectAgents, SelectAgents),
+    (ActionId::MarkAllRead, MarkAllRead),
+    (ActionId::TalkToMaster, TalkToMaster),
+    (ActionId::NextChat, NextChat),
+    (ActionId::PreviousChat, PreviousChat),
+    (ActionId::FocusComposer, FocusComposer),
+    (ActionId::MarkRead, MarkRead),
+    (ActionId::SendDraft, SendDraft),
+    (ActionId::CloseChat, CloseChat),
+    (ActionId::CheatSheet, CheatSheet),
 ];
 
 /// Keys a terminal adds to the kit's, in the chooser's syntax.
-const ADDED: &[(&str, &[&str])] = &[
+const ADDED: &[(ActionId, &[&str])] = &[
     // Without extended keys a terminal sends Shift+Enter as Enter.
-    ("sendDraft", &["Ctrl+s"]),
-    ("nextChat", &["J"]),
-    ("previousChat", &["K"]),
+    (ActionId::SendDraft, &["Ctrl+s"]),
+    (ActionId::NextChat, &["J"]),
+    (ActionId::PreviousChat, &["K"]),
 ];
 
 /// The terminal's own actions: ID, label, default keys.
@@ -299,10 +230,32 @@ fn named(name: &str) -> Option<KeyCode> {
     })
 }
 
-/// Modifiers and a key joined by `+`; `kit` reads a letter as the kit
-/// writes it (`O` is o, `Shift+R` is R), else as the chooser does (`R` is
-/// Shift+r). Mod is Ctrl either way.
-fn parse(text: &str, kit: bool) -> Result<Key> {
+/// A key as the kit writes it (`O` is o, `Shift+R` is R, `Mod+K` is
+/// Ctrl+k, `Alt+ArrowDown`), read with the kit's grammar.
+fn from_kit(text: &str) -> Result<Key> {
+    let Chord { mods, key } =
+        kit::parse(text, false).ok_or_else(|| anyhow::anyhow!("Invalid kit shortcut {text:?}"))?;
+    let mut modifiers = KeyModifiers::empty();
+    for modifier in &mods {
+        modifiers |= match modifier {
+            Modifier::Mod | Modifier::Ctrl => KeyModifiers::CONTROL,
+            Modifier::Alt => KeyModifiers::ALT,
+            Modifier::Shift => KeyModifiers::SHIFT,
+            Modifier::Meta => KeyModifiers::SUPER,
+        };
+    }
+    let mut chars = key.chars();
+    let code = match (chars.next(), chars.next()) {
+        // A letter is lower-case unless Shift makes it upper case.
+        (Some(c), None) => KeyCode::Char(c.to_ascii_lowercase()),
+        _ => named(&key).ok_or_else(|| anyhow::anyhow!("Invalid kit shortcut {text:?}"))?,
+    };
+    Ok(Key::new(code, modifiers))
+}
+
+/// Modifiers and a key joined by `+`, as the chooser reads its own keys: a
+/// letter's case is its Shift (`R` is Shift+r); Mod is Ctrl.
+fn parse(text: &str) -> Result<Key> {
     let text = text.trim();
     let (mods, key) = match text.strip_suffix("++") {
         Some(rest) => (rest, "+"),
@@ -325,18 +278,7 @@ fn parse(text: &str, kit: bool) -> Result<Key> {
     }
     let mut chars = key.chars();
     let code = match (chars.next(), chars.next()) {
-        (Some(c), None) => {
-            let c = if kit && c.is_ascii_alphabetic() {
-                c.to_ascii_lowercase()
-            } else {
-                c
-            };
-            // A typed symbol's Shift is its own: `?` is `?`.
-            if kit && !c.is_ascii_alphanumeric() {
-                modifiers.remove(KeyModifiers::SHIFT);
-            }
-            KeyCode::Char(c)
-        }
+        (Some(c), None) => KeyCode::Char(c),
         _ => named(key).ok_or_else(|| anyhow::anyhow!("Invalid shortcut {text:?}"))?,
     };
     Ok(Key::new(code, modifiers))
@@ -393,8 +335,8 @@ impl ChatKeys {
     /// the terminal's own): `[]` unbinds one.
     pub(crate) fn new(overrides: &BTreeMap<String, Vec<String>>) -> Result<ChatKeys> {
         let known = |id: &str| {
-            id == "listPages"
-                || KIT.iter().any(|(kit, _)| *kit == id)
+            id == ActionId::ListPages.as_str()
+                || KIT.iter().any(|(kit, _)| kit.as_str() == id)
                 || TERMINAL.iter().any(|(own, ..)| *own == id)
         };
         for id in overrides.keys() {
@@ -403,7 +345,7 @@ impl ChatKeys {
         let owner = |id: &str| -> Result<Option<Vec<Key>>> {
             overrides
                 .get(id)
-                .map(|keys| keys.iter().map(|key| parse(key, false)).collect())
+                .map(|keys| keys.iter().map(|key| parse(key)).collect())
                 .transpose()
         };
         let mut bindings = Vec::new();
@@ -411,17 +353,17 @@ impl ChatKeys {
             let Some((_, chat)) = KIT.iter().find(|(id, _)| *id == action.id) else {
                 continue;
             };
-            let keys = match owner(action.id)? {
+            let keys = match owner(action.name)? {
                 Some(keys) => keys,
                 None => {
                     let mut keys: Vec<Key> = action
                         .keys
                         .iter()
-                        .map(|key| parse(key, true))
+                        .map(|key| from_kit(key))
                         .collect::<Result<_>>()?;
                     for (_, added) in ADDED.iter().filter(|(id, _)| *id == action.id) {
                         for key in *added {
-                            keys.push(parse(key, false)?);
+                            keys.push(parse(key)?);
                         }
                     }
                     keys
@@ -434,7 +376,7 @@ impl ChatKeys {
                 Some(keys) => keys,
                 None => defaults
                     .iter()
-                    .map(|key| parse(key, false))
+                    .map(|key| parse(key))
                     .collect::<Result<_>>()?,
             };
             bindings.push((*chat, keys));
@@ -461,11 +403,11 @@ impl ChatKeys {
                 }
             }
         }
-        let pages = match overrides.get("listPages") {
+        let pages = match overrides.get(ActionId::ListPages.as_str()) {
             Some(letters) => letters
                 .iter()
                 .map(|letter| {
-                    let key = parse(letter, false)?;
+                    let key = parse(letter)?;
                     match key.code {
                         KeyCode::Char(c) if key.modifiers.is_empty() && c.is_ascii_lowercase() => {
                             Ok(c)
@@ -475,11 +417,8 @@ impl ChatKeys {
                 })
                 .collect::<Result<Vec<char>>>()?,
             // The kit's letters, but one another key has: `y` replies here.
-            None => kit::ACTIONS
-                .iter()
-                .find(|action| action.id == "listPages")
-                .map(|action| action.keys)
-                .unwrap_or_default()
+            None => kit::action(ActionId::ListPages)
+                .keys
                 .iter()
                 .filter_map(|letter| letter.chars().next())
                 .map(|c| c.to_ascii_lowercase())
@@ -501,9 +440,7 @@ impl ChatKeys {
             }
         }
         let fixed = |keys: &[&str]| -> Vec<Key> {
-            keys.iter()
-                .map(|key| parse(key, false).expect("valid"))
-                .collect()
+            keys.iter().map(|key| parse(key).expect("valid")).collect()
         };
         let stop = bindings
             .iter()
@@ -574,7 +511,7 @@ impl ChatKeys {
     pub(crate) fn help(&self) -> Vec<(&'static str, String, Vec<String>)> {
         let mut out = Vec::new();
         for action in kit::ACTIONS {
-            if action.id == "listPages" {
+            if action.id == ActionId::ListPages {
                 out.push((
                     action.group,
                     "Open a row".to_owned(),
@@ -618,7 +555,7 @@ impl ChatKeys {
 pub(crate) fn id(action: ChatAction) -> &'static str {
     KIT.iter()
         .find(|(_, chat)| *chat == action)
-        .map(|(id, _)| *id)
+        .map(|(id, _)| id.as_str())
         .or_else(|| {
             TERMINAL
                 .iter()
@@ -654,13 +591,13 @@ mod tests {
         // Every kit action but voice's command has its keys.
         for action in kit::ACTIONS
             .iter()
-            .filter(|a| !["command", "listPages"].contains(&a.id))
+            .filter(|a| ![ActionId::Command, ActionId::ListPages].contains(&a.id))
         {
             let (_, chat) = KIT.iter().find(|(id, _)| *id == action.id).unwrap();
             assert!(
                 keys.labels(*chat).len() >= action.keys.len(),
                 "{}",
-                action.id
+                action.name
             );
         }
         let help = keys.help();
