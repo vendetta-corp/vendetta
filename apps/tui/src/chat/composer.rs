@@ -880,13 +880,19 @@ impl Composer {
         *self.shown.borrow_mut() = matches.iter().map(|&at| commands[at].0.clone()).collect();
         let width = usize::from(area.width);
         if matches.is_empty() {
-            if loading && self.query().is_some() && area.y > 0 {
+            if let Some(query) = self.query()
+                && area.y > 0
+            {
+                let words = if loading {
+                    "Loading commands…".to_owned()
+                } else if commands.is_empty() {
+                    "No commands in this chat".to_owned()
+                } else {
+                    format!("No command matches “/{query}”")
+                };
                 let rect = Rect::new(area.x, area.y - 1, area.width, 1);
                 frame.render_widget(Clear, rect);
-                frame.render_widget(
-                    Paragraph::new(Line::styled("Loading commands…", dim())),
-                    rect,
-                );
+                frame.render_widget(Paragraph::new(Line::styled(words, dim())), rect);
             }
             return;
         }
@@ -1411,8 +1417,11 @@ mod tests {
         // Before the chat's commands arrive.
         let shown = drawn(&composer, &[], true, 40, 6);
         assert_eq!(shown[3], "Loading commands…");
+        // A chat with none, or none matching, says so.
         let shown = drawn(&composer, &[], false, 40, 6);
-        assert!(shown.iter().all(|line| !line.contains("Loading")));
+        assert_eq!(shown[3], "No commands in this chat");
+        let shown = drawn(&composer, &[("help".into(), "Help".into())], false, 40, 6);
+        assert_eq!(shown[3], "No command matches “/c”");
     }
 
     #[test]
