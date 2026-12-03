@@ -296,7 +296,8 @@ owner's bubble: it has no delivery marks, receipt, or Resend, and is not among
 the owner's own messages. Clients show any `worker` one as Markdown, and a team
 update (text starting `Vendetta team update:`) one line per member: its title
 linking to its chat, the event, the reply's link, and the quote, without the
-preamble, provider, project, or conversation key the manager's copy carries.
+preamble, provider, project, or conversation key the manager's copy carries. A line
+whose wording they don't know shows as written, beside the members they can read.
 Without `origin`, the owner sent it, or no one knows.
 An agent-side alert or timer message (`alert` or `timer` set) in the root chat
 carries `origin` `{kind,name}` naming what sounded it: `process` (`name` its systemd

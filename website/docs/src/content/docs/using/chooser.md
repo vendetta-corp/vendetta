@@ -247,6 +247,9 @@ terminal pane shows its chat, with a line saying why.
 message box, as Chats draws them. Shift+Enter writes in it, Enter sends, Esc leaves
 the message box and then the chat, Alt+arrows scroll it, and a digit answers a
 question's or approval's button while you are in it. Alt+v again shows the terminal.
+Its title row names the agent, its state, and where it runs; its keys show dim under
+the transcript. A team update is a card, one row per member, each quoted reply cut to
+its first line until Enter on the selected update opens it.
 `[tui.preview] show = "chat"` shows the chat first.
 
 ### Profiles
