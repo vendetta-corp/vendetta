@@ -290,6 +290,12 @@ pub fn run(
     }
     if chats {
         app.show_chats();
+    } else if !app.config.exit_on_jump
+        || app.config.preview.show == crate::config::PreviewShow::Chat
+    {
+        // A chooser that stays open, or shows chats in its preview, links at
+        // once: its rows show what each agent's chat holds unread.
+        app.chats = Some(crate::chat::ChatView::new(&app.config, app.wake.clone()));
     }
     // Modified keys (Shift+Enter) only where they arrive in a form the
     // chooser reads: tmux's `extended-keys-format xterm` sends `CSI 27;…~`,

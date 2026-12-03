@@ -74,6 +74,11 @@ impl App {
             .map(|index| Line::from(marks(&self.history[*index])).width())
             .max()
             .unwrap_or(0);
+        let unread = self
+            .chats
+            .as_ref()
+            .map(|chats| chats.unread_by_conversation())
+            .unwrap_or_default();
         for (visible, index) in shown.iter().enumerate() {
             let row = self.history_offset + visible;
             let entry = &self.history[*index];
@@ -162,11 +167,21 @@ impl App {
                 spans.push(Span::styled(format!("{age:>3} "), MUTED));
                 tail.push_str(&detail);
             }
-            let room = rect
-                .width
-                .saturating_sub(Line::from(spans.clone()).width() as u16);
             // History lists every agent on its own, never beneath its manager.
             let conversation = self.conversation(entry);
+            let unread = Some(self.chat_unread(&unread, &conversation))
+                .filter(|count| *count > 0 && !entry.exited)
+                .map(|count| {
+                    Span::styled(
+                        format!("  {count}"),
+                        Style::default()
+                            .fg(crate::dialog::MAUVE)
+                            .add_modifier(ratatui::style::Modifier::BOLD),
+                    )
+                });
+            let room = rect.width.saturating_sub(
+                (Line::from(spans.clone()).width() + unread.as_ref().map_or(0, Span::width)) as u16,
+            );
             let member = self.teams.member_tag(&conversation);
             spans.extend(self.tagged(
                 (&clean(&place), &clean(&name), &clean(&tail)),
@@ -179,6 +194,7 @@ impl App {
                     Style::default()
                 },
             ));
+            spans.extend(unread);
             frame.render_widget(Paragraph::new(Line::from(spans)).style(style), rect);
         }
         if self.history_rows.is_empty() && !self.reading {
@@ -1100,6 +1116,12 @@ impl App {
         } else {
             HashMap::new()
         };
+        // Unread replies in each agent's chat, once Chats has its link.
+        let unread = self
+            .chats
+            .as_ref()
+            .map(|chats| chats.unread_by_conversation())
+            .unwrap_or_default();
         let count_icons: Vec<(&str, Color)> = STATES
             .iter()
             .map(|state| (state.icon(&self.icons), state.color()))
@@ -1550,12 +1572,27 @@ impl App {
                             });
                     let detail = clean(&detail);
                     let detail_width = crate::dialog::width(&detail);
+                    let unread = self
+                        .row_chat_key(row)
+                        .map(|key| self.chat_unread(&unread, &key))
+                        .filter(|count| *count > 0)
+                        .map(|count| {
+                            Span::styled(
+                                format!("  {count}"),
+                                Style::default()
+                                    .fg(crate::dialog::MAUVE)
+                                    .add_modifier(ratatui::style::Modifier::BOLD),
+                            )
+                        });
+                    let unread_width = unread.as_ref().map_or(0, Span::width);
                     let title_room = if detail.is_empty() {
                         usize::from(room)
                     } else {
                         usize::from(room).saturating_sub(detail_width + 2)
-                    };
+                    }
+                    .saturating_sub(unread_width);
                     badges.extend(title(title_room));
+                    badges.extend(unread);
                     if !detail.is_empty() {
                         let used = Line::from(badges.clone()).width();
                         let start = (used + 2)

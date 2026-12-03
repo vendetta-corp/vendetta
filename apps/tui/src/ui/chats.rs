@@ -63,6 +63,35 @@ impl App {
             .map(|agent| live_key(agent.provider.as_str(), agent.pid, &agent.session_id))
     }
 
+    /// The conversation key of `row`'s one agent: the worker's, else as
+    /// `list_agents` derives it.
+    pub(super) fn row_chat_key(&self, row: &Row) -> Option<String> {
+        if row.kind == Kind::Session || row.archive.is_some() {
+            return None;
+        }
+        self.row_conversation(row).or_else(|| {
+            let mut agents = row_agents(row, &self.panes, &self.unplaced);
+            match (agents.next(), agents.next()) {
+                (Some(agent), None) => Some(live_key(
+                    agent.provider.as_str(),
+                    agent.pid,
+                    &agent.session_id,
+                )),
+                _ => None,
+            }
+        })
+    }
+
+    /// Unread replies in the chat of the agent `key` names, from
+    /// `ChatView::unread_by_conversation`.
+    pub(super) fn chat_unread(&self, unread: &HashMap<String, usize>, key: &str) -> usize {
+        let own = self.chats.as_ref().and_then(ChatView::own_worker);
+        crate::chat::conversation_hashes(key, own)
+            .iter()
+            .find_map(|hash| unread.get(hash).copied())
+            .unwrap_or(0)
+    }
+
     /// `o` on an agent: its chat in the Chats view.
     pub(super) fn open_agent_chat(&mut self) {
         let Some(key) = self.selected_conversation().filter(|key| !key.is_empty()) else {

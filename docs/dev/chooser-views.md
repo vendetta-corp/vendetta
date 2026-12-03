@@ -23,6 +23,10 @@ chooser: [chooser.md](chooser.md); Chats: [chooser-chats.md](chooser-chats.md).
   chat. An agent in a sandbox, shared, or on another worker shows the screen the
   worker's `screen` reads (routed through the coordinator), once a second, labelled
   read-only; one in no pane anywhere shows its chat with the reason on one line.
+- Once Chats has its link, each agent's row and history entry shows its chat's unread
+  replies beside its title, as Chats' list does. A chooser that stays open
+  (`exit_on_jump = false`) or shows chats in its preview links at start; others when
+  Chats or the preview's chat first shows.
 - `[tui.profiles.NAME]` overrides `[tui]` (owner, 2026-12-03); every profile is
   checked whichever is chosen, and an unknown one is an error. `exit_on_jump = false`
   shows the jump's target and keeps the chooser open: only Abort (Ctrl+C) closes it.
