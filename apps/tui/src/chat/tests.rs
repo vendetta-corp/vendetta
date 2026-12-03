@@ -232,6 +232,29 @@ fn rename_and_delete_go_through_agents_requests_after_asking() {
 }
 
 #[test]
+fn in_the_list_rename_and_delete_act_on_the_selected_row_not_the_open_chat() {
+    let mut view = view(&fixture("sync.json")[..1]);
+    view.open_chat("t2");
+    press(&mut view, KeyCode::Left);
+    let t1 = view
+        .rows
+        .iter()
+        .position(|row| row.topic() == Some("t1"))
+        .unwrap();
+    view.selected = t1;
+    press(&mut view, KeyCode::F(2));
+    assert!(matches!(&view.dialog, Some(Dialog::Rename { topic, .. }) if topic == "t1"));
+    press(&mut view, KeyCode::Esc);
+    press(&mut view, KeyCode::Delete);
+    assert!(matches!(&view.dialog, Some(Dialog::Delete { topics }) if topics == &["t1"]));
+    press(&mut view, KeyCode::Esc);
+    // In the chat, they act on it.
+    view.focus = Focus::Chat;
+    press(&mut view, KeyCode::F(2));
+    assert!(matches!(&view.dialog, Some(Dialog::Rename { topic, .. }) if topic == "t2"));
+}
+
+#[test]
 fn the_view_hands_the_chooser_its_screens_and_new_agent() {
     let mut view = view(&fixture("sync.json")[..1]);
     assert_eq!(press(&mut view, KeyCode::Char('t')), Outcome::Tasks);
