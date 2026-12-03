@@ -473,3 +473,26 @@ fn a_removed_group_leaves_the_listing_and_its_chats_follow_their_topic_events() 
     chat.apply(&json!({"type": "group_removed", "seq": 4, "id": "g-none"}));
     assert_eq!(chat.state.groups.len(), 1);
 }
+
+#[test]
+fn known_keys_list_the_newest_messages_first_up_to_the_limit() {
+    let mut chat = Chat::new();
+    chat.apply(&json!({
+        "type": "snapshot", "epoch": "e", "seq": 1,
+        "topics": [{"id": "t1", "title": "A", "state": "idle", "read": "0", "created_ms": 5, "group": "g1",
+            "master": false, "manager": false, "muted": false, "kept": false, "ephemeral": false, "reload_pending": false}],
+        "messages": [
+            {"id": "1", "topic": "t1", "from": "agent", "ts": 10, "kind": "text", "text": "old", "format": "markdown", "same": ["k1"]},
+            {"id": "2", "topic": "t1", "from": "agent", "ts": 30, "kind": "text", "text": "new", "format": "markdown", "same": ["k3", "k4"]},
+            {"id": "3", "from": "agent", "ts": 20, "kind": "text", "text": "root", "format": "markdown", "same": ["k2"]}
+        ]
+    }));
+    assert_eq!(chat.known_keys(10), ["k3", "k4", "k2", "k1"]);
+    assert_eq!(chat.known_keys(3), ["k3", "k4", "k2"]);
+    let topic = chat.state.topics["t1"].clone();
+    assert_eq!(chat.activity(&topic), 30);
+    let client = json!({"topic": "t1", "ts": 40, "text": "hi"});
+    assert!(chat.add_outgoing("c1", &client));
+    assert_eq!(chat.find_local("c1").map(|m| m.text.as_str()), Some("hi"));
+    assert!(chat.find_local("c2").is_none());
+}
