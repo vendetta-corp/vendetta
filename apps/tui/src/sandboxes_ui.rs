@@ -32,6 +32,8 @@ pub(crate) struct SandboxAgent {
     /// Another worker of the coordinator runs it, by name: nothing about it
     /// is this host's, so it is never attached or focused here.
     pub worker: Option<String>,
+    /// Another worker's agent in no terminal pane there: no screen to read.
+    pub paneless: bool,
 }
 
 /// The project row a received project is listed as: its name and its sharer's.
@@ -150,6 +152,10 @@ impl SandboxAgent {
     }
 }
 
+fn sandbox_is_null(value: &Value) -> bool {
+    !value.get("sandbox").is_some_and(Value::is_object)
+}
+
 /// Gives each sandbox entry in `values` its handle as `pid`, and returns them.
 /// Entries naming a sandbox without a wrapped `process_key` are dropped: the
 /// chooser cannot tell them apart.
@@ -161,6 +167,8 @@ pub(crate) fn assign(values: &mut Vec<Value>) -> Sandboxes {
             .get("worker")
             .filter(|worker| worker.is_object())
             .map(|worker| worker["name"].as_str().unwrap_or_default().to_owned());
+        let paneless =
+            sandbox_is_null(value) && value["worker"]["pane"].as_str().is_some_and(str::is_empty);
         let null = Value::Null;
         let sandbox = value
             .get("sandbox")
@@ -239,6 +247,7 @@ pub(crate) fn assign(values: &mut Vec<Value>) -> Sandboxes {
                 sharer_project,
                 shares,
                 worker,
+                paneless,
             },
         );
         true

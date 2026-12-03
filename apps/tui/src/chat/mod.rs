@@ -1039,6 +1039,110 @@ impl ChatView {
         }
     }
 
+    /// Tests: a view of `frames`, sending nothing.
+    #[cfg(test)]
+    pub(crate) fn detached(frames: &[serde_json::Value]) -> Self {
+        let mut model = Model::new(None);
+        model.apply(session::Incoming::Link(Link::Online));
+        for frame in frames {
+            model.apply(session::Incoming::Frame(frame.clone()));
+        }
+        model.outbox.clear();
+        let mut view = Self::with(
+            Start::Detached,
+            model,
+            &crate::config::Config::default(),
+            None,
+        );
+        view.rebuild();
+        view
+    }
+
+    /// Tests: what the view asked to send.
+    #[cfg(test)]
+    pub(crate) fn outbox(&self) -> &[serde_json::Value] {
+        &self.model.outbox
+    }
+
+    // MARK: The switcher's preview
+
+    /// Shows no chat, for the preview while its agent's chat is not listed yet.
+    pub(crate) fn close_open(&mut self) {
+        if self.model.open.is_some() {
+            self.close_chat();
+        }
+    }
+
+    /// The message box of the open chat takes the keys.
+    pub(crate) fn write(&mut self) {
+        if self.model.open.is_some() {
+            self.focus = Focus::Composer;
+        }
+    }
+
+    /// Keys from the preview: the open chat's, never the list's.
+    pub(crate) fn panel_key(&mut self, key: KeyEvent) -> Outcome {
+        if matches!(self.focus, Focus::List | Focus::Search) {
+            self.focus = Focus::Chat;
+        }
+        match self.keys.action(key, self.focus == Focus::Composer) {
+            // The list's keys have no list here.
+            Some(
+                ChatAction::CloseChat
+                | ChatAction::Back
+                | ChatAction::Chats
+                | ChatAction::SearchChats
+                | ChatAction::NextChat
+                | ChatAction::PreviousChat
+                | ChatAction::ListPage(_)
+                | ChatAction::Master
+                | ChatAction::TalkToMaster,
+            ) => Outcome::Stay,
+            // A digit presses the open card's button, never opens a row.
+            Some(ChatAction::Row(digit)) if self.focus == Focus::Chat => {
+                self.pick_card(char::from(b'0' + digit));
+                self.flush();
+                Outcome::Stay
+            }
+            _ => self.key(key),
+        }
+    }
+
+    /// Scrolls the open chat from the preview, up when `by` is positive;
+    /// zero goes to the newest message.
+    pub(crate) fn scroll_panel(&mut self, by: isize) {
+        if by == 0 {
+            if let Some(topic) = self.model.open.clone() {
+                self.model.ui(&topic).view.scroll = 0;
+                self.mark_read();
+            }
+        } else {
+            self.scroll(by);
+        }
+        self.flush();
+    }
+
+    /// The open chat alone, its transcript and message box, in the preview.
+    pub(crate) fn draw_panel(&mut self, frame: &mut Frame, area: Rect, icons: &IconSet) {
+        let words = match &self.start {
+            Start::Planning(_) => Some("Connecting to the app plugin…".to_owned()),
+            Start::Off(why) => Some(why.clone()),
+            _ if self.open().is_none() => {
+                Some("Its chat shows as soon as the app lists it.".to_owned())
+            }
+            _ => None,
+        };
+        match words {
+            Some(words) => frame.render_widget(
+                Paragraph::new(words)
+                    .style(Style::default().fg(MUTED))
+                    .wrap(Wrap { trim: true }),
+                area,
+            ),
+            None => self.draw_chat(frame, area, icons, now_ms()),
+        }
+    }
+
     // MARK: Drawing
 
     pub(crate) fn draw(

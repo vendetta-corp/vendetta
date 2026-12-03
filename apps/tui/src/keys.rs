@@ -71,6 +71,7 @@ actions! {
     PreviewLeft: "Scroll preview left" => ["Alt+Left"],
     PreviewRight: "Scroll preview right" => ["Alt+Right"],
     PreviewFollow: "Follow preview cursor" => ["V"],
+    PreviewChat: "Show the selected agent's chat or its terminal in the preview" => ["Alt+v"],
     CycleView: "Cycle all / agents / each provider" => ["c"],
     Attention: "Toggle needs-you filter" => ["!"],
     Exited: "Hide or show exited conversations; remembered" => ["e"],
@@ -670,6 +671,7 @@ impl Keys {
                     PreviewLeft,
                     PreviewRight,
                     PreviewFollow,
+                    PreviewChat,
                 ],
             ),
             (
