@@ -812,7 +812,7 @@ mod tests {
         let mut composer = Composer::new();
         let key =
             |composer: &mut Composer, code| composer.key(press(code, KeyModifiers::empty()), &keys);
-        let mut step = |composer: &mut Composer, code| {
+        let step = |composer: &mut Composer, code| {
             let action = key(composer, code);
             match action {
                 ComposerAction::RecallOlder => composer.recall(&sent, true),

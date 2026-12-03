@@ -185,7 +185,8 @@ The first time, the chooser pairs with the app plugin as a device named
 coordinator's app. If the app plugin is off, Chats says so.
 
 Type a number or Enter to open a chat, Enter again to write, Enter to send,
-Ctrl+Enter to queue for after the turn. Up in an empty message box brings back
+Ctrl+Enter to queue for after the turn. A draft stays with its chat, across
+restarts too, and its row says "Draft:". Up in an empty message box brings back
 what you sent in that chat; Ctrl+z undoes, Ctrl+u at a line's start joins it to the
 line above, and Alt+e gives a long message the chat's full height. Ctrl+x interrupts a running turn or
 stops an idle agent, F2 renames, Delete deletes, Ctrl+o opens the agent's

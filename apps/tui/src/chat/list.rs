@@ -225,6 +225,7 @@ fn marks(topic: &Topic, icons: &IconSet) -> String {
 const MUTED: Color = crate::dialog::MUTED;
 const FG: Color = crate::dialog::FG;
 const ACCENT: Color = crate::dialog::MAUVE;
+const DRAFT: Color = crate::dialog::PEACH;
 
 /// One chat row's line, `key` its open key.
 pub(crate) fn chat_line(
@@ -255,7 +256,25 @@ pub(crate) fn chat_line(
             Style::default().fg(if state.is_some() { FG } else { MUTED }),
         ),
     ];
-    if let Some(doing) = doing(topic, unreachable, now_ms) {
+    // A draft left in another chat says so, unless the chat waits on the owner.
+    let draft = model
+        .chats
+        .get(&topic.id)
+        .map(|ui| ui.draft.trim())
+        .filter(|draft| !draft.is_empty() && model.open.as_deref() != Some(&topic.id))
+        .filter(|_| {
+            !matches!(
+                model.state_of(topic),
+                Some(AgentState::Question | AgentState::Approval)
+            )
+        });
+    if let Some(draft) = draft {
+        spans.push(Span::styled("  Draft: ", Style::default().fg(DRAFT)));
+        spans.push(Span::styled(
+            crate::dialog::one_line(draft).to_string(),
+            Style::default().fg(MUTED),
+        ));
+    } else if let Some(doing) = doing(topic, unreachable, now_ms) {
         spans.push(Span::styled(
             format!("  {doing}"),
             Style::default().fg(MUTED),
