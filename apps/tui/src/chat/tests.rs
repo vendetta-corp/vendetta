@@ -745,3 +745,40 @@ fn a_stopped_queue_says_so_and_r_resumes_it() {
     );
     assert!(view.model.chat.state.dropped.get("t1").is_none());
 }
+
+#[test]
+fn a_message_naming_an_agent_or_task_sends_its_references() {
+    let mut view = view(&fixture("sync.json")[..1]);
+    view.open_chat("t1");
+    press(&mut view, KeyCode::Enter);
+    view.model.outbox.clear();
+    typed(&mut view, "ask @");
+    // The tasks are asked for once the box has an @.
+    assert!(view.model.outbox.iter().any(|f| f["type"] == "tasks"));
+    view.model.apply(Incoming::Frame(
+        json!({"type": "tasks", "available": true, "tasks": [
+            {"id": "task-1", "title": "Renew passport", "status": "pending", "project_ids": []},
+            {"id": "task-2", "title": "Old one", "status": "done", "project_ids": []}
+        ]}),
+    ));
+    let names: Vec<String> = view.mentionable().into_iter().map(|m| m.name).collect();
+    assert_eq!(names[0], "Master");
+    assert!(names.contains(&"Review".to_owned()), "{names:?}");
+    assert!(names.contains(&"Renew passport".to_owned()));
+    assert!(!names.contains(&"Old one".to_owned()));
+    typed(&mut view, "revi");
+    drawn(&mut view, 120, 30);
+    press(&mut view, KeyCode::Enter);
+    typed(&mut view, "about @renew");
+    drawn(&mut view, 120, 30);
+    press(&mut view, KeyCode::Enter);
+    assert_eq!(view.composer.text(), "ask @Review about @Renew passport ");
+    view.model.outbox.clear();
+    press(&mut view, KeyCode::Enter);
+    let send = &view.model.outbox[0];
+    assert_eq!(send["type"], "send");
+    assert_eq!(
+        send["mentions"],
+        json!([{"kind": "agent", "id": "t2"}, {"kind": "task", "id": "task-1"}])
+    );
+}

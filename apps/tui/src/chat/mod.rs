@@ -848,6 +848,9 @@ impl ChatView {
                 }
             }
             ComposerAction::Changed => {
+                if self.composer.text().contains('@') {
+                    self.model.ask_tasks();
+                }
                 if let Some(topic) = self.composer_topic.clone() {
                     let text = self.composer.text().to_owned();
                     self.remember_draft(&topic, &text);
@@ -857,6 +860,50 @@ impl ChatView {
             ComposerAction::None => {}
         }
         Outcome::Stay
+    }
+
+    /// The agents and open tasks a message can name with @, as the apps
+    /// offer them: the Master, each chat by its project, then the tasks.
+    fn mentionable(&self) -> Vec<composer::Mention> {
+        let mut found = Vec::new();
+        let mut project = String::new();
+        for row in list::rows(&self.model, &list::Filter::default()) {
+            match row {
+                list::Row::Section { title, .. } => project = title,
+                list::Row::Chat { topic, .. } => {
+                    let Some(chat) = self.model.topic(&topic) else {
+                        continue;
+                    };
+                    let (name, details) = if chat.master {
+                        ("Master".to_owned(), Vec::new())
+                    } else {
+                        let project = chat
+                            .group
+                            .as_ref()
+                            .and_then(|g| self.model.chat.state.groups.get(g))
+                            .map_or_else(|| project.clone(), |g| g.name.clone());
+                        (chat.title.clone(), vec![project])
+                    };
+                    if !name.trim().is_empty() {
+                        found.push(composer::Mention {
+                            kind: "agent",
+                            id: chat.id.clone(),
+                            name,
+                            details,
+                        });
+                    }
+                }
+            }
+        }
+        for (id, title, project) in &self.model.tasks {
+            found.push(composer::Mention {
+                kind: "task",
+                id: id.clone(),
+                name: title.clone(),
+                details: vec![project.clone()],
+            });
+        }
+        found
     }
 
     /// What the owner sent to a chat, newest first, for Up to recall.
@@ -891,11 +938,12 @@ impl ChatView {
             return;
         }
         let starting = self.model.topic(&topic).is_some_and(|t| t.start.is_some());
+        let named = self.composer.references();
         if queue || starting {
-            self.model.queue(&topic, &text);
+            self.model.queue_naming(&topic, &text, &named);
         } else {
             let reply = self.composer.reply_to.as_ref().map(|(id, _)| id.clone());
-            self.model.send(&topic, &text, reply.as_deref());
+            self.model.send(&topic, &text, reply.as_deref(), &named);
         }
         self.composer.set_text("");
         self.composer.reply_to = None;
@@ -1442,6 +1490,9 @@ impl ChatView {
 
     fn hints(&self) -> String {
         match self.focus {
+            Focus::Composer if self.composer.mention_open() => {
+                "Tab or Enter name it · ↑↓ pick · Esc close the menu".into()
+            }
             Focus::Composer if self.composer.menu_open() => {
                 "Tab complete · ↑↓ pick · Enter send as typed · Esc close the menu".into()
             }
@@ -1500,7 +1551,10 @@ impl ChatView {
                 let empty: Vec<(String, String)> = Vec::new();
                 let commands = self.model.commands.get(&topic.id).unwrap_or(&empty);
                 let loading = self.model.commands_loading(&topic.id);
-                let cursor = self.composer.draw(frame, area, commands, loading);
+                let mentionable = self.mentionable();
+                let cursor = self
+                    .composer
+                    .draw(frame, area, commands, loading, &mentionable);
                 // The terminal's cursor only in a box that takes the keys.
                 if let Some(at) = cursor.filter(|_| self.shows_cursor()) {
                     frame.set_cursor_position(at);
