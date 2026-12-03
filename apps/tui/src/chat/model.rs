@@ -634,6 +634,25 @@ impl Model {
         );
     }
 
+    /// Edits, moves, removes, clears, or resumes a chat's queue, as the apps' queue dialog.
+    pub(crate) fn change_queue(&mut self, topic: &str, action: &str, fields: Value) {
+        let mut frame = json!({"type": "queue", "topic": topic, "action": action});
+        if let (Some(frame), Some(fields)) = (frame.as_object_mut(), fields.as_object()) {
+            frame.extend(fields.clone());
+        }
+        self.request(Pending::Queue(topic.to_owned()), frame, false);
+    }
+
+    /// Queues again what a restart dropped from a chat's queue, or lets it go.
+    pub(crate) fn restore_dropped(&mut self, topic: &str, again: bool) {
+        let items = self.chat.forget_dropped(topic);
+        if again {
+            for item in items {
+                self.queue(topic, &item.text);
+            }
+        }
+    }
+
     /// A button on a message: a card's choice, Send now (`n:now`), or Cancel (`n:cancel`).
     pub(crate) fn press(&mut self, topic: Option<&str>, message: &str, data: &str) {
         if !self.online() {

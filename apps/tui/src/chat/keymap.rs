@@ -61,6 +61,8 @@ pub(crate) enum ChatAction {
     SelectNext,
     /// Read the open chat's history again after its read failed.
     RetryHistory,
+    /// The open chat's queue.
+    Queue,
 }
 
 use ChatAction::*;
@@ -117,6 +119,12 @@ const TERMINAL: &[(&str, ChatAction, &str, &[&str])] = &[
         Stop,
         "Stop the agent; again, Force stop",
         &["Ctrl+x"],
+    ),
+    (
+        "queue",
+        Queue,
+        "The chat's queue: edit, move, remove",
+        &["Q"],
     ),
     (
         "selectPrevious",

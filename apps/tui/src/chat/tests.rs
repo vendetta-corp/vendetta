@@ -645,3 +645,103 @@ fn a_draft_outlives_the_chooser_and_shows_on_its_row() {
     press(&mut view, KeyCode::Enter);
     assert!(drafts::Drafts::at(path).kept.is_empty());
 }
+
+fn queued(count: usize, paused: bool) -> ChatView {
+    let mut frames = fixture("sync.json")[..1].to_vec();
+    let items: Vec<Value> = (1..=count)
+        .map(|n| json!({"id": format!("q{n}"), "text": format!("later {n}")}))
+        .collect();
+    frames[0]["queues"] = json!([{"topic": "t1", "items": items, "paused": paused}]);
+    let mut view = view(&frames);
+    view.open_chat("t1");
+    view.model.outbox.clear();
+    view
+}
+
+#[test]
+fn the_queue_shows_how_many_wait_and_q_edits_moves_and_removes_them() {
+    let mut view = queued(5, false);
+    let screen = drawn(&mut view, 120, 30).join("\n");
+    assert!(screen.contains("Queued · later 1"), "{screen}");
+    assert!(screen.contains("Queued · later 2"), "{screen}");
+    assert!(!screen.contains("Queued · later 3"), "{screen}");
+    assert!(
+        screen.contains("+3 more queued · Q opens the queue"),
+        "{screen}"
+    );
+    press(&mut view, KeyCode::Char('Q'));
+    assert!(matches!(view.dialog, Some(Dialog::Queue(_))));
+    let screen = drawn(&mut view, 120, 30).join("\n");
+    assert!(screen.contains("5. later 5"), "{screen}");
+    let sent = |view: &mut ChatView| {
+        let frame = view.model.outbox.pop().unwrap();
+        view.model.outbox.clear();
+        frame
+    };
+    press(&mut view, KeyCode::Down);
+    press(&mut view, KeyCode::Char('d'));
+    let frame = sent(&mut view);
+    assert_eq!(
+        (frame["action"].as_str(), frame["id"].as_str()),
+        (Some("remove"), Some("q2"))
+    );
+    press(&mut view, KeyCode::Char('K'));
+    let frame = sent(&mut view);
+    assert_eq!(
+        (frame["action"].as_str(), frame["index"].as_i64()),
+        (Some("move"), Some(0))
+    );
+    press(&mut view, KeyCode::Char('e'));
+    typed(&mut view, "!");
+    // Esc leaves the edit, not the dialog.
+    press(&mut view, KeyCode::Esc);
+    assert!(view.model.outbox.is_empty());
+    assert!(matches!(view.dialog, Some(Dialog::Queue(_))));
+    press(&mut view, KeyCode::Char('e'));
+    typed(&mut view, "!");
+    press(&mut view, KeyCode::Enter);
+    let frame = sent(&mut view);
+    assert_eq!(frame["action"], "edit");
+    assert_eq!(frame["text"], "later 1!");
+    press(&mut view, KeyCode::Char('c'));
+    assert_eq!(sent(&mut view)["action"], "clear");
+    press(&mut view, KeyCode::Esc);
+    assert!(view.dialog.is_none());
+}
+
+#[test]
+fn a_stopped_queue_says_so_and_r_resumes_it() {
+    let mut view = queued(1, true);
+    let screen = drawn(&mut view, 120, 30).join("\n");
+    assert!(
+        screen.contains("Queue stopped: a queued message was refused · Q to resume"),
+        "{screen}"
+    );
+    press(&mut view, KeyCode::Char('Q'));
+    press(&mut view, KeyCode::Char('r'));
+    assert_eq!(view.model.outbox.last().unwrap()["action"], "resume");
+    // What a restart dropped is queued again with a, or let go with x.
+    view.model.chat.state.dropped.insert(
+        "t1".into(),
+        vec![vendetta_app_wire::QueueItem {
+            id: "d1".into(),
+            text: "lost one".into(),
+        }],
+    );
+    view.generation += 1;
+    press(&mut view, KeyCode::Esc);
+    let screen = drawn(&mut view, 120, 30).join("\n");
+    assert!(
+        screen.contains("1 lost in a restart · Q opens the queue"),
+        "{screen}"
+    );
+    press(&mut view, KeyCode::Char('Q'));
+    view.model.outbox.clear();
+    press(&mut view, KeyCode::Char('a'));
+    let frame = view.model.outbox.last().unwrap();
+    assert_eq!(
+        (frame["action"].as_str(), frame["text"].as_str()),
+        (Some("add"), Some("lost one"))
+    );
+    assert!(view.model.chat.state.dropped.get("t1").is_none());
+}

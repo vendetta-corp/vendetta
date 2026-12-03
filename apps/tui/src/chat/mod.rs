@@ -11,6 +11,7 @@ pub(crate) mod keymap;
 pub(crate) mod list;
 pub(crate) mod markdown;
 pub(crate) mod model;
+mod queue;
 pub(crate) mod session;
 pub(crate) mod transcript;
 
@@ -50,6 +51,7 @@ enum Dialog {
     Rename { topic: String, name: String },
     Delete { topics: Vec<String> },
     Stop { topic: String },
+    Queue(queue::QueueDialog),
 }
 
 /// What the chooser does for a key the view handed back.
@@ -669,6 +671,11 @@ impl ChatView {
                     self.stop(&topic);
                 }
             }
+            ChatAction::Queue => {
+                if let Some(topic) = open {
+                    self.dialog = Some(Dialog::Queue(queue::QueueDialog::new(&topic)));
+                }
+            }
             ChatAction::RetryHistory => {
                 if let Some(topic) = self
                     .open()
@@ -1114,6 +1121,12 @@ impl ChatView {
         let Some(dialog) = self.dialog.as_mut() else {
             return;
         };
+        if let Dialog::Queue(queue) = dialog {
+            if !queue.key(key, &mut self.model) {
+                self.dialog = None;
+            }
+            return;
+        }
         let confirm = key.code == KeyCode::Enter;
         if key.code == KeyCode::Esc {
             self.dialog = None;
@@ -1444,14 +1457,7 @@ impl ChatView {
             return;
         };
         let unreachable = self.model.unreachable(&topic);
-        let queue: Vec<String> = self
-            .model
-            .chat
-            .state
-            .queues
-            .get(&topic.id)
-            .map(|q| q.items.iter().map(|i| i.text.clone()).collect())
-            .unwrap_or_default();
+        let queue = self.queue_lines(&topic.id);
         let composer_height = if unreachable.is_some() {
             2
         } else {
@@ -1462,24 +1468,14 @@ impl ChatView {
         let [header, body, queued, composer] = Layout::vertical([
             Constraint::Length(2),
             Constraint::Min(1),
-            Constraint::Length(queue.len().min(3) as u16),
+            Constraint::Length(queue.len() as u16),
             Constraint::Length(composer_height),
         ])
         .areas(area);
         frame.render_widget(Paragraph::new(self.header(&topic, icons, now)), header);
         self.draw_transcript(frame, body, &topic, now);
         if !queue.is_empty() {
-            let lines: Vec<Line> = queue
-                .iter()
-                .take(3)
-                .map(|text| {
-                    Line::styled(
-                        format!("Queued · {}", crate::dialog::one_line(text)),
-                        Style::default().fg(MUTED),
-                    )
-                })
-                .collect();
-            frame.render_widget(Paragraph::new(lines), queued);
+            frame.render_widget(Paragraph::new(queue), queued);
         }
         match unreachable {
             Some(note) => frame.render_widget(
@@ -1545,6 +1541,48 @@ impl ChatView {
                 }
             }
         }
+    }
+
+    /// The chat's queue above the message box, three rows at most: a
+    /// stopped queue first, then what waits, then how many more and what a
+    /// restart dropped, with the key that opens it.
+    fn queue_lines(&self, topic: &str) -> Vec<Line<'static>> {
+        let state = &self.model.chat.state;
+        let items: Vec<String> = state
+            .queues
+            .get(topic)
+            .map(|q| q.items.iter().map(|i| queue::shown(&i.text)).collect())
+            .unwrap_or_default();
+        let paused = state.queues.get(topic).is_some_and(|q| q.paused);
+        let dropped = state.dropped.get(topic).map_or(0, Vec::len);
+        let mut lines = Vec::new();
+        if paused {
+            lines.push(Line::styled(
+                "Queue stopped: a queued message was refused · Q to resume",
+                Style::default().fg(YELLOW),
+            ));
+        }
+        let mut notes = Vec::new();
+        let room = 3 - lines.len() - usize::from(dropped > 0 || items.len() > 3 - lines.len());
+        for text in items.iter().take(room) {
+            lines.push(Line::styled(
+                format!("Queued · {}", crate::dialog::one_line(text)),
+                Style::default().fg(MUTED),
+            ));
+        }
+        if items.len() > room {
+            notes.push(format!("+{} more queued", items.len() - room));
+        }
+        if dropped > 0 {
+            notes.push(format!("{dropped} lost in a restart"));
+        }
+        if !notes.is_empty() {
+            lines.push(Line::styled(
+                format!("{} · Q opens the queue", notes.join(" · ")),
+                Style::default().fg(if dropped > 0 { YELLOW } else { MUTED }),
+            ));
+        }
+        lines
     }
 
     fn header(&self, topic: &Topic, icons: &IconSet, now: i64) -> Line<'static> {
@@ -1716,6 +1754,7 @@ impl ChatView {
 
     fn draw_dialog(&self, frame: &mut Frame, dialog: &Dialog) {
         let (title, body, danger) = match dialog {
+            Dialog::Queue(queue) => return queue.draw(frame, &self.model),
             Dialog::Rename { name, .. } => (
                 "Rename",
                 format!("{name}▏\n\nEnter rename · an empty name restores its own · Esc cancel"),
