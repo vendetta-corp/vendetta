@@ -124,24 +124,39 @@ def context(scratch):
     return folder
 
 
-def images(provisioner, scratch, made):
-    guest = os.environ.get('VENDETTA_TEST_MICROVM_IMAGE')
-    host = os.environ.get('VENDETTA_TEST_MICROVM_HOST_IMAGE')
-    if guest and host:
-        return guest, host
-    folder = context(scratch)
-    guest, host = f'localhost/{PREFIX}-guest:test', f'localhost/{PREFIX}-host:test'
-    argv = provisioner.call('build_command', {'tag': guest, 'context': str(folder),
-                                              'args': [['BINARIES', 'context']]})['argv']
-    assert argv[argv.index('build') + 1:argv.index('build') + 3] == ['--target', 'guest'], argv
-    made.append(guest)
-    subprocess.run(argv, check=True, timeout=1800)
-    host_argv = list(argv)
-    host_argv[host_argv.index('guest')] = 'host'
-    host_argv[host_argv.index(guest)] = host
-    made.append(host)
-    subprocess.run(host_argv, check=True, timeout=1800)
-    return guest, host
+class Images:
+    """The guest image (the provisioner's `build_command`) and, when the host part asks,
+    the host image from the same context."""
+
+    def __init__(self, provisioner, scratch):
+        self.provisioner, self.scratch, self.made, self.argv = provisioner, scratch, [], None
+
+    def guest(self):
+        named = os.environ.get('VENDETTA_TEST_MICROVM_IMAGE')
+        if named:
+            return named
+        folder = context(self.scratch)
+        tag = f'localhost/{PREFIX}-guest:test'
+        argv = self.provisioner.call('build_command', {'tag': tag, 'context': str(folder),
+                                                       'args': [['BINARIES', 'context']]})['argv']
+        assert argv[argv.index('build') + 1:argv.index('build') + 3] == ['--target', 'guest'], argv
+        self.made.append(tag)
+        subprocess.run(argv, check=True, timeout=1800)
+        self.argv = argv
+        return tag
+
+    def host(self):
+        named = os.environ.get('VENDETTA_TEST_MICROVM_HOST_IMAGE')
+        if named:
+            return named
+        assert self.argv, 'the guest image is built first'
+        tag = f'localhost/{PREFIX}-host:test'
+        argv = list(self.argv)
+        argv[argv.index('guest')] = 'host'
+        argv[argv.index(self.made[0])] = tag
+        self.made.append(tag)
+        subprocess.run(argv, check=True, timeout=1800)
+        return tag
 
 
 def units():
@@ -290,17 +305,17 @@ def main():
     preflight()
     scratch = Path(tempfile.mkdtemp(prefix='vt-mvm-', dir='/tmp'))
     provisioner = Provisioner(scratch)
-    made = []
+    images = Images(provisioner, scratch)
     failed = None
     try:
-        guest, host_image = images(provisioner, scratch, made)
+        guest = images.guest()
         budget(scratch, guest)
         sandbox(provisioner, guest)
-        host(provisioner, host_image)
+        host(provisioner, images.host())
     except BaseException as error:  # noqa: BLE001: reported after teardown
         failed = error
     finally:
-        left, units_left = teardown(provisioner, made)
+        left, units_left = teardown(provisioner, images.made)
         shutil.rmtree(scratch, ignore_errors=True)
     if failed:
         raise failed
