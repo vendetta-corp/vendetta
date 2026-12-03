@@ -1275,7 +1275,8 @@ gives a person is [`people_overview`](#people)'s, never a provider.
 
 For providers with a `git_host` offer, the worker keeps `<state>/providers/gitconfig`,
 including each one's `gitconfig`, in this user's git config (`include.path`, once, while
-any exists), and the same in each sandbox's folder, which the sandbox sees at
+any exists; only a worker whose state folder is `~/.local/state/vendetta`, or with
+`GIT_CONFIG_GLOBAL` set, adds it), and the same in each sandbox's folder, which the sandbox sees at
 `/run/vendetta-providers` and its image's `/etc/gitconfig` includes.
 
 Over a link, the admin asks a person's worker `provider_summaries {}`: each `provider` node

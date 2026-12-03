@@ -368,11 +368,32 @@ pub(super) fn write_includes(
     Ok(())
 }
 
+/// Whether git's global config is this worker's to add to: `GIT_CONFIG_GLOBAL`
+/// names one, or the state folder is `HOME`'s own. A worker with a state
+/// folder elsewhere (a test's, an instance's) shares `HOME` with the user's,
+/// whose `~/.gitconfig` it must leave alone.
+fn owns_global_config(
+    state: &Path,
+    home: Option<&std::ffi::OsStr>,
+    named: Option<&std::ffi::OsStr>,
+) -> bool {
+    named.is_some_and(|named| !named.is_empty())
+        || home.is_some_and(|home| Path::new(home).join(".local/state/vendetta") == state)
+}
+
 /// This user's git includes the providers' root gitconfig, once, while any
 /// provider serves a git host; git skips an include whose file is missing.
 pub(super) fn include_in_git(state: &Path) -> Result<()> {
     // A person has no git on the host: the global config is the admin's.
     if crate::people::person::is_person() {
+        return Ok(());
+    }
+    // git reads the process's own variables, never the isolated ones.
+    if !owns_global_config(
+        state,
+        std::env::var_os("HOME").as_deref(),
+        std::env::var_os("GIT_CONFIG_GLOBAL").as_deref(),
+    ) {
         return Ok(());
     }
     let include = state.join("providers").join(GITCONFIG);
@@ -526,6 +547,23 @@ pub(super) fn checked_summary(value: &Value) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_users_own_worker_adds_to_their_global_git_config() {
+        let home = Some(std::ffi::OsStr::new("/home/me"));
+        let own = Path::new("/home/me/.local/state/vendetta");
+        let test = Path::new("/tmp/vt-x/state/vendetta");
+        assert!(owns_global_config(own, home, None));
+        assert!(!owns_global_config(test, home, None));
+        assert!(!owns_global_config(
+            test,
+            home,
+            Some(std::ffi::OsStr::new(""))
+        ));
+        let named = Some(std::ffi::OsStr::new("/tmp/vt-x/global.gitconfig"));
+        assert!(owns_global_config(test, home, named));
+        assert!(!owns_global_config(own, None, None));
+    }
 
     #[test]
     fn a_sandboxes_commits_are_the_owners_quoted_for_git() {
