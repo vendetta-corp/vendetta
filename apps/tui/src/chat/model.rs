@@ -690,6 +690,13 @@ impl Model {
         }
     }
 
+    /// Whether a chat's slash commands are on their way.
+    pub(crate) fn commands_loading(&self, topic: &str) -> bool {
+        self.requests
+            .values()
+            .any(|r| r.kind == Pending::Commands(topic.to_owned()))
+    }
+
     /// Asks for a chat's slash commands, unless they are here or on their way.
     pub(crate) fn ask_commands(&mut self, topic: &str) {
         let asking = self
