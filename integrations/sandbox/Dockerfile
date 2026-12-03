@@ -8,6 +8,9 @@
 #   publishes the image as :latest.
 # Both pass UID, GID, CLAUDE_VERSION, and the CLAUDE_PROXY arguments as needed.
 # Only the stage BINARIES names is built (BuildKit, Buildah, kaniko --skip-unused-stages).
+# `--target guest` and `--target host` build the VM images (docs/dev/plans/vms.md); their
+# context adds vendetta-guest, and the host's vendetta-provision-podman. With no target,
+# the last stage is the sandbox.
 ARG BINARIES=context
 
 FROM scratch AS binaries-context
@@ -18,14 +21,15 @@ ARG REVISION=
 WORKDIR /src
 COPY . .
 RUN test -n "$REVISION" \
- && VENDETTA_REVISION="$REVISION" cargo build --release --locked -p vendetta -p vendetta-terminal-tmux -p vendetta-diff -p vendetta-apps -p vendetta-harness-claude
+ && VENDETTA_REVISION="$REVISION" cargo build --release --locked -p vendetta -p vendetta-terminal-tmux -p vendetta-diff -p vendetta-apps -p vendetta-harness-claude \
+      -p vendetta-vm -p vendetta-provision-podman
 
 FROM scratch AS binaries-source
 COPY --from=build /src/target/release/vendetta /src/target/release/vendetta-terminal-tmux /src/target/release/vendetta-diff /src/target/release/vendetta-apps /src/target/release/vendetta-harness-claude /
 
 FROM binaries-${BINARIES} AS binaries
 
-FROM debian:trixie-slim
+FROM debian:trixie-slim AS sandbox
 ARG UID=1000
 ARG GID=1000
 ARG CLAUDE_VERSION=2.1.318
@@ -101,3 +105,49 @@ LABEL vendetta.claude-proxy=$CLAUDE_PROXY \
       org.opencontainers.image.revision=$REVISION \
       org.opencontainers.image.source=https://github.com/vendetta-corp/vendetta
 CMD ["/usr/local/bin/vendetta-entrypoint"]
+
+# A VM's image: the sandbox with a kernel, systemd, and the guest agent
+# (integrations/sandbox/guest). The VMMs boot its kernel and initrd directly.
+FROM scratch AS guest-binaries-context
+COPY vendetta-guest /
+
+FROM scratch AS guest-binaries-source
+COPY --from=build /src/target/release/vendetta-guest /
+
+FROM guest-binaries-${BINARIES} AS guest-binaries
+
+FROM sandbox AS guest
+USER root
+WORKDIR /
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends linux-image-cloud-amd64 systemd-sysv udev dbus \
+      systemd-resolved e2fsprogs kmod iproute2 \
+ && rm -rf /var/lib/apt/lists/* \
+ && find / -xdev -perm /6000 -type f -exec chmod ug-s {} + \
+ && systemctl enable systemd-networkd.service systemd-resolved.service \
+ && systemctl mask systemd-networkd-wait-online.service
+COPY --from=guest-binaries --chown=root:root --chmod=0755 /vendetta-guest /usr/local/sbin/
+RUN /usr/local/sbin/vendetta-guest install guest
+
+# A host VM: the guest with rootless Podman, its worker and scheduler as agent's
+# units, and a first boot that joins the coordinator.
+FROM scratch AS host-binaries-context
+COPY vendetta-provision-podman /
+
+FROM scratch AS host-binaries-source
+COPY --from=build /src/target/release/vendetta-provision-podman /
+
+FROM host-binaries-${BINARIES} AS host-binaries
+
+FROM guest AS host
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends podman uidmap passt crun fuse-overlayfs \
+      dbus-user-session catatonit \
+ && rm -rf /var/lib/apt/lists/* \
+ && find / -xdev -perm /6000 -type f ! -name newuidmap ! -name newgidmap -exec chmod ug-s {} + \
+ && usermod --add-subuids 100000-165535 --add-subgids 100000-165535 agent
+COPY --from=host-binaries --chown=root:root --chmod=0755 /vendetta-provision-podman /usr/local/bin/
+RUN /usr/local/sbin/vendetta-guest install host
+
+# The sandbox, what a build with no target makes.
+FROM sandbox
