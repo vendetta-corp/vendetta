@@ -11,7 +11,7 @@ use std::{
     thread,
     time::Duration,
 };
-use vendetta_protocol::{Client, Master, services::Endpoint};
+use vendetta_protocol::{Client, Master};
 
 pub use vendetta_protocol::CONFIG_ENV;
 
@@ -57,12 +57,12 @@ pub fn parse<T: DeserializeOwned>(raw: &str, plugin: &str) -> Result<Loaded<T>> 
 
 /// What a chat plugin's binary runs without a command: its table, required
 /// and checked with `validate`, served with `start` and, when it serves the
-/// apps, the `endpoint` it gives.
+/// apps, the endpoint it gives and how it pairs a device.
 pub fn run<T: DeserializeOwned>(
     plugin: &'static str,
     config: Option<PathBuf>,
     validate: fn(&T, &Master) -> Result<()>,
-    endpoint: fn(&T) -> Option<Endpoint>,
+    apps: fn(&T) -> Option<service::Apps>,
     start: fn(T, Master, &Serving) -> Result<Runtime>,
 ) -> Result<()> {
     let loaded = load::<T>(config, plugin)?;
@@ -70,7 +70,7 @@ pub fn run<T: DeserializeOwned>(
         .settings
         .with_context(|| format!("Configure [plugins.{plugin}] before starting it"))?;
     validate(&settings, &loaded.master)?;
-    serve(plugin, endpoint(&settings), |serving| {
+    serve(plugin, apps(&settings), |serving| {
         start(settings, loaded.master, serving).map(Some)
     })
 }
@@ -101,10 +101,10 @@ pub struct Serving {
 
 /// Runs until the supervising worker closes stdin or the plugin is
 /// terminated: reports health, declares the plugin's service (with `endpoint`
-/// when it serves the apps), and runs what `start` starts.
+/// and `pair` when it serves the apps), and runs what `start` starts.
 pub fn serve(
     plugin: &'static str,
-    endpoint: Option<Endpoint>,
+    apps: Option<service::Apps>,
     start: impl FnOnce(&Serving) -> Result<Option<Runtime>>,
 ) -> Result<()> {
     let control = vendetta_protocol::control_socket()?;
@@ -114,7 +114,7 @@ pub fn serve(
     health.call("report_health", serde_json::json!({"state":"starting"}))?;
     let directory = vendetta_protocol::notifications_directory();
     vendetta_protocol::private_state_directory(&directory)?;
-    service::start(&control, plugin, endpoint, directory.clone())?;
+    service::start(&control, plugin, apps, directory.clone())?;
     let runtime = start(&Serving { control, directory })?;
     let mut reported = "starting";
     while !vendetta_protocol::terminating() {

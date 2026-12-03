@@ -29,7 +29,8 @@ The first client frame must arrive within 10 seconds and is one of:
 | `{"type":"hello","token":"…","epoch":"…","cursor":"…"}` | `welcome` then the missed events, or a `snapshot` |
 
 `vendetta app pair` creates a single-use code valid for 10 minutes;
-five wrong codes discard it. The token is shown once and stored by the server
+five wrong codes discard it. A local client of the owner gets one from the
+control socket's `app` service `pair` (docs/protocol.md). The token is shown once and stored by the server
 only as a SHA-256 digest. Failures reply `{"type":"error","code":"unauthorized"|"pairing"|"busy"}`
 and close. Ten failures in a minute make every new attempt wait. Revoked devices
 are disconnected within seconds.

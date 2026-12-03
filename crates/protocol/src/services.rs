@@ -42,6 +42,11 @@ pub const ENDPOINT: &str = "endpoint";
 /// the chats bound to that exact conversation and process; without a
 /// `process_key`, to that conversation under any process.
 pub const BOUND_TOPICS: &str = "bound_topics";
+/// `pair {}`, owner-only, in the service of a plugin that serves the apps: a
+/// new pairing code, `{code, url, public_url, expires_ms}`, as `vendetta app
+/// pair --json` makes; `url` is the loopback `ws://HOST:PORT/v1` a client on
+/// this host reaches.
+pub const PAIR: &str = "pair";
 
 /// An app endpoint a plugin runs: where it listens and the address it gives
 /// devices, which the worker may move ([`ENDPOINT`]).

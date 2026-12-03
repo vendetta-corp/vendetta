@@ -60,7 +60,7 @@ fn run() -> Result<()> {
             PLUGIN,
             cli.config,
             vendetta_app::validate,
-            |settings| Some(settings.endpoint()),
+            |settings| Some(vendetta_app::apps(settings)),
             vendetta_app::start,
         ),
     }
@@ -93,10 +93,7 @@ fn app(config: Option<PathBuf>, command: AppCommand) -> Result<()> {
                 percent_encode(&app.public_url)
             );
             if json {
-                let expires_ms = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)?
-                    .as_millis() as u64
-                    + app_pairing::ttl_minutes() * 60_000;
+                let expires_ms = app_pairing::expires_ms();
                 let web_url = vendetta_protocol::web_base(&app.public_url)
                     .unwrap_or_else(|| app.public_url.clone());
                 println!(

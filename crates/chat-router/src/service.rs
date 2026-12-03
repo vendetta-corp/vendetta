@@ -1,7 +1,8 @@
 //! A chat plugin's service, named after its platform: what the worker asks
 //! of it by method name (docs/protocol.md, "Methods the worker asks for"): the app endpoint it
-//! runs (`endpoint`) and the chats bound to a conversation (`bound_topics`),
-//! read from its own checkpoints, so the core never reads them.
+//! runs (`endpoint`), a pairing code for the owner's local client (`pair`), and
+//! the chats bound to a conversation (`bound_topics`), read from its own
+//! checkpoints, so the core never reads them.
 
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
@@ -14,23 +15,37 @@ use std::{
     thread,
     time::Duration,
 };
-use vendetta_protocol::services::{BOUND_TOPICS, BoundTopic, ENDPOINT, Endpoint};
+use vendetta_protocol::services::{BOUND_TOPICS, BoundTopic, ENDPOINT, Endpoint, PAIR};
 use vendetta_protocol::{Client, Destination, Event, Heartbeat, ServiceCall, Topic};
 
 /// The largest checkpoint read; the router keeps its own under this.
 const MAX_CHECKPOINT: u64 = 64 * 1024 * 1024;
 
-/// `endpoint` only where the plugin serves the apps; `bound_topics` always.
-fn declaration(platform: &str, endpoint: bool) -> Value {
+/// Starts a pairing in the plugin's state directory for the endpoint it runs:
+/// `pair`'s answer.
+pub type Pair = fn(&Path, &Endpoint) -> Result<Value>;
+
+/// What a plugin that serves the apps adds to its service.
+#[derive(Clone)]
+pub struct Apps {
+    pub endpoint: Endpoint,
+    pub pair: Pair,
+}
+
+/// `endpoint` and `pair` only where the plugin serves the apps; `bound_topics` always.
+fn declaration(platform: &str, apps: bool) -> Value {
     // The owner's chooser plans a deletion with them; the worker checks them again.
     let mut methods = vec![
         json!({"name": BOUND_TOPICS, "callers": ["owner"], "deadline_ms": 5000, "max_calls": 4}),
     ];
-    if endpoint {
+    if apps {
         methods.insert(
             0,
             json!({"name": ENDPOINT, "deadline_ms": 2000, "max_calls": 4}),
         );
+        // A code pairs a device with the owner's account: only the owner asks.
+        methods
+            .push(json!({"name": PAIR, "callers": ["owner"], "deadline_ms": 5000, "max_calls": 2}));
     }
     json!([{"name": platform, "methods": methods}])
 }
@@ -41,14 +56,14 @@ fn declaration(platform: &str, endpoint: bool) -> Value {
 pub fn start(
     control: &Path,
     platform: &'static str,
-    endpoint: Option<Endpoint>,
+    apps: Option<Apps>,
     directory: PathBuf,
 ) -> Result<()> {
     let client = Client::connect(control, platform)?;
     client.subscribe(&[Topic::ServiceCalls])?;
     client.call(
         "set_services",
-        json!({"services": declaration(platform, endpoint.is_some())}),
+        json!({"services": declaration(platform, apps.is_some())}),
     )?;
     thread::Builder::new()
         .name(format!("{platform}-service"))
@@ -58,7 +73,7 @@ pub fn start(
                 heartbeat.beat();
                 match client.next_event(Duration::from_secs(1)) {
                     Ok(Some(Event::ServiceCall { call, service })) if service == platform => {
-                        serve(&client, platform, call, endpoint.as_ref(), &directory);
+                        serve(&client, platform, call, apps.as_ref(), &directory);
                     }
                     Ok(_) => {}
                     // The main loop sees the worker go and ends the plugin.
@@ -85,13 +100,7 @@ pub fn address_in_use(control: &Path, plugin: &str) -> Option<String> {
 }
 
 /// Reads one call and answers it, once.
-fn serve(
-    client: &Client,
-    platform: &str,
-    call: u64,
-    endpoint: Option<&Endpoint>,
-    directory: &Path,
-) {
+fn serve(client: &Client, platform: &str, call: u64, apps: Option<&Apps>, directory: &Path) {
     let Ok(taken) = client
         .call("service_take", json!({"call": call}))
         .and_then(|taken| Ok(serde_json::from_value::<ServiceCall>(taken)?))
@@ -99,30 +108,45 @@ fn serve(
         // Cancelled before it was read.
         return;
     };
-    let answer = match taken.method.as_str() {
-        ENDPOINT => Ok(serde_json::to_value(endpoint).unwrap_or(Value::Null)),
-        BOUND_TOPICS => (|| {
-            let key = |name: &str| {
-                taken.args[name]
-                    .as_str()
-                    .filter(|key| !key.is_empty())
-                    .with_context(|| format!("bound_topics needs {name}"))
-            };
-            // Without a process key, every chat of the conversation.
-            let process = taken.args["process_key"]
-                .as_str()
-                .filter(|key| !key.is_empty());
-            let topics = bound(directory, &[platform], key("conversation_key")?, process)?;
-            Ok(json!({"topics": topics}))
-        })(),
-        other => Err(anyhow::anyhow!("No method {other}")),
-    };
+    let answer = answer(platform, &taken.method, &taken.args, apps, directory);
     let reply = match answer {
         Ok(result) => json!({"call": call, "result": result}),
         Err(error) => json!({"call": call, "error": format!("{error:#}")}),
     };
     // A late or lost answer is the caller's to report; never sent again.
     let _ = client.call("service_reply", reply);
+}
+
+/// One method's answer.
+fn answer(
+    platform: &str,
+    method: &str,
+    args: &Value,
+    apps: Option<&Apps>,
+    directory: &Path,
+) -> Result<Value> {
+    match method {
+        ENDPOINT => {
+            Ok(serde_json::to_value(apps.map(|apps| &apps.endpoint)).unwrap_or(Value::Null))
+        }
+        PAIR => {
+            let apps = apps.context("No method pair")?;
+            (apps.pair)(directory, &apps.endpoint)
+        }
+        BOUND_TOPICS => {
+            let key = |name: &str| {
+                args[name]
+                    .as_str()
+                    .filter(|key| !key.is_empty())
+                    .with_context(|| format!("bound_topics needs {name}"))
+            };
+            // Without a process key, every chat of the conversation.
+            let process = args["process_key"].as_str().filter(|key| !key.is_empty());
+            let topics = bound(directory, &[platform], key("conversation_key")?, process)?;
+            Ok(json!({"topics": topics}))
+        }
+        other => Err(anyhow::anyhow!("No method {other}")),
+    }
 }
 
 /// What a checkpoint says of its bindings; the rest is the router's.
@@ -325,5 +349,54 @@ mod tests {
         let path = directory.path().join("messaging-discord-1-2.json");
         fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
         assert!(bound(directory.path(), &ALL, "c", Some("p")).is_err());
+    }
+
+    fn paired(directory: &Path, endpoint: &Endpoint) -> Result<Value> {
+        Ok(json!({"code": "ABC", "directory": directory, "listen": endpoint.listen}))
+    }
+
+    #[test]
+    fn pair_is_owner_only_and_answered_by_the_plugin_that_serves_the_apps() {
+        let declared = declaration("app", true);
+        let pair = declared[0]["methods"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["name"] == PAIR)
+            .unwrap();
+        assert_eq!(pair["callers"], json!(["owner"]));
+        let none = declaration("telegram", false);
+        assert!(
+            none[0]["methods"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|m| m["name"] != PAIR && m["name"] != ENDPOINT)
+        );
+        let directory = tempfile::tempdir().unwrap();
+        let apps = Apps {
+            endpoint: Endpoint {
+                listen: "127.0.0.1:8790".into(),
+                public_url: "wss://host.example/v1".into(),
+            },
+            pair: paired,
+        };
+        let paired = answer("app", PAIR, &json!({}), Some(&apps), directory.path()).unwrap();
+        assert_eq!(
+            paired,
+            json!({"code": "ABC", "directory": directory.path(), "listen": "127.0.0.1:8790"})
+        );
+        assert!(answer_err("telegram", PAIR, directory.path()).contains("No method pair"));
+        assert_eq!(
+            answer("app", ENDPOINT, &json!({}), Some(&apps), directory.path()).unwrap()["public_url"],
+            "wss://host.example/v1"
+        );
+    }
+
+    fn answer_err(platform: &str, method: &str, directory: &Path) -> String {
+        format!(
+            "{:#}",
+            answer(platform, method, &json!({}), None, directory).unwrap_err()
+        )
     }
 }
