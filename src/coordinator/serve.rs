@@ -59,6 +59,8 @@ pub struct Coordinator {
     pub proxies: super::Proxies,
     /// Each worker's targets of them, as it last answered (`proxies.rs`).
     pub proxy_targets: super::proxies::Targets,
+    /// Its own app's address, told each worker at its welcome.
+    pub app_url: Option<String>,
 }
 
 impl Coordinator {
@@ -170,6 +172,7 @@ pub fn run() -> Result<()> {
         schedules: super::schedules::Schedules::open(state.join("schedules.json"))?,
         proxies: super::proxies::offered(&config.plugins),
         proxy_targets: Default::default(),
+        app_url: super::app_url(&config.plugins),
     });
     {
         let coordinator = coordinator.clone();
@@ -850,6 +853,7 @@ fn session_loop(
             build: coordinator.registry.build().clone(),
             master: master_told.clone(),
             proxies: coordinator.proxies.clone(),
+            app_url: coordinator.app_url.clone(),
         }),
     )?;
     socket

@@ -13,8 +13,9 @@ use serde::{Deserialize, Serialize};
 /// together, so there is never a second. 2: the coordinator's proxies, as
 /// pipes (`connect`) and the welcome's `proxies`. 3: one proxy target per
 /// sandbox and host, each pipe naming its `target`, and `proxy_folders`.
-/// 5: a worker's `sandboxes`, and targets named `sandbox:`.
-pub const LINK_PROTOCOL: u32 = 5;
+/// 5: a worker's `sandboxes`, and targets named `sandbox:`. 6: the
+/// welcome's `app_url`.
+pub const LINK_PROTOCOL: u32 = 6;
 
 /// A worker method that needs a coordinator, called on a worker with none.
 pub const COORDINATOR_OFF: &str = "coordinator_off";
@@ -177,6 +178,10 @@ pub struct CoordinatorStatusReply {
     /// while `off` or while it serves none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proxies: Option<Proxies>,
+    /// The coordinator's own app, `wss://…/v1`, as it last said; absent while
+    /// `off` or while it runs none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_url: Option<String>,
 }
 
 /// The proxies a coordinator runs for its workers (docs/dev/coordinator-proxies.md):
@@ -636,6 +641,7 @@ mod tests {
                 git: vec!["git.example.dev".into()],
                 tools: true,
             }),
+            app_url: Some("wss://coordinator-app/v1".into()),
         });
     }
 
