@@ -441,6 +441,25 @@ impl ChatView {
         self.selected = self.selected.min(self.rows.len().saturating_sub(1));
     }
 
+    /// Each chat's unread replies, by its conversation's hash and its fleet
+    /// key's, for the switcher's rows.
+    pub(crate) fn unread_by_conversation(&self) -> std::collections::HashMap<String, usize> {
+        let mut out = std::collections::HashMap::new();
+        for topic in self.model.chat.state.topics.values() {
+            let unread = self.model.unread(&topic.id);
+            if unread == 0 {
+                continue;
+            }
+            for hash in [&topic.conversation, &topic.fleet_key]
+                .into_iter()
+                .flatten()
+            {
+                out.insert(hash.clone(), unread);
+            }
+        }
+        out
+    }
+
     /// This worker's id in its coordinator's fleet, once known.
     pub(crate) fn own_worker(&self) -> Option<&str> {
         self.own_worker.as_deref()

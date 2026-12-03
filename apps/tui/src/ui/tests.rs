@@ -5374,3 +5374,20 @@ fn an_agent_outside_every_pane_shows_its_chat_with_why() {
     app.toggle_chat_panel();
     assert!(app.chat_panel_shown());
 }
+
+#[test]
+fn an_agents_row_and_history_show_its_chats_unread_replies() {
+    let mut app = chat_panel_fixture(crate::config::PreviewShow::Terminal);
+    let unread = app.chats.as_ref().unwrap().model.unread("t2");
+    assert!(unread > 0, "the fixture's Review chat has an unread reply");
+    let count = format!("Review  {unread}");
+    let screen = rendered(&mut app, 160, 40);
+    assert!(
+        screen.contains(&count),
+        "no unread count beside Review:\n{screen}"
+    );
+    // Read: the count goes.
+    app.chats.as_mut().unwrap().model.mark_read("t2");
+    let screen = rendered(&mut app, 160, 40);
+    assert!(!screen.contains(&count), "{screen}");
+}
