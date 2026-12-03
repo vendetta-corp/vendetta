@@ -25,7 +25,9 @@ Rust with tests, never into `apps/tui`; only drawing and keys are the chooser's 
 - The chooser pairs once, as "Terminal on HOSTNAME", through the worker's
   `service_call {service: "app", method: "pair"}`, and keeps the token in
   `tui-app.json` in the state directory, mode 0600. A linked worker's chooser talks to the
-  coordinator's app (`coordinator_status.app_url`), others to the local one. With the
+  coordinator's app (`coordinator_status.app_url`), others to the local one. A first
+  pairing, made with this worker, moves to the coordinator's app once paired; its refusals
+  there are tried again for a minute, while the coordinator adopts the device. With the
   app plugin off, Chats says so and sends nothing.
 - A send shows at once and goes again once after a dropped link; one still unanswered
   then fails. Only stop and interrupt are asked again; other requests settle as
