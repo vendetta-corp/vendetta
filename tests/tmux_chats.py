@@ -11,12 +11,22 @@ worker's `service_call app pair` on Ctrl+g and keeps its token 0600. It lists bo
 chats under their groups, opens one by its digit, draws the Markdown reply (heading,
 list, fenced code, table), sends a typed message that reaches the agent once with the
 owner's bubble and receipt, and follows the agent going Working and a reply arriving
-without a key pressed; `?` shows the shortcuts and Ctrl+g goes back to the switcher.
+without a key pressed. Alt+Q queues a message while the agent works, shown queued, and
+the app plugin sends it once the turn ends, once. `/` filters the list by name and Esc
+clears it; F2 on the selected row renames the chat through the worker; Delete asks, is
+refused while the agent works, and once it is idle removes the chat and stops its agent.
+`?` shows the shortcuts and Ctrl+g goes back to the switcher.
 
 Then a second chooser, pointed by `VENDETTA_TUI_APP_URL` and `VENDETTA_TUI_APP_TOKEN`
 at another real app plugin whose worker is a stand-in, as tests/app_sandbox.py runs
-it: its agent asks a native question, the card shows the options, a digit answers,
-the stand-in gets that choice once, and the card resolves.
+it, with four agents: one asks a native question, the card shows the options, a digit
+answers, the stand-in gets that choice once, and the card resolves; one waits on a
+permission dialog, its card shows the tool, its folded command, and Allow once and
+Deny, a digit allows it once, and the card resolves; Ctrl+X interrupts one's running
+turn once, its header reading Stopping until the stand-in answers, then Ready with the
+turn marked; and one with NOTES messages draws its newest within
+VENDETTA_TEST_TMUX_CHATS_OPEN_MS, Home past the top loads older ones (the app's
+`older`) back to the first, and End jumps to the newest.
 """
 import contextlib
 import json
@@ -41,8 +51,20 @@ TUI = build.BIN / 'vendetta-tui'
 APP = build.BIN / 'vendetta-app'
 # How long a screen state may take to show.
 SCREEN_MS = int(os.environ.get('VENDETTA_TEST_TMUX_CHATS_MS', '20000'))
+# How long opening a long chat may take to draw its newest message.
+OPEN_MS = int(os.environ.get('VENDETTA_TEST_TMUX_CHATS_OPEN_MS', '2000'))
 # The chat list's columns, at the test's 160-column client.
 LIST_WIDTH = 56
+
+
+def list_of(screen):
+    """The chat list's columns of a screen."""
+    return '\n'.join(line[:LIST_WIDTH] for line in screen.splitlines())
+
+
+def chat_of(screen):
+    """The open chat's columns of a screen, beside the list."""
+    return '\n'.join(line[LIST_WIDTH:] for line in screen.splitlines())
 
 MARKDOWN = '''# Garden plan
 
@@ -170,11 +192,18 @@ def key(kind, *parts):
 
 
 QUESTION_ID = '0123456789abcdef0123456789abcdef'
+APPROVAL_ID = 'approval-7'
+# The approval's command: more lines than a folded card shows.
+COMMAND = '\n'.join(f'echo step {n}' for n in range(1, 9))
+# The long chat's messages, oldest first: "Note 001" to "Note 300".
+NOTES = 300
 
 
 class StandIn:
-    """A worker's control socket with one omp agent that asks a native question;
-    every call is recorded."""
+    """A worker's control socket with four omp agents in the orchard project, every
+    call recorded: Asker asks a native question, Approver waits on a permission
+    dialog, Runner works on a turn whose interrupt is held until `release`, and
+    Archive's conversation holds NOTES messages."""
 
     def __init__(self, path):
         self.path = path
@@ -182,26 +211,45 @@ class StandIn:
         self.calls = []
         self.errors = []
         self.asking = True
+        self.approving = True
+        self.running = True
+        self.release = threading.Event()
         self.subscribers = []
         self.server = socket.socket(socket.AF_UNIX)
         self.server.bind(str(path))
         self.server.listen()
         threading.Thread(target=self.accept, daemon=True).start()
 
-    def agent(self):
-        process = key('process', 'boot-q', 'omp', '4242', '9')
-        return {'id': 'asker-1', 'provider': 'omp', 'title': 'Asker',
-                'state': 'input' if self.asking else 'running', 'question_pending': self.asking,
-                'pid': 4242, 'process_key': process,
-                'conversation_key': key('conversation', 'boot-q', 'omp', '4242', '9', 'session-q'),
-                'session_id': 'session-q', 'project': 'orchard', 'updated_ms': 1_700_000_000_000,
-                'cwd': '/tmp/orchard', 'pane': '', 'window': '', 'tmux_session_id': '', 'sessions': [],
-                'server_key': '', 'managed': True}
+    def agents(self):
+        def agent(id, title, number, state, question=False):
+            return {'id': id, 'provider': 'omp', 'title': title, 'state': state, 'question_pending': question,
+                    'pid': number, 'process_key': key('process', 'boot-q', 'omp', str(number), '9'),
+                    'conversation_key': key('conversation', 'boot-q', 'omp', str(number), '9', f'session-{id}'),
+                    'session_id': f'session-{id}', 'project': 'orchard', 'updated_ms': 1_700_000_000_000,
+                    'cwd': '/tmp/orchard', 'pane': '', 'window': '', 'tmux_session_id': '', 'sessions': [],
+                    'server_key': '', 'managed': True}
+        return [agent('asker-1', 'Asker', 4242, 'input' if self.asking else 'running', self.asking),
+                agent('approver-1', 'Approver', 4243, 'approval' if self.approving else 'idle'),
+                agent('runner-1', 'Runner', 4244, 'running' if self.running else 'idle'),
+                agent('archive-1', 'Archive', 4245, 'idle')]
 
     def question(self):
         return {'id': QUESTION_ID, 'questions': [{
             'id': 'q1', 'question': 'Which tree first?', 'header': 'Planting',
             'options': [{'label': 'Apple'}, {'label': 'Pear'}, {'label': 'Plum'}], 'custom': False}]}
+
+    def approval(self):
+        return {'id': APPROVAL_ID, 'tool': 'Bash', 'reason': 'Shell commands need approval',
+                'input': {'command': 'echo step 1 …', 'description': 'Clear the seed trays'},
+                'full': {'command': COMMAND}}
+
+    def history(self, id):
+        if id == 'archive-1':
+            return [{'owner': n % 2 == 1, 'text': f'Note {n:03}', 'ts_ms': 1_700_000_000_000 + n * 1000,
+                     'key': n} for n in range(1, NOTES + 1)]
+        if id == 'runner-1':
+            return [{'owner': True, 'text': 'Sort the seed packets', 'ts_ms': 1_700_000_000_000, 'key': 1}]
+        return []
 
     def accept(self):
         while True:
@@ -223,17 +271,27 @@ class StandIn:
             method, params = request['method'], request.get('params') or {}
             with self.lock:
                 self.calls.append((method, params))
-            try:
-                frame = {'type': 'response', 'id': request['id'],
-                         'result': self.answer(method, params, connection, counter)}
-            except LookupError as error:
-                self.errors.append((method, str(error.args[0])))
-                frame = {'type': 'response', 'id': request['id'], 'error': str(error.args[0])}
-            with self.lock:
-                connection.sendall(json.dumps(frame).encode() + b'\n')
+            if method == 'interrupt_agent':
+                # Held until the test releases it, answered beside this connection's other calls.
+                threading.Thread(target=self.reply, args=(connection, request, counter), daemon=True).start()
+            else:
+                self.reply(connection, request, counter)
+
+    def reply(self, connection, request, counter):
+        method, params = request['method'], request.get('params') or {}
+        try:
+            frame = {'type': 'response', 'id': request['id'],
+                     'result': self.answer(method, params, connection, counter)}
+        except LookupError as error:
+            self.errors.append((method, str(error.args[0])))
+            frame = {'type': 'response', 'id': request['id'], 'error': str(error.args[0])}
+        with self.lock:
+            connection.sendall(json.dumps(frame).encode() + b'\n')
+
+    def changed(self):
+        threading.Thread(target=self.emit, args=('agents',), daemon=True).start()
 
     def answer(self, method, params, connection, counter):
-        agent = self.agent()
         if method == 'hello':
             return {'protocol': 1, 'tmux_socket': ''}
         if method == 'subscribe':
@@ -241,27 +299,44 @@ class StandIn:
                 self.subscribers.append((connection, counter))
             return {}
         if method == 'list_agents':
-            return {'agents': [agent]}
+            return {'agents': self.agents()}
         if method == 'list_history':
-            return {'entries': [dict(agent, id='history-1', exited=False, resumed=False, named=False)]}
+            return {'entries': [dict(agent, id=f'history-{agent["id"]}', exited=False, resumed=False, named=False)
+                                for agent in self.agents()]}
         if method in ('read_agent_messages', 'prepare_agent_messages'):
             return {'id': params['id'], 'cursor': 'c0', 'supported': True, 'has_more': False,
                     'reset': False, 'untrusted': True, 'messages': []}
+        if method == 'read_agent_history':
+            return {'id': params['id'], 'messages': self.history(params['id'])}
         if method == 'read_agent_progress':
             return {'id': params['id'], 'supported': False, 'cursor': '', 'text': '',
                     'turn_id': None, 'reset': False}
         if method == 'read_agent_todos':
             return {'id': params['id'], 'supported': False, 'todos': None}
         if method == 'read_agent_question':
-            return {'id': params['id'], 'question': self.question() if self.asking else None,
+            asking = self.asking and params['id'] == 'asker-1'
+            return {'id': params['id'], 'question': self.question() if asking else None,
                     'images_supported': False}
         if method == 'answer_agent_question':
             assert params['question_id'] == QUESTION_ID, params
             self.asking = False
-            threading.Thread(target=self.emit, args=('agents',), daemon=True).start()
+            self.changed()
             return {'id': params['id'], 'submitted': True}
         if method == 'read_agent_approval':
-            return {'id': params['id'], 'approval': None}
+            approving = self.approving and params['id'] == 'approver-1'
+            return {'id': params['id'], 'approval': self.approval() if approving else None}
+        if method == 'answer_agent_approval':
+            assert params['id'] == 'approver-1' and params['approval_id'] == APPROVAL_ID, params
+            self.approving = False
+            self.changed()
+            return {'id': params['id'], 'answered': True}
+        if method == 'interrupt_agent':
+            assert params['id'] == 'runner-1', params
+            if not self.release.wait(SCREEN_MS / 1000):
+                raise LookupError('The test never released the interrupt')
+            self.running = False
+            self.changed()
+            return {'id': params['id'], 'interrupt_sent': True}
         if method == 'read_agent_dialog':
             return {'id': params['id'], 'dialog': None}
         if method == 'read_agent':
@@ -443,6 +518,77 @@ def main():
                    'The open chat\'s row kept an unread count')
         print('PASS the row and header follow the agent going Working, and a new reply draws without input')
 
+        # Queue while working: Alt+Q in the message box queues; it goes once the turn ends.
+        hook(hooks, planner['pid'], 'running')
+        pane.until(lambda text: re.search(r'Planner\s+Working', text), 'The header did not show Working')
+        pane.type('water the beans later')
+        pane.shows('water the beans later', description='The composer did not show the text to queue')
+        pane.keys('M-q')
+        pane.shows('Queued · water the beans later', description='The queued message was not shown queued')
+        assert b'water the beans later' not in inputs.read_bytes(), 'A queued message went during the turn'
+        hook(hooks, planner['pid'], 'idle')
+        pane.until(lambda text: 'Answered: water the beans later' in text and 'Queued ·' not in text,
+                   lambda: f'The queued message did not go once the turn ended: {worker_log()}')
+        assert inputs.read_bytes().count(b'water the beans later') == 1, inputs.read_bytes()
+        print('PASS Alt+Q queues a message while the agent works, shown queued, and it goes once the turn ends, once')
+
+        # Search: / filters the list by name; Esc clears it.
+        pane.keys('Escape')
+        pane.keys('Escape')
+        pane.keys('/')
+        pane.type('err')
+        pane.until(lambda text: '/err' in text and 'Errands' in list_of(text) and 'Planner' not in list_of(text),
+                   '/ did not filter the list to Errands')
+        pane.keys('Escape')
+        pane.until(lambda text: '/err' not in text and 'Errands' in list_of(text) and 'Planner' in list_of(text),
+                   'Esc did not clear the search')
+        print('PASS / filters the list by name and Esc clears it')
+
+        # Rename: F2 on Errands' row names its conversation through the worker.
+        pane.keys('/')
+        pane.type('errands')
+        pane.keys('Enter')
+        pane.until(lambda text: '/errands' in text and 'Errands' in list_of(text), 'The search did not keep')
+        pane.keys('F2')
+        pane.shows('Rename', description='F2 did not open Rename')
+        pane.keys('C-u')
+        pane.type('Shopping')
+        pane.keys('Enter')
+        pane.keys('Escape')
+        pane.until(lambda text: 'Shopping' in list_of(text) and 'Errands' not in list_of(text)
+                   and 'Planner' in list_of(text) and 'Rename' not in text, 'The list kept the old title')
+        wait(lambda: any(a['title'] == 'Shopping' and a['pid'] == errands['pid']
+                         for a in rpc.call('list_agents')['agents']), 'The worker kept the old title')
+        print('PASS F2 renames a chat through the worker, and the list shows the new title')
+
+        # Delete: refused while the agent works, as the apps are; confirmed once idle, the chat goes.
+        hook(hooks, errands['pid'], 'running')
+        lines = list_of(pane.screen()).splitlines()
+        digit = next(re.search(r'\b(\d)\b', line).group(1) for line in lines
+                     if 'Shopping' in line and re.search(r'\b\d\b', line))
+        pane.keys(digit)
+        pane.until(lambda text: re.search(r'Shopping\s+Working', text), 'Shopping\'s header did not show Working')
+        pane.keys('Delete')
+        pane.shows('Delete Shopping?', description='Delete did not ask first')
+        pane.keys('Enter')
+        pane.shows('Nothing was deleted', description='Deleting a working agent was not refused')
+        assert 'Shopping' in list_of(pane.screen())
+        assert any(a['pid'] == errands['pid'] for a in rpc.call('list_agents')['agents'])
+        hook(hooks, errands['pid'], 'idle')
+        pane.until(lambda text: re.search(r'Shopping\s+Ready', text), 'Shopping\'s header did not show Ready')
+        pane.keys('Delete')
+        pane.shows('Delete Shopping?', description='Delete did not ask first')
+        pane.keys('Escape')
+        pane.until(lambda text: 'Delete Shopping?' not in text, 'Esc did not cancel Delete')
+        pane.keys('Delete')
+        pane.shows('Delete Shopping?', description='Delete did not ask again')
+        pane.keys('Enter')
+        pane.until(lambda text: 'Shopping' not in list_of(text) and 'Delete Shopping?' not in text
+                   and 'Planner' in list_of(text), lambda: f'The deleted chat stayed listed: {worker_log()}')
+        wait(lambda: not any(a['pid'] == errands['pid'] for a in rpc.call('list_agents')['agents']),
+             'The deleted agent kept running')
+        print('PASS Delete asks first, is refused while the agent works, and once idle removes the chat and its agent')
+
         pane.keys('Escape')
         pane.until(lambda text: 'Keyboard shortcuts' not in text, 'unexpected help')
         pane.keys('?')
@@ -496,10 +642,15 @@ def main():
                  shlex.join([str(TUI), '--socket', str(sock), '--config', str(config), '--chats'])],
                 env=env, capture_output=True, text=True, check=True).stdout.strip()
             asker = Pane(tmux, second, client)
-            listed = asker.shows('Asker', 'orchard', description='Chats did not list the asking agent')
-            digit = next(re.search(r'\b(\d)\b', line).group(1) for line in listed.splitlines()
-                         if 'Asker' in line and re.search(r'\b\d\b', line))
-            asker.keys(digit)
+            listed = asker.shows('Asker', 'Approver', 'Runner', 'Archive', 'orchard',
+                                 description='Chats did not list the stand-in\'s agents')
+
+            def open_chat(name, listed=None):
+                lines = list_of(listed or asker.screen()).splitlines()
+                digit = next(re.search(r'\b(\d)\b', line).group(1) for line in lines
+                             if name in line and re.search(r'\b\d\b', line))
+                asker.keys(digit)
+            open_chat('Asker', listed)
             card = asker.shows('Which tree first?', 'Apple', 'Pear', 'Plum',
                                description='The question card did not show its options')
             pear = next(re.search(r'(\d)\D*Pear', line).group(1) for line in card.splitlines()
@@ -515,6 +666,81 @@ def main():
                         'The card did not resolve to its answer')
             print('PASS a question card shows its options, a digit answers it once with that choice, '
                   'and the card resolves')
+
+            # An approval: the tool, its folded command, and the apps' choices; 1 allows it once.
+            asker.keys('Escape')
+            open_chat('Approver')
+            card = asker.shows('Bash', 'Needs approval', 'Clear the seed trays', 'echo step 4', '4 more lines',
+                               'Allow once', 'Deny', description='The approval card did not show')
+            assert 'echo step 5' not in card, f'The command was not folded:\n{card}'
+            allow = next(re.search(r'(\d)\D*Allow once', line).group(1) for line in card.splitlines()
+                         if re.search(r'\d\D*Allow once', line))
+            asker.keys(allow)
+            wait(lambda: stand_in.called('answer_agent_approval'),
+                 lambda: f'No approval answer reached the worker: {stand_in.errors[-10:]}')
+            asker.until(lambda text: re.search(r'Allowed.*Bash', text) and 'Allow once' not in text,
+                        'The approval card did not resolve')
+            approvals = stand_in.called('answer_agent_approval')
+            assert len(approvals) == 1 and approvals[0]['allow'] is True, approvals
+            print('PASS an approval card shows the tool and its folded command with Allow once and Deny; '
+                  'a digit allows it once and the card resolves')
+
+            # Stop: Ctrl+X interrupts the running turn once; Stopping until the worker answers.
+            asker.keys('Escape')
+            open_chat('Runner')
+            asker.until(lambda text: re.search(r'Runner\s+Working', text) and 'Ctrl+X stop' in text,
+                        'The Runner\'s header did not show Working')
+            asker.keys('C-x')
+            asker.until(lambda text: re.search(r'Runner\s+Stopping', text) and 'Ctrl+X stop' not in text,
+                        'The header did not show Stopping')
+            wait(lambda: stand_in.called('interrupt_agent'),
+                 lambda: f'No interrupt reached the worker: {stand_in.errors[-10:]}')
+            # Another Ctrl+X, handled before `?` shows the shortcuts, while the first is unanswered.
+            asker.keys('C-x')
+            asker.keys('?')
+            asker.shows('Keyboard shortcuts', description='? did not show the shortcuts')
+            asker.keys('Escape')
+            asker.until(lambda text: 'Keyboard shortcuts' not in text, 'Esc did not close the shortcuts')
+            stand_in.release.set()
+            asker.until(lambda text: re.search(r'Runner\s+Ready', text) and 'Stopping' not in text
+                        and 'Interrupted' in text, 'The header did not go Ready with the turn marked interrupted')
+            interrupts = stand_in.called('interrupt_agent')
+            assert len(interrupts) == 1, interrupts
+            print('PASS Ctrl+X interrupts a running turn once, the header reads Stopping until it ends, then Ready')
+
+            # A long chat: the newest draw within OPEN_MS; older ones come past the top; End is the newest.
+            asker.keys('Escape')
+            listed = asker.until(lambda text: 'Archive' in list_of(text) and f'Note {NOTES:03}' not in text,
+                                 'Esc did not close the chat')
+            started = time.monotonic()
+            open_chat('Archive', listed)
+            asker.until(lambda text: re.search(r'Archive\s+Ready', chat_of(text))
+                        and f'Note {NOTES:03}' in chat_of(text),
+                        f'The long chat did not draw its newest message within {OPEN_MS} ms', OPEN_MS)
+            first_open = (time.monotonic() - started) * 1000
+            deadline = time.monotonic() + SCREEN_MS / 1000
+            while 'Note 001' not in asker.screen():
+                assert time.monotonic() < deadline, f'Paging up never reached Note 001:\n{asker.screen()}'
+                before = asker.screen()
+                asker.keys('Home')
+                asker.until(lambda text: text != before and 'Loading earlier messages' not in text,
+                            'Home past the top changed nothing')
+            assert f'Note {NOTES:03}' not in asker.screen()
+            asker.keys('End')
+            asker.until(lambda text: f'Note {NOTES:03}' in text and 'Note 001' not in text
+                        and 'New below' not in text, 'End did not jump to the newest message')
+            # Again, with every message held.
+            asker.keys('Escape')
+            listed = asker.until(lambda text: 'Archive' in list_of(text) and f'Note {NOTES:03}' not in text,
+                                 'Esc did not close the chat')
+            started = time.monotonic()
+            open_chat('Archive', listed)
+            asker.until(lambda text: re.search(r'Archive\s+Ready', chat_of(text))
+                        and f'Note {NOTES:03}' in chat_of(text),
+                        f'The long chat did not draw its newest message within {OPEN_MS} ms', OPEN_MS)
+            print(f'PASS a {NOTES}-message chat draws its newest in {first_open:.0f} ms, '
+                  f'{(time.monotonic() - started) * 1000:.0f} ms with all held; Home past the top loads older '
+                  'ones to the first, and End jumps to the newest')
             asker.keys('q')
         except BaseException:
             app_log.flush()

@@ -45,7 +45,10 @@ and the link against a test WebSocket server. `VENDETTA_TUI_APP_URL` and
 worker and pairing, for live tests.
 
 Changes here also run `python3 tests/tmux_chats.py`: the chooser in an owned tmux server
-pairs through the worker, lists, opens, sends to, and follows omp stand-ins, and answers a
-stand-in worker's question behind the real app plugin. Endpoint and fleet changes run
+pairs through the worker, lists, opens, sends to, and follows omp stand-ins, queues to one
+while it works, searches, renames, and deletes, refused while the agent works. Behind the
+real app plugin, a stand-in worker's agents ask a question, wait on an approval, take an
+interrupt (the header reads Stopping until it is answered), and hold 300 messages, drawn
+within `VENDETTA_TEST_TMUX_CHATS_OPEN_MS` and paged back to the first with `older`. Endpoint and fleet changes run
 `python3 tests/tmux_chats_fleet.py`: a linked worker's `app_url`, and the chooser on it
 opening and messaging another worker's chat on the coordinator's app.
