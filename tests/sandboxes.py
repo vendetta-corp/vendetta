@@ -1223,11 +1223,40 @@ print(",".join(reached))
             assert refused.startswith('sandbox_stopped'), refused
             print('PASS a stopped sandbox\'s conversation reads exited from the host\'s copy')
 
+            # A sandbox from before the rename: its own worker's records and Claude's project
+            # folder name its clone under the host's old machines/ folder, which the host's
+            # migrate moved. Its recreate and start move them too, so the resume finds them.
+            old_clone = str(clone).replace('/vendetta/sandboxes/', '/vendetta/machines/')
+            assert old_clone != str(clone), clone
+            run([*cli, 'start', name], env=env, timeout=300)
+            wait(lambda: run([*inside, 'true'], check=False).returncode == 0, 'the started sandbox')
+            claude_dir = run([*inside, 'sh', '-c', 'echo "$CLAUDE_CONFIG_DIR"']).stdout.strip()
+            folder = lambda path: f'{claude_dir}/projects/' + ''.join(
+                c if c.isascii() and c.isalnum() else '-' for c in path)
+            state = '/home/agent/.local/state/vendetta'
+            run([*inside, 'sh', '-c', f'mv "{folder(str(clone))}" "{folder(old_clone)}" '
+                 f'&& rm -f {state}/migrate/sandbox-paths-v1 '
+                 f'&& grep -rlZ --exclude-dir=migrate "{clone}" {state} '
+                 f'| xargs -0 -r sed -i "s#{clone}#{old_clone}#g"'])
+            launches = lambda: run([*inside, 'sh', '-c', f'cat {state}/conversation-launches/*.json']).stdout
+            assert old_clone in launches(), launches()
+            run([*cli, 'recreate', name, '--stop'], env=env, timeout=300)
+            entry = wait(lambda: next((e for e in owner.call('list_history')['entries']
+                                       if e.get('sandbox') and e['exited']
+                                       and e['conversation_key'] == agent['conversation_key']), None),
+                         'the recreated sandbox\'s conversation in history')
+
             resumed = owner.call('resume_agent', {'id': entry['id']}, timeout=240)
             assert resumed['sandbox']['name'] == name and resumed['process_key'], resumed
             wait(lambda: any(a['process_key'] == resumed['process_key'] for a in sandbox_agents(owner)),
                  'the resumed agent', timeout=120)
             print('PASS resume_agent starts the sandbox and its receipt has sandbox and process_key')
+            assert old_clone not in launches() and str(clone) in launches(), launches()
+            moved = run([*inside, 'sh', '-c', f'test ! -e "{folder(old_clone)}" '
+                         f'&& ls "{folder(str(clone))}"'], check=False)
+            assert moved.returncode == 0 and '.jsonl' in moved.stdout, (moved.stdout, moved.stderr)
+            print('PASS a sandbox from before the rename moves its own records and Claude\'s folder '
+                  'at its start, and its agent resumes with its transcript')
 
             # `vendetta agent send` to the exited conversation of a stopped sandbox resumes it there, then sends once.
             wait(lambda: any(a['process_key'] == resumed['process_key'] and a['state'] in ('idle', 'input')
