@@ -22,6 +22,7 @@ use ratatui::{
 use session::{Link, Plan, Session};
 use std::collections::HashSet;
 use std::sync::mpsc;
+use unicode_width::UnicodeWidthStr;
 use vendetta_app_wire::TopicHistory;
 use vendetta_kit::models::{AgentState, Topic};
 use vendetta_ui_common::icons::{Icon, IconSet};
@@ -1637,7 +1638,7 @@ impl ChatView {
                 (
                     "Delete",
                     format!(
-                        "Delete {}? Its agent stops once idle and its conversation goes; its files stay.\n\nEnter delete · Esc cancel",
+                        "Delete {}? Its agent stops once idle and its conversation goes; its files stay.\n\nEnter or y delete · Esc cancel",
                         names.join(", ")
                     ),
                     true,
@@ -1657,7 +1658,7 @@ impl ChatView {
                 (
                     if force { "Force stop" } else { "Stop" },
                     format!(
-                        "{} {name}? Its conversation stays and can be resumed.\n\nEnter {} · Esc cancel",
+                        "{} {name}? Its conversation stays and can be resumed.\n\nEnter or y {} · Esc cancel",
                         if force { "Force stop" } else { "Stop" },
                         if force { "force stop" } else { "stop" }
                     ),
@@ -1665,10 +1666,13 @@ impl ChatView {
                 )
             }
         };
+        // As tall as its words, wrapped inside the frame and its padding.
+        let width = 64.min(frame.area().width);
+        let height = rows_wrapped(&body, usize::from(width.saturating_sub(4))) as u16 + 2;
         let inner = if danger {
-            crate::dialog::modal_colored(frame, title, 64, 8, RED)
+            crate::dialog::modal_colored(frame, title, width, height, RED)
         } else {
-            crate::dialog::modal(frame, title, 64, 8)
+            crate::dialog::modal(frame, title, width, height)
         };
         frame.render_widget(
             Paragraph::new(body)
@@ -1677,6 +1681,32 @@ impl ChatView {
             inner,
         );
     }
+}
+
+/// How many rows `text` takes wrapped at word boundaries to `width` columns.
+fn rows_wrapped(text: &str, width: usize) -> usize {
+    let width = width.max(1);
+    text.split('\n')
+        .map(|line| {
+            let mut rows = 1;
+            let mut used = 0;
+            for word in line.split(' ') {
+                let w = word.width();
+                let needed = if used == 0 { w } else { used + 1 + w };
+                if needed <= width || used == 0 {
+                    used = needed;
+                } else {
+                    rows += 1;
+                    used = w;
+                }
+                while used > width {
+                    rows += 1;
+                    used -= width;
+                }
+            }
+            rows
+        })
+        .sum()
 }
 
 fn centered(area: Rect, width: u16, height: u16) -> Rect {

@@ -188,8 +188,24 @@ fn ctrl_x_interrupts_a_running_turn_and_asks_before_stopping_an_idle_agent() {
     view.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
     assert!(view.model.outbox.is_empty());
     assert!(matches!(view.dialog, Some(Dialog::Stop { .. })));
+    // The dialog is as tall as its words: no empty rows below its keys.
+    let screen = drawn(&mut view, 100, 30);
+    let top = screen.iter().position(|l| l.contains("╭ Stop")).unwrap();
+    let bottom = screen.iter().position(|l| l.contains("╰")).unwrap();
+    assert!(
+        screen[bottom - 1].contains("Enter or y stop · Esc cancel"),
+        "{screen:#?}"
+    );
+    assert_eq!(bottom - top, 4, "{screen:#?}");
     press(&mut view, KeyCode::Enter);
     assert_eq!(view.model.outbox[0]["action"], "stop");
+}
+
+#[test]
+fn rows_wrap_at_words() {
+    assert_eq!(rows_wrapped("one two three", 7), 2);
+    assert_eq!(rows_wrapped("a\n\nb", 10), 3);
+    assert_eq!(rows_wrapped("abcdefghij", 4), 3);
 }
 
 #[test]
