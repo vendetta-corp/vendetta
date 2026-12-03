@@ -34,6 +34,8 @@ pub(crate) enum ComposerAction {
     Stop,
     /// The text changed.
     Changed,
+    /// Write it in the owner's editor.
+    Editor,
     /// Up in an empty box, or on the first row of a message recalled and
     /// unchanged: the chat's sent message before it.
     RecallOlder,
@@ -400,6 +402,10 @@ impl Composer {
                 return ComposerAction::Changed;
             }
             KeyCode::Char('z') if ctrl => return self.undo(),
+            KeyCode::Char('E') if alt => return ComposerAction::Editor,
+            KeyCode::Char('e') if alt && event.modifiers.contains(KeyModifiers::SHIFT) => {
+                return ComposerAction::Editor;
+            }
             KeyCode::Char('e') if alt => {
                 self.expanded = !self.expanded;
                 return ComposerAction::None;
@@ -722,7 +728,7 @@ impl Composer {
         // More rows than show: how many lines the text holds, on the rule.
         let rule = if rows.len() > usize::from(area.height).saturating_sub(head) {
             let count = self.text.split('\n').count();
-            let words = format!(
+            let mut words = format!(
                 "─ {count} {} · Alt+E {} ",
                 if count == 1 { "line" } else { "lines" },
                 if self.expanded {
@@ -731,6 +737,10 @@ impl Composer {
                     "full height"
                 }
             );
+            // The editor's key where it fits.
+            if words.width() + "· Alt+Shift+E editor ".width() < width {
+                words.push_str("· Alt+Shift+E editor ");
+            }
             let rest = width.saturating_sub(words.width());
             clip(&format!("{words}{}", "─".repeat(rest)), width)
         } else {

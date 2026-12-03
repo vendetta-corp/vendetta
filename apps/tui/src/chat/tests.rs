@@ -618,6 +618,40 @@ fn up_in_the_empty_box_recalls_this_chats_sent_messages() {
 }
 
 #[test]
+fn alt_shift_e_writes_the_message_in_the_editor_and_keeps_what_it_names() {
+    let mut view = view(&fixture("sync.json")[..1]);
+    view.open_chat("t1");
+    press(&mut view, KeyCode::Enter);
+    typed(&mut view, "@");
+    drawn(&mut view, 120, 30);
+    press(&mut view, KeyCode::Tab);
+    let named = view.composer.text().to_owned();
+    assert_eq!(view.take_edit(), None);
+    view.key(KeyEvent::new(
+        KeyCode::Char('E'),
+        KeyModifiers::ALT | KeyModifiers::SHIFT,
+    ));
+    assert_eq!(view.take_edit().as_deref(), Some(named.as_str()));
+    assert_eq!(view.take_edit(), None);
+    view.edited(Ok(Some(format!("{named}and more\non two lines"))));
+    assert_eq!(
+        view.composer.text(),
+        format!("{named}and more\non two lines")
+    );
+    assert_eq!(view.composer.references().len(), 1);
+    assert_eq!(view.focus, Focus::Composer);
+    // An editor that failed leaves it, and says so.
+    view.edited(Ok(None));
+    assert!(view.composer.text().ends_with("on two lines"));
+    assert!(
+        view.model
+            .toast
+            .as_ref()
+            .is_some_and(|(t, _)| t.contains("editor"))
+    );
+}
+
+#[test]
 fn a_draft_outlives_the_chooser_and_shows_on_its_row() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("state").join(drafts::FILE);

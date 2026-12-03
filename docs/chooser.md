@@ -195,7 +195,8 @@ dropped. `@` names another agent or an open task, as in the apps: the agent gets
 find it. A draft stays with its chat, with its
 reply and what it names, across restarts too, and its row says "Draft:". Up in an empty message box brings back
 what you sent in that chat; Ctrl+z undoes, Ctrl+u at a line's start joins it to the
-line above, and Alt+e gives a long message the chat's full height. Agents in the switcher show their chat's unread replies beside their titles once Chats has connected. Ctrl+x interrupts a running turn or
+line above, Alt+e gives a long message the chat's full height, and Alt+Shift+E opens it in
+`$VISUAL` or `$EDITOR` (else `vi`), the chooser coming back once the editor quits. Agents in the switcher show their chat's unread replies beside their titles once Chats has connected. Ctrl+x interrupts a running turn or
 stops an idle agent, F2 renames, Delete deletes, Ctrl+o opens the agent's
 terminal pane (another worker's or a sandbox's agent: its screen, read-only, in the switcher), and `?` lists every key. `n` starts a new agent in the
 selected project. `vendetta tui --chats`, or `start = "chats"` under `[tui]`,

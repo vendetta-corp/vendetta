@@ -9,6 +9,7 @@ mod attaching;
 pub(crate) mod cards;
 pub(crate) mod composer;
 mod drafts;
+pub(crate) mod editor;
 pub(crate) mod find;
 pub(crate) mod help;
 pub(crate) mod images;
@@ -177,6 +178,8 @@ pub(crate) struct ChatView {
     start: Start,
     pub model: Model,
     keys: ChatKeys,
+    /// Alt+Shift+E asked for the owner's editor; the loop runs it.
+    edit_wanted: bool,
     /// `[tui] chat_width`.
     chat_width: usize,
     filter: list::Filter,
@@ -308,6 +311,7 @@ impl ChatView {
             start,
             model,
             keys: config.keys.chat.clone(),
+            edit_wanted: false,
             chat_width: config.chat_width.into(),
             filter: list::Filter::default(),
             rows: Vec::new(),
@@ -467,6 +471,41 @@ impl ChatView {
 
     pub(crate) fn open(&self) -> Option<&Topic> {
         self.model.topic(self.model.open.as_deref()?)
+    }
+
+    /// The message to write in the owner's editor, once Alt+Shift+E asked.
+    pub(crate) fn take_edit(&mut self) -> Option<String> {
+        std::mem::take(&mut self.edit_wanted).then(|| self.composer.text().to_owned())
+    }
+
+    /// What came back from the owner's editor: the box's new text, what it
+    /// names kept; an editor that failed leaves it as it was.
+    pub(crate) fn edited(&mut self, edited: anyhow::Result<Option<String>>) {
+        match edited {
+            Ok(Some(text)) => {
+                let mentioned = self.composer.mentioned().to_vec();
+                self.composer.restore(&text, mentioned);
+                self.focus = Focus::Composer;
+                if let Some(topic) = self.composer_topic.clone() {
+                    self.remember_draft(&topic);
+                    self.drafts.save(false);
+                }
+            }
+            Ok(None) => {
+                self.model.toast = Some((
+                    "The editor quit with an error; the message is as it was.".into(),
+                    true,
+                ));
+            }
+            Err(error) => self.model.toast = Some((format!("{error:#}"), true)),
+        }
+        self.generation += 1;
+    }
+
+    /// Takes this view's images off the screen while another program has it.
+    pub(crate) fn hide_images(&mut self) {
+        self.images.clear();
+        self.generation += 1;
     }
 
     /// Opens a chat: its draft in the composer, read, its commands asked for.
@@ -1156,6 +1195,7 @@ impl ChatView {
             ComposerAction::Send => self.send(false),
             ComposerAction::Queue => self.send(true),
             ComposerAction::Leave => self.focus = Focus::Chat,
+            ComposerAction::Editor => self.edit_wanted = true,
             ComposerAction::Stop => {
                 if let Some(topic) = self.model.open.clone() {
                     self.stop(&topic);

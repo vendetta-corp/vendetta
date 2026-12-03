@@ -663,6 +663,11 @@ impl ChatKeys {
             "The box at full height, and back".to_owned(),
             vec!["Alt+E".to_owned()],
         ));
+        out.push((
+            "Message box",
+            "Write it in your editor ($VISUAL, $EDITOR)".to_owned(),
+            vec!["Alt+Shift+E".to_owned()],
+        ));
         for (_, chat, label, _) in TERMINAL {
             out.push(("Terminal", (*label).to_owned(), self.labels(*chat)));
         }
