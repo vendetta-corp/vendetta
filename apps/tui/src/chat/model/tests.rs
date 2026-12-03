@@ -89,7 +89,7 @@ fn opening_a_chat_reads_it_and_asks_for_its_commands() {
 fn a_send_shows_at_once_and_goes_again_once_after_a_dropped_link() {
     let frames = fixture("sync.json");
     let mut model = online(&frames[..1]);
-    let client = model.send("t1", "  hi there ", None).unwrap();
+    let client = model.send("t1", "  hi there ", None, &[]).unwrap();
     let out = sent(&mut model);
     assert_eq!(
         out,
@@ -124,7 +124,7 @@ fn a_send_shows_at_once_and_goes_again_once_after_a_dropped_link() {
 #[test]
 fn a_confirmed_send_is_not_sent_again() {
     let mut model = online(&fixture("sync.json")[..1]);
-    let client = model.send("t1", "hello", Some("102")).unwrap();
+    let client = model.send("t1", "hello", Some("102"), &[]).unwrap();
     let out = sent(&mut model);
     assert_eq!(out[0]["reply_to"], "102");
     model.apply(Incoming::Frame(
@@ -138,7 +138,7 @@ fn a_confirmed_send_is_not_sent_again() {
 #[test]
 fn a_send_to_a_starting_agent_goes_to_its_queue() {
     let mut model = online(&fixture("sync.json")[..1]);
-    let client = model.send("t3", "first", None).unwrap();
+    let client = model.send("t3", "first", None, &[]).unwrap();
     sent(&mut model);
     model.apply(Incoming::Frame(
         json!({"type": "send_failed", "client_id": client,

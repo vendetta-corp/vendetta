@@ -567,6 +567,11 @@ impl ChatKeys {
         ));
         out.push((
             "Message box",
+            "Name an agent or task: pick with Tab, ↑ ↓, Enter".to_owned(),
+            vec!["@".to_owned()],
+        ));
+        out.push((
+            "Message box",
             "In an empty box: what you sent here, older and newer".to_owned(),
             vec!["↑".to_owned(), "↓".to_owned()],
         ));

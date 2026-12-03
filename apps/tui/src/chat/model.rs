@@ -84,6 +84,9 @@ pub(crate) struct Model {
     /// The chat shown, by topic.
     pub open: Option<String>,
     pub chats: HashMap<String, ChatUi>,
+    /// The open tasks the @ menu offers: ID, title, project.
+    pub tasks: Vec<(String, String, String)>,
+    tasks_asked: bool,
     /// Each chat's slash commands, as `agents commands` listed them.
     pub commands: HashMap<String, Vec<(String, String)>>,
     /// Frames to write, taken by the view.
@@ -126,6 +129,8 @@ impl Model {
             open: None,
             chats: HashMap::new(),
             commands: HashMap::new(),
+            tasks: Vec::new(),
+            tasks_asked: false,
             outbox: Vec::new(),
             toast: None,
             busy: HashSet::new(),
@@ -243,6 +248,7 @@ impl Model {
             self.send_unanswered();
             // Agents may have changed while away: each chat asks again.
             self.commands.clear();
+            self.tasks_asked = false;
             if let Some(open) = self.open.clone() {
                 self.ask_commands(&open);
             }
@@ -425,6 +431,25 @@ impl Model {
                     self.toast = Some((text.to_owned(), frame["warning"] == true));
                 }
             }
+            "tasks" => {
+                self.tasks = frame["tasks"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|task| !matches!(task["status"].as_str(), Some("done" | "canceled")))
+                    .filter_map(|task| {
+                        let id = task["id"].as_str()?.to_owned();
+                        let title = task["title"].as_str()?.to_owned();
+                        let project = task["project_ids"][0]
+                            .as_str()
+                            .unwrap_or("Personal")
+                            .to_owned();
+                        Some((id, title, project))
+                    })
+                    .collect();
+            }
+            // Tasks are only offered: a hub that can't list them leaves the @ menu its agents.
+            "error" if frame["request"] == "tasks" => {}
             "error" => {
                 let message = failure(frame);
                 match frame["id"].as_str().or(frame["request"].as_str()) {
@@ -591,6 +616,7 @@ impl Model {
         topic: &str,
         text: &str,
         reply_to: Option<&str>,
+        mentions: &[(&str, String)],
     ) -> Option<String> {
         let text = text.trim();
         if text.is_empty() {
@@ -600,6 +626,9 @@ impl Model {
         let mut local = json!({"topic": topic, "ts": now_ms(), "kind": "text", "text": text});
         let mut frame =
             json!({"type": "send", "client_id": client_id, "topic": topic, "text": text});
+        if !mentions.is_empty() {
+            frame["mentions"] = mention_refs(mentions);
+        }
         if let Some(reply) = reply_to {
             local["reply_to"] = json!(reply);
             frame["reply_to"] = json!(reply);
@@ -623,15 +652,29 @@ impl Model {
 
     /// Adds a message to the chat's queue, for after the agent's turn.
     pub(crate) fn queue(&mut self, topic: &str, text: &str) {
+        self.queue_naming(topic, text, &[]);
+    }
+
+    /// Queues a message that names agents or tasks with @.
+    pub(crate) fn queue_naming(&mut self, topic: &str, text: &str, mentions: &[(&str, String)]) {
         let text = text.trim();
         if text.is_empty() {
             return;
         }
-        self.request(
-            Pending::Queue(topic.to_owned()),
-            json!({"type": "queue", "topic": topic, "action": "add", "text": text}),
-            false,
-        );
+        let mut frame = json!({"type": "queue", "topic": topic, "action": "add", "text": text});
+        if !mentions.is_empty() {
+            frame["mentions"] = mention_refs(mentions);
+        }
+        self.request(Pending::Queue(topic.to_owned()), frame, false);
+    }
+
+    /// Asks once a connection for the open tasks the @ menu offers.
+    pub(crate) fn ask_tasks(&mut self) {
+        if self.tasks_asked || !self.online() {
+            return;
+        }
+        self.tasks_asked = true;
+        self.outbox.push(json!({"type": "tasks"}));
     }
 
     /// Edits, moves, removes, clears, or resumes a chat's queue, as the apps' queue dialog.
@@ -821,6 +864,14 @@ impl Model {
     pub(crate) fn state_of(&self, topic: &Topic) -> Option<AgentState> {
         self.unreachable(topic).is_none().then_some(topic.state)
     }
+}
+
+/// What a sent message names, for the server's references block.
+fn mention_refs(mentions: &[(&str, String)]) -> Value {
+    mentions
+        .iter()
+        .map(|(kind, id)| json!({"kind": kind, "id": id}))
+        .collect()
 }
 
 fn topic_of(kind: &Pending) -> String {

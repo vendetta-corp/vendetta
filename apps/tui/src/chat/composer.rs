@@ -16,7 +16,7 @@ use ratatui::widgets::{Clear, Paragraph};
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
-use vendetta_kit::commands;
+use vendetta_kit::{commands, mentions};
 
 /// What a key in the message box asks of the chat.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,7 +65,28 @@ pub(crate) struct Composer {
     grouping: Option<Grouping>,
     /// The box fills the chat (Alt+E), as the apps' Expand.
     pub expanded: bool,
+    /// The agent or task highlighted in the @ menu.
+    mention_active: usize,
+    /// The agents and tasks the @ menu last showed.
+    shown_mentions: RefCell<Vec<Mention>>,
+    /// The agents and tasks picked into the text, for the server's references.
+    mentioned: Vec<Mention>,
 }
+
+/// An agent or task the message can name with @, as the apps' `Mention`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Mention {
+    /// `agent` or `task`.
+    pub kind: &'static str,
+    /// The chat's topic, or the task's ID.
+    pub id: String,
+    pub name: String,
+    /// Its project, and an agent's provider.
+    pub details: Vec<String>,
+}
+
+/// How many matches the @ menu holds, as the apps'.
+const MENTIONS: usize = 30;
 
 /// How many changes Ctrl+Z goes back.
 const UNDO: usize = 200;
@@ -95,6 +116,40 @@ impl Composer {
         if self.text.is_empty() {
             self.expanded = false;
         }
+        self.mentioned.clear();
+        self.mention_active = 0;
+    }
+
+    /// The @ word being typed before the cursor, while the menu may show.
+    fn mention_query(&self) -> Option<&str> {
+        if self.query().is_some() || self.dismissed.as_deref() == Some(&self.text) {
+            return None;
+        }
+        mentions::typing(&self.text[..self.cursor])
+    }
+
+    /// The agents and tasks the message names, kind and ID, once each.
+    pub(crate) fn references(&self) -> Vec<(&'static str, String)> {
+        let named: Vec<(&str, &str, &str)> = self
+            .mentioned
+            .iter()
+            .map(|m| (m.kind, m.id.as_str(), m.name.as_str()))
+            .collect();
+        mentions::references(&self.text, &named)
+            .into_iter()
+            .map(|at| (self.mentioned[at].kind, self.mentioned[at].id.clone()))
+            .collect()
+    }
+
+    fn pick_mention(&mut self, mention: Mention) -> ComposerAction {
+        self.checkpoint(None);
+        let before = mentions::inserted(&mention.name, &self.text[..self.cursor]);
+        let after = self.text[self.cursor..].to_owned();
+        self.text = format!("{before}{after}");
+        self.cursor = before.len();
+        self.mention_active = 0;
+        self.mentioned.push(mention);
+        ComposerAction::Changed
     }
 
     /// Pasted text goes in at the cursor as typed, line breaks and all.
@@ -133,6 +188,7 @@ impl Composer {
         self.text.insert_str(self.cursor, text);
         self.cursor += text.len();
         self.active = None;
+        self.mention_active = 0;
     }
 
     /// The command name being typed, while the menu may show.
@@ -150,6 +206,28 @@ impl Composer {
         let plain = !event
             .modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SHIFT);
+        let picks = self.shown_mentions.borrow().clone();
+        if self.mention_query().is_some() {
+            let count = picks.len();
+            match event.code {
+                KeyCode::Esc => {
+                    self.dismissed = Some(self.text.clone());
+                    return ComposerAction::None;
+                }
+                KeyCode::Up | KeyCode::Down if plain && count > 0 => {
+                    let down = event.code == KeyCode::Down;
+                    self.mention_active =
+                        (self.mention_active + if down { 1 } else { count - 1 }) % count;
+                    return ComposerAction::None;
+                }
+                // Tab or Enter names the highlighted one, as the apps' picker.
+                KeyCode::Tab | KeyCode::Enter if plain && count > 0 => {
+                    let at = self.mention_active.min(count - 1);
+                    return self.pick_mention(picks[at].clone());
+                }
+                _ => {}
+            }
+        }
         let shown = self.shown.borrow().clone();
         if self.query().is_some() && !shown.is_empty() {
             match event.code {
@@ -491,6 +569,7 @@ impl Composer {
         area: Rect,
         commands: &[(String, String)],
         loading: bool,
+        mentionable: &[Mention],
     ) -> Option<Position> {
         if area.width < 4 || area.height == 0 {
             return None;
@@ -556,12 +635,108 @@ impl Composer {
         let y = area.y + (head + cursor_row - first) as u16;
         let x = area.x + 2 + cursor_column.min(inner) as u16;
         self.draw_menu(frame, area, commands, loading);
+        self.draw_mentions(frame, area, mentionable);
         (y < area.bottom()).then(|| Position::new(x.min(area.right().saturating_sub(1)), y))
     }
 
-    /// Whether the command menu shows above the box.
+    /// Whether the @ menu shows above the box.
+    pub(crate) fn mention_open(&self) -> bool {
+        self.mention_query().is_some()
+    }
+
+    /// Whether the command or @ menu shows above the box.
     pub(crate) fn menu_open(&self) -> bool {
-        self.query().is_some() && !self.shown.borrow().is_empty()
+        self.query().is_some() && !self.shown.borrow().is_empty() || self.mention_query().is_some()
+    }
+
+    /// The agents and tasks matching the @ word above the box, the
+    /// highlighted one marked; what matches nothing says so, as the apps'.
+    fn draw_mentions(&self, frame: &mut Frame, area: Rect, mentionable: &[Mention]) {
+        let Some(term) = self.mention_query() else {
+            self.shown_mentions.borrow_mut().clear();
+            return;
+        };
+        let matches: Vec<Mention> = mentionable
+            .iter()
+            .filter(|m| {
+                let mut fields = vec![m.name.as_str()];
+                fields.extend(m.details.iter().map(String::as_str));
+                mentions::matches(&fields, term)
+            })
+            .take(MENTIONS)
+            .cloned()
+            .collect();
+        *self.shown_mentions.borrow_mut() = matches.clone();
+        let width = usize::from(area.width);
+        let mut lines: Vec<Line<'static>> = Vec::new();
+        if matches.is_empty() {
+            let words = if term.is_empty() {
+                "No agents or tasks to mention".to_owned()
+            } else {
+                format!("Nothing matches “{term}”")
+            };
+            lines.push(Line::styled(words, dim()));
+        }
+        let active = self.mention_active.min(matches.len().saturating_sub(1));
+        let first = (active + 1).saturating_sub(MENU_ROWS);
+        let shown = matches.iter().enumerate().skip(first).take(MENU_ROWS);
+        let column = matches
+            .iter()
+            .skip(first)
+            .take(MENU_ROWS)
+            .map(|m| m.name.width() + 1)
+            .max()
+            .unwrap_or(0)
+            .min(width / 2);
+        for (at, mention) in shown {
+            let base = if at == active {
+                Style::default().bg(SURFACE).fg(FG)
+            } else {
+                Style::default().fg(FG)
+            };
+            let name = format!("@{}", mention.name);
+            let mut spans = vec![Span::styled(clip(&name, width), base)];
+            let gap = column.saturating_sub(name.width()) + 2;
+            let room = width.saturating_sub(name.width() + gap);
+            let details = match mention.kind {
+                "task" => {
+                    let mut d = vec!["Task".to_owned()];
+                    d.extend(mention.details.iter().cloned());
+                    d
+                }
+                _ => mention.details.clone(),
+            }
+            .join(" · ");
+            if room > 4 && !details.is_empty() {
+                spans.push(Span::styled(" ".repeat(gap), base));
+                spans.push(Span::styled(
+                    clip(&details, room),
+                    base.fg(crate::dialog::MUTED),
+                ));
+            }
+            let pad = width.saturating_sub(spans.iter().map(|s| s.content.width()).sum());
+            spans.push(Span::styled(" ".repeat(pad), base));
+            lines.push(Line::from(spans));
+        }
+        if matches.len() > MENU_ROWS {
+            lines.push(Line::styled(
+                format!(
+                    "{}–{} of {} · ↑↓ for more",
+                    first + 1,
+                    (first + MENU_ROWS).min(matches.len()),
+                    matches.len()
+                ),
+                dim(),
+            ));
+        }
+        let height = (lines.len() as u16).min(area.y);
+        if height == 0 {
+            return;
+        }
+        let rect = Rect::new(area.x, area.y - height, area.width, height);
+        let skip = lines.len() - usize::from(height);
+        frame.render_widget(Clear, rect);
+        frame.render_widget(Paragraph::new(lines.split_off(skip)), rect);
     }
 
     /// The matching commands above the box, the highlighted one marked,
@@ -703,7 +878,7 @@ mod tests {
             .draw(|frame| {
                 let box_height = composer.height(width, height * 3);
                 let area = Rect::new(0, height - box_height, width, box_height);
-                let _ = composer.draw(frame, area, commands, loading);
+                let _ = composer.draw(frame, area, commands, loading, &[]);
             })
             .unwrap();
         let buffer = terminal.backend().buffer();
@@ -917,6 +1092,87 @@ mod tests {
         // A short text has a plain rule.
         composer.set_text("short");
         assert_eq!(screen(&composer, &[], 40, 4)[2], "─".repeat(40));
+    }
+
+    fn people() -> Vec<Mention> {
+        let agent = |id: &str, name: &str, project: &str| Mention {
+            kind: "agent",
+            id: id.into(),
+            name: name.into(),
+            details: vec![project.into()],
+        };
+        vec![
+            agent("t1", "Fix it", "vendetta"),
+            agent("t2", "Review", "vendetta"),
+            Mention {
+                kind: "task",
+                id: "task-1".into(),
+                name: "Renew passport".into(),
+                details: vec!["Personal".into()],
+            },
+        ]
+    }
+
+    #[test]
+    fn at_names_an_agent_or_task_and_the_message_references_it() {
+        let keys = ChatKeys::default();
+        let mut composer = Composer::new();
+        let drawn = |composer: &Composer, width, height| {
+            let mut terminal = ratatui::Terminal::new(TestBackend::new(width, height)).unwrap();
+            terminal
+                .draw(|frame| {
+                    let area = Rect::new(0, height - 2, width, 2);
+                    let _ = composer.draw(frame, area, &[], false, &people());
+                })
+                .unwrap();
+            let buffer = terminal.backend().buffer().clone();
+            (0..height)
+                .map(|y| {
+                    (0..width)
+                        .map(|x| buffer[(x, y)].symbol())
+                        .collect::<String>()
+                        .trim_end()
+                        .to_owned()
+                })
+                .collect::<Vec<_>>()
+        };
+        typed(&mut composer, &keys, "ask @");
+        let shown = drawn(&composer, 50, 8);
+        assert_eq!(shown[3], "@Fix it          vendetta");
+        assert_eq!(shown[5], "@Renew passport  Task · Personal");
+        assert!(composer.mention_open());
+        typed(&mut composer, &keys, "rev");
+        let shown = drawn(&composer, 50, 8);
+        assert_eq!(shown[5], "@Review  vendetta");
+        // Enter names it, as the apps' picker; then it sends.
+        assert_eq!(
+            composer.key(press(KeyCode::Enter, KeyModifiers::empty()), &keys),
+            ComposerAction::Changed
+        );
+        assert_eq!(composer.text(), "ask @Review ");
+        typed(&mut composer, &keys, "and @pass");
+        drawn(&composer, 50, 8);
+        composer.key(press(KeyCode::Tab, KeyModifiers::empty()), &keys);
+        assert_eq!(composer.text(), "ask @Review and @Renew passport ");
+        assert_eq!(
+            composer.references(),
+            [("agent", "t2".to_owned()), ("task", "task-1".to_owned())]
+        );
+        // A name taken out of the text is no reference.
+        composer.set_text("plain");
+        assert!(composer.references().is_empty());
+        // Nothing matching says so; Esc closes the menu, not the box.
+        typed(&mut composer, &keys, " @zzz");
+        let shown = drawn(&composer, 50, 8);
+        assert_eq!(shown[5], "Nothing matches “zzz”");
+        assert_eq!(
+            composer.key(press(KeyCode::Esc, KeyModifiers::empty()), &keys),
+            ComposerAction::None
+        );
+        assert!(!composer.mention_open());
+        // An e-mail address is no mention.
+        composer.set_text("me@home");
+        assert!(!composer.mention_open());
     }
 
     #[test]

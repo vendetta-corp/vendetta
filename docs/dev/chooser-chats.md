@@ -57,6 +57,10 @@ Rust with tests, never into `apps/tui`; only drawing and keys are the chooser's 
 - The chooser asks for modified keys (`CSI > 4;2 m`) except in a tmux whose
   `extended-keys-format` is `xterm`: crossterm drops its `CSI 27;…~` keys, Alt+Enter
   and Ctrl+J among them.
+- `@` in the message box offers the apps' mentions: the Master, each chat with its
+  project, then open tasks (a `tasks` request, once a connection, after the first @);
+  Tab or Enter names one, and the send or queue carries `mentions` for the ones the
+  text still names (`mentions::references`). People and photos are the apps' only.
 - A toast on the bottom line goes after 4 s, a warning after 9 s, as the apps'.
 - Ctrl+o opens only an agent in one of this machine's terminals; one on another worker
   says where it runs.

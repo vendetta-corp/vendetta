@@ -187,7 +187,8 @@ coordinator's app. If the app plugin is off, Chats says so.
 Type a number or Enter to open a chat, Enter again to write, Enter to send,
 Ctrl+Enter to queue for after the turn; Q opens the chat's queue to edit, reorder,
 remove, or clear what waits, resume a stopped queue, and queue again what a restart
-dropped. A draft stays with its chat, across
+dropped. `@` names another agent or an open task, as in the apps: the agent gets where to
+find it. A draft stays with its chat, across
 restarts too, and its row says "Draft:". Up in an empty message box brings back
 what you sent in that chat; Ctrl+z undoes, Ctrl+u at a line's start joins it to the
 line above, and Alt+e gives a long message the chat's full height. Ctrl+x interrupts a running turn or
