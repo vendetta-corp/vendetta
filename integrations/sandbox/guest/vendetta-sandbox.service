@@ -1,0 +1,17 @@
+[Unit]
+Description=Vendetta sandbox
+After=vendetta-seed.service vendetta-guest.service network-online.target
+Wants=network-online.target
+Requires=vendetta-seed.service
+ConditionPathExists=/run/vendetta-guest/sandbox.json
+
+[Service]
+User=agent
+ExecStart=/usr/local/sbin/vendetta-guest sandbox
+Restart=on-failure
+RestartSec=2
+# tmux and the agents it holds stay through a restart of the worker.
+KillMode=process
+
+[Install]
+WantedBy=multi-user.target

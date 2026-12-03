@@ -1,0 +1,15 @@
+[Unit]
+Description=Vendetta worker
+
+[Service]
+Type=exec
+Environment=PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8
+ExecStart=/usr/local/bin/vendetta notify run
+ExecStop=/usr/local/bin/vendetta notify stop
+Restart=always
+RestartSec=5
+KillMode=process
+TimeoutStopSec=35
+
+[Install]
+WantedBy=default.target

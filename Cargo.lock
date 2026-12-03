@@ -5063,6 +5063,7 @@ dependencies = [
  "libc",
  "serde",
  "serde_json",
+ "tempfile",
  "vendetta-provision",
 ]
 

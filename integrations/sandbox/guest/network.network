@@ -1,0 +1,6 @@
+# passt answers DHCP and DNS on the one link.
+[Match]
+Type=ether
+
+[Network]
+DHCP=yes

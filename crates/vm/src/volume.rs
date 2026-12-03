@@ -2,8 +2,13 @@
 //! beside them. A VM sees each as a virtio disk whose serial is
 //! [`serial`] of its name; the seed says where it mounts.
 
-use crate::{NOT_BUILT, budget::Budget, layout::Layout};
-use anyhow::{Result, bail};
+use crate::{
+    budget::Budget,
+    image::{make_ext4, private_dir},
+    layout::Layout,
+    util::write_file,
+};
+use anyhow::{Context, Result};
 use std::collections::BTreeMap;
 
 /// A volume file's most, thin.
@@ -18,24 +23,65 @@ pub fn serial(name: &str) -> String {
     format!("vol-{hash:08x}")
 }
 
+/// Makes volume `name`: sparse ext4 of `size`, its root owned by `owner`.
+/// One already there is kept, with its labels, as `volume create` does.
 pub fn create(
-    _layout: &Layout,
-    _budget: &Budget,
-    _name: &str,
-    _labels: &[(String, String)],
-    _owner: (u32, u32),
-    _size: u64,
+    layout: &Layout,
+    budget: &Budget,
+    name: &str,
+    labels: &[(String, String)],
+    owner: (u32, u32),
+    size: u64,
 ) -> Result<()> {
-    bail!(NOT_BUILT)
+    crate::disk::check_name(name)?;
+    let lock = budget.lock(layout)?;
+    let path = layout.volume(name);
+    if path.exists() {
+        return Ok(());
+    }
+    budget.check(&lock, layout, 1 << 20)?;
+    private_dir(path.parent().context("A volume's folder")?)?;
+    let labels: BTreeMap<&str, &str> = labels
+        .iter()
+        .map(|(key, value)| (key.as_str(), value.as_str()))
+        .collect();
+    write_file(
+        &layout.volume_labels(name),
+        &serde_json::to_vec_pretty(&labels)?,
+        0o600,
+    )?;
+    let made = make_ext4(&path, size, owner, None, &serial(name));
+    if made.is_err() {
+        let _ = std::fs::remove_file(layout.volume_labels(name));
+    }
+    made
 }
 
 /// Its labels, `None` when there is no such volume.
-pub fn labels(_layout: &Layout, _name: &str) -> Result<Option<BTreeMap<String, String>>> {
-    bail!(NOT_BUILT)
+pub fn labels(layout: &Layout, name: &str) -> Result<Option<BTreeMap<String, String>>> {
+    crate::disk::check_name(name)?;
+    if !layout.volume(name).exists() {
+        return Ok(None);
+    }
+    match std::fs::read(layout.volume_labels(name)) {
+        Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes)?)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Some(BTreeMap::new())),
+        Err(error) => Err(error.into()),
+    }
 }
 
-pub fn remove(_layout: &Layout, _name: &str) -> Result<()> {
-    bail!(NOT_BUILT)
+pub fn remove(layout: &Layout, name: &str) -> Result<()> {
+    crate::disk::check_name(name)?;
+    let _lock = crate::budget::lock(layout)?;
+    for path in [layout.volume(name), layout.volume_labels(name)] {
+        match std::fs::remove_file(&path) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                return Err(error).with_context(|| format!("Removing {}", path.display()));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
