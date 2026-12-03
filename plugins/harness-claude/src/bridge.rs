@@ -377,7 +377,7 @@ struct Host {
     hook: PathBuf,
     hook_inode: Option<(u64, u64)>,
     /// The persisted observation and when it last changed.
-    observed: Option<(State, bool, String, i64)>,
+    observed: Option<Observed>,
     /// The session's slash commands, as the Mod last sent them.
     commands: Option<Vec<Reported>>,
     /// The newest fates the Mod reported of accepted prompts, by command id.
@@ -443,11 +443,19 @@ fn named(args: &[u8]) -> bool {
 }
 /// The last known state, its question, session, and time an earlier helper of
 /// this root recorded: a new helper is no activity.
-fn carried(
-    records: &[(PathBuf, bool)],
-    root: u32,
-    start: &str,
-) -> Option<(State, bool, String, i64)> {
+/// What a record last said, and when that last changed.
+#[derive(Clone)]
+struct Observed {
+    state: State,
+    question: bool,
+    session: String,
+    /// The id of the dialog open in Claude's terminal; `None` when unknown,
+    /// as an earlier helper's record does not say.
+    dialog: Option<Option<String>>,
+    at: i64,
+}
+
+fn carried(records: &[(PathBuf, bool)], root: u32, start: &str) -> Option<Observed> {
     records
         .iter()
         .filter_map(|(path, _)| {
@@ -471,12 +479,13 @@ fn carried(
                     question: record.hook.question_pending.unwrap_or(false),
                 },
             };
-            Some((
-                known.state,
-                known.question,
-                record.hook.session_id,
-                record.hook.updated_ms,
-            ))
+            Some(Observed {
+                state: known.state,
+                question: known.question,
+                session: record.hook.session_id,
+                dialog: None,
+                at: record.hook.updated_ms,
+            })
         })
 }
 
@@ -1079,27 +1088,36 @@ impl Host {
             },
         );
         let now = chrono::Utc::now().timestamp_millis();
-        // Heartbeats prove liveness only; activity time moves on observed changes.
-        // Unknown (a restarting helper or a stale Mod) is no activity: it keeps the
-        // last known state's time, and so does that state seen again.
+        // Heartbeats prove liveness only; activity time moves on observed changes,
+        // a dialog Claude opens in place of another one too, so the worker reads
+        // it (its listing is otherwise the same). Unknown (a restarting helper or
+        // a stale Mod) is no activity: it keeps the last known state's time, and
+        // so does that state seen again.
+        let dialog = self
+            .snapshot
+            .as_ref()
+            .filter(|_| self.fresh())
+            .and_then(|s| s.dialog.as_ref())
+            .map(|dialog| dialog.id.clone());
         let updated_ms = match &self.observed {
-            Some((.., at)) if state == State::Unknown => *at,
-            Some((was, asked, session, at))
-                if *was == state && *asked == question && *session == self.identity.session_id =>
+            Some(was) if state == State::Unknown => was.at,
+            Some(was)
+                if was.state == state
+                    && was.question == question
+                    && was.session == self.identity.session_id
+                    && was.dialog.as_ref().is_none_or(|was| *was == dialog) =>
             {
-                *at
+                was.at
             }
             _ => now,
         };
         let known = self
             .observed
             .as_ref()
-            .filter(|(was, _, session, _)| {
-                *was != State::Unknown && *session == self.identity.session_id
-            })
-            .map(|(was, asked, ..)| Known {
-                state: *was,
-                question: *asked,
+            .filter(|was| was.state != State::Unknown && was.session == self.identity.session_id)
+            .map(|was| Known {
+                state: was.state,
+                question: was.question,
             });
         let hook = HookRecord {
             provider: ID.to_string(),
@@ -1158,12 +1176,13 @@ impl Host {
         fs::rename(temporary, &self.hook)?;
         self.hook_inode = Some((meta.dev(), meta.ino()));
         if state != State::Unknown || self.observed.is_none() {
-            self.observed = Some((
+            self.observed = Some(Observed {
                 state,
                 question,
-                self.identity.session_id.clone(),
-                updated_ms,
-            ));
+                session: self.identity.session_id.clone(),
+                dialog: Some(dialog),
+                at: updated_ms,
+            });
         }
         Ok(())
     }

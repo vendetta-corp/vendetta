@@ -1379,3 +1379,48 @@ fn an_exited_agents_approval_is_answered_by_a_message() {
     );
     assert_eq!(harness.lock().settled, [(menu, ApprovalDecision::Closed)]);
 }
+
+#[test]
+fn a_dialog_claude_asks_again_in_place_of_the_answered_one_is_a_new_card() {
+    let (_directory, harness, mut router, destination) = dialog_chat(mods_dialog(&"d".repeat(32)));
+    let inbox = Arc::new(crate::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    router.tick().unwrap();
+    assert_eq!(cards(&harness).len(), 1);
+    click(&harness, 2, destination, &button(&harness, "1"));
+    router.tick().unwrap();
+    assert_eq!(dialog_calls(&harness).len(), 1);
+    // "How does this work?" closes it and Claude asks again at once: still
+    // waiting on the owner, the listing changed only in its time.
+    {
+        let mut h = harness.lock();
+        h.dialog = Some(mods_dialog(&"e".repeat(32)));
+        h.agents[0]["state"] = json!("input");
+        h.agents[0]["updated_ms"] = json!(9);
+    }
+    inbox.push(vendetta_protocol::Event::Agents);
+    router.tick().unwrap();
+    router.tick().unwrap();
+    assert_eq!(cards(&harness).len(), 2, "{:?}", sent_text(&harness));
+}
+
+#[test]
+fn a_dialog_change_a_listing_read_outside_its_event_saw_still_shows() {
+    let (_directory, harness, mut router, _destination) = dialog_chat(mods_dialog(&"d".repeat(32)));
+    let inbox = Arc::new(crate::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    router.tick().unwrap();
+    router.tick().unwrap();
+    assert_eq!(cards(&harness).len(), 1);
+    // Claude asks again; the press's own listing sees it before its event.
+    {
+        let mut h = harness.lock();
+        h.dialog = Some(mods_dialog(&"e".repeat(32)));
+        h.agents[0]["updated_ms"] = json!(9);
+    }
+    router.discover().unwrap();
+    inbox.push(vendetta_protocol::Event::Agents);
+    router.tick().unwrap();
+    router.tick().unwrap();
+    assert_eq!(cards(&harness).len(), 2, "{:?}", sent_text(&harness));
+}
