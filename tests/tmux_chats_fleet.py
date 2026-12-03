@@ -192,7 +192,8 @@ def main():
                       lambda: f'Ctrl+o did not show B\'s agent\'s screen: {log("a")}')
         print('PASS Ctrl+o on another worker\'s chat shows its agent\'s screen, read-only, in the switcher')
         chooser.keys('C-g')
-        chooser.shows('Enter to write a message', description='Ctrl+g did not go back to Chats')
+        chooser.until(lambda text: 'VENDETTA' not in text and 'Answered: hello from a' in text,
+                      'Ctrl+g did not go back to Chats')
 
         # Ctrl+g: in the switcher, B's agent shows the screen B reads, read-only, and Alt+v its chat.
         chooser.keys('C-g')
