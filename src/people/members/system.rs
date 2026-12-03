@@ -26,6 +26,10 @@ pub(crate) fn units(name: &str) -> Vec<String> {
         .collect()
 }
 
+/// Why hosting people fails on a Mac, before any step runs.
+pub(crate) const UNSUPPORTED: &str = "Hosting people is not supported on macOS: \
+    their workers are systemd user units, and macOS has no systemd. Host them on a Linux machine.";
+
 pub(crate) struct System {
     bin: Option<PathBuf>,
 }
@@ -37,6 +41,8 @@ impl System {
             bin.as_ref().is_none_or(|bin| bin.is_absolute()),
             "VENDETTA_INSTANCE_BIN must be absolute"
         );
+        // A test's stand-in systemctl runs anywhere.
+        ensure!(bin.is_some() || !cfg!(target_os = "macos"), "{UNSUPPORTED}");
         Ok(System { bin })
     }
 

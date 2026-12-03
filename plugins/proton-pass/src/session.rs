@@ -281,6 +281,12 @@ impl Session {
 
     /// The login keyring, unlocked: only a `true` answer is `locked`.
     fn check_keyring(&self, deadline: Instant, stop: &AtomicBool) -> Result<(), Fault> {
+        // A test's stand-in keyring runs anywhere.
+        if cfg!(target_os = "macos") && self.tools.busctl == [OsString::from("busctl")] {
+            return Err(Fault::failed(
+                "Proton Pass is not supported on macOS: its token lives in the GNOME keyring over D-Bus, which macOS lacks",
+            ));
+        }
         let unreachable = Fault::failed("the keyring is unreachable over the session bus");
         if !self.has_bus() {
             return Err(unreachable);

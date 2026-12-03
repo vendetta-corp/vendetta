@@ -166,7 +166,9 @@ only "filled". Turn it on once:
 fillers = ["brave-mcp.service"]
 ```
 
-then confirm it (`vendetta secret confirm`, or Settings → Secrets). The page must be on
+Fillers are systemd user units; on macOS, the labels of your launchd jobs
+(`fillers = ["dev.example.brave-mcp"]`), whose process or what it starts may fill. Then
+confirm it (`vendetta secret confirm`, or Settings → Secrets). The page must be on
 a site the item's URLs list: `https://accounts.google.com` matches an item for
 `https://workspace.google.com`, a look-alike domain gets nothing. Each fill takes the
 same grants and cards as `exec`, and the audit shows `type_secret on ORIGIN`.

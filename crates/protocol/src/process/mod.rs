@@ -322,6 +322,45 @@ mod tests {
     use super::*;
     use std::{os::unix::net::UnixListener, process::Command};
 
+    /// What a copy of this test binary runs as the process whose program a
+    /// test replaces.
+    #[test]
+    #[ignore = "run by a_replaced_program_reads_deleted"]
+    fn sleeper_for_a_replaced_program() {
+        if std::env::var_os("VENDETTA_TEST_SLEEPER").is_some() {
+            std::thread::sleep(std::time::Duration::from_secs(30));
+        }
+    }
+
+    /// A process whose program file a reinstall replaced names it with
+    /// " (deleted)" after, as Linux does, on macOS too.
+    #[test]
+    fn a_replaced_program_reads_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("program");
+        std::fs::copy(std::env::current_exe().unwrap(), &program).unwrap();
+        let mut child = Command::new(&program)
+            .args(["--ignored", "--exact", "--test-threads=1"])
+            .arg("process::tests::sleeper_for_a_replaced_program")
+            .env("VENDETTA_TEST_SLEEPER", "1")
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let before = executable(child.id());
+        let fresh = dir.path().join("fresh");
+        std::fs::copy(&program, &fresh).unwrap();
+        std::fs::rename(&fresh, &program).unwrap();
+        let after = executable(child.id());
+        let _ = child.kill();
+        let _ = child.wait();
+        let program = std::fs::canonicalize(&program).unwrap();
+        let before = before.map(|path| std::fs::canonicalize(path).unwrap());
+        assert_eq!(before.as_deref(), Some(program.as_path()));
+        let mut deleted = program.into_os_string();
+        deleted.push(" (deleted)");
+        assert_eq!(after.map(PathBuf::into_os_string), Some(deleted));
+    }
+
     /// What `vendetta process-identity` prints: this boot, and each pid's start,
     /// empty for one gone.
     #[test]

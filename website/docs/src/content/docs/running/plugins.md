@@ -350,7 +350,8 @@ The plugin serves the worker your Proton Pass vaults as `secrets-pass`, so refer
 `pass://VAULT/ITEM[/FIELD]` ([protocol](/building/protocol/#secrets)). It runs
 [pass-cli](https://protonpass.github.io/pass-cli/) with a token of its own, read from your
 GNOME keyring, in its own session under `~/.local/state/vendetta/proton-pass`; your own
-pass-cli session is never touched.
+pass-cli session is never touched. It needs that keyring over D-Bus, so it is Linux-only:
+on macOS each call fails saying so.
 
 Make the token once, from a pass-cli you are signed in to, and store it without showing it:
 

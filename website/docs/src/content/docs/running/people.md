@@ -13,7 +13,8 @@ lead: false
 A person is a Vendetta of their own on this host: their own worker, Master,
 schedules, address, and paired devices, running under your account. Their agents run
 only in their sandbox projects' sandboxes, in your rootless Podman, never on the host itself. They own
-their Vendetta; it never sees your agents, and yours never see theirs.
+their Vendetta; it never sees your agents, and yours never see theirs. Their workers are
+systemd user units, so people live on a Linux host; on macOS `vendetta people` refuses.
 
 Three things to know:
 

@@ -9,7 +9,7 @@ use std::{
         unix::ffi::{OsStrExt, OsStringExt},
         unix::net::UnixStream,
     },
-    path::PathBuf,
+    path::{Path, PathBuf},
     ptr,
     time::{Duration, Instant},
 };
@@ -210,7 +210,7 @@ pub fn foreground(pid: u32) -> Option<bool> {
 
 pub fn foreground_group(pid: u32) -> Option<u32> {
     let info = bsd(pid)?;
-    (has_terminal(&info) && info.e_tpgid > 0).then_some(info.e_tpgid as u32)
+    (has_terminal(&info) && info.e_tpgid > 0).then_some(info.e_tpgid)
 }
 
 pub fn boot_id() -> Option<String> {
@@ -395,7 +395,22 @@ pub fn cwd(pid: u32) -> Option<PathBuf> {
     (written == size).then(|| path(&info.pvi_cdir)).flatten()
 }
 
+/// The program's path; with " (deleted)" after it, as Linux names it, when
+/// the file there is no longer the one the process runs (a reinstall
+/// replaced or removed it).
 pub fn executable(pid: u32) -> Option<PathBuf> {
+    let path = program_path(pid)?;
+    Some(match replaced(pid, &path) {
+        true => {
+            let mut named = path.into_os_string();
+            named.push(" (deleted)");
+            PathBuf::from(named)
+        }
+        false => path,
+    })
+}
+
+fn program_path(pid: u32) -> Option<PathBuf> {
     let mut buffer = vec![0_u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
     // SAFETY: the kernel writes at most the buffer's size into it.
     let length = unsafe {
@@ -409,6 +424,99 @@ pub fn executable(pid: u32) -> Option<PathBuf> {
         buffer.truncate(length as usize);
         PathBuf::from(std::ffi::OsStr::from_bytes(&buffer))
     })
+}
+
+/// `struct proc_regioninfo` and `struct proc_regionwithpathinfo` from
+/// `<sys/proc_info.h>`, which `libc` does not carry.
+#[allow(dead_code)]
+#[repr(C)]
+struct RegionInfo {
+    protection: u32,
+    max_protection: u32,
+    inheritance: u32,
+    flags: u32,
+    offset: u64,
+    behavior: u32,
+    user_wired_count: u32,
+    user_tag: u32,
+    pages_resident: u32,
+    pages_shared_now_private: u32,
+    pages_swapped_out: u32,
+    pages_dirtied: u32,
+    ref_count: u32,
+    shadow_depth: u32,
+    share_mode: u32,
+    private_pages_resident: u32,
+    shared_pages_resident: u32,
+    obj_id: u32,
+    depth: u32,
+    address: u64,
+    size: u64,
+}
+
+#[repr(C)]
+struct RegionWithPath {
+    region: RegionInfo,
+    vnode: libc::vnode_info_path,
+}
+
+const _: () = assert!(mem::offset_of!(RegionInfo, address) == 80);
+const _: () = assert!(mem::size_of::<RegionInfo>() == 96);
+
+const PROC_PIDREGIONPATHINFO: c_int = 8;
+/// The most memory regions read looking for the program's own mapping.
+const MAX_REGIONS: usize = 64;
+
+/// The device and inode of the program file process `pid` maps from `path`:
+/// its memory regions in address order, the first mapped from that path.
+fn mapped(pid: u32, path: &Path) -> Option<(u32, u64)> {
+    let mut address = 0_u64;
+    for _ in 0..MAX_REGIONS {
+        // SAFETY: an all-zero RegionWithPath is valid, and the kernel writes
+        // at most `size` bytes into it.
+        let mut info: RegionWithPath = unsafe { mem::zeroed() };
+        let size = mem::size_of::<RegionWithPath>() as c_int;
+        let written = unsafe {
+            libc::proc_pidinfo(
+                pid as c_int,
+                PROC_PIDREGIONPATHINFO,
+                address,
+                (&mut info as *mut RegionWithPath).cast(),
+                size,
+            )
+        };
+        if written != size {
+            return None;
+        }
+        if self::path(&info.vnode).as_deref() == Some(path) {
+            let stat = &info.vnode.vip_vi.vi_stat;
+            return Some((stat.vst_dev, stat.vst_ino));
+        }
+        let next = info.region.address.checked_add(info.region.size)?;
+        if next <= address {
+            return None;
+        }
+        address = next;
+    }
+    None
+}
+
+/// Whether the file at `path` is not the program process `pid` runs: gone,
+/// or another file than the one it maps. Unknown reads as not replaced.
+fn replaced(pid: u32, path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let Some(running) = mapped(pid, path) else {
+        return false;
+    };
+    match std::fs::metadata(path) {
+        Ok(file) => !same_file(running, (file.dev(), file.ino())),
+        Err(error) => error.kind() == io::ErrorKind::NotFound,
+    }
+}
+
+/// Whether a mapped file's device and inode are those `stat` gives.
+fn same_file(mapped: (u32, u64), file: (u64, u64)) -> bool {
+    u64::from(mapped.0) == file.0 && mapped.1 == file.1
 }
 
 /// The file at the program's path: macOS keeps no handle on a replaced one.

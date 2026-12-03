@@ -1279,14 +1279,13 @@ fn serve_connection(
                 })(),
                 vendetta_protocol::secrets::SECRET_FILL => (|| -> Result<Value> {
                     let secrets = crate::secrets::worker();
-                    let unit = systemd_unit(peer.pid);
                     let filler = !reporter
                         && secrets_plugin(&peer).is_none()
                         && control.not_agent_check().is_ok()
-                        && unit.as_deref().is_some_and(|unit| secrets.filler(unit));
+                        && filler_process(secrets, peer.pid);
                     if !filler {
                         anyhow::bail!(
-                            "owner_only: secret_fill is for the systemd units [secrets] fillers names, run by no agent"
+                            "owner_only: secret_fill is for the systemd units (macOS: launchd jobs) [secrets] fillers names, run by no agent"
                         );
                     }
                     let args = vendetta_secrets::methods::fill_args(params)?;
@@ -2055,6 +2054,20 @@ fn caller_agent(
     live_agent(control, key).map(|agent| (crate::claude_proxy::HOST_TOOLS.to_owned(), agent))
 }
 
+/// Whether process `pid` runs in a filler `[secrets] fillers` names: on
+/// Linux the systemd user unit its cgroup names (`brave-mcp.service`); on
+/// macOS a launchd job of this user's by its label: the job's own process or
+/// one it started, as a unit holds every process it starts.
+fn filler_process(secrets: &vendetta_secrets::Secrets, pid: u32) -> bool {
+    if cfg!(target_os = "macos") {
+        return secrets.fillers().iter().any(|label| {
+            launchd_job_pid(label)
+                .is_some_and(|job| vendetta_protocol::process::descendant(pid, job))
+        });
+    }
+    systemd_unit(pid).is_some_and(|unit| secrets.filler(&unit))
+}
+
 /// The systemd unit a process runs in, from its cgroup (`brave-mcp.service`).
 fn systemd_unit(pid: u32) -> Option<String> {
     let cgroup = std::fs::read_to_string(format!("/proc/{pid}/cgroup")).ok()?;
@@ -2062,6 +2075,70 @@ fn systemd_unit(pid: u32) -> Option<String> {
     path.rsplit('/')
         .find(|part| part.ends_with(".service"))
         .map(str::to_owned)
+}
+
+/// The running process of this user's launchd job `label`, from `launchctl
+/// print gui/UID/LABEL`, bounded.
+fn launchd_job_pid(label: &str) -> Option<u32> {
+    use std::io::Read;
+    use std::time::{Duration, Instant};
+    let valid = !label.is_empty()
+        && label.len() <= 128
+        && label
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));
+    if !valid {
+        return None;
+    }
+    let uid = vendetta_protocol::process::uid();
+    for domain in ["gui", "user"] {
+        let mut child = std::process::Command::new("launchctl")
+            .arg("print")
+            .arg(format!("{domain}/{uid}/{label}"))
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .ok()?;
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break Some(status),
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                _ => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break None;
+                }
+            }
+        };
+        if !status.is_some_and(|status| status.success()) {
+            continue;
+        }
+        let mut text = String::new();
+        let _ = child
+            .stdout
+            .take()?
+            .take(256 * 1024)
+            .read_to_string(&mut text);
+        if let Some(pid) = launchd_pid(&text) {
+            return Some(pid);
+        }
+    }
+    None
+}
+
+/// The job's own `pid = N` in `launchctl print`'s output: at its top level,
+/// one tab in, never a nested section's.
+fn launchd_pid(text: &str) -> Option<u32> {
+    text.lines()
+        .filter_map(|line| line.strip_prefix('\t'))
+        .filter(|line| !line.starts_with(['\t', ' ']))
+        .find_map(|line| line.strip_prefix("pid = "))
+        .and_then(|pid| pid.trim().parse().ok())
+        .filter(|pid| *pid > 1)
 }
 
 /// Who calls a `secret_*` method: a supervised plugin by its live manifest,

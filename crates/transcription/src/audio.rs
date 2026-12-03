@@ -172,7 +172,7 @@ fn canonical_wav(bytes: &[u8]) -> Result<Option<(u32, std::ops::Range<usize>)>> 
     Ok(Some((rate, data)))
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn decode(
     _bytes: &[u8],
     _format: AudioFormat,
@@ -182,7 +182,7 @@ fn decode(
     _deadline: Instant,
 ) -> Result<Decoded> {
     Err(anyhow!(
-        "Only 16-bit mono WAV can be transcribed on this system; other formats need Linux's ffmpeg"
+        "Only 16-bit mono WAV can be transcribed on this system; other formats need ffmpeg on Linux or macOS"
     ))
 }
 
@@ -444,7 +444,52 @@ fn memory_input(bytes: &[u8]) -> Result<std::fs::File> {
     Ok(file)
 }
 
-#[cfg(target_os = "linux")]
+/// macOS has no memfd: a private file in the temporary folder, removed as soon
+/// as it is open, so only the open descriptor ffmpeg reads names it.
+#[cfg(target_os = "macos")]
+fn memory_input(bytes: &[u8]) -> Result<std::fs::File> {
+    use std::{
+        io::{Seek, SeekFrom, Write},
+        os::unix::fs::OpenOptionsExt,
+        sync::atomic::{AtomicU64, Ordering},
+        time::{SystemTime, UNIX_EPOCH},
+    };
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let mut file = None;
+    for _ in 0..8 {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |since| since.subsec_nanos());
+        let path = std::env::temp_dir().join(format!(
+            ".vendetta-audio-{}-{nanos}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        match std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)
+        {
+            Ok(opened) => {
+                let removed = std::fs::remove_file(&path);
+                ensure!(removed.is_ok(), "Could not prepare anonymous audio input");
+                file = Some(opened);
+                break;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => break,
+        }
+    }
+    let mut file = file.ok_or_else(|| anyhow!("Could not allocate anonymous audio input"))?;
+    file.write_all(bytes)
+        .and_then(|()| file.seek(SeekFrom::Start(0)).map(|_| ()))
+        .map_err(|_| anyhow!("Could not prepare anonymous audio input"))?;
+    Ok(file)
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn decode(
     bytes: &[u8],
     format: AudioFormat,
@@ -545,7 +590,9 @@ fn decode(
             }
             // Bound CPU, virtual address space and core dumps even for malformed
             // codecs; the parent independently enforces wall time and output size.
-            for (resource, value) in [(0, 60), (4, 0), (9, 2 * 1024 * 1024 * 1024)] {
+            // RLIMIT_CPU and RLIMIT_CORE are 0 and 4 on both; RLIMIT_AS differs.
+            const ADDRESS_SPACE: i32 = if cfg!(target_os = "macos") { 5 } else { 9 };
+            for (resource, value) in [(0, 60), (4, 0), (ADDRESS_SPACE, 2 * 1024 * 1024 * 1024)] {
                 let limit = Limit {
                     current: value,
                     maximum: value,
@@ -608,7 +655,7 @@ fn decode(
 /// decoded, and whether it stopped short of the end.
 type Decoded = (Vec<u8>, usize, bool);
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn finish_pcm(mut samples: Vec<u8>, decoded: usize, keep: bool, cut: bool) -> Result<Decoded> {
     let decoded = decoded & !1;
     ensure!(decoded > 0, "Audio decoder returned no complete samples");
@@ -731,8 +778,28 @@ pub(crate) mod tests {
         assert!(Audio::from_bytes(unfinished).is_err());
     }
 
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
-    #[cfg(target_os = "linux")]
+    fn decoder_input_is_the_audio_from_its_start_and_named_by_no_file() {
+        use std::io::Read;
+        let mut input = memory_input(b"OggS audio").unwrap();
+        let mut read = Vec::new();
+        input.read_to_end(&mut read).unwrap();
+        assert_eq!(read, b"OggS audio");
+        let left = std::fs::read_dir(std::env::temp_dir())
+            .unwrap()
+            .flatten()
+            .any(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(&format!(".vendetta-audio-{}-", std::process::id()))
+            });
+        assert!(!left);
+    }
+
+    #[test]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[ignore = "requires local ffmpeg with fd protocol; synthetic audio only, no network"]
     fn ffmpeg_decodes_complete_opus_without_eos() {
         let decoded = Audio::from_bytes(opus_without_eos())
@@ -790,7 +857,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[ignore = "requires local ffmpeg with fd protocol; synthetic audio only, no network"]
     fn ffmpeg_normalizes_stereo_wav() {
         let mut stereo = fixture_wav();
@@ -813,7 +880,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[ignore = "requires local ffmpeg with libopus; synthetic audio only, no network"]
     fn ffmpeg_cuts_twenty_minutes_of_webm_opus_at_fifteen() {
         let directory = tempfile::tempdir().unwrap();
