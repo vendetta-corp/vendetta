@@ -2061,7 +2061,7 @@ impl Router {
 
     pub(crate) fn save(&mut self) -> Result<()> {
         // Shutdown stops new work, not durable acknowledgment of a completed mutation.
-        self.store.save(&mut self.state)
+        crate::trace::timed("save", || self.store.save(&mut self.state))
     }
 
     /// The worker's harnesses as it listed them on connect.
@@ -2207,9 +2207,17 @@ impl Router {
     }
 
     pub(crate) fn tick(&mut self) -> Result<()> {
+        crate::trace::begin();
+        let ticked = self.tick_traced();
+        crate::trace::end();
+        ticked
+    }
+
+    fn tick_traced(&mut self) -> Result<()> {
         self.active()?;
         self.transport.new_tick();
         self.apply_events();
+        crate::trace::phase("events");
         self.deliver_alerts();
         self.deliver_secrets();
         self.deliver_live();
@@ -2217,8 +2225,10 @@ impl Router {
         self.deliver_notes();
         self.deliver_person_notes();
         self.deliver_receipts();
+        crate::trace::phase("deliveries");
         self.expire_pending_deliveries(chrono::Utc::now().timestamp_millis())?;
         self.expire_fences()?;
+        crate::trace::phase("expiry");
         // What keeps messaging blocked this tick, each source with its first error: the
         // tick's error names them, never a message's content.
         let mut blocked: Vec<String> = Vec::new();
@@ -2242,6 +2252,7 @@ impl Router {
             }
         }
         let discovery = self.discover_observed();
+        crate::trace::phase("discovery");
         if let Ok(agents) = &discovery {
             self.settle_interrupts(agents)?;
         }
@@ -2255,9 +2266,12 @@ impl Router {
             if let Err(error) = self.reconcile(agents) {
                 blocked.push(say("reconcile", &error));
             }
+            crate::trace::phase("reconcile");
             self.sync_chats(agents);
+            crate::trace::phase("sync_chats");
             self.retry_history(agents);
             self.show_exited_history(agents);
+            crate::trace::phase("history");
         }
         // An uncertain operation holds back only its own chat, never the others.
         self.say_unconfirmed();
@@ -2274,6 +2288,7 @@ impl Router {
         }
         self.recover_spoken()?;
         self.recover_held_inputs()?;
+        crate::trace::phase("recover");
         self.active()?;
         // A send that failed once heard was settled and told; the tick reports it.
         if let Err(error) = self.poll_spoken() {
@@ -3042,6 +3057,12 @@ fn status_symbol(agent: &Agent) -> &'static str {
         AgentState::Unknown if agent.starting => "◌",
         AgentState::Unknown => "○",
     }
+}
+
+/// The status symbol a chat's name takes for `agent` as listed, while its
+/// state is known; an unknown one keeps the router's grace, as its topic does.
+pub fn live_symbol(agent: &Agent) -> Option<&'static str> {
+    (agent.state != AgentState::Unknown).then(|| status_symbol(agent))
 }
 
 pub(crate) fn topic_name(agent: &Agent, master: bool) -> String {

@@ -280,6 +280,7 @@ pub(crate) fn start(
     watch_command_mode(shared.clone())?;
     if options.teams {
         watch_teams(shared.clone())?;
+        watch_states(shared.clone())?;
         watch_project_files(shared.clone())?;
     }
     serve(listener, shared)?;

@@ -446,3 +446,56 @@ fn chats_move_between_groups_and_a_merged_group_goes() {
     // Again: nothing left to move.
     app.move_chats(&session, &record, None).unwrap();
 }
+
+#[test]
+fn the_workers_state_shows_at_once_and_only_changes_reemit() {
+    let (_directory, hub, mut app) = hub();
+    let chat = topic(&mut app).thread.unwrap();
+    let mut state = hub.lock();
+    state
+        .conversation_keys
+        .insert(chat.clone(), "vendetta:conversation:v1/k".into());
+    let emitted = |state: &mut State, states: &[(&str, TopicState)]| {
+        let (epoch, seq) = (state.epoch.clone(), state.seq);
+        state.set_live_states(
+            &states
+                .iter()
+                .map(|(key, state)| ((*key).to_owned(), *state))
+                .collect(),
+        );
+        state
+            .events_after(&epoch, seq)
+            .unwrap()
+            .iter()
+            .map(|event| serde_json::from_str::<Value>(event).unwrap()["topic"]["state"].clone())
+            .collect::<Vec<_>>()
+    };
+    // The saved name says running; the worker says idle: shown idle, once.
+    assert_eq!(
+        emitted(
+            &mut state,
+            &[("vendetta:conversation:v1/k", TopicState::Idle)]
+        ),
+        vec![json!("idle")]
+    );
+    assert!(
+        emitted(
+            &mut state,
+            &[("vendetta:conversation:v1/k", TopicState::Idle)]
+        )
+        .is_empty()
+    );
+    // Another conversation's state changes nothing here.
+    assert!(
+        emitted(
+            &mut state,
+            &[
+                ("vendetta:conversation:v1/k", TopicState::Idle),
+                ("vendetta:conversation:v1/other", TopicState::Running),
+            ]
+        )
+        .is_empty()
+    );
+    // Unlisted, or its state unknown: the saved name shows again.
+    assert_eq!(emitted(&mut state, &[]), vec![json!("running")]);
+}

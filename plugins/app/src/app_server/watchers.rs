@@ -208,6 +208,67 @@ pub(super) fn watch_teams(shared: Arc<Shared>) -> Result<()> {
     Ok(())
 }
 
+/// Shows each chat's state as soon as the worker announces it changed: the
+/// router renames the chat too, but only after its saves, each an fsync,
+/// which a busy disk holds for seconds. Lists the agents on each `agents`
+/// event and gives the hub their states (`set_live_states`); persists nothing.
+pub(super) fn watch_states(shared: Arc<Shared>) -> Result<()> {
+    thread::Builder::new()
+        .name("app-states".into())
+        .spawn(move || {
+            let mut events: Option<vendetta_protocol::Client> = None;
+            while !shared.stop.load(Ordering::Acquire) {
+                let Some(fresh) =
+                    resubscribe(&shared, &mut events, &[vendetta_protocol::Topic::Agents])
+                else {
+                    continue;
+                };
+                if !fresh {
+                    match events
+                        .as_ref()
+                        .map(|client| client.next_event(Duration::from_millis(500)))
+                    {
+                        Some(Ok(Some(_))) => {}
+                        Some(Ok(None)) => continue,
+                        _ => {
+                            events = None;
+                            continue;
+                        }
+                    }
+                }
+                let Some(Ok(listed)) = events
+                    .as_ref()
+                    .map(|client| client.call_timeout("list_agents", json!({}), CALL_TIMEOUT))
+                else {
+                    events = None;
+                    continue;
+                };
+                let states = live_states(&listed);
+                shared.hub.lock().set_live_states(&states);
+                shared.hub.changed.notify_all();
+            }
+        })?;
+    Ok(())
+}
+
+/// Each listed agent's state by conversation key, as its chat's name shows
+/// it; agents whose state is unknown are left to the router.
+pub(super) fn live_states(
+    listed: &Value,
+) -> std::collections::HashMap<String, crate::app::TopicState> {
+    listed["agents"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|value| {
+            let agent: crate::router::Agent = serde_json::from_value(value.clone()).ok()?;
+            let symbol = crate::router::live_symbol(&agent)?;
+            let (state, _) = crate::app::parse_name(&format!("{symbol} chat"));
+            Some((agent.conversation_key, state))
+        })
+        .collect()
+}
+
 /// Names, sizes, and modification times of the app routers' state files,
 /// where [`bindings`] reads the chats.
 pub(super) fn state_stamp(shared: &Shared) -> u64 {

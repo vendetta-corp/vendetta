@@ -31,6 +31,10 @@ impl Backend {
     }
 
     pub(crate) fn call(&self, name: &str, args: Value) -> Result<Value> {
+        crate::trace::timed(name, || self.call_untimed(name, args))
+    }
+
+    fn call_untimed(&self, name: &str, args: Value) -> Result<Value> {
         let retried = vendetta_protocol::RETRIED.contains(&name);
         match self {
             Self::Client(client) if retried => client.call_once(name, args),

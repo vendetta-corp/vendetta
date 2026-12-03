@@ -24,7 +24,8 @@ impl State {
                     TopicState::Idle
                 }
             }
-            None => state,
+            // The worker's newest state, before the router's name shows it.
+            None => self.live_states.get(&topic.id).copied().unwrap_or(state),
         };
         // The router names a chat `PROJECT / TITLE` by its project's name.
         let project = topic
@@ -773,6 +774,43 @@ impl State {
 
     /// Sets every chat's place in a team, and tells devices about each chat
     /// whose place changed.
+    /// Each bound chat's state as the worker lists its agent now, by
+    /// conversation key: chats whose shown state changes go to devices at
+    /// once, ahead of the router's saved rename.
+    pub(crate) fn set_live_states(&mut self, states: &HashMap<String, TopicState>) {
+        let live: HashMap<String, TopicState> = self
+            .conversation_keys
+            .iter()
+            .filter_map(|(topic, key)| Some((topic.clone(), *states.get(key)?)))
+            .collect();
+        let mut changed: Vec<String> = Vec::new();
+        for topic in self.live_states.keys().chain(live.keys()) {
+            if self.live_states.get(topic) != live.get(topic) && !changed.contains(topic) {
+                changed.push(topic.clone());
+            }
+        }
+        changed.sort();
+        let shown = |hub: &Self, topic: &TopicMeta| hub.wire_topic(topic).state;
+        let before: Vec<Option<TopicState>> = changed
+            .iter()
+            .map(|id| {
+                self.persisted
+                    .topics
+                    .get(id)
+                    .map(|topic| shown(self, topic))
+            })
+            .collect();
+        self.live_states = live;
+        for (id, before) in changed.iter().zip(before) {
+            if let Some(topic) = self.persisted.topics.get(id).cloned()
+                && !topic.deleted
+                && Some(shown(self, &topic)) != before
+            {
+                self.emit_topic(&topic);
+            }
+        }
+    }
+
     pub(crate) fn set_teams(&mut self, teams: HashMap<String, Placement>) {
         let changed: Vec<String> = self
             .teams
