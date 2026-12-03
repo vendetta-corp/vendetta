@@ -1503,3 +1503,12 @@ before = ["itest", "sandbox"]
 needs = "/dev/kvm, cloud-hypervisor-static, ch-remote-static, passt, rootless Podman, and a systemd user manager (skipped without them); builds the guest and host images once per run"
 exclusive = "kvm"  # micro VMs of 1-2 GiB, and the start time it measures
 dirs = "real"  # rootless Podman
+||||||| parent of f4c3506a2 (provision-vm: its contract test on KVM (image step pending the guest stage))
+
+[[test]]
+run = "python3 tests/vms_provision_vm.py"
+paths = ["plugins/provision-vm/**", "plugins/provision-docker/**", "crates/vm/**", "crates/provision/**", "integrations/sandbox/Dockerfile", "integrations/sandbox/guest/**", "tests/vms_provision_vm.py"]
+before = ["itest", "sandbox"]
+needs = "/dev/kvm, qemu, virsh with a libvirt session, passt, and Podman (skipped without them)"
+exclusive = "kvm"
+note = "vendetta-provision-vm by direct calls in its own [vms] dir (12 GiB budget): a 2 GiB budget refused; a sandbox's create, exec as agent and root, binary-safe exec_command, containers, stats, stop/start keeping its volume, remove; a host's create with a stand-in enrollment whose code reaches only its seed, hosts, a root shell, destroy; the folder empty after."
