@@ -33,6 +33,9 @@ pub(crate) enum ChatAction {
     TalkToMaster,
     NextChat,
     PreviousChat,
+    /// The next chat needing the owner: a question or approval, then unread.
+    NextWaiting,
+    PreviousWaiting,
     /// A list page's letter: the digit after it opens a row past the ninth.
     ListPage(char),
     /// A digit, 1–9: the list's row, or an open card's button.
@@ -99,6 +102,8 @@ const KIT: &[(ActionId, ChatAction)] = &[
     (ActionId::TalkToMaster, TalkToMaster),
     (ActionId::NextChat, NextChat),
     (ActionId::PreviousChat, PreviousChat),
+    (ActionId::NextWaiting, NextWaiting),
+    (ActionId::PreviousWaiting, PreviousWaiting),
     (ActionId::FocusComposer, FocusComposer),
     (ActionId::MarkRead, MarkRead),
     (ActionId::SendDraft, SendDraft),
@@ -112,6 +117,8 @@ const ADDED: &[(ActionId, &[&str])] = &[
     (ActionId::SendDraft, &["Ctrl+s"]),
     (ActionId::NextChat, &["J"]),
     (ActionId::PreviousChat, &["K"]),
+    (ActionId::NextWaiting, &["Tab"]),
+    (ActionId::PreviousWaiting, &["Shift+Tab"]),
 ];
 
 /// The terminal's own actions: ID, label, default keys.
@@ -150,7 +157,7 @@ const TERMINAL: &[(&str, ChatAction, &str, &[&str])] = &[
     (
         "retryHistory",
         RetryHistory,
-        "Load a chat's history again after it failed",
+        "Load again what failed: a chat's history, or Chats' link",
         &["Ctrl+r"],
     ),
     ("attachFile", AttachFile, "Attach a file", &["Ctrl+f"]),
@@ -544,7 +551,7 @@ impl ChatKeys {
         self.labels(action).into_iter().next()
     }
 
-    fn labels(&self, action: ChatAction) -> Vec<String> {
+    pub(crate) fn labels(&self, action: ChatAction) -> Vec<String> {
         self.bindings
             .iter()
             .find(|(bound, _)| *bound == action)

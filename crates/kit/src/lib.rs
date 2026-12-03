@@ -45,6 +45,7 @@ pub mod team;
 mod text;
 pub mod tree;
 pub mod ui;
+pub mod waiting;
 pub mod words;
 
 #[cfg(feature = "ffi")]

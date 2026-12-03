@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "reac
 import * as chat from "../kit/chatState";
 import { ACTIONS, type BindingId, FIXED, type Group, MAC, type NavEntry, type NavId, type Overrides, boundLetters, clash, conflicts, fromEvent, hint, label, match, navLetters, refusal, resolve, rowIndex, rowKey, warning } from "../kit/keymap";
 import { stateLabel, type Topic } from "../kit/models";
+import { chatNextWaiting } from "../kit/rust";
 import { groupTitle } from "../kit/sharing";
 import { arrange } from "../kit/support";
 import { type SwitcherEntry, chatVisit, projectVisit, rankSwitcher } from "../kit/switcher";
@@ -160,12 +161,26 @@ function step(by: 1 | -1) {
   if (next) store.show({ kind: "topic", topic: next });
 }
 
+/** Tab's chat: the next in the list's order that needs the owner most (the kit's `waiting::next`). */
+function stepWaiting(forward: boolean) {
+  const state = store.state;
+  const chats = orderedTopics().flatMap((id) => {
+    const topic = state.topics[id];
+    return topic ? [{ id, state: topic.state, unread: chat.unread(state, id), muted: !!topic.muted }] : [];
+  });
+  const next = chatNextWaiting(JSON.stringify(chats), openTopic(), forward);
+  if (next) store.show({ kind: "topic", topic: next });
+  else store.showToast("Nothing else needs you.");
+}
+
 /** The actions of the whole app; the sidebar and screens take the rest. */
 function useAppShortcuts() {
   useShortcut("switcher", () => store.openKeyboard("switcher"));
   useShortcut("cheatSheet", () => store.openKeyboard("cheatSheet"));
   useShortcut("nextChat", () => step(1));
   useShortcut("previousChat", () => step(-1));
+  useShortcut("nextWaiting", () => stepWaiting(true));
+  useShortcut("previousWaiting", () => stepWaiting(false));
   useShortcut("settings", () => store.show({ kind: "settings" }));
   useShortcut("master", () => {
     if (!store.masterTopic) return false;

@@ -1062,3 +1062,86 @@ fn find_selects_the_newest_match_and_n_goes_older() {
     assert!(view.find.is_none());
     assert_eq!(view.model.open.as_deref(), Some("t2"));
 }
+
+#[test]
+fn tab_opens_the_next_chat_needing_the_owner_and_says_when_none_does() {
+    let mut view = view(&fixture("sync.json")[..1]);
+    let state = |view: &mut ChatView, id: &str, state: AgentState| {
+        view.model.chat.state.topics.get_mut(id).unwrap().state = state;
+    };
+    for id in ["t1", "t2"] {
+        state(&mut view, id, AgentState::Idle);
+    }
+    view.model.chat.state.topics.get_mut("t0").unwrap().muted = true;
+    state(&mut view, "t1", AgentState::Approval);
+    state(&mut view, "t2", AgentState::Question);
+    view.rebuild();
+    // In the list's order, which puts what needs the owner first.
+    let order: Vec<String> = view
+        .rows
+        .iter()
+        .filter_map(list::Row::topic)
+        .filter(|t| ["t1", "t2"].contains(t))
+        .map(str::to_owned)
+        .collect();
+    let (first, second) = (order[0].clone(), order[1].clone());
+    // A search hiding them still finds them.
+    press(&mut view, KeyCode::Char('/'));
+    typed(&mut view, "zzz");
+    press(&mut view, KeyCode::Esc);
+    view.filter.query = "zzz".into();
+    view.rebuild();
+    view.focus = Focus::List;
+    press(&mut view, KeyCode::Tab);
+    assert_eq!(view.model.open.as_deref(), Some(first.as_str()));
+    assert!(view.filter.query.is_empty());
+    press(&mut view, KeyCode::Tab);
+    assert_eq!(view.model.open.as_deref(), Some(second.as_str()));
+    view.key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
+    assert_eq!(view.model.open.as_deref(), Some(first.as_str()));
+    // Answered: nothing else needs the owner.
+    state(&mut view, &second, AgentState::Idle);
+    press(&mut view, KeyCode::Tab);
+    assert_eq!(view.model.open.as_deref(), Some(first.as_str()));
+    assert_eq!(
+        view.model.toast.as_ref().map(|(words, _)| words.as_str()),
+        Some("Nothing else needs you.")
+    );
+}
+
+#[test]
+fn chats_off_reads_where_to_connect_again_and_says_so_plainly() {
+    let mut view = view(&fixture("sync.json")[..1]);
+    let (sender, receiver) = mpsc::channel();
+    view.start = Start::Planning(receiver);
+    sender
+        .send(Plan::Failed(
+            "Could not pair with the app plugin: service_refused: owner_only: its terminal is hidden"
+                .into(),
+        ))
+        .unwrap();
+    assert!(view.poll());
+    let screen = drawn(&mut view, 100, 12).join("\n");
+    assert!(
+        screen.contains("this chooser's window is hidden"),
+        "{screen}"
+    );
+    assert!(screen.contains("Trying again"), "{screen}");
+    assert!(!screen.contains("owner_only"), "{screen}");
+    // Ctrl+R reads again at once, without waiting for the next try.
+    view.key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL));
+    let Start::Off(off) = &mut view.start else {
+        panic!("Chats left Off");
+    };
+    assert!(off.again.is_some());
+    // The next read's answer is taken as the first was.
+    let (sender, receiver) = mpsc::channel();
+    off.again = Some(receiver);
+    sender.send(Plan::Off(session::APP_OFF.to_owned())).unwrap();
+    assert!(view.poll());
+    let Start::Off(off) = &view.start else {
+        panic!("Chats left Off");
+    };
+    assert_eq!(off.why, session::APP_OFF);
+    assert!(off.again.is_none());
+}

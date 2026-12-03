@@ -33,6 +33,8 @@ pub enum ActionId {
     Command,
     NextChat,
     PreviousChat,
+    NextWaiting,
+    PreviousWaiting,
     ListPages,
     FocusComposer,
     MarkRead,
@@ -150,6 +152,20 @@ pub const ACTIONS: &[Action] = {
             "Previous chat",
             "Chats",
             &["Alt+ArrowUp"],
+        ),
+        a(
+            NextWaiting,
+            "nextWaiting",
+            "Next chat needing you",
+            "Chats",
+            &["Alt+Shift+ArrowDown"],
+        ),
+        a(
+            PreviousWaiting,
+            "previousWaiting",
+            "Previous chat needing you",
+            "Chats",
+            &["Alt+Shift+ArrowUp"],
         ),
         a(
             ListPages,
@@ -754,7 +770,7 @@ mod tests {
 
     #[test]
     fn the_table_binds_every_action_without_conflicts() {
-        assert_eq!(ACTIONS.len(), 27);
+        assert_eq!(ACTIONS.len(), 29);
         for (i, a) in ACTIONS.iter().enumerate() {
             assert_eq!(ActionId::from_name(a.name), Some(a.id));
             assert_eq!(a.id.as_str(), a.name);
@@ -776,6 +792,7 @@ mod tests {
         assert_eq!(matching(&keys, "Mod+K"), Some("switcher"));
         assert_eq!(matching(&keys, "?"), Some("cheatSheet"));
         assert_eq!(matching(&keys, "Backspace"), Some("back"));
+        assert_eq!(matching(&keys, "Alt+Shift+ArrowDown"), Some("nextWaiting"));
         assert_eq!(matching(&keys, "A"), None);
         assert_eq!(matching(&keys, "Mod+Y"), None);
     }
