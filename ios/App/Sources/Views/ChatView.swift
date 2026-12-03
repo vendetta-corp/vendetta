@@ -258,6 +258,7 @@ struct ChatView: View {
                 grow()
             }
             .onChange(of: model.referenceTarget?.id, initial: true) { _, _ in reveal(proxy) }
+            .onChange(of: rows.isEmpty, initial: true) { _, empty in puller.holdsRows = !empty }
             .onChange(of: puller.nearTop) { _, near in
                 if near { loadOlder() }
             }
@@ -1352,6 +1353,11 @@ final class PullTracker {
     /// Scrolls through SwiftUI to the end (nil) or to a row, which lays out
     /// the lazy rows there (ChatView's `ScrollViewProxy`).
     @ObservationIgnored var reveal: ((String?) -> Void)?
+    /// The chat has rows to show; an empty one shows its placeholder instead.
+    @ObservationIgnored var holdsRows = false
+    /// Blank checks in a row that moved the chat, which stop after a few
+    /// until it shows rows again, so a chat that stays blank is not moved forever.
+    @ObservationIgnored private var revealing = 0
     /// When the content, its offset, or a row last changed; a chat at rest
     /// this long is checked for a blank screen (`verify`).
     @ObservationIgnored private var changed = Date.distantPast
@@ -1587,13 +1593,17 @@ final class PullTracker {
     /// SwiftUI's lazy stack laid them out around an offset it was not told of,
     /// such as one set while it laid out the content, and leaves the rest blank.
     func blank() -> Bool {
-        guard let scroll = scrollView, !scroll.isDragging, !scroll.isDecelerating, !rows.isEmpty else { return false }
+        guard let scroll = scrollView, !scroll.isDragging, !scroll.isDecelerating, holdsRows else { return false }
         if let animating, Date.now < animating.until { return false }
+        // The stack laid out no row at all, as around an offset past the content
+        // when the chat shrank under it (a new turn folding the last one's responses).
+        if rows.isEmpty { return true }
         let inset = scroll.adjustedContentInset
         // The stack's padding and the button and spinner above its oldest row.
         var y = max(scroll.contentOffset.y + inset.top, 0)
         let bottom = min(scroll.contentOffset.y + scroll.bounds.height - inset.bottom, scroll.contentSize.height)
-        guard bottom > y else { return false }
+        // Scrolled past the content's end: nothing of it shows.
+        guard bottom > y else { return true }
         for frame in rows.values.sorted(by: { $0.minY < $1.minY }) where frame.height > 0 && frame.maxY > y && frame.minY < bottom {
             // Day headers and interrupt marks lie between rows.
             if frame.minY > y + Self.gap { return true }
@@ -1609,7 +1619,12 @@ final class PullTracker {
     /// A blank chat at rest shows its newest messages again, or the row the
     /// reader was reading, through SwiftUI, which lays out the rows there.
     func verify() {
-        guard blank() else { return }
+        guard blank() else {
+            revealing = 0
+            return
+        }
+        guard revealing < 3 else { return }
+        revealing += 1
         if !following, let id = anchor?.id {
             release()
             reveal?(id)

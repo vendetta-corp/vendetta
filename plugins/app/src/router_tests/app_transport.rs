@@ -2501,6 +2501,49 @@ fn app_history_over_its_budget_shows_on_a_later_tick() {
     }));
 }
 
+/// A chat whose history read fails, as while its sandbox restarts, reads it
+/// again later rather than staying without it.
+#[test]
+fn app_history_that_failed_to_read_shows_once_read_again() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    harness.lock().transcript_history = vec![json!({
+        "owner": false,
+        "text": "An earlier reply",
+        "ts_ms": 1_700_000_000_000_i64,
+        "key": 1,
+        "anchor": "0000000000000001",
+    })];
+    harness.lock().fail_history = Some("sandbox_unreachable: sandbox's link is starting");
+    router.tick().unwrap();
+    let shown = |hub: &crate::app::Hub| {
+        app_messages(hub)
+            .into_iter()
+            .filter(|message| message["history"] == true)
+            .count()
+    };
+    let reads = harness.lock().history_reads;
+    assert!(reads >= 1);
+    assert_eq!(shown(&hub), 0);
+    harness.lock().fail_history = None;
+    router.tick().unwrap();
+    assert_eq!(
+        harness.lock().history_reads,
+        reads,
+        "it waits before reading again"
+    );
+    router.retry_history_now();
+    router.tick().unwrap();
+    assert_eq!(shown(&hub), 1, "read again, the history shows");
+    let reads = harness.lock().history_reads;
+    router.retry_history_now();
+    router.tick().unwrap();
+    assert_eq!(
+        harness.lock().history_reads,
+        reads,
+        "shown once, it is not read again"
+    );
+}
+
 struct Spoken {
     _directory: TempDir,
     harness: Arc<Mutex<Harness>>,

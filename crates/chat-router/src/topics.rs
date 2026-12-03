@@ -879,6 +879,7 @@ impl Router {
     pub(super) fn show_history(&mut self, destination: &Destination, agent: &Agent) {
         if !self.transport.capabilities().wants_history
             || !self.has(agent.provider.as_str(), Capability::Transcripts)
+            || !self.history_due(&agent.conversation_key)
             || !self.history_shown.insert(agent.conversation_key.clone())
         {
             return;
@@ -907,16 +908,56 @@ impl Router {
                 }
                 self.transport.show_history(destination, &entries)
             });
-        if let Err(error) = result {
-            if error.downcast_ref::<crate::HistoryDeferred>().is_some() {
+        match result {
+            Ok(()) => {
+                self.history_retry.remove(&agent.conversation_key);
+            }
+            Err(error) if error.downcast_ref::<crate::HistoryDeferred>().is_some() => {
                 // Over this tick's budget: shown on a later one.
                 self.history_shown.remove(&agent.conversation_key);
-            } else {
+            }
+            Err(error) => {
+                // A sandbox or harness restarting, a link down: the chat would
+                // stay without its history, so it is read again later.
+                let after = self.history_failed(&agent.conversation_key);
                 eprintln!(
-                    "Conversation history unavailable for an app topic ({}): {error:#}",
-                    crate::router::delivery_diagnostics::cause_of(&error)
+                    "Conversation history unavailable for an app topic ({}), read again in {} s: {error:#}",
+                    crate::router::delivery_diagnostics::cause_of(&error),
+                    after.as_secs()
                 );
             }
+        }
+    }
+
+    /// Whether a chat's history may be read now: not waiting after a failed read.
+    fn history_due(&self, key: &str) -> bool {
+        self.history_retry
+            .get(key)
+            .is_none_or(|(due, _)| Instant::now() >= *due)
+    }
+
+    /// A chat's history read failed: it is read again after a wait that doubles
+    /// with each failure in a row. Returns the wait.
+    fn history_failed(&mut self, key: &str) -> Duration {
+        self.history_shown.remove(key);
+        let failures = self
+            .history_retry
+            .get(key)
+            .map_or(0, |(_, failures)| *failures);
+        let after = HISTORY_RETRY
+            .saturating_mul(1 << failures.min(12))
+            .min(HISTORY_RETRY_MAX);
+        self.history_retry
+            .insert(key.to_owned(), (Instant::now() + after, failures + 1));
+        after
+    }
+
+    /// Every chat waiting after a failed history read is due now.
+    #[cfg(feature = "testing")]
+    pub fn retry_history_now(&mut self) {
+        let now = Instant::now();
+        for (due, _) in self.history_retry.values_mut() {
+            *due = now;
         }
     }
 
@@ -938,6 +979,7 @@ impl Router {
                     && !topic.superseded
                     && harnesses.has(&topic.provider, Capability::Transcripts)
                     && !self.history_shown.contains(&topic.conversation_key)
+                    && self.history_due(&topic.conversation_key)
                     && !agents
                         .iter()
                         .any(|agent| agent.conversation_key == topic.conversation_key)
@@ -993,14 +1035,22 @@ impl Router {
                 }
                 self.transport.show_history(&destination, &messages)
             })();
-            if let Err(error) = result {
-                if error.downcast_ref::<crate::HistoryDeferred>().is_some()
-                    || sandboxes::refused(&error).is_some()
-                {
-                    // Over this tick's budget, or a sandbox not answering: later.
+            match result {
+                Ok(()) => {
+                    self.history_retry.remove(&key);
+                }
+                Err(error) if error.downcast_ref::<crate::HistoryDeferred>().is_some() => {
+                    // Over this tick's budget: later.
                     self.history_shown.remove(&key);
-                } else {
-                    eprintln!("An exited chat's history is unavailable: {error:#}");
+                }
+                Err(error) => {
+                    let after = self.history_failed(&key);
+                    if sandboxes::refused(&error).is_none() {
+                        eprintln!(
+                            "An exited chat's history is unavailable, read again in {} s: {error:#}",
+                            after.as_secs()
+                        );
+                    }
                 }
             }
         }

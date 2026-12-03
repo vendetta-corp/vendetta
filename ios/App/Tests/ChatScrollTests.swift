@@ -310,6 +310,7 @@ final class ChatScrollTests: XCTestCase {
             defer { laying = false }
             var y: CGFloat = 8
             var frames: [String: CGRect] = [:]
+            tracker.holdsRows = !rows.isEmpty
             let origin = stale ? seen : scroll.contentOffset.y
             let top = origin - Self.margin
             let bottom = origin + scroll.bounds.height + Self.margin
@@ -677,6 +678,74 @@ final class ChatScrollTests: XCTestCase {
         XCTAssertTrue(chat.showsRows, "blank, offset \(chat.scroll.contentOffset.y)")
         XCTAssertNotNil(chat.reported[id], "the row read before")
         XCTAssertFalse(chat.tracker.following)
+    }
+
+    /// A new turn's rows under the last turn's responses folded into one.
+    static let newTurn: [(id: String, height: CGFloat)] = [("folded", 44.3), ("prompt", 60.6), ("working", 30.2)]
+
+    /// A new turn folds the last turn's responses into one row, and the content
+    /// shrinks by screens. A phone's lazy stack misses the new end set while it
+    /// lays out and lays out rows around the old one, past the content: it
+    /// drops every row, and the chat stood blank (build 1.1.904). At rest it
+    /// shows its newest message.
+    func testAChatWhoseResponsesFoldShowsItsNewestMessage() {
+        for sizeFirst in [true, false] {
+            let chat = LazyChat(rows: 40, estimate: 300, heights: Self.tall, stale: true)
+            chat.opened()
+            XCTAssertTrue(chat.atEnd)
+            chat.rows.removeLast(8)
+            chat.rows.append(contentsOf: Self.newTurn)
+            chat.layOut(sizeFirst: sizeFirst)
+            chat.settle()
+            XCTAssertTrue(chat.reported.isEmpty, "size first \(sizeFirst): the stand-in stack drops every row")
+            XCTAssertTrue(chat.tracker.blank(), "size first \(sizeFirst)")
+            chat.rest()
+            XCTAssertTrue(chat.showsRows, "size first \(sizeFirst): blank, offset \(chat.scroll.contentOffset.y), end \(chat.end)")
+            XCTAssertTrue(chat.atEnd, "size first \(sizeFirst): offset \(chat.scroll.contentOffset.y), end \(chat.end)")
+            XCTAssertTrue(chat.tracker.following)
+        }
+    }
+
+    /// Scrolled up just above the end, the rows read fold away under a new
+    /// turn and the offset stays past the content's new end, as UIKit leaves
+    /// it: at rest the chat shows rows again.
+    func testFoldedRowsUnderAScrolledUpReaderNeverLeaveItBlank() {
+        let chat = LazyChat(rows: 40, estimate: 300, heights: Self.tall, stale: true)
+        chat.opened()
+        chat.drag(up: 400) { _, _, _ in }
+        XCTAssertFalse(chat.tracker.following)
+        chat.rows.removeLast(8)
+        chat.rows.append(contentsOf: Self.newTurn)
+        chat.layOut()
+        chat.settle()
+        XCTAssertGreaterThan(chat.scroll.contentOffset.y, chat.end, "the offset stays past the end")
+        XCTAssertTrue(chat.reported.isEmpty, "the stand-in stack drops every row")
+        XCTAssertTrue(chat.tracker.blank())
+        chat.rest()
+        XCTAssertTrue(chat.showsRows, "blank, offset \(chat.scroll.contentOffset.y), end \(chat.end)")
+    }
+
+    /// The stack lays out no row at all where the chat is, though it has rows:
+    /// the screen is blank, and at rest it shows its newest message.
+    func testAChatWithNoRowLaidOutShowsItsNewestMessage() {
+        let chat = LazyChat(rows: 40, estimate: 300, heights: Self.tall, stale: true)
+        chat.opened()
+        chat.seen = chat.scroll.contentSize.height * 3
+        chat.layOut()
+        XCTAssertTrue(chat.reported.isEmpty, "the stand-in stack drops every row")
+        XCTAssertTrue(chat.tracker.blank())
+        chat.rest()
+        XCTAssertTrue(chat.showsRows, "blank, offset \(chat.scroll.contentOffset.y), end \(chat.end)")
+        XCTAssertTrue(chat.atEnd)
+    }
+
+    /// A chat with no messages shows its placeholder, not rows: it is not blank.
+    func testAnEmptyChatIsNotBlank() {
+        let chat = LazyChat(rows: 0)
+        let offset = chat.scroll.contentOffset.y
+        XCTAssertFalse(chat.tracker.blank())
+        chat.rest()
+        XCTAssertEqual(chat.scroll.contentOffset.y, offset, accuracy: 0.5)
     }
 
     /// A chat that shows its rows is left alone.
