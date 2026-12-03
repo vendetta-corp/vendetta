@@ -124,9 +124,18 @@ pub fn fail(id: &str, error: String) {
     });
 }
 
+/// This process's own program: on Linux the file it runs, even once a
+/// reinstall replaced it; elsewhere the program at its path.
+pub fn own_program() -> std::path::PathBuf {
+    if cfg!(target_os = "linux") {
+        return "/proc/self/exe".into();
+    }
+    std::env::current_exe().unwrap_or_else(|_| "vendetta".into())
+}
+
 /// The worker's own program, as it runs, and its configuration.
 pub fn vendetta(arguments: &[&str]) -> Vec<OsString> {
-    let mut argv: Vec<OsString> = vec!["/proc/self/exe".into()];
+    let mut argv: Vec<OsString> = vec![own_program().into()];
     if let Some(config) = crate::agents::master_start::config_path() {
         argv.push("--config".into());
         argv.push(config.into());

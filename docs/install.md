@@ -175,8 +175,7 @@ launchd runs the notification worker and the scheduler from login, as
 `dev.vendetta.notify` and `dev.vendetta.schedule` in `~/Library/LaunchAgents`,
 with the `PATH` you install from. Its sockets live in `~/.local/state`, as macOS
 has no `XDG_RUNTIME_DIR`. Desktop notifications go to Notification Center. The
-Kitty and Hyprland pieces are Linux-only. The omp and OpenCode integrations read
-`/proc`, so those agents report no state on macOS yet.
+Kitty and Hyprland pieces are Linux-only.
 
 [The Vendetta app](../plugins/dictation-macos/README.md) adds hotkey dictation and
 draws the [HUD](hud.md#desktop-hud).
