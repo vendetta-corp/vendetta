@@ -46,7 +46,9 @@ Read with people.md, which points here. File notes for sandboxes (`src/people/sa
   coordinator's release apply) calls it after; the worker also starts it itself after an
   install and while a sandbox is behind. Stopped sandboxes are recreated at once, running
   ones one at a time once none of their agents is mid-turn (asked of the worker), their open
-  conversations resumed after; then images nothing uses go, here and on SSH hosts. A recreate
+  conversations resumed after; then images nothing uses go, here and on SSH hosts. `sandbox
+  recreate --stop` resumes the same way. Declared agents are resumed too: the reconciler
+  starts nothing of a file the host does not trust, and one it resumed first reads as back. A recreate
   writes `.updating` (its pid and start time) in the sandbox's folder; while that process
   lives the link reads the sandbox `updating`, whatever the runtime says, and refuses
   writes and starts (`sandbox_updating`).
