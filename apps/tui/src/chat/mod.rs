@@ -22,6 +22,7 @@ use ratatui::{
 use session::{Link, Plan, Session};
 use std::collections::HashSet;
 use std::sync::mpsc;
+use vendetta_app_wire::TopicHistory;
 use vendetta_kit::models::{AgentState, Topic};
 use vendetta_ui_common::icons::{Icon, IconSet};
 
@@ -593,6 +594,15 @@ impl ChatView {
             ChatAction::Stop => {
                 if let Some(topic) = open {
                     self.stop(&topic);
+                }
+            }
+            ChatAction::RetryHistory => {
+                if let Some(topic) = self
+                    .open()
+                    .filter(|t| t.history == Some(TopicHistory::Failed))
+                {
+                    let topic = topic.id.clone();
+                    self.model.retry_history(&topic);
                 }
             }
             ChatAction::ToggleView => return Outcome::Hide,
@@ -1356,6 +1366,12 @@ impl ChatView {
             }
             shown.insert(0, Line::styled(note, Style::default().fg(MUTED)));
         }
+        if let Some(note) = self.history_note(topic) {
+            if shown.len() >= height && !shown.is_empty() {
+                shown.remove(0);
+            }
+            shown.insert(0, note);
+        }
         frame.render_widget(Paragraph::new(shown), area);
         if scroll > 0 {
             let below = Rect {
@@ -1372,6 +1388,29 @@ impl ChatView {
                 .alignment(Alignment::Right),
                 below,
             );
+        }
+    }
+
+    /// Above the transcript while the chat's history could not be read, or
+    /// is being read again: never an empty chat.
+    fn history_note(&self, topic: &Topic) -> Option<Line<'static>> {
+        match topic.history? {
+            TopicHistory::Failed => {
+                let mut spans = vec![Span::styled(
+                    "Couldn't load this chat's history",
+                    Style::default().fg(YELLOW),
+                )];
+                if let Some(key) = self.keys.label(ChatAction::RetryHistory) {
+                    spans.push(Span::styled(
+                        format!("  {key} Retry"),
+                        Style::default().fg(MUTED),
+                    ));
+                }
+                Some(Line::from(spans))
+            }
+            TopicHistory::Retrying => {
+                Some(Line::styled("Loading history…", Style::default().fg(MUTED)))
+            }
         }
     }
 

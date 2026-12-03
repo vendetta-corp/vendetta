@@ -743,6 +743,7 @@ previous_file = ["["] # the previous file of a diff
 # listPages = ["a", "b", "q", "w", "z"]
 # reply = ["y"]
 # stop = ["Ctrl+x"]
+# retryHistory = ["Ctrl+r"] # load a chat's history again after it failed
 
 # Secrets from your password manager (docs/configuration.md, "Secrets"). Loosening
 # applies once you run `vendetta secret confirm`.

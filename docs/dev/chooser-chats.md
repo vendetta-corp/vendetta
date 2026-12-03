@@ -34,6 +34,9 @@ Rust with tests, never into `apps/tui`; only drawing and keys are the chooser's 
   uncertain. A send to a starting agent goes to its queue.
 - Opening a chat reads it. Long chats draw a window of the newest messages; older ones
   are asked for only past the top.
+- A chat whose history read failed (its topic's `history`) shows "Couldn't load this
+  chat's history" with Ctrl+R Retry (`retryHistory`, which sends `retry_history`) above
+  any messages, never an empty chat; "Loading history…" while retrying.
 - Ctrl+o opens only an agent in one of this machine's terminals; one on another worker
   says where it runs.
 

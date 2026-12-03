@@ -759,6 +759,21 @@ impl Model {
         true
     }
 
+    /// Retry on a chat whose history read failed: the server reads it again,
+    /// and the topic's `history` says how it went. No reply.
+    pub(crate) fn retry_history(&mut self, topic: &str) {
+        if !self.online() {
+            self.toast = Some(("Offline. Nothing was sent.".into(), true));
+            return;
+        }
+        let frame = vendetta_app_wire::RetryHistory {
+            topic: topic.to_owned(),
+        };
+        let mut frame = serde_json::to_value(frame).unwrap_or_default();
+        frame["type"] = json!("retry_history");
+        self.outbox.push(frame);
+    }
+
     /// Opens the chat of a conversation by its hash once one names it.
     pub(crate) fn want(&mut self, conversation: String) {
         self.wanted = Some((conversation, std::time::Instant::now()));
