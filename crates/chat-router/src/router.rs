@@ -29,6 +29,10 @@ const MAX_PROJECTS: usize = 4096;
 pub(crate) const TOPICS_PER_TICK: usize = 8;
 /// Exited chats whose history a tick reads from their transcripts.
 const EXITED_HISTORY_PER_TICK: usize = 2;
+/// A chat whose history could not be read asks again after this, doubling
+/// with each failure up to `HISTORY_RETRY_MAX`.
+const HISTORY_RETRY: Duration = Duration::from_secs(30);
+const HISTORY_RETRY_MAX: Duration = Duration::from_secs(3600);
 const UPDATES_PER_TICK: usize = 16;
 const PAGES_PER_TICK: usize = 4;
 /// Prompts and final replies read for a new turn's prompts: its own and the
@@ -1518,6 +1522,9 @@ pub struct Router {
     archived_names: HashMap<String, String>,
     /// Conversations whose transcript history this process already showed.
     history_shown: HashSet<String>,
+    /// Conversations whose history could not be read: when to ask again, and
+    /// how many reads failed in a row (`HistoryRetry`).
+    history_retry: HashMap<String, (Instant, u32)>,
     /// The worker's harnesses, and whether they are current: an event says
     /// they changed.
     harnesses: vendetta_protocol::Harnesses,
@@ -1720,6 +1727,7 @@ impl Router {
             synced_titles: HashMap::new(),
             archived_names: HashMap::new(),
             history_shown: HashSet::new(),
+            history_retry: HashMap::new(),
             harnesses: Default::default(),
             harnesses_read: false,
             next_topic: 0,

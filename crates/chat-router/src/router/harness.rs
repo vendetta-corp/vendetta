@@ -172,6 +172,8 @@ pub struct Harness {
     pub history: Vec<Value>,
     pub transcript_history: Vec<Value>,
     pub history_reads: usize,
+    /// `read_agent_history` fails with this worker error, as while a sandbox restarts.
+    pub fail_history: Option<&'static str>,
     pub resumed_agents: Option<Vec<Value>>,
     pub fail_resume: bool,
     pub resume_state_path: Option<PathBuf>,
@@ -1294,6 +1296,9 @@ pub fn open_with(
             ))})),
             "read_agent_history" => {
                 harness.history_reads += 1;
+                if let Some(error) = harness.fail_history {
+                    anyhow::bail!(error);
+                }
                 Ok(json!({"supported":true,"messages":harness.transcript_history}))
             }
             "services" => Ok(json!({"services": harness.services})),

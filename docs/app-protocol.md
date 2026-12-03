@@ -65,7 +65,8 @@ no longer reaches the cursor. Clients merge snapshots into their own history by
 message ID; the server keeps messages in memory only, and photos, videos, and voice
 recordings as [private copies](#photos-videos-and-audio). After the plugin restarts, each chat's
 history is read again from its conversation's transcript, an exited one's too, so a
-device paired later sees it.
+device paired later sees it; a read that fails, as while a sandbox restarts, is tried
+again after 30 s, then less often, up to hourly.
 
 A snapshot's `older` lists the chats whose older messages the server holds
 past those 20, by topic, `""` for the root chat. `older {request, topic?, before,
