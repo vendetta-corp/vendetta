@@ -874,6 +874,44 @@ fn selecting_after_scrolling_starts_from_what_shows() {
 }
 
 #[test]
+fn bound_half_page_keys_scroll_the_transcript_and_the_box_keeps_ctrl_u() {
+    let mut view = long_chat(40);
+    let keys: std::collections::BTreeMap<String, Vec<String>> = [
+        ("halfPageUp", "Ctrl+u"),
+        ("halfPageDown", "Ctrl+d"),
+        ("lineUp", "Ctrl+y"),
+    ]
+    .into_iter()
+    .map(|(id, key)| (id.to_owned(), vec![key.to_owned()]))
+    .collect();
+    view.keys = keymap::ChatKeys::new(&keys).unwrap();
+    drawn(&mut view, 120, 20);
+    assert_eq!(view.focus, Focus::Chat);
+    let footer = drawn(&mut view, 200, 20).join("\n");
+    assert!(footer.contains("Ctrl+U/Ctrl+D half page"), "{footer}");
+    let ctrl =
+        |view: &mut ChatView, c| view.key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL));
+    ctrl(&mut view, 'u');
+    let half = scrolled(&mut view);
+    assert!(half > 0);
+    ctrl(&mut view, 'u');
+    assert_eq!(scrolled(&mut view), half * 2);
+    ctrl(&mut view, 'd');
+    assert_eq!(scrolled(&mut view), half);
+    ctrl(&mut view, 'y');
+    assert_eq!(scrolled(&mut view), half + 1);
+    press(&mut view, KeyCode::PageDown);
+    assert_eq!(scrolled(&mut view), 0);
+    // In the message box Ctrl+U deletes the line and scrolls nothing.
+    press(&mut view, KeyCode::Enter);
+    assert_eq!(view.focus, Focus::Composer);
+    typed(&mut view, "half a thought");
+    ctrl(&mut view, 'u');
+    assert!(view.composer.text().is_empty());
+    assert_eq!(scrolled(&mut view), 0);
+}
+
+#[test]
 fn the_wheel_scrolls_the_transcript_and_the_marker_says_what_is_below() {
     use crossterm::event::{MouseEvent, MouseEventKind};
     let mut view = long_chat(40);

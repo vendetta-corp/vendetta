@@ -181,7 +181,7 @@ mod tests {
         let mut scroll = usize::MAX;
         let bottom = draw(&mut scroll);
         assert!(
-            bottom.contains("TERMINAL") && !bottom.contains("GO TO"),
+            bottom.contains("Find in this chat") && !bottom.contains("GO TO"),
             "{bottom}"
         );
         assert!(scroll > 0 && scroll < usize::MAX);
