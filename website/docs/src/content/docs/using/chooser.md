@@ -81,7 +81,7 @@ sandbox project, is listed under its own project row, the project and the sharer
 shared projects and their agents show `nf-fa-share_alt` (fallback ⇉) with how many
 people see them; the preview names them.
 
-The preview shows a shared agent's screen; its chat opens in the apps. Enter resumes a
+The preview shows a shared agent's screen, read-only; **Alt+v** shows its chat. Enter resumes a
 shared project's ended conversations and **n** starts agents in it. Stopping,
 deleting, renaming, keeping, teams, and schedules stay with the sharer; the chooser
 says so and sends nothing. When the sharer's Vendetta cannot be reached, its agents
@@ -156,7 +156,8 @@ not be told; the footer says why.
 | o | The selected agent's chat, in Chats |
 | w, Alt+w | [Overview](/using/overview/) |
 | v | Toggle the preview |
-| Shift+Enter, Alt+q | Type into the previewed terminal / back to navigation |
+| Shift+Enter, Alt+q | Type into the previewed terminal or write in the previewed chat / back to navigation |
+| Alt+v | The selected agent's chat or its terminal, in the preview |
 | Alt+arrows, V | Scroll the preview / follow its cursor again |
 | +, = / - / Space | Expand all / collapse all / toggle branch; Space on a manager folds or unfolds its team |
 | O / r | Cycle sort / reverse |
@@ -237,6 +238,39 @@ while no terminal shows that window; other panes are shown at their own size. It
 hides on narrow terminals.
 **Shift+Enter** sends your keys, Ctrl+C, and pastes to that exact pane; press
 Shift+Enter or **Alt+q** to return. Typing stops if the pane closes or restarts.
+
+An agent in a sandbox, shared with you, or on another worker of your coordinator shows
+the screen its worker reads, once a second, labelled read-only. An agent in no
+terminal pane shows its chat, with a line saying why.
+
+**Alt+v** shows the selected agent's chat in the preview instead: its transcript and
+message box, as Chats draws them. Shift+Enter writes in it, Enter sends, Esc leaves
+the message box and then the chat, Alt+arrows scroll it, and a digit answers a
+question's or approval's button while you are in it. Alt+v again shows the terminal.
+`[tui.preview] show = "chat"` shows the chat first.
+
+### Profiles
+
+A profile is a set of `[tui]` settings for one way you open the chooser, such as a
+popup you pick an agent from and a window that stays open on your chats.
+`[tui.profiles.NAME]` holds any `[tui]` keys, tables merged key by key over `[tui]`;
+`[tui] profile` names the one used by default, and `vendetta tui --profile NAME` picks
+another.
+
+```toml
+[tui]
+profile = "picker"
+
+[tui.profiles.picker]
+
+[tui.profiles.chats]
+exit_on_jump = false
+preview.show = "chat"
+```
+
+`exit_on_jump = false` keeps the chooser open: Enter shows the agent in your
+terminal and the chooser stays where it is, **q** and Esc never close it, and Ctrl+C
+does.
 
 ### Compact layout
 

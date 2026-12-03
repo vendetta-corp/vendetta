@@ -11,6 +11,8 @@ endpoints are loopback without TLS, while that name is the coordinator's `wss://
 public URL, so the chooser in A's tmux reaches the coordinator's app through
 `VENDETTA_TUI_APP_URL` and a token paired there: it lists B's chat with B's worker
 named, opens it, and sends a message that reaches B's agent once and is answered.
+In the switcher, B's agent's preview shows the screen B reads through the
+coordinator, labelled read-only, and Alt+v switches it to the agent's chat.
 """
 import contextlib
 import json
@@ -181,6 +183,27 @@ def main():
             b'hello from a' not in (workers['a']['fixtures'] / f'input-{agents["a"]["pid"]}').read_bytes()
         print('PASS the chooser lists B\'s chat with its worker, and a message sent there reaches B\'s agent '
               'once and is answered')
+
+        # Ctrl+g: in the switcher, B's agent shows the screen B reads, read-only, and Alt+v its chat.
+        chooser.keys('C-g')
+        chooser.shows('VENDETTA', description='Ctrl+g did not go to the switcher')
+        chooser.keys('/')
+        chooser.type('b-project')
+        chooser.keys('Enter')
+        chooser.keys('Right')
+        screen = chooser.until(lambda text: 'Screen · read-only · Alt+v chat' in text and 'FIXTURE READY' in text,
+                               lambda: f'B\'s agent did not show its screen read through the worker: '
+                               f'{log("a")} {log("coordinator")}')
+        assert 'on b' in screen, screen
+        chooser.keys('M-v')
+        chooser.until(lambda text: 'Chat · ' in text and 'Answered: hello from a' in text
+                      and 'Screen · read-only' not in text,
+                      'Alt+v did not show B\'s agent\'s chat in the preview')
+        chooser.keys('M-v')
+        chooser.shows('Screen · read-only', 'FIXTURE READY',
+                      description='Alt+v did not show B\'s agent\'s screen again')
+        print('PASS in the switcher, B\'s agent shows its screen read through the coordinator, read-only, '
+              'and Alt+v its chat')
         chooser.keys('q')
     print('tmux chats fleet passed')
 

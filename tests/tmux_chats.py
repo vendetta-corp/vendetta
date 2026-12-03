@@ -17,6 +17,10 @@ clears it; F2 on the selected row renames the chat through the worker; Delete as
 refused while the agent works, and once it is idle removes the chat and stops its agent.
 `?` shows the shortcuts and Ctrl+g goes back to the switcher.
 
+A second chooser with `--profile chats` (`preview.show = "chat"`, `exit_on_jump =
+false`) shows the selected agent's chat in the preview, sends from it, and Alt+v
+switches to its terminal and back; `q` and a jump leave it open, Ctrl+C closes it.
+
 Then a second chooser, pointed by `VENDETTA_TUI_APP_URL` and `VENDETTA_TUI_APP_TOKEN`
 at another real app plugin whose worker is a stand-in, as tests/app_sandbox.py runs
 it, with four agents: one asks a native question, the card shows the options, a digit
@@ -410,7 +414,10 @@ def main():
         config = temp / 'config.toml'
         config.write_text('icons = "text"\n' + owned_worker.tmux_table(sock)
                           + f'[plugins.app]\nlisten = "127.0.0.1:{port}"\n'
-                          f'public_url = "wss://app.example.invalid:{port}/v1"\n')
+                          f'public_url = "wss://app.example.invalid:{port}/v1"\n'
+                          # A permanent chooser: the agent's chat in the preview, open after a jump.
+                          '[tui.profiles.chats]\nexit_on_jump = false\npreview.show = "chat"\n'
+                          'keys.preview_enter = ["Alt+e"]\n')
         env['VENDETTA_CONFIG'] = str(config)
         tmux = ['tmux', '-S', str(sock)]
         home = temp / 'home'
@@ -601,6 +608,56 @@ def main():
         print('PASS ? shows the shortcuts and Ctrl+g goes back to the switcher')
         pane.keys('q')
         assert inputs.read_bytes().count(b'markdown please') == 1, 'The message went to the agent again'
+
+        # The "chats" profile: the selected agent's chat in the preview; a jump keeps the chooser open.
+        permanent = subprocess.run([*tmux, 'new-window', '-P', '-F', '#{pane_id}', '-t', 'home:', '-n', 'permanent',
+                                    shlex.join([str(TUI), '--socket', str(sock), '--config', str(config),
+                                                '--profile', 'chats'])],
+                                   env=env, capture_output=True, text=True, check=True).stdout.strip()
+        kept = Pane(tmux, permanent, client)
+        kept.shows('VENDETTA', description='The profile\'s chooser did not draw its switcher')
+        kept.keys('/')
+        kept.type('garden')
+        kept.keys('Enter')
+        kept.keys('Right')
+        kept.until(lambda text: 'Chat · Alt+e write · Alt+v terminal' in text and 'Seedlings are in.' in text
+                   and 'Preview ·' not in text,
+                   'The profile\'s preview did not show the Planner\'s chat')
+        kept.keys('M-e')
+        kept.until(lambda text: 'Chat · Alt+q' in text, 'Alt+e did not enter the preview\'s chat')
+        kept.type('from the preview')
+        kept.keys('Enter')
+        wait(lambda: b'from the preview' in inputs.read_bytes(),
+             lambda: f'The preview\'s chat did not send: {worker_log()}')
+        kept.shows('Answered: from the preview', description='The reply did not draw in the preview\'s chat')
+        kept.keys('Escape')
+        kept.keys('Escape')
+        kept.until(lambda text: 'Chat · Alt+e write' in text, 'Esc did not leave the preview\'s chat')
+        kept.keys('M-v')
+        kept.until(lambda text: 'Preview ·' in text and 'FIXTURE READY' in text,
+                   'Alt+v did not show the Planner\'s terminal')
+        kept.keys('M-v')
+        kept.until(lambda text: 'Chat · Alt+e write' in text, 'Alt+v did not show the chat again')
+        print('PASS a profile shows the selected agent\'s chat in the preview, sends from it, '
+              'and Alt+v switches to its terminal and back')
+
+        # q leaves it open; Enter shows the Planner's pane and it stays; Ctrl+C closes it.
+        kept.keys('q')
+        kept.keys('Enter')
+
+        def shown_pane():
+            return subprocess.run([*tmux, 'list-clients', '-F', '#{pane_id}'], env=env,
+                                  capture_output=True, text=True).stdout.split()
+        wait(lambda: planner['pane'] in shown_pane(), lambda: f'Enter did not show the Planner: {shown_pane()}')
+
+        def running():
+            listed = subprocess.run([*tmux, 'list-panes', '-a', '-F', '#{pane_id} #{pane_dead}'], env=env,
+                                    capture_output=True, text=True).stdout.split('\n')
+            return f'{permanent} 0' in listed
+        assert running(), 'The profile\'s chooser closed on q or a jump'
+        kept.keys('C-c')
+        wait(lambda: not running(), 'Ctrl+C did not close the profile\'s chooser')
+        print('PASS with exit_on_jump = false, q and a jump keep the chooser open, and Ctrl+C closes it')
 
         # A question from a stand-in worker behind a real app plugin.
         question_root = temp / 'question'

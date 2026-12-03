@@ -24,6 +24,8 @@ Rules for the chooser, `vendetta tui` (`apps/tui`, binary `vendetta-tui`), and t
 - `apps/tui/src/preview.rs`: terminal emulator and viewport scrolling.
 - `apps/tui/src/keys.rs`, `config.example.toml`: shortcuts, defaults.
 - `apps/tui/src/chat/`, `ui/chats.rs`: Chats; see `chooser-chats.md`.
+- `apps/tui/src/ui/chat_panel.rs`: the preview's chat (Alt+v), Chats' `ChatView` drawing only the open chat, and which agents only a worker's screen or only a chat can show.
+- `apps/tui/src/config.rs`: also `[tui.profiles]`, merged over `[tui]` table by table; `vendetta-tui check` is what `vendetta config check` runs for `[tui]`.
 
 ## Behavior to preserve
 
@@ -117,6 +119,16 @@ These rules are the owner's: change them only when asked, and add new ones here,
   Keep its configurable frame rate independent of agent scanning; don't add input
   polling or capture time to the frame interval. Pause capture when hidden or in help.
   Keep prompt/footer rows beneath the cursor visible when following near the bottom.
+- The preview shows the selected agent's terminal or its chat (owner, 2026-12-03):
+  Alt+v switches, `[tui.preview] show` picks the first, per profile. The chat is
+  Chats' own `ChatView` with only the open chat drawn and the list's keys ignored;
+  its message box takes keys only after Shift+Enter, and Esc leaves the box, then the
+  chat. An agent in a sandbox, shared, or on another worker shows the screen the
+  worker's `screen` reads (routed through the coordinator), once a second, labelled
+  read-only; one in no pane anywhere shows its chat with the reason on one line.
+- `[tui.profiles.NAME]` overrides `[tui]` (owner, 2026-12-03); every profile is
+  checked whichever is chosen, and an unknown one is an error. `exit_on_jump = false`
+  shows the jump's target and keeps the chooser open: only Abort (Ctrl+C) closes it.
 - Navigate with exact tmux IDs and the originating client, including linked windows.
   Pass popup commands as an argument vector to bypass shell startup; pass ordinary
   tmux arguments directly too.
