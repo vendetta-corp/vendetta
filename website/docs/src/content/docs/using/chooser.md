@@ -200,18 +200,20 @@ unread replies; Shift+Tab goes back. Type a number or Enter to open a chat, Ente
 Ctrl+Enter to queue for after the turn; Q opens the chat's queue to edit, reorder,
 remove, or clear what waits, resume a stopped queue, and queue again what a restart
 dropped. `@` names another agent or an open task, as in the apps: the agent gets where to
-find it. A draft stays with its chat, across
-restarts too, and its row says "Draft:". Up in an empty message box brings back
+find it. `@Photo 2` names the message's second attachment, a photo; removing one renumbers
+the rest. In a shared chat, `@` also offers its people: naming one makes the message a note
+that only they see, never the agent, with no attachments or reply. A draft stays with its chat, with its
+reply and what it names, across restarts too, and its row says "Draft:". Up in an empty message box brings back
 what you sent in that chat; Ctrl+z undoes, Ctrl+u at a line's start joins it to the
-line above, and Alt+e gives a long message the chat's full height. Agents in the switcher show their chat's unread replies beside their titles once Chats has connected. Ctrl+x interrupts a running turn or
+line above, Alt+e gives a long message the chat's full height, and Alt+Shift+E opens it in
+`$VISUAL` or `$EDITOR` (else `vi`), the chooser coming back once the editor quits. Agents in the switcher show their chat's unread replies beside their titles once Chats has connected. Ctrl+x interrupts a running turn or
 stops an idle agent, F2 renames, Delete deletes, Ctrl+o opens the agent's
 terminal pane (another worker's or a sandbox's agent: its screen, read-only, in the switcher), and `?` lists every key. `n` starts a new agent in the
 selected project. `vendetta tui --chats`, or `start = "chats"` under `[tui]`,
 opens the chooser on Chats.
 
-Alt+Enter or Ctrl+J start a new line anywhere. Shift+Enter does too, except in a tmux
-whose `extended-keys-format` is `xterm`: the chooser can't read keys in that form, so
-there Shift+Enter is Enter. `set -s extended-keys-format csi-u` gives it back.
+Shift+Enter, Alt+Enter, or Ctrl+J start a new line, in tmux with either
+`extended-keys-format` too.
 
 To attach files, paste their paths or `file://` URIs, press Ctrl+V for the
 clipboard's image or copied files, or press Ctrl+F to type a path, with Tab
@@ -234,7 +236,8 @@ and links open on a click in terminals that support OSC 8 hyperlinks. `.` on a
 message lists what to do with it: copy its text, a code block, or a link, open a
 link, read it in full, or reply. On your own message it also offers Send now
 (stops the agent's turn so it goes next) or Cancel while it waits, and Send again or
-Discard when it failed. Shift+C copies it at once. Read in full shows the
+Discard when it failed: Send again goes with its reply, what it named, and its files,
+while this chooser still holds them. Shift+C copies it at once. Read in full shows the
 message as sent, over the whole view, and leaves the mouse to the terminal, so you
 can select from it. `f` finds words in the chat: `n` goes to an older match, `N` a
 newer one, Esc closes it.
