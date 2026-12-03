@@ -61,6 +61,10 @@ pub(crate) enum ChatAction {
     SelectNext,
     /// Read the open chat's history again after its read failed.
     RetryHistory,
+    /// Attach a file by its path.
+    AttachFile,
+    /// Attach the clipboard's image or files, else paste its text.
+    PasteImage,
 }
 
 use ChatAction::*;
@@ -134,6 +138,13 @@ const TERMINAL: &[(&str, ChatAction, &str, &[&str])] = &[
         RetryHistory,
         "Load a chat's history again after it failed",
         &["Ctrl+r"],
+    ),
+    ("attachFile", AttachFile, "Attach a file", &["Ctrl+f"]),
+    (
+        "pasteImage",
+        PasteImage,
+        "Attach the clipboard's image or files, else paste its text",
+        &["Ctrl+v"],
     ),
 ];
 

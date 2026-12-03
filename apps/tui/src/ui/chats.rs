@@ -8,9 +8,24 @@ impl App {
     /// Shows the Chats view, starting its link the first time.
     pub(super) fn show_chats(&mut self) {
         if self.chats.is_none() {
-            self.chats = Some(ChatView::new(&self.config, self.wake.clone()));
+            self.chats = Some(self.new_chats());
         }
         self.chats_shown = true;
+    }
+
+    /// The Chats view, drawing images where the terminal does.
+    pub(super) fn new_chats(&self) -> ChatView {
+        let mut chats = ChatView::new(&self.config, self.wake.clone());
+        chats.set_graphics(self.graphics);
+        chats
+    }
+
+    /// The terminal's graphics, checked off the loop.
+    pub(super) fn set_graphics(&mut self, graphics: Option<crate::graphics::Graphics>) {
+        self.graphics = graphics;
+        if let Some(chats) = self.chats.as_mut() {
+            chats.set_graphics(graphics);
+        }
     }
 
     /// Flips between the agents and the chats.
