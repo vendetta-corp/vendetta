@@ -1223,9 +1223,10 @@ print(",".join(reached))
             assert refused.startswith('sandbox_stopped'), refused
             print('PASS a stopped sandbox\'s conversation reads exited from the host\'s copy')
 
-            # A sandbox from before the rename: its own worker's records and Claude's project
-            # folder name its clone under the host's old machines/ folder, which the host's
-            # migrate moved. Its recreate and start move them too, so the resume finds them.
+            # A sandbox from before the rename: its own worker's records, Claude's project
+            # folder and its transcript's cwd name its clone under the host's old machines/
+            # folder, which the host's migrate moved. Its recreate and start move the records
+            # and folder; the transcript, Claude's own, is read as the folder it moved to.
             old_clone = str(clone).replace('/vendetta/sandboxes/', '/vendetta/machines/')
             assert old_clone != str(clone), clone
             run([*cli, 'start', name], env=env, timeout=300)
@@ -1234,7 +1235,9 @@ print(",".join(reached))
             folder = lambda path: f'{claude_dir}/projects/' + ''.join(
                 c if c.isascii() and c.isalnum() else '-' for c in path)
             state = '/home/agent/.local/state/vendetta'
-            run([*inside, 'sh', '-c', f'mv "{folder(str(clone))}" "{folder(old_clone)}" '
+            run([*inside, 'sh', '-c', f'sed -i \'s#"cwd":"{clone}#"cwd":"{old_clone}#g\' '
+                 f'"{folder(str(clone))}"/*.jsonl && ! grep -q \'"cwd":"{clone}\' "{folder(str(clone))}"/*.jsonl '
+                 f'&& mv "{folder(str(clone))}" "{folder(old_clone)}" '
                  f'&& rm -f {state}/migrate/sandbox-paths-v1 '
                  f'&& grep -rlZ --exclude-dir=migrate "{clone}" {state} '
                  f'| xargs -0 -r sed -i "s#{clone}#{old_clone}#g"'])
@@ -1255,8 +1258,10 @@ print(",".join(reached))
             moved = run([*inside, 'sh', '-c', f'test ! -e "{folder(old_clone)}" '
                          f'&& ls "{folder(str(clone))}"'], check=False)
             assert moved.returncode == 0 and '.jsonl' in moved.stdout, (moved.stdout, moved.stderr)
+            header = run([*inside, 'sh', '-c', f'head -c 1000000 "{folder(str(clone))}"/*.jsonl']).stdout
+            assert f'"cwd":"{old_clone}' in header, 'the transcript was rewritten'
             print('PASS a sandbox from before the rename moves its own records and Claude\'s folder '
-                  'at its start, and its agent resumes with its transcript')
+                  'at its start, and its agent resumes its old-path transcript')
 
             # `vendetta agent send` to the exited conversation of a stopped sandbox resumes it there, then sends once.
             wait(lambda: any(a['process_key'] == resumed['process_key'] and a['state'] in ('idle', 'input')
