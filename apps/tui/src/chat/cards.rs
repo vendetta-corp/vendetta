@@ -7,6 +7,7 @@ use super::markdown::{dim, inline, markdown_lines, paragraph, wrap};
 use crate::dialog::{GREEN, MAUVE, PEACH, RED, YELLOW};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
+use std::collections::HashSet;
 use vendetta_app_wire::{Answered, ButtonRole, Question};
 use vendetta_kit::approval;
 use vendetta_kit::models::Message;
@@ -28,6 +29,9 @@ pub(crate) struct Choice {
     pub label: String,
     pub data: String,
     pub role: Option<String>,
+    /// A multi-select option: a press ticks it here, as the router answers
+    /// a toggle only with a toast.
+    pub toggles: bool,
 }
 
 fn role_name(role: Option<ButtonRole>) -> Option<String> {
@@ -115,9 +119,12 @@ impl Card {
 
 /// A live question menu: its header and step, prompt, options, extras, and
 /// actions; the buttons only when `buttons` (`question::shows_buttons`).
+/// `toggled` holds the multi-select options pressed here since the card
+/// last changed: each flips its tick, as the apps keep it.
 pub(crate) fn question_card(
     message: &Message,
     page: &Question,
+    toggled: &HashSet<String>,
     buttons: bool,
     width: usize,
 ) -> (Vec<Line<'static>>, Option<CardHit>) {
@@ -143,13 +150,15 @@ pub(crate) fn question_card(
             label: option.label.clone(),
             data: option.data.clone(),
             role: None,
+            toggles: page.multi,
         });
         let number = if buttons {
             choices.len()
         } else {
             option.number as usize
         };
-        let mark = match (page.multi, option.selected) {
+        let ticked = option.selected != (page.multi && toggled.contains(&option.data));
+        let mark = match (page.multi, ticked) {
             (true, true) => "[x]",
             (true, false) => "[ ]",
             (false, true) => "(•)",
@@ -192,6 +201,7 @@ pub(crate) fn question_card(
                     label: action.text.clone(),
                     data: action.data.clone(),
                     role: role_name(action.role),
+                    toggles: false,
                 });
                 (
                     choices.len(),
@@ -318,6 +328,7 @@ pub(crate) fn approval_card(
                     label: button.text.clone(),
                     data: button.data.clone(),
                     role: role_name(button.role),
+                    toggles: false,
                 });
                 let first = Some(index) == primary && button.role != Some(ButtonRole::Destructive);
                 (choices.len(), button.text.clone(), first, button.role)
@@ -485,6 +496,7 @@ pub(crate) fn choice_buttons(message: &Message, width: usize) -> (Vec<Line<'stat
                     label: button.text.clone(),
                     data: button.data.clone(),
                     role: role_name(button.role),
+                    toggles: false,
                 });
                 (choices.len(), button.text.clone(), false, button.role)
             })
@@ -530,7 +542,7 @@ mod tests {
     fn a_question_card_numbers_its_options_then_actions() {
         let message = menu("now");
         let page = message.question.clone().unwrap();
-        let (lines, hit) = question_card(&message, &page, true, 60);
+        let (lines, hit) = question_card(&message, &page, &HashSet::new(), true, 60);
         assert_eq!(
             text(&lines),
             [
@@ -555,7 +567,7 @@ mod tests {
     fn a_card_that_takes_no_answer_says_why_without_buttons() {
         let message = menu("message");
         let page = message.question.clone().unwrap();
-        let (lines, hit) = question_card(&message, &page, false, 80);
+        let (lines, hit) = question_card(&message, &page, &HashSet::new(), false, 80);
         assert!(hit.is_none());
         let shown = text(&lines);
         assert!(!shown.iter().any(|line| line.contains("[Submit]")));
