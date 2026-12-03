@@ -13,7 +13,7 @@ use ratatui::layout::{Position, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use vendetta_kit::commands;
@@ -48,6 +48,9 @@ pub(crate) struct Composer {
     dismissed: Option<String>,
     /// The command names the menu last showed, best first.
     shown: RefCell<Vec<String>>,
+    /// The text's width when last drawn, which Up and Down move by; none
+    /// before the first draw, when they move by lines.
+    drawn_width: Cell<Option<usize>>,
 }
 
 impl Composer {
@@ -247,29 +250,45 @@ impl Composer {
         self.cursor + skipped + end
     }
 
-    /// The same column of the line above or below; the text's start or end past it.
+    /// The same column of the row above or below as drawn; the text's
+    /// start or end past it.
     fn vertical(&self, down: bool) -> usize {
-        let start = self.line_start();
-        let column = self.text[start..self.cursor].chars().count();
+        let rows = self.rows(self.drawn_width.get().unwrap_or(usize::MAX));
+        let at = rows
+            .iter()
+            .rposition(|row| row.start <= self.cursor)
+            .unwrap_or(0);
+        let column = self.text[rows[at].start..self.cursor].width();
         let target = if down {
-            let end = self.line_end();
-            if end == self.text.len() {
-                return end;
+            match rows.get(at + 1) {
+                Some(row) => row.clone(),
+                None => return self.text.len(),
             }
-            end + 1
         } else {
-            if start == 0 {
-                return 0;
+            match at.checked_sub(1) {
+                Some(above) => rows[above].clone(),
+                None => return 0,
             }
-            self.text[..start - 1].rfind('\n').map_or(0, |at| at + 1)
         };
-        let line_end = self.text[target..]
-            .find('\n')
-            .map_or(self.text.len(), |at| target + at);
-        self.text[target..line_end]
-            .char_indices()
-            .nth(column)
-            .map_or(line_end, |(at, _)| target + at)
+        // A row that wraps ends where the next begins: stop before its last character.
+        let wraps = target.end < self.text.len() && self.text.as_bytes()[target.end] != b'\n';
+        let last = if wraps {
+            self.text[target.clone()]
+                .char_indices()
+                .next_back()
+                .map_or(target.start, |(i, _)| target.start + i)
+        } else {
+            target.end
+        };
+        let mut used = 0;
+        for (i, c) in self.text[target.start..last].char_indices() {
+            let w = c.width().unwrap_or(0);
+            if used + w > column {
+                return target.start + i;
+            }
+            used += w;
+        }
+        last
     }
 
     /// The text's rows at `width` columns, as byte ranges: lines wrap at a
@@ -357,6 +376,7 @@ impl Composer {
             ]));
         }
         let inner = width.saturating_sub(2);
+        self.drawn_width.set(Some(inner));
         let rows = self.rows(inner);
         let (cursor_row, cursor_column) = rows
             .iter()
@@ -590,6 +610,46 @@ mod tests {
         composer.key(press(KeyCode::Char('a'), KeyModifiers::CONTROL), &keys);
         composer.paste("a\r\nb");
         assert_eq!(composer.text(), "a\nbabc!def");
+    }
+
+    #[test]
+    fn up_and_down_move_by_the_rows_drawn() {
+        let keys = ChatKeys::default();
+        let mut composer = Composer::new();
+        typed(
+            &mut composer,
+            &keys,
+            "one two three four five six seven\nend",
+        );
+        // Drawn 20 wide: "› one two three" / "  four five six" / "  seven" / "  end".
+        screen(&composer, &[], 20, 8);
+        let up = |composer: &mut Composer| {
+            composer.key(press(KeyCode::Up, KeyModifiers::empty()), &keys);
+        };
+        let down = |composer: &mut Composer| {
+            composer.key(press(KeyCode::Down, KeyModifiers::empty()), &keys);
+        };
+        // From "end|" up to "seven", then the wrapped row above it.
+        up(&mut composer);
+        typed(&mut composer, &keys, "!");
+        assert_eq!(composer.text(), "one two three four five six sev!en\nend");
+        up(&mut composer);
+        typed(&mut composer, &keys, "^");
+        assert_eq!(composer.text(), "one two three four^ five six sev!en\nend");
+        down(&mut composer);
+        typed(&mut composer, &keys, "_");
+        assert_eq!(composer.text(), "one two three four^ five six sev!e_n\nend");
+        // Past the top row, the text's start; past the last, its end.
+        up(&mut composer);
+        up(&mut composer);
+        up(&mut composer);
+        typed(&mut composer, &keys, "<");
+        assert!(composer.text().starts_with("<one"));
+        for _ in 0..5 {
+            down(&mut composer);
+        }
+        typed(&mut composer, &keys, ">");
+        assert!(composer.text().ends_with("end>"));
     }
 
     #[test]
