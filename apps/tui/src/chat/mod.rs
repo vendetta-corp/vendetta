@@ -5,6 +5,7 @@
 //! the terminal's own; `model` holds the state, `session` the link.
 pub(crate) mod cards;
 pub(crate) mod composer;
+mod drafts;
 pub(crate) mod help;
 pub(crate) mod keymap;
 pub(crate) mod list;
@@ -132,6 +133,8 @@ pub(crate) struct ChatView {
     /// The toast shown and since when: it goes after `TOAST`, or `WARNING`
     /// for a warning, as the apps' toasts do.
     toast_shown: Option<((String, bool), std::time::Instant)>,
+    /// Drafts kept across runs, by their chats' keys.
+    drafts: drafts::Drafts,
 }
 
 /// How long a toast stays; a warning, longer.
@@ -157,7 +160,9 @@ impl ChatView {
                 plan
             })
         };
-        Self::with(Start::Planning(planning), Model::new(None), config, wake)
+        let mut view = Self::with(Start::Planning(planning), Model::new(None), config, wake);
+        view.drafts = drafts::Drafts::of_state();
+        view
     }
 
     fn with(
@@ -181,6 +186,7 @@ impl ChatView {
             dialog: None,
             picked: HashSet::new(),
             toast_shown: None,
+            drafts: drafts::Drafts::default(),
             generation: 0,
             drawn: None,
             height: 0,
@@ -260,6 +266,7 @@ impl ChatView {
     }
 
     fn rebuild(&mut self) {
+        self.restore_drafts();
         let selected = self.rows.get(self.selected).cloned();
         self.rows = list::rows(&self.model, &self.filter);
         if let Some(selected) = selected
@@ -301,10 +308,55 @@ impl ChatView {
         if let Some(topic) = self.composer_topic.take() {
             let text = self.composer.text().to_owned();
             let reply = self.composer.reply_to.clone();
+            self.remember_draft(&topic, &text);
+            self.drafts.save(true);
             let ui = self.model.ui(&topic);
             ui.draft = text;
             ui.reply_to = reply;
         }
+    }
+
+    /// Keeps a chat's draft for the next run.
+    fn remember_draft(&mut self, topic: &str, text: &str) {
+        if let Some(chat) = self.model.topic(topic) {
+            self.drafts.set(drafts::key(chat), text);
+        }
+    }
+
+    /// Puts the drafts kept from an earlier run into the chats that have none.
+    fn restore_drafts(&mut self) {
+        if self.drafts.kept.is_empty() {
+            return;
+        }
+        let found: Vec<(String, String)> = self
+            .model
+            .chat
+            .state
+            .topics
+            .values()
+            .filter_map(|t| Some((t.id.clone(), self.drafts.get(&drafts::key(t))?.to_owned())))
+            .collect();
+        for (topic, text) in found {
+            if self.composer_topic.as_deref() == Some(topic.as_str()) {
+                if self.composer.text().is_empty() {
+                    self.composer.set_text(&text);
+                }
+                continue;
+            }
+            let ui = self.model.ui(&topic);
+            if ui.draft.is_empty() {
+                ui.draft = text;
+            }
+        }
+    }
+
+    /// Writes the drafts at once, as the chooser closes.
+    pub(crate) fn save_drafts(&mut self) {
+        if let Some(topic) = self.composer_topic.clone() {
+            let text = self.composer.text().to_owned();
+            self.remember_draft(&topic, &text);
+        }
+        self.drafts.save(true);
     }
 
     fn close_chat(&mut self) {
@@ -376,6 +428,13 @@ impl ChatView {
                 self.composer.paste(text);
             }
             _ => {}
+        }
+        if self.focus == Focus::Composer
+            && let Some(topic) = self.composer_topic.clone()
+        {
+            let text = self.composer.text().to_owned();
+            self.remember_draft(&topic, &text);
+            self.drafts.save(false);
         }
     }
 
@@ -781,7 +840,14 @@ impl ChatView {
                     self.composer.recall(&sent, older);
                 }
             }
-            ComposerAction::Changed | ComposerAction::None => {}
+            ComposerAction::Changed => {
+                if let Some(topic) = self.composer_topic.clone() {
+                    let text = self.composer.text().to_owned();
+                    self.remember_draft(&topic, &text);
+                    self.drafts.save(false);
+                }
+            }
+            ComposerAction::None => {}
         }
         Outcome::Stay
     }
@@ -826,6 +892,8 @@ impl ChatView {
         }
         self.composer.set_text("");
         self.composer.reply_to = None;
+        self.remember_draft(&topic, "");
+        self.drafts.save(true);
         let ui = self.model.ui(&topic);
         ui.draft.clear();
         ui.reply_to = None;
@@ -1760,3 +1828,9 @@ pub(crate) fn conversation_hashes(key: &str, own_worker: Option<&str>) -> Vec<St
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+impl Drop for ChatView {
+    fn drop(&mut self) {
+        self.save_drafts();
+    }
+}

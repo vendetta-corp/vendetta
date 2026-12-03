@@ -15,6 +15,8 @@ Rust with tests, never into `apps/tui`; only drawing and keys are the chooser's 
 - `apps/tui/src/chat/list.rs`: the chat list: the kit's tree, search, row hints, and lines.
 - `apps/tui/src/chat/mod.rs`: `ChatView`: focus, keys, dialogs, and the panels;
   `Outcome` hands the chooser New agent, its screens, and a terminal pane.
+- `apps/tui/src/chat/drafts.rs`: drafts kept across runs, by `fleet_key`, else
+  conversation hash, else chat ID.
 - `apps/tui/src/chat/{transcript,cards,composer,keymap,help}.rs`: the transcript, cards,
   composer, keys, and help drawn.
 - `apps/tui/src/ui/chats.rs`: the switch between the agents and Chats, `o` on an agent,
@@ -45,6 +47,11 @@ Rust with tests, never into `apps/tui`; only drawing and keys are the chooser's 
 - A team update (origin `worker`, name "Team update") is a card drawn from
   `team::entries` over the kit's shown text: a row per member, its quote's first line
   until Enter opens it (`unfolded`).
+- Each chat's unsent draft is kept in `tui-drafts.json` in the state directory, mode
+  0600, as the apps keep theirs on the device: written while typing (at most every
+  2 s), on leaving a chat, and as the chooser closes; a send drops it. Only the owner's
+  own unsent text goes there. Another chat's draft shows on its row as "Draft: …",
+  unless it waits on a question or approval.
 - A toast on the bottom line goes after 4 s, a warning after 9 s, as the apps'.
 - Ctrl+o opens only an agent in one of this machine's terminals; one on another worker
   says where it runs.

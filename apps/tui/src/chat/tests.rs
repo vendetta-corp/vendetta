@@ -616,3 +616,32 @@ fn up_in_the_empty_box_recalls_this_chats_sent_messages() {
     press(&mut view, KeyCode::Up);
     assert!(!view.composer.text().contains("first"));
 }
+
+#[test]
+fn a_draft_outlives_the_chooser_and_shows_on_its_row() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("state").join(drafts::FILE);
+    {
+        let mut view = view(&fixture("sync.json")[..1]);
+        view.drafts = drafts::Drafts::at(path.clone());
+        view.open_chat("t1");
+        press(&mut view, KeyCode::Enter);
+        typed(&mut view, "half a thought");
+        // Closing the chooser keeps it.
+    }
+    assert_eq!(
+        drafts::Drafts::at(path.clone()).get("t1"),
+        Some("half a thought")
+    );
+    let mut view = view(&fixture("sync.json")[..1]);
+    view.drafts = drafts::Drafts::at(path.clone());
+    view.rebuild();
+    let screen = drawn(&mut view, 120, 20).join("\n");
+    assert!(screen.contains("Draft: half a thought"), "{screen}");
+    view.open_chat("t1");
+    assert_eq!(view.composer.text(), "half a thought");
+    // Sent, it is no draft anywhere.
+    press(&mut view, KeyCode::Enter);
+    press(&mut view, KeyCode::Enter);
+    assert!(drafts::Drafts::at(path).kept.is_empty());
+}
