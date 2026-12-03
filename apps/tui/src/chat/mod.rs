@@ -34,6 +34,7 @@ use std::sync::mpsc;
 use unicode_width::UnicodeWidthStr;
 use vendetta_app_wire::TopicHistory;
 use vendetta_kit::models::{AgentState, Topic};
+use vendetta_kit::waiting;
 use vendetta_ui_common::icons::{Icon, IconSet};
 
 use crate::dialog::{FG, MUTED, RED, YELLOW};
@@ -104,12 +105,62 @@ pub(crate) enum Outcome {
 enum Start {
     /// Reading where to connect, off the UI thread.
     Planning(mpsc::Receiver<Plan>),
-    /// Nothing to connect to: why.
-    Off(String),
+    /// Nothing to connect to: why, since when, and the read trying again.
+    Off(Off),
     Live(Session),
     /// Tests: frames stay in the model's outbox.
     #[cfg(test)]
     Detached,
+}
+
+/// Chats with nothing to connect to, read again every `RETRY` and on Ctrl+R:
+/// a worker restarting or a refused pairing passes.
+struct Off {
+    why: String,
+    since: std::time::Instant,
+    again: Option<mpsc::Receiver<Plan>>,
+}
+
+/// How long Chats waits before reading where to connect again.
+const RETRY: std::time::Duration = std::time::Duration::from_secs(5);
+
+impl Off {
+    fn new(why: String) -> Self {
+        Self {
+            why,
+            since: std::time::Instant::now(),
+            again: None,
+        }
+    }
+
+    /// What Chats says: why, in the owner's words, and that it tries again.
+    fn words(&self, retry: &str) -> String {
+        format!(
+            "{}\n\nTrying again every few seconds; {retry} tries now.",
+            plain(&self.why)
+        )
+    }
+}
+
+/// A refusal in words the owner acts on, its codes dropped.
+fn plain(why: &str) -> String {
+    if why.contains("owner_only") {
+        return "Chats pairs only from a terminal you can see: this chooser's window is hidden \
+                from every client. Show its window."
+            .into();
+    }
+    why.to_owned()
+}
+
+/// Reads where to connect off the UI thread; `wake` when it is known.
+fn planning(wake: Option<mpsc::SyncSender<()>>) -> mpsc::Receiver<Plan> {
+    crate::background(move || {
+        let plan = session::plan();
+        if let Some(wake) = wake {
+            let _ = wake.try_send(());
+        }
+        plan
+    })
 }
 
 /// The open chat's transcript, kept until its chat, width, or view changes.
@@ -237,17 +288,12 @@ fn now_ms() -> i64 {
 impl ChatView {
     /// Starts reading where to connect; the link follows on its own thread.
     pub(crate) fn new(config: &crate::config::Config, wake: Option<mpsc::SyncSender<()>>) -> Self {
-        let planning = {
-            let wake = wake.clone();
-            crate::background(move || {
-                let plan = session::plan();
-                if let Some(wake) = wake {
-                    let _ = wake.try_send(());
-                }
-                plan
-            })
-        };
-        let mut view = Self::with(Start::Planning(planning), Model::new(None), config, wake);
+        let mut view = Self::with(
+            Start::Planning(planning(wake.clone())),
+            Model::new(None),
+            config,
+            wake,
+        );
         view.drafts = drafts::Drafts::of_state();
         view
     }
@@ -299,25 +345,43 @@ impl ChatView {
     /// true when something changed to draw.
     pub(crate) fn poll(&mut self) -> bool {
         let mut changed = Changed::default();
-        if let Start::Planning(planning) = &self.start {
-            match planning.try_recv() {
-                Ok(Plan::Ready(settings)) => {
-                    self.own_worker.clone_from(&settings.own_worker);
-                    let session = Session::start(settings, self.wake.clone());
-                    self.model = Model::new(Some(session.resume.clone()));
-                    self.start = Start::Live(session);
-                    changed.link = true;
+        let plan = match &mut self.start {
+            Start::Planning(planning) => match planning.try_recv() {
+                Ok(plan) => Some(plan),
+                Err(mpsc::TryRecvError::Empty) => None,
+                Err(mpsc::TryRecvError::Disconnected) => Some(Plan::Failed(
+                    "Reading the app plugin's endpoint failed.".into(),
+                )),
+            },
+            Start::Off(off) => {
+                if off.again.is_none() && off.since.elapsed() >= RETRY {
+                    off.again = Some(planning(self.wake.clone()));
                 }
-                Ok(Plan::Off(why) | Plan::Failed(why)) => {
-                    self.start = Start::Off(why);
-                    changed.link = true;
-                }
-                Err(mpsc::TryRecvError::Empty) => {}
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    self.start = Start::Off("Reading the app plugin's endpoint failed.".into());
-                    changed.link = true;
+                match off.again.as_ref().map(mpsc::Receiver::try_recv) {
+                    Some(Ok(plan)) => Some(plan),
+                    Some(Err(mpsc::TryRecvError::Disconnected)) => {
+                        off.again = None;
+                        off.since = std::time::Instant::now();
+                        None
+                    }
+                    _ => None,
                 }
             }
+            _ => None,
+        };
+        match plan {
+            Some(Plan::Ready(settings)) => {
+                self.own_worker.clone_from(&settings.own_worker);
+                let session = Session::start(settings, self.wake.clone());
+                self.model = Model::new(Some(session.resume.clone()));
+                self.start = Start::Live(session);
+                changed.link = true;
+            }
+            Some(Plan::Off(why) | Plan::Failed(why)) => {
+                changed.link = !matches!(&self.start, Start::Off(off) if off.why == why);
+                self.start = Start::Off(Off::new(why));
+            }
+            None => {}
         }
         if let Start::Live(session) = &self.start {
             // Bounded: the UI thread never spends long on one batch.
@@ -584,6 +648,14 @@ impl ChatView {
                     self.help_scroll = 0;
                     Outcome::Stay
                 }
+                Some(ChatAction::RetryHistory) => {
+                    if let Start::Off(off) = &mut self.start
+                        && off.again.is_none()
+                    {
+                        off.again = Some(planning(self.wake.clone()));
+                    }
+                    Outcome::Stay
+                }
                 _ => Outcome::Stay,
             };
         }
@@ -754,6 +826,9 @@ impl ChatView {
             }
             ChatAction::NextChat | ChatAction::PreviousChat => {
                 self.step_chat(action == ChatAction::NextChat);
+            }
+            ChatAction::NextWaiting | ChatAction::PreviousWaiting => {
+                self.step_waiting(action == ChatAction::NextWaiting);
             }
             ChatAction::FocusComposer => {
                 if self.focus == Focus::List {
@@ -928,6 +1003,52 @@ impl ChatView {
         };
         let topic = chats[next].to_owned();
         self.open_chat(&topic);
+    }
+
+    /// Tab: opens the next chat needing the owner (`waiting::next`), every
+    /// chat of the layout counted whatever the search shows.
+    /// Ctrl+R's label, as the owner bound it.
+    fn retry_label(&self) -> String {
+        self.keys
+            .labels(ChatAction::RetryHistory)
+            .first()
+            .cloned()
+            .unwrap_or_else(|| "Ctrl+R".into())
+    }
+
+    fn step_waiting(&mut self, forward: bool) {
+        let all = list::Filter {
+            layout: self.filter.layout,
+            ..list::Filter::default()
+        };
+        let chats: Vec<waiting::Waiting> = list::rows(&self.model, &all)
+            .iter()
+            .filter_map(list::Row::topic)
+            .filter_map(|id| self.model.topic(id))
+            .map(|topic| waiting::Waiting {
+                id: topic.id.clone(),
+                state: self.model.state_of(topic).unwrap_or(AgentState::Unknown),
+                unread: self.model.unread(&topic.id),
+                muted: topic.muted,
+            })
+            .collect();
+        let current = self.model.open.clone().or_else(|| self.selected_topic());
+        match waiting::next(&chats, current.as_deref(), forward) {
+            Some(topic) => {
+                let topic = topic.to_owned();
+                if !self.filter.query.is_empty()
+                    && !self
+                        .rows
+                        .iter()
+                        .any(|row| row.topic() == Some(topic.as_str()))
+                {
+                    self.filter.query.clear();
+                    self.rebuild();
+                }
+                self.open_chat(&topic);
+            }
+            None => self.model.toast = Some(("Nothing else needs you.".into(), false)),
+        }
     }
 
     fn search_key(&mut self, key: KeyEvent) -> Outcome {
@@ -1470,6 +1591,8 @@ impl ChatView {
                 | ChatAction::SearchChats
                 | ChatAction::NextChat
                 | ChatAction::PreviousChat
+                | ChatAction::NextWaiting
+                | ChatAction::PreviousWaiting
                 | ChatAction::ListPage(_)
                 | ChatAction::Master
                 | ChatAction::TalkToMaster,
@@ -1513,7 +1636,7 @@ impl ChatView {
         self.transcript_area = Rect::default();
         let words = match &self.start {
             Start::Planning(_) => Some("Connecting to the app plugin…".to_owned()),
-            Start::Off(why) => Some(why.clone()),
+            Start::Off(off) => Some(off.words(&self.retry_label())),
             _ if self.open().is_none() => {
                 Some("Its chat shows as soon as the app lists it.".to_owned())
             }
@@ -1569,7 +1692,7 @@ impl ChatView {
         frame.render_widget(Paragraph::new(self.top_line()), top);
         if matches!(self.start, Start::Planning(_) | Start::Off(_)) {
             let words = match &self.start {
-                Start::Off(why) => why.clone(),
+                Start::Off(off) => off.words(&self.retry_label()),
                 _ => "Connecting to the app plugin…".into(),
             };
             frame.render_widget(

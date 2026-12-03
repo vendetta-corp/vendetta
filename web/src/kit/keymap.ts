@@ -32,6 +32,8 @@ export type ActionId =
   | "command"
   | "nextChat"
   | "previousChat"
+  | "nextWaiting"
+  | "previousWaiting"
   | "listPages"
   | "focusComposer"
   | "markRead"

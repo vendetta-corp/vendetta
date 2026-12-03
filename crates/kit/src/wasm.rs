@@ -1459,3 +1459,30 @@ pub fn keymap_bound_letters(overrides: &str, mac: bool) -> Vec<String> {
         .into_iter()
         .collect()
 }
+
+/// The chat Tab opens: the next of `chats` (JSON `[{id, state, unread, muted}]`,
+/// in the list's order) that needs the owner most after `current`
+/// (`waiting::next`); none when nothing else does.
+#[wasm_bindgen(js_name = chatNextWaiting)]
+pub fn chat_next_waiting(chats: &str, current: Option<String>, forward: bool) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    struct Shown {
+        id: String,
+        state: String,
+        #[serde(default)]
+        unread: usize,
+        #[serde(default)]
+        muted: bool,
+    }
+    let shown: Vec<Shown> = serde_json::from_str(chats).ok()?;
+    let chats: Vec<crate::waiting::Waiting> = shown
+        .into_iter()
+        .map(|s| crate::waiting::Waiting {
+            id: s.id,
+            state: crate::models::AgentState::parse(&s.state),
+            unread: s.unread,
+            muted: s.muted,
+        })
+        .collect();
+    crate::waiting::next(&chats, current.as_deref(), forward).map(str::to_owned)
+}

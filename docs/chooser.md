@@ -182,9 +182,11 @@ Ctrl+g shows your agents' chats as the iPhone and web apps show them: the
 Master first, then each project's chats, with the open chat beside the list.
 The first time, the chooser pairs with the app plugin as a device named
 "Terminal on HOSTNAME"; on a worker linked to a coordinator it talks to the
-coordinator's app. If the app plugin is off, Chats says so.
+coordinator's app. If the app plugin is off or the worker is restarting, Chats
+says so and tries again every few seconds; Ctrl+r tries at once.
 
-Type a number or Enter to open a chat, Enter again to write, Enter to send,
+Tab opens the next chat that needs you: a question or an approval first, then
+unread replies; Shift+Tab goes back. Type a number or Enter to open a chat, Enter again to write, Enter to send,
 Ctrl+Enter to queue for after the turn; Q opens the chat's queue to edit, reorder,
 remove, or clear what waits, resume a stopped queue, and queue again what a restart
 dropped. `@` names another agent or an open task, as in the apps: the agent gets where to

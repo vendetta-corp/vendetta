@@ -106,6 +106,13 @@ Rust with tests, never into `apps/tui`; only drawing and keys are the chooser's 
   failed or refused one without files (a failed one under its client ID; either names
   what it named, kept in memory for the newest `MENTIONS_KEPT` sends), and Discard
   on a failed one.
+- With nothing to connect to (the app plugin off, the worker down or starting, a
+  refused pairing), Chats reads where to connect again every 5 s and on Ctrl+r,
+  in the owner's words, never a refusal's codes.
+- Tab and Shift+Tab (the kit's `nextWaiting`, `previousWaiting`) open the next chat
+  needing the owner by `waiting::next`, over every chat of the layout whatever the search
+  shows: a question or approval, then an unread finished turn, then any unread; never a
+  muted chat's unread. With none, "Nothing else needs you."
 - Ctrl+o opens only an agent in one of this machine's terminals; one on another worker
   says where it runs.
 

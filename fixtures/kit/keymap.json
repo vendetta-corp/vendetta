@@ -171,6 +171,22 @@
       ]
     },
     {
+      "id": "nextWaiting",
+      "label": "Next chat needing you",
+      "group": "Chats",
+      "keys": [
+        "Alt+Shift+ArrowDown"
+      ]
+    },
+    {
+      "id": "previousWaiting",
+      "label": "Previous chat needing you",
+      "group": "Chats",
+      "keys": [
+        "Alt+Shift+ArrowUp"
+      ]
+    },
+    {
       "id": "listPages",
       "label": "Rows past the ninth: a letter, then 1–9",
       "group": "Lists",
