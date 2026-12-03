@@ -202,24 +202,34 @@ impl ChatView {
         }
         if let Start::Live(session) = &self.start {
             // Bounded: the UI thread never spends long on one batch.
-            for _ in 0..256 {
-                let Ok(incoming) = session.incoming.try_recv() else {
-                    break;
-                };
-                let applied = self.model.apply(incoming);
-                if applied.open {
-                    self.generation += 1;
-                }
-                changed.list |= applied.list;
-                changed.open |= applied.open;
-                changed.link |= applied.link;
+            let incoming: Vec<_> = session.incoming.try_iter().take(256).collect();
+            for incoming in incoming {
+                self.absorb(incoming, &mut changed);
             }
         }
+        self.settle(changed)
+    }
+
+    fn absorb(&mut self, incoming: session::Incoming, changed: &mut Changed) {
+        let applied = self.model.apply(incoming);
+        if applied.open {
+            self.generation += 1;
+        }
+        changed.list |= applied.list;
+        changed.open |= applied.open;
+        changed.link |= applied.link;
+    }
+
+    /// Sends what the model asked to and keeps the list and read markers up
+    /// with what changed; true when something changed to draw.
+    fn settle(&mut self, changed: Changed) -> bool {
         self.flush();
         if changed.list {
             self.rebuild();
         }
-        if changed.open && self.focus != Focus::Composer && self.at_bottom() {
+        // What arrives in the open chat is read while it is at its end,
+        // whether or not the owner is typing in it, as the apps do.
+        if changed.open && self.at_bottom() {
             self.mark_read();
         }
         changed.any()
