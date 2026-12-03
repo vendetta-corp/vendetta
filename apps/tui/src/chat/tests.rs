@@ -1203,3 +1203,19 @@ fn an_empty_chat_and_no_chat_open_say_what_to_do() {
     let screen = drawn(&mut view, 120, 20).join("\n");
     assert!(!screen.contains("No messages yet"), "{screen}");
 }
+
+#[test]
+fn the_footer_keeps_its_help_key_and_the_title_counts_what_waits() {
+    let mut view = view(&fixture("sync.json")[..1]);
+    view.model.chat.state.topics.get_mut("t2").unwrap().state = AgentState::Question;
+    for width in [60, 80, 140] {
+        let screen = drawn(&mut view, width, 12);
+        let footer = screen.last().unwrap().trim_end();
+        assert!(footer.ends_with("? keys"), "{width}: {footer:?}");
+        assert!(footer.starts_with("1–9 open"), "{width}: {footer:?}");
+    }
+    let screen = drawn(&mut view, 140, 12);
+    assert!(screen[0].contains("1 need you"), "{:?}", screen[0]);
+    // t1's reply waits unread; t2's question counts as needing you instead.
+    assert!(screen[0].contains("unread"), "{:?}", screen[0]);
+}

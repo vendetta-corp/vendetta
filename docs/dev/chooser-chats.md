@@ -115,6 +115,8 @@ Rust with tests, never into `apps/tui`; only drawing and keys are the chooser's 
 - Beside the list with no chat open, the keys to open one; an open chat with nothing yet
   says "No messages yet · Send a prompt to start.", or that its worker can't be reached,
   in the apps' words.
+- The top line counts the chats needing the owner and the others' unread replies. The
+  footer's keys give way from its end, `? keys` last, which always shows.
 - Tab and Shift+Tab (the kit's `nextWaiting`, `previousWaiting`) open the next chat
   needing the owner by `waiting::next`, over every chat of the layout whatever the search
   shows: a question or approval, then an unread finished turn, then any unread; never a

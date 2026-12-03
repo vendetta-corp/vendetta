@@ -27,6 +27,8 @@ chooser: [chooser.md](chooser.md); Chats: [chooser-chats.md](chooser-chats.md).
   replies beside its title, as Chats' list does. A chooser that stays open
   (`exit_on_jump = false`) or shows chats in its preview links at start; others when
   Chats or the preview's chat first shows.
+- The switcher's footer names Ctrl+g (chats) and Alt+v (chat or terminal); while the
+  preview's message box has the keys, the footer lists the box's keys instead.
 - `[tui.profiles.NAME]` overrides `[tui]` (owner, 2026-12-03); every profile is
   checked whichever is chosen, and an unknown one is an error. `exit_on_jump = false`
   shows the jump's target and keeps the chooser open: only Abort (Ctrl+C) closes it.
