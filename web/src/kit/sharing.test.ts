@@ -214,6 +214,7 @@ describe("parsers", () => {
     // An update gives no error beside it, and its words come from the kit.
     expect(sandboxError({ state: "updating", error: "podman container: timed out" }, false)).toBeUndefined();
     expect(kit.sandboxStateLabel("updating")).toBe("Updating");
+    expect(["existing", "new", "clone", "attached"].map((o) => kit.sandboxOriginLabel(o))).toEqual(["Existing folder", "New repository", "Cloned", "Another Vendetta's sandbox"]);
     expect(jobTitle({ kind: "sandboxes_update", target: "all" })).toBe("Updating the sandboxes");
   });
 
