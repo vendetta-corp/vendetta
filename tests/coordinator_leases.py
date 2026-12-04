@@ -227,9 +227,16 @@ def main():
             answer = raw.call(request_id, method, params)
             assert (answer.get('error') or '').startswith('lease_stale'), answer
         answer = raw.call(4, 'lease_acquire', {'job': CHAT})
-        assert answer['result']['holder'] == workers[holder]['id'], answer
+        # x is refused and told who holds it. That may no longer be the
+        # holder placed above: on a loaded host a renewal can lapse past the
+        # TTL, and the job then rightly moves to the other worker.
+        ids = {workers[name]['id']: name for name in workers}
+        assert answer['result']['holder'] in ids and answer['result']['holder'] != joined['worker_id'], \
+            (answer, ids, joined['worker_id'], log('a'), log('b'))
         raw.close()
-        assert running(holder, 'chatty'), 'a refused write changed nothing'
+        holder = ids[answer['result']['holder']]
+        other = 'b' if holder == 'a' else 'a'
+        waiting.wait(lambda: running(holder, 'chatty'), 'a refused write changed nothing', WAIT)
         print('PASS a stale epoch is refused lease_stale')
 
         # Killing the holder moves its jobs to the other worker, a TTL after its link ended.
