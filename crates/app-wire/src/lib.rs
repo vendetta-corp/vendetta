@@ -1270,7 +1270,23 @@ impl Job {
         use JobKind::*;
         let removing = matches!(kind, PeopleRemove | ProjectRemove);
         let person = matches!(kind, PeopleAdd | PeopleUpdate | PeopleRemove);
+        let host = matches!(
+            kind,
+            HostCreate | HostStart | HostStop | HostUpdate | HostDestroy
+        );
         match step {
+            // A host made, started, stopped, updated, or destroyed: src/hosts.
+            "image" if host => "Get the host image",
+            "disks" if host => "Make its disks",
+            "boot" if host => "Start the VM",
+            "enroll" if host => "Join the fleet",
+            "linked" if host => "Wait for its worker to link",
+            "start" if host => "Start the VM",
+            "stop" if host => "Stop the VM",
+            "update" if host => "Make a new OS disk",
+            "leave" if host => "Leave the fleet",
+            "destroy" if host => "Delete the VM and its disks",
+            "forget" if host => "Forget it",
             // Every sandbox moved onto a new install's image.
             "image" if kind == SandboxesUpdate => "Get the new image",
             "sandboxes" if kind == SandboxesUpdate => "Update each sandbox when it is idle",
@@ -1341,9 +1357,16 @@ pub enum JobKind {
     PeopleUpdate,
     PeopleRemove,
     ProjectCreate,
+    /// A project's origin cloned on a worker, for a launch there.
+    ProjectClone,
     ProjectRemove,
     SandboxRecreate,
     SandboxesUpdate,
+    HostCreate,
+    HostStart,
+    HostStop,
+    HostUpdate,
+    HostDestroy,
 }
 
 #[typeshare]
@@ -2144,6 +2167,13 @@ pub enum Refusal {
     /// Sharing is being changed elsewhere; nothing was changed.
     #[serde(rename = "sharing_busy")]
     SharingBusy,
+    /// A made host is being changed, or its agents run (the sentence names
+    /// them); one host is made at a time.
+    #[serde(rename = "host_busy")]
+    HostBusy,
+    /// Making a host on a worker joined to no coordinator.
+    #[serde(rename = "host_needs_coordinator")]
+    HostNeedsCoordinator,
 }
 
 impl Refusal {
@@ -2172,6 +2202,8 @@ impl Refusal {
             "sharing_chats" => Self::SharingChats,
             "sharing_unknown" => Self::SharingUnknown,
             "sharing_busy" => Self::SharingBusy,
+            "host_busy" => Self::HostBusy,
+            "host_needs_coordinator" => Self::HostNeedsCoordinator,
             _ => return None,
         };
         let sentence = sentence.trim();
@@ -2212,6 +2244,8 @@ impl Refusal {
             Self::SharingChats => "Their Chats gets what they have.",
             Self::SharingUnknown => "That isn't there any more.",
             Self::SharingBusy => "Sharing is being changed right now. Try again.",
+            Self::HostBusy => "This host is busy. Try again once it is done.",
+            Self::HostNeedsCoordinator => "Only a worker joined to a coordinator makes hosts.",
         }
     }
 }

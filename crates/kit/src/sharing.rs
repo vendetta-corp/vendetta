@@ -70,6 +70,12 @@ pub fn job_title(kind: &str, target: &str) -> String {
         "project_create" => format!("Creating {target}"),
         "sandbox_recreate" => format!("Recreating {target}"),
         "sandboxes_update" => "Updating the sandboxes".to_owned(),
+        "project_clone" => format!("Cloning {target}"),
+        "host_create" => format!("Making {target}"),
+        "host_start" => format!("Starting {target}"),
+        "host_stop" => format!("Stopping {target}"),
+        "host_update" => format!("Updating {target}"),
+        "host_destroy" => format!("Destroying {target}"),
         _ => target.to_owned(),
     }
 }

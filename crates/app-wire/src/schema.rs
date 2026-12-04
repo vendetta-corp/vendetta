@@ -64,6 +64,7 @@ pub const REQUESTS: &[&str] = &[
     "command",
     "fetch",
     "get_message",
+    "hosts",
     "jobs",
     "live",
     "media",
@@ -129,9 +130,8 @@ fn request(name: &str) -> Option<fn(&mut SchemaGenerator) -> Value> {
         "ui_close" => of::<UiClose>(),
         "ui_action" => of::<UiAction>(),
         "notes" => of::<NotesRequest>(),
-        "agents" | "schedule" | "task" | "people" | "sharing" | "projects" | "shares" | "jobs" => {
-            of::<ActionRequest>()
-        }
+        "agents" | "schedule" | "task" | "people" | "sharing" | "projects" | "hosts" | "shares"
+        | "jobs" => of::<ActionRequest>(),
         _ => return None,
     })
 }
@@ -181,6 +181,7 @@ fn replies() -> Vec<Frame> {
         ("people_result", of::<ActionResult>()),
         ("sharing_result", of::<ActionResult>()),
         ("projects_result", of::<ActionResult>()),
+        ("hosts_result", of::<ActionResult>()),
         ("shares_result", of::<ActionResult>()),
         ("jobs_result", of::<ActionResult>()),
         ("notes_result", of::<ActionResult>()),

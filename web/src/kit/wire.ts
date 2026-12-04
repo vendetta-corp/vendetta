@@ -749,7 +749,7 @@ export interface Person {
 	state: PeerState;
 }
 
-export type JobKind = "people_add" | "people_update" | "people_remove" | "project_create" | "project_remove" | "sandbox_recreate" | "sandboxes_update";
+export type JobKind = "people_add" | "people_update" | "people_remove" | "project_create" | "project_clone" | "project_remove" | "sandbox_recreate" | "sandboxes_update" | "host_create" | "host_start" | "host_stop" | "host_update" | "host_destroy";
 
 export type JobState = "running" | "done" | "failed";
 
@@ -2034,5 +2034,5 @@ export interface ProjectColors {
  * anything reached it: `send_failed` and `*_result` carry it as `reason`
  * beside a `message` for people.
  */
-export type Refusal = "sandbox_stopped" | "sandbox_unreachable" | "sandbox_unavailable" | "sandbox_unsupported" | "sandbox_busy" | "sandbox_updating" | "share_none" | "sharer_only" | "share_revoked" | "peer_unreachable" | "peer_unsupported" | "not_sandbox" | "not_git" | "admin_only" | "starting" | "owner_only" | "sharing_not_here" | "sharing_chats" | "sharing_unknown" | "sharing_busy";
+export type Refusal = "sandbox_stopped" | "sandbox_unreachable" | "sandbox_unavailable" | "sandbox_unsupported" | "sandbox_busy" | "sandbox_updating" | "share_none" | "sharer_only" | "share_revoked" | "peer_unreachable" | "peer_unsupported" | "not_sandbox" | "not_git" | "admin_only" | "starting" | "owner_only" | "sharing_not_here" | "sharing_chats" | "sharing_unknown" | "sharing_busy" | "host_busy" | "host_needs_coordinator";
 

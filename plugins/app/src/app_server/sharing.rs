@@ -1,4 +1,4 @@
-//! People, sharing, sandbox projects, and shares from the app
+//! People, sharing, sandbox projects, hosts, and shares from the app
 //! (docs/app-protocol.md, "People" through "Shares"): each request is one worker
 //! method, carried out by this person's own worker. The admin's devices alone
 //! manage people and what they get; every device reads the overview and lists
@@ -23,7 +23,7 @@ const RECHECK: Duration = Duration::from_secs(60);
 
 const ADMIN_ONLY: &str = "admin_only: Only the admin's devices can do this.";
 
-/// One request: `people`, `sharing`, `projects`, `shares`, or `jobs`.
+/// One request: `people`, `sharing`, `projects`, `hosts`, `shares`, or `jobs`.
 pub(super) fn request(
     shared: &Arc<Shared>,
     connection: u64,
@@ -50,14 +50,24 @@ pub(super) fn request(
             }
             planned => planned,
         };
-        let (method, arguments) = planned?;
+        let (method, mut arguments) = planned?;
+        let own = worker.hub.lock().own_worker().map(|own| own.name.clone());
+        let answered = answering(&mut arguments, own);
         let timeout = if matches!(method, "people" | "shares" | "sharing_set") {
             CALL_TIMEOUT
         } else {
             PEER_TIMEOUT
         };
         let value = client(worker)?.call_timeout(method, arguments, timeout)?;
-        Ok(result(worker, &shape.0, &shape.1, value))
+        let mut value = result(worker, &shape.0, &shape.1, value);
+        // Which worker's hosts these are, for a client asking every worker.
+        if shape.0 == "hosts"
+            && matches!(shape.1.as_str(), "options" | "list")
+            && let Some(name) = answered
+        {
+            value["worker"] = json!(name);
+        }
+        Ok(value)
     })
 }
 
@@ -145,8 +155,10 @@ fn call(kind: &str, action: &str, args: &Value, admin: bool) -> Result<(&'static
                 "list" => Ok(("sandbox_projects", picked(&["person"]))),
                 "create" => Ok((
                     "sandbox_project_create",
-                    picked(&["person", "from", "make_git", "host"]),
+                    picked(&["person", "from", "make_git", "host", "runtime", "size"]),
                 )),
+                // What a new project can run on here: container, VM, micro VM.
+                "runtimes" => Ok(("sandbox_runtimes", json!({}))),
                 "start" => sandbox("sandbox_start"),
                 "stop" => sandbox("sandbox_stop"),
                 "recreate" => Ok(("sandbox_recreate", picked(&["person", "name", "stop"]))),
@@ -167,6 +179,25 @@ fn call(kind: &str, action: &str, args: &Value, admin: bool) -> Result<(&'static
                 _ => bail!("Unsupported projects action"),
             }
         }
+        // Hosts a worker makes as VMs: on this one, or on the fleet's worker
+        // `at` names.
+        "hosts" => {
+            ensure!(admin, ADMIN_ONLY);
+            let named = |method| Ok((method, picked(&["name", "at"])));
+            match action {
+                "options" => Ok(("host_options", picked(&["at"]))),
+                "list" => Ok(("host_list", picked(&["at"]))),
+                "create" => Ok((
+                    "host_create",
+                    picked(&["name", "kind", "size", "tags", "at"]),
+                )),
+                "start" => named("host_start"),
+                "stop" => named("host_stop"),
+                "update" => named("host_update"),
+                "destroy" => named("host_destroy"),
+                _ => bail!("Unsupported hosts action"),
+            }
+        }
         "shares" => Ok(match action {
             "list" => ("shares", json!({})),
             // Only a whole sandbox project is shared, with one level of access.
@@ -179,11 +210,21 @@ fn call(kind: &str, action: &str, args: &Value, admin: bool) -> Result<(&'static
             _ => bail!("Unsupported shares action"),
         }),
         "jobs" => match action {
-            "list" => Ok(("jobs", json!({}))),
+            "list" => Ok(("jobs", picked(&["at"]))),
             _ => bail!("Unsupported jobs action"),
         },
         _ => bail!("Unsupported request"),
     }
+}
+
+/// The worker that answers a call: its `at`, else this one (none without a
+/// coordinator). An `at` naming this worker is dropped, since a client may
+/// name the worker it is relayed through.
+fn answering(arguments: &mut Value, own: Option<String>) -> Option<String> {
+    if own.is_some() && arguments["at"].as_str() == own.as_deref() {
+        arguments.as_object_mut().map(|args| args.remove("at"));
+    }
+    arguments["at"].as_str().map(str::to_owned).or(own)
 }
 
 /// Reads this person's admin flag from the worker's `people` and keeps it.
@@ -568,6 +609,141 @@ mod tests {
         .unwrap();
         assert_eq!(method, "sandbox_project_create");
         assert_eq!(args, json!({"from": {"new": "soup"}}));
+    }
+
+    #[test]
+    fn a_new_project_takes_a_runtime_and_size() {
+        let (method, args) = call(
+            "projects",
+            "create",
+            &json!({"from": {"new": "soup"}, "runtime": "vm",
+                    "size": {"cpus": 4, "memory": "8g", "disk": "40G"}, "other": 1}),
+            false,
+        )
+        .unwrap();
+        assert_eq!(method, "sandbox_project_create");
+        assert_eq!(
+            args,
+            json!({"from": {"new": "soup"}, "runtime": "vm",
+                   "size": {"cpus": 4, "memory": "8g", "disk": "40G"}})
+        );
+        assert_eq!(
+            call("projects", "runtimes", &json!({}), false).unwrap(),
+            ("sandbox_runtimes", json!({}))
+        );
+    }
+
+    #[test]
+    fn only_the_admin_makes_hosts_on_any_worker() {
+        for (action, method, args, sent) in [
+            ("options", "host_options", json!({}), json!({})),
+            (
+                "list",
+                "host_list",
+                json!({"at": "lab"}),
+                json!({"at": "lab"}),
+            ),
+            (
+                "create",
+                "host_create",
+                json!({"name": "box", "kind": "microvm", "size": {"cpus": 2},
+                        "tags": ["gpu"], "at": "lab", "person": "ana"}),
+                json!({"name": "box", "kind": "microvm", "size": {"cpus": 2},
+                        "tags": ["gpu"], "at": "lab"}),
+            ),
+            (
+                "start",
+                "host_start",
+                json!({"name": "box"}),
+                json!({"name": "box"}),
+            ),
+            (
+                "stop",
+                "host_stop",
+                json!({"name": "box", "at": "lab"}),
+                json!({"name": "box", "at": "lab"}),
+            ),
+            (
+                "update",
+                "host_update",
+                json!({"name": "box"}),
+                json!({"name": "box"}),
+            ),
+            (
+                "destroy",
+                "host_destroy",
+                json!({"name": "box"}),
+                json!({"name": "box"}),
+            ),
+        ] {
+            let error = call("hosts", action, &args, false).unwrap_err();
+            assert_eq!(
+                wire::Refusal::parse(&error.to_string()).map(|(reason, _)| reason),
+                Some(wire::Refusal::AdminOnly),
+                "{action}"
+            );
+            assert_eq!(
+                call("hosts", action, &args, true).unwrap(),
+                (method, sent),
+                "{action}"
+            );
+        }
+        assert!(call("hosts", "shell", &json!({"name": "box"}), true).is_err());
+        // A refused destroy keeps its reason and the agents it names.
+        let (reason, sentence) =
+            wire::Refusal::parse("host_busy: agents run on box: fix-bug, docs. Stop them first")
+                .unwrap();
+        assert_eq!(reason, wire::Refusal::HostBusy);
+        assert_eq!(
+            sentence,
+            "agents run on box: fix-bug, docs. Stop them first"
+        );
+    }
+
+    #[test]
+    fn hosts_name_the_worker_that_answered() {
+        let mut here = json!({"at": "desk"});
+        assert_eq!(
+            answering(&mut here, Some("desk".into())).as_deref(),
+            Some("desk")
+        );
+        assert_eq!(here, json!({}));
+        let mut there = json!({"at": "lab"});
+        assert_eq!(
+            answering(&mut there, Some("desk".into())).as_deref(),
+            Some("lab")
+        );
+        assert_eq!(there, json!({"at": "lab"}));
+        assert_eq!(answering(&mut json!({}), None), None);
+        assert_eq!(
+            call("jobs", "list", &json!({"at": "lab"}), false).unwrap(),
+            ("jobs", json!({"at": "lab"}))
+        );
+    }
+
+    #[test]
+    fn a_host_job_reaches_the_app_with_its_steps_in_words() {
+        let listed = jobs(&json!({"jobs": [
+            {"id": "j-1", "kind": "host_create", "target": "box", "step": "enroll",
+             "steps": ["image", "disks", "boot", "enroll", "linked"], "state": "running",
+             "started_ms": 5},
+            {"id": "j-2", "kind": "host_destroy", "target": "box", "step": "forget",
+             "steps": ["leave", "destroy", "forget"], "state": "done",
+             "started_ms": 6, "ended_ms": 9},
+        ]}));
+        assert_eq!(listed["jobs"][0]["kind"], "host_create");
+        assert_eq!(listed["jobs"][0]["step_label"], "Join the fleet");
+        assert_eq!(
+            listed["jobs"][0]["labels"],
+            json!([
+                "Get the host image",
+                "Make its disks",
+                "Start the VM",
+                "Join the fleet",
+                "Wait for its worker to link"
+            ])
+        );
+        assert_eq!(listed["jobs"][1]["labels"][2], "Forget it");
     }
 
     #[test]
