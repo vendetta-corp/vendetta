@@ -179,7 +179,7 @@ impl Composer {
         let chip = self.chip?;
         match event.code {
             KeyCode::Left => self.chip = Some(chip.saturating_sub(1)),
-            KeyCode::Right => self.chip = Some((chip + 1).min(self.attachments.len() - 1)),
+            KeyCode::Right => self.chip = Some(crate::select::down(chip, self.attachments.len())),
             KeyCode::Delete | KeyCode::Backspace => {
                 self.remove_chip(chip);
                 return Some(ComposerAction::Removed);
@@ -405,8 +405,8 @@ impl Composer {
                     self.active = Some(match self.active {
                         None if down => 0,
                         None => count - 1,
-                        Some(at) if down => (at + 1) % count,
-                        Some(at) => (at + count - 1) % count,
+                        Some(at) if down => crate::select::next(at, count),
+                        Some(at) => crate::select::previous(at, count),
                     });
                     return ComposerAction::None;
                 }

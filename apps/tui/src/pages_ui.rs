@@ -1712,8 +1712,8 @@ impl Screen {
         let at = filtering.selected.min(rows.len() - 1);
         match action {
             Some(Action::Cancel | Action::Quit | Action::Filter) => self.filtering = None,
-            Some(Action::Down) => filtering.selected = (at + 1) % rows.len(),
-            Some(Action::Up) => filtering.selected = (at + rows.len() - 1) % rows.len(),
+            Some(Action::Down) => filtering.selected = crate::select::next(at, rows.len()),
+            Some(Action::Up) => filtering.selected = crate::select::previous(at, rows.len()),
             Some(Action::ClearInput) => {
                 if let Some(view) = &self.view {
                     let mut filter = view.filter.clone();
@@ -1765,9 +1765,9 @@ impl Screen {
             .unwrap_or(0);
         let count = self.navs.len();
         let next = if forward {
-            (at + 1) % count
+            crate::select::next(at, count)
         } else {
-            (at + count - 1) % count
+            crate::select::previous(at, count)
         };
         let nav = self.navs[next].clone();
         self.run_nav(&nav)
@@ -1904,7 +1904,11 @@ impl Screen {
             }
             (_, Some(Action::Confirm)) => asking.selected,
             (_, Some(Action::Down | Action::NextProject)) if count > 0 => {
-                asking.selected = Some(asking.selected.map_or(0, |at| (at + 1) % count));
+                asking.selected = Some(
+                    asking
+                        .selected
+                        .map_or(0, |at| crate::select::next(at, count)),
+                );
                 None
             }
             (_, Some(Action::Up | Action::PreviousProject)) if count > 0 => {

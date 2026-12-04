@@ -125,7 +125,7 @@ impl Forward {
         match action {
             Some(Action::Cancel | Action::Abort) => return Picked::Cancel,
             Some(Action::Up) => self.selected = self.selected.saturating_sub(1),
-            Some(Action::Down) => self.selected = (self.selected + 1).min(count.saturating_sub(1)),
+            Some(Action::Down) => self.selected = crate::select::down(self.selected, count),
             Some(Action::Backspace) => {
                 self.query.pop();
                 self.selected = 0;

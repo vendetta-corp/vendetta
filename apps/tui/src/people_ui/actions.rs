@@ -654,7 +654,7 @@ impl Acting {
                     .sources
                     .as_ref()
                     .filter(|s| s.to == to && s.kind == kind)
-                    .map_or(0, |s| s.selected.min(items.len().saturating_sub(1)));
+                    .map_or(0, |s| crate::select::within(s.selected, items.len()));
                 self.sources = Some(Sources {
                     to,
                     kind,
@@ -1224,7 +1224,7 @@ impl Acting {
             match key.code {
                 KeyCode::Esc => self.sources = None,
                 KeyCode::Down | KeyCode::Char('j') if count > 0 => {
-                    sources.selected = (sources.selected + 1).min(count - 1)
+                    sources.selected = crate::select::down(sources.selected, count)
                 }
                 KeyCode::Up | KeyCode::Char('k') => {
                     sources.selected = sources.selected.saturating_sub(1)
@@ -1390,7 +1390,7 @@ impl Acting {
                 return;
             }
             KeyCode::Down if search => {
-                self.found_at = (self.found_at + 1).min(self.found.len().saturating_sub(1));
+                self.found_at = crate::select::down(self.found_at, self.found.len());
                 return;
             }
             KeyCode::Up if search => {

@@ -468,7 +468,7 @@ pub(crate) fn draw(
         })
         .collect();
     let mut state =
-        ListState::default().with_selected(Some(selected.min(rows.len().saturating_sub(1))));
+        ListState::default().with_selected(Some(crate::select::within(selected, rows.len())));
     let highlight = if focused {
         Style::default().bg(crate::dialog::SURFACE)
     } else {

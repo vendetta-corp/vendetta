@@ -988,7 +988,7 @@ impl App {
     /// Select the focused list's `index`th row.
     pub(super) fn select_position(&mut self, index: usize) {
         if self.focus == Focus::History {
-            self.history_selected = index.min(self.history_rows.len().saturating_sub(1));
+            self.history_selected = crate::select::within(index, self.history_rows.len());
         } else {
             let rows = self.list_rows(self.list_panel());
             if let Some(row) = rows.get(index).or(rows.last()) {
@@ -1209,8 +1209,7 @@ impl App {
             let len = self.history_rows.len();
             if let Some(index) = (1..len)
                 .map(|step| {
-                    (self.history_selected as isize + direction * step as isize)
-                        .rem_euclid(len as isize) as usize
+                    crate::select::turn(self.history_selected, direction * step as isize, len)
                 })
                 .find(|i| project(&self.history[self.history_rows[*i]]) != current)
             {
@@ -1241,8 +1240,7 @@ impl App {
         else {
             return;
         };
-        let next = (position as isize + direction).rem_euclid(projects.len() as isize);
-        self.selected = projects[next as usize];
+        self.selected = projects[crate::select::turn(position, direction, projects.len())];
         self.keep_visible();
     }
 

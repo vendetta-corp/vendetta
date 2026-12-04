@@ -107,9 +107,9 @@ impl Dialog {
             .position(|place| *place == self.place)
             .unwrap_or(0);
         let next = if backwards {
-            (index + places.len() - 1) % places.len()
+            crate::select::previous(index, places.len())
         } else {
-            (index + 1) % places.len()
+            crate::select::next(index, places.len())
         };
         self.place = places[next].to_owned();
     }

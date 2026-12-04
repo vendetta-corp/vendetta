@@ -1899,8 +1899,9 @@ impl View {
                         if let Some(&next) = others.first() {
                             self.lane = Some(lanes[next].0.clone());
                             let cards = &lanes[next].1;
-                            self.focus =
-                                cards.get(index.min(cards.len().saturating_sub(1))).cloned();
+                            self.focus = cards
+                                .get(crate::select::within(index, cards.len()))
+                                .cloned();
                         }
                         return;
                     }
@@ -1950,7 +1951,7 @@ impl View {
             let open = self.open_lane(&lanes_key, &keys, look);
             let at = keys.iter().position(|lane| *lane == open).unwrap_or(0);
             let next = if direction == Direction::Right {
-                (at + 1).min(keys.len() - 1)
+                crate::select::down(at, keys.len())
             } else {
                 at.saturating_sub(1)
             };

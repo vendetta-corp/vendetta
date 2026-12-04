@@ -157,9 +157,8 @@ impl App {
             })
             .map(|(i, _)| i)
             .collect();
-        self.history_selected = self
-            .history_selected
-            .min(self.history_rows.len().saturating_sub(1));
+        self.history_selected =
+            crate::select::within(self.history_selected, self.history_rows.len());
     }
 
     /// A project's rows in the projects view: its schedules, then its live
@@ -1168,7 +1167,7 @@ impl App {
                     })
                 })
             })
-            .unwrap_or(self.selected.min(self.rows.len().saturating_sub(1)));
+            .unwrap_or(crate::select::within(self.selected, self.rows.len()));
         // Searching a project's agents never leaves the project: with no match
         // left, its row is selected.
         if let Some(SearchScope::Agents(project)) = &self.search_scope

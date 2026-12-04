@@ -577,7 +577,7 @@ impl ChatView {
         {
             self.selected = index;
         }
-        self.selected = self.selected.min(self.rows.len().saturating_sub(1));
+        self.selected = crate::select::within(self.selected, self.rows.len());
     }
 
     /// Each chat's unread replies, by its conversation's hash and its fleet
@@ -1317,8 +1317,7 @@ impl ChatView {
     }
 
     fn move_selection(&mut self, by: isize) {
-        let last = self.rows.len().saturating_sub(1) as isize;
-        self.selected = (self.selected as isize + by).clamp(0, last.max(0)) as usize;
+        self.selected = crate::select::step(self.selected, by, self.rows.len());
     }
 
     fn selected_topic(&self) -> Option<String> {
@@ -1368,7 +1367,7 @@ impl ChatView {
             .and_then(|topic| chats.iter().position(|t| *t == topic));
         let next = match (at, forward) {
             (None, _) => 0,
-            (Some(at), true) => (at + 1).min(chats.len() - 1),
+            (Some(at), true) => crate::select::down(at, chats.len()),
             (Some(at), false) => at.saturating_sub(1),
         };
         let topic = chats[next].to_owned();
