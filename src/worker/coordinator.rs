@@ -440,20 +440,20 @@ fn linked(
     )?;
     tick(&socket, Duration::from_millis(500))?;
     let deliver = |event: &Event| (hooks.deliver)(event);
-    match answer(&mut socket, Duration::from_secs(10))? {
+    let master = match answer(&mut socket, Duration::from_secs(10))? {
         Own::Welcome {
             worker_id,
             master,
             proxies,
             ..
         } if worker_id == enrolled.worker_id => {
-            remember_master(master, &deliver);
             // Its proxies serve this worker's agents and sandboxes from now on.
             super::proxies::remember(&proxies);
+            master
         }
         Own::Refused { error } => bail!("The coordinator refused this worker: {error}"),
         other => bail!("Unexpected answer: {other:?}"),
-    }
+    };
     serve::prepare(tcp(&socket)?)?;
     let accept = {
         let hooks = hooks.clone();
@@ -468,6 +468,9 @@ fn linked(
     // What happened while unlinked is the fleet's to reread, not to pass on.
     while hooks.events.lock().unwrap().try_recv().is_ok() {}
     crate::worker::fleet::set_link(Some(link.clone()));
+    // Kept once the link is set: a worker told another runs the Master
+    // reaches it at once (`start_master`), never "the coordinator is down".
+    remember_master(master, &deliver);
     // What this worker held alone before its first link joins the coordinator's.
     if let Some(upload) = crate::worker::shared::first_upload() {
         let _ = thread::Builder::new()

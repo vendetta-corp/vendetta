@@ -57,7 +57,13 @@ fn master_started(control: &mut Control) -> Result<MasterStarted> {
         anyhow::bail!(why);
     }
     let (project, folder, settings) = crate::agents::master_start::settings()?;
-    let guard = crate::agents::master_start::Guard::acquire(control.terminals.socket(), &project)?;
+    // Another start, or this worker's scan confirming one, may hold the
+    // lock: this one waits for it and then answers the Master it finds.
+    let guard = crate::agents::master_start::Guard::wait(
+        control.terminals.socket(),
+        &project,
+        crate::agents::master_start::START_WAIT,
+    )?;
     if let Some((_, pane)) = control.master_candidate(&project)? {
         return Control::master_result(&project, &pane, false);
     }
