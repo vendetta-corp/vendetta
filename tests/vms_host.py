@@ -1,0 +1,211 @@
+#!/usr/bin/env python3
+"""A host made as a VM, end to end through the core (docs/hosts.md; Forgejo #61, #62,
+#113, #116), on an owned coordinator and an owned parent worker with its own `[vms] dir`
+(12 GiB).
+
+`vendetta host create box --kind KIND` gets the host image here, asks the coordinator for
+a code made for box, and boots the VM, whose worker joins with it, the code handed in on
+stdin (#113), and links: `host list` reads it running and linked, the coordinator marks it
+the parent's. An agent started on box's place answers through the coordinator's Claude
+proxy over box's link, with no login inside. `host destroy` is refused while it runs,
+naming it; closed, the host goes: its worker removed from the coordinator, its VM and
+disks gone, the folder empty after `vendetta vm prune`.
+
+The coordinator listens on this host's own address (not loopback), which the guest
+reaches through passt, for the test's lifetime only.
+
+Skipped, with the reason, without a writable /dev/kvm, the KIND's VMM, passt, rootless
+Podman, the Dockerfile's host stage, or the sandbox image's binaries.
+
+Usage: tests/vms_host.py [--kind vm|microvm]
+"""
+import argparse
+import contextlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import coordinator as base  # noqa: E402
+import owned_worker  # noqa: E402
+from fixtures import build, waiting  # noqa: E402
+from sandboxes import BINARY, RELAY, Owner, proxy_fixture, run, wait  # noqa: E402
+from vms_sandbox import Vms, preflight  # noqa: E402
+
+HOST = 'box'
+
+
+def own_address():
+    """This host's source address toward the internet: what the guest reaches through passt."""
+    route = subprocess.run(['ip', '-4', 'route', 'get', '1.1.1.1'], capture_output=True, text=True).stdout.split()
+    return route[route.index('src') + 1] if 'src' in route else None
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--kind', choices=['vm', 'microvm'], default='microvm')
+    kind = parser.parse_args().kind
+    preflight(kind)
+    if ' AS host' not in (build.ROOT / 'integrations/sandbox/Dockerfile').read_text():
+        print('SKIP: integrations/sandbox/Dockerfile has no host stage')
+        return
+    address = own_address()
+    if not address:
+        print('SKIP: no non-loopback address for the guest to reach the coordinator on')
+        return
+    prefix = f'vt-vmh-{os.getpid()}-'
+    short = Path(tempfile.mkdtemp(prefix='vth-', dir='/tmp'))
+    scratch = Path(tempfile.mkdtemp(prefix='vt-vmh-', dir=os.environ.get('VENDETTA_TEST_TMP')))
+    vms = Vms(kind, scratch / 'vms')
+    failed = None
+    with contextlib.ExitStack() as stack:
+        try:
+            environ = {k: v for k, v in os.environ.items()
+                       if k not in ('TMUX', 'TMUX_PANE', 'VENDETTA_CONTROL_SOCKET', 'VENDETTA_CONFIG')}
+
+            def environment(name):
+                runtime = short / name
+                runtime.mkdir(mode=0o700)
+                env = {**environ, 'XDG_STATE_HOME': str(scratch / name / 'state'),
+                       'XDG_CONFIG_HOME': str(scratch / name / 'config'), 'XDG_RUNTIME_DIR': str(runtime)}
+                (scratch / name / 'config/vendetta').mkdir(parents=True)
+                return env
+
+            # The coordinator, with its Claude proxy on a synthetic login and a loopback model.
+            model, proxy_table = proxy_fixture(scratch)
+            stack.callback(model.terminate)
+            coordinator_env = environment('coordinator')
+            port = waiting.free_port()
+            url = f'http://{address}:{port}'
+            (scratch / 'coordinator/config/vendetta/coordinator.toml').write_text(
+                f'[coordinator]\nlisten = "{address}:{port}"\n' + proxy_table)
+            log = open(scratch / 'coordinator.log', 'ab')
+            coordinator = subprocess.Popen([str(BINARY), 'coordinator', 'run'], env=coordinator_env,
+                                           stdout=log, stderr=log)
+            stack.callback(lambda: (coordinator.terminate(), coordinator.wait(timeout=30)))
+            waiting.wait(lambda: 'Coordinator running' in (scratch / 'coordinator.log').read_text(),
+                         'the coordinator did not start', 30)
+
+            # The parent worker.
+            env = environment('parent')
+            tmux_socket = short / 'parent' / 'tmux.sock'
+            relay_socket = short / 'parent' / 'relay.sock'
+            (scratch / 'relay.py').write_text(RELAY)
+            config = scratch / 'parent.toml'
+            config.write_text(owned_worker.tmux_table(tmux_socket) + f'''
+[sandboxes]
+runtime = "podman"
+image = "{prefix}sandbox"
+registry = ""
+prefix = "{prefix}"
+
+[vms]
+dir = "{vms.dir}"
+budget = "12G"
+min_free = "8G"
+images = "podman"
+
+[plugins.relay]
+command = ["{sys.executable}", "{scratch / 'relay.py'}"]
+listen = "{relay_socket}"
+''')
+            cli = [str(BINARY), '--config', str(config)]
+            run(['tmux', '-S', str(tmux_socket), '-f', '/dev/null', 'new-session', '-d', '-s', 'home',
+                 'sleep 3600'], env=env)
+            stack.callback(lambda: run(['tmux', '-S', str(tmux_socket), 'kill-server'], env=env, check=False))
+            stack.enter_context(owned_worker.worker(BINARY, tmux_socket, config, env, scratch / 'parent.log'))
+            control = Owner(relay_socket)
+            refused = control.call('host_create', {'name': HOST, 'kind': kind}, error=True)
+            assert refused.startswith('host_needs_coordinator'), refused
+            invited = run([str(BINARY), 'coordinator', 'invite'], env=coordinator_env).stdout.strip()
+            run([*cli, 'coordinator', 'join', url, '-', '--name', 'parent'], env=env, input=invited + '\n')
+            wait(lambda: control.call('coordinator_status')['state'] == 'linked', 'the parent to link', timeout=30)
+            options = control.call('host_options')
+            available = {entry['kind']: entry for entry in options['kinds']}
+            if not available[kind]['available']:
+                print(f'SKIP: {kind}: {available[kind].get("reason")}')
+                return
+            assert options['can_enroll'], options
+            print('PASS a host is refused until the parent is joined; joined with its code on stdin, it may make one')
+
+            made = run([*cli, 'host', 'create', HOST, '--kind', kind, '--cpus', '2', '--memory', '2g',
+                        '--disk', '12G'], env=env, timeout=1800)
+            for step in ('image', 'disks', 'boot', 'enroll', 'linked'):
+                assert f'== {HOST}: {step}' in made.stdout, made.stdout
+            listed = control.call('host_list')['hosts']
+            assert [(h['name'], h['kind'], h['state'], h['linked']) for h in listed] == \
+                [(HOST, kind, 'running', True)], listed
+            coordinated = base.Coordinator(coordinator_env, 'vms-host')
+            box = next(worker for worker in coordinated.call('list_workers')['workers'] if worker['name'] == HOST)
+            record = json.loads((scratch / 'parent/state/vendetta/hosts/made.json').read_text())[HOST]
+            assert record['worker_id'] == box['id'], (record, box)
+            for path in (scratch / 'parent/state').rglob('*'):
+                if path.is_file():
+                    assert invited not in path.read_text(errors='replace'), path
+            print(f'PASS host create makes {HOST} as a {kind}: it boots, enrolls with the code made for it, '
+                  'and links as the parent\'s')
+
+            # An agent on box: Claude through the coordinator's proxy, over box's link.
+            started = control.call('create_agent', {'provider': 'claude', 'place': HOST, 'cwd': '/home/agent'},
+                                   timeout=240)
+            agent = wait(lambda: next((a for a in control.call('list_agents')['agents']
+                                       if (a.get('worker') or {}).get('name') == HOST and a['state'] == 'idle'),
+                                      None), 'the agent on box to idle', timeout=240)
+            cursor = control.call('read_agent_messages', {'id': agent['id']})['cursor']
+            control.call('send_message', {'id': agent['id'], 'text': 'hello host'})
+            wait(lambda: any('SYNTHETIC REPLY' in m.get('text', '') for m in control.call(
+                'read_agent_messages', {'id': agent['id'], 'cursor': cursor})['messages']),
+                'the agent on box to answer', timeout=180)
+            asked = subprocess.run([str(vms.program), 'host', '-'], input=json.dumps({
+                'method': 'exec_command', 'deadline_ms': 30000, 'settings': vms.settings,
+                'params': {'name': HOST, 'user': 'agent', 'terminal': None,
+                           'command': ['sh', '-c', 'test ! -e "$HOME/.claude/.credentials.json"']}}),
+                capture_output=True, text=True, timeout=60)
+            argv = json.loads(asked.stdout)['ok']['argv']
+            assert subprocess.run(argv, capture_output=True, timeout=60).returncode == 0, \
+                'a Claude login inside the host'
+            print('PASS an agent on box answers through the coordinator\'s Claude proxy, with no login inside')
+            assert started
+
+            busy = control.call('host_destroy', {'name': HOST}, error=True)
+            assert busy.startswith('host_busy') and HOST in busy, busy
+            control.call('close_agent', {'id': agent['id']}, timeout=60)
+            wait(lambda: not any((a.get('worker') or {}).get('name') == HOST
+                                 for a in control.call('list_agents')['agents']), 'the agent on box to close')
+            print('PASS destroy is refused while an agent runs on the host, naming it')
+
+            run([*cli, 'host', 'destroy', HOST, '--yes'], env=env, timeout=600)
+            assert control.call('host_list')['hosts'] == []
+            workers = coordinated.call('list_workers')['workers']
+            assert all(worker['name'] != HOST for worker in workers), workers
+            print('PASS destroy removes the host\'s worker from the coordinator, its VM, and its record')
+        except BaseException as error:  # noqa: BLE001: reported after teardown
+            failed = error
+        finally:
+            if vms.dir.exists():
+                subprocess.run([str(vms.program), 'host', '-'], input=json.dumps({
+                    'method': 'destroy', 'params': {'name': HOST}, 'deadline_ms': 120000,
+                    'settings': vms.settings}), capture_output=True, text=True, timeout=180)
+            images = run(['podman', 'images', '--format', '{{.Repository}}:{{.Tag}}'], check=False).stdout.split()
+            for image in images:
+                if prefix in image:
+                    run(['podman', 'image', 'rm', '--force', image], check=False)
+    if (scratch / 'parent.toml').exists():
+        run([str(BINARY), '--config', str(scratch / 'parent.toml'), 'vm', 'prune'],
+            env={**os.environ, 'XDG_STATE_HOME': str(scratch / 'parent/state')}, check=False, timeout=300)
+    kept = [str(path) for path in vms.dir.rglob('*')
+            if path.is_file() and path.name != 'vms.lock'] if vms.dir.exists() else []
+    shutil.rmtree(scratch, ignore_errors=True)
+    shutil.rmtree(short, ignore_errors=True)
+    if failed:
+        raise failed
+    assert not kept, f'the VM folder kept: {kept}'
+    print('PASS the VM folder ends empty')
+
+
+if __name__ == '__main__':
+    main()
