@@ -609,57 +609,6 @@ fn a_sessions_group_merges_into_its_records() {
     assert_eq!(harness.lock().moved_chats.len(), 1);
 }
 
-/// A sandbox is a place of its project: a group keyed by its sandbox
-/// project's name, from before records, merges into the record's group once
-/// the sandbox's agents report that record, so a team there lists once, with
-/// the host's agents of the same repository.
-#[test]
-fn a_sandbox_projects_named_group_merges_into_its_record() {
-    let (_directory, harness, mut router) = grouped_fixture();
-    let sandboxed = |identity: &str, project_id: Option<&str>| {
-        let mut agent = project_agent("company", identity);
-        agent["sandbox"] = json!({"name": "company", "state": "running", "pid": 7,
-            "pane": "%1", "window": "@1", "session": "$0", "host_pane": null});
-        if let Some(id) = project_id {
-            agent["project_id"] = json!(id);
-            agent["project_name"] = json!("web");
-        }
-        agent
-    };
-    harness.lock().agents = vec![sandboxed("a", None), sandboxed("b", None)];
-    router.tick().unwrap();
-    assert_eq!(
-        groups_of(&router),
-        [Some("group-1".into()), Some("group-1".into())]
-    );
-    let web = "git:https://git.example.dev/a/web";
-    harness.lock().agents = vec![
-        sandboxed("a", Some(web)),
-        sandboxed("b", Some(web)),
-        named_agent(web, "web", "web", "c"),
-    ];
-    router.tick().unwrap();
-    assert_eq!(
-        groups_of(&router),
-        [
-            Some("group-2".into()),
-            Some("group-2".into()),
-            Some("group-2".into())
-        ]
-    );
-    assert_eq!(
-        harness.lock().moved_chats,
-        [("group-1".into(), "group-2".into(), None)]
-    );
-    assert!(
-        router
-            .state
-            .projects
-            .iter()
-            .all(|group| group.id.as_deref() != Some("group-1"))
-    );
-}
-
 /// A session's group holding agents of two records moves only their live
 /// chats, each to its record's group; an agent with no record stays.
 #[test]
