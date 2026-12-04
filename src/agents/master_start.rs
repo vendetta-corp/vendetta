@@ -256,8 +256,43 @@ impl Receipt {
     }
 }
 
+/// How long `start_master` waits for another holder of the launch lock,
+/// such as this worker's scan confirming a Master it just started.
+pub(crate) const START_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+
 impl Guard {
     pub(crate) fn acquire(socket: &Path, project: &str) -> Result<Self> {
+        Self::at(Self::directory(socket, project)?)
+    }
+
+    /// [`Guard::acquire`], waiting up to `within` while another holds the
+    /// lock: a start that then finds the Master answers it, and the intent
+    /// file still keeps any launch from being replayed.
+    pub(crate) fn wait(socket: &Path, project: &str, within: std::time::Duration) -> Result<Self> {
+        Self::wait_at(Self::directory(socket, project)?, within)
+    }
+
+    fn wait_at(dir: PathBuf, within: std::time::Duration) -> Result<Self> {
+        let deadline = std::time::Instant::now() + within;
+        loop {
+            match Self::at(dir.clone()) {
+                Err(error) if Self::busy(&error) && std::time::Instant::now() < deadline => {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                result => return result,
+            }
+        }
+    }
+
+    fn busy(error: &anyhow::Error) -> bool {
+        error.chain().any(|cause| {
+            cause
+                .downcast_ref::<fs::TryLockError>()
+                .is_some_and(|error| matches!(error, fs::TryLockError::WouldBlock))
+        })
+    }
+
+    fn directory(socket: &Path, project: &str) -> Result<PathBuf> {
         let socket = absolute(socket)?;
         let root = crate::agents::hooks::directory().join("master-start");
         private_directory(&root)?;
@@ -265,7 +300,7 @@ impl Guard {
         digest.update(socket.as_os_str().as_bytes());
         digest.update([0]);
         digest.update(project.as_bytes());
-        Self::at(root.join(format!("{:x}", digest.finalize())))
+        Ok(root.join(format!("{:x}", digest.finalize())))
     }
 
     fn at(dir: PathBuf) -> Result<Self> {

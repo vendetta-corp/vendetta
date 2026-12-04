@@ -430,3 +430,32 @@ fn a_harness_answering_a_command_no_host_can_launch_is_refused() {
         );
     }
 }
+
+#[test]
+fn a_start_waits_for_the_lock_and_still_never_replays() {
+    let dir = directory();
+    let held = Guard::at(dir.clone()).unwrap();
+    // Held: refused at once, and after the wait.
+    assert!(Guard::at(dir.clone()).is_err());
+    let error = Guard::wait_at(dir.clone(), std::time::Duration::from_millis(200))
+        .err()
+        .unwrap();
+    assert!(
+        format!("{error:#}").contains("already in progress"),
+        "{error:#}"
+    );
+    // Released while it waits: taken.
+    let waiter = {
+        let dir = dir.clone();
+        std::thread::spawn(move || Guard::wait_at(dir, std::time::Duration::from_secs(10)))
+    };
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    held.claim("Master").unwrap();
+    drop(held);
+    let taken = waiter.join().unwrap().unwrap();
+    // The first holder's intent still fences a second launch.
+    assert!(taken.pending().unwrap());
+    assert!(taken.claim("Master").is_err());
+    drop(taken);
+    fs::remove_dir_all(dir).unwrap();
+}
