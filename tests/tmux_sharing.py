@@ -428,19 +428,28 @@ def main():
             print("PASS the overview names who sent a prompt on the shared agent's card")
             close_chooser()
 
-            # People, read-only: Everyone, georgi with what they have and
-            # their project shared with the admin, and where to change it.
+            # People: Everyone, georgi with what they have and their project
+            # shared with the admin, and each row's actions.
             store = scratch / 'state/vendetta/sharing.json'
             stored = store.read_bytes() if store.exists() else None
             sent = len(sharer.mutations())
             open_chooser()
             press('U')
-            people_screen = shown(lambda s: 'Everyone' in s and 'Georgi' in s and 'Change sharing in the app' in s
+            people_screen = shown(lambda s: 'Everyone' in s and 'Georgi' in s and 'actions' in s
                                   and s, 'U to open People')
             row = next(line for line in people_screen.splitlines() if 'Georgi' in line and '●' in line)
             assert 'Claude · Git · Voice' in row, row
             print('PASS U opens People: Everyone, then Georgi online with what they have')
-            press('Down')
+            # Down to Georgi, past your agents here where the worker lists them.
+            def georgi(s):
+                return any(line.startswith('│ ›') and 'Georgi' in line for line in s.splitlines())
+            for _ in range(3):
+                press('Down')
+                try:
+                    wait(lambda: georgi(screen()), 'Georgi selected', timeout=2)
+                    break
+                except AssertionError:
+                    pass
             shown(lambda s: 'SHARING' in s and 'Your login, from this worker' in s and 'groceries' in s,
                   "Georgi's Sharing list and project")
             press('Down')
@@ -449,12 +458,18 @@ def main():
                   "Georgi's groceries, shared with the admin, with the list it has from Georgi")
             for keys in (('Space',), ('Enter',), ('x',)):
                 press(*keys)
-            shown(lambda s: 'Change sharing in the app' in s, 'People to stay open, unchanged')
+            shown(lambda s: 'Georgi · groceries' in s, 'People to stay open, unchanged')
+            # a lists the row's actions: Leave a project shared with you; Esc
+            # closes them, changing nothing.
+            press('a')
+            shown(lambda s: 'Leave groceries' in s, 'a to list the shared project\'s actions')
+            press('Escape')
+            shown(lambda s: 'Leave groceries' not in s and 'Georgi · groceries' in s, 'Esc to close the actions')
             assert (store.read_bytes() if store.exists() else None) == stored
             assert len(sharer.mutations()) == sent, sharer.mutations()
             press('Escape')
             shown(lambda s: project_row(s), 'Esc to close People')
-            print("PASS People shows Georgi's list and project read-only; keys change nothing")
+            print("PASS People shows Georgi's list and project; a lists its actions; stray keys change nothing")
             close_chooser()
 
             # A stopped sandbox, then the sharer gone.
