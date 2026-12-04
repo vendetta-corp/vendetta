@@ -22,7 +22,7 @@ fn view(m: &Message) -> Value {
     let count = |n: Option<usize>| n.map_or(Value::Null, |n| json!(n));
     let flag = |on: bool| if on { json!(true) } else { Value::Null };
     let origin = m.origin.as_ref().map_or(Value::Null, |origin| {
-        let (lead, label) = models::origin_label(origin);
+        let models::KitOriginLabel { lead, name: label } = models::origin_label(origin);
         json!({
             "kind": name(origin.kind), "name": origin.name, "topic": origin.topic,
             "lead": lead, "label": label, "title": models::origin_title(origin),

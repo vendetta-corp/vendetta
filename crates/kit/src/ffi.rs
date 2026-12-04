@@ -158,51 +158,7 @@ pub fn slash_matched(name: String, query: String) -> Option<KitRange> {
     })
 }
 
-// MARK: Marks: records of their own, as VendettaKit's Swift types take the plain names.
-
-#[derive(uniffi::Record)]
-pub struct KitPoint {
-    pub x: f64,
-    pub y: f64,
-}
-
-#[derive(uniffi::Record)]
-pub struct KitRect {
-    pub x: f64,
-    pub y: f64,
-    pub w: f64,
-    pub h: f64,
-}
-
-use crate::marks;
-
-fn mark_rect(r: KitRect) -> marks::MarkRect {
-    marks::MarkRect {
-        x: r.x,
-        y: r.y,
-        w: r.w,
-        h: r.h,
-    }
-}
-
-fn kit_rect(r: marks::MarkRect) -> KitRect {
-    KitRect {
-        x: r.x,
-        y: r.y,
-        w: r.w,
-        h: r.h,
-    }
-}
-
-#[uniffi::export]
-pub fn mark_rect_clamped(rect: KitRect, minimum: f64) -> KitRect {
-    kit_rect(marks::rect_clamped(mark_rect(rect), minimum))
-}
-
-#[uniffi::export]
-pub fn mark_rect_valid(rect: KitRect) -> bool {
-    marks::rect_valid(mark_rect(rect))
-}
+use crate::marks::{self, KitPoint, KitRect};
 
 /// `at` alone is a frame, `start` and `end` a segment; `region` is `rect` or `stroke`.
 #[uniffi::export]
@@ -396,18 +352,10 @@ pub fn message_live_alert(
         .map(|sound| name_of(&sound))
 }
 
-/// An origin card's label: a lead, and the sender's name after it.
-#[derive(uniffi::Record)]
-pub struct KitOriginLabel {
-    pub lead: String,
-    pub name: Option<String>,
-}
-
 /// `kind` as the wire names it; one the kit does not know reads as an agent's.
 #[uniffi::export]
-pub fn origin_label(kind: String, name: Option<String>) -> KitOriginLabel {
-    let (lead, name) = crate::models::origin_label(&crate::models::origin(&kind, name));
-    KitOriginLabel { lead, name }
+pub fn origin_label(kind: String, name: Option<String>) -> crate::models::KitOriginLabel {
+    crate::models::origin_label(&crate::models::origin(&kind, name))
 }
 
 #[uniffi::export]
@@ -460,37 +408,19 @@ pub fn sharing_plain_job_failure(kind: String, error: Option<String>) -> String 
     crate::sharing::plain_job_failure(&kind, error.as_deref().unwrap_or("")).to_owned()
 }
 
-/// A rough length for new wording: seconds it takes, the cue's own, and whether it is long.
-#[derive(uniffi::Record)]
-pub struct KitHint {
-    pub estimate: f64,
-    pub own: Option<f64>,
-    pub long: bool,
-    pub text: String,
-}
-
-fn kit_hint(hint: crate::subtitles::Hint) -> KitHint {
-    KitHint {
-        text: crate::subtitles::hint_text(&hint),
-        estimate: hint.estimate,
-        own: hint.own,
-        long: hint.long,
-    }
-}
-
 #[uniffi::export]
 pub fn subtitle_parse(text: String) -> Option<Vec<KitCue>> {
     crate::subtitles::parse_vtt(&text)
 }
 
 #[uniffi::export]
-pub fn subtitle_hint(cue: KitCue, text: String) -> Option<KitHint> {
-    crate::subtitles::hint(&cue, &text).map(kit_hint)
+pub fn subtitle_hint(cue: KitCue, text: String) -> Option<crate::subtitles::KitHint> {
+    crate::subtitles::hint(&cue, &text)
 }
 
 #[uniffi::export]
-pub fn subtitle_added_hint(text: String, cues: Vec<KitCue>) -> Option<KitHint> {
-    crate::subtitles::added_hint(&text, &cues).map(kit_hint)
+pub fn subtitle_added_hint(text: String, cues: Vec<KitCue>) -> Option<crate::subtitles::KitHint> {
+    crate::subtitles::added_hint(&text, &cues)
 }
 
 fn edit_name(edit: Option<vendetta_app_wire::CueEdit>) -> Option<String> {
@@ -1028,16 +958,7 @@ pub fn tree_simple_shown(states: Vec<String>, expanded: bool, limit: u32) -> Vec
 #[uniffi::export]
 pub fn photo_edit_cropped(shapes: String, crop: KitRect, aspect: f64) -> String {
     let shapes = crate::photo_edit::from_json(&shapes);
-    crate::photo_edit::to_json(&crate::photo_edit::cropped(
-        &shapes,
-        mark_rect(crop),
-        aspect,
-    ))
-}
-
-#[uniffi::export]
-pub fn photo_edit_crop_clamped(crop: KitRect) -> KitRect {
-    kit_rect(crate::photo_edit::crop_clamped(mark_rect(crop)))
+    crate::photo_edit::to_json(&crate::photo_edit::cropped(&shapes, crop, aspect))
 }
 
 /// An arrow's head in pixels: tip, two barbs, and where its line ends.

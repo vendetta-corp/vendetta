@@ -135,16 +135,16 @@ pub fn slash_matching(query: &str, names: Vec<String>, descriptions: Vec<String>
 
 use crate::marks;
 
-fn mark_points(flat: &[f64]) -> Vec<marks::MarkPoint> {
+fn mark_points(flat: &[f64]) -> Vec<marks::KitPoint> {
     flat.as_chunks::<2>()
         .0
         .iter()
-        .map(|[x, y]| marks::MarkPoint { x: *x, y: *y })
+        .map(|[x, y]| marks::KitPoint { x: *x, y: *y })
         .collect()
 }
 
-fn mark_rect(v: &[f64]) -> marks::MarkRect {
-    marks::MarkRect {
+fn mark_rect(v: &[f64]) -> marks::KitRect {
+    marks::KitRect {
         x: v[0],
         y: v[1],
         w: v[2],
@@ -380,8 +380,8 @@ pub fn message_live_alert(
 /// The lead, then the sender's name when there is one.
 #[wasm_bindgen(js_name = originLabel)]
 pub fn origin_label(kind: &str, name: Option<String>) -> Vec<String> {
-    let (lead, name) = crate::models::origin_label(&crate::models::origin(kind, name));
-    std::iter::once(lead).chain(name).collect()
+    let label = crate::models::origin_label(&crate::models::origin(kind, name));
+    std::iter::once(label.lead).chain(label.name).collect()
 }
 
 /// Each step's words then status, flattened: `[title, status, title, status, …]`.
@@ -446,12 +446,12 @@ pub fn subtitle_parse(text: &str) -> Option<String> {
     crate::subtitles::parse_vtt(text).and_then(|cues| serde_json::to_string(&cues).ok())
 }
 
-fn hint_json(hint: crate::subtitles::Hint) -> String {
+fn hint_json(hint: crate::subtitles::KitHint) -> String {
     serde_json::json!({
         "estimate": hint.estimate,
         "own": hint.own,
         "long": hint.long,
-        "text": crate::subtitles::hint_text(&hint),
+        "text": hint.text,
     })
     .to_string()
 }
