@@ -7,7 +7,7 @@
 use anyhow::Result;
 use serde::Serialize;
 use serde_json::Value;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use vendetta_protocol::rpc::ui::{GitReport, GitStatus, GitTarget, GitTargetList, PluginState};
 
 /// Where a sandbox sees its git proxy folder: the `gitconfig` the image's
@@ -30,29 +30,6 @@ pub struct Target {
     pub inside: PathBuf,
 }
 
-/// An admin sandbox's git target folder: `<state>/sandboxes/NAME/git`.
-pub fn sandbox_dir(sandbox_directory: &Path) -> PathBuf {
-    sandbox_directory.join("git")
-}
-
-/// A person's sandbox's git target folder, in the admin's state directory.
-pub fn person_sandbox_dir(person: &str, sandbox: &str) -> PathBuf {
-    crate::people::person::git_target(
-        &crate::people::person::root(&vendetta_protocol::state_directory(), person),
-        sandbox,
-    )
-}
-
-/// A sandbox's git target folder on this side: the admin's under its sandbox
-/// folder; a person's in their folder, always, served while the admin's
-/// resolver gives it Git.
-pub fn sandbox_target_dir(sandbox_directory: &Path, sandbox: &str) -> Option<PathBuf> {
-    match crate::people::person::current() {
-        Some(person) => Some(person.git_target(sandbox)),
-        None => Some(sandbox_dir(sandbox_directory)),
-    }
-}
-
 /// Every target: the admin's sandboxes, and each person's reported sandbox
 /// the resolver gives Git.
 pub fn targets(
@@ -61,40 +38,24 @@ pub fn targets(
     reported: &crate::proxies::Reported,
     store: &crate::people::sharing::Store,
 ) -> Vec<Target> {
-    let mut targets = Vec::new();
-    for (name, directory) in sandboxes {
-        targets.push(Target {
-            id: format!("sandbox:{name}"),
+    crate::proxies::Proxy::Git
+        .sandbox_targets(sandboxes, people, reported)
+        .into_iter()
+        .filter(|target| {
+            target.instance.is_none()
+                || crate::people::sharing::resolve::resolve_in(store, &target.project())
+                    .iter()
+                    .any(|item| item.what == crate::people::sharing::What::Git)
+        })
+        .map(|target| Target {
+            id: target.id,
             kind: "sandbox",
-            instance: None,
-            sandbox: Some(name.clone()),
-            dir: sandbox_dir(directory),
+            instance: target.instance,
+            sandbox: Some(target.sandbox),
+            dir: target.dir,
             inside: LINK.into(),
-        });
-    }
-    for person in people {
-        for sandbox in reported.get(person).into_iter().flatten() {
-            let project = crate::people::sharing::To::Project {
-                owner: Some(person.clone()),
-                name: sandbox.clone(),
-            };
-            let given = crate::people::sharing::resolve::resolve_in(store, &project)
-                .iter()
-                .any(|item| item.what == crate::people::sharing::What::Git);
-            if !given {
-                continue;
-            }
-            targets.push(Target {
-                id: format!("instance:{person}/sandbox:{sandbox}"),
-                kind: "sandbox",
-                instance: Some(person.clone()),
-                sandbox: Some(sandbox.clone()),
-                dir: person_sandbox_dir(person, sandbox),
-                inside: LINK.into(),
-            });
-        }
-    }
-    targets
+        })
+        .collect()
 }
 
 /// The worker's current targets: none on a person's.
@@ -145,11 +106,8 @@ static REPORT: crate::proxies::Report = crate::proxies::Report::new();
 /// A report's shape, checked before it is kept: the hosts it serves and the
 /// targets, with nothing beside the fields the status shows.
 fn valid(report: &Value) -> bool {
-    let Some(object) = report.as_object() else {
-        return false;
-    };
-    let source_ok = report["source"].as_object().is_some_and(|source| {
-        source.keys().all(|key| key == "hosts")
+    let source_ok = |source: &Value| {
+        crate::proxies::only(source, &["hosts"])
             && source["hosts"].as_array().is_some_and(|hosts| {
                 hosts.len() <= 64
                     && hosts.iter().all(|host| {
@@ -158,28 +116,24 @@ fn valid(report: &Value) -> bool {
                         })
                     })
             })
-    });
-    let targets_ok = report["targets"].as_array().is_some_and(|targets| {
-        targets.len() <= 4096
-            && targets.iter().all(|target| {
-                target.as_object().is_some_and(|fields| {
-                    fields.keys().all(|key| {
-                        matches!(
-                            key.as_str(),
-                            "id" | "kind"
-                                | "instance"
-                                | "sandbox"
-                                | "state"
-                                | "last_used_ms"
-                                | "requests"
-                                | "refused"
-                                | "error"
-                        )
-                    })
-                })
-            })
-    });
-    object.len() == 2 && source_ok && targets_ok
+    };
+    crate::proxies::valid_report(
+        report,
+        "source",
+        source_ok,
+        4096,
+        &[
+            "id",
+            "kind",
+            "instance",
+            "sandbox",
+            "state",
+            "last_used_ms",
+            "requests",
+            "refused",
+            "error",
+        ],
+    )
 }
 
 /// The plugin's report, kept until the next. Returns whether it changed.
@@ -226,7 +180,7 @@ pub fn serving(status: &Value) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
-    use std::collections::BTreeMap;
+    use std::{collections::BTreeMap, path::Path};
 
     #[test]
     fn targets_cover_sandboxes_and_the_sandboxes_of_people_who_take_it() {

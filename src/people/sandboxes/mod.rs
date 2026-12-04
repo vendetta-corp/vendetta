@@ -621,8 +621,8 @@ impl Sandbox {
                 .unwrap_or_else(|| clone_of(state, name)),
             attached: project.attached.is_some(),
             inbox: directory.join("inbox"),
-            claude_dir: crate::claude_proxy::sandbox_target_dir(&directory, name),
-            git_dir: crate::git_proxy::sandbox_target_dir(&directory, name),
+            claude_dir: crate::proxies::Proxy::Claude.sandbox_target_dir(&directory, name),
+            git_dir: crate::proxies::Proxy::Git.sandbox_target_dir(&directory, name),
             // Decided when its container is made (`cli::proxies_ready`).
             own_claude: false,
             cpus: match (vm, project.cpus) {

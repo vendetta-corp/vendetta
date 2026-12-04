@@ -1065,10 +1065,12 @@ impl Session {
         );
         crate::people::sharing::overview::record_claude(&self.person.name, sandbox, claude_login);
         answer(wire::ProxyFolders {
-            claude: crate::claude_proxy::person_sandbox_dir(&self.person.name, sandbox)
+            claude: crate::proxies::Proxy::Claude
+                .person_sandbox_dir(&self.person.name, sandbox)
                 .to_string_lossy()
                 .into_owned(),
-            git: crate::git_proxy::person_sandbox_dir(&self.person.name, sandbox)
+            git: crate::proxies::Proxy::Git
+                .person_sandbox_dir(&self.person.name, sandbox)
                 .to_string_lossy()
                 .into_owned(),
             git_served,
