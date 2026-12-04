@@ -293,6 +293,50 @@ impl App {
         true
     }
 
+    /// Selects the agent of the chat `hashes` names, where the switcher
+    /// lists it: its pane, else its row outside every terminal.
+    fn select_chat_agent(&mut self, hashes: &[String]) {
+        if hashes.is_empty() {
+            return;
+        }
+        let own = self.chats_own_worker().map(str::to_owned);
+        let names = |key: &str| {
+            crate::chat::conversation_hashes(key, own.as_deref())
+                .iter()
+                .any(|hash| hashes.contains(hash))
+        };
+        if let Some(target) = self.chat_pane(hashes)
+            && let Some(index) = self.panes.iter().position(|pane| pane.location() == target)
+            && self.reveal(index)
+        {
+            self.focus = Focus::Tree;
+            return;
+        }
+        let Some(index) = self.unplaced.iter().position(|agent| {
+            names(&live_key(
+                agent.provider.as_str(),
+                agent.pid,
+                &agent.session_id,
+            )) || self
+                .sandbox(agent.pid)
+                .is_some_and(|sandbox| names(&sandbox.conversation_key))
+        }) else {
+            return;
+        };
+        let project = self.unplaced_project(&self.unplaced[index]);
+        self.expanded.insert(project, true);
+        self.rebuild();
+        if let Some(row) = self
+            .rows
+            .iter()
+            .position(|row| row.hostless() == Some(index))
+        {
+            self.focus = Focus::Tree;
+            self.selected = row;
+            self.keep_visible();
+        }
+    }
+
     fn chats_own_worker(&self) -> Option<&str> {
         self.chats.as_ref().and_then(ChatView::own_worker)
     }
@@ -333,6 +377,8 @@ impl App {
                     self.toggle_chats();
                     return Ok(None);
                 }
+                // Text in the box goes first, as a shell clears its line.
+                Some(Action::Abort) if chats.clear_box() => return Ok(None),
                 Some(Action::Abort) => return Ok(Some(Flow::Exit(None))),
                 _ => {}
             }
@@ -380,7 +426,10 @@ impl App {
                 started?;
                 self.chats_launch = self.launch_dialog.is_some();
             }
-            Outcome::Hide => self.chats_shown = false,
+            Outcome::Hide { chat } => {
+                self.chats_shown = false;
+                self.select_chat_agent(&chat);
+            }
             Outcome::Switcher => {
                 self.chats_shown = false;
                 self.mode = Mode::Switcher(Default::default());

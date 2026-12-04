@@ -1553,12 +1553,11 @@ fn g_then_a_plugin_pages_letter_opens_it_on_the_overview_as_in_chats() {
         })
         .unwrap();
     until(&mut screen, |screen| screen.contributions.len() == 3);
-    let keys = Keys::default();
-    let letters = screen.nav_letters(&keys);
+    let letters = screen.nav_letters();
     assert_eq!(letters.len(), 2, "{letters:?}");
     let resources = letters.iter().find(|n| n.plugin == "resources").unwrap();
-    // The web gives it f, which finds in a chat in Chats.
-    assert_eq!(resources.web, Some('f'));
+    // The web's letter.
+    assert_eq!(resources.letter, 'f');
     press(&mut screen, KeyCode::Char('g'));
     press(&mut screen, KeyCode::Char(resources.letter));
     assert_eq!(
@@ -1586,7 +1585,7 @@ fn g_then_a_plugin_pages_letter_opens_it_on_the_overview_as_in_chats() {
     let shown = draw(&screen, 200, 60);
     let help = format!("g {}", resources.letter);
     assert!(
-        shown.contains(&help) && shown.contains("Resources (web: f, which “Find in this chat”"),
+        shown.contains(&help) && shown.contains("Resources"),
         "{shown}"
     );
 }

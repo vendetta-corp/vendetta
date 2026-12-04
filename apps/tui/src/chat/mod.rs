@@ -113,8 +113,11 @@ pub(crate) enum Outcome {
         worker: Option<String>,
     },
     Switcher,
-    /// Back to the agents, Chats kept.
-    Hide,
+    /// Back to the agents, Chats kept, the open chat's agent selected: its
+    /// conversation's hash and fleet key, none with no chat open.
+    Hide {
+        chat: Vec<String>,
+    },
     History,
     Overview,
     Tasks,
@@ -230,6 +233,14 @@ pub(crate) struct ChatView {
     page: Option<char>,
     /// When each chat was first drawn running, for its working clock.
     running_seen: std::collections::HashMap<String, i64>,
+    /// `g` pressed: the next letter opens a plugin page.
+    going: bool,
+    /// The chat open before the open one: Back opens it.
+    previous_chat: Option<String>,
+    /// The last key the list took, and whether its rows hold an order a
+    /// frame changed since.
+    list_key_at: Option<std::time::Instant>,
+    held: bool,
     help: bool,
     /// How far down the shortcuts overlay is scrolled.
     help_scroll: usize,
@@ -278,6 +289,9 @@ pub(crate) struct ChatView {
 
 /// How long a toast stays; a warning, longer.
 const TOAST: std::time::Duration = std::time::Duration::from_secs(4);
+/// How long after a key in the list its rows keep their order, so a digit
+/// opens the chat it named a moment ago.
+const HOLD: std::time::Duration = std::time::Duration::from_millis(1500);
 const WARNING: std::time::Duration = std::time::Duration::from_secs(9);
 
 /// Makes the web links shown OSC 8 hyperlinks, a cell at a time so any
@@ -365,6 +379,10 @@ impl ChatView {
             composer_topic: None,
             page: None,
             running_seen: std::collections::HashMap::new(),
+            going: false,
+            previous_chat: None,
+            list_key_at: None,
+            held: false,
             help: false,
             help_scroll: 0,
             menu: None,
@@ -472,7 +490,7 @@ impl ChatView {
 
     /// Sends what the model asked to and keeps the list and read markers up
     /// with what changed; true when something changed to draw.
-    fn settle(&mut self, changed: Changed) -> bool {
+    fn settle(&mut self, mut changed: Changed) -> bool {
         self.flush();
         if changed.any() {
             self.refresh_menu();
@@ -498,7 +516,11 @@ impl ChatView {
             self.drafts.save(true);
         }
         if changed.list {
+            self.relist();
+        } else if self.held && !self.holding() {
+            self.held = false;
             self.rebuild();
+            changed.list = true;
         }
         // What arrives in the open chat is read while it is at its end,
         // whether or not the owner is typing in it, as the apps do.
@@ -518,7 +540,31 @@ impl ChatView {
         }
     }
 
+    /// Whether the list's rows keep their order: a key went to it within
+    /// [`HOLD`].
+    fn holding(&self) -> bool {
+        self.focus == Focus::List && self.list_key_at.is_some_and(|at| at.elapsed() < HOLD)
+    }
+
+    /// The rows again after a frame: while the list holds its order, the
+    /// same chats stay where they were; one added or gone lists them anew.
+    fn relist(&mut self) {
+        if self.holding() {
+            let rows = list::rows(&self.model, &self.filter);
+            let same =
+                rows.len() == self.rows.len() && rows.iter().all(|row| self.rows.contains(row));
+            if same {
+                self.held = rows != self.rows;
+                self.restore_drafts();
+                return;
+            }
+        }
+        self.held = false;
+        self.rebuild();
+    }
+
     fn rebuild(&mut self) {
+        self.held = false;
         self.restore_drafts();
         let selected = self.rows.get(self.selected).cloned();
         self.rows = list::rows(&self.model, &self.filter);
@@ -595,6 +641,9 @@ impl ChatView {
 
     /// Opens a chat: its draft in the composer, read, its commands asked for.
     pub(crate) fn open_chat(&mut self, topic: &str) {
+        if let Some(open) = self.model.open.clone().filter(|open| open != topic) {
+            self.previous_chat = Some(open);
+        }
         self.keep_draft();
         self.model.open_chat(topic);
         let ui = self.model.ui(topic);
@@ -603,6 +652,7 @@ impl ChatView {
         let mentioned = ui.mentioned.clone();
         self.composer.restore(&draft, mentioned);
         self.composer.reply_to = reply;
+        self.composer.answering = false;
         self.composer_topic = Some(topic.to_owned());
         if draft.contains('@') {
             self.model.ask_people(topic);
@@ -706,7 +756,9 @@ impl ChatView {
 
     fn close_chat(&mut self) {
         self.keep_draft();
-        self.model.open = None;
+        if let Some(open) = self.model.open.take() {
+            self.previous_chat = Some(open);
+        }
         self.drawn = None;
         self.focus = Focus::List;
     }
@@ -866,12 +918,32 @@ impl ChatView {
                 _ => Outcome::Stay,
             };
         }
+        if self.focus == Focus::List {
+            self.list_key_at = Some(std::time::Instant::now());
+        }
         match self.focus {
             Focus::Search => return self.search_key(key),
             Focus::Composer => return self.composer_key(key),
             Focus::List | Focus::Chat => {}
         }
         let page = self.page.take();
+        // After `g`, a plugin page's letter opens it on the Overview.
+        if std::mem::take(&mut self.going) {
+            if let KeyCode::Char(c) = key.code
+                && key.modifiers.is_empty()
+            {
+                match self.nav_letters().into_iter().find(|n| n.letter == c) {
+                    Some(nav) => {
+                        return Outcome::Page {
+                            plugin: nav.plugin,
+                            page: nav.page,
+                        };
+                    }
+                    None => self.model.toast = Some((format!("No plugin page has {c}."), true)),
+                }
+            }
+            return Outcome::Stay;
+        }
         // Rename and Delete are the terminal's own keys, outside the kit's.
         if key.modifiers.is_empty() {
             match key.code {
@@ -897,16 +969,6 @@ impl ChatView {
             }
             Some(action) => self.act(action),
             None => {
-                // A plugin page's letter opens it on the Overview.
-                if key.modifiers.is_empty()
-                    && let KeyCode::Char(c) = key.code
-                    && let Some(nav) = self.nav_letters().into_iter().find(|n| n.letter == c)
-                {
-                    return Outcome::Page {
-                        plugin: nav.plugin,
-                        page: nav.page,
-                    };
-                }
                 self.navigate(key);
                 Outcome::Stay
             }
@@ -934,8 +996,8 @@ impl ChatView {
         matches!(self.start, Start::Live(_))
     }
 
-    /// The plugins' pages by letter, never one a key here takes; letters
-    /// once given stay their pages', kept across restarts.
+    /// The plugins' pages by letter, as the web gives them; letters once
+    /// given stay their pages', kept across restarts.
     pub(crate) fn nav_letters(&mut self) -> Vec<nav::NavLetter> {
         let live = matches!(self.start, Start::Live(_));
         let kept = self.nav_kept.get_or_insert_with(|| {
@@ -944,8 +1006,7 @@ impl ChatView {
             }
             nav::remembered()
         });
-        let (letters, keep) =
-            nav::letters(&self.model.contributions, &self.keys.taken_letters(), kept);
+        let (letters, keep) = nav::letters(&self.model.contributions, kept);
         if keep != *kept {
             if live {
                 nav::remember(&keep);
@@ -989,6 +1050,23 @@ impl ChatView {
     }
 
     /// Whether keys go to text being typed: the message box or the search.
+    /// Ctrl+C in the message box: empties it when it holds text, which the
+    /// next Ctrl+C would quit with. False when there was none.
+    pub(crate) fn clear_box(&mut self) -> bool {
+        if self.focus != Focus::Composer || !self.composer.clear() {
+            return false;
+        }
+        if let Some(topic) = self.composer_topic.clone() {
+            self.remember_draft(&topic);
+            self.drafts.save(true);
+        }
+        self.model.toast = Some((
+            "Cleared · Ctrl+Z brings it back; Ctrl+C again quits".into(),
+            false,
+        ));
+        true
+    }
+
     pub(crate) fn typing(&self) -> bool {
         matches!(self.focus, Focus::Composer | Focus::Search)
     }
@@ -1112,7 +1190,14 @@ impl ChatView {
                 }
             }
             ChatAction::Back => {
-                if self.focus == Focus::Chat {
+                // The chat open before, to flip between two, as the apps' Back.
+                if let Some(previous) = self
+                    .previous_chat
+                    .clone()
+                    .filter(|previous| self.model.topic(previous).is_some())
+                {
+                    self.open_chat(&previous);
+                } else if self.focus == Focus::Chat {
                     self.focus = Focus::List;
                 } else if self.filter.project.is_some() {
                     self.filter.project = None;
@@ -1133,6 +1218,10 @@ impl ChatView {
             ChatAction::MessageActions => self.open_menu(),
             ChatAction::CopyMessage => self.copy_message(),
             ChatAction::FindInChat => self.start_find(),
+            ChatAction::GoToPage => {
+                self.going = true;
+                self.model.toast = Some(("A plugin page's letter…".into(), false));
+            }
             ChatAction::Stop => {
                 if let Some(topic) = open {
                     self.stop(&topic);
@@ -1152,7 +1241,20 @@ impl ChatView {
                     self.model.retry_history(&topic);
                 }
             }
-            ChatAction::ToggleView => return Outcome::Hide,
+            ChatAction::ToggleView => {
+                let chat = self
+                    .open()
+                    .map(|topic| {
+                        topic
+                            .conversation
+                            .iter()
+                            .chain(topic.fleet_key.iter())
+                            .cloned()
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                return Outcome::Hide { chat };
+            }
             ChatAction::OpenPane => return self.terminal(),
             ChatAction::ChatActions => self.open_chat_menu(),
             ChatAction::Switcher => return Outcome::Switcher,
@@ -1362,6 +1464,8 @@ impl ChatView {
         match action {
             ComposerAction::Send => self.send(false),
             ComposerAction::Queue => self.send(true),
+            // Esc drops a reply first, as the apps' does; again, it leaves.
+            ComposerAction::Leave if self.composer.reply_to.is_some() => self.cancel_reply(),
             ComposerAction::Leave => self.focus = Focus::Chat,
             ComposerAction::Editor => self.edit_wanted = true,
             ComposerAction::Stop => {
@@ -1551,6 +1655,10 @@ impl ChatView {
         }
         self.composer.set_text("");
         self.composer.reply_to = None;
+        // A card answered in words: its next step takes the keys.
+        if std::mem::take(&mut self.composer.answering) {
+            self.focus = Focus::Chat;
+        }
         self.forget_draft(&topic);
         self.drafts.save(true);
         let ui = self.model.ui(&topic);
@@ -1560,6 +1668,17 @@ impl ChatView {
         ui.view.scroll = 0;
         ui.view.selected = None;
         self.generation += 1;
+    }
+
+    /// Drops the reply the message box is set to, keeping its text.
+    fn cancel_reply(&mut self) {
+        self.composer.reply_to = None;
+        self.composer.answering = false;
+        if let Some(topic) = self.composer_topic.clone() {
+            self.model.ui(&topic).reply_to = None;
+            self.remember_draft(&topic);
+            self.drafts.save(true);
+        }
     }
 
     fn reply(&mut self) {
@@ -1577,6 +1696,7 @@ impl ChatView {
             .map(|m| m.text.lines().next().unwrap_or_default().to_owned())
             .unwrap_or_default();
         self.composer.reply_to = Some((id, quote));
+        self.composer.answering = false;
         self.focus = Focus::Composer;
     }
 
@@ -1637,7 +1757,22 @@ impl ChatView {
             // Other / custom and the note: the reply to the card is the answer.
             self.model
                 .press(card.topic.as_deref(), &card.message, &choice.data);
-            self.composer.reply_to = Some((card.message.clone(), choice.label.clone()));
+            // Quoting the question, as the apps do.
+            let question = self
+                .model
+                .chat
+                .shown(card.topic.as_deref(), &card.message)
+                .and_then(|m| {
+                    // Its prompt is the step's heading, then the question.
+                    let prompt = m.question.as_ref()?.prompt.clone();
+                    prompt
+                        .lines()
+                        .rfind(|l| !l.trim().is_empty())
+                        .map(str::to_owned)
+                })
+                .unwrap_or_else(|| choice.label.clone());
+            self.composer.reply_to = Some((card.message.clone(), question));
+            self.composer.answering = true;
             self.focus = Focus::Composer;
         } else {
             if choice.toggles
@@ -1990,7 +2125,7 @@ impl ChatView {
         }
         match self.keys.action(key, self.focus == Focus::Composer) {
             // Closing it, or going back, returns to the agents.
-            Some(ChatAction::CloseChat | ChatAction::Back) => Outcome::Hide,
+            Some(ChatAction::CloseChat | ChatAction::Back) => Outcome::Hide { chat: Vec::new() },
             // The list's keys have no list here: the Chats view takes them.
             Some(
                 ChatAction::Chats
@@ -2165,7 +2300,10 @@ impl ChatView {
             self.draw_dialog(frame, dialog);
         }
         if self.help {
-            let pages = nav::help_rows(&self.nav_letters(), &nav::holders(&self.keys));
+            let pages = nav::help_rows(
+                &self.nav_letters(),
+                &self.keys.label(ChatAction::GoToPage).unwrap_or_default(),
+            );
             help::draw_help(frame, area, &self.keys, &pages, &mut self.help_scroll);
         }
         self.draw_reader(frame, area);
@@ -2364,7 +2502,6 @@ impl ChatView {
             2
         } else {
             self.composer.height(area.width, area.height, &self.images)
-                + u16::from(self.composer.reply_to.is_some())
                 + u16::from(!self.note_people().0.is_empty())
         };
         // The title row, then a blank line before the transcript.
@@ -2400,17 +2537,6 @@ impl ChatView {
                         Paragraph::new(Line::styled(
                             crate::dialog::one_line(&words),
                             Style::default().fg(crate::dialog::YELLOW),
-                        )),
-                        Rect { height: 1, ..area },
-                    );
-                    area.y += 1;
-                    area.height = area.height.saturating_sub(1);
-                }
-                if let Some((_, quote)) = &self.composer.reply_to {
-                    frame.render_widget(
-                        Paragraph::new(Line::styled(
-                            format!("↪ {}", crate::dialog::one_line(quote)),
-                            Style::default().fg(MUTED),
                         )),
                         Rect { height: 1, ..area },
                     );
