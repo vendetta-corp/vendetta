@@ -104,11 +104,11 @@ These rules are the owner's: change them only when asked, and add new ones here,
   Claude's PreModelSwitch check: the Mod answers `allow` for that exact switch
   alone, so Claude's prompt-cache warning is not asked again in the terminal;
   another hook's ask or block stands. A Vendetta command still unsettled while
-  a dialog holds Claude's keys settles `terminal` (`terminal_prompt`), as does a
-  prompt or command sent while one does, never queued behind it.
+  a dialog holds Claude's keys settles `terminal` (`terminal_prompt`), as does
+  one sent while it does, never queued behind it.
   A dialog the Mod did not raise (Claude's own confirmations, drawn as
-  AskUserQuestion with no model call behind them; MCP elicitations; one covering
-  a quiet running turn or a sent prompt) is published as `dialog`, its question
+  AskUserQuestion with no model call; MCP elicitations; one covering a quiet
+  running turn or a sent prompt) is published as `dialog`, its question
   and options when it can tell, read `input`. No Mod API answers one: where its
   terminal takes keys (`answer`: a digit for a one-question single-choice
   confirmation; an MCP form of no fields, or one plain choice, text, or checkbox
@@ -117,16 +117,16 @@ These rules are the owner's: change them only when asked, and add new ones here,
   (`answer_agent_dialog`, supervised plugins and the chooser only; owner,
   2026-12-04). The worker types the keys into the agent's tmux pane through its
   pinned-pane guard, only once its screen has shown that dialog past the 150 ms
-  after drawing in which Claude refuses keys, never in another terminal or
-  outside tmux; it counts once the Mod sees it closed. One still open after its
+  after drawing in which Claude refuses keys, never elsewhere; it counts once
+  the Mod sees it closed. One still open after its
   keys is the terminal's, never typed again. Esc is typed for the owner's
-  tap alone, and unasked only on a view that only shows (`/mcp`, settings),
+  tap alone, and unasked only on a view that only shows (`/mcp`, settings)
   when the owner's message comes, which then goes. Never Claude's settings.
   Agents, the Master, and schedules never answer one or close a panel.
   The Mod looks for it with an empty `prompt.fill` at the caret, every heartbeat
-  while one is known, now and then while a running turn has gone quiet; an MCP
-  form opens at Claude's Elicitation hook, which returns before the form is drawn,
-  and closes with its ElicitationResult.
+  while one is known, now and then under a quiet running turn; an MCP form
+  opens at Claude's Elicitation hook, before it is drawn, and closes at its
+  ElicitationResult.
   A final reply whose `vendetta://` links open nothing (the worker's `check_links`,
   3 s in all, any failure passing) is sent back once per turn through Claude's Stop
   hook, so the turn goes on and ends once; another Stop hook's block (this repository's
