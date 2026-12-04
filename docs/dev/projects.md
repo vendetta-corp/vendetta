@@ -12,11 +12,12 @@ what joins agents, checkouts, and the project file to a record.
   `list_history` call, and `list_projects` for each open terminal session's own folder,
   never a pane's current one; a folder that is gone, or a process's removed one that `/proc`
   names with " (deleted)", keeps the project it was last located in or a known checkout
-  holds, never walking up to a repository holding its parents), the sweep of gone checkouts and, alone, of `local:` records
+  holds, never walking up to a repository holding its parents), the sweep of gone checkouts
+  (at once when the folder is present again under any record) and, alone, of `local:` records
   nothing names, and the `Projects` store:
   `Local`, or `Coordinated` once joined (`docs/dev/coordinator-state.md`), where `projects.json`
-  is the cache `sync` keeps from the coordinator's, the other workers' checkouts carrying
-  `worker`, and `project_set` and `runs_declared` (which one worker runs a project's file)
+  is the cache `sync` keeps from the coordinator's, dropping a record it no longer holds that
+  has no checkout here, the other workers' checkouts carrying `worker`, and `project_set` and `runs_declared` (which one worker runs a project's file)
   differ. `reconcile.rs`'s `hand_over` moves bindings: the file's worker sends each
   change; a worker that comes to run it, with none, takes them up under its own root;
   one that no longer runs it drops its copy once the coordinator holds them.

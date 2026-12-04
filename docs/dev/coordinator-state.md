@@ -49,7 +49,9 @@ These rules are the owner's (2026-11-28): change them only when asked.
   own), `sync_claims` on relink, `left` on leave. `src/scheduling.rs` gives it the
   link, from a scheduler or CLI through `schedule_sync`; `run_schedule` of another worker's goes `fleet_schedule`.
 - `src/coordinator/projects.rs`: the records, trust, and declared agents' bindings by
-  project id (`projects_*`), answered as each caller names places.
+  project id (`projects_*`), answered as each caller names places. A sync drops the
+  `local:` records no worker has a checkout of (`registry::unused`) that no trust, binding,
+  or schedule names.
 
 ## Follow-ups
 
