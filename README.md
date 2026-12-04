@@ -183,9 +183,10 @@ bots then list and control the agents of all of them, a new agent picks the host
 runs on, and one `vendetta coordinator rollout` updates them together. Run the Claude
 and git proxies beside the coordinator, and no other host needs a login of its own.
 When the coordinator is down, each host keeps its agents and the apps connect to one
-directly.
+directly. A joined host can make more hosts as VMs or micro VMs, each joining by itself,
+and a sandbox can run in a VM of its own instead of a container.
 
-[Coordinator](https://docs.vendetta.sh/running/coordinator/) · [Sandboxes on another host](https://docs.vendetta.sh/running/sandboxes/#on-another-host)
+[Coordinator](https://docs.vendetta.sh/running/coordinator/) · [Hosts as VMs](https://docs.vendetta.sh/running/hosts/) · [Sandboxes on another host](https://docs.vendetta.sh/running/sandboxes/#on-another-host)
 
 ### Schedules, webhooks, and changes
 

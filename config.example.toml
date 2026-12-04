@@ -620,7 +620,7 @@ ephemeral_after = "30m" # 1m to 6d
 # Sandboxes (docs/sandboxes.md): a sandbox project runs its agents in its
 # sandbox, a container on a private clone. `vendetta sandbox project add` and the apps make them.
 # [sandboxes]
-# runtime = "docker" # or "podman" (rootless): the provisioner vendetta-provision-NAME
+# runtime = "docker" # new projects': "podman" (rootless), "vm", "microvm", or "none": the provisioner vendetta-provision-NAME
 # memory = "2g"      # each sandbox's limit
 # image = "vendetta-sandbox"
 # registry = "git.example.com/gngeorgiev/vendetta-sandbox" # CI's :latest; "" builds locally
@@ -640,6 +640,17 @@ ephemeral_after = "30m" # 1m to 6d
 # ssh = "me@studio.example"
 # vendetta = true
 # vendetta_path = "/home/me/.local/bin/vendetta"  # on the host; else its PATH's
+
+# VM sandboxes (--runtime vm|microvm) and hosts made as VMs (vendetta host create).
+# [vms]
+# dir = "~/.local/share/vendetta/vms"
+# budget = "40G"          # bytes the folder may hold
+# min_free = "30G"        # free on its filesystem, or nothing new is made
+# images = "podman"       # the container runtime that builds and pulls the images
+# cpus = 2
+# memory = "2g"
+# disk = "20G"            # each VM's OS disk, thin
+# libvirt = "qemu:///session"
 
 # This host as a place agents run, and its tags.
 # [worker]

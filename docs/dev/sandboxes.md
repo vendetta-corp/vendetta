@@ -14,6 +14,17 @@ Read with people.md, which points here. File notes for sandboxes (`src/people/sa
   `plugins/provision-podman` is its Podman binary, and `plugins/provision-ssh` an SSH host's, over
   SSH (`provision-docker/src/ssh.rs`: the owner's agent and known hosts, a master connection in
   the runtime folder, nothing written to `~/.ssh`).
+- `src/people/sandboxes/mod.rs` `Sandbox`: `remote()` is an SSH host (the image lives
+  there), `mounts()` whether anything of this host is mounted: false on an SSH host and for a
+  runtime whose `describe` says `no_binds` (the VMs; `provisioner::no_binds`, cached per
+  runtime). Every copy-in, clone-volume, and fetch path asks `mounts()`; image copies and
+  `save`/`load` ask `remote()`. A project keeps its `runtime` (`projects.json`), else
+  `[sandboxes] runtime`'s when made; `Runtime::for_sandbox` reads it, and a VM runtime gets
+  `[vms]` as its `settings`. Image families: `sandboxes/image.json` (the container image),
+  `sandboxes/image-guest.json` (VM sandboxes, the Dockerfile's `guest` target), and
+  `hosts/image.json` (`host`), each with its own tags and registry suffix;
+  `cli::dockerfile_for` cuts the Dockerfile so the target is its last stage, while the
+  sources hash stays over the whole file. `runtimes.rs`: `sandbox_runtimes`.
 - `src/people/sandboxes/ssh_hosts.rs`: sandboxes on an SSH host (`[hosts]`, a project's `host`):
   nothing of this host is mounted there; before each container is made, its volumes are
   given back to the image's user as root in a throwaway run (an earlier one may have written
