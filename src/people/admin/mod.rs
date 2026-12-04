@@ -7,7 +7,7 @@
 pub mod jobs;
 
 use crate::control::methods::Control;
-use crate::people::sandboxes::container::{CREATE_STEPS, REMOVE_STEPS, Source};
+use crate::people::sandboxes::container::{CREATE_STEPS, Placement, REMOVE_STEPS, Source};
 use anyhow::{Context, Result, bail, ensure};
 use jobs::Kind;
 use serde_json::{Value, json};
@@ -219,9 +219,8 @@ pub(crate) fn route(control: &mut Control, name: &str, args: &Value) -> Result<O
             let mut args: wire::SandboxProjectFinish = parse(args)?;
             elsewhere!(args);
             let name = sandbox_name(&args.name)?;
-            let (source, memory, on_host) =
-                crate::people::sandboxes::container::recorded_source(name)?;
-            started(create_job(source, false, false, memory, on_host))
+            let (source, placement) = crate::people::sandboxes::container::recorded_source(name)?;
+            started(create_job(source, false, false, placement))
         }
         "sandbox_project_remove_plan" => {
             let mut args: wire::SandboxProjectRemovePlan = parse(args)?;
@@ -507,13 +506,14 @@ fn source(args: &wire::SandboxProjectCreate) -> Result<Source> {
 
 fn project_create(args: wire::SandboxProjectCreate) -> Result<Value> {
     let source = source(&args)?;
-    started(create_job(
-        source,
-        args.make_git,
-        args.remote,
-        args.memory,
-        args.on_host,
-    ))
+    let placement = Placement {
+        memory: args.size.memory.or(args.memory),
+        on_host: args.on_host,
+        runtime: args.runtime,
+        cpus: args.size.cpus,
+        disk: args.size.disk,
+    };
+    started(create_job(source, args.make_git, args.remote, placement))
 }
 
 /// A recorded project whose sandbox was never made: its sandbox actions
@@ -538,9 +538,8 @@ fn resume_cut_off() {
         if create_running(&name) {
             continue;
         }
-        let resumed = crate::people::sandboxes::container::recorded_source(&name).and_then(
-            |(source, memory, on_host)| create_job(source, false, false, memory, on_host),
-        );
+        let resumed = crate::people::sandboxes::container::recorded_source(&name)
+            .and_then(|(source, placement)| create_job(source, false, false, placement));
         if let Err(error) = resumed {
             eprintln!("Could not finish creating {name}: {error:#}");
         }
@@ -575,8 +574,12 @@ pub(crate) fn clone_container(
         url: url.into(),
         name: Some(name.into()),
     };
+    let placement = Placement {
+        on_host,
+        ..Placement::default()
+    };
     Ok(serde_json::to_value(create_job_for(
-        source, false, false, None, on_host, limit,
+        source, false, false, placement, limit,
     )?)?)
 }
 
@@ -584,29 +587,34 @@ fn create_job(
     source: Source,
     make_git: bool,
     remote: bool,
-    memory: Option<String>,
-    on_host: Option<String>,
+    placement: Placement,
 ) -> Result<jobs::Job> {
-    create_job_for(source, make_git, remote, memory, on_host, SLOW)
+    create_job_for(source, make_git, remote, placement, SLOW)
 }
 
 fn create_job_for(
     source: Source,
     make_git: bool,
     remote: bool,
-    memory: Option<String>,
-    on_host: Option<String>,
+    placement: Placement,
     limit: Duration,
 ) -> Result<jobs::Job> {
-    // Checked now, so the app hears `not_git` or an unknown host before any job.
+    // Checked now, so the app hears `not_git`, an unknown host, or a VM
+    // runtime that cannot run here before any job.
     let plan = crate::people::sandboxes::container::resolve(
         crate::agents::master_start::config_path().map(ToOwned::to_owned),
         source.clone(),
         make_git,
-        memory.clone(),
         remote,
-        on_host.clone(),
+        placement.clone(),
     )?;
+    let Placement {
+        memory,
+        on_host,
+        runtime,
+        cpus,
+        disk,
+    } = placement;
     let mut argv: Vec<OsString> = jobs::vendetta(&["sandbox", "project", "add"]);
     match &source {
         Source::Existing(folder) => {
@@ -629,6 +637,9 @@ fn create_job_for(
         remote.then(|| "--remote".to_owned()),
         memory.map(|memory| format!("--memory={memory}")),
         on_host.map(|on_host| format!("--host={on_host}")),
+        runtime.map(|runtime| format!("--runtime={runtime}")),
+        cpus.map(|cpus| format!("--cpus={cpus}")),
+        disk.map(|disk| format!("--disk={disk}")),
     ]
     .into_iter()
     .flatten()

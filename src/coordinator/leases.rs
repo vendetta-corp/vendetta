@@ -318,6 +318,9 @@ pub fn serve(
     Ok(match method {
         "lease_acquire" => {
             let LeaseAcquire { job } = serde_json::from_value(params)?;
+            coordinator
+                .registry
+                .refuse_provisioned(id, "holds no lease")?;
             let master = coordinator.master.resolve(&coordinator.registry);
             let fleet = coordinator
                 .registry

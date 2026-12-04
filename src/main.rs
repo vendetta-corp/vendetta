@@ -9,6 +9,7 @@ mod config;
 mod control;
 mod coordinator;
 mod git_proxy;
+mod hosts;
 mod listing;
 mod migrate;
 mod migrate_project_groups;
@@ -198,10 +199,21 @@ enum Action {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, required = true)]
         command: Vec<String>,
     },
-    /// Sandboxes: a project's own isolated place (a container) that runs its agents on a private clone.
+    /// Sandboxes: a project's own isolated place (a container or a VM) that runs its agents on a private clone.
     Sandbox {
         #[command(subcommand)]
         command: people::sandboxes::cli::Command,
+    },
+    /// Hosts this worker makes as VMs, each with a worker that joins your
+    /// coordinator.
+    Host {
+        #[command(subcommand)]
+        command: hosts::cli::Command,
+    },
+    /// The VM folder that VM sandboxes and hosts share.
+    Vm {
+        #[command(subcommand)]
+        command: hosts::cli::VmCommand,
     },
     /// What people and projects get from you (Claude, Git, Voice, skills, MCP
     /// servers, passwords), and sandbox projects shared with a person.
@@ -560,6 +572,12 @@ fn main() -> Result<()> {
     }
     if let Some(Action::Coordinator { command }) = cli.command {
         return coordinator::command(cli.config, command);
+    }
+    if let Some(Action::Host { command }) = cli.command {
+        return hosts::cli::command(cli.config, command);
+    }
+    if let Some(Action::Vm { command }) = cli.command {
+        return hosts::cli::vm_command(cli.config, command);
     }
     if let Some(Action::Sandbox { command }) = cli.command {
         return people::sandboxes::cli::command(cli.config, command);

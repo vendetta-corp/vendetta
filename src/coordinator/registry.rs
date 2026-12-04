@@ -45,6 +45,10 @@ pub struct Record {
     pub build: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app_url: Option<String>,
+    /// The worker that made this one's host (`coordinator_invite_for`): it
+    /// is never sealed a synced credential nor granted a lease.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provisioned_by: Option<String>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -122,13 +126,14 @@ impl Registry {
         &self.build
     }
 
-    /// Every enrolled worker, as `list_workers` answers.
-    /// Each enrolled worker's id, name, and public sealing key (base64).
+    /// Each enrolled worker's id, name, and public sealing key (base64): a
+    /// provisioned one's never, since nothing synced is sealed to it.
     pub fn seal_keys(&self) -> Vec<(String, String, String)> {
         self.records
             .lock()
             .unwrap()
             .iter()
+            .filter(|record| record.provisioned_by.is_none())
             .map(|record| {
                 (
                     record.id.clone(),
@@ -346,6 +351,46 @@ impl Registry {
     }
 
     /// Unenrolls worker `id`; false when there is none.
+    /// Whether worker `id` runs on a host another worker made.
+    pub fn provisioned(&self, id: &str) -> bool {
+        self.records
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|record| record.id == id && record.provisioned_by.is_some())
+    }
+
+    /// Refuses `what` for worker `id` when it runs on a host another worker
+    /// made: such a worker is never sealed a synced credential, granted a
+    /// lease, nor makes hosts itself.
+    pub fn refuse_provisioned(&self, id: &str, what: &str) -> Result<()> {
+        ensure!(
+            !self.provisioned(id),
+            "{}: worker {id} runs on a host another worker made, and {what}",
+            vendetta_protocol::rpc::hosts::PROVISIONED_HOST
+        );
+        Ok(())
+    }
+
+    /// The workers `parent` made, and whether each is linked.
+    pub fn provisioned_by(
+        &self,
+        parent: &str,
+    ) -> Vec<vendetta_protocol::rpc::hosts::ProvisionedWorker> {
+        let live = self.live.lock().unwrap().clone();
+        self.records
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|record| record.provisioned_by.as_deref() == Some(parent))
+            .map(|record| vendetta_protocol::rpc::hosts::ProvisionedWorker {
+                id: record.id.clone(),
+                name: record.name.clone(),
+                linked: live.contains_key(&record.id),
+            })
+            .collect()
+    }
+
     pub fn remove(&self, id: &str) -> Result<bool> {
         let mut records = self.records.lock().unwrap();
         let Some(index) = records.iter().position(|record| record.id == id) else {

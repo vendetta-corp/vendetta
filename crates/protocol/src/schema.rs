@@ -180,6 +180,7 @@ pub fn typed_methods() -> Vec<Typed> {
     .into_iter()
     .chain(rpc::control::schemas())
     .chain(rpc::people::schemas())
+    .chain(rpc::hosts::schemas())
     .chain(rpc::plugins::schemas())
     .chain(rpc::ui::schemas())
     .collect()

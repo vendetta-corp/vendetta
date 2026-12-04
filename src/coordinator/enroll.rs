@@ -21,6 +21,8 @@ const CODE_LEN: usize = 20;
 struct Pending {
     code_sha256: String,
     name: Option<String>,
+    /// The worker making the host this code is for.
+    provisioned_by: Option<String>,
     expires_ms: i64,
     failures: u32,
 }
@@ -58,6 +60,20 @@ fn valid_key(key: &str) -> bool {
 impl Invites {
     /// A new code, replacing any pending one.
     pub fn invite(&self, name: Option<String>) -> Result<Invitation> {
+        self.invite_as(name, None)
+    }
+
+    /// A code for a host worker `parent` makes, named `name`: the worker
+    /// that joins with it is marked `provisioned_by` `parent`.
+    pub fn invite_for(&self, name: String, parent: &str) -> Result<Invitation> {
+        self.invite_as(Some(name), Some(parent.to_owned()))
+    }
+
+    fn invite_as(
+        &self,
+        name: Option<String>,
+        provisioned_by: Option<String>,
+    ) -> Result<Invitation> {
         if let Some(name) = &name {
             ensure!(
                 valid_worker_name(name),
@@ -73,15 +89,17 @@ impl Invites {
         *self.0.lock().unwrap() = Some(Pending {
             code_sha256: digest(&code),
             name,
+            provisioned_by,
             expires_ms,
             failures: 0,
         });
         Ok(Invitation { code, expires_ms })
     }
 
-    /// Takes the pending code: the name it was made for, if any. A wrong
-    /// code counts against it; the fifth discards it.
-    fn redeem(&self, code: &str) -> Result<Option<String>> {
+    /// Takes the pending code: the name it was made for, if any, and the
+    /// worker making its host. A wrong code counts against it; the fifth
+    /// discards it.
+    fn redeem(&self, code: &str) -> Result<(Option<String>, Option<String>)> {
         let mut pending = self.0.lock().unwrap();
         let Some(invite) = pending.as_mut() else {
             bail!("No invite is pending: make one with `vendetta coordinator invite`");
@@ -98,12 +116,16 @@ impl Invites {
             }
             bail!("Invalid invite code");
         }
-        Ok(pending.take().and_then(|invite| invite.name))
+        Ok(pending
+            .take()
+            .map(|invite| (invite.name, invite.provisioned_by))
+            .unwrap_or_default())
     }
 
     /// A worker's `join`: its id and token, once its code checks.
     pub fn join(&self, registry: &Registry, join: Join) -> Result<Joined> {
-        let name = self.redeem(&join.code)?.unwrap_or(join.name);
+        let (named, provisioned_by) = self.redeem(&join.code)?;
+        let name = named.unwrap_or(join.name);
         ensure!(
             valid_worker_name(&name),
             "Not a worker name: {name:?} (not host, no /)"
@@ -134,6 +156,7 @@ impl Invites {
                 version: join.version,
                 revision: join.revision,
                 build: join.build,
+                provisioned_by,
                 ..Record::default()
             },
             &token,
@@ -229,6 +252,67 @@ pub fn workers_command(json: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn join_as(code: &str, name: &str, key: u8) -> Join {
+        let key = |salt: u8| base64::engine::general_purpose::STANDARD.encode([key + salt; 32]);
+        Join {
+            code: code.into(),
+            name: name.into(),
+            os: "linux".into(),
+            arch: "x86_64".into(),
+            tags: Vec::new(),
+            version: "1".into(),
+            revision: None,
+            build: "b1".into(),
+            identity_pub: key(0),
+            seal_pub: key(100),
+        }
+    }
+
+    #[test]
+    fn a_host_invited_for_a_worker_is_marked_its_and_contained() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = Registry::open(
+            dir.path().join("workers.json"),
+            vendetta_protocol::BuildInfo::default(),
+            Box::new(|_| {}),
+        )
+        .unwrap();
+        let invites = Invites::default();
+        // The parent joins as any worker does.
+        let code = invites.invite(None).unwrap().code;
+        let parent = invites.join(&registry, join_as(&code, "arch", 1)).unwrap();
+        assert!(!registry.provisioned(&parent.worker_id));
+        // The host it makes joins with the code made for it, under its name.
+        let code = invites
+            .invite_for("lab".into(), &parent.worker_id)
+            .unwrap()
+            .code;
+        let host = invites.join(&registry, join_as(&code, "other", 2)).unwrap();
+        assert!(registry.provisioned(&host.worker_id));
+        let made = registry.provisioned_by(&parent.worker_id);
+        assert_eq!(made.len(), 1);
+        assert_eq!(
+            (made[0].id.as_str(), made[0].name.as_str()),
+            (host.worker_id.as_str(), "lab")
+        );
+        assert!(registry.provisioned_by(&host.worker_id).is_empty());
+        // Nothing synced is sealed to it, it holds no lease, and makes no hosts.
+        let sealed: Vec<String> = registry
+            .seal_keys()
+            .into_iter()
+            .map(|(id, _, _)| id)
+            .collect();
+        assert_eq!(sealed, std::slice::from_ref(&parent.worker_id));
+        let refused = registry
+            .refuse_provisioned(&host.worker_id, "holds no lease")
+            .unwrap_err()
+            .to_string();
+        assert!(refused.starts_with("provisioned_host:"), "{refused}");
+        registry
+            .refuse_provisioned(&parent.worker_id, "holds no lease")
+            .unwrap();
+    }
 
     #[test]
     fn the_join_hint_names_the_url_to_use() {

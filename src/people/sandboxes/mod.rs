@@ -21,6 +21,7 @@ pub mod proxy_check;
 pub mod remote;
 pub mod report;
 pub mod route;
+pub mod runtimes;
 pub mod secrets;
 pub mod sockets;
 pub mod ssh_hosts;
@@ -81,6 +82,10 @@ pub(crate) struct Settings {
     /// `[hosts]`, never a key of `[sandboxes]`.
     #[serde(skip)]
     pub(crate) hosts: BTreeMap<String, HostSettings>,
+    /// `[vms]`, the configuration's top-level table: a VM runtime's
+    /// settings on each of its calls, and its sandboxes' sizes by default.
+    #[serde(skip)]
+    pub(crate) vms: vendetta_vm::settings::VmSettings,
     /// The sandbox projects, from the worker's state (`projects.json`),
     /// never the configuration.
     #[serde(skip)]
@@ -181,12 +186,13 @@ impl Default for Settings {
             checkouts: "~/projects".into(),
             instructions: String::new(),
             hosts: BTreeMap::new(),
+            vms: vendetta_vm::settings::VmSettings::default(),
             projects: BTreeMap::new(),
         }
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Project {
     pub(super) repo: PathBuf,
     pub(super) memory: Option<String>,
@@ -197,6 +203,74 @@ pub(crate) struct Project {
     pub(crate) attached: Option<PathBuf>,
     /// The owner's tags for its sandbox.
     pub(crate) tags: Vec<String>,
+    /// Its provisioner, chosen when it was added: `[sandboxes] runtime`
+    /// when none was.
+    pub(crate) runtime: Option<String>,
+    /// A VM runtime's vCPUs and OS disk, else `[vms]`'s.
+    pub(crate) cpus: Option<u32>,
+    pub(crate) disk: Option<String>,
+}
+
+/// The provisioners whose sandboxes are VMs: their sizes default to
+/// `[vms]`'s, and each call carries `[vms]` as its settings.
+pub(crate) const VM_RUNTIMES: [&str; 2] = ["vm", "microvm"];
+
+/// `[sandboxes] runtime` on a worker that runs no sandboxes, such as a
+/// micro VM host's.
+pub(crate) const NO_RUNTIME: &str = "none";
+
+pub(crate) fn is_vm(runtime: &str) -> bool {
+    VM_RUNTIMES.contains(&runtime)
+}
+
+/// `[vms]`, checked: its sizes read and its folder named.
+pub(crate) fn validate_vms(vms: &vendetta_vm::settings::VmSettings) -> Result<()> {
+    use vendetta_vm::settings::bytes;
+    for (key, value) in [
+        ("budget", &vms.budget),
+        ("min_free", &vms.min_free),
+        ("memory", &vms.memory),
+        ("disk", &vms.disk),
+    ] {
+        bytes(value).with_context(|| format!("vms.{key} must be a size, as 2g or 40G"))?;
+    }
+    ensure!(
+        bytes(&vms.memory)? >= 256 << 20,
+        "vms.memory must be at least 256m"
+    );
+    ensure!(bytes(&vms.disk)? >= 4 << 30, "vms.disk must be at least 4G");
+    ensure!((1..=256).contains(&vms.cpus), "vms.cpus must be 1 to 256");
+    ensure!(!vms.dir.trim().is_empty(), "vms.dir must name a folder");
+    ensure!(
+        valid_runtime(&vms.images) && !is_vm(&vms.images),
+        "vms.images must name a container runtime's provisioner, as podman"
+    );
+    Ok(())
+}
+
+/// A VM sandbox's sizes as given, checked: CPUs, memory, and OS disk.
+pub(crate) fn validate_size(
+    what: &str,
+    cpus: Option<u32>,
+    memory: Option<&str>,
+    disk: Option<&str>,
+) -> Result<()> {
+    if let Some(cpus) = cpus {
+        ensure!((1..=256).contains(&cpus), "{what}: cpus must be 1 to 256");
+    }
+    if let Some(memory) = memory {
+        ensure!(
+            memory_bytes(memory).is_some_and(|bytes| bytes >= 256 << 20),
+            "{what}: memory must be at least 256m, as 512m or 4g"
+        );
+    }
+    if let Some(disk) = disk {
+        ensure!(
+            vendetta_vm::settings::bytes(disk).is_ok_and(|bytes| bytes >= 4 << 30),
+            "{what}: disk must be at least 4G, as 20G"
+        );
+    }
+    Ok(())
 }
 
 /// Bytes a memory limit such as `512m` or `2g` names.
@@ -265,9 +339,10 @@ fn valid_registry(registry: &str) -> bool {
 }
 
 /// Names of the host's own files beside sandboxes' folders and clones.
-pub(super) const RESERVED: [&str; 8] = [
+pub(super) const RESERVED: [&str; 9] = [
     "inbox",
     "history.json",
+    "image-guest.json",
     "history.tmp",
     "hosts.json",
     "image.json",
@@ -361,6 +436,26 @@ pub(crate) fn validate(settings: &Settings) -> Result<()> {
     }
     for (name, project) in &settings.projects {
         validate_tags(&format!("{name}: tags"), &project.tags)?;
+        if let Some(runtime) = &project.runtime {
+            ensure!(
+                valid_runtime(runtime) && runtime != NO_RUNTIME,
+                "{name}: runtime must name a provisioner, as podman or vm"
+            );
+            ensure!(
+                !crate::people::person::is_person(),
+                "{name}: a person's sandboxes run in the admin's Podman"
+            );
+            ensure!(
+                project.on_host.is_none() || !is_vm(runtime),
+                "{name}: a VM sandbox runs on this host"
+            );
+        }
+        ensure!(
+            (project.cpus.is_none() && project.disk.is_none())
+                || project.runtime.as_deref().is_some_and(is_vm),
+            "{name}: cpus and disk are a VM sandbox's"
+        );
+        validate_size(name, project.cpus, None, project.disk.as_deref())?;
         if let Some(on) = &project.on_host {
             ensure!(
                 settings.hosts.contains_key(on),
@@ -445,21 +540,38 @@ pub(crate) struct Sandbox {
     /// A sandbox of its host's own Vendetta: linked only, never made,
     /// changed, or removed here (`vendetta sandbox attach`).
     pub(crate) attached: bool,
+    /// Its provisioner on this host: its project's, else `[sandboxes] runtime`.
+    pub(crate) runtime: String,
+    /// Its provisioner mounts nothing of this host's (`describe`'s
+    /// `no_binds`, a VM's): what a local sandbox mounts is copied in, as on
+    /// an SSH host, while its image stays this host's.
+    pub(crate) no_binds: bool,
+    /// A VM sandbox's OS disk, else `[vms] disk`.
+    pub(super) disk: Option<String>,
 }
 
 impl Sandbox {
     /// Its volumes: Claude's config, Vendetta's state, and installed tools.
     pub(super) fn volumes(&self) -> Vec<&String> {
         let mut volumes = vec![&self.claude_volume, &self.state_volume, &self.tools_volume];
-        if self.on_host.is_some() {
+        if !self.mounts() {
             volumes.push(&self.clone_volume);
         }
         volumes
     }
 
-    /// Whether it runs on a host.
+    /// Whether it runs on a host: its image is copied there, and its
+    /// runtime is that host's.
     pub(crate) fn remote(&self) -> bool {
         self.on_host.is_some()
+    }
+
+    /// Whether this host's folders are mounted in it: its clone, inbox, and
+    /// proxy targets. Neither an SSH host's sandbox nor a VM's mounts any;
+    /// their clone is a volume made inside and the rest is copied in or
+    /// carried by the link.
+    pub(crate) fn mounts(&self) -> bool {
+        !self.remote() && !self.no_binds
     }
 
     pub(crate) fn new(settings: &Settings, name: &str, state: &Path) -> Result<Self> {
@@ -469,6 +581,15 @@ impl Sandbox {
             .with_context(|| format!("{name} is not a sandbox project"))?;
         let repo = expand_home(&project.repo);
         let directory = state.join("sandboxes").join(name);
+        let runtime = if crate::people::person::is_person() {
+            provisioner::PEOPLE.to_owned()
+        } else {
+            project
+                .runtime
+                .clone()
+                .unwrap_or_else(|| settings.runtime.clone())
+        };
+        let vm = is_vm(&runtime) && project.on_host.is_none();
         // An attached sandbox is named to its host's Vendetta by its project.
         let container = if project.attached.is_some() {
             name.to_owned()
@@ -504,13 +625,27 @@ impl Sandbox {
             git_dir: crate::git_proxy::sandbox_target_dir(&directory, name),
             // Decided when its container is made (`cli::proxies_ready`).
             own_claude: false,
-            cpus: settings.cpus,
+            cpus: match (vm, project.cpus) {
+                (true, cpus) => Some(f64::from(cpus.unwrap_or(settings.vms.cpus))),
+                (false, _) => settings.cpus,
+            },
             pids: settings.pids,
             directory,
-            memory: project
-                .memory
-                .clone()
-                .unwrap_or_else(|| settings.memory.clone()),
+            memory: project.memory.clone().unwrap_or_else(|| {
+                if vm {
+                    settings.vms.memory.clone()
+                } else {
+                    settings.memory.clone()
+                }
+            }),
+            no_binds: project.on_host.is_none() && provisioner::no_binds(settings, &runtime),
+            disk: vm.then(|| {
+                project
+                    .disk
+                    .clone()
+                    .unwrap_or_else(|| settings.vms.disk.clone())
+            }),
+            runtime,
         })
     }
 
@@ -674,6 +809,7 @@ mod tests {
                     on_host: None,
                     tags: Vec::new(),
                     attached: None,
+                    ..Default::default()
                 },
             );
             settings
@@ -716,6 +852,7 @@ mod tests {
             on_host: Some(on.into()),
             tags: Vec::new(),
             attached: attached.map(PathBuf::from),
+            ..Default::default()
         };
         base.projects
             .insert("g".into(), project("lab", Some("/s/sandboxes/g/g")));
@@ -755,6 +892,7 @@ mod tests {
                 on_host: None,
                 tags: Vec::new(),
                 attached: None,
+                ..Default::default()
             },
         );
         let sandbox = Sandbox::new(&settings, "groceries", folder.path()).unwrap();
@@ -814,6 +952,7 @@ mod tests {
                 on_host: Some("lab".into()),
                 tags: vec!["fast".into()],
                 attached: None,
+                ..Default::default()
             },
         );
         assert!(validate(&settings).is_ok());
@@ -835,6 +974,7 @@ mod tests {
                 on_host: None,
                 tags: Vec::new(),
                 attached: None,
+                ..Default::default()
             },
         );
         let sandbox = Sandbox::new(&settings, "groceries", Path::new("/state")).unwrap();

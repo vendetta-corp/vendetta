@@ -4124,6 +4124,7 @@ dependencies = [
  "vendetta-tmux",
  "vendetta-tools",
  "vendetta-ui-common",
+ "vendetta-vm",
  "vt100",
  "zeroize",
 ]
@@ -4694,6 +4695,7 @@ dependencies = [
  "libc",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

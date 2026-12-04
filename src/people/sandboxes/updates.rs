@@ -234,13 +234,7 @@ pub fn run(
         println!("No sandboxes");
         return Ok(());
     }
-    if !crate::people::person::is_person() && !super::cli::image_current(&context)? {
-        let pinned = context
-            .built()?
-            .and_then(|built| super::cli::pinned_claude(&built.tag).map(str::to_owned));
-        super::cli::obtain(&context, pinned.as_deref())?;
-    }
-    let built = context.built()?.context("No sandbox image yet")?;
+    let images = super::cli::current_images(&context)?;
     println!("== all: sandboxes");
     let mut failed = Vec::new();
     let mut running = Vec::new();
@@ -259,7 +253,11 @@ pub fn run(
                 continue;
             }
         };
-        if context.runs_built(&sandbox, &container, &built) || super::cli::updating(&sandbox) {
+        let Some((_, built)) = images.get(&super::cli::image_runtime(&context.settings, &sandbox))
+        else {
+            continue;
+        };
+        if context.runs_built(&sandbox, &container, built) || super::cli::updating(&sandbox) {
             continue;
         }
         if container.status == Status::Stopped {
@@ -392,6 +390,7 @@ pub fn prune(context: &Sandboxes) {
     let mut keep = HashSet::new();
     for file in [
         super::cli::built_file(state),
+        state.join("sandboxes").join(super::cli::GUEST_BUILT),
         crate::people::person::people_root(state).join("image.json"),
     ] {
         if let Some(built) = std::fs::read(&file)
@@ -408,7 +407,9 @@ pub fn prune(context: &Sandboxes) {
         let Ok(images) = runtime.images() else {
             return;
         };
+        let guest = format!("{}{}", context.settings.image, super::cli::GUEST_SUFFIX);
         let mut tags = stale_tags(&images, &context.settings.image, keep);
+        tags.extend(stale_tags(&images, &guest, keep));
         tags.extend(renamed_tags(&images));
         for tag in tags {
             if runtime.image_remove(&tag, Duration::from_secs(60)).is_ok() {
@@ -417,6 +418,27 @@ pub fn prune(context: &Sandboxes) {
         }
     };
     remove(&context.runtime, &keep, "");
+    // A VM runtime's images are its image runtime's; their bases go once
+    // no disk backs them.
+    let vms = context
+        .settings
+        .projects
+        .values()
+        .any(|project| project.runtime.as_deref().is_some_and(super::is_vm))
+        || super::is_vm(&context.settings.runtime);
+    if vms {
+        let images = super::cli::container_runtime(&context.settings);
+        if images != context.runtime.driver.name
+            && let Ok(runtime) = super::provisioner::Runtime::named(&context.settings, &images)
+        {
+            remove(&runtime, &keep, "");
+        }
+        match crate::hosts::vms::prune(&context.settings.vms) {
+            Ok(0) => {}
+            Ok(freed) => println!("Removed VM bases nothing uses ({} MiB)", freed >> 20),
+            Err(error) => println!("VM bases: {error:#}"),
+        }
+    }
     let mut hosts = HashSet::new();
     for name in context.settings.projects.keys() {
         let Ok(sandbox) = context.sandbox(name) else {

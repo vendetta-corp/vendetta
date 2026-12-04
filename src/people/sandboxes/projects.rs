@@ -1,5 +1,5 @@
 //! The sandbox projects: `sandboxes/projects.json` in the state directory,
-//! `{NAME: {repo, memory?, origin, created_ms}}`, written only by the worker's
+//! `{NAME: {repo, memory?, runtime?, cpus?, disk?, origin, created_ms}}`, written only by the worker's
 //! methods and `vendetta sandbox project`, under a lock.
 
 use anyhow::{Result, ensure};
@@ -49,6 +49,15 @@ pub struct Entry {
     /// An attached sandbox's clone, as its host names it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clone: Option<PathBuf>,
+    /// Its provisioner (`--runtime`), else `[sandboxes] runtime`'s when it
+    /// is made; never changed after.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<String>,
+    /// A VM sandbox's vCPUs and OS disk, else `[vms]`'s.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpus: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk: Option<String>,
 }
 
 pub type Projects = BTreeMap<String, Entry>;
@@ -114,6 +123,9 @@ pub fn as_settings(projects: &Projects) -> BTreeMap<String, super::Project> {
                     tags: entry.tags.clone(),
                     attached: (entry.origin == Origin::Attached)
                         .then(|| entry.clone.clone().unwrap_or_default()),
+                    runtime: entry.runtime.clone(),
+                    cpus: entry.cpus,
+                    disk: entry.disk.clone(),
                 },
             )
         })
@@ -151,6 +163,9 @@ mod tests {
                     on_host: None,
                     tags: Vec::new(),
                     clone: None,
+                    runtime: None,
+                    cpus: None,
+                    disk: None,
                 },
             );
             Ok(())

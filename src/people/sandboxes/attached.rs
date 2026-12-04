@@ -179,6 +179,7 @@ pub fn attach(config: Option<PathBuf>, on_host: &str, name: &str) -> Result<()> 
             on_host: Some(on_host.to_owned()),
             attached: Some(PathBuf::new()),
             tags: Vec::new(),
+            ..Project::default()
         },
     );
     let state = vendetta_protocol::state_directory();
@@ -218,6 +219,9 @@ pub fn attach(config: Option<PathBuf>, on_host: &str, name: &str) -> Result<()> 
                 on_host: Some(on_host.to_owned()),
                 tags: Vec::new(),
                 clone: Some(clone),
+                runtime: None,
+                cpus: None,
+                disk: None,
             },
         );
         Ok(())
