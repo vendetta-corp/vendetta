@@ -638,7 +638,7 @@ fn yes() -> bool {
 
 /// Each row `[topic, depth]`, with a third element `{managedBy, elsewhere}`
 /// holding whichever it has.
-fn rows_json(rows: &[crate::tree::Row]) -> serde_json::Value {
+fn rows_json(rows: &[crate::tree::KitTreeRow]) -> serde_json::Value {
     rows.iter()
         .map(|r| {
             let mut marks = serde_json::Map::new();
@@ -657,12 +657,12 @@ fn rows_json(rows: &[crate::tree::Row]) -> serde_json::Value {
         .collect()
 }
 
-fn rows_read(rows: &[u32]) -> Vec<crate::tree::Row> {
+fn rows_read(rows: &[u32]) -> Vec<crate::tree::KitTreeRow> {
     rows.as_chunks::<2>()
         .0
         .iter()
-        .map(|pair| crate::tree::Row {
-            topic: pair[0] as usize,
+        .map(|pair| crate::tree::KitTreeRow {
+            topic: pair[0],
             depth: pair[1],
             ..Default::default()
         })
@@ -776,7 +776,7 @@ pub fn tree_matching(rows: Vec<u32>, titles: Vec<String>, query: &str) -> Vec<u3
         .collect();
     crate::tree::matching(&rows_read(&rows), &topics, query)
         .iter()
-        .flat_map(|r| [r.topic as u32, r.depth])
+        .flat_map(|r| [r.topic, r.depth])
         .collect()
 }
 
@@ -881,7 +881,7 @@ pub fn tree_arrange(json: &str) -> String {
     struct Section {
         id: String,
         title: String,
-        rows: Vec<(usize, u32)>,
+        rows: Vec<(u32, u32)>,
     }
     #[derive(serde::Deserialize)]
     struct Input {
@@ -908,18 +908,18 @@ pub fn tree_arrange(json: &str) -> String {
             start: false,
         })
         .collect();
-    let tree = crate::tree::Tree {
+    let tree = crate::tree::KitTree {
         master: None,
         sections: input
             .sections
             .into_iter()
-            .map(|s| crate::tree::Section {
+            .map(|s| crate::tree::KitTreeSection {
                 id: s.id,
                 title: s.title,
                 rows: s
                     .rows
                     .into_iter()
-                    .map(|(topic, depth)| crate::tree::Row {
+                    .map(|(topic, depth)| crate::tree::KitTreeRow {
                         topic,
                         depth,
                         ..Default::default()

@@ -31,32 +31,44 @@ pub struct TreeTopic<'a> {
 /// row beneath each; the row's manager is the nearest row above it one
 /// level up.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Row {
-    pub topic: usize,
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct KitTreeRow {
+    pub topic: u32,
     pub depth: u32,
     /// On a top-level row of a member none of whose managers share its
     /// project: its oldest manager, by topic index, in any state. The row
     /// reads "Managed by" it, which opens the manager's chat.
-    pub managed_by: Option<usize>,
+    #[cfg_attr(feature = "ffi", uniffi(default = None))]
+    pub managed_by: Option<u32>,
     /// On a nested row whose chat's project differs from its manager's: the
     /// row shows the member's project.
+    #[cfg_attr(feature = "ffi", uniffi(default = false))]
     pub elsewhere: bool,
 }
 
+impl KitTreeRow {
+    /// The row's chat, as an index into the topics given.
+    pub fn index(&self) -> usize {
+        self.topic as usize
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Section {
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct KitTreeSection {
     /// The group's ID, or `ungrouped`.
     pub id: String,
     pub title: String,
     /// Each chat in order, a manager followed by its team at any depth.
-    pub rows: Vec<Row>,
+    pub rows: Vec<KitTreeRow>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Tree {
-    /// The most recently active Master chat shown.
-    pub master: Option<usize>,
-    pub sections: Vec<Section>,
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct KitTree {
+    /// The most recently active Master chat shown, by topic index.
+    pub master: Option<u32>,
+    pub sections: Vec<KitTreeSection>,
 }
 
 /// How many levels of teams a list nests; deeper members show at the last.
@@ -141,7 +153,7 @@ fn above_any(managers: &HashMap<usize, Vec<usize>>, start: usize, target: usize)
 }
 
 /// The chats by project, as the list shows them; `groups` are each group's ID and title.
-pub fn tree(topics: &[TreeTopic], groups: &[(&str, &str)], query: &Query) -> Tree {
+pub fn tree(topics: &[TreeTopic], groups: &[(&str, &str)], query: &Query) -> KitTree {
     let needle = query.filter.trim_matches([' ', '\t']).to_lowercase();
     let state = |index: usize| {
         let topic = &topics[index];
@@ -259,10 +271,10 @@ pub fn tree(topics: &[TreeTopic], groups: &[(&str, &str)], query: &Query) -> Tre
         order: &dyn Fn(&usize, &usize) -> std::cmp::Ordering,
         topic: usize,
         depth: u32,
-        rows: &mut Vec<Row>,
+        rows: &mut Vec<KitTreeRow>,
     ) {
-        let row = |member: usize| Row {
-            topic: member,
+        let row = |member: usize| KitTreeRow {
+            topic: member as u32,
             depth,
             managed_by: None,
             elsewhere: topics[member].group != topics[topic].group,
@@ -297,26 +309,26 @@ pub fn tree(topics: &[TreeTopic], groups: &[(&str, &str)], query: &Query) -> Tre
             None => by_group.push((group, vec![index])),
         }
     }
-    let mut sections: Vec<(i64, Section)> = by_group
+    let mut sections: Vec<(i64, KitTreeSection)> = by_group
         .into_iter()
         .map(|(group, mut heads)| {
             heads.sort_by(order);
             let mut rows = Vec::new();
             for head in heads {
-                rows.push(Row {
-                    topic: head,
+                rows.push(KitTreeRow {
+                    topic: head as u32,
                     depth: 0,
-                    managed_by: away(head),
+                    managed_by: away(head).map(|m| m as u32),
                     elsewhere: false,
                 });
                 beneath(topics, &members, &order, head, 1, &mut rows);
             }
             let latest = rows
                 .iter()
-                .map(|r| topics[r.topic].activity)
+                .map(|r| topics[r.index()].activity)
                 .max()
                 .unwrap_or(0);
-            let section = Section {
+            let section = KitTreeSection {
                 id: if group.is_empty() {
                     "ungrouped".to_owned()
                 } else {
@@ -337,8 +349,8 @@ pub fn tree(topics: &[TreeTopic], groups: &[(&str, &str)], query: &Query) -> Tre
             .then_with(|| lb.cmp(la))
             .then_with(|| a.title.cmp(&b.title))
     });
-    Tree {
-        master,
+    KitTree {
+        master: master.map(|m| m as u32),
         sections: sections.into_iter().map(|(_, section)| section).collect(),
     }
 }
@@ -394,8 +406,8 @@ pub fn read_covers(
             },
         );
         for row in shown.sections.iter().flat_map(|s| &s.rows) {
-            if seen.insert(row.topic) {
-                covered.push(row.topic);
+            if seen.insert(row.index()) {
+                covered.push(row.index());
             }
         }
     }
@@ -418,8 +430,13 @@ pub fn read_all(topics: &[TreeTopic], groups: &[(&str, &str)]) -> Vec<usize> {
     );
     let mut covered: Vec<usize> = Vec::with_capacity(topics.len());
     let mut seen: HashSet<usize> = HashSet::new();
-    let rows = shown.sections.iter().flat_map(|s| &s.rows).map(|r| r.topic);
-    for index in shown.master.into_iter().chain(rows).chain(0..topics.len()) {
+    let rows = shown
+        .sections
+        .iter()
+        .flat_map(|s| &s.rows)
+        .map(KitTreeRow::index);
+    let master = shown.master.map(|m| m as usize);
+    for index in master.into_iter().chain(rows).chain(0..topics.len()) {
         if seen.insert(index) {
             covered.push(index);
         }
@@ -428,7 +445,7 @@ pub fn read_all(topics: &[TreeTopic], groups: &[(&str, &str)]) -> Vec<usize> {
 }
 
 /// The blocks of rows: each top-level chat with everyone listed beneath it.
-pub fn blocks(rows: &[Row]) -> Vec<&[Row]> {
+pub fn blocks(rows: &[KitTreeRow]) -> Vec<&[KitTreeRow]> {
     let mut blocks = Vec::new();
     let mut start = 0;
     for (index, row) in rows.iter().enumerate().skip(1) {
@@ -444,19 +461,25 @@ pub fn blocks(rows: &[Row]) -> Vec<&[Row]> {
 }
 
 /// A block's direct members' blocks.
-fn sub_blocks(block: &[Row]) -> Vec<&[Row]> {
+fn sub_blocks(block: &[KitTreeRow]) -> Vec<&[KitTreeRow]> {
     blocks(&block[1..])
 }
 
 /// Chats first, then pinned projects in pin order, then the rest in their own
 /// order; inside each, pinned chats first in pin order, and so in each team at
 /// any depth.
-pub fn arrange(tree: &Tree, topics: &[TreeTopic], projects: &[&str], chats: &[&str]) -> Tree {
+pub fn arrange(tree: &KitTree, topics: &[TreeTopic], projects: &[&str], chats: &[&str]) -> KitTree {
     let rank = |id: &str, order: &[&str]| order.iter().position(|p| *p == id);
-    fn arranged(rows: &[Row], topics: &[TreeTopic], chats: &[&str], out: &mut Vec<Row>) {
+    fn arranged(
+        rows: &[KitTreeRow],
+        topics: &[TreeTopic],
+        chats: &[&str],
+        out: &mut Vec<KitTreeRow>,
+    ) {
         let mut list = blocks(rows);
-        let pinned = |block: &&[Row]| chats.iter().position(|c| *c == topics[block[0].topic].id);
-        let mut first: Vec<&[Row]> = list
+        let pinned =
+            |block: &&[KitTreeRow]| chats.iter().position(|c| *c == topics[block[0].index()].id);
+        let mut first: Vec<&[KitTreeRow]> = list
             .iter()
             .copied()
             .filter(|b| pinned(b).is_some())
@@ -468,19 +491,19 @@ pub fn arrange(tree: &Tree, topics: &[TreeTopic], projects: &[&str], chats: &[&s
             arranged(&block[1..], topics, chats, out);
         }
     }
-    let mut sections: Vec<Section> = tree
+    let mut sections: Vec<KitTreeSection> = tree
         .sections
         .iter()
         .map(|section| {
             let mut rows = Vec::with_capacity(section.rows.len());
             arranged(&section.rows, topics, chats, &mut rows);
-            Section {
+            KitTreeSection {
                 rows,
                 ..section.clone()
             }
         })
         .collect();
-    let mut top: Vec<Section> = Vec::new();
+    let mut top: Vec<KitTreeSection> = Vec::new();
     sections.retain(|s| {
         if s.title != CHATS && rank(&s.title, projects).is_some() {
             top.push(s.clone());
@@ -495,7 +518,7 @@ pub fn arrange(tree: &Tree, topics: &[TreeTopic], projects: &[&str], chats: &[&s
         top.insert(0, sections.remove(chats));
     }
     top.extend(sections);
-    Tree {
+    KitTree {
         master: tree.master,
         sections: top,
     }
@@ -512,12 +535,12 @@ pub fn title_matches(title: &str, query: &str) -> bool {
 /// The rows whose names hold `query`, as a project's page searches them: a
 /// manager that matches keeps its team, one that does not shows with those
 /// of its members that do, at any depth.
-pub fn matching(rows: &[Row], topics: &[TreeTopic], query: &str) -> Vec<Row> {
+pub fn matching(rows: &[KitTreeRow], topics: &[TreeTopic], query: &str) -> Vec<KitTreeRow> {
     if query.trim_matches([' ', '\t']).is_empty() {
         return rows.to_vec();
     }
-    fn kept(block: &[Row], topics: &[TreeTopic], query: &str, out: &mut Vec<Row>) {
-        if title_matches(topics[block[0].topic].title, query) {
+    fn kept(block: &[KitTreeRow], topics: &[TreeTopic], query: &str, out: &mut Vec<KitTreeRow>) {
+        if title_matches(topics[block[0].index()].title, query) {
             out.extend_from_slice(block);
             return;
         }
@@ -540,14 +563,14 @@ pub fn matching(rows: &[Row], topics: &[TreeTopic], query: &str) -> Vec<Row> {
 /// A project page's teams split into those still live, with anyone running
 /// or declared by a file, and those that ended: each block stays whole.
 pub fn live_and_ended(
-    rows: &[Row],
+    rows: &[KitTreeRow],
     topics: &[TreeTopic],
     starting: &[&str],
-) -> (Vec<Row>, Vec<Row>) {
+) -> (Vec<KitTreeRow>, Vec<KitTreeRow>) {
     let (mut live, mut ended) = (Vec::new(), Vec::new());
     for block in blocks(rows) {
         let alive = block.iter().any(|row| {
-            let topic = &topics[row.topic];
+            let topic = &topics[row.index()];
             topic.state != AgentState::Exited || topic.declared || starting.contains(&topic.id)
         });
         if alive { &mut live } else { &mut ended }.extend_from_slice(block);
@@ -573,11 +596,11 @@ pub fn simple_state(state: AgentState) -> AgentState {
 pub const SIMPLE_LIMIT: usize = 6;
 
 /// A section's chats in Simple mode: flat, each once, newest activity first.
-pub fn simple_chats(rows: &[Row], topics: &[TreeTopic]) -> Vec<usize> {
+pub fn simple_chats(rows: &[KitTreeRow], topics: &[TreeTopic]) -> Vec<usize> {
     let mut seen = HashSet::new();
     let mut chats: Vec<usize> = rows
         .iter()
-        .map(|r| r.topic)
+        .map(KitTreeRow::index)
         .filter(|t| seen.insert(*t))
         .collect();
     chats.sort_by(|a, b| topics[*b].activity.cmp(&topics[*a].activity));
