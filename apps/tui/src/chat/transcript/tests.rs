@@ -84,7 +84,7 @@ fn screen(lines: &[Line<'static>], width: u16, height: u16) -> Vec<String> {
 }
 
 #[test]
-fn replies_are_markdown_and_owner_messages_sit_right_with_receipts() {
+fn replies_are_markdown_and_owner_messages_sit_left_with_receipts() {
     let messages = [
         owner("1", "Make the table", Some("read")),
         agent(
@@ -93,23 +93,29 @@ fn replies_are_markdown_and_owner_messages_sit_right_with_receipts() {
         ),
     ];
     let (drawn, lines) = draw(&messages, &TranscriptView::default(), 50, false);
-    let right = |needle: &str| {
+    let find = |needle: &str| {
         lines
             .iter()
             .find(|line| line.contains(needle))
             .unwrap_or_else(|| panic!("no {needle:?} in {lines:#?}"))
             .clone()
     };
-    // Right-aligned on its block, whose 1-column padding ends 2 columns
-    // before the edge.
-    assert_eq!(right("Make the table").len(), 47);
+    // On the left under "You" and its receipt, on a block 1 column wider
+    // each side than its text.
+    assert_eq!(find("Make the table"), "   Make the table");
     let block = drawn
         .lines
         .iter()
         .find(|line| line.to_string().contains("Make the table"))
         .unwrap();
-    assert_eq!(block.width(), 48);
-    assert!(right("You · ").ends_with(" · Read"));
+    // The gutter, then the block.
+    assert_eq!(block.width(), 2 + 1 + "Make the table".len() + 1);
+    assert!(find("You · ").starts_with("  You · ") && find("You · ").ends_with(" · Read"));
+    let you = lines
+        .iter()
+        .position(|line| line.contains("You · "))
+        .unwrap();
+    assert!(lines[you + 1].contains("Make the table"), "{lines:#?}");
     for expected in [
         "  Done",
         "  • one",
@@ -388,7 +394,7 @@ fn quotes_and_inline_code_are_muted_and_tinted_with_no_background() {
 }
 
 #[test]
-fn your_message_sits_right_and_an_agents_reply_is_named() {
+fn your_message_sits_left_under_you_and_an_agents_reply_is_named() {
     let messages = [
         owner("1", "Ship it", Some("read")),
         agent("2", "Shipped **c53**."),
@@ -397,16 +403,10 @@ fn your_message_sits_right_and_an_agents_reply_is_named() {
     assert_eq!(
         cells(&drawn.lines),
         [
-            // Yours on a raised block, 1 column of it each side.
-            format!(
-                "{}‹bg:raised› ‹fg bg:raised›Ship it‹bg:raised›",
-                " ".repeat(29)
-            ),
-            format!(
-                "{}‹blue bold›You‹muted› · {} · Read",
-                " ".repeat(20),
-                time(NOW - 120_000)
-            ),
+            // Yours under "You" and its receipt, on a raised block 1
+            // column of it each side, on the left as a reply is.
+            format!("  ‹blue bold›You‹muted› · {} · Read", time(NOW - 120_000)),
+            "  ‹bg:raised› ‹fg bg:raised›Ship it‹bg:raised›".into(),
             String::new(),
             format!("  ‹muted bold›Deploy‹muted› · {}", time(NOW - 60_000)),
             "  Shipped ‹bold›c53‹›.".into(),
@@ -427,7 +427,7 @@ fn a_wide_panel_runs_its_whole_width_unless_capped() {
         assert!(line.chars().count() <= 198, "{line:?}");
     }
     assert!(lines[1].chars().count() > 198 - 6, "{lines:#?}");
-    // Your message ends at the right edge.
+    // Your message runs the whole width too.
     let mine = lines.iter().find(|l| l.contains("mine")).unwrap();
     assert!(mine.trim_end().chars().count() > 198 - 6, "{mine:?}");
     assert!(drawn.spans.len() == 2);

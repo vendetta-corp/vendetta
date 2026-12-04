@@ -231,7 +231,7 @@ attachments show by kind: 🖼 image, 🎞 video, 📄 file. Enter on the messag
 them in your system viewer. In Kitty, and in tmux inside Kitty with passthrough
 on, photos show inline.
 
-Your messages sit on the right, on a raised block. The open chat uses the panel's whole width. `chat_width` under `[tui]` caps
+Your messages sit on the left, under You with their time and delivery status, on a raised block. The open chat uses the panel's whole width. `chat_width` under `[tui]` caps
 it at that many columns, centered.
 
 Reading a chat: ↑/↓ select a message, starting from those on screen; PgUp, PgDn,
