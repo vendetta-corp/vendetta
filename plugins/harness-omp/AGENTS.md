@@ -5,6 +5,7 @@ Rules for `plugins/harness-omp`.
 ## Files
 
 - `src/lib.rs`: omp as a harness: its declaration (launched, transcripts, native questions, images, and reports, session profiles, live model changes, `/new` and `/queue`, its services excluded from its agents, its pane title rule), its logo (`logo/`), resume by session file, launch and profile flags, live model commands, and `install`, which writes the extension and its interactive helper into `~/.omp/agent/extensions`. `src/main.rs` is `run`.
+- `src/blocker.rs`: what covers omp's editor (a selector or view), read off its screen as its text.
 - `src/records.rs`, `src/usage.rs`, `src/commands.rs`: its transcript records (finals, blobs and images, rewrites it recovers from with `recover_offset`; what a record says of turns, tool calls, and progress is `crates/omp-records`, which the worker's fixture harness reads too), its usage, and its slash commands.
 - `integrations/omp.ts`: the extension omp loads. It imports the interactive helper `install` writes beside it, `./.vendetta/interactive.ts`: the harness SDK's `install::interactive_helper`, shared with OpenCode; its `processIdentity` reads the boot and process starts from `/proc`, or where there is none (macOS) from `vendetta process-identity`, the worker's own reading. The bun tests resolve that import to the SDK's copy (`tests/interactive-helper.ts`); live tests load the extension laid out as installed (`tests/fixtures/omp_extension.py`).
 - `integrations/master`: the Master's launcher, an isolated YOLO omp profile, which starts the auth broker through systemd, or launchd on macOS (`integrations/dev.vendetta.auth-broker.plist`, placed by install.sh); `master_command` writes it to Vendetta's state directory (`tests/master_launcher.py`).
@@ -24,6 +25,7 @@ These rules are the owner's: change them only when asked, and add new ones here,
   turn running until it ends (owner, 2026-12-01): the extension publishes them as
   `background` and republishes as they end. Its job snapshot names no process,
   so a server job cannot be told apart (`vendetta_harness::serving`) and counts.
+- A selector or view open in omp's terminal never holds a message, which goes natively; a slash command, which is typed, is refused while one covers the editor (`/tree`'s Enter switches the session) and the chat shows its text with Dismiss.
 - Native questions need omp 18.1.14+, and permission dialogs a release with
   `tool_approval_requested`. Only the owner makes approval decisions.
 
@@ -31,4 +33,4 @@ These rules are the owner's: change them only when asked, and add new ones here,
 
 `bun test tests/omp.test.ts` (after `bun install --frozen-lockfile --ignore-scripts`) for the
 extension; `cargo test -p vendetta-harness-omp` for conformance and its records (`src/tests/`: usage, titles, and headers, each in process and over a socket); `cargo test -p vendetta-harness` for the shared transcript reader through omp's records (`crates/harness/tests/omp_transcripts`); live:
-`python3 tests/omp_subagents.py` (its task sub-agent listed while it works), `python3 tests/tmux_omp_submit.py`, `tests/tmux_native.py`, `tests/tmux_native_capacity.py`.
+`python3 tests/omp_subagents.py` (its task sub-agent listed while it works), `python3 tests/tmux_omp_submit.py`, `tests/tmux_native.py`, `tests/omp_unblock.py`, `tests/tmux_native_capacity.py`.
