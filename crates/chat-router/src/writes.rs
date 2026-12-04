@@ -1,91 +1,62 @@
-//! The state file's writes. A durable write reaches disk before it returns,
-//! as an effect another party keeps needs (`effects.rs`). A lazy one is
-//! queued for this store's writer thread and returns at once, so a delivery
-//! never waits on an fsync a busy disk holds for seconds: only where what the
-//! transport shows lives in memory (`Capabilities::shows_from_memory`), and a
-//! newer write of a file replaces one still queued. Writes keep their order;
-//! a durable write first waits for those queued before it.
+//! The state file's writes. Each is whole and renamed into place before it
+//! returns, so a killed or panicking process loses none: only the page cache
+//! holds it until synced. A durable write is synced before it returns, as an
+//! effect another party keeps needs (`effects.rs`). A lazy one is synced by
+//! this store's thread soon after, so a delivery never waits on an fsync a
+//! busy disk holds for seconds: only where what the transport shows lives in
+//! memory (`Capabilities::shows_from_memory`), and only the system going down
+//! first loses it. A durable write first waits for the syncs before it.
 use super::*;
 use std::sync::{Condvar, Mutex};
 
 pub(super) struct Disk {
+    path: PathBuf,
+    /// The state file's stamp as last written, by which a write refuses a
+    /// file changed outside.
+    stamp: Option<Stamp>,
     shared: Arc<Shared>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
 struct Shared {
-    /// The state file, by whose stamp a write refuses a file changed outside.
-    path: PathBuf,
     queue: Mutex<Queue>,
     changed: Condvar,
 }
 
 #[derive(Default)]
 struct Queue {
-    stamp: Option<Stamp>,
-    pending: Vec<Pending>,
-    writing: bool,
+    /// Files written since their sync began.
+    dirty: Vec<PathBuf>,
+    syncing: bool,
     failed: Option<String>,
     closed: bool,
-}
-
-struct Pending {
-    target: PathBuf,
-    raw: Vec<u8>,
 }
 
 impl Disk {
     pub(super) fn new(path: PathBuf, stamp: Option<Stamp>) -> Self {
         Self {
+            path,
+            stamp,
             shared: Arc::new(Shared {
-                path,
-                queue: Mutex::new(Queue {
-                    stamp,
-                    ..Queue::default()
-                }),
+                queue: Mutex::new(Queue::default()),
                 changed: Condvar::new(),
             }),
             thread: None,
         }
     }
 
-    /// Writes `raw` to `target` now, after the writes queued before it.
+    /// Writes `raw` to `target`, synced, after the syncs before it.
     pub(super) fn write_now(&mut self, target: &Path, raw: &[u8]) -> Result<()> {
-        let mut queue = self.idle()?;
-        let written = write_file(&self.shared.path, &queue.stamp, target, raw);
-        match written {
-            Ok(stamp) => {
-                if stamp.is_some() {
-                    queue.stamp = stamp;
-                }
-                Ok(())
-            }
-            Err(error) => {
-                queue.failed = Some(crate::diagnostic(&error));
-                Err(error)
-            }
-        }
+        self.flush()?;
+        self.write(target, raw, true)
     }
 
-    /// Queues `raw` for `target` on the writer thread. The whole state file
-    /// replaces every write still queued; a cursors file, its own.
-    pub(super) fn write_later(&mut self, target: &Path, raw: Vec<u8>) -> Result<()> {
-        {
-            let mut queue = self.shared.queue.lock().unwrap();
-            if let Some(failed) = &queue.failed {
-                bail!("Messaging state could not be written: {failed}");
-            }
-            if target == self.shared.path {
-                queue.pending.clear();
-            } else {
-                queue.pending.retain(|write| write.target != target);
-            }
-            queue.pending.push(Pending {
-                target: target.to_owned(),
-                raw,
-            });
+    /// Writes `raw` to `target` now; this store's thread syncs it.
+    pub(super) fn write_later(&mut self, target: &Path, raw: &[u8]) -> Result<()> {
+        if let Some(failed) = &self.shared.queue.lock().unwrap().failed {
+            bail!("Messaging state could not be written: {failed}");
         }
-        self.shared.changed.notify_all();
+        self.write(target, raw, false)?;
         if self.thread.is_none() {
             let shared = self.shared.clone();
             self.thread = Some(
@@ -95,24 +66,33 @@ impl Disk {
                     .context("Cannot start the messaging state's writer")?,
             );
         }
+        {
+            let mut queue = self.shared.queue.lock().unwrap();
+            if !queue.dirty.iter().any(|dirty| dirty == target) {
+                queue.dirty.push(target.to_owned());
+            }
+        }
+        self.shared.changed.notify_all();
         Ok(())
     }
 
-    /// Waits for the writes queued so far.
+    /// Waits for the syncs so far: a failed one's error.
     pub(super) fn flush(&self) -> Result<()> {
-        self.idle().map(drop)
-    }
-
-    /// The queue once nothing is queued or being written: a failed write's error.
-    fn idle(&self) -> Result<std::sync::MutexGuard<'_, Queue>> {
         let mut queue = self.shared.queue.lock().unwrap();
-        while !queue.pending.is_empty() || queue.writing {
+        while !queue.dirty.is_empty() || queue.syncing {
             queue = self.shared.changed.wait(queue).unwrap();
         }
         if let Some(failed) = &queue.failed {
             bail!("Messaging state could not be written: {failed}");
         }
-        Ok(queue)
+        Ok(())
+    }
+
+    fn write(&mut self, target: &Path, raw: &[u8], sync: bool) -> Result<()> {
+        if let Some(stamp) = write_file(&self.path, &self.stamp, target, raw, sync)? {
+            self.stamp = Some(stamp);
+        }
+        Ok(())
     }
 }
 
@@ -120,37 +100,44 @@ impl Shared {
     fn run(&self) {
         let mut queue = self.queue.lock().unwrap();
         loop {
-            if queue.pending.is_empty() {
+            if queue.dirty.is_empty() {
                 if queue.closed {
                     return;
                 }
                 queue = self.changed.wait(queue).unwrap();
                 continue;
             }
-            let write = queue.pending.remove(0);
-            queue.writing = true;
-            let stamp = queue.stamp.clone();
+            let dirty = std::mem::take(&mut queue.dirty);
+            queue.syncing = true;
             drop(queue);
-            let written = write_file(&self.path, &stamp, &write.target, &write.raw);
+            // A disk busy for seconds, in a test (`VENDETTA_TEST_SLOW_DISK_MS`).
+            std::thread::sleep(crate::timer("SLOW_DISK", std::time::Duration::ZERO));
+            let synced = sync(&dirty);
             queue = self.queue.lock().unwrap();
-            queue.writing = false;
-            match written {
-                Ok(Some(stamp)) => queue.stamp = Some(stamp),
-                Ok(None) => {}
-                Err(error) => {
-                    let error = crate::diagnostic(&error);
-                    eprintln!("Messaging state could not be written: {error}");
-                    queue.failed = Some(error);
-                    queue.pending.clear();
-                }
+            queue.syncing = false;
+            if let Err(error) = synced {
+                let error = crate::diagnostic(&error);
+                eprintln!("Messaging state could not be synced: {error}");
+                queue.failed = Some(error);
             }
             self.changed.notify_all();
         }
     }
 }
 
+/// Syncs each file, then the folder that holds their renames.
+fn sync(files: &[PathBuf]) -> Result<()> {
+    for file in files {
+        File::open(file)?.sync_all()?;
+    }
+    if let Some(folder) = files.first().and_then(|file| file.parent()) {
+        File::open(folder)?.sync_all()?;
+    }
+    Ok(())
+}
+
 impl Drop for Disk {
-    /// What is queued reaches disk before the store goes.
+    /// What was written is synced before the store goes.
     fn drop(&mut self) {
         let Some(thread) = self.thread.take() else {
             return;
@@ -161,14 +148,15 @@ impl Drop for Disk {
     }
 }
 
-/// Writes `raw` to `target` atomically, never over a state file at `path`
-/// whose stamp is no longer `stamp`; the state file's new stamp when
-/// `target` is it.
+/// Writes `raw` to `target` atomically, synced when `sync`, never over a
+/// state file at `path` whose stamp is no longer `stamp`; the state file's
+/// new stamp when `target` is it.
 fn write_file(
     path: &Path,
     stamp: &Option<Stamp>,
     target: &Path,
     raw: &[u8],
+    sync: bool,
 ) -> Result<Option<Stamp>> {
     let parent = path
         .parent()
@@ -200,14 +188,18 @@ fn write_file(
             .mode(0o600)
             .open(&temporary)?;
         file.write_all(raw)?;
-        file.sync_all()?;
+        if sync {
+            file.sync_all()?;
+        }
         // A user repair arriving during serialization must also be preserved.
         ensure!(
             current()? == *stamp,
             "Messaging state changed externally; it was not overwritten"
         );
         fs::rename(&temporary, target)?;
-        File::open(parent)?.sync_all()?;
+        if sync {
+            File::open(parent)?.sync_all()?;
+        }
         Ok(Stamp::from(&fs::symlink_metadata(path)?))
     })();
     if result.is_err() {
@@ -231,36 +223,35 @@ mod tests {
     }
 
     #[test]
-    fn queued_writes_keep_their_order_and_the_newest_of_a_file_wins() {
+    fn a_lazy_write_is_in_place_at_once_and_synced_after() {
         let (_directory, state, cursors) = folder();
         let mut disk = Disk::new(state.clone(), None);
-        disk.write_later(&state, b"one".to_vec()).unwrap();
-        disk.write_later(&cursors, b"c1".to_vec()).unwrap();
-        disk.write_later(&cursors, b"c2".to_vec()).unwrap();
-        disk.flush().unwrap();
+        // In place before it returns: a process killed now loses nothing.
+        disk.write_later(&state, b"one").unwrap();
+        disk.write_later(&cursors, b"c1").unwrap();
+        disk.write_later(&cursors, b"c2").unwrap();
         assert_eq!(fs::read(&state).unwrap(), b"one");
         assert_eq!(fs::read(&cursors).unwrap(), b"c2");
-        // A durable write comes after those queued before it.
-        disk.write_later(&state, b"two".to_vec()).unwrap();
+        disk.flush().unwrap();
+        // A durable write comes after the syncs before it.
+        disk.write_later(&state, b"two").unwrap();
         disk.write_now(&state, b"three").unwrap();
         assert_eq!(fs::read(&state).unwrap(), b"three");
-        // What is queued reaches disk once the store goes.
-        disk.write_later(&state, b"four".to_vec()).unwrap();
+        disk.write_later(&state, b"four").unwrap();
         drop(disk);
         assert_eq!(fs::read(&state).unwrap(), b"four");
     }
 
     #[test]
-    fn a_queued_write_refused_fails_the_next_write() {
+    fn a_write_over_a_file_changed_outside_is_refused() {
         let (_directory, state, _) = folder();
         let mut disk = Disk::new(state.clone(), None);
         disk.write_now(&state, b"one").unwrap();
         // Changed outside: never overwritten, and said at the next write.
         fs::write(&state, b"repaired").unwrap();
-        disk.write_later(&state, b"two".to_vec()).unwrap();
-        let error = disk.flush().unwrap_err().to_string();
+        let error = disk.write_later(&state, b"two").unwrap_err().to_string();
         assert!(error.contains("changed externally"), "{error}");
-        assert!(disk.write_later(&state, b"three".to_vec()).is_err());
+        assert!(disk.write_later(&state, b"three").is_err());
         assert!(disk.write_now(&state, b"three").is_err());
         assert_eq!(fs::read(&state).unwrap(), b"repaired");
     }

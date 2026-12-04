@@ -198,15 +198,14 @@ impl State {
         self.persisted.last_id
     }
 
-    /// Queues the chats' file for the hub's writer (`saves.rs`).
+    /// Writes the chats' file, synced soon after (`saves.rs`).
     pub(super) fn save(&self) -> Result<()> {
-        self.saves.save(serde_json::to_vec(&self.persisted)?)
+        self.saves.save(&serde_json::to_vec(&self.persisted)?)
     }
 
-    /// Waits for the chats' file saves queued so far.
-    #[cfg(test)]
-    pub(crate) fn flush(&self) {
-        self.saves.flush();
+    /// What waits for the chats' file to be synced, without this lock.
+    pub(crate) fn synced(&self) -> super::saves::Synced {
+        self.saves.synced()
     }
 
     /// The coordinator's workers as its registry reads now; devices hear each

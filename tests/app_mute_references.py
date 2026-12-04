@@ -12,6 +12,7 @@ carries one anchor, live, in `vendetta agent messages` and `transcript`, and in
 the history the restarted plugin shows.
 """
 import argparse
+import contextlib
 import hashlib
 import http.server
 import json
@@ -97,6 +98,9 @@ def main():
         env = dict(os.environ)
         for key in ('TMUX', 'TMUX_PANE', 'OMP_PROFILE', 'PI_PROFILE', 'VENDETTA_CONFIG'):
             env.pop(key, None)
+        # A disk that holds each of the plugin's writes for a while, as a busy one does: a
+        # kill lands while they wait.
+        env['VENDETTA_TEST_SLOW_DISK_MS'] = '2000'
         for variable in ('XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME',
                          'XDG_DATA_HOME', 'XDG_RUNTIME_DIR'):
             directory = root / variable.lower()
@@ -250,13 +254,18 @@ def main():
                 assert len(children) <= 1, children
                 return int(children[0]) if children else None
 
-            killed = plugin_pid()
-            assert killed
-            os.kill(killed, signal.SIGKILL)
-            wait_for(lambda: plugin_pid() not in (None, killed), 'the plugin was not restarted', timeout=60)
-            wait_for(lambda: 'app=running' in subprocess.run(
-                notify + ['status'], env=env, capture_output=True, text=True, timeout=20).stdout,
-                'messaging plugin restarted', timeout=60)
+            def restart(how):
+                stopped = plugin_pid()
+                assert stopped
+                os.kill(stopped, how)
+                wait_for(lambda: plugin_pid() not in (None, stopped), 'the plugin was not restarted', timeout=60)
+                wait_for(lambda: 'app=running' in subprocess.run(
+                    notify + ['status'], env=env, capture_output=True, text=True, timeout=20).stdout,
+                    'messaging plugin restarted', timeout=60)
+
+            restart(signal.SIGKILL)
+
+            last_seen = []
 
             def history_copy():
                 nonlocal client
@@ -271,13 +280,49 @@ def main():
                     held += frame.get('messages', [])
                 except AssertionError:
                     pass
+                last_seen[:] = [(m.get('history', False), m['format'], m['text'][:40]) for m in held
+                                if m.get('topic') == chat]
                 return next((m for m in held if m['format'] == 'markdown'
                              and m['text'].startswith('Owned paragraph 0')), None)
 
-            copy = wait_for(history_copy, 'the restarted plugin showed no history', timeout=60)
+            copy = wait_for(history_copy, lambda: f'the restarted plugin showed no history: the chat held {last_seen}',
+                            timeout=60)
             assert copy.get('anchor') == expected, (copy.get('anchor'), expected)
             assert copy['text'] != LONG_REPLY, 'history kept the whole reply'
             print('PASS the history copy of the long reply carries the live anchor')
+
+            # Killed while a reply's writes wait on the disk, and stopped as the worker
+            # stops it: either way the chat stays, and the reply comes back once, as history.
+            for how, name in ((signal.SIGKILL, 'killed'), (signal.SIGTERM, 'stopped')):
+                text = f'OWNED_SHORT {name}'
+                client.send({'type': 'send', 'client_id': f'owned-{name}', 'topic': chat, 'text': text})
+                client.until(lambda f: f['type'] == 'message' and f['message'].get('topic') == chat
+                             and f['message']['text'] == 'Owned short reply.' and not f['message'].get('history'),
+                             f'the reply before the plugin was {name} did not arrive', timeout=60)
+                client.close()
+                restart(how)
+                prompts = []
+
+                def settled():
+                    nonlocal client
+                    try:
+                        client, snapshot = connect()
+                    except (OSError, EOFError, AssertionError):
+                        return None
+                    assert any(t['id'] == chat for t in snapshot['topics']), f'the chat is gone once {name}'
+                    held = [m for m in snapshot['messages'] + client.older(snapshot, chat) if m.get('topic') == chat]
+                    with contextlib.suppress(AssertionError):
+                        while True:
+                            held.append(client.until(lambda f: f['type'] == 'message', 'more', timeout=3)['message'])
+                    held = [m for m in held if m.get('topic') == chat]
+                    prompts[:] = [m for m in held if m['text'] == text]
+                    return held if prompts else None
+
+                held = wait_for(settled, f'the prompt sent before the plugin was {name} never showed', timeout=60)
+                live = [m['text'][:40] for m in held if not m.get('history')]
+                assert not live, f'once {name}, the plugin repeated as new: {live}'
+                assert len(prompts) == 1, f'once {name}, the prompt shows {len(prompts)} times'
+                print(f'PASS {name} while its writes wait on the disk, the plugin keeps the chat and repeats nothing as new')
             client.close()
             print('app mute and references smoke passed')
         except BaseException:

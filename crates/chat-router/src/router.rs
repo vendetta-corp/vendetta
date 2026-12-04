@@ -822,7 +822,7 @@ impl From<&fs::Metadata> for Stamp {
 
 pub struct StateFile {
     path: PathBuf,
-    /// Its writes, durable or queued (`writes.rs`).
+    /// Its writes, synced at once or soon after (`writes.rs`).
     disk: writes::Disk,
     /// What the file on disk holds, so a save that moves only cursors writes
     /// the small cursors file alone (`cursors.rs`).
@@ -907,7 +907,7 @@ impl StateFile {
         private_file(&self.path)
     }
 
-    /// Writes `state`: on disk before it returns when `durable`, else queued.
+    /// Writes `state`: synced before it returns when `durable`, else soon after.
     pub(crate) fn save(&mut self, state: &mut State, durable: bool) -> Result<()> {
         ensure!(
             !self.broken,
@@ -920,7 +920,7 @@ impl StateFile {
         result
     }
 
-    /// Waits for the writes queued so far.
+    /// Waits for the syncs so far.
     pub(crate) fn flush(&mut self) -> Result<()> {
         let result = self.disk.flush();
         if result.is_err() {
@@ -949,12 +949,12 @@ impl StateFile {
     }
 
     /// Writes `raw` to `target` atomically, never over a state file that
-    /// changed since this router read or wrote it: now, or queued.
+    /// changed since this router read or wrote it: synced now, or soon.
     fn write(&mut self, target: &Path, raw: &[u8], durable: bool) -> Result<()> {
         if durable {
             self.disk.write_now(target, raw)
         } else {
-            self.disk.write_later(target, raw.to_vec())
+            self.disk.write_later(target, raw)
         }
     }
 }
@@ -2066,17 +2066,17 @@ impl Router {
         self.commit()
     }
 
-    /// Writes the state if it changed since it was last written: queued
-    /// where what the transport shows lives in memory (`writes.rs`), else on
-    /// disk before it returns.
+    /// Writes the state if it changed since it was last written: synced soon
+    /// after where what the transport shows lives in memory (`writes.rs`),
+    /// else before it returns.
     #[track_caller]
     pub(crate) fn commit(&mut self) -> Result<()> {
         let durable = !self.transport.capabilities().shows_from_memory;
         self.commit_as(durable, std::panic::Location::caller())
     }
 
-    /// [`Router::commit`] on disk before it returns, with every write queued
-    /// before it: for an effect on the worker, which keeps what it is told.
+    /// [`Router::commit`] synced before it returns, after every sync before
+    /// it: for an effect on the worker, which keeps what it is told.
     #[track_caller]
     pub(crate) fn commit_durable(&mut self) -> Result<()> {
         self.commit_as(true, std::panic::Location::caller())
