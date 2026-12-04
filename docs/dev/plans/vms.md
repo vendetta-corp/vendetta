@@ -215,6 +215,7 @@ between calls but the VMs themselves). The same two binaries serve it.
 | `update` | `name`, `image` | `null`: a new OS overlay on the new base; the home disk stays |
 | `destroy` | `name` | `null`: the VM and every disk of it |
 | `exec_command` | `name`, `user`, `command`, `terminal` | `{argv}`: a shell or the serial console, for `vendetta host shell` |
+| `build_command` | `tag`, `context`, `args` | `{argv}`: the `host` stage's build; the image's other calls are the sandbox contract's |
 
 A host VM has two disks: `os.qcow2` (disposable, like a sandbox's container) and
 `home.img` (sparse ext4: `/home` and `/var/lib/vendetta`, the worker's state, the Podman
@@ -317,7 +318,9 @@ tracks that call it.
 - `crates/provision`: `Description` `no_binds` and `vm` (`VmSupport`); `host.rs`
   (`HostRequest`, `HostCall`, `HostSpec`, `Enroll` (its code never in `Debug`),
   `HostInfo`, `HostDescription`, `Budget`, `NOT_SUPPORTED`); `Provisioner::host` (default
-  refuses); `run` takes `host REQUEST`; `Driver::host`.
+  refuses); `run` takes `host REQUEST`; `Driver::host`. Added after B: the host
+  contract's `build_command` (`HostRequest::BuildCommand`, the `host` stage), served by
+  both VM provisioners.
 - `crates/vm`: `settings` (`VmSettings` from `[vms]`, `bytes`), `layout`, `support::probe`,
   `guest` (`PORT`, `Dial`, `Hello`, `Tty`, `Frame` and its framing, tested), `volume::serial`;
   stubs answering "not built yet": `budget`, `image`, `disk`, `volume`, `seed`, `guest::exec`.
@@ -388,7 +391,8 @@ tracks that call it.
     domain on each exec. A sandbox's default user is `agent`, a host's `root`; an empty
     command is `bash -l`.
   - `create` and `start` return once the guest agent runs `true`. `stop` powers off
-    through the agent, 20 s, then `virsh destroy`. `build_command` adds `--target guest`.
+    through the agent, 20 s, then `virsh destroy`. `build_command` adds `--target guest`,
+    the host contract's `--target host`.
     `run_once` without volumes is the image runtime's container; with volumes it runs in
     the running VM that has them at the same paths, else in a transient VM (synced, then
     removed), since an ext4 volume is never attached to two VMs. `save_command` and
@@ -432,8 +436,12 @@ tracks that call it.
     config names `root`); a host's `root`; an empty command is `bash -l`.
   - `create` and `start` return once the guest agent runs `true`. `stop` powers off
     through the agent (ACPI's power button when the agent is down), 20 s, then stops
-    the unit. `build_command` adds `--target guest`. `run_once` with volumes is refused
-    `not_supported`, as are `save_command` and `load_command`.
+    the unit. `build_command` adds `--target guest`, the host contract's `--target
+    host`. `save_command` and `load_command` are refused `not_supported`. `run_once` with
+    volumes is refused too, which the contract does not allow (decided after B): every
+    VM provisioner runs it as B does, in the running VM holding the volumes, else a
+    transient VM, so the core reads a stopped VM sandbox's branches as a container's
+    (`ssh_hosts::heads`), with no VM case (#115).
   - A host's seed is rewritten without its enrollment once `hosts` sees
     `/var/lib/vendetta/enrolled`; the record never holds the code.
   - The VMM and passt are found on `PATH` only; naming them in `[vms]` is #111.
@@ -453,6 +461,9 @@ tracks that call it.
   `tests/vms_host.py`.
 - **Codes against:** `vendetta_provision::Driver::{call, host}` and `host::*`; the
   protocol shapes in `rpc/hosts.rs`; `vendetta_vm::{settings, image::prune}`.
+  A host's image built here is the host contract's `build_command` (the `host` stage);
+  checking, tagging, pulling (`vendetta-sandbox-host`), and removing it are the same
+  provisioner's sandbox calls.
 - **Tests:** unit tests with a stand-in provisioner (a script answering both contracts): a
   `no_binds` sandbox gets no binds and takes the copy-in path while keeping this host's
   image; a project's `runtime` picks its provisioner; `host create` refused without a

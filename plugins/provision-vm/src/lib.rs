@@ -681,14 +681,9 @@ impl Vms {
             | Request::ImageTag { .. }
             | Request::Images
             | Request::PullCommand { .. }) => self.images()?.call(request, self.left())?,
+            // The guest stage: the sandbox image with a kernel, systemd, and the agent.
             Request::BuildCommand { tag, context, args } => {
-                let runtime = self.images()?;
-                let mut arguments = runtime.build_arguments(&tag, &context, &args);
-                // The guest stage: the sandbox image with a kernel, systemd, and the agent.
-                arguments.splice(1..1, ["--target".to_owned(), "guest".to_owned()]);
-                json!(Argv {
-                    argv: runtime.argv(arguments, false)
-                })
+                self.build_command("guest", &tag, &context, &args)?
             }
             Request::RunOnce {
                 image,
@@ -829,7 +824,27 @@ impl Vms {
                     argv: self.exec_argv(&args)?
                 })
             }
+            // The host stage: the guest with rootless Podman and the worker's units.
+            HostRequest::BuildCommand { tag, context, args } => {
+                self.build_command("host", &tag, &context, &args)?
+            }
         })
+    }
+
+    /// `{argv}`: the image runtime's build of the Dockerfile's `target` stage.
+    fn build_command(
+        &self,
+        target: &str,
+        tag: &str,
+        context: &std::path::Path,
+        args: &[(String, String)],
+    ) -> Result<Value> {
+        let runtime = self.images()?;
+        let mut arguments = runtime.build_arguments(tag, context, args);
+        arguments.splice(1..1, ["--target".to_owned(), target.to_owned()]);
+        Ok(json!(Argv {
+            argv: runtime.argv(arguments, false)
+        }))
     }
 
     fn create_host(&self, spec: HostSpec) -> Result<()> {

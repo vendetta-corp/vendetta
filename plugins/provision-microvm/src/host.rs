@@ -78,6 +78,9 @@ impl Vms<'_> {
                     argv: exec.argv(&self.tools.this)
                 })
             }
+            HostRequest::BuildCommand { tag, context, args } => {
+                self.build_command(crate::HOST_TARGET, &tag, &context, &args)?
+            }
         })
     }
 

@@ -44,6 +44,8 @@ use vendetta_vm::{
 pub const IMAGE_USER: (u32, u32) = (1000, 1000);
 /// The Dockerfile stage a sandbox VM's image is built from.
 pub const GUEST_TARGET: &str = "guest";
+/// The stage a host VM's image is built from.
+pub const HOST_TARGET: &str = "host";
 /// Its name: the guest stage runs as root, so its config names no user.
 pub const IMAGE_USER_NAME: &str = "agent";
 /// How long a guest powering off has before its VMM is stopped.
@@ -178,6 +180,22 @@ impl<'a> Vms<'a> {
     }
 
     /// The container runtime that holds the images.
+    /// `{argv}`: the image runtime's build of the Dockerfile's `target` stage.
+    pub fn build_command(
+        &self,
+        target: &str,
+        tag: &str,
+        context: &std::path::Path,
+        args: &[(String, String)],
+    ) -> Result<Value> {
+        let images = self.images()?;
+        let mut arguments = images.build_arguments(tag, context, args);
+        arguments.splice(1..1, ["--target".to_owned(), target.to_owned()]);
+        Ok(json!(Argv {
+            argv: images.argv(arguments, false)
+        }))
+    }
+
     pub fn images(&self) -> Result<Runtime> {
         let named = self.settings.images.trim();
         let program = if named.contains('/') {
@@ -259,14 +277,9 @@ impl<'a> Vms<'a> {
             | Request::Images
             | Request::RunOnce { .. }
             | Request::PullCommand { .. }) => self.images()?.call(request, self.left())?,
+            // A sandbox VM boots the image's `guest` stage.
             Request::BuildCommand { tag, context, args } => {
-                let images = self.images()?;
-                let mut arguments = images.build_arguments(&tag, &context, &args);
-                // A sandbox VM boots the image's `guest` stage.
-                arguments.splice(1..1, ["--target".to_owned(), GUEST_TARGET.to_owned()]);
-                json!(Argv {
-                    argv: images.argv(arguments, false)
-                })
+                self.build_command(GUEST_TARGET, &tag, &context, &args)?
             }
             Request::SaveCommand { .. } | Request::LoadCommand => {
                 bail!("{NOT_SUPPORTED}: micro VM sandboxes run on this host only")

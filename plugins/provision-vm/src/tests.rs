@@ -455,6 +455,22 @@ fn builds_are_the_guest_stage() {
 }
 
 #[test]
+fn host_builds_are_the_host_stage() {
+    let dir = tempfile::tempdir().unwrap();
+    let Ok(answer) = vms(dir.path()).host(HostRequest::BuildCommand {
+        tag: "t".into(),
+        context: "/ctx".into(),
+        args: vec![],
+    }) else {
+        return; // no Podman here
+    };
+    let argv: Argv = serde_json::from_value(answer).unwrap();
+    let build = argv.argv.iter().position(|a| a == "build").unwrap();
+    assert_eq!(argv.argv[build + 1..build + 3], ["--target", "host"]);
+    assert_eq!(argv.argv.last().unwrap(), "/ctx");
+}
+
+#[test]
 fn an_empty_command_is_a_login_shell() {
     let dir = tempfile::tempdir().unwrap();
     let args = vms(dir.path()).exec_args("lab", Some("root"), None, None, &[]);
