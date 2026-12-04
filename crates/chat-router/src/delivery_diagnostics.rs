@@ -300,10 +300,12 @@ impl<'a> Record<'a> {
     }
 }
 
+/// One write per record: processes sharing stderr never split a line.
 fn write_record(writer: &mut impl Write, record: &Record<'_>) -> Result<()> {
-    writer.write_all(b"messaging_delivery ")?;
-    serde_json::to_writer(&mut *writer, record)?;
-    writer.write_all(b"\n")?;
+    let mut line = b"messaging_delivery ".to_vec();
+    serde_json::to_writer(&mut line, record)?;
+    line.push(b'\n');
+    writer.write_all(&line)?;
     Ok(())
 }
 
@@ -397,6 +399,24 @@ mod tests {
         assert_eq!(record["thread"], "789");
         assert_eq!(record["control_file"], file!());
         assert_eq!(record["control_line"], control_line);
+    }
+
+    #[test]
+    fn a_record_is_one_write() {
+        struct Writes(Vec<Vec<u8>>);
+        impl Write for Writes {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.push(bytes.to_vec());
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut writes = Writes(Vec::new());
+        write_record(&mut writes, &Record::refused(&incoming(), Refusal::Deleted)).unwrap();
+        assert_eq!(writes.0.len(), 1);
+        assert!(writes.0[0].starts_with(b"messaging_delivery {") && writes.0[0].ends_with(b"}\n"));
     }
 
     #[test]
