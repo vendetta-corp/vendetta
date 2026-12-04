@@ -78,6 +78,23 @@ fn serves(remote: &crate::rpc::Remote, socket: &Path) -> bool {
     canonical(Path::new(address)).is_some_and(|served| Some(served) == canonical(socket))
 }
 
+/// `find`'s answer, tried again every [`STARTING_POLL`] for up to `window`
+/// while it fails and what it looks for is `expected`.
+fn while_starting<T>(
+    expected: bool,
+    window: Duration,
+    mut find: impl FnMut() -> Result<T>,
+) -> Result<T> {
+    let deadline = Instant::now() + window;
+    loop {
+        let found = find();
+        if found.is_ok() || !expected || Instant::now() >= deadline {
+            return found;
+        }
+        std::thread::sleep(STARTING_POLL);
+    }
+}
+
 /// Every terminal of this user. `socket` scopes the Master, Personal Hub, and the
 /// launches the scheduler makes. Terminals are plugins the worker runs, found by
 /// their sockets, rechecked at most once a second.
@@ -99,6 +116,9 @@ pub struct Settings {
     pub raise: Box<dyn Fn(u32) + Send + Sync>,
     /// Whether to find the terminals that run; unit tests never reach the owner's.
     pub discover: bool,
+    /// Whether a terminal of this kind is configured to run, so a launch waits
+    /// for it while it starts.
+    pub expected: Box<dyn Fn(&str) -> bool + Send + Sync>,
     /// Terminals in this process, such as a unit test's own tmux.
     pub local: Vec<Arc<dyn Backend>>,
 }
@@ -114,6 +134,11 @@ struct Inventory {
 
 /// How often the terminal sockets are rechecked.
 const DISCOVERY: Duration = Duration::from_secs(1);
+/// How long a launch waits for a configured terminal that is still starting:
+/// a worker just started, or its terminal plugin restarting.
+const STARTING: Duration = Duration::from_secs(15);
+/// How often it looks again meanwhile.
+const STARTING_POLL: Duration = Duration::from_millis(200);
 /// How long a terminal's panes outlast the terminal before they count as gone.
 const PANES_OUTLIVE: Duration = Duration::from_secs(30);
 
@@ -164,17 +189,38 @@ impl Terminals {
         backends
     }
 
-    /// Where a launch goes without a place to follow: `[launch] terminal`, else tmux.
-    pub fn default_terminal(&self) -> Result<Arc<dyn Backend>> {
-        let kind = match &self.preferred {
+    fn default_kind(&self) -> String {
+        match &self.preferred {
             Some(kind) => kind.clone(),
             None => (self.settings.default_kind)(),
-        };
+        }
+    }
+
+    /// Where a launch goes without a place to follow: `[launch] terminal`, else tmux.
+    pub fn default_terminal(&self) -> Result<Arc<dyn Backend>> {
+        let kind = self.default_kind();
         let found = self
             .backends()
             .into_iter()
             .find(|backend| backend.kind() == kind);
         found.with_context(|| format!("The {kind} terminal is not running"))
+    }
+
+    /// The default terminal for a launch: one configured but still starting
+    /// is waited for, up to [`STARTING`].
+    pub fn launch_terminal(&self) -> Result<Arc<dyn Backend>> {
+        let expected = (self.settings.expected)(&self.default_kind());
+        while_starting(expected, STARTING, || {
+            let found = self.default_terminal();
+            if found.is_err() {
+                // Look for its socket again on the next try.
+                self.inventory
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .checked = None;
+            }
+            found
+        })
     }
 
     /// The terminal of a server identity; identities of no running terminal are refused.
@@ -481,7 +527,7 @@ impl Terminals {
         server: &str,
     ) -> Result<(Arc<dyn Backend>, Option<String>)> {
         let backend = if server.is_empty() {
-            self.default_terminal()?
+            self.launch_terminal()?
         } else {
             self.terminal_of(server)?
         };
@@ -501,7 +547,7 @@ impl Terminals {
     }
 
     pub fn create_session(&self, name: &str, cwd: &str) -> Result<TerminalRef> {
-        self.default_terminal()?.create_session(name, cwd)
+        self.launch_terminal()?.create_session(name, cwd)
     }
 
     /// Bring the desktop window of a pane forward where its terminal cannot;
@@ -670,7 +716,7 @@ impl Terminals {
     ) -> Result<Arc<dyn Backend>> {
         match destination {
             LaunchDestination::Existing { server, .. } => self.terminal_of(server),
-            LaunchDestination::New { .. } => self.default_terminal(),
+            LaunchDestination::New { .. } => self.launch_terminal(),
         }
     }
 }
@@ -678,6 +724,32 @@ impl Terminals {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_launch_waits_only_for_a_terminal_that_is_configured_and_starting() {
+        let tries = std::cell::Cell::new(0);
+        let starts_on_third = || {
+            tries.set(tries.get() + 1);
+            if tries.get() < 3 {
+                anyhow::bail!("The tmux terminal is not running")
+            }
+            Ok(tries.get())
+        };
+        assert_eq!(
+            while_starting(true, Duration::from_secs(5), starts_on_third).unwrap(),
+            3
+        );
+        // One not configured is refused at once.
+        tries.set(0);
+        assert!(while_starting(false, Duration::from_secs(5), starts_on_third).is_err());
+        assert_eq!(tries.get(), 1);
+        // One that never comes is refused once the window ends.
+        let began = Instant::now();
+        let never = || -> Result<()> { anyhow::bail!("The tmux terminal is not running") };
+        let refused = while_starting(true, Duration::from_millis(500), never).unwrap_err();
+        assert!(refused.to_string().contains("not running"));
+        assert!((Duration::from_millis(500)..Duration::from_secs(3)).contains(&began.elapsed()));
+    }
 
     #[test]
     fn an_ancestry_holds_what_descendant_finds() {

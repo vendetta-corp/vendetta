@@ -70,6 +70,7 @@ impl Terminals {
                     let _ = crate::terminals::desktop::focus_window(pid);
                 }),
                 discover: !cfg!(test),
+                expected: Box::new(crate::agents::terminal::expected),
                 local,
             },
         ))
