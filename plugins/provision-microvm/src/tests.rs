@@ -690,3 +690,30 @@ fn volumes_and_images_a_vm_uses_are_kept() {
     let calls = std::fs::read_to_string(folder.path().join("images.calls")).unwrap();
     assert!(removed(&calls), "{calls}");
 }
+
+#[test]
+fn removing_an_image_prunes_the_bases_no_disk_backs() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().join("vms");
+    let layout = Layout::new(&root);
+    let base = layout.base("sha256:abc");
+    std::fs::create_dir_all(&base).unwrap();
+    std::fs::write(base.join("rootfs.raw"), "rootfs").unwrap();
+    let provisioner = CloudHypervisor {
+        tools: Some(tools(folder.path())),
+    };
+    let images = stand_in_images(folder.path());
+    provisioner
+        .call(Call {
+            request: Request::ImageRemove {
+                reference: "vendetta-sandbox:latest".into(),
+            },
+            program: None,
+            settings: Some(
+                json!({"dir": root.display().to_string(), "images": images.display().to_string()}),
+            ),
+            deadline_ms: 5_000,
+        })
+        .unwrap();
+    assert!(!base.exists(), "{} is left", base.display());
+}

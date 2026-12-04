@@ -469,7 +469,8 @@ tracks that call it.
     through the agent (ACPI's power button when the agent is down), 20 s, then stops
     the unit. `build_command` adds `--target guest`, the host contract's `--target
     host`. `save_command` and `load_command` are refused `not_supported`; `volume_remove`
-    and `image_remove` are refused while a VM's record names the volume or image (#176).
+    and `image_remove` are refused while a VM's record names the volume or image (#176);
+    `image_remove` then prunes the bases (#177).
     `run_once` with volumes runs as B's does (decided after B): in the running sandbox holding them at the
     same paths, else a throwaway VM (`vendetta-once-PID`, 1 GiB, a NIC only with `network`),
     synced and removed after; one holding them elsewhere, or only some, refuses. So the
