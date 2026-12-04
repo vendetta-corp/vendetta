@@ -460,7 +460,15 @@ fn the_workers_state_shows_at_once_and_only_changes_reemit() {
         state.set_live_states(
             &states
                 .iter()
-                .map(|(key, state)| ((*key).to_owned(), *state))
+                .map(|(key, state)| {
+                    (
+                        (*key).to_owned(),
+                        crate::app::Live {
+                            state: *state,
+                            turn_started_ms: None,
+                        },
+                    )
+                })
                 .collect(),
         );
         state
@@ -498,4 +506,57 @@ fn the_workers_state_shows_at_once_and_only_changes_reemit() {
     );
     // Unlisted, or its state unknown: the saved name shows again.
     assert_eq!(emitted(&mut state, &[]), vec![json!("running")]);
+}
+
+#[test]
+fn a_chat_the_worker_lists_running_says_since_when_at_once() {
+    let (_directory, hub, mut app) = hub();
+    let chat = topic(&mut app).thread.unwrap();
+    let mut state = hub.lock();
+    let key = "vendetta:conversation:v1/k";
+    state.conversation_keys.insert(chat.clone(), key.into());
+    let emitted = |state: &mut State, live: crate::app::Live| {
+        let (epoch, seq) = (state.epoch.clone(), state.seq);
+        state.set_live_states(&[(key.to_owned(), live)].into_iter().collect());
+        state
+            .events_after(&epoch, seq)
+            .unwrap()
+            .iter()
+            .map(|event| serde_json::from_str::<Value>(event).unwrap()["topic"].clone())
+            .collect::<Vec<_>>()
+    };
+    let idle = crate::app::Live {
+        state: TopicState::Idle,
+        turn_started_ms: None,
+    };
+    emitted(&mut state, idle);
+    // Running before the router's bindings bring the turn start: the
+    // listing's comes with it.
+    let running = crate::app::Live {
+        state: TopicState::Running,
+        turn_started_ms: Some(1_000),
+    };
+    let topics = emitted(&mut state, running);
+    assert_eq!(topics.len(), 1);
+    assert_eq!(topics[0]["state"], "running");
+    assert_eq!(topics[0]["turn_started_ms"], 1_000);
+    // The same state with a new turn's start is a change too.
+    let topics = emitted(
+        &mut state,
+        crate::app::Live {
+            turn_started_ms: Some(2_000),
+            ..running
+        },
+    );
+    assert_eq!(topics[0]["turn_started_ms"], 2_000);
+    assert!(
+        emitted(
+            &mut state,
+            crate::app::Live {
+                turn_started_ms: Some(2_000),
+                ..running
+            }
+        )
+        .is_empty()
+    );
 }

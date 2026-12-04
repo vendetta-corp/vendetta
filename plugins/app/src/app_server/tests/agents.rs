@@ -1131,7 +1131,8 @@ fn changes_sent_again_after_a_dropped_link_run_once_and_reads_run_again() {
 fn listed_agents_give_their_chats_state_and_unknown_ones_none() {
     let agent = |key: &str, state: &str, question: bool| {
         json!({"id":key,"provider":"omp","conversation_key":key,"process_key":key,
-            "session_id":"s","project":"p","title":"T","state":state,"question_pending":question})
+            "session_id":"s","project":"p","title":"T","state":state,"question_pending":question,
+            "turn_started_ms": (state == "running").then_some(1_000)})
     };
     let states = watchers::live_states(&json!({"agents": [
         agent("running", "running", false),
@@ -1142,10 +1143,23 @@ fn listed_agents_give_their_chats_state_and_unknown_ones_none() {
         {"conversation_key": "malformed"},
     ]}));
     use crate::app::TopicState;
-    assert_eq!(states.get("running"), Some(&TopicState::Running));
-    assert_eq!(states.get("idle"), Some(&TopicState::Idle));
-    assert_eq!(states.get("asking"), Some(&TopicState::Question));
-    assert_eq!(states.get("approval"), Some(&TopicState::Approval));
-    assert_eq!(states.get("unknown"), None);
+    assert_eq!(
+        states.get("running").map(|live| live.state),
+        Some(TopicState::Running)
+    );
+    assert_eq!(
+        states.get("idle").map(|live| live.state),
+        Some(TopicState::Idle)
+    );
+    assert_eq!(
+        states.get("asking").map(|live| live.state),
+        Some(TopicState::Question)
+    );
+    assert_eq!(
+        states.get("approval").map(|live| live.state),
+        Some(TopicState::Approval)
+    );
+    assert_eq!(states.get("unknown").map(|live| live.state), None);
+    assert_eq!(states["running"].turn_started_ms, Some(1_000));
     assert_eq!(states.len(), 4);
 }

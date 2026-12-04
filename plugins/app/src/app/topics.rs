@@ -25,7 +25,10 @@ impl State {
                 }
             }
             // The worker's newest state, before the router's name shows it.
-            None => self.live_states.get(&topic.id).copied().unwrap_or(state),
+            None => self
+                .live_states
+                .get(&topic.id)
+                .map_or(state, |live| live.state),
         };
         // The router names a chat `PROJECT / TITLE` by its project's name.
         let project = topic
@@ -82,8 +85,14 @@ impl State {
                     jobs: work.jobs,
                     since_ms: work.since_ms,
                 }),
+            // The listing's, which comes with the live state; else the router's.
             turn_started_ms: (state == TopicState::Running)
-                .then(|| self.turns.get(&topic.id).copied())
+                .then(|| {
+                    self.live_states
+                        .get(&topic.id)
+                        .and_then(|live| live.turn_started_ms)
+                        .or_else(|| self.turns.get(&topic.id).copied())
+                })
                 .flatten(),
             stopping_ms: self.stopping.get(&topic.id).copied(),
             stale_build: self
@@ -777,8 +786,8 @@ impl State {
     /// Each bound chat's state as the worker lists its agent now, by
     /// conversation key: chats whose shown state changes go to devices at
     /// once, ahead of the router's saved rename.
-    pub(crate) fn set_live_states(&mut self, states: &HashMap<String, TopicState>) {
-        let live: HashMap<String, TopicState> = self
+    pub(crate) fn set_live_states(&mut self, states: &HashMap<String, Live>) {
+        let live: HashMap<String, Live> = self
             .conversation_keys
             .iter()
             .filter_map(|(topic, key)| Some((topic.clone(), *states.get(key)?)))
@@ -790,8 +799,11 @@ impl State {
             }
         }
         changed.sort();
-        let shown = |hub: &Self, topic: &TopicMeta| hub.wire_topic(topic).state;
-        let before: Vec<Option<TopicState>> = changed
+        let shown = |hub: &Self, topic: &TopicMeta| {
+            let topic = hub.wire_topic(topic);
+            (topic.state, topic.turn_started_ms)
+        };
+        let before: Vec<Option<(TopicState, Option<i64>)>> = changed
             .iter()
             .map(|id| {
                 self.persisted
