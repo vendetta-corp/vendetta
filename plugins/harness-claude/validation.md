@@ -26,7 +26,8 @@ valid one adds nothing.
 Claude Mod naming changes also run `python3 tests/claude_rename.py`, which checks a
 session started by hand is renamed before its first Vendetta prompt's turn ends.
 Claude Mod lifecycle changes also run `python3 tests/claude_reload.py`, which checks a
-session takes Vendetta input again, untouched, after its Mod is rewritten mid-turn.
+session takes Vendetta input again, untouched, after its Mod is rewritten mid-turn, and
+reports again within seconds of a reload while a background subagent's call holds the old Mod.
 They also run `python3 tests/claude_idle_reload.py`, which checks an idle session reads idle
 again, untouched, after its Mod is rewritten (also while its terminal shows the transcript),
 its binary is replaced, its helper exits with requests unanswered, and its worker restarts.

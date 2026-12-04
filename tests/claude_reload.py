@@ -4,6 +4,11 @@
 Uses an owned tmux server, an isolated CLAUDE_CONFIG_DIR with the Mod installed,
 and a synthetic loopback model that holds the first turn open while the Mod is
 changed on disk, as an update does. Nothing touches the terminal.
+
+Then a turn starts a background subagent whose command waits on the test and
+ends while the Mod is changed again: Claude keeps the old Mod for the call in
+flight, and the reloaded Mod's helper must take over within seconds, the
+session never left reading unknown until the subagent's call ends (#189).
 """
 import json
 import os
@@ -13,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tmux_control  # noqa: E402
@@ -29,8 +35,18 @@ REPLY = 'SYNTHETIC RELOAD REPLY'
 SECOND_REPLY = 'SYNTHETIC SECOND REPLY'
 # The Mod's own title request, as plugins/harness-claude/integrations/hooks/titles.js asks it.
 TITLE_ASK = 'Write a title of 3 to 6 words'
+BACKGROUND = 'SYNTHETIC BACKGROUND PROMPT before another reload'
+TASK = 'SYNTHETIC RELOAD TASK for the owned fixture'
+REPORT = 'SYNTHETIC RELOAD REPORT'
+BACKGROUND_REPLY = 'SYNTHETIC BACKGROUND REPLY'
+SPAWN_ID = 'toolu_owned_reload_spawn'
+WAIT_ID = 'toolu_owned_reload_wait'
+# The longest the reloaded Mod's helper may take to report, from the turn's end.
+TAKEOVER_S = int(os.environ.get('VENDETTA_TEST_RELOAD_TAKEOVER_MS', '8000')) / 1000
 kinds = []
 release = threading.Event()
+# The file the subagent's command waits for, once the folder exists.
+gate = []
 
 
 def reply(text, request):
@@ -38,6 +54,26 @@ def reply(text, request):
     if TITLE_ASK in text:
         kinds.append('title')
         answer = TITLE
+    elif WAIT_ID in text:
+        kinds.append('report')
+        answer = REPORT
+    elif SPAWN_ID in text:
+        kinds.append('spawned')
+        answer = BACKGROUND_REPLY
+    elif TASK in text:
+        # Only the subagent's own requests: the main loop's carry the task in its spawn call.
+        kinds.append('task')
+        # Bounded: the command ends within a minute whatever the test does.
+        command = f'for i in $(seq 600); do [ -e {gate[0]} ] && break; sleep 0.1; done'
+        return anthropic_model.tool(WAIT_ID, 'Bash', {'command': command, 'description': 'Owned fixture wait'})
+    elif BACKGROUND in text:
+        kinds.append('spawn')
+        tools = {tool.get('name') for tool in request.get('tools', [])}
+        spawn = next((name for name in ('Agent', 'Task') if name in tools), None)
+        assert spawn, f'No subagent tool offered: {sorted(tools)}'
+        return anthropic_model.tool(SPAWN_ID, spawn, {
+            'description': 'Owned fixture wait', 'prompt': TASK,
+            'subagent_type': 'general-purpose', 'run_in_background': True})
     elif SECOND in text and 'Write the title' not in text:
         kinds.append('second')
         answer = SECOND_REPLY
@@ -66,6 +102,9 @@ def main():
         (config / '.claude.json').write_text(json.dumps({
             'hasCompletedOnboarding': True, 'theme': 'dark', 'projects': {},
             'customApiKeyResponses': {'approved': [KEY[-20:]], 'rejected': []}}))
+        (config / 'settings.json').write_text(json.dumps({
+            'permissions': {'allow': ['Agent', 'Task', 'Bash']}}))
+        gate.append(root / 'gate')
         project = root / 'project'
         subprocess.run(['git', 'init', '-q', str(project)], check=True, env=git_env.clean())
         (root / 'config.toml').write_text('')
@@ -85,7 +124,9 @@ def main():
             return subprocess.run(['tmux', '-f', '/dev/null', '-S', socket, *args],
                                   capture_output=True, text=True, env=env).stdout
 
-        tmux('new-session', '-d', '-s', 'reload', '-x', '160', '-y', '40', '-c', str(project), 'claude')
+        # Auto mode would stop the subagent at a notice about the loopback gateway.
+        tmux('new-session', '-d', '-s', 'reload', '-x', '160', '-y', '40', '-c', str(project),
+             'claude', '--permission-mode', 'default')
         screen = lambda: tmux('capture-pane', '-p', '-t', 'reload')
         wait(lambda: '❯' in screen(), f'Claude did not start:\n{screen()}')
         helpers = lambda: set((root / 'state/vendetta').glob('claude-native-*.json'))
@@ -113,8 +154,33 @@ def main():
         assert receipt.get('submitted') is True, receipt
         wait(lambda: SECOND_REPLY in screen(), f'The second prompt did not run:\n{screen()}', timeout=60)
         print('PASS a Claude session takes Vendetta input again after its Mod reloads mid-turn, untouched')
+
+        agent = wait(idle, f'Claude did not end the second turn:\n{screen()}', timeout=30)
+        receipt = call('send_message', {'id': agent['id'], 'text': BACKGROUND})
+        assert receipt.get('submitted') is True, receipt
+        wait(lambda: 'task' in kinds, f'The background subagent never ran its command:\n{screen()}\n{kinds}', timeout=60)
+        before = helpers()
+        bridge.write_text(bridge.read_text() + '\n// Another owned test change.\n')
+        wait(lambda: BACKGROUND_REPLY in screen(), f'The background turn did not finish:\n{screen()}', timeout=60)
+        ended = time.monotonic()
+        # The subagent's command still runs in the old Mod; the reloaded one reports regardless.
+        wait(lambda: helpers() - before,
+             f'The reloaded Mod\'s helper did not take over while the old Mod held a call:\n{screen()}',
+             timeout=TAKEOVER_S)
+        known = lambda: next((agent for agent in call('list_agents')['agents']
+                              if agent['provider'] == 'claude' and agent['state'] != 'unknown'), None)
+        agent = wait(known, f'The session read unknown after the reload:\n{screen()}',
+                     timeout=max(.5, TAKEOVER_S - (time.monotonic() - ended)))
+        assert not gate[0].exists() and 'report' not in kinds, kinds
+        took = time.monotonic() - ended
+        gate[0].touch()
+        wait(lambda: 'report' in kinds, f'The subagent never reported:\n{screen()}\n{kinds}', timeout=60)
+        wait(idle, f'Claude did not read idle once the subagent ended:\n{screen()}', timeout=60)
+        print(f'PASS a reloaded Mod reports within {took:.1f}s while the old one holds a background call')
     finally:
         release.set()
+        if gate:
+            gate[0].touch()
         if rpc is not None:
             rpc.close()
         subprocess.run(['tmux', '-S', socket, 'kill-server'], capture_output=True)
