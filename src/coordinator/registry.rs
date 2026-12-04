@@ -350,7 +350,6 @@ impl Registry {
         self.changed();
     }
 
-    /// Unenrolls worker `id`; false when there is none.
     /// Whether worker `id` runs on a host another worker made.
     pub fn provisioned(&self, id: &str) -> bool {
         self.records
@@ -391,6 +390,7 @@ impl Registry {
             .collect()
     }
 
+    /// Unenrolls worker `id`; false when there is none.
     pub fn remove(&self, id: &str) -> Result<bool> {
         let mut records = self.records.lock().unwrap();
         let Some(index) = records.iter().position(|record| record.id == id) else {
