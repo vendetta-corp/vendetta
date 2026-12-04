@@ -694,6 +694,67 @@ fn a_sandbox_projects_chats_leave_a_checkout_of_its_repository() {
     assert_eq!(harness.lock().moved_chats.len(), moves);
 }
 
+/// Another person's sandbox's chats, keyed by its project's name and that
+/// person, follow its name once it is the sandbox's own: the live ones and
+/// the sandbox's ended ones there, and the group they leave goes. Another
+/// shared project's chats stay.
+#[test]
+fn a_shared_sandboxs_chats_follow_its_own_projects_name() {
+    let (_directory, harness, mut router) = grouped_fixture();
+    let shared = |identity: &str, project: &str, sandbox: Option<&str>| {
+        let mut agent = project_agent(project, identity);
+        let inner = vendetta_protocol::conversation_key("", "claude", 0, "", identity);
+        let own = match sandbox {
+            Some(sandbox) => vendetta_protocol::sandbox_key(sandbox, &inner).unwrap(),
+            None => inner,
+        };
+        agent["conversation_key"] = json!(vendetta_protocol::peer_key("ana", &own).unwrap());
+        let pid = 100 + u32::from(identity.as_bytes()[0]);
+        let process = vendetta_protocol::process_key("boot", "claude", pid, "7");
+        let process = match sandbox {
+            Some(sandbox) => vendetta_protocol::sandbox_key(sandbox, &process).unwrap(),
+            None => process,
+        };
+        agent["process_key"] = json!(vendetta_protocol::peer_key("ana", &process).unwrap());
+        agent["shared"] = json!({"by": "Ana", "person": "ana", "key": own, "state": "linked"});
+        agent
+    };
+    harness.lock().agents = vec![
+        shared("ended", "web", Some("company")),
+        shared("live", "web", Some("company")),
+        shared("host", "recipes", None),
+    ];
+    router.tick().unwrap();
+    let before = groups_of(&router);
+    assert_eq!(before[0], before[1]);
+    assert_ne!(before[0], before[2]);
+    harness.lock().agents = vec![
+        shared("live", "company", Some("company")),
+        shared("host", "recipes", None),
+    ];
+    router.tick().unwrap();
+    let groups = groups_of(&router);
+    assert_eq!(groups[0], groups[1]);
+    assert_ne!(groups[0], before[0]);
+    assert_eq!(groups[2], before[2]);
+    assert!(
+        router
+            .state
+            .projects
+            .iter()
+            .all(|group| group.id != before[0])
+    );
+    assert!(router.state.projects.iter().any(|group| {
+        group.id == groups[0] && group.project == crate::shared_project("ana", "company")
+    }));
+    // A shared project's other agents never move for a name.
+    harness.lock().agents = vec![shared("host", "recipes-2", None)];
+    let moves = harness.lock().moved_chats.len();
+    router.tick().unwrap();
+    router.tick().unwrap();
+    assert_eq!(harness.lock().moved_chats.len(), moves);
+}
+
 /// A session's group holding agents of two records moves only their live
 /// chats, each to its record's group; an agent with no record stays.
 #[test]

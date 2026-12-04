@@ -15,12 +15,17 @@ impl Router {
     /// otherwise only the live chats move, and a sandbox's ended chats there
     /// follow its live ones leaving for one group: a sandbox is its own
     /// project, whose chats once sat with a checkout of the same repository.
-    /// Chats, shared projects, and agents of a worker that keeps no records
-    /// stay where they are.
+    /// Another person's sandbox's chats move from another of that person's
+    /// shared projects; their other shared chats, Chats, and agents of a
+    /// worker that keeps no records stay where they are.
     pub(super) fn regroup_chats(&mut self, agents: &[Agent]) -> Result<()> {
         if !self.transport.capabilities().groups_projects {
             return Ok(());
         }
+        let live: BTreeSet<&str> = agents
+            .iter()
+            .map(|agent| agent.conversation_key.as_str())
+            .collect();
         // Each group a live chat sits in, with each live chat there: its
         // topic, and its agent when it belongs in another group.
         let mut found: BTreeMap<String, Vec<(usize, Option<&Agent>)>> = BTreeMap::new();
@@ -37,15 +42,27 @@ impl Router {
             else {
                 continue;
             };
-            let movable = agent.shared.is_none()
-                && !agent.project_id.is_empty()
-                && crate::project_key(agent) != vendetta_protocol::CHATS;
+            let key = crate::project_key(agent);
+            // Another person's shared project is keyed by its name: only a
+            // sandbox's, whose project is its sandbox, moves, from another
+            // of that person's.
+            let shared = agent.shared.is_some();
+            let movable = key != vendetta_protocol::CHATS
+                && if shared {
+                    sandbox_of(&agent.conversation_key).is_some_and(|(person, _)| person.is_some())
+                } else {
+                    !agent.project_id.is_empty()
+                };
             let away = movable
                 && self.state.projects.iter().any(|old| {
                     old.id.as_deref() == Some(group.as_str())
-                        && old.project != crate::project_key(agent)
+                        && old.project != key
                         && old.project != vendetta_protocol::CHATS
-                        && crate::split_shared_project(&old.project).is_none()
+                        && match crate::split_shared_project(&old.project) {
+                            None => !shared,
+                            Some((_, person)) => crate::split_shared_project(key)
+                                .is_some_and(|(_, theirs)| shared && theirs == person),
+                        }
                 });
             found
                 .entry(group)
@@ -65,69 +82,78 @@ impl Router {
                 self.state.projects.iter().any(|group| {
                     group.id.as_deref() == Some(from.as_str()) && group.name.is_empty()
                 });
-            // A group whose every chat, ended and deleted ones too, belongs to
-            // one other project was only ever theirs by mistake, as one made
-            // while an agent's folder was misread: it goes with them.
-            let only_these = || {
-                self.state.topics.iter().enumerate().all(|(index, topic)| {
+            // A sandbox's ended chats here follow its live ones when all go to
+            // one group: a sandbox is its own project, whose chats once sat
+            // with a checkout of the same repository, or, shared, under its
+            // repository's name.
+            // A sandbox's ended chats here follow its live ones when all go to
+            // one group: a sandbox is its own project, whose chats once sat
+            // with a checkout of the same repository, or, shared, under its
+            // repository's name.
+            if keys.len() == 1 {
+                let following = followers(
+                    &self.state.topics,
+                    &from,
+                    &live,
+                    &leaving.iter().map(|&(_, a)| a).collect::<Vec<_>>(),
+                );
+                // A group whose every chat, ended and deleted ones too, belongs
+                // to one other project was only ever theirs by mistake, as one
+                // made while an agent's folder was misread: it goes with them.
+                let only_these = self.state.topics.iter().enumerate().all(|(index, topic)| {
                     topic.destination.as_ref().and_then(|d| d.group.as_deref())
                         != Some(from.as_str())
+                        || following.contains(&index)
                         || leaving.iter().any(|&(moving, _)| moving == index)
-                })
-            };
-            if keys.len() == 1 && (named && leaving.len() == chats.len() || only_these()) {
-                let Some(into) = self.project_group(first)? else {
+                });
+                if named && leaving.len() == chats.len() || only_these {
+                    let Some(into) = self.project_group(first)? else {
+                        continue;
+                    };
+                    self.move_chats(&from, &into, None)?;
                     continue;
-                };
-                self.move_chats(&from, &into, None)?;
-                continue;
+                }
             }
-            // Each group the live chats leave for, with theirs; a sandbox's
-            // ended chats here go where its live ones do, when all go to one.
-            let mut moving: BTreeMap<String, (BTreeSet<usize>, BTreeSet<&str>)> = BTreeMap::new();
-            let mut sandboxes: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
+            // Each group the live chats leave for, with theirs and, when that
+            // is its sandbox's only one, the sandbox's ended chats.
+            let mut moving: BTreeMap<String, Vec<(usize, &Agent)>> = BTreeMap::new();
             for (index, agent) in leaving {
                 let Some(into) = self.project_group(agent)? else {
                     continue;
                 };
-                if let Some((sandbox, _)) =
-                    vendetta_protocol::sandbox_identity(&agent.conversation_key)
-                {
-                    sandboxes.entry(sandbox).or_default().insert(into.clone());
-                }
-                moving.entry(into).or_default().0.insert(index);
+                moving.entry(into).or_default().push((index, agent));
             }
-            for (sandbox, into) in sandboxes {
-                if let [into] = Vec::from_iter(into).as_slice() {
-                    moving.entry(into.clone()).or_default().1.insert(sandbox);
+            let mut groups_of: BTreeMap<(Option<&str>, &str), BTreeSet<&str>> = BTreeMap::new();
+            for (into, chats) in &moving {
+                for (_, agent) in chats {
+                    if let Some(sandbox) = sandbox_of(&agent.conversation_key) {
+                        groups_of.entry(sandbox).or_default().insert(into);
+                    }
                 }
             }
-            let live: BTreeSet<&str> = agents
-                .iter()
-                .map(|agent| agent.conversation_key.as_str())
-                .collect();
-            for (into, (indexes, sandboxes)) in moving {
-                let threads: BTreeSet<String> = self
-                    .state
-                    .topics
+            for (into, chats) in &moving {
+                let alone: Vec<&Agent> = chats
                     .iter()
-                    .enumerate()
-                    .filter(|(index, topic)| {
-                        indexes.contains(index)
-                            || !topic.deleted
-                                && !live.contains(topic.conversation_key.as_str())
-                                && vendetta_protocol::sandbox_identity(&topic.conversation_key)
-                                    .is_some_and(|(sandbox, _)| sandboxes.contains(sandbox))
+                    .map(|&(_, agent)| agent)
+                    .filter(|agent| {
+                        sandbox_of(&agent.conversation_key)
+                            .and_then(|sandbox| groups_of.get(&sandbox))
+                            .is_some_and(|groups| groups.len() == 1)
                     })
-                    .filter_map(|(_, topic)| {
-                        let destination = topic.destination.as_ref()?;
+                    .collect();
+                let mut indexes = followers(&self.state.topics, &from, &live, &alone);
+                indexes.extend(chats.iter().map(|&(index, _)| index));
+                let threads: BTreeSet<String> = indexes
+                    .into_iter()
+                    .filter_map(|index| {
+                        let destination = self.state.topics[index].destination.as_ref()?;
                         (destination.group.as_deref() == Some(from.as_str()))
                             .then(|| destination.thread.clone())
                             .flatten()
                     })
                     .collect();
                 if !threads.is_empty() {
-                    self.move_chats(&from, &into, Some(&threads))?;
+                    self.move_chats(&from, into, Some(&threads))?;
                 }
             }
         }
@@ -167,6 +193,44 @@ impl Router {
             self.arranged.remove(from);
         }
         self.save()
+    }
+}
+
+/// The ended chats in group `from` of the sandboxes `agents` are of.
+fn followers(
+    topics: &[Topic],
+    from: &str,
+    live: &BTreeSet<&str>,
+    agents: &[&Agent],
+) -> BTreeSet<usize> {
+    let sandboxes: BTreeSet<_> = agents
+        .iter()
+        .filter_map(|agent| sandbox_of(&agent.conversation_key))
+        .collect();
+    if sandboxes.is_empty() {
+        return BTreeSet::new();
+    }
+    topics
+        .iter()
+        .enumerate()
+        .filter(|(_, topic)| {
+            !topic.deleted
+                && !live.contains(topic.conversation_key.as_str())
+                && topic.destination.as_ref().and_then(|d| d.group.as_deref()) == Some(from)
+                && sandbox_of(&topic.conversation_key)
+                    .is_some_and(|sandbox| sandboxes.contains(&sandbox))
+        })
+        .map(|(index, _)| index)
+        .collect()
+}
+
+/// The sandbox a key is one of, and its sharer for another person's.
+fn sandbox_of(key: &str) -> Option<(Option<&str>, &str)> {
+    match vendetta_protocol::peer_identity(key) {
+        Some((person, inner)) => {
+            vendetta_protocol::sandbox_identity(inner).map(|(sandbox, _)| (Some(person), sandbox))
+        }
+        None => vendetta_protocol::sandbox_identity(key).map(|(sandbox, _)| (None, sandbox)),
     }
 }
 
