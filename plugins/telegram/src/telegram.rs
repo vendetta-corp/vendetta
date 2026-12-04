@@ -1659,14 +1659,11 @@ fn check_stop(stop: &AtomicBool) -> Result<()> {
 }
 
 fn wait_until(deadline: Instant, stop: &AtomicBool) -> Result<()> {
-    loop {
-        check_stop(stop)?;
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            return Ok(());
-        }
-        thread::sleep(remaining.min(STOP_INTERVAL));
-    }
+    ensure!(
+        vendetta_chat_router::sleep_until(deadline, stop),
+        "Telegram messaging is stopping"
+    );
+    Ok(())
 }
 
 #[cfg(test)]

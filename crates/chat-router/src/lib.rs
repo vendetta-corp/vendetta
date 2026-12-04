@@ -32,3 +32,18 @@ pub fn timer(name: &str, real: std::time::Duration) -> std::time::Duration {
         .and_then(|millis| millis.parse::<u64>().ok())
         .map_or(real, std::time::Duration::from_millis)
 }
+
+/// Sleeps until `deadline`, looking at `stop` every 25 ms: false when it is
+/// set first.
+pub fn sleep_until(deadline: std::time::Instant, stop: &std::sync::atomic::AtomicBool) -> bool {
+    loop {
+        if stop.load(std::sync::atomic::Ordering::Relaxed) {
+            return false;
+        }
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            return true;
+        }
+        std::thread::sleep(remaining.min(std::time::Duration::from_millis(25)));
+    }
+}
