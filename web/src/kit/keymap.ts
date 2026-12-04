@@ -39,6 +39,7 @@ export type ActionId =
   | "markRead"
   | "sendDraft"
   | "closeChat"
+  | "chatActions"
   | "cheatSheet";
 
 /** A plugin's screen in the sidebar, by its plugin and id: its key is decided as it first shows, and kept. */

@@ -40,6 +40,7 @@ pub enum ActionId {
     MarkRead,
     SendDraft,
     CloseChat,
+    ChatActions,
     CheatSheet,
 }
 
@@ -202,6 +203,13 @@ pub const ACTIONS: &[Action] = {
             "Close the chat",
             "This chat",
             &["Escape"],
+        ),
+        a(
+            ChatActions,
+            "chatActions",
+            "The chat's actions",
+            "This chat",
+            &["Alt+."],
         ),
         a(
             CheatSheet,
@@ -770,7 +778,7 @@ mod tests {
 
     #[test]
     fn the_table_binds_every_action_without_conflicts() {
-        assert_eq!(ACTIONS.len(), 29);
+        assert_eq!(ACTIONS.len(), 30);
         for (i, a) in ACTIONS.iter().enumerate() {
             assert_eq!(ActionId::from_name(a.name), Some(a.id));
             assert_eq!(a.id.as_str(), a.name);

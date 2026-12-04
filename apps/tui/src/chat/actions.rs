@@ -176,18 +176,27 @@ pub(crate) fn open(url: &str) -> std::io::Result<()> {
 
 /// The menu at the bottom of `area`, over the transcript.
 pub(crate) fn draw(frame: &mut Frame, area: Rect, menu: &Menu) {
-    let width = usize::from(area.width).saturating_sub(4).max(8);
-    let mut lines = vec![Line::styled(
+    let labels: Vec<&str> = menu.entries.iter().map(|e| e.label.as_str()).collect();
+    draw_list(
+        frame,
+        area,
         "Message · 1–9 or ↑↓ Enter · Esc closes",
-        Style::default().fg(MUTED),
-    )];
-    for (index, entry) in menu.entries.iter().enumerate() {
+        &labels,
+        menu.at,
+    );
+}
+
+/// A numbered menu titled `title` at the bottom of `area`, `at` highlighted.
+pub(crate) fn draw_list(frame: &mut Frame, area: Rect, title: &str, labels: &[&str], at: usize) {
+    let width = usize::from(area.width).saturating_sub(4).max(8);
+    let mut lines = vec![Line::styled(title.to_owned(), Style::default().fg(MUTED))];
+    for (index, label) in labels.iter().enumerate() {
         let number = if index < 9 {
             format!("{} ", index + 1)
         } else {
             "  ".to_owned()
         };
-        let selected = index == menu.at;
+        let selected = index == at;
         let style = if selected {
             Style::default().fg(BLUE).add_modifier(Modifier::BOLD)
         } else {
@@ -196,7 +205,7 @@ pub(crate) fn draw(frame: &mut Frame, area: Rect, menu: &Menu) {
         lines.push(Line::from(vec![
             Span::styled(if selected { "▌" } else { " " }, Style::default().fg(BLUE)),
             Span::styled(number, Style::default().fg(MUTED)),
-            Span::styled(clip(&entry.label, width), style),
+            Span::styled(clip(label, width), style),
         ]));
     }
     let height = (lines.len() as u16 + 2).min(area.height);

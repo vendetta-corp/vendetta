@@ -232,6 +232,14 @@
       ]
     },
     {
+      "id": "chatActions",
+      "label": "The chat's actions",
+      "group": "This chat",
+      "keys": [
+        "Alt+."
+      ]
+    },
+    {
       "id": "cheatSheet",
       "label": "Keyboard shortcuts",
       "group": "Help",

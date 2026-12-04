@@ -122,6 +122,35 @@ impl App {
             .map(Pane::location)
     }
 
+    /// The team model and effort dialog for the manager whose chat `hashes`
+    /// names, over Chats; only one in this host's terminals has it here.
+    pub(super) fn chat_team_choices(&mut self, hashes: &[String], terminals: &Terminals) {
+        let found = self.panes.iter().position(|pane| {
+            pane.agents.iter().any(|agent| {
+                crate::chat::conversation_hashes(
+                    &live_key(agent.provider.as_str(), agent.pid, &agent.session_id),
+                    self.chats_own_worker(),
+                )
+                .iter()
+                .any(|hash| hashes.contains(hash))
+            })
+        });
+        match found {
+            Some(index) if self.reveal(index) => self.team_choice_dialog(terminals),
+            _ => {
+                self.error = "Its team model and effort are set where it runs: in that worker's chooser or the apps.".into()
+            }
+        }
+    }
+
+    /// A plugin's page on the Overview, opening it over Chats if it is not.
+    pub(super) fn open_plugin_page(&mut self, plugin: &str, page: &str, terminals: &Terminals) {
+        let screen = self.overview.get_or_insert_with(|| {
+            crate::pages_ui::Screen::new(terminals.clone(), false, self.wake.clone())
+        });
+        screen.open_plugin_page(plugin, page);
+    }
+
     /// Selects in the switcher the agent outside this host's terminals whose
     /// chat `hashes` names, with its screen in the preview: false when there
     /// is none, or no screen to read.
@@ -253,6 +282,14 @@ impl App {
                     self.focus = Focus::History;
                 }
             }
+            Outcome::TeamChoices {
+                conversation,
+                fleet_key,
+            } => {
+                let hashes: Vec<String> = conversation.into_iter().chain(fleet_key).collect();
+                self.chat_team_choices(&hashes, terminals);
+            }
+            Outcome::Page { plugin, page } => self.open_plugin_page(&plugin, &page, terminals),
             Outcome::Overview | Outcome::Settings => {
                 let mut screen =
                     crate::pages_ui::Screen::new(terminals.clone(), false, self.wake.clone());

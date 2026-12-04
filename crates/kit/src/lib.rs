@@ -8,6 +8,7 @@
 pub mod approval;
 pub mod carry;
 pub mod chat;
+pub mod chat_menu;
 pub mod clock;
 pub mod colors;
 pub mod commands;

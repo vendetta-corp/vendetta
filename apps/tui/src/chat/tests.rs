@@ -1429,3 +1429,146 @@ fn the_footer_keeps_its_help_key_and_the_title_counts_what_waits() {
     // t1's reply waits unread; t2's question counts as needing you instead.
     assert!(screen[0].contains("unread"), "{:?}", screen[0]);
 }
+
+#[test]
+fn alt_period_lists_the_chats_actions_and_each_acts_as_in_the_apps() {
+    let mut view = view(&fixture("sync.json")[..1]);
+    let alt_period = KeyEvent::new(KeyCode::Char('.'), KeyModifiers::ALT);
+    // A plugin's chat menu item, as the app's `ui` frame lists it.
+    view.model.apply(Incoming::Frame(
+        json!({"type": "ui", "version": 1, "contributions": [
+            {"plugin": "dashboard", "id": "pin", "slot": "chat_menu", "label": "Pin to board",
+                "on": {"action": "pin"}},
+        ]}),
+    ));
+    view.open_chat("t2");
+    view.key(alt_period);
+    let labels: Vec<String> = view
+        .chat_menu
+        .as_ref()
+        .unwrap()
+        .entries
+        .iter()
+        .map(|e| e.label.clone())
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            "Search in chat",
+            "Mute",
+            "Keep",
+            "Make Ephemeral",
+            "View terminal",
+            "Rename",
+            "Pin to board",
+            "Restart",
+            "Stop agent",
+            "Delete agent and chat"
+        ]
+    );
+    let screen = drawn(&mut view, 120, 30).join("\n");
+    assert!(screen.contains("This chat · 1–9 or ↑↓ Enter"), "{screen}");
+    // 2 mutes it as the apps do.
+    view.model.outbox.clear();
+    press(&mut view, KeyCode::Char('2'));
+    assert!(view.chat_menu.is_none());
+    let sent = view.model.outbox.clone();
+    assert!(
+        sent.iter().any(|f| f["type"] == "agents"
+            && f["action"] == "mute"
+            && f["args"] == json!({"topic": "t2", "muted": true})),
+        "{sent:?}"
+    );
+    // ↓ to the plugin's item and Enter: its ui_action, with this chat.
+    view.key(alt_period);
+    for _ in 0..6 {
+        press(&mut view, KeyCode::Down);
+    }
+    press(&mut view, KeyCode::Enter);
+    let sent = view.model.outbox.clone();
+    assert!(
+        sent.iter().any(|f| f["type"] == "ui_action"
+            && f["plugin"] == "dashboard"
+            && f["node"] == "pin"
+            && f["context"] == json!({"topic": "t2"})),
+        "{sent:?}"
+    );
+    // Its reply's notice shows, and a page it names opens.
+    let request = sent.last().unwrap()["request"].clone();
+    view.model.apply(Incoming::Frame(
+        json!({"type": "ui_action_result", "request": request,
+        "ok": true, "notice": "Pinned", "on": {"page": "board"}}),
+    ));
+    assert_eq!(
+        view.model.toast.as_ref().map(|t| t.0.as_str()),
+        Some("Pinned")
+    );
+    assert_eq!(
+        view.take_follow(),
+        Some(("dashboard".into(), "board".into()))
+    );
+    // Delete asks first; Esc closes the menu untouched.
+    view.key(alt_period);
+    press(&mut view, KeyCode::End);
+    press(&mut view, KeyCode::Enter);
+    assert!(matches!(view.dialog, Some(Dialog::Delete { .. })));
+    press(&mut view, KeyCode::Esc);
+    view.key(alt_period);
+    press(&mut view, KeyCode::Esc);
+    assert!(view.chat_menu.is_none() && view.dialog.is_none());
+}
+
+#[test]
+fn the_masters_and_a_running_managers_menus_differ_as_the_apps() {
+    let mut view = view(&fixture("sync.json")[..1]);
+    let alt_period = KeyEvent::new(KeyCode::Char('.'), KeyModifiers::ALT);
+    view.open_chat("t0");
+    view.key(alt_period);
+    let master: Vec<String> = view
+        .chat_menu
+        .take()
+        .unwrap()
+        .entries
+        .into_iter()
+        .map(|e| e.label)
+        .collect();
+    for never in ["Keep", "Rename", "Delete agent and chat", "Make Ephemeral"] {
+        assert!(!master.iter().any(|l| l == never), "{never}: {master:?}");
+    }
+    // A running manager: Interrupt first, its team's model, and Stop Managing.
+    view.model.chat.state.topics.get_mut("t1").unwrap().manager = true;
+    view.open_chat("t1");
+    view.key(alt_period);
+    let menu = view.chat_menu.take().unwrap();
+    let labels: Vec<String> = menu.entries.iter().map(|e| e.label.clone()).collect();
+    assert_eq!(labels[1], "Interrupt", "{labels:?}");
+    assert!(
+        labels.iter().any(|l| l == "Team model & effort…")
+            && labels.iter().any(|l| l == "Stop Managing")
+    );
+    // Team model & effort is the switcher's dialog, for this agent.
+    view.chat_menu = Some(menu);
+    let at = labels
+        .iter()
+        .position(|l| *l == "Team model & effort…")
+        .unwrap();
+    view.chat_menu.as_mut().unwrap().at = at;
+    assert!(matches!(
+        press(&mut view, KeyCode::Enter),
+        Outcome::TeamChoices { .. }
+    ));
+    // Stop Managing asks, then releases the team.
+    view.key(alt_period);
+    let at = labels.iter().position(|l| *l == "Stop Managing").unwrap();
+    view.chat_menu.as_mut().unwrap().at = at;
+    press(&mut view, KeyCode::Enter);
+    assert!(matches!(view.dialog, Some(Dialog::Confirm { .. })));
+    view.model.outbox.clear();
+    press(&mut view, KeyCode::Enter);
+    let sent = view.model.outbox.clone();
+    assert!(
+        sent.iter()
+            .any(|f| f["action"] == "release" && f["args"] == json!({"topics": ["t1"]})),
+        "{sent:?}"
+    );
+}

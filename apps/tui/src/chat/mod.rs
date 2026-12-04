@@ -7,6 +7,7 @@ pub(crate) mod actions;
 pub(crate) mod attach;
 mod attaching;
 pub(crate) mod cards;
+pub(crate) mod chat_actions;
 pub(crate) mod composer;
 mod drafts;
 pub(crate) mod editor;
@@ -73,6 +74,15 @@ enum Dialog {
         topic: String,
     },
     Queue(queue::QueueDialog),
+    /// A chat menu action that asks first: its words, then the request.
+    Confirm {
+        topic: String,
+        title: String,
+        body: String,
+        action: &'static str,
+        args: serde_json::Value,
+        done: String,
+    },
 }
 
 /// What the chooser does for a key the view handed back.
@@ -104,6 +114,17 @@ pub(crate) enum Outcome {
     /// A key of the list's, which the preview's chat has none of: the
     /// Chats view takes it.
     ToChats(KeyEvent),
+    /// The team model and effort of the agent this chat is, as the
+    /// switcher's dialog sets them.
+    TeamChoices {
+        conversation: Option<String>,
+        fleet_key: Option<String>,
+    },
+    /// A plugin's page, on the Overview.
+    Page {
+        plugin: String,
+        page: String,
+    },
 }
 
 enum Start {
@@ -199,6 +220,8 @@ pub(crate) struct ChatView {
     help_scroll: usize,
     /// A message's actions (`.`), its full text, and find in the chat.
     menu: Option<actions::Menu>,
+    /// The open chat's actions, Alt+.
+    chat_menu: Option<chat_actions::Menu>,
     reader: Option<reader::Reader>,
     find: Option<find::Find>,
     /// A message to scroll to and select once the transcript is drawn.
@@ -326,6 +349,7 @@ impl ChatView {
             help: false,
             help_scroll: 0,
             menu: None,
+            chat_menu: None,
             reader: None,
             find: None,
             reveal: None,
@@ -748,6 +772,9 @@ impl ChatView {
             self.dialog_key(key);
             return Outcome::Stay;
         }
+        if self.chat_menu.is_some() {
+            return self.chat_menu_key(key);
+        }
         if self.reading_key(key) {
             return Outcome::Stay;
         }
@@ -1005,6 +1032,7 @@ impl ChatView {
             }
             ChatAction::ToggleView => return Outcome::Hide,
             ChatAction::OpenPane => return self.terminal(),
+            ChatAction::ChatActions => self.open_chat_menu(),
             ChatAction::Switcher => return Outcome::Switcher,
             ChatAction::SelectPrevious | ChatAction::SelectNext => {
                 let by = if action == ChatAction::SelectNext {
@@ -1704,11 +1732,28 @@ impl ChatView {
                 self.dialog = None;
                 self.model.stop(&topic);
             }
+            Dialog::Confirm { .. } if confirm || key.code == KeyCode::Char('y') => {
+                if let Some(Dialog::Confirm {
+                    topic,
+                    action,
+                    args,
+                    done,
+                    ..
+                }) = self.dialog.take()
+                {
+                    self.model.agent_action(&topic, action, args, &done);
+                }
+            }
             _ => {}
         }
     }
 
     /// The open chat's terminal pane, for Ctrl+O.
+    /// A plugin page an action's result asked to show, once.
+    pub(crate) fn take_follow(&mut self) -> Option<(String, String)> {
+        self.model.follow.take()
+    }
+
     pub(crate) fn terminal(&self) -> Outcome {
         let Some(topic) = self.open() else {
             return Outcome::Stay;
@@ -2543,6 +2588,11 @@ impl ChatView {
                     true,
                 )
             }
+            Dialog::Confirm { title, body, .. } => (
+                title.as_str(),
+                format!("{body}\n\nEnter or y confirm · Esc cancel"),
+                true,
+            ),
             Dialog::Stop { topic } => {
                 let name = self
                     .model

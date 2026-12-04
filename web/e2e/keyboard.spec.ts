@@ -81,6 +81,22 @@ test.describe("on a computer", () => {
     await expect(field(page)).toBeFocused();
   });
 
+  test("Alt+. opens the chat's actions from the message box; arrows move, Escape closes", async ({ page }) => {
+    await open(page, "#/topic/t4");
+    await page.keyboard.press("Enter");
+    await expect(field(page)).toBeFocused();
+    await page.keyboard.press("Alt+Period");
+    const menu = page.locator(".menu-layer [role=menu]");
+    await expect(menu.getByRole("menuitem", { name: /Mute/ })).toBeVisible();
+    const first = menu.locator("[role=menuitem]:not(:disabled)").first();
+    await expect(first).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(first).not.toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".menu-layer")).toHaveCount(0);
+    await expect(page).toHaveURL(/#\/topic\/t4$/);
+  });
+
   test("Backspace and Alt+← go back: out of a project in the list first, then off the screen", async ({ page }) => {
     await open(page, "#/settings");
     await page.keyboard.press("Backspace");

@@ -2040,6 +2040,11 @@ impl Screen {
         self.show(plugin, page);
     }
 
+    /// A plugin's page, as a plugin action or its letter opens it.
+    pub(crate) fn open_plugin_page(&mut self, plugin: &str, page: &str) {
+        self.open_page(plugin, page);
+    }
+
     /// The Settings tab, as the kit's `settings` key opens it: its rows fill
     /// in once the plugins are read.
     pub(crate) fn open_settings(&mut self) {
