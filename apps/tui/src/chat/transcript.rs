@@ -1,6 +1,7 @@
 //! An open chat's transcript as terminal lines: the kit's rows
 //! (`rows::chat_rows`) drawn with a two-column gutter that marks the
-//! selected message. The owner's own messages sit right with their receipt;
+//! selected message. The owner's own messages sit left, under You and their
+//! receipt, on a raised block;
 //! replies are Markdown; in-between responses fold to one line; origins,
 //! notes, Progress, alerts, timers, media, and cards are drawn as the apps
 //! word them; the running turn ends in its working row.
@@ -373,7 +374,7 @@ impl Drawing<'_> {
                 Span::styled(format!(" · {}", time(message.ts)), dim()),
             ]);
         }
-        self.reply_quote(message, false);
+        self.reply_quote(message);
         if message.is_thinking {
             self.lines.push(Line::styled("✻ Thinking", dim()));
             let lines = markdown_lines(&message.text, self.width as u16);
@@ -566,7 +567,7 @@ impl Drawing<'_> {
     }
 
     /// The message it replies to, as a quiet line above it.
-    fn reply_quote(&mut self, message: &Message, right: bool) {
+    fn reply_quote(&mut self, message: &Message) {
         let quoted = if let Some(target) = &message.reply_to {
             self.all
                 .iter()
@@ -580,48 +581,13 @@ impl Drawing<'_> {
         };
         let room = self.width.saturating_sub(4);
         let line = format!("↱ {}", clip(&quoted, room));
-        let pad = if right {
-            self.width
-                .saturating_sub(spans_width(&[Span::raw(line.clone())]))
-        } else {
-            0
-        };
-        self.lines.push(Line::from(vec![
-            Span::raw(" ".repeat(pad)),
-            Span::styled(line, dim()),
-        ]));
+        self.lines.push(Line::styled(line, dim()));
     }
 
-    /// The owner's own message: on the right, on a raised block one column
-    /// wider each side than its text, then its time and what became of it.
+    /// The owner's own message, on the left as a reply is: "You", its time,
+    /// and what became of it above, then its text on a raised block one
+    /// column wider each side than the text.
     fn own(&mut self, message: &Message) {
-        let bubble = (self.width * 4 / 5).max(16).min(self.width);
-        self.reply_quote(message, true);
-        let start = self.lines.len();
-        self.content(message, bubble.saturating_sub(2).max(1));
-        let right = |line: Line<'static>, width: usize| {
-            let pad = width.saturating_sub(line.width());
-            let mut spans = vec![Span::raw(" ".repeat(pad))];
-            spans.extend(line.spans);
-            Line::from(spans)
-        };
-        let body: Vec<Line<'static>> = self.lines.drain(start..).collect();
-        let text = body.iter().map(Line::width).max().unwrap_or(0);
-        let block = Style::default().bg(RAISED);
-        for line in body {
-            // Lines keep their left edge: the block sits right.
-            let fill = text.saturating_sub(line.width());
-            let mut spans = vec![
-                Span::raw(" ".repeat(self.width.saturating_sub(text + 2))),
-                Span::styled(" ", block),
-            ];
-            spans.extend(line.spans.into_iter().map(|span| {
-                let style = Style::default().fg(FG).patch(line.style).patch(span.style);
-                span.style(style.bg(RAISED))
-            }));
-            spans.push(Span::styled(" ".repeat(fill + 1), block));
-            self.lines.push(Line::from(spans));
-        }
         let mut meta = vec![
             Span::styled(
                 "You",
@@ -631,18 +597,32 @@ impl Drawing<'_> {
         ];
         let (mark, reason) = receipt(message);
         meta.extend(mark);
-        let mut lines = wrap(&meta, self.width, Vec::new(), Vec::new());
+        let lines = wrap(&meta, self.width, Vec::new(), Vec::new());
+        self.lines.extend(lines);
         if let Some(reason) = reason {
-            lines.extend(wrap(
+            let lines = wrap(
                 &[Span::styled(reason, dim())],
                 self.width,
                 Vec::new(),
                 Vec::new(),
-            ));
+            );
+            self.lines.extend(lines);
         }
-        for line in lines {
-            let line = right(line, self.width);
-            self.lines.push(line);
+        self.reply_quote(message);
+        let start = self.lines.len();
+        self.content(message, self.width.saturating_sub(2).max(1));
+        let body: Vec<Line<'static>> = self.lines.drain(start..).collect();
+        let text = body.iter().map(Line::width).max().unwrap_or(0);
+        let block = Style::default().bg(RAISED);
+        for line in body {
+            let fill = text.saturating_sub(line.width());
+            let mut spans = vec![Span::styled(" ", block)];
+            spans.extend(line.spans.into_iter().map(|span| {
+                let style = Style::default().fg(FG).patch(line.style).patch(span.style);
+                span.style(style.bg(RAISED))
+            }));
+            spans.push(Span::styled(" ".repeat(fill + 1), block));
+            self.lines.push(Line::from(spans));
         }
     }
 
