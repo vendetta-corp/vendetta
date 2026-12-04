@@ -2168,8 +2168,9 @@ impl Router {
     pub(crate) fn call(&mut self, name: &str, args: Value) -> Result<Value> {
         self.active()?;
         // A call that may change the worker is an effect: what led to it is
-        // written first. Reads skip the write.
-        if !is_observation(name) {
+        // written first. Reads skip the write, as does settling the Master's
+        // start, which nothing written leads to.
+        if !is_observation(name) && name != "confirm_master_start" {
             self.commit_durable()?;
         }
         match self.control.call(name, args) {

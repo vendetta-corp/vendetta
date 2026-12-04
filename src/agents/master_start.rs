@@ -331,6 +331,11 @@ impl Guard {
         Ok(guard)
     }
 
+    /// No launch receipt waits: [`Guard::confirm`] would change nothing.
+    pub(crate) fn settled(&self) -> Result<bool> {
+        Ok(self.receipt()?.is_none())
+    }
+
     pub(super) fn pending(&self) -> Result<bool> {
         Ok(self.dir.join("intent.json").try_exists()?)
     }

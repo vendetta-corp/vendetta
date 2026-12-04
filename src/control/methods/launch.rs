@@ -128,6 +128,11 @@ fn confirm_master_start(control: &mut Control, _name: &str, arguments: Value) ->
     let args: ConfirmMasterStart = serde_json::from_value(arguments)?;
     let guard =
         crate::agents::master_start::Guard::acquire(control.terminals.socket(), &args.project)?;
+    // Most sends find their Master's start long settled: nothing to confirm, and
+    // `send_message` makes its own checks.
+    if guard.settled()? {
+        return Ok(serde_json::to_value(Confirmed { confirmed: true })?);
+    }
     let (id, pane) = control
         .master_candidate(&args.project)?
         .context("Master disappeared before startup confirmation")?;
