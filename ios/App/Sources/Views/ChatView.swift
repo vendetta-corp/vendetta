@@ -1378,9 +1378,9 @@ final class PullTracker {
         observation = scroll.observe(\.contentOffset, options: [.new]) { [weak self] scroll, _ in
             MainActor.assumeIsolated { self?.update(scroll) }
         }
-        sizeObservation = scroll.observe(\.contentSize, options: [.old, .new]) { [weak self] scroll, change in
-            guard let old = change.oldValue?.height, let new = change.newValue?.height, new != old else { return }
-            MainActor.assumeIsolated { self?.keepPlace(scroll, added: new - old) }
+        knownHeight = scroll.contentSize.height
+        sizeObservation = scroll.observe(\.contentSize, options: [.old, .new]) { [weak self] scroll, _ in
+            MainActor.assumeIsolated { self?.sized(scroll) }
         }
         // The bars below, the keyboard and the window move the end too.
         insetObservation = scroll.observe(\.contentInset, options: [.old, .new]) { [weak self] scroll, change in
@@ -1391,6 +1391,18 @@ final class PullTracker {
             guard change.oldValue?.height != change.newValue?.height else { return }
             MainActor.assumeIsolated { self?.keepPlace(scroll, added: 0) }
         }
+    }
+
+    /// The content's height as last taken in. A phone's UIKit moved the offset as
+    /// it set a new size, before the size's observer heard of it (CI run 995):
+    /// whichever observer sees a new size first takes it in, once.
+    @ObservationIgnored private var knownHeight: CGFloat?
+
+    private func sized(_ scroll: UIScrollView) {
+        let new = scroll.contentSize.height
+        let added = new - (knownHeight ?? new)
+        knownHeight = new
+        if added != 0 { keepPlace(scroll, added: added) }
     }
 
     /// The row the reader opens or closes grows or shrinks below what shows;
@@ -1651,6 +1663,7 @@ final class PullTracker {
     }
 
     private func update(_ scroll: UIScrollView) {
+        if let knownHeight, scroll.contentSize.height != knownHeight { return sized(scroll) }
         settled()
         // Moving it there reported its own update. Following, nothing rests past
         // the end, as a scroll to an end that has since moved up would leave it.
