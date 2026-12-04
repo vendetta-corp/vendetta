@@ -414,6 +414,7 @@ tracks that call it.
     `not_supported`, as are `save_command` and `load_command`.
   - A host's seed is rewritten without its enrollment once `hosts` sees
     `/var/lib/vendetta/enrolled`; the record never holds the code.
+  - The VMM and passt are found on `PATH` only; naming them in `[vms]` is #111.
 
 ### D. Core
 
