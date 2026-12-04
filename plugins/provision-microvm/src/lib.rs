@@ -283,8 +283,30 @@ impl<'a> Vms<'a> {
                 json!(volume::labels(&self.layout, &name)?.map(|labels| VolumeInfo { labels }))
             }
             Request::VolumeRemove { name } => {
+                let serial = volume::serial(&name);
+                for (vm, machine) in self.machines()? {
+                    ensure!(
+                        !machine.disks.iter().any(|disk| disk.serial == serial),
+                        "Volume {name} is in use by {vm}"
+                    );
+                }
                 volume::remove(&self.layout, &name)?;
                 null()
+            }
+            Request::ImageRemove { reference } => {
+                let images = self.images()?;
+                let found: Option<ImageInfo> = serde_json::from_value(images.call(
+                    Request::Image {
+                        reference: reference.clone(),
+                    },
+                    self.left(),
+                )?)?;
+                if let Some(found) = found {
+                    for (vm, machine) in self.machines()? {
+                        ensure!(machine.image != found.id, "{reference} is in use by {vm}");
+                    }
+                }
+                images.call(Request::ImageRemove { reference }, self.left())?
             }
             Request::RunOnce {
                 image,
@@ -300,7 +322,6 @@ impl<'a> Vms<'a> {
             request @ (Request::Image { .. }
             | Request::ImageLabel { .. }
             | Request::ImageTag { .. }
-            | Request::ImageRemove { .. }
             | Request::Images
             | Request::RunOnce { .. }
             | Request::PullCommand { .. }) => self.images()?.call(request, self.left())?,
@@ -574,6 +595,15 @@ impl<'a> Vms<'a> {
         let ran = ran?;
         removed?;
         Ok(ran)
+    }
+
+    /// Every VM in the folder, of any kind, by name.
+    fn machines(&self) -> Result<Vec<(String, Machine)>> {
+        let mut machines = Vec::new();
+        for kind in [Kind::Sandbox, Kind::Host, Kind::Once] {
+            machines.extend(Machine::all(&self.layout, kind)?);
+        }
+        Ok(machines)
     }
 
     /// The running VM that has all of `volumes` at their paths; none when
