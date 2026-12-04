@@ -1052,9 +1052,48 @@ fn a_launchd_jobs_pid_is_its_own_never_a_nested_sections() {
 }
 
 #[test]
+fn a_harness_answer_is_taken_and_watched_between_agent_scans() {
+    let key = "vendetta:process:v1/test-resolve-pending";
+    let path = PathBuf::from("/tmp/vt-resolve-pending/sessions/a.jsonl");
+    LOCATING
+        .lock()
+        .unwrap()
+        .get_or_insert_with(HashMap::new)
+        .insert(key.into(), ("s".into(), Some(Some(path.clone()))));
+    let mut observed = Observed::default();
+    observed.transcripts.insert(
+        key.into(),
+        Transcript {
+            session_id: "s".into(),
+            provider: "omp".into(),
+            path: None,
+            // Just looked up: only the answer, no new lookup.
+            resolved: Instant::now(),
+            state: "running".into(),
+            stamp: None,
+        },
+    );
+    resolve_pending(&mut observed);
+    assert_eq!(
+        observed.transcripts[key].path.as_deref(),
+        Some(path.as_path())
+    );
+    assert!(observed.watched().contains(path.parent().unwrap()));
+    // Taken once: the answer is gone from the harness's queue.
+    assert!(
+        !LOCATING
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|locating| locating.contains_key(key))
+    );
+}
+
+#[test]
 fn a_missing_transcript_is_looked_up_again_when_its_turn_starts() {
     let looked = |state: &str, ago: Duration| Transcript {
         session_id: "s".into(),
+        provider: "omp".into(),
         path: None,
         resolved: Instant::now() - ago,
         state: state.into(),

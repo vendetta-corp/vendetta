@@ -216,6 +216,23 @@ class Pane:
         wait(check, lambda: f'{description}\n--- screen ---\n{self.screen()}', timeout_ms)
         return found[0]
 
+    def settled(self, predicate, description, timeout_ms=SCREEN_MS):
+        """The screen once `predicate` holds for it and two captures 100 ms apart
+        agree: one capture can hold a redraw half done."""
+        found = []
+
+        def check():
+            first = self.screen()
+            if not predicate(first):
+                return False
+            time.sleep(.1)
+            if self.screen() != first:
+                return False
+            found.append(first)
+            return True
+        wait(check, lambda: f'{description}\n--- screen ---\n{self.screen()}', timeout_ms)
+        return found[0]
+
     def shows(self, *words, description=None):
         return self.until(lambda text: all(word in text for word in words),
                           description or f'The screen never showed {words}')
@@ -631,8 +648,15 @@ def main():
 
         # Ctrl+g: Chats pairs with the app plugin through the worker, once.
         pane.keys('C-g')
-        listed = pane.shows('Planner', 'Errands', 'garden', 'Chats',
-                            description='Chats did not list both agents under their groups')
+        def grouped(text):
+            """Each agent within three lines under its group's heading."""
+            lines = text.splitlines()
+            def under(group, name):
+                heads = [i for i, line in enumerate(lines) if group(line) and name not in line]
+                return any(any(name in line for line in lines[i + 1:i + 4]) for i in heads)
+            return (under(lambda line: re.search(r'\bgarden\b', line), 'Planner')
+                    and under(lambda line: re.search(r'\bChats\b', line) and 'VENDETTA' not in line, 'Errands'))
+        listed = pane.settled(grouped, 'Chats did not list both agents under their groups')
         device = state / 'vendetta' / 'tui-app.json'
         wait(device.exists, 'The chooser kept no pairing')
         assert stat.S_IMODE(device.stat().st_mode) == 0o600, oct(device.stat().st_mode)
@@ -641,11 +665,6 @@ def main():
         devices = json.loads((state / 'vendetta/notifications/app-devices.json').read_text())['devices']
         assert [d['name'] for d in devices if d['name'].startswith('Terminal on ')], devices
         lines = listed.splitlines()
-        group = next(i for i, line in enumerate(lines) if re.search(r'\bgarden\b', line) and 'Planner' not in line)
-        assert any('Planner' in line for line in lines[group + 1:group + 4]), listed
-        chats = next(i for i, line in enumerate(lines) if re.search(r'\bChats\b', line) and 'Errands' not in line
-                     and 'VENDETTA' not in line)
-        assert any('Errands' in line for line in lines[chats + 1:chats + 4]), listed
         print('PASS Ctrl+g pairs through the worker as "Terminal on HOST", keeps the token 0600, '
               'and lists the project\'s and Chats\' agents under their groups')
 
@@ -698,8 +717,11 @@ def main():
         def clocks(text):
             return re.findall(r'Working · (\d+s)', text)
         first = pane.until(lambda text: clocks(text), 'The transcript showed no working clock')
+        seen = time.monotonic()
         pane.until(lambda text: clocks(text) and all(a != b for a, b in zip(clocks(text), clocks(first))),
                    f'A Working clock stayed at {clocks(first)}', timeout_ms=2500)
+        print(f'TIMING the working clock changed {round((time.monotonic() - seen) * 1000)} ms after first seen',
+              flush=True)
         mark = time.monotonic()
         (fixtures / f'say-{planner["pid"]}').write_text('Seedlings are in.')
         replied = timed(pane, observer, mark, lambda text: 'Seedlings are in.' in text,
@@ -905,7 +927,8 @@ def main():
                 pane.keys('Up')
                 # Each move draws before the next is read.
                 pane.until(lambda text: text != before, 'Up did not move the selection')
-            pane.until(selected, f'{name} was never selected')
+            # Settled: a half-drawn screen can show the marker on a line it is leaving.
+            pane.settled(selected, f'{name} was never selected')
             pane.keys('Enter')
             wait(lambda: opener_log.exists() and len(opener_log.read_text().splitlines()) == count,
                  lambda: f'Enter did not open {name}: {opener_log.read_text() if opener_log.exists() else None}')
