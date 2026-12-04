@@ -56,7 +56,9 @@ These rules are the owner's (2026-11-28): change them only when asked.
   `unwrap_keys`, `KEY_ARGS`); a listing's entries pass through as written, keys
   wrapped by `WRAPPING`.
 - Each worker checks its caller first as for its sandboxes' agents (`OWNER_ONLY`,
-  `origin_for_sandbox` for prompts), since the other runs the call as its owner's.
+  `origin_for_sandbox` for prompts), since the other runs the call as its owner's. An
+  origin relayed over the coordinator's or a sandbox's link was decided by the relay and
+  is kept, for a host's sandboxes as for its own agents (`relays_decided_origins`).
 
 ## Stopping
 
