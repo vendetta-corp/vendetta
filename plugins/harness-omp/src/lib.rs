@@ -261,7 +261,7 @@ impl Plugin for Omp {
             }
     }
     fn turn_event(&self, value: &Value, offset: u64) -> TurnEvent {
-        records::turn_event(value, offset)
+        records::turn_event(value, offset, "omp")
     }
     fn progress_blocks<'v>(&self, value: &'v Value) -> Option<ProgressBlocks<'v>> {
         records::progress_blocks(value)

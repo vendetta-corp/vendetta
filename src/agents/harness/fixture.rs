@@ -24,6 +24,7 @@ use vendetta_harness::{
     ResumeTarget, SessionLayout, TurnEvent, Unattended, complete_line, fallback_id,
     header_identity, owned, resume_from_file, safe_session_id,
 };
+use vendetta_omp_records as omp;
 use vendetta_protocol::{
     Capability, Declaration, Detect, HarnessIcon, MAX_MESSAGE_ID_BYTES, MessageImage, PaneTitle,
     ProviderId, Services, TitleStep,
@@ -282,88 +283,40 @@ impl Plugin for Fixture {
         (live, builtins.chain(reported).collect())
     }
     fn local_root(&self, transcript: &Path) -> Option<PathBuf> {
-        transcript
-            .extension()
-            .is_some_and(|extension| extension == "jsonl")
-            .then(|| transcript.with_extension("").join("local"))
+        omp::local_root(transcript)
     }
     fn final_text_blocks<'v>(&self, value: &'v Value) -> (&'v Value, &'static str) {
         (&value["message"]["content"], "text")
     }
     fn is_user_input(&self, value: &Value) -> bool {
-        user(value)
+        omp::user(value)
     }
     fn reminder_content<'v>(&self, value: &'v Value) -> Option<&'v Value> {
-        user(value).then(|| &value["message"]["content"])
+        omp::reminder_content(value)
     }
     fn is_final_record(&self, value: &Value) -> bool {
-        completed(&value["message"])
+        omp::is_final(value)
     }
     fn turn_event(&self, value: &Value, offset: u64) -> TurnEvent {
-        if value["type"] != "message" {
-            TurnEvent::None
-        } else if user(value) {
-            TurnEvent::Opened(format!("fixture-user-{offset:016x}"))
-        } else if completed(&value["message"]) {
-            TurnEvent::Closed
-        } else {
-            TurnEvent::None
-        }
+        omp::turn_event(value, offset, ID)
     }
     fn progress_blocks<'v>(&self, value: &'v Value) -> Option<ProgressBlocks<'v>> {
-        if value["type"] != "message" {
-            return None;
-        }
-        let message = &value["message"];
-        let blocks = message["content"].as_array()?;
-        if message["role"] != "assistant"
-            || matches!(message["stopReason"].as_str(), Some("error" | "aborted"))
-        {
-            return None;
-        }
-        let completed = completed(message);
-        let commentary = !completed
-            && (message["stopReason"] == "toolUse"
-                || blocks.iter().any(|block| block["type"] == "toolCall"));
-        (completed || commentary).then_some(ProgressBlocks {
-            blocks,
-            text_type: "text",
-            thinking_type: "thinking",
-            thinking_field: "thinking",
-            commentary,
-        })
+        omp::progress_blocks(value)
     }
     fn calls<'v>(&self, value: &'v Value) -> Vec<(Option<&'v str>, &'v str, &'v Value)> {
-        tool_calls(value)
-            .filter_map(|block| {
-                let input = if block["intent"].is_string() {
-                    &block["intent"]
-                } else {
-                    &block["arguments"]
-                };
-                Some((block["id"].as_str(), block["name"].as_str()?, input))
-            })
-            .collect()
+        omp::calls(value)
     }
     fn result_ids<'v>(&self, value: &'v Value) -> Vec<&'v str> {
-        if !self.is_tool_result(value) {
-            return Vec::new();
-        }
-        value["message"]["toolCallId"]
-            .as_str()
-            .into_iter()
-            .collect()
+        omp::result_ids(value)
     }
     fn call_inputs<'v>(&self, value: &'v Value) -> Vec<(&'v str, &'v Value)> {
-        tool_calls(value)
-            .filter_map(|block| Some((block["id"].as_str()?, &block["arguments"])))
-            .collect()
+        omp::call_inputs(value)
     }
     fn is_tool_result(&self, value: &Value) -> bool {
-        value["type"] == "message" && value["message"]["role"] == "toolResult"
+        omp::is_tool_result(value)
     }
     fn parse_final(&self, value: &Value, context: &ParseContext<'_>) -> Result<Option<Message>> {
-        if value["type"] != "message" || !completed(&value["message"]) {
+        if value["type"] != "message" || !omp::is_final(value) {
             return Ok(None);
         }
         content(value, context, true)
@@ -417,27 +370,6 @@ impl vendetta_harness::UsageRecords for Usage {
             ..Default::default()
         }
     }
-}
-
-fn user(value: &Value) -> bool {
-    value["type"] == "message"
-        && value["message"]["role"] == "user"
-        && value["message"]["synthetic"] != true
-}
-
-fn completed(message: &Value) -> bool {
-    message["role"] == "assistant"
-        && matches!(message["stopReason"].as_str(), Some("stop" | "length"))
-}
-
-fn tool_calls(value: &Value) -> impl Iterator<Item = &Value> {
-    let assistant = value["type"] == "message" && value["message"]["role"] == "assistant";
-    value["message"]["content"]
-        .as_array()
-        .filter(|_| assistant)
-        .into_iter()
-        .flatten()
-        .filter(|block| block["type"] == "toolCall")
 }
 
 /// A record's text (for a final) and its inline images; a tool result's
