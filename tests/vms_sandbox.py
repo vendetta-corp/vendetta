@@ -54,12 +54,13 @@ def preflight(kind):
 
 
 def runtime_folder(path):
-    """A runtime folder of the test's own, with the user manager's sockets linked in: the
-    micro VM provisioner runs each VM as a systemd user service, and `systemctl --user`
-    reaches the manager through `systemd/private`."""
+    """A runtime folder of the test's own, with the user's managers linked in: the micro VM
+    provisioner runs each VM as a systemd user service (`systemctl --user` reaches it through
+    `systemd/private`), and the full VM's is libvirt's session, whose socket is under
+    `libvirt`; without it, virsh would start a session of its own here."""
     path.mkdir(mode=0o700)
     real = Path(os.environ.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}')
-    for name in ('bus', 'systemd'):
+    for name in ('bus', 'systemd', 'libvirt'):
         if (real / name).exists():
             (path / name).symlink_to((real / name).resolve())
     return path
@@ -200,7 +201,13 @@ listen = "{relay_socket}"
             wait(lambda: entry().get('state') == 'running', lambda: f'the VM sandbox to link: {entry()}', timeout=120)
             assert entry()['runtime'] == kind and entry()['image_current'], entry()
 
-            control.call('create_agent', {'project': name, 'provider': 'claude', 'cwd': str(repo)}, timeout=240)
+            # The link is up before the sandbox's own terminal is: until then, create_agent is refused.
+            def created():
+                frame = control.receive(control.send('create_agent', {
+                    'project': name, 'provider': 'claude', 'cwd': str(repo)}), 240)
+                assert 'tmux terminal is not running' in (frame.get('error') or '') or frame.get('error') is None, frame
+                return frame.get('error') is None
+            wait(created, 'the sandbox\'s terminal to take create_agent', timeout=60)
             agent = wait(lambda: next((a for a in sandbox_agents(control) if a['state'] == 'idle'), None),
                          lambda: f'the VM sandbox\'s agent to idle: {control.call("list_agents")["agents"]}',
                          timeout=180)
