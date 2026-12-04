@@ -51,6 +51,9 @@ read-only screen and chat).
   conversation, wherever it runs. Restart asks first, and again with force when refused
   as busy (`Model::force_restart`). Pins are per device (remembered `chat_pins`), as the
   apps keep theirs; a picture file goes as it is, refused past the server's limits.
+  Usage & context (`usage.rs`) reads `agents info` at once and every 10 s while it shows
+  (`Model::infos`, a read never a toast), and offers `set_choice` where the harness has
+  `changes_model_live` and the chat is neither ended, shared, nor a sandbox's.
 - A plugin page's letter (`nav.rs`, the kit's `nav_letters`) skips every plain letter a
   Chats key takes (`ChatKeys::taken_letters`), opens the page on the Overview, and is kept
   in the chooser's remembered choices (`nav_letters`); detached tests never write it. The

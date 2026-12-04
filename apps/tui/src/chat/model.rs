@@ -73,6 +73,19 @@ pub(crate) enum Pending {
     Restart(String),
     /// A plugin's item in the chat menu: the chat, the plugin.
     Plugin(String, String),
+    /// Usage & context's read of a chat's agent.
+    Info(String),
+    /// A running agent's new model or effort: the chat, its provider.
+    Choice(String, String),
+}
+
+/// Usage & context for one chat.
+#[derive(Default)]
+pub(crate) struct Info {
+    pub read: Option<(super::usage::Info, i64)>,
+    pub error: Option<String>,
+    /// When the last read went.
+    pub asked_ms: i64,
 }
 
 struct Request {
@@ -106,6 +119,9 @@ pub(crate) struct Model {
     /// Chats pinned first in the list, in pin order, as the apps keep them
     /// per device.
     pub pins: Vec<String>,
+    /// Usage & context by chat: the last reply read and when, and why the
+    /// last read failed.
+    pub infos: HashMap<String, Info>,
     /// A plugin page an action's result asked to open: plugin, page.
     pub follow: Option<(String, String)>,
     /// The chat whose restart the worker refused as busy: the view asks
@@ -183,6 +199,7 @@ impl Model {
             tasks: Vec::new(),
             contributions: Vec::new(),
             pins: Vec::new(),
+            infos: HashMap::new(),
             follow: None,
             force_restart: None,
             tasks_asked: false,
@@ -681,6 +698,34 @@ impl Model {
             {
                 self.force_restart = Some(topic.clone());
             }
+            (Pending::Info(topic), Ok(value)) => {
+                let entry = self.infos.entry(topic.clone()).or_default();
+                match super::usage::parse(&value) {
+                    Some(info) => {
+                        entry.read = Some((info, super::now_ms()));
+                        entry.error = None;
+                    }
+                    None => {
+                        entry.error = Some("The server sent usage this client cannot read".into())
+                    }
+                }
+            }
+            // A read: the view says why, never a toast.
+            (Pending::Info(topic), Err(message)) => {
+                self.infos.entry(topic.clone()).or_default().error = Some(message);
+            }
+            (Pending::Choice(topic, provider), Ok(value)) => {
+                self.toast = Some(match super::usage::summary(&value, provider) {
+                    Some(text) => (text, false),
+                    None => (
+                        "The server's answer could not be read; the model may have changed.".into(),
+                        true,
+                    ),
+                });
+                // The figures as it runs now.
+                let topic = topic.clone();
+                self.read_info(&topic);
+            }
             (_, Err(message)) => self.toast = Some((message, true)),
         }
         let topic = topic_of(&request.kind);
@@ -822,6 +867,37 @@ impl Model {
             Pending::Interrupt(topic.to_owned()),
             json!({"type": "agents", "action": "interrupt", "args": {"topic": topic}}),
             true,
+        );
+    }
+
+    /// Reads what a chat's agent's records say of it, unless a read is out.
+    pub(crate) fn read_info(&mut self, topic: &str) {
+        let asking = Pending::Info(topic.to_owned());
+        if self.requests.values().any(|r| r.kind == asking) {
+            return;
+        }
+        self.infos.entry(topic.to_owned()).or_default().asked_ms = super::now_ms();
+        self.request(
+            asking,
+            json!({"type": "agents", "action": "info", "args": {"topic": topic}}),
+            false,
+        );
+    }
+
+    /// Moves a chat's running agent to another model or effort, sending only
+    /// the part chosen; never sent again.
+    pub(crate) fn set_choice(&mut self, topic: &str, provider: &str, model: &str, effort: &str) {
+        let mut args = json!({"topic": topic});
+        if !model.trim().is_empty() {
+            args["model"] = json!(model.trim());
+        }
+        if !effort.is_empty() {
+            args["effort"] = json!(effort);
+        }
+        self.request(
+            Pending::Choice(topic.to_owned(), provider.to_owned()),
+            json!({"type": "agents", "action": "set_choice", "args": args}),
+            false,
         );
     }
 
@@ -1046,7 +1122,9 @@ fn topic_of(kind: &Pending) -> String {
         | Pending::Note(t)
         | Pending::Agent(t, _)
         | Pending::Restart(t)
-        | Pending::Plugin(t, _) => t.clone(),
+        | Pending::Plugin(t, _)
+        | Pending::Info(t)
+        | Pending::Choice(t, _) => t.clone(),
     }
 }
 

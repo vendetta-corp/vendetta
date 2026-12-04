@@ -21,6 +21,7 @@ pub(crate) enum Act {
     Rename,
     Picture,
     Managers,
+    Usage,
     TeamChoices,
     /// Leave the manager's team.
     Release,
@@ -102,6 +103,7 @@ pub(crate) fn entries(topic: &Topic, about: About, contributions: &[Value]) -> V
             "ephemeral" => ("Make Ephemeral", Act::Ephemeral(true)),
             "read" => ("Mark as read", Act::Read),
             "terminal" => ("View terminal", Act::Terminal),
+            "usage" => ("Usage & context…", Act::Usage),
             "rename" => ("Rename", Act::Rename),
             "picture" => ("Change picture…", Act::Picture),
             "managers" => ("Managers…", Act::Managers),
@@ -368,6 +370,10 @@ impl ChatView {
                     },
                     false,
                 ));
+            }
+            Act::Usage => {
+                self.dialog = Some(Dialog::Usage(super::usage::UsageDialog::new(topic)));
+                self.model.read_info(topic);
             }
             Act::Picture => {
                 self.dialog = Some(Dialog::Picture {
