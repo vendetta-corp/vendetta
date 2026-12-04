@@ -427,18 +427,10 @@ impl Guard {
 }
 
 fn private_directory(dir: &Path) -> Result<()> {
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)?;
-    let meta = fs::symlink_metadata(dir)?;
-    ensure!(
-        meta.is_dir()
-            && meta.uid() == vendetta_protocol::process::uid()
-            && meta.mode() & 0o077 == 0,
-        "Master journal directory must be private, owned, and not a symlink"
-    );
-    Ok(())
+    vendetta_protocol::private_directory(
+        dir,
+        "Master journal directory must be private, owned, and not a symlink",
+    )
 }
 
 // Normalize existing ancestors too, so a missing socket has the same journal

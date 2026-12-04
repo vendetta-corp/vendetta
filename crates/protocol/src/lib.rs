@@ -89,9 +89,9 @@ pub use session::{Profile, SessionSettings};
 pub use shortcuts::{Action, KEY, MAX_ACTIONS, valid_key, valid_name};
 pub use state::{
     Atomic, StateCache, bind_private_socket, launch_lock, load_json, load_state, lock_state_file,
-    notifications_directory, open_state_file, private_state_directory, read_state,
-    runtime_directory, state_directory, state_directory_of, write_atomic, write_private,
-    write_state,
+    notifications_directory, open_state_file, private_directory, private_state_directory,
+    read_state, runtime_directory, state_directory, state_directory_of, write_atomic,
+    write_private, write_state,
 };
 pub use supervised::{control_socket, idle, run_main, supervise, terminating, watch_termination};
 pub use terminal_tmux::{TERMINAL_TMUX, TerminalTmux, default_tmux_socket};

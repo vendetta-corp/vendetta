@@ -15,11 +15,7 @@ struct Pending {
 
 static PENDING: Mutex<Option<HashMap<String, Pending>>> = Mutex::new(None);
 
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_millis() as i64)
-}
+use vendetta_protocol::now_ms_i64 as now_ms;
 
 /// A Stop's SIGTERM reached process `key` (`pid`, started at `start`). A
 /// second Stop keeps the first one's time.

@@ -125,7 +125,13 @@ impl Store {
     }
 
     pub fn open(dir: PathBuf) -> Result<Self> {
-        private_directory(&dir)?;
+        vendetta_protocol::private_directory(
+            &dir,
+            &format!(
+                "The dictation store {} must be a private directory of yours (mode 0700)",
+                dir.display()
+            ),
+        )?;
         Ok(Self { dir })
     }
 
@@ -444,23 +450,6 @@ pub fn valid_id(id: &str) -> bool {
 }
 
 use vendetta_protocol::now_ms_i64 as now_ms;
-
-fn private_directory(dir: &Path) -> Result<()> {
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)
-        .context("Create the dictation store")?;
-    let meta = fs::symlink_metadata(dir)?;
-    ensure!(
-        meta.is_dir()
-            && meta.uid() == vendetta_protocol::process::uid()
-            && meta.mode() & 0o077 == 0,
-        "The dictation store {} must be a private directory of yours (mode 0700)",
-        dir.display()
-    );
-    Ok(())
-}
 
 /// Replace `dir/name` with `bytes`, private and never through a link.
 fn write_private(dir: &Path, name: &str, bytes: &[u8]) -> Result<()> {

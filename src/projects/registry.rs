@@ -102,9 +102,7 @@ fn announce() {
     }
 }
 
-fn now_ms() -> i64 {
-    chrono::Utc::now().timestamp_millis()
-}
+use vendetta_protocol::now_ms_i64 as now_ms;
 
 /// The project and checkout of `cwd` on this worker, the record made or the
 /// checkout added when new. Cached for a while per folder.

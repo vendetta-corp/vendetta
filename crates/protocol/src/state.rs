@@ -83,6 +83,25 @@ pub fn private_state_directory(dir: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Makes `dir` 0700 when missing, then requires it private, this user's,
+/// and no link: `refusal` when it is not.
+pub fn private_directory(dir: &Path, refusal: &str) -> Result<()> {
+    match fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)
+    {
+        Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => return Err(error.into()),
+        _ => {}
+    }
+    let meta = fs::symlink_metadata(dir)?;
+    ensure!(
+        meta.is_dir() && meta.uid() == crate::process::uid() && meta.mode() & 0o077 == 0,
+        "{refusal}"
+    );
+    Ok(())
+}
+
 /// Open a private regular file in a state directory without following links.
 pub fn open_state_file(dir: &Path, name: &str, create: bool) -> Result<File> {
     let file = OpenOptions::new()

@@ -19,7 +19,7 @@ use serde_json::Value;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command as Process, Stdio};
@@ -440,7 +440,10 @@ impl Paths {
     }
 
     fn at(dir: PathBuf) -> Result<Self> {
-        private_directory(&dir)?;
+        vendetta_protocol::private_directory(
+            &dir,
+            "Schedule directory must be private, owned, and not a symlink",
+        )?;
         Ok(Self { dir })
     }
 
@@ -538,21 +541,6 @@ impl Paths {
         }
         Ok(state)
     }
-}
-
-fn private_directory(dir: &Path) -> Result<()> {
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)?;
-    let meta = fs::symlink_metadata(dir)?;
-    ensure!(
-        meta.is_dir()
-            && meta.uid() == vendetta_protocol::process::uid()
-            && meta.mode() & 0o077 == 0,
-        "Schedule directory must be private, owned, and not a symlink"
-    );
-    Ok(())
 }
 
 fn nonce() -> Result<String> {

@@ -1,7 +1,7 @@
 use super::*;
 use crate::apns::Notice;
 use ring::signature::{ECDSA_P256_SHA256_FIXED, UnparsedPublicKey};
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 
 /// A subscription, read as `web_push_subscribe` carries it.
