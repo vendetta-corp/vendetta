@@ -88,8 +88,13 @@ test("a prompt reads Waiting, then Read; one the agent dropped reads Not deliver
   await page.keyboard.press("Enter");
   const mine = page.locator(".message--owner", { hasText: "Shorter please" });
   // Once Vendetta accepted it, the agent's receipt takes the place of the delivery checks.
+  // The mock reads it 900 ms after Waiting; a loaded host can draw past that, so each state
+  // is held through the mock once its own timers ran.
+  await expect(mine.locator(".receipt")).toHaveText("Read");
+  await fetch(`${MOCK}/receipt?topic=t4&receipt=waiting`);
   await expect(mine.locator(".receipt")).toHaveText("Waiting");
   await expect(mine.locator(".receipt svg")).toHaveCount(1);
+  await fetch(`${MOCK}/receipt?topic=t4&receipt=read`);
   await expect(mine.locator(".receipt")).toHaveText("Read");
   await expect(mine.getByLabel("Delivered")).toHaveCount(0);
   await fetch(`${MOCK}/receipt?topic=t4&receipt=dropped`);
