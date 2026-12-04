@@ -75,7 +75,6 @@ impl Known {
             worker_tags: crate::config::load_current()
                 .map(|config| config.worker.tags)
                 .unwrap_or_default(),
-            links: links.clone(),
             clones: links
                 .iter()
                 .filter_map(|link| {
@@ -83,6 +82,7 @@ impl Known {
                     Some((link.sandbox.name.clone(), clone))
                 })
                 .collect(),
+            links,
             served: std::cell::OnceCell::new(),
             urls: std::cell::RefCell::default(),
         }
@@ -139,6 +139,16 @@ impl Known {
 /// sandbox project's is.
 fn own_container(record: &ProjectRecord) -> Option<String> {
     vendetta_protocol::sandbox_name(&record.name)
+}
+
+/// Whether `record` is sandbox `place`'s own project (`local:PLACE:…`): a
+/// made own container is a place of that project only (owner, 2026-12-04).
+fn sandbox_own(record: &ProjectRecord, place: &str) -> bool {
+    record
+        .id
+        .strip_prefix("local:")
+        .and_then(|rest| rest.strip_prefix(place))
+        .is_some_and(|rest| rest.starts_with(':'))
 }
 
 fn present<'a>(record: &'a ProjectRecord, place: &str) -> Option<&'a str> {
@@ -230,10 +240,9 @@ pub(crate) fn decide(record: &ProjectRecord, place: &str, known: &Known) -> Resu
             format!("no place is named {place}"),
         ));
     }
-    // Its own container, made from it, is a project of its own (owner,
-    // 2026-12-04): a launch there starts in its clone, in that project.
+    // A sandbox's own project, its clone not filed yet, starts in it.
     if sandbox
-        && own
+        && sandbox_own(record, place)
         && let Some(clone) = known.clones.get(place)
     {
         return Ok(Decision::Run {
@@ -274,14 +283,18 @@ pub(crate) fn decide(record: &ProjectRecord, place: &str, known: &Known) -> Resu
         });
     }
     if sandbox {
-        // A sandbox holds its own project's clone, never another's.
-        return Err(refused(
-            refusals::NO_CHECKOUT,
+        // A sandbox holds its own project's clone, never another's. Its own
+        // container, once made, is a project of its own (owner, 2026-12-04):
+        // a launch there goes through that project.
+        let why = if own {
+            format!("{place} is a project of its own: start its agents from it")
+        } else {
             format!(
                 "{place} runs another project; {} gets a container of its own",
                 record.name
-            ),
-        ));
+            )
+        };
+        return Err(refused(refusals::NO_CHECKOUT, why));
     }
     let host = host_of(&url).unwrap_or_default();
     if !known.served_hosts().contains(&host) {
@@ -306,14 +319,13 @@ pub(crate) fn places(record: &ProjectRecord, known: &Known) -> Vec<PlaceChoice> 
     names.extend(
         sandboxes
             .iter()
-            .filter(|sandbox| {
-                present(record, sandbox).is_some()
-                    || own_container(record).as_deref() == Some(sandbox.as_str())
-            })
+            .filter(|sandbox| present(record, sandbox).is_some() || sandbox_own(record, sandbox))
             .cloned(),
     );
+    // Its own container until it is made: then it is a project of its own.
     if !record.chats
-        && let Some(own) = own_container(record).filter(|own| !names.contains(own))
+        && let Some(own) =
+            own_container(record).filter(|own| !names.contains(own) && !sandboxes.contains(own))
         && (record.id.starts_with("git:") || record.origin.is_some())
     {
         names.push(own);
@@ -702,32 +714,39 @@ mod tests {
             .into_iter()
             .map(|choice| (choice.place, choice.kind))
             .collect();
-        // home runs another project; api, its own container place, is listed though
-        // its clone is not filed yet.
+        // home runs another project; api, its own container made, is a project
+        // of its own, though its clone is not filed yet.
         assert_eq!(
             listed,
             [
                 (HOST.to_owned(), PlaceKind::Host),
                 ("lab".to_owned(), PlaceKind::Sandbox),
-                ("api".to_owned(), PlaceKind::Sandbox),
             ]
         );
     }
 
     #[test]
-    fn its_own_container_made_runs_in_its_clone_though_a_project_of_its_own() {
+    fn its_own_container_made_is_a_project_of_its_own_and_no_place_of_it() {
         let mut known = Known::of(&["api", "lab"]);
         known.clones.insert("api".into(), "/s/api/api".into());
-        known.clones.insert("lab".into(), "/s/lab/lab".into());
         let api = record("git:h.dev/o/api", &[("host", "/h/api")]);
+        // The sandbox's own project, its clone not filed yet, starts there.
+        let own = record("local:api:00ff", &[]);
         assert_eq!(
-            decide(&api, "api", &known).unwrap(),
+            decide(&own, "api", &known).unwrap(),
             Decision::Run {
                 place: "api".into(),
                 label: "api".into(),
                 path: "/s/api/api".into()
             }
         );
+        let listed: Vec<String> = places(&own, &known).into_iter().map(|c| c.place).collect();
+        assert_eq!(listed, [HOST, "api"]);
+        // A launch there goes through the sandbox's project.
+        let error = decide(&api, "api", &known).unwrap_err().to_string();
+        assert!(error.starts_with(refusals::NO_CHECKOUT), "{error}");
+        let listed: Vec<String> = places(&api, &known).into_iter().map(|c| c.place).collect();
+        assert_eq!(listed, [HOST]);
         // Another project's sandbox never takes it.
         let error = decide(&api, "lab", &known).unwrap_err().to_string();
         assert!(error.starts_with(refusals::NO_CHECKOUT), "{error}");

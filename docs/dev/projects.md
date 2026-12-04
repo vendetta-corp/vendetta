@@ -53,8 +53,8 @@ docs/protocol.md, "Projects". Read with `agents.md` and, for sandboxes, `people.
   offers its places from it (`kind` host or sandbox; a sandbox running another project never), and `Control::call_local` turns a `create_agent` by
   `project_id` or `place` into a launch in the checkout before routing. Clones are jobs; the
   launch is asked again once one is done. A sandbox's clone is always its sandbox's own
-  project (`places::own_id`), whatever the clone's own origin says; a launch on a project's
-  own container, once made, runs in that clone.
+  project (`places::own_id`), whatever the clone's own origin says; a project's own
+  container, once made, is no place of it: a launch there goes through the sandbox's project.
 - `list_sandboxes`' `os` is the provisioner's `describe`, asked once per sandbox; `tags` are
   its SSH host's and its project's (`sandbox project set --tags`), `host`'s `[worker] tags`.
 

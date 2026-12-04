@@ -33,7 +33,8 @@ vendetta sandbox project add --existing ~/projects/groceries  # or --new NAME, -
 project into the sandbox's folder, creates its volumes and container, and starts it. The
 apps do the same from a project's settings ("Run in a Sandbox") and "New Sandbox
 Project". A project run in a sandbox from its only checkout here keeps its name, colour, and chats,
-as the sandbox's project. Then start agents in `groceries` as usual. Each one runs inside the sandbox.
+as the sandbox's project. A project that keeps a checkout elsewhere stays as well, and the sandbox's
+project is named apart (`NAME-2`); agents in the sandbox start from that project. Then start agents in `groceries` as usual. Each one runs inside the sandbox.
 The project's `Agents` window gets one pane attached to the sandbox's own tmux, and
 selecting an agent shows it there.
 
