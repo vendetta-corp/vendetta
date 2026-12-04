@@ -230,6 +230,68 @@ pub(crate) fn without_controls(message: &Value) -> Result<Vec<Value>> {
 mod tests {
     use super::*;
 
+    /// What `text_content` reads of any Components V2 message, and every
+    /// shape it refuses rather than return part of its text.
+    #[test]
+    fn text_content_reads_any_message_within_its_bounds() {
+        let read = |components: Vec<Value>| text_content(&message(components).payload);
+        let button = || json!({"type": 2, "custom_id": "q:a", "style": 1});
+        let nest = |mut value: Value, times: usize| {
+            for _ in 0..times {
+                value = container(vec![value], None);
+            }
+            value
+        };
+        for (components, text) in [
+            // Any parent, children before a section's accessory, every type
+            // but a modal's input.
+            (
+                vec![
+                    container(vec![container(vec![self::text("a")], None)], None),
+                    json!({"type": 1, "components": [self::text("b"), button()]}),
+                    json!({"type": 9, "components": [self::text("c")], "accessory": button()}),
+                    json!({"type": 9, "components": [self::text("d")]}),
+                    json!({"type": 9, "components": [], "accessory": {"type": 11}}),
+                    json!({"type": 1, "components": []}),
+                ]
+                .into_iter()
+                .chain([3, 5, 6, 7, 8, 11, 12, 13, 14].map(|kind| json!({"type": kind})))
+                .collect(),
+                "a
+b
+c
+d",
+            ),
+            (vec![nest(self::text("deep"), 8)], "deep"),
+        ] {
+            assert_eq!(
+                read(components.clone()).as_deref(),
+                Some(text),
+                "{components:?}"
+            );
+        }
+        assert_eq!(read(vec![button()]), None, "no text");
+        for components in [
+            vec![nest(self::text("deep"), 9)],
+            (0..41).map(|_| self::text("x")).collect(),
+            vec![self::text("x".repeat(MAX_TEXT_UNITS - 1)), self::text("yz")],
+            vec![self::text("x"), json!({"type": 4})],
+            vec![self::text("x"), json!({"type": 15})],
+            vec![self::text("x"), json!({"type": 16})],
+            vec![self::text("x"), json!({"content": "x"})],
+            vec![json!({"type": 10})],
+            vec![json!({"type": 10, "content": 1})],
+            vec![json!({"type": 12, "components": []}), self::text("x")],
+            vec![json!({"type": 10, "content": "x", "accessory": button()})],
+            vec![json!({"type": 17, "components": [self::text("x")], "accessory": button()})],
+            vec![json!({"type": 9, "components": [self::text("x")], "accessory": self::text("y")})],
+            vec![json!({"type": 9, "components": [self::text("x")], "accessory": null})],
+            vec![json!({"type": 17, "content": "x"}), self::text("x")],
+        ] {
+            assert_eq!(read(components.clone()), None, "{components:?}");
+        }
+    }
+
     #[test]
     fn cleanup_preserves_question_text_and_media_but_removes_deep_controls() {
         let gallery = json!({"type": 12, "items": [{
