@@ -2,7 +2,7 @@
 title: "Hosts"
 description: "A worker joined to a coordinator can make more hosts as VMs on its own machine."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/hosts.md"
-lastUpdated: 2026-12-03
+lastUpdated: 2026-12-04
 lead: false
 ---
 
