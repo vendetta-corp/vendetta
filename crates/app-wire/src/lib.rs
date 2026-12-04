@@ -2485,6 +2485,37 @@ pub struct Subagent {
     pub tools: Vec<ToolCall>,
 }
 
+impl Subagent {
+    /// Within the bounds a harness may send.
+    pub fn valid(&self) -> bool {
+        let short = |text: &Option<String>| {
+            text.as_ref()
+                .is_none_or(|text| !text.is_empty() && text.len() <= 256)
+        };
+        !self.id.is_empty()
+            && self.id.len() <= 128
+            && !self.description.is_empty()
+            && self.description.len() <= 1024
+            && short(&self.kind)
+            && short(&self.name)
+            && short(&self.model)
+            && self
+                .activity
+                .as_ref()
+                .is_none_or(|text| !text.is_empty() && text.len() <= 1024)
+            && self.started_ms.is_none_or(|at| at > 0)
+            && self.tools.len() <= 4
+            && self.tools.iter().all(|tool| {
+                !tool.name.is_empty()
+                    && tool.name.len() <= 256
+                    && tool
+                        .detail
+                        .as_ref()
+                        .is_none_or(|detail| detail.len() <= 1024)
+            })
+    }
+}
+
 #[typeshare]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
