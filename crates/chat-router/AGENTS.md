@@ -121,27 +121,26 @@ test real transcription only with owned synthetic audio.
 ### Replies and progress
 
 OMP/Codex/Claude replies use exact transcripts; other providers use explicitly untrusted
-terminal snapshots, never presented as parsed assistant replies. Baseline startup
+terminal snapshots, never shown as parsed replies. Baseline startup
 and replacement processes without replaying old terminal contents.
 OMP/Codex/Claude progress edits the exact running-message receipt with the configured
 commentary and provider-recorded reasoning; both default on in
 `[messaging.progress]`. The app always receives readable reasoning, each block a
-response marked as thinking, live and in history, for each device to show or hide.
-Keep the newest 4,000 rendered UTF-16 units and throttle edits; an edit the throttle
-holds publishes before the turn's final reply. The app instead
-continues a turn past 8,000 units in a new message below, never dropping a
-response it showed.
+response marked as thinking, live and in history, each device shows or hides.
+Keep the newest 4,000 rendered UTF-16 units and throttle edits; a held edit
+publishes before the final reply. The app continues a turn past 8,000 units
+in a new message below, never dropping a response it showed.
 OMP/Claude thinking text and readable Codex reasoning summaries are eligible; never
 export encrypted/redacted reasoning, signatures, or tool output. Tool calls appear
 only with opt-in `tool_calls` (off by default; the app always gets them), as one
 shortened `⏺ Tool(summary)` line each.
-Telegram/Discord render reasoning in quote blocks without a heading; keep commentary outside them.
-Do not emit tool start/finish/failure notices. Final answers stay separate.
+Telegram/Discord render reasoning in headingless quote blocks; keep commentary outside them.
+No tool start/finish/failure notices. Final answers stay separate.
 Baseline restarts without replay; recover late transcripts only for observed
 new runs. Across OMP transcript rewrites, resume only after an unchanged,
 unambiguous consumed record within the bounded scan, never a header alone or
 a partially delivered final. Progress text stays in memory; failed
-progress retries with backoff, blocking nothing.
+progress retries with backoff, blocking none.
 
 ### Questions, bridges, and interrupts
 
