@@ -1532,3 +1532,9 @@ run = "python3 tests/coordinator_hosts.py"
 paths = ["src/coordinator/serve.rs", "src/coordinator/enroll.rs", "src/coordinator/registry.rs", "src/coordinator/credentials.rs", "src/coordinator/leases.rs", "crates/protocol/src/rpc/hosts.rs", "tests/coordinator_hosts.py", "tests/coordinator_credentials.py"]
 before = ["itest"]
 note = "Hosts on an owned coordinator and owned workers, fixture values only: a worker gets an invite over its link for its own host only, the host joins listed as its, only its maker removes it, and the host makes no hosts, holds no lease, and is never sealed a credential."
+
+[[test]]
+run = "ios/scripts/isim-hosts.sh --build"
+paths = ["ios/App/Sources/Views/HostsViews.swift", "ios/App/Sources/Model/HostsModel.swift", "ios/App/Sources/Model/MockHosts.swift", "ios/App/Sources/Views/SharingViews.swift", "ios/App/Sources/Views/SettingsView.swift", "ios/Packages/VendettaKit/Sources/VendettaKit/Hosts.swift", "ios/scripts/isim-hosts.sh", "ios/scripts/isim-scenario.sh", "ios/scripts/isim-build.sh"]
+needs = "isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md)"
+note = "Hosts, New Host, a host's page, and a new project's runtime in isim; each case its own isim process, all at once (ISIM_MEMORY_MAX=6G caps each); SHOTS=DIR keeps the screenshots."

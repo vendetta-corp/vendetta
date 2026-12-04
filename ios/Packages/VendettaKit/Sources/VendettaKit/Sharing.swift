@@ -331,7 +331,10 @@ public enum SharingRequest: Equatable, Sendable {
     case rename(name: String, displayName: String)
     case projects(person: String?)
     /// `host` one of `projects` `list`'s hosts; nil for this host.
-    case createProject(person: String?, from: ProjectSource, makeGit: Bool, host: String? = nil)
+    /// `runtime` one `runtimes` lists (nil: `[sandboxes] runtime`); `size` a VM runtime's, each omitted `[vms]`'s.
+    case createProject(person: String?, from: ProjectSource, makeGit: Bool, host: String? = nil, runtime: String? = nil, size: VmSize? = nil)
+    /// What a new sandbox project can run on here: `sandbox_runtimes`.
+    case runtimes
     /// `start`, `stop`, `fetch`, or `update` of a sandbox.
     case sandbox(String, person: String?, name: String)
     /// Recreates a sandbox, stopping it first when it runs: asked only once the person confirmed that.
@@ -346,6 +349,15 @@ public enum SharingRequest: Equatable, Sendable {
     case shares
     /// Every job now: asked on each connection, since missed events are not replayed.
     case jobs
+    /// Another fleet worker's jobs, by its name.
+    case jobsAt(String)
+    /// The host kinds the worker `at` (nil: the one the app is relayed through) can make.
+    case hostOptions(at: String?)
+    /// The hosts the worker `at` made.
+    case hostList(at: String?)
+    case hostCreate(name: String, kind: String, size: VmSize, tags: [String], at: String?)
+    /// `start`, `stop`, `update`, or `destroy` of a made host: a job on its worker.
+    case host(String, name: String, at: String?)
     case share(project: String, person: String)
     case unshare(id: String)
     case leave(id: String)
@@ -392,11 +404,14 @@ public enum SharingRequest: Equatable, Sendable {
         case .rename(let name, let displayName):
             return frame("people", "rename", ["name": .string(name), "display_name": .string(displayName)])
         case .projects(let person): return frame("projects", "list", at(person, [:]))
-        case .createProject(let person, let from, let makeGit, let host):
+        case .createProject(let person, let from, let makeGit, let host, let runtime, let size):
             var args = at(person, ["from": from.json])
             if makeGit { args["make_git"] = true }
             if let host { args["host"] = .string(host) }
+            if let runtime { args["runtime"] = .string(runtime) }
+            if let size, !size.isEmpty { args["size"] = size.json }
             return frame("projects", "create", args)
+        case .runtimes: return frame("projects", "runtimes")
         case .sandbox(let action, let person, let name): return frame("projects", action, at(person, ["name": .string(name)]))
         case .recreate(let person, let name): return frame("projects", "recreate", at(person, ["name": .string(name), "stop": true]))
         case .finish(let person, let name): return frame("projects", "finish", at(person, ["name": .string(name)]))
@@ -408,6 +423,19 @@ public enum SharingRequest: Equatable, Sendable {
             return frame("projects", "remove", at(person, ["plan": .string(plan)]))
         case .shares: return frame("shares", "list")
         case .jobs: return frame("jobs", "list")
+        case .jobsAt(let worker): return frame("jobs", "list", ["at": .string(worker)])
+        case .hostOptions(let worker): return frame("hosts", "options", worker.map { ["at": .string($0)] } ?? [:])
+        case .hostList(let worker): return frame("hosts", "list", worker.map { ["at": .string($0)] } ?? [:])
+        case .hostCreate(let name, let kind, let size, let tags, let worker):
+            var args: [String: JSON] = ["name": .string(name), "kind": .string(kind)]
+            if !size.isEmpty { args["size"] = size.json }
+            if !tags.isEmpty { args["tags"] = .array(tags.map(JSON.string)) }
+            if let worker { args["at"] = .string(worker) }
+            return frame("hosts", "create", args)
+        case .host(let action, let name, let worker):
+            var args: [String: JSON] = ["name": .string(name)]
+            if let worker { args["at"] = .string(worker) }
+            return frame("hosts", action, args)
         case .share(let project, let person):
             return frame("shares", "share", ["project": .string(project), "person": .string(person)])
         case .unshare(let id): return frame("shares", "unshare", ["id": .string(id)])
@@ -420,6 +448,8 @@ public enum SharingRequest: Equatable, Sendable {
         switch self {
         case .connect, .removePersonPlan, .removeProjectPlan, .projects: 30
         case .sandbox, .recreate, .finish: 120
+        // Another worker's answer comes through the coordinator, which gives it a minute.
+        case .hostOptions, .hostList, .hostCreate, .host, .jobsAt: 75
         default: 45
         }
     }

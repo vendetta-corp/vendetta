@@ -533,6 +533,11 @@ tracks that call it.
 - **Owns:** `ios/`, `web/`, `apps/tui`, `plugins/app` if a frame is needed.
 - New sandbox project's runtime choice from `sandbox_runtimes`; New host from
   `host_options`; the host page from `host_list` and the `host_*` jobs. iOS first.
+- **iOS delivered:** `Views/HostsViews.swift` (Settings → Fleet → Hosts, New Host, a host's
+  page, New Project's Runtime), `Model/HostsModel.swift` (each fleet worker read with and
+  without `at`, deduped by the answer's `worker`; another worker's jobs polled with
+  `jobs list {at}` while one runs), VendettaKit `Hosts.swift` and `HostsTests`; the mock
+  `MockHosts.swift` (`MUX_HOSTS=1|nokvm|busy`), driven by `ios/scripts/isim-hosts.sh`.
 
 ## Tests
 

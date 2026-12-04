@@ -301,6 +301,21 @@ final class MockSharing: @unchecked Sendable {
     static func stepTitle(_ step: String, kind: String) -> String {
         let removing = kind == "people_remove" || kind == "project_remove"
         let person = kind == "people_add" || kind == "people_update" || kind == "people_remove"
+        if kind.hasPrefix("host_") {
+            switch step {
+            case "image": return "Get the host image"
+            case "disks": return "Make its disks"
+            case "boot", "start": return "Start the VM"
+            case "enroll": return "Join the fleet"
+            case "linked": return "Wait for its worker to link"
+            case "stop": return "Stop the VM"
+            case "update": return "Make a new OS disk"
+            case "leave": return "Leave the fleet"
+            case "destroy": return "Delete the VM and its disks"
+            case "forget": return "Forget it"
+            default: break
+            }
+        }
         switch step {
         case "image" where kind == "sandboxes_update": return "Get the new image"
         case "sandboxes" where kind == "sandboxes_update": return "Update each sandbox when it is idle"
