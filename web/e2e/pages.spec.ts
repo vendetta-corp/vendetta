@@ -207,6 +207,9 @@ test("a strip appearing or going keeps what the reader sees in place when scroll
   await page.getByRole("menuitem", { name: "Pin to chat" }).click();
   const strip = page.getByRole("region", { name: "Pinned pages" });
   await expect(strip).toBeVisible();
+  // The card's page sizes its frame once it runs (360 px until then): below the
+  // reader, that shrink can leave too little to scroll and move what shows.
+  await expect(card.locator(".page-frame__loading")).toHaveCount(0);
   const scroller = page.locator(".chat__scroll");
   await scroller.evaluate((el) => (el.scrollTop = el.scrollHeight / 2));
   const paragraph = page.locator(".md p", { hasText: "Paragraph 15:" });
