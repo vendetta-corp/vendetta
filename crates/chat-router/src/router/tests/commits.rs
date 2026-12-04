@@ -63,14 +63,14 @@ fn each_rename_finds_its_intent_on_disk_with_the_renames_before_it_applied() {
                 disk.topics
                     .iter()
                     .any(|topic| &topic.name == earlier && topic.rename.is_none()),
-                "{earlier}: applied in memory, not written with the next intent"
+                "{earlier}: applied in memory, not written"
             );
         }
     }
-    // One write per rename's intent, carrying the rename before it, and the
-    // tick's closing write: half of the two saves each rename makes.
+    // A rename's intent and its result, each written as it is saved, and
+    // the tick's closing write; the saves between them add none.
     let writes = router.store.writes - before;
-    assert!(writes <= AGENTS.len() + 1, "{writes} writes");
+    assert!(writes <= 2 * AGENTS.len() + 1, "{writes} writes");
     let (_, reopened) = StateFile::open(router.store.path.clone()).unwrap();
     assert!(
         reopened
@@ -192,4 +192,27 @@ fn a_crash_at_a_reply_chunk_sends_none_again() {
         .cloned()
         .collect();
     assert!(again.is_empty(), "replayed {again:?}");
+}
+
+#[test]
+fn a_sends_or_renames_result_is_written_at_once_and_other_saves_wait() {
+    let (_directory, _harness, mut router) = fixture("idle");
+    router.tick().unwrap();
+    let writes = router.store.writes;
+    // Another effect's result waits for the next write.
+    router.effect().unwrap();
+    router.state.topics[0].pending = Some(Pending::Blocked);
+    router.save().unwrap();
+    assert_eq!(router.store.writes, writes);
+    // A send's is written as it is saved, and only that save.
+    router.delivery().unwrap();
+    assert_eq!(router.store.writes, writes + 1, "the send's intent");
+    router.state.topics[0].pending = None;
+    router.save().unwrap();
+    assert_eq!(router.store.writes, writes + 2, "its result");
+    let (_, disk) = StateFile::open(router.store.path.clone()).unwrap();
+    assert!(disk.unwrap().topics[0].pending.is_none());
+    router.state.topics[0].pending = Some(Pending::Blocked);
+    router.save().unwrap();
+    assert_eq!(router.store.writes, writes + 2);
 }

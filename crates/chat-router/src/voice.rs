@@ -480,7 +480,7 @@ impl Router {
         self.save()?;
         self.active()?;
         let message_id = self
-            .effect()?
+            .delivery()?
             .send_tracked(&update.destination, &parts[0])
             .map_err(|_| {
                 anyhow::anyhow!("Messaging notice outcome is uncertain; it will not be replayed")

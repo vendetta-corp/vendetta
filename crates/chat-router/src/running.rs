@@ -332,7 +332,7 @@ impl Router {
                 // A turn's progress notifies no one, quiet or not: only its reply,
                 // a question, an approval, or an alert does.
                 self.transport.unrecorded().set_quiet(true);
-                let sent = self.effect()?.send_tracked(&destination, rendered);
+                let sent = self.delivery()?.send_tracked(&destination, rendered);
                 self.transport.unrecorded().set_quiet(false);
                 let id = match sent {
                     Ok(id) => id,
@@ -666,7 +666,7 @@ impl Router {
                     self.transport.unrecorded().set_quiet(agent.quiet);
                     let delivery = if let Some(part) = parts.get(chunk) {
                         if self.transport.status_root().is_some() {
-                            self.effect()?
+                            self.delivery()?
                                 .send_tracked(&destination, part)
                                 .and_then(|id| {
                                     ensure!(bounded(&id, 256), "Invalid final message receipt");
@@ -677,10 +677,10 @@ impl Router {
                                     Ok(())
                                 })
                         } else {
-                            self.effect()?.send(&destination, part)
+                            self.delivery()?.send(&destination, part)
                         }
                     } else if let Some(image) = images.get(chunk - parts.len()) {
-                        self.effect()?.send_image(&destination, image, None)
+                        self.delivery()?.send_image(&destination, image, None)
                     } else {
                         self.effect()?.send_media(
                             &destination,

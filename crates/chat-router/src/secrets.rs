@@ -248,7 +248,7 @@ impl Router {
                 self.active()?;
                 if chunk + 1 == count {
                     let message = self
-                        .effect()?
+                        .delivery()?
                         .send_tracked(&destination, part)
                         .map_err(|_| anyhow::anyhow!("Secret card send outcome is uncertain"))?;
                     ensure!(bounded(&message, 256), "Invalid secret card receipt");
@@ -260,7 +260,7 @@ impl Router {
                         expires_ms: request.expires_ms,
                     });
                 } else {
-                    self.effect()?.send(&destination, part).map_err(|_| {
+                    self.delivery()?.send(&destination, part).map_err(|_| {
                         anyhow::anyhow!(
                             "Messaging notice outcome is uncertain; it will not be replayed"
                         )

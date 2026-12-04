@@ -316,7 +316,7 @@ impl Router {
             chunk: 0,
         });
         self.save()?;
-        let id = self.effect()?.send_tracked(&destination, &parts[0])?;
+        let id = self.delivery()?.send_tracked(&destination, &parts[0])?;
         ensure!(bounded(&id, 128), "Invalid menu receipt");
         self.state.session_receipts.push(Receipt {
             destination: destination.clone(),
@@ -1037,7 +1037,7 @@ impl Router {
                 chunk: 0,
             });
             self.save()?;
-            let receipt = self.effect()?.send_tracked(&destination, &parts[0])?;
+            let receipt = self.delivery()?.send_tracked(&destination, &parts[0])?;
             ensure!(bounded(&receipt, 128), "Invalid initial prompt receipt");
             self.state.session_receipts.push(Receipt {
                 destination,

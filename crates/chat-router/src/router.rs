@@ -1495,6 +1495,8 @@ pub struct Router {
     /// The state changed since it was last written: [`Router::commit`]
     /// writes it before the next effect, and each tick ends with it.
     unsaved: bool,
+    /// A send or rename ran: the next save is its result, written at once.
+    settle: bool,
     /// Shared with the threads that transcribe a marked send's recordings.
     #[cfg(feature = "testing")]
     pub transcriber: Option<Arc<dyn vendetta_transcription::Transcriber>>,
@@ -1726,6 +1728,7 @@ impl Router {
             control,
             transport: crate::Effects::new(transport),
             unsaved: false,
+            settle: false,
             transcriber: transcriber.map(Arc::from),
             spoken: Vec::new(),
             spoken_places: crate::spoken::Places::default(),
@@ -2084,6 +2087,9 @@ impl Router {
     pub(crate) fn save(&mut self) -> Result<()> {
         crate::trace::counted("save", std::panic::Location::caller());
         self.unsaved = true;
+        if std::mem::take(&mut self.settle) {
+            return self.commit();
+        }
         Ok(())
     }
 
@@ -2104,6 +2110,7 @@ impl Router {
         let at = std::panic::Location::caller();
         crate::trace::timed_at("commit", at, || self.store.save(&mut self.state))?;
         self.unsaved = false;
+        self.settle = false;
         Ok(())
     }
 
@@ -2129,6 +2136,16 @@ impl Router {
     #[track_caller]
     pub(crate) fn effect_or_skip(&mut self) -> Option<&mut dyn Transport> {
         self.commit_or_skip().then(|| self.transport.unrecorded())
+    }
+
+    /// [`Router::effect`] for a send or a rename, whose result is written
+    /// as soon as it is saved: a crash leaves no more of them uncertain than
+    /// one write after each would.
+    #[track_caller]
+    pub(crate) fn delivery(&mut self) -> Result<&mut dyn Transport> {
+        self.commit()?;
+        self.settle = true;
+        Ok(self.transport.unrecorded())
     }
 
     /// The transport to change, once what the change depends on is written.
@@ -2267,13 +2284,13 @@ impl Router {
             self.active()?;
             if let Some(index) = menu_topic {
                 let id = self
-                    .effect()?
+                    .delivery()?
                     .send_tracked(destination, part)
                     .map_err(|_| anyhow::anyhow!("Question menu send outcome is uncertain"))?;
                 ensure!(bounded(&id, 256), "Invalid question menu receipt");
                 self.state.topics[index].question_menus.push(id);
             } else {
-                self.effect()?.send(destination, part).map_err(|_| {
+                self.delivery()?.send(destination, part).map_err(|_| {
                     anyhow::anyhow!(
                         "Messaging notice outcome is uncertain; it will not be replayed"
                     )

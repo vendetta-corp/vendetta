@@ -479,7 +479,7 @@ impl Router {
             if chunk + 1 == count {
                 let message = self
                     .approval_send(agent, |router| {
-                        router.effect()?.send_tracked(&destination, part)
+                        router.delivery()?.send_tracked(&destination, part)
                     })
                     .map_err(|_| anyhow::anyhow!("Approval send outcome is uncertain"))?;
                 ensure!(bounded(&message, 256), "Invalid approval receipt");
@@ -490,7 +490,7 @@ impl Router {
                     token: token.clone(),
                 });
             } else {
-                self.approval_send(agent, |router| router.effect()?.send(&destination, part))
+                self.approval_send(agent, |router| router.delivery()?.send(&destination, part))
                     .map_err(|_| {
                         anyhow::anyhow!(
                             "Messaging notice outcome is uncertain; it will not be replayed"
