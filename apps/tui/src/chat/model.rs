@@ -69,6 +69,8 @@ pub(crate) enum Pending {
     Note(String),
     /// One of the chat menu's agent actions; the toast once done.
     Agent(String, String),
+    /// A restart; one refused as busy offers Force restart.
+    Restart(String),
     /// A plugin's item in the chat menu: the chat, the plugin.
     Plugin(String, String),
 }
@@ -101,8 +103,14 @@ pub(crate) struct Model {
     pub tasks: Vec<(String, String, String)>,
     /// The plugins' contributions, as the last `ui` frame listed them.
     pub contributions: Vec<Value>,
+    /// Chats pinned first in the list, in pin order, as the apps keep them
+    /// per device.
+    pub pins: Vec<String>,
     /// A plugin page an action's result asked to open: plugin, page.
     pub follow: Option<(String, String)>,
+    /// The chat whose restart the worker refused as busy: the view asks
+    /// whether to force it.
+    pub force_restart: Option<String>,
     tasks_asked: bool,
     /// Each chat's slash commands, as `agents commands` listed them.
     pub commands: HashMap<String, Vec<(String, String)>>,
@@ -174,7 +182,9 @@ impl Model {
             notes_sent: Vec::new(),
             tasks: Vec::new(),
             contributions: Vec::new(),
+            pins: Vec::new(),
             follow: None,
+            force_restart: None,
             tasks_asked: false,
             outbox: Vec::new(),
             toast: None,
@@ -665,6 +675,12 @@ impl Model {
                     self.follow = Some((plugin.clone(), page.to_owned()));
                 }
             }
+            (Pending::Restart(_), Ok(_)) => self.toast = Some(("Restarted".into(), false)),
+            (Pending::Restart(topic), Err(message))
+                if vendetta_kit::restart::offers_force(&message) =>
+            {
+                self.force_restart = Some(topic.clone());
+            }
             (_, Err(message)) => self.toast = Some((message, true)),
         }
         let topic = topic_of(&request.kind);
@@ -812,8 +828,13 @@ impl Model {
     /// One of the chat menu's agent actions, as the apps send it: `done` is
     /// the toast once it is.
     pub(crate) fn agent_action(&mut self, topic: &str, action: &str, args: Value, done: &str) {
+        let kind = if action == "restart" {
+            Pending::Restart(topic.to_owned())
+        } else {
+            Pending::Agent(topic.to_owned(), done.to_owned())
+        };
         self.request(
-            Pending::Agent(topic.to_owned(), done.to_owned()),
+            kind,
             json!({"type": "agents", "action": action, "args": args}),
             false,
         );
@@ -1024,6 +1045,7 @@ fn topic_of(kind: &Pending) -> String {
         | Pending::People(t)
         | Pending::Note(t)
         | Pending::Agent(t, _)
+        | Pending::Restart(t)
         | Pending::Plugin(t, _) => t.clone(),
     }
 }

@@ -21,6 +21,7 @@ crossterm.workspace = true
 flate2.workspace = true
 futures-core.workspace = true
 image-webp.workspace = true
+imagesize.workspace = true
 png.workspace = true
 ratatui.workspace = true
 serde.workspace = true

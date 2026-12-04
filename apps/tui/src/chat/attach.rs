@@ -286,6 +286,11 @@ pub(crate) fn pasted_paths(text: &str) -> Option<Vec<PathBuf>> {
     (!paths.is_empty()).then_some(paths)
 }
 
+/// A typed or pasted path as an existing file's: `~/`, `file://`, or absolute.
+pub(crate) fn existing_file(word: &str) -> Option<PathBuf> {
+    path_of(word)
+}
+
 /// One pasted word as an existing file's path.
 fn path_of(word: &str) -> Option<PathBuf> {
     let path = if let Some(rest) = word.strip_prefix("file://") {

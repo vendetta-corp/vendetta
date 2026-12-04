@@ -5019,6 +5019,7 @@ dependencies = [
  "flate2",
  "futures-core",
  "image-webp",
+ "imagesize",
  "libc",
  "png",
  "ratatui",

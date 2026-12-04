@@ -5539,3 +5539,20 @@ fn alt_r_reads_the_selected_agents_chat_and_comma_opens_settings() {
     press(&mut app, KeyCode::Char(','), KeyModifiers::empty());
     assert!(app.overview.is_some());
 }
+
+#[test]
+fn a_chats_team_choices_open_by_its_conversation_with_no_pane_needed() {
+    let terminals = &crate::terminal::tests::terminals("/unused".into());
+    let mut app = team_fixture();
+    // The manager's pane gone: the worker still lists its conversation.
+    app.panes.clear();
+    app.rebuild();
+    let hashes = crate::chat::conversation_hashes("k-200", None);
+    app.chat_team_choices(&hashes, "Lead".into(), terminals);
+    assert!(app.team_dialog.is_some(), "{}", app.error);
+    // Not a manager the worker lists: it says where to set it.
+    app.team_dialog = None;
+    let hashes = crate::chat::conversation_hashes("k-201", None);
+    app.chat_team_choices(&hashes, "Fix A".into(), terminals);
+    assert!(app.team_dialog.is_none() && app.error.contains("where it runs"));
+}

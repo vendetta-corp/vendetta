@@ -1,7 +1,7 @@
 //! The open chat's actions, Alt+. (the kit's `chatActions`), as the apps'
 //! chat menu lists them (`vendetta_kit::chat_menu`), then the plugins'
-//! `chat_menu` items. What a terminal can't do (voice, pictures, pins, the
-//! managers picker) is left out. Picked by digit, or ↑↓ and Enter.
+//! `chat_menu` items. Voice and voice mode, which need a microphone, are
+//! left out. Picked by digit, or ↑↓ and Enter.
 use serde_json::Value;
 use vendetta_kit::chat_menu::{self, RULE};
 use vendetta_kit::models::Topic;
@@ -10,6 +10,8 @@ use vendetta_kit::models::Topic;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Act {
     Interrupt,
+    /// Pinned first in the list, or not.
+    Pin(bool),
     Mute(bool),
     Keep(bool),
     Ephemeral(bool),
@@ -17,6 +19,8 @@ pub(crate) enum Act {
     Find,
     Terminal,
     Rename,
+    Picture,
+    Managers,
     TeamChoices,
     /// Leave the manager's team.
     Release,
@@ -47,6 +51,8 @@ pub(crate) struct Menu {
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct About {
     pub unread: bool,
+    /// Pinned first in the list.
+    pub pinned: bool,
     /// Its worker is out of reach.
     pub unreachable: bool,
     /// It is in a manager's team.
@@ -86,6 +92,8 @@ pub(crate) fn entries(topic: &Topic, about: About, contributions: &[Value]) -> V
         let (label, act) = match action {
             // Interrupt ends a turn only while there is one.
             "interrupt" if working => ("Interrupt", Act::Interrupt),
+            "pin" if about.pinned => ("Unpin", Act::Pin(false)),
+            "pin" => ("Pin", Act::Pin(true)),
             "mute" if topic.muted => ("Unmute", Act::Mute(false)),
             "mute" => ("Mute", Act::Mute(true)),
             "keep" if topic.kept => ("Don't keep", Act::Keep(false)),
@@ -95,6 +103,8 @@ pub(crate) fn entries(topic: &Topic, about: About, contributions: &[Value]) -> V
             "read" => ("Mark as read", Act::Read),
             "terminal" => ("View terminal", Act::Terminal),
             "rename" => ("Rename", Act::Rename),
+            "picture" => ("Change picture…", Act::Picture),
+            "managers" => ("Managers…", Act::Managers),
             "teamChoices" => ("Team model & effort…", Act::TeamChoices),
             "removeFromManager" => ("Leave the team", Act::Release),
             "stopManaging" => ("Stop Managing", Act::StopManaging),
@@ -165,6 +175,7 @@ impl ChatView {
         };
         let about = About {
             unread: self.model.unread(&topic.id) > 0,
+            pinned: self.model.pins.contains(&topic.id),
             unreachable: self.model.unreachable(&topic).is_some(),
             member: !topic.managers.is_empty(),
         };
@@ -267,7 +278,17 @@ impl ChatView {
                     format!("{name} stays")
                 },
             ),
-            Act::Restart => agent("restart", json!({"topic": topic}), "Restarted".into()),
+            // Asked first, as Ctrl+r in the switcher; refused as busy, asked again.
+            Act::Restart => {
+                self.dialog = Some(Dialog::Confirm {
+                    topic: topic.to_owned(),
+                    title: format!("Restart {name}?"),
+                    body: "Its process stops and its conversation resumes on the installed build of its harness, with its chats and team.".into(),
+                    action: "restart",
+                    args: json!({"topic": topic}),
+                    done: "Restarted".into(),
+                });
+            }
             Act::Start => {
                 if let Some(declared) = &chat.declared {
                     agent(
@@ -326,10 +347,253 @@ impl ChatView {
                 return Outcome::TeamChoices {
                     conversation: chat.conversation.clone(),
                     fleet_key: chat.fleet_key.clone(),
+                    name,
                 };
             }
             Act::Plugin(plugin, node) => self.model.plugin_action(topic, &plugin, &node),
+            Act::Pin(pinned) => {
+                self.model.pins.retain(|t| t != topic);
+                if pinned {
+                    self.model.pins.push(topic.to_owned());
+                }
+                if self.is_live() {
+                    crate::ui::remember_value("chat_pins", json!(self.model.pins));
+                }
+                self.rebuild();
+                self.model.toast = Some((
+                    if pinned {
+                        format!("Pinned {name}")
+                    } else {
+                        format!("Unpinned {name}")
+                    },
+                    false,
+                ));
+            }
+            Act::Picture => {
+                self.dialog = Some(Dialog::Picture {
+                    topic: topic.to_owned(),
+                    input: match &chat.picture {
+                        Some(vendetta_kit::models::Picture::Emoji(emoji)) => emoji.clone(),
+                        _ => String::new(),
+                    },
+                })
+            }
+            Act::Managers => {
+                self.dialog = Some(Dialog::Managers(Managers::new(topic, &self.model)));
+            }
         }
         Outcome::Stay
+    }
+}
+
+/// The `avatar` request for what the picture dialog holds: an emoji, an
+/// image file's path, or nothing to remove the picture. A terminal cannot
+/// crop or shrink an image, so one past what the server takes is refused here.
+pub(crate) fn picture_args(topic: &str, input: &str) -> Result<serde_json::Value, String> {
+    use base64::Engine as _;
+    let input = input.trim();
+    if input.is_empty() {
+        return Ok(json!({"topic": topic}));
+    }
+    let Some(path) = crate::chat::attach::existing_file(input) else {
+        if input.contains(char::is_whitespace) || input.len() > 32 || input.contains('/') {
+            return Err(format!("No image at {input}, and an emoji has no spaces."));
+        }
+        return Ok(json!({"topic": topic, "emoji": input}));
+    };
+    let bytes = std::fs::read(&path).map_err(|error| format!("Could not read {input}: {error}"))?;
+    if bytes.len() > PICTURE_BYTES {
+        return Err("The picture is over 512 KiB; the apps shrink one, the chooser can't.".into());
+    }
+    let mime = match imagesize::image_type(&bytes) {
+        Ok(imagesize::ImageType::Jpeg) => "image/jpeg",
+        Ok(imagesize::ImageType::Png) => "image/png",
+        Ok(imagesize::ImageType::Webp) => "image/webp",
+        _ => return Err("A picture is a JPEG, PNG, or WebP.".into()),
+    };
+    let size =
+        imagesize::blob_size(&bytes).map_err(|_| "That image has no size to read.".to_owned())?;
+    if size.width > PICTURE_SIDE || size.height > PICTURE_SIDE {
+        return Err(format!(
+            "The picture is {}×{}; at most 1024 px a side. The apps crop and shrink one, the chooser can't.",
+            size.width, size.height
+        ));
+    }
+    Ok(json!({
+        "topic": topic,
+        "image": base64::engine::general_purpose::STANDARD.encode(&bytes),
+        "mime": mime,
+    }))
+}
+
+/// The most bytes and pixels a side a chat picture has, as the server takes.
+const PICTURE_BYTES: usize = 512 * 1024;
+const PICTURE_SIDE: usize = 1024;
+
+/// The managers dialog: the chat's managers, checked, oldest first, then
+/// every other agent but the Master and those beneath it, which would make a
+/// cycle; typing narrows by name. Save sets exactly those checked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Managers {
+    pub topic: String,
+    /// What it had, oldest first.
+    current: Vec<String>,
+    pub picked: Vec<String>,
+    pub query: String,
+    pub at: usize,
+}
+
+impl Managers {
+    pub(crate) fn new(topic: &str, model: &super::model::Model) -> Self {
+        let current: Vec<String> = model
+            .topic(topic)
+            .map(|t| t.managers.clone())
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|m| m != topic && model.topic(m).is_some())
+            .collect();
+        Self {
+            topic: topic.to_owned(),
+            picked: current.clone(),
+            current,
+            query: String::new(),
+            at: 0,
+        }
+    }
+
+    /// Every chat above `id` in its teams, at any depth.
+    fn above(model: &super::model::Model, id: &str) -> Vec<String> {
+        let mut found: Vec<String> = Vec::new();
+        let mut level = vec![id.to_owned()];
+        while !level.is_empty() {
+            let mut next = Vec::new();
+            for at in &level {
+                for m in model
+                    .topic(at)
+                    .map(|t| t.managers.clone())
+                    .unwrap_or_default()
+                {
+                    if m != id && !found.contains(&m) {
+                        found.push(m.clone());
+                        next.push(m);
+                    }
+                }
+            }
+            level = next;
+        }
+        found
+    }
+
+    /// The rows shown: its managers, then the others the query matches.
+    pub(crate) fn rows(&self, model: &super::model::Model) -> Vec<String> {
+        let query = self.query.to_lowercase();
+        let mut others: Vec<&vendetta_kit::models::Topic> = model
+            .chat
+            .state
+            .topics
+            .values()
+            .filter(|t| !t.master && t.id != self.topic && !self.current.contains(&t.id))
+            .filter(|t| !Self::above(model, &t.id).contains(&self.topic))
+            .filter(|t| query.is_empty() || t.title.to_lowercase().contains(&query))
+            .collect();
+        others.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
+        self.current
+            .iter()
+            .cloned()
+            .chain(others.into_iter().map(|t| t.id.clone()))
+            .collect()
+    }
+
+    /// A key: Some(topic, managers, toast) once saved.
+    pub(crate) fn key(
+        &mut self,
+        key: KeyEvent,
+        model: &super::model::Model,
+    ) -> Option<(String, Vec<String>, String)> {
+        let rows = self.rows(model);
+        let last = rows.len().saturating_sub(1);
+        match key.code {
+            KeyCode::Down | KeyCode::Tab => self.at = (self.at + 1).min(last),
+            KeyCode::Up | KeyCode::BackTab => self.at = self.at.saturating_sub(1),
+            KeyCode::Char(' ') => {
+                if let Some(id) = rows.get(self.at) {
+                    if let Some(i) = self.picked.iter().position(|m| m == id) {
+                        self.picked.remove(i);
+                    } else {
+                        self.picked.push(id.clone());
+                    }
+                }
+            }
+            KeyCode::Enter => {
+                let name =
+                    |id: &String| model.topic(id).map(|t| t.title.clone()).unwrap_or_default();
+                let done = match self.picked.as_slice() {
+                    [] => "No managers".to_owned(),
+                    [one] => format!("Managed by {}", name(one)),
+                    many => format!("{} managers", many.len()),
+                };
+                return Some((self.topic.clone(), self.picked.clone(), done));
+            }
+            KeyCode::Backspace => {
+                self.query.pop();
+                self.at = 0;
+            }
+            KeyCode::Char(c) if crate::keys::plain(&key) => {
+                self.query.push(c);
+                self.at = 0;
+            }
+            _ => {}
+        }
+        None
+    }
+
+    pub(crate) fn draw(&self, frame: &mut ratatui::Frame, model: &super::model::Model) {
+        use crate::dialog::{BLUE, FG, MUTED};
+        use ratatui::style::Style;
+        use ratatui::text::Line;
+        let rows = self.rows(model);
+        let mut lines = vec![
+            Line::styled(format!("Find: {}▏", self.query), Style::default().fg(FG)),
+            Line::default(),
+        ];
+        for (index, id) in rows.iter().enumerate() {
+            let Some(t) = model.topic(id) else { continue };
+            let mark = if self.picked.contains(id) {
+                "[x]"
+            } else {
+                "[ ]"
+            };
+            let group = t
+                .group
+                .as_ref()
+                .and_then(|g| model.chat.state.groups.get(g))
+                .map_or("Other".to_owned(), |g| g.name.clone());
+            let style = if index == self.at {
+                Style::default().fg(BLUE).bold()
+            } else {
+                Style::default().fg(FG)
+            };
+            lines.push(Line::styled(format!("{mark} {} · {group}", t.title), style));
+        }
+        if rows.is_empty() {
+            lines.push(Line::styled(
+                "No agent matches.",
+                Style::default().fg(MUTED),
+            ));
+        }
+        lines.push(Line::default());
+        lines.push(Line::styled(
+            "↑↓ move · Space check · type to find · Enter save · Esc cancel",
+            Style::default().fg(MUTED),
+        ));
+        let screen = frame.area();
+        let height = (lines.len() as u16 + 2).min(screen.height);
+        let inner = crate::dialog::modal(
+            frame,
+            "Managers",
+            crate::dialog::width_for(screen.width, 72),
+            height,
+        );
+        frame.render_widget(ratatui::widgets::Paragraph::new(lines), inner);
     }
 }

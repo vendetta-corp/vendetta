@@ -211,7 +211,7 @@ what you sent in that chat; Ctrl+z undoes, Ctrl+u at a line's start joins it to 
 line above, Alt+e gives a long message the chat's full height, and Alt+Shift+E opens it in
 `$VISUAL` or `$EDITOR` (else `vi`), the chooser coming back once the editor quits. Agents in the switcher show their chat's unread replies beside their titles once Chats has connected. Ctrl+x interrupts a running turn or
 stops an idle agent, F2 renames, Delete deletes, Ctrl+o opens the agent's
-terminal pane (another worker's or a sandbox's agent: its screen, read-only, in the switcher), Alt+. lists the open chat's actions as the apps' menu does (mute, keep, team model and effort, restart, a plugin's items), and `?` lists every key. Each plugin page beside the Overview has a letter, as in the web client's sidebar, unless a Chats key already uses it; `?` lists them. `n` starts a new agent in the
+terminal pane (another worker's or a sandbox's agent: its screen, read-only, in the switcher), Alt+. lists the open chat's actions as the apps' menu does (pin, mute, keep, picture, managers, team model and effort, restart, a plugin's items), and `?` lists every key. Each plugin page beside the Overview has a letter, as in the web client's sidebar, unless a Chats key already uses it; `?` lists them. `n` starts a new agent in the
 selected project. `vendetta tui --chats`, or `start = "chats"` under `[tui]`,
 opens the chooser on Chats.
 
