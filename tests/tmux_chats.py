@@ -264,6 +264,7 @@ def key(kind, *parts):
 
 
 QUESTION_ID = '0123456789abcdef0123456789abcdef'
+MULTI_ID = 'fedcba9876543210fedcba9876543210'
 APPROVAL_ID = 'approval-7'
 # The approval's command: more lines than a folded card shows.
 COMMAND = '\n'.join(f'echo step {n}' for n in range(1, 9))
@@ -292,7 +293,9 @@ class StandIn:
     """A worker's control socket with four omp agents in the orchard project, every
     call recorded: Asker asks a native question, Approver waits on a permission
     dialog, Runner works on a turn whose interrupt is held until `release`, and
-    Archive's conversation holds NOTES messages."""
+    Archive's conversation holds NOTES messages. Asker asks a multi-select
+    question next once `multi` is set; a prompt to Runner waits for its turn,
+    cancellable, until an interrupt delivers it."""
 
     def __init__(self, path):
         self.path = path
@@ -302,6 +305,8 @@ class StandIn:
         self.asking = True
         self.approving = True
         self.running = True
+        self.multi = False
+        self.prompts = {}
         self.release = threading.Event()
         self.subscribers = []
         self.server = socket.socket(socket.AF_UNIX)
@@ -324,6 +329,11 @@ class StandIn:
                 agent('lead-1', 'Lead', 4246, 'idle')]
 
     def question(self):
+        if self.multi:
+            return {'id': MULTI_ID, 'questions': [{
+                'id': 'q2', 'question': 'Which beds need mulch?', 'header': 'Mulch', 'multi': True,
+                'options': [{'label': 'North bed'}, {'label': 'South bed'}, {'label': 'East bed'}],
+                'custom': False}]}
         return {'id': QUESTION_ID, 'questions': [{
             'id': 'q1', 'question': 'Which tree first?', 'header': 'Planting',
             'options': [{'label': 'Apple'}, {'label': 'Pear'}, {'label': 'Plum'}], 'custom': False}]}
@@ -413,10 +423,23 @@ class StandIn:
             return {'id': params['id'], 'question': self.question() if asking else None,
                     'images_supported': False}
         if method == 'send_message':
-            return {'id': params['id'], 'submitted': True, 'completed': False, 'rejected': False}
+            receipt = {'id': params['id'], 'submitted': True, 'completed': False, 'rejected': False}
+            if params['id'] == 'runner-1':
+                prompt = f'prompt-{len(self.prompts) + 1}'
+                self.prompts[prompt] = {'prompt': prompt, 'delivery': 'waiting', 'cancellable': True}
+                receipt.update(prompt=prompt, delivery='waiting')
+            return receipt
+        if method == 'prompts':
+            return {'prompts': [dict(p) for p in self.prompts.values()]}
+        if method == 'cancel_prompt':
+            waiting = self.prompts.get(params['prompt'], {}).get('delivery') == 'waiting'
+            if waiting:
+                del self.prompts[params['prompt']]
+            return {'cancelled': waiting}
         if method == 'answer_agent_question':
-            assert params['question_id'] == QUESTION_ID, params
+            assert params['question_id'] == (MULTI_ID if self.multi else QUESTION_ID), params
             self.asking = False
+            self.multi = False
             self.changed()
             return {'id': params['id'], 'submitted': True}
         if method == 'read_agent_approval':
@@ -432,14 +455,18 @@ class StandIn:
             if not self.release.wait(SCREEN_MS / 1000):
                 raise LookupError('The test never released the interrupt')
             self.running = False
+            # The prompts waiting for the turn go as the next one.
+            for waiting in self.prompts.values():
+                waiting.update(delivery='read', cancellable=False)
             self.changed()
+            threading.Thread(target=self.emit, args=('prompts',), daemon=True).start()
             return {'id': params['id'], 'interrupt_sent': True}
         if method == 'read_agent_dialog':
             return {'id': params['id'], 'dialog': None}
         if method == 'read_agent':
             return {'id': params['id'], 'untrusted': True, 'input_ready': True,
                     'input_blocked_reason': None, 'text': ''}
-        if method in ('prompts', 'alerts'):
+        if method == 'alerts':
             return {method: []}
         if method == 'live':
             return {'activities': []}
@@ -453,7 +480,7 @@ class StandIn:
             return {'harnesses': [{'id': 'omp', 'name': 'OMP',
                                    'icon': {'glyph': '', 'fallback': 'OMP', 'color': '#89b4fa'},
                                    'capabilities': ['launch', 'transcripts', 'native_interaction',
-                                                    'question_notes'],
+                                                    'question_notes', 'delivers_now'],
                                    'efforts': [], 'launchable': True, 'running': True}]}
         if method == 'launch_options':
             return {'default_provider': 'omp', 'ephemeral_after_ms': 1_800_000,
@@ -1035,6 +1062,31 @@ def main():
             print('PASS a question card shows its options, a digit answers it once with that choice, '
                   'and the card resolves')
 
+            # A multi-select question: each digit ticks its option, Done answers with the ticked ones.
+            stand_in.multi = True
+            stand_in.asking = True
+            stand_in.changed()
+            card = asker.shows('Which beds need mulch?', 'Choose any, then Done.', '[ ] North bed',
+                               description='The multi-select card did not show its options')
+
+            def number(card, label):
+                return next(re.search(rf'(\d+)\D*{label}', line).group(1) for line in card.splitlines()
+                            if re.search(rf'\d+\D*{label}', line))
+            asker.keys(number(card, 'North bed'))
+            asker.until(lambda text: '[x] North bed' in text and '[ ] South bed' in text,
+                        'A digit did not tick its option')
+            asker.keys(number(card, 'East bed'))
+            card = asker.until(lambda text: '[x] North bed' in text and '[x] East bed' in text
+                               and '[ ] South bed' in text, 'A second digit did not tick its option')
+            asker.keys(number(card, 'Done'))
+            wait(lambda: len(stand_in.called('answer_agent_question')) == 2,
+                 lambda: f'No multi-select answer reached the worker: {stand_in.errors[-10:]}')
+            chosen = stand_in.called('answer_agent_question')[1]['answers']
+            assert [sorted(a['selected_options']) for a in chosen] == [['East bed', 'North bed']], chosen
+            asker.until(lambda text: 'Choose any, then Done.' not in text,
+                        'The multi-select card did not resolve')
+            print('PASS a multi-select card ticks each option a digit presses and Done answers with them')
+
             # An approval: the tool, its folded command, and the apps' choices; 1 allows it once.
             asker.keys('Escape')
             open_chat('Approver')
@@ -1094,6 +1146,40 @@ def main():
             interrupts = stand_in.called('interrupt_agent')
             assert len(interrupts) == 1, interrupts
             print('PASS Ctrl+X interrupts a running turn once, the header reads Stopping until it ends, then Ready')
+
+            # A message waiting for the running turn: . offers Send now and Cancel.
+            stand_in.running = True
+            stand_in.changed()
+            asker.until(lambda text: re.search(r'Runner\s+Working', text), 'The Runner did not start working again')
+
+            def waiting_message(words):
+                asker.keys('Enter')
+                asker.type(words)
+                asker.keys('Enter')
+                asker.until(lambda text: words in chat_of(text) and '◷ Waiting' in chat_of(text),
+                            f'{words!r} did not show as waiting')
+                asker.keys('Escape')
+                asker.keys('Up')
+                asker.keys('.')
+                return asker.shows('Send now', 'Cancel · it is never sent',
+                                   description='. on a waiting message did not offer Send now and Cancel')
+            menu = waiting_message('Water the seedlings')
+            asker.keys(number(menu, 'Cancel'))
+            wait(lambda: stand_in.called('cancel_prompt'),
+                 lambda: f'No cancel reached the worker: {stand_in.errors[-10:]}')
+            asker.until(lambda text: 'Cancelled' in chat_of(text) and '◷ Waiting' not in chat_of(text),
+                        'The cancelled message did not read Cancelled')
+            asker.keys('Escape')
+            asker.until(lambda text: 'Water the seedlings' not in chat_of(text), 'Esc did not close the chat')
+            open_chat('Runner')
+            menu = waiting_message('Mulch the beds')
+            asker.keys(number(menu, 'Send now'))
+            wait(lambda: len(stand_in.called('interrupt_agent')) == 2,
+                 lambda: f'Send now did not interrupt the turn: {stand_in.errors[-10:]}')
+            asker.until(lambda text: re.search(r'Runner\s+Ready', text) and '◷ Waiting' not in chat_of(text)
+                        and 'Read' in chat_of(text), 'The message Send now sent did not read Read')
+            print('PASS . on a waiting message offers Send now and Cancel: Cancel withdraws it, '
+                  'Send now stops the turn and it is read')
 
             # A manager's team update: a card, a row a member, its quote open.
             asker.keys('Escape')
@@ -1169,6 +1255,48 @@ def main():
             asker.keys('Escape')
             asker.until(lambda text: 'Find ' not in chat_of(text), 'Esc did not close find')
             print('PASS find selects its match; . copies a message')
+
+            # Sends while the app plugin is down fail: . offers Send again and Discard.
+            asker.keys('Escape')
+            asker.until(lambda text: 'Archive' in list_of(text) and f'Note {NOTES:03}' not in chat_of(text),
+                        'Esc did not close the chat')
+            plugin.stdin.close()
+            plugin.wait(timeout=30)
+            asker.shows('Offline', description='The chooser did not go offline with the app plugin')
+            open_chat('Lead')
+
+            def failed_message(words):
+                asker.until(lambda text: 'Ship the chat view' in chat_of(text), 'The Lead chat did not open')
+                asker.keys('Enter')
+                asker.type(words)
+                asker.keys('Enter')
+                asker.until(lambda text: words in chat_of(text) and 'Not sent' in chat_of(text),
+                            f'{words!r} did not fail while offline')
+                asker.keys('Escape')
+                asker.keys('Up')
+                asker.keys('.')
+                return asker.shows('Send again', 'Discard',
+                                   description='. on a failed message did not offer Send again and Discard')
+            menu = failed_message('Turn the compost')
+            asker.keys(number(menu, 'Discard'))
+            asker.until(lambda text: 'Turn the compost' not in chat_of(text), 'Discard did not remove the message')
+            asker.keys('Escape')
+            asker.until(lambda text: 'Ship the chat view' not in chat_of(text), 'Esc did not close the chat')
+            open_chat('Lead')
+            menu = failed_message('Rake the paths')
+            sent = len(stand_in.called('send_message'))
+            plugin = subprocess.Popen([str(APP)], env=app_env, stdin=subprocess.PIPE, stdout=app_log,
+                                      stderr=subprocess.STDOUT)
+            asker.until(lambda text: 'Offline' not in text, 'The chooser did not connect again')
+            asker.keys(number(menu, 'Send again'))
+            wait(lambda: len(stand_in.called('send_message')) > sent,
+                 lambda: f'Send again did not reach the worker: {stand_in.errors[-10:]}')
+            again = stand_in.called('send_message')[sent:]
+            assert [(p['id'], p['text']) for p in again] == [('lead-1', 'Rake the paths')], again
+            asker.until(lambda text: 'Rake the paths' in chat_of(text) and 'Not sent' not in chat_of(text),
+                        'The message sent again still read Not sent')
+            print('PASS sends while offline fail; . offers Send again, which sends it once back online, '
+                  'and Discard, which removes it')
             asker.keys('q')
         except BaseException:
             app_log.flush()

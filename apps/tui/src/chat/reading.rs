@@ -40,20 +40,53 @@ impl ChatView {
         };
         // Where the menu draws, over the open chat.
         self.focus = Focus::Chat;
+        self.menu = Some(Menu {
+            entries: self.menu_entries(&message),
+            message: message.id,
+            at: 0,
+        });
+    }
+
+    /// What a message's menu offers now: its own entries follow its
+    /// delivery, receipt, and the agent's turn.
+    fn menu_entries(&self, message: &Message) -> Vec<actions::Entry> {
         let working = self
             .model
             .open
             .as_deref()
             .and_then(|topic| self.model.topic(topic))
             .is_some_and(|topic| self.model.state_of(topic) == Some(AgentState::Running));
-        let mut entries = actions::entries(&message, actions::opens_here());
-        let again = self.model.can_send_again(&message);
-        entries.extend(actions::own_entries(&message, working, again));
-        self.menu = Some(Menu {
-            entries,
-            message: message.id,
-            at: 0,
-        });
+        let mut entries = actions::entries(message, actions::opens_here());
+        let again = self.model.can_send_again(message);
+        entries.extend(actions::own_entries(message, working, again));
+        entries
+    }
+
+    /// Keeps an open menu true to its message as frames change it: its
+    /// entries again, the highlighted one kept; closed once the message is
+    /// gone, as a discarded or sent one is.
+    pub(super) fn refresh_menu(&mut self) {
+        let Some(menu) = &self.menu else {
+            return;
+        };
+        let found = self
+            .model
+            .open
+            .clone()
+            .and_then(|topic| self.model.chat.shown(Some(&topic), &menu.message));
+        let Some(message) = found else {
+            self.menu = None;
+            return;
+        };
+        let entries = self.menu_entries(&message);
+        let menu = self.menu.as_mut().expect("open");
+        if entries != menu.entries {
+            let highlighted = menu.entries.get(menu.at).map(|e| e.label.clone());
+            menu.at = highlighted
+                .and_then(|label| entries.iter().position(|e| e.label == label))
+                .unwrap_or(0);
+            menu.entries = entries;
+        }
     }
 
     pub(super) fn copy_message(&mut self) {
