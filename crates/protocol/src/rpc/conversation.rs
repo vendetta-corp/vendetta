@@ -82,6 +82,10 @@ pub struct AgentApproval {
 #[serde(deny_unknown_fields)]
 pub struct ReadAgentDialog {
     pub id: String,
+    /// Also what holds the terminal of a harness whose messages go
+    /// natively, as omp's: asked once a command typed there was refused.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub screen: bool,
 }
 
 request!(ReadAgentDialog = "read_agent_dialog" => AgentDialog);

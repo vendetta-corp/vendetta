@@ -136,7 +136,10 @@ impl Router {
             self.dialogs.remove(key);
             return Ok(None);
         }
-        let read = self.call("read_agent_dialog", json!({"id": agent.id}))?;
+        let read = self.call(
+            "read_agent_dialog",
+            json!({"id": agent.id, "screen": screen}),
+        )?;
         ensure!(read["id"] == agent.id, "Dialog target changed");
         if read["dialog"].is_null() {
             self.screen_held.remove(key);
