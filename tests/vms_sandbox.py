@@ -324,6 +324,7 @@ listen = "{relay_socket}"
                 run(['podman', 'image', 'rm', '--force', image], check=False)
         if config.exists():
             run([*cli, 'vm', 'prune'], env=env, check=False, timeout=300)
+        run(['tmux', '-S', str(tmux_socket), 'kill-server'], env=env, check=False)
         if model:
             model.terminate()
         end_session(session)
