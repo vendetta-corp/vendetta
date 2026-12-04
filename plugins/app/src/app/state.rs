@@ -198,19 +198,15 @@ impl State {
         self.persisted.last_id
     }
 
+    /// Queues the chats' file for the hub's writer (`saves.rs`).
     pub(super) fn save(&self) -> Result<()> {
-        let raw = serde_json::to_vec(&self.persisted)?;
-        let temporary = self.directory.join(format!(
-            ".app-topics-{}-{}.tmp",
-            std::process::id(),
-            self.persisted.last_id
-        ));
-        vendetta_protocol::write_atomic(
-            &temporary,
-            &self.directory.join(TOPICS_FILE),
-            &raw,
-            vendetta_protocol::Atomic::PRIVATE,
-        )
+        self.saves.save(serde_json::to_vec(&self.persisted)?)
+    }
+
+    /// Waits for the chats' file saves queued so far.
+    #[cfg(test)]
+    pub(crate) fn flush(&self) {
+        self.saves.flush();
     }
 
     /// The coordinator's workers as its registry reads now; devices hear each

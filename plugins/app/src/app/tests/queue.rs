@@ -65,6 +65,7 @@ fn queued_messages_wait_for_each_turn_and_stop_on_refusal() {
         Some("second")
     );
     // Queued text never reaches persisted state.
+    hub.lock().flush();
     let raw = fs::read_to_string(directory.path().join(TOPICS_FILE)).unwrap();
     assert!(!raw.contains("first") && !raw.contains("second"));
     let _ = first;

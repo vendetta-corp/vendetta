@@ -84,6 +84,7 @@ fn chat_pictures_reach_devices_persist_and_their_files_follow_the_chats() {
         .as_str()
         .unwrap()
         .to_owned();
+    hub.lock().flush();
     let raw = fs::read_to_string(directory.path().join(TOPICS_FILE)).unwrap();
     assert!(raw.contains(&id) && raw.contains("🎯"), "{raw}");
     // Stray files from an interrupted write or failed save are swept on open.

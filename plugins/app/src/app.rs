@@ -210,6 +210,7 @@ pub(crate) struct State {
     /// APNs and Web Push, each sent every notice.
     pub push: Vec<std::sync::mpsc::SyncSender<crate::apns::Notice>>,
     directory: PathBuf,
+    saves: saves::Saves,
     queues: HashMap<String, VecDeque<Queued>>,
     flights: HashMap<String, Flight>,
     /// Queues stopped by a refused or failed send, until the owner resumes them.
@@ -450,6 +451,7 @@ impl Hub {
                 command: HashMap::new(),
                 devices: HashMap::new(),
                 push: Vec::new(),
+                saves: saves::Saves::new(directory.join(TOPICS_FILE)),
                 directory,
                 pages: pages_directory(),
                 page_cache: RefCell::default(),
@@ -581,6 +583,7 @@ impl Hub {
 
 fn read_persisted(directory: &std::path::Path) -> Result<Persisted> {
     vendetta_protocol::private_state_directory(directory)?;
+    saves::Saves::settle(&directory.join(TOPICS_FILE));
     let file = match vendetta_protocol::open_state_file(directory, TOPICS_FILE, false) {
         Ok(file) => file,
         Err(error)
@@ -658,6 +661,7 @@ mod media;
 mod pins_pages;
 mod queue;
 mod reads;
+mod saves;
 mod starting;
 mod state;
 mod submit;
