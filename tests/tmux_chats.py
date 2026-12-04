@@ -598,7 +598,8 @@ def main():
                     'PATH': str(bin_dir) + os.pathsep + os.environ['PATH']})
         port = waiting.free_port()
         config = temp / 'config.toml'
-        config.write_text('icons = "text"\n' + owned_worker.tmux_table(sock)
+        # The resources plugin gives a plugin page to open with g and its letter.
+        config.write_text('icons = "text"\n' + owned_worker.tmux_table(sock) + '[plugins.resources]\n'
                           + f'[plugins.app]\nlisten = "127.0.0.1:{port}"\n'
                           f'public_url = "wss://app.example.invalid:{port}/v1"\n'
                           # The owner's chat keys: half a page on Ctrl+U and Ctrl+D, the newest on G too.
@@ -975,6 +976,51 @@ def main():
         print('PASS bound Ctrl+U and Ctrl+D scroll half a page outside the message box, '
               'and the footer shows them')
 
+        def open_listed(name):
+            """Opens the listed chat `name` by its digit, from the list."""
+            pane.keys('Escape')
+            pane.keys('Escape')
+            lines = list_of(pane.screen()).splitlines()
+            digit = next(re.search(r'\b(\d)\b', line).group(1) for line in lines
+                         if name in line and re.search(r'\b\d\b', line))
+            pane.keys(digit)
+            pane.until(lambda text: re.search(rf'{name}\s+(Ready|Working)', chat_of(text)),
+                       f'{name}\'s chat did not open')
+
+        # Back (Backspace outside the message box) flips between the last two chats, as the apps'.
+        open_listed('Errands')
+        open_listed('Planner')
+        for name in ('Errands', 'Planner'):
+            pane.keys('BSpace')
+            pane.until(lambda text: re.search(rf'{name}\s+(Ready|Working)', chat_of(text)),
+                       f'Back did not flip to {name}')
+        print('PASS Back flips between the last two chats')
+
+        # y replies to the selected message; the first Esc drops the reply, the next leaves the box.
+        pane.keys('Up')
+        pane.keys('y')
+        pane.shows('Replying to', 'Esc cancels', description='y did not start a reply')
+        pane.keys('Escape')
+        pane.until(lambda text: 'Replying to' not in text and 'Esc leave' in text,
+                   'Esc did not drop the reply first, keeping the box')
+        pane.keys('Escape')
+        pane.until(lambda text: 'Enter to write' in text, 'The next Esc did not leave the box')
+        print('PASS Esc drops a reply first, then leaves the message box')
+
+        # Ctrl+C with text in the box clears it, Ctrl+Z brings it back; the chooser stays.
+        pane.keys('Enter')
+        pane.until(lambda text: 'Esc leave' in text, 'Enter did not open the message box')
+        pane.type('scratch that')
+        pane.shows('scratch that', description='The box did not show the typed text')
+        pane.keys('C-c')
+        pane.until(lambda text: 'scratch that' not in text and 'Esc leave' in text,
+                   'Ctrl+C did not clear the box, or closed it')
+        pane.keys('C-z')
+        pane.shows('scratch that', description='Ctrl+Z did not bring the text back')
+        pane.keys('C-u')
+        pane.until(lambda text: 'scratch that' not in text, 'Ctrl+U did not clear the line')
+        print('PASS Ctrl+C clears the box, keeping the chooser, and Ctrl+Z brings the text back')
+
         # Search: / filters the list by name; Esc clears it.
         pane.keys('Escape')
         pane.keys('Escape')
@@ -1035,13 +1081,25 @@ def main():
         pane.keys('Escape')
         pane.until(lambda text: 'Keyboard shortcuts' not in text, 'unexpected help')
         pane.keys('?')
-        pane.shows('Keyboard shortcuts', description='? did not show the shortcuts')
+        pane.shows('Keyboard shortcuts', 'PLUGIN PAGES', description='? did not show the shortcuts and plugin pages')
+        pane.until(lambda text: re.search(r'g f\s+Resources', text),
+                   '? did not list the Resources page by the web\'s letter')
         pane.keys('Escape')
         pane.until(lambda text: 'Keyboard shortcuts' not in text, 'Esc did not close the shortcuts')
+        # g then a page's letter opens it; Esc comes back to the chat.
+        pane.keys('g')
+        pane.keys('f')
+        pane.until(lambda text: 'Resources' in text and '1 host' in text, 'g f did not open the Resources page')
+        pane.keys('Escape')
+        open_listed('Planner')
+        print('PASS ? lists the plugin pages by letter, and g then the letter opens one')
+        # Ctrl+g goes back to the switcher at the open chat's agent: its project, its pane.
         pane.keys('C-g')
-        pane.until(lambda text: 'Projects' in text and 'Keyboard shortcuts' not in text
-                   and 'Garden plan' not in text, 'Ctrl+g did not go back to the switcher')
-        print('PASS ? shows the shortcuts and Ctrl+g goes back to the switcher')
+        pane.until(lambda text: 'Projects' in text and 'Garden plan' not in text
+                   and 'garden · tabs / panes' in text
+                   and any('›' in line and 'Planner' in line for line in text.splitlines()),
+                   'Ctrl+g did not go back to the switcher at the Planner')
+        print('PASS ? shows the shortcuts, and Ctrl+g goes back to the switcher at the open chat\'s agent')
         pane.keys('q')
         assert inputs.read_bytes().count(b'markdown please') == 1, 'The message went to the agent again'
 
