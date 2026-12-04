@@ -175,9 +175,7 @@ Other slash commands go to the provider literally. Claude's built-ins that open 
   with Esc and your message sent, with one line saying so. A picker or dialog with
   numbered options becomes a card with those options and Cancel (Esc). Anything else
   over the composer shows the terminal's text with Dismiss (Esc) and Leave it. Your
-  message waits until it closes; nothing is typed into it. In omp your messages go
-  past anything open in its terminal; only a slash command waits, behind a card with
-  the terminal's text, Dismiss (Esc), and Leave it. Other MCP forms, such as one of
+  message waits until it closes; nothing is typed into it. Other MCP forms, such as one of
   several fields or a number, and Claude outside tmux get a message instead,
   "Claude is asking in its terminal:", with the question and its choices; answer it there.
 - **A card that can no longer be answered** loses its buttons in the iPhone and web
