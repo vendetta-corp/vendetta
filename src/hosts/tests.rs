@@ -219,12 +219,14 @@ fn a_coordinator_on_this_host_is_reached_through_the_vms_gateway() {
     for (url, expected) in [
         ("http://127.0.0.1:8787", "http://192.168.1.1:8787"),
         ("http://localhost:8787/x", "http://192.168.1.1:8787/x"),
-        ("http://[::1]:8787", "http://192.168.1.1:8787"),
         ("https://box.example.ts.net", "https://box.example.ts.net"),
         ("http://10.0.0.5:8787", "http://10.0.0.5:8787"),
     ] {
         assert_eq!(super::guest_url(url, gateway).unwrap(), expected, "{url}");
     }
+    // passt takes the IPv4 gateway to 127.0.0.1 only.
+    let six = super::guest_url("http://[::1]:8787", gateway).unwrap_err();
+    assert!(six.to_string().contains("127.0.0.1"), "{six}");
     let none = super::guest_url("http://127.0.0.1:8787", None).unwrap_err();
     assert!(
         none.to_string().starts_with("host_needs_coordinator"),

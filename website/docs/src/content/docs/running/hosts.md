@@ -36,7 +36,8 @@ made at a time per worker.
 
 The VM reaches the coordinator at `[coordinator] url`. A coordinator on this machine, on
 loopback, it reaches at this machine's default gateway, which its network maps to this
-machine's loopback; with no default route, such a host cannot be made.
+machine's loopback; with no default route, or a coordinator on `[::1]` (give it a
+127.0.0.1 address), such a host cannot be made.
 
 A made host takes Claude and git from the coordinator's [proxies](/running/coordinator/#claude-and-git-from-the-coordinator)
 over its link: nothing of your logins is copied into it. The coordinator never syncs a
