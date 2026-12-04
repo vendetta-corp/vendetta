@@ -1534,8 +1534,11 @@ pub struct Router {
     unconfirmed: HashSet<(String, &'static str)>,
     questions: HashMap<String, Draft>,
     /// The dialog each conversation's terminal shows that the owner answers
-    /// here as its question (the app's devices alone), by conversation key.
+    /// here as its question, by conversation key.
     dialogs: HashMap<String, vendetta_protocol::Dialog>,
+    /// Dialogs the owner chose to leave open, by conversation: no card until
+    /// their next message finds the agent's terminal still held.
+    left_dialogs: HashMap<String, String>,
     /// The owner message this step just refused, where the transport shows
     /// why on the message itself: notices to its chat become that reason.
     refused: Option<(Destination, String)>,
@@ -1722,6 +1725,7 @@ impl Router {
             unread: HashSet::new(),
             questions: HashMap::new(),
             dialogs: HashMap::new(),
+            left_dialogs: HashMap::new(),
             answered: HashSet::new(),
             unannounced: HashSet::new(),
             refused: None,

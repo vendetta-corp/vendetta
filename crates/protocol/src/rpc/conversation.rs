@@ -257,6 +257,10 @@ pub struct Sent {
     /// chat as its reply (Claude's info-only panels: `/mcp`, `/memory`, …).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output: Option<String>,
+    /// The read-only panel that held the agent's terminal (`/mcp`, or a
+    /// title such as `Settings`), closed with Esc so this could go.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closed_panel: Option<String>,
 }
 
 /// A running agent's new model, effort, or both, by its handle or

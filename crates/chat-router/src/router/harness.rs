@@ -328,6 +328,10 @@ pub struct Harness {
     pub dialog: Option<Value>,
     /// `answer_agent_dialog`'s receipt; else answered for the open dialog.
     pub dialog_receipt: Option<Value>,
+    /// A dialog the bridge finds holding the terminal as the next message
+    /// is sent: that message is refused `terminal_prompt`, the agent reads
+    /// `input`, and this is open.
+    pub dialog_on_input: Option<Value>,
     /// How each settled permission dialog ended, by its message.
     pub settled: Vec<(String, crate::app_wire::ApprovalDecision)>,
     /// Cards that lost their buttons saying how they can still be answered.
@@ -1601,6 +1605,13 @@ pub fn open_with(
                     }
                 }
                 ensure!(!harness.fail_input, "paste receipt lost");
+                if let Some(dialog) = harness.dialog_on_input.take() {
+                    harness.dialog = Some(dialog);
+                    harness.agents[0]["state"] = json!("input");
+                    return Ok(
+                        json!({"id":args["id"],"submitted":false,"rejected":true,"reason":"terminal_prompt"}),
+                    );
+                }
                 if let Some(receipt) = &harness.input_receipt {
                     return Ok(receipt.clone());
                 }

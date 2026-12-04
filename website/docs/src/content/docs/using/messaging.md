@@ -172,14 +172,19 @@ Other slash commands go to the provider literally. Claude's built-ins that open 
   question is answered or cancelled. A receipt confirms what was accepted. Answering locally removes the
   buttons. Permission dialogs are never offered remotely.
 - **Claude's own prompts** in its terminal, such as its offer to switch models after a
-  flagged message, its usage-credit consent, or an MCP server's request, come to the
-  iPhone and web apps as a question card when Claude runs in a tmux pane: pick an
+  flagged message, its usage-credit consent, or an MCP server's request, come to every
+  chat as a question card when Claude runs in a tmux pane: pick an
   option, or reply to the card with one, or with the text an MCP form's field asks
   for. A form's checkbox is ticked when you press Accept. Vendetta types your answer into Claude's terminal and checks the dialog closed;
   if it stayed open, the chat says so and you answer it there. Messages you send
-  meanwhile wait. Other MCP forms, such as one of several fields or a number, Claude outside tmux, and Telegram
-  and Discord get a message instead, "Claude is asking in its terminal:", with the
-  question and its choices; answer it there.
+  meanwhile wait in the apps; Telegram and Discord show the card again.
+- **Something open in Claude's terminal** when your message arrives: a view that only
+  shows (`/mcp`, settings, `/memory`, `/hooks`, `/help`) is closed with Esc and your
+  message sent, with one line saying so. A picker or dialog with numbered options
+  becomes a card with those options and Cancel (Esc). Anything else shows the
+  terminal's text with Dismiss (Esc) and Leave it. Other MCP forms, such as one of
+  several fields or a number, and Claude outside tmux get a message instead,
+  "Claude is asking in its terminal:", with the question and its choices; answer it there.
 - **A card that can no longer be answered** loses its buttons in the iPhone and web
   apps and says why. If the agent exited, the card says to send a message, which resumes
   the conversation. If another process took the conversation over, the dialog closed or

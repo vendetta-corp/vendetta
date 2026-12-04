@@ -104,22 +104,25 @@ These rules are the owner's: change them only when asked, and add new ones here,
   Claude's PreModelSwitch check: the Mod answers `allow` for that exact switch
   alone, so Claude's prompt-cache warning is not asked again in the terminal;
   another hook's ask or block stands. A Vendetta command still unsettled while
-  a dialog holds Claude's keys settles `terminal` (`terminal_prompt` to the
-  worker), and the session takes no Vendetta input until someone answers it there.
-  A dialog open in Claude's terminal that the Mod did not raise (Claude's own
-  confirmations, drawn as AskUserQuestion with no model call behind them; MCP
-  elicitations; one covering the prompt of a running turn gone quiet) is published
-  as `dialog`, its question and options when it can tell, read `input`. No Mod API
-  answers one: where its terminal takes keys (`answer`: a digit for a one-question
-  single-choice confirmation; an MCP form of no fields, or one plain choice, text,
-  or checkbox field, the box as the Mod read it) the owner, alone, may answer it
-  from an app device the app plugin serves (`answer_agent_dialog`, supervised
-  plugins and the chooser only). The worker types the keys into the agent's tmux pane through its pinned-pane guard,
-  only once its screen has shown that dialog past the 150 ms after drawing it in which Claude refuses keys, never in another terminal or outside tmux;
-  it counts once the Mod sees it closed. One still open after its keys is the
-  terminal's, never typed into again. Never Escape, a cancel, or Claude's settings.
-  The app's devices get it as the chat's question card; the chats are told of any
-  other once. Agents, the Master, schedules, Telegram, and Discord never answer one.
+  a dialog holds Claude's keys settles `terminal` (`terminal_prompt`), as does a
+  prompt or command sent while one does, never queued behind it.
+  A dialog the Mod did not raise (Claude's own confirmations, drawn as
+  AskUserQuestion with no model call behind them; MCP elicitations; one covering
+  a quiet running turn or a sent prompt) is published as `dialog`, its question
+  and options when it can tell, read `input`. No Mod API answers one: where its
+  terminal takes keys (`answer`: a digit for a one-question single-choice
+  confirmation; an MCP form of no fields, or one plain choice, text, or checkbox
+  field, the box as the Mod read it; else read off the screen, `blocker.rs`: a
+  numbered option's digit, or Esc) the owner alone answers it from a chat
+  (`answer_agent_dialog`, supervised plugins and the chooser only; owner,
+  2026-12-04). The worker types the keys into the agent's tmux pane through its
+  pinned-pane guard, only once its screen has shown that dialog past the 150 ms
+  after drawing in which Claude refuses keys, never in another terminal or
+  outside tmux; it counts once the Mod sees it closed. One still open after its
+  keys is the terminal's, never typed again. Esc is typed for the owner's
+  tap alone, and unasked only on a view that only shows (`/mcp`, settings),
+  when the owner's message comes, which then goes. Never Claude's settings.
+  Agents, the Master, and schedules never answer one or close a panel.
   The Mod looks for it with an empty `prompt.fill` at the caret, every heartbeat
   while one is known, now and then while a running turn has gone quiet; an MCP
   form opens at Claude's Elicitation hook, which returns before the form is drawn,

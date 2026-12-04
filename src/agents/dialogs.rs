@@ -1,13 +1,14 @@
 //! The owner's answer to a dialog an agent's terminal shows that its bridge
 //! did not raise (docs/dev/agents.md): typed into the agent's tmux pane as
-//! keys, then seen closed by its Mod.
+//! keys, then seen closed by its Mod. One its Mod could not describe is read
+//! off the screen (`Blocker`): its numbered options, Esc, or leaving it.
 use crate::agents::discovery::Agent;
 use crate::terminals::terminal::{KeyPress, Pane, Terminal};
 use anyhow::Result;
 use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use vendetta_harness::native::{Dialog, DialogAnswer, DialogChoice, DialogKey};
+use vendetta_harness::native::{Blocker, Dialog, DialogAnswer, DialogChoice, DialogKey};
 
 /// How long a dialog may take to close once its answer is typed: its Mod
 /// looks every half second and closes it after two looks without it.
@@ -32,6 +33,8 @@ pub(crate) enum Outcome {
     Refused(&'static str),
     /// Typed, and the dialog is still open: it is the terminal's from now on.
     NotClosed,
+    /// The owner left it open: nothing typed.
+    Left,
 }
 
 fn unclosed(id: &str) -> bool {
@@ -56,10 +59,85 @@ fn in_tmux(pane: Option<&Pane>) -> bool {
     })
 }
 
-/// The dialog as `read_agent_dialog` shows it: its answer left out where the
+/// What holds the agent's terminal, read off `screen` by its harness.
+pub(crate) fn blocker(provider: &str, screen: &str) -> Option<Blocker> {
+    crate::agents::harness_link::link(provider)
+        .ok()?
+        .get()
+        .blocker(screen)
+        .ok()
+        .flatten()
+}
+
+/// What holds the agent's tmux pane now, read off its screen.
+pub(crate) fn pane_blocker(
+    agent: &Agent,
+    pane: Option<&Pane>,
+    host: &dyn Terminal,
+) -> Option<Blocker> {
+    let pane = pane.filter(|_| in_tmux(pane))?;
+    let screen = host.capture(pane, 0).ok()?;
+    blocker(agent.provider.as_str(), &screen)
+}
+
+/// Whether the owner can answer the dialog `id` from an app: shown in a
+/// tmux pane, and never typed into already.
+fn answerable(id: &str, pane: Option<&Pane>) -> bool {
+    in_tmux(pane) && !unclosed(id)
+}
+
+/// A dialog its bridge could not describe, filled in from what `blocker`
+/// reads on the screen; one it described stays as it is.
+/// Its id is its bridge's with what the screen offers, so another dialog
+/// drawn in its place (a pick that opens a confirmation) is a new one.
+fn filled(dialog: Dialog, blocker: Option<&Blocker>) -> Dialog {
+    match blocker {
+        Some(blocker) if dialog.answer.is_none() => {
+            let mut filled = blocker.fill(dialog);
+            if filled.answer.is_some() {
+                filled.id = screen_id(&filled);
+            }
+            filled
+        }
+        _ => dialog,
+    }
+}
+
+/// 32 hex digits from a dialog's id and its options' labels.
+fn screen_id(dialog: &Dialog) -> String {
+    let mut text = dialog.id.clone();
+    for option in &dialog.options {
+        text.push('\n');
+        text.push_str(&option.label);
+    }
+    let hash = |seed: u64| {
+        text.bytes().fold(seed, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+        })
+    };
+    format!(
+        "{:016x}{:016x}",
+        hash(0xcbf2_9ce4_8422_2325),
+        hash(0x6c62_272e_07bb_0142)
+    )
+}
+
+/// The dialog as `read_agent_dialog` shows it, filled in from the screen
+/// where its bridge could not describe it; its answer left out where the
 /// owner cannot give one from an app (no tmux pane, or typed once already).
-pub(crate) fn shown(mut dialog: Dialog, pane: Option<&Pane>) -> Dialog {
-    if !in_tmux(pane) || unclosed(&dialog.id) {
+pub(crate) fn shown(
+    dialog: Dialog,
+    agent: &Agent,
+    pane: Option<&Pane>,
+    host: &dyn Terminal,
+) -> Dialog {
+    let blocker = if dialog.answer.is_none() && in_tmux(pane) {
+        pane_blocker(agent, pane, host)
+    } else {
+        None
+    };
+    let mut dialog = filled(dialog, blocker.as_ref());
+    if !answerable(&dialog.id, pane) || dialog.validate().is_err() {
         dialog.answer = None;
     }
     dialog
@@ -71,7 +149,18 @@ fn words(text: &str) -> String {
 
 /// Whether `screen` shows `dialog` as Claude Code draws it, so the keys reach
 /// it and nothing else: a confirmation's numbered option, or an MCP form.
-fn on_screen(dialog: &Dialog, choice: &DialogChoice, screen: &str) -> bool {
+fn on_screen(dialog: &Dialog, choice: &DialogChoice, screen: &str, read: Option<&Blocker>) -> bool {
+    if let Some(DialogAnswer::Screen { .. }) = dialog.answer {
+        // The screen offers what the owner saw: the same numbered options,
+        // or none, a view whose text may have moved on.
+        return read.is_some_and(|read| {
+            let now = read.fill(Dialog {
+                answer: None,
+                ..dialog.clone()
+            });
+            now.options == dialog.options
+        }) && matches!(choice, DialogChoice::Option(index) if *index < dialog.options.len());
+    }
     let screen = words(screen);
     let head = |text: &str| text.chars().take(24).collect::<String>();
     match dialog.answer {
@@ -131,7 +220,26 @@ pub(crate) fn answer(
             .flatten()
             .filter(|dialog| dialog.validate().is_ok())
     };
-    let Some(dialog) = read().filter(|dialog| dialog.id == dialog_id) else {
+    let screen_blocker = || {
+        pane.filter(|_| in_tmux(pane))
+            .and_then(|pane| host.capture(pane, 0).ok())
+            .map(|screen| {
+                let read = blocker(agent.provider.as_str(), &screen);
+                (screen, read)
+            })
+    };
+    // The dialog open now, filled in from the screen as the owner saw it.
+    let current = || {
+        read().map(|dialog| {
+            let read = if dialog.answer.is_none() {
+                screen_blocker().and_then(|(_, read)| read)
+            } else {
+                None
+            };
+            filled(dialog, read.as_ref())
+        })
+    };
+    let Some(dialog) = current().filter(|dialog| dialog.id == dialog_id) else {
         return Ok(Outcome::Refused("closed"));
     };
     if dialog.answer.is_none() || unclosed(&dialog.id) {
@@ -140,12 +248,15 @@ pub(crate) fn answer(
     let Ok(keys) = dialog.keys(choice) else {
         return Ok(Outcome::Refused("invalid_answer"));
     };
+    if dialog.leaves(choice) {
+        return Ok(Outcome::Left);
+    }
     let Some(pane) = pane.filter(|_| in_tmux(pane)) else {
         return Ok(Outcome::Refused("no_tmux"));
     };
     let shown = || {
-        host.capture(pane, 0)
-            .is_ok_and(|screen| on_screen(&dialog, choice, &screen))
+        screen_blocker()
+            .is_some_and(|(screen, read)| on_screen(&dialog, choice, &screen, read.as_ref()))
     };
     if !drawn_past_grace(shown, std::thread::sleep) {
         return Ok(Outcome::Refused("not_on_screen"));
@@ -169,18 +280,60 @@ pub(crate) fn answer(
                 DialogKey::Right => input.key(press("right"))?,
                 DialogKey::Space => input.key(press(" "))?,
                 DialogKey::Text(text) => input.paste(text)?,
+                DialogKey::Escape => input.key(press("escape"))?,
             }
         }
         Ok(())
     })?;
     let deadline = Instant::now() + CLOSE_WAIT;
     loop {
-        if read().is_none_or(|open| open.id != dialog.id) {
+        if current().is_none_or(|open| open.id != dialog.id) {
             return Ok(Outcome::Answered);
         }
         if Instant::now() >= deadline {
             remember_unclosed(&dialog.id);
             return Ok(Outcome::NotClosed);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Closes the read-only panel holding the agent's tmux pane (`/mcp`,
+/// settings) with Esc, for the owner's message that arrives meanwhile: only
+/// once its screen has shown that panel past Claude's opening grace, and only
+/// a panel, never a dialog that asks. Its name once its Mod sees the keys
+/// free; `None` when nothing was typed or the panel stayed.
+pub(crate) fn close_panel(
+    agent: &Agent,
+    start: &str,
+    pane: Option<&Pane>,
+    host: &dyn Terminal,
+) -> Result<Option<String>> {
+    let Some(pane) = pane.filter(|_| in_tmux(pane)) else {
+        return Ok(None);
+    };
+    let panel = || match pane_blocker(agent, Some(pane), host) {
+        Some(Blocker::Panel { name }) => Some(name),
+        _ => None,
+    };
+    let Some(name) = panel() else {
+        return Ok(None);
+    };
+    if !drawn_past_grace(|| panel().as_ref() == Some(&name), std::thread::sleep) {
+        return Ok(None);
+    }
+    host.pin(pane)?.key(press("escape"))?;
+    let deadline = Instant::now() + CLOSE_WAIT;
+    loop {
+        let open = crate::agents::interactive::read_dialog(agent, start)
+            .ok()
+            .flatten()
+            .is_some();
+        if !open && panel().is_none() {
+            return Ok(Some(name));
+        }
+        if Instant::now() >= deadline {
+            return Ok(None);
         }
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -209,6 +362,62 @@ mod tests {
     use super::*;
     use vendetta_harness::native::DialogOption;
 
+    fn plain_on_screen(dialog: &Dialog, choice: &DialogChoice, screen: &str) -> bool {
+        on_screen(dialog, choice, screen, None)
+    }
+
+    #[test]
+    fn a_screen_dialog_is_answered_only_while_the_screen_offers_the_same() {
+        let opus = |labels: &[&str]| Blocker::Choice {
+            question: Some("Select model".into()),
+            options: labels
+                .iter()
+                .map(|label| DialogOption {
+                    label: (*label).into(),
+                    description: None,
+                })
+                .collect(),
+        };
+        let base = dialog(DialogAnswer::Pick, &["x"]);
+        let base = Dialog {
+            answer: None,
+            options: Vec::new(),
+            ..base
+        };
+        let shown = opus(&["Opus", "Haiku"]).fill(base.clone());
+        let pick = DialogChoice::Option(1);
+        assert!(on_screen(
+            &shown,
+            &pick,
+            "",
+            Some(&opus(&["Opus", "Haiku"]))
+        ));
+        assert!(!on_screen(
+            &shown,
+            &pick,
+            "",
+            Some(&opus(&["Opus", "Sonnet"]))
+        ));
+        assert!(
+            !on_screen(&shown, &pick, "", None),
+            "the prompt shows again"
+        );
+        let view = Blocker::Unknown {
+            text: "Resume session".into(),
+        }
+        .fill(base);
+        let moved = Blocker::Unknown {
+            text: "Resume session\n1 match".into(),
+        };
+        assert!(on_screen(&view, &DialogChoice::Option(0), "", Some(&moved)));
+        assert!(!on_screen(
+            &view,
+            &DialogChoice::Option(0),
+            "",
+            Some(&opus(&["Opus", "Haiku"]))
+        ));
+    }
+
     fn dialog(answer: DialogAnswer, labels: &[&str]) -> Dialog {
         Dialog {
             id: "a".repeat(32),
@@ -234,10 +443,10 @@ mod tests {
         let screen = " ☐ Mods\n│ Turn on the mods Claude writes in this session?\n\
             ❯ 1. How does this work?\n  2. Turn them on\n  3. Not now\n     New and changed mods load.\n\
             ───\n  4. Chat about this\nEnter to select · ↑/↓ to navigate · Esc to cancel";
-        assert!(on_screen(&mods, &DialogChoice::Option(2), screen));
-        assert!(!on_screen(&mods, &DialogChoice::Option(3), screen));
+        assert!(plain_on_screen(&mods, &DialogChoice::Option(2), screen));
+        assert!(!plain_on_screen(&mods, &DialogChoice::Option(3), screen));
         // Closed, or another dialog: the prompt would take the digit.
-        assert!(!on_screen(
+        assert!(!plain_on_screen(
             &mods,
             &DialogChoice::Option(2),
             "❯ \n  ⏸ manual mode on"
@@ -246,18 +455,18 @@ mod tests {
             DialogAnswer::Pick,
             &["Switch automatically", "Stay on Fable 5.2"],
         );
-        assert!(!on_screen(&other, &DialogChoice::Option(0), screen));
+        assert!(!plain_on_screen(&other, &DialogChoice::Option(0), screen));
 
         let form = dialog(DialogAnswer::Confirm, &["Accept", "Decline"]);
         let shown =
             "  MCP server “elicit” requests your input\n  Fixture asks\n  ❯ Accept    Decline";
-        assert!(on_screen(&form, &DialogChoice::Option(1), shown));
-        assert!(!on_screen(
+        assert!(plain_on_screen(&form, &DialogChoice::Option(1), shown));
+        assert!(!plain_on_screen(
             &form,
             &DialogChoice::Option(1),
             &shown.replace("elicit", "other")
         ));
-        assert!(!on_screen(&form, &DialogChoice::Option(0), "❯ "));
+        assert!(!plain_on_screen(&form, &DialogChoice::Option(0), "❯ "));
 
         // A checkbox only as the Mod read it: one ticked in the terminal
         // meanwhile would be unticked by the keys.
@@ -266,19 +475,23 @@ mod tests {
             &["Accept", "Decline"],
         );
         let unticked = "  MCP server “elicit” requests your input\n  Asks\n  ❯ ✔ I checked it: ☐\n    Accept    Decline";
-        assert!(on_screen(&check, &DialogChoice::Option(0), unticked));
-        assert!(!on_screen(
+        assert!(plain_on_screen(&check, &DialogChoice::Option(0), unticked));
+        assert!(!plain_on_screen(
             &check,
             &DialogChoice::Option(0),
             &unticked.replace('☐', "☒")
         ));
         let ticked = dialog(DialogAnswer::Check { ticked: true }, &["Accept", "Decline"]);
-        assert!(on_screen(
+        assert!(plain_on_screen(
             &ticked,
             &DialogChoice::Option(0),
             &unticked.replace('☐', "☒")
         ));
-        assert!(!on_screen(&ticked, &DialogChoice::Option(0), unticked));
+        assert!(!plain_on_screen(
+            &ticked,
+            &DialogChoice::Option(0),
+            unticked
+        ));
     }
 
     #[test]
@@ -300,7 +513,7 @@ mod tests {
     fn a_dialog_typed_into_once_that_stayed_open_is_the_terminals() {
         let mut open = dialog(DialogAnswer::Confirm, &["Accept", "Decline"]);
         open.id = "b".repeat(32);
-        assert!(shown(open.clone(), None).answer.is_none(), "no tmux pane");
+        assert!(!answerable(&open.id, None), "no tmux pane");
         remember_unclosed(&open.id);
         assert!(unclosed(&open.id));
         let failed = remember_unclosed_on_failure(&"c".repeat(32), || anyhow::bail!("gone"));

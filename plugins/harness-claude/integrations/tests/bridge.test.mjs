@@ -178,6 +178,7 @@ test('native text receipt is not acknowledged early and never retried', async ()
   $.prompt.submit = () => { submitted++; return receipt.promise; };
   const command = { id: commandId, session_id: 'session', op: 'submit', text: 'hello', require_idle: true };
   const pending = bridge.dispatch($, command, bridge.socket);
+  await new Promise(resolve => setImmediate(resolve));
   assert.equal(submitted, 1);
   assert.equal(calls.some(c => c.url.endsWith('/settle')), false);
   assert.equal(bridge.canSubmit(), false);
@@ -185,6 +186,27 @@ test('native text receipt is not acknowledged early and never retried', async ()
   await pending;
   assert.equal(submitted, 1);
   assert.equal(calls.find(c => c.url.endsWith('/settle')).body.status, 'accepted');
+});
+
+test('a prompt under a panel or dialog someone opened in the terminal is refused there and the dialog told', async () => {
+  const { bridge, $, calls } = fixture();
+  let submitted = 0;
+  $.prompt.submit = async ({ text }) => { submitted++; return { text }; };
+  $.prompt.read = async () => ({ text: '', cursor: 0 });
+  $.prompt.fill = async () => ({ isFilled: false, refusal: 'dialog' });
+  bridge.publish = async () => {};
+  await bridge.dispatch($, { id: commandId, session_id: 'session', op: 'submit', text: 'hello' }, bridge.socket);
+  assert.equal(submitted, 0, 'never left in Claude\'s queue behind the panel');
+  assert.equal(calls.find(c => c.url.endsWith('/settle')).body.status, 'terminal');
+  assert.ok(bridge.dialog && bridge.dialog.key === `covered:${commandId}`);
+  assert.equal(bridge.canSubmit(), false);
+  // Free keys: the prompt goes as ever.
+  const free = fixture();
+  free.$.prompt.read = async () => ({ text: '', cursor: 0 });
+  free.$.prompt.fill = async () => ({ isFilled: true });
+  await free.bridge.dispatch(free.$, { id: commandId, session_id: 'session', op: 'submit', text: 'hello' }, free.bridge.socket);
+  assert.equal(free.calls.find(c => c.url.endsWith('/settle')).body.status, 'accepted');
+  assert.equal(free.bridge.dialog, null);
 });
 
 test('heartbeat republishes fresh state independently of an outstanding native receipt', async () => {

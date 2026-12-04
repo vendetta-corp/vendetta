@@ -2,6 +2,7 @@
 //! records, progress, usage, models, slash commands, and workspace trust.
 //! The Mod and its helper's bridge stay in core (`src/claude/`).
 
+mod blocker;
 mod commands;
 mod composer;
 mod models;
@@ -271,6 +272,10 @@ impl Plugin for Claude {
 
     fn composer(&self, screen: &str) -> Option<bool> {
         composer::holds_text(screen)
+    }
+
+    fn blocker(&self, screen: &str) -> Option<vendetta_harness::native::Blocker> {
+        blocker::blocker(screen)
     }
 
     fn models(&self, environment: &[String]) -> Vec<vendetta_harness::wire::OfferedModel> {

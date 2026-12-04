@@ -208,7 +208,7 @@ impl InputBlockReason {
             Self::NotRunning => "The agent isn't working on a turn.",
             Self::Working => "The agent is working on a turn; try again once it is idle.",
             Self::TerminalPrompt => {
-                "The agent asks for confirmation in its terminal; it takes input again once that is answered there."
+                "A dialog in the agent's terminal holds its input; answer it from its card here, or in the terminal."
             }
             Self::TerminalOnly => {
                 "This command opens a panel in the agent's terminal; run it there."
