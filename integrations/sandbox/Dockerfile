@@ -145,7 +145,8 @@ RUN apt-get update \
       dbus-user-session catatonit \
  && rm -rf /var/lib/apt/lists/* \
  && find / -xdev -perm /6000 -type f ! -name newuidmap ! -name newgidmap -exec chmod ug-s {} + \
- && usermod --add-subuids 100000-165535 --add-subgids 100000-165535 agent
+ && echo agent:100000:65536 >> /etc/subuid \
+ && echo agent:100000:65536 >> /etc/subgid
 COPY --from=host-binaries --chown=root:root --chmod=0755 /vendetta-provision-podman /usr/local/bin/
 RUN /usr/local/sbin/vendetta-guest install host
 
