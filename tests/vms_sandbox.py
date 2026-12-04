@@ -54,12 +54,14 @@ def preflight(kind):
 
 
 def runtime_folder(path):
-    """A runtime folder of the test's own, with the user manager's bus linked in: the micro
-    VM provisioner runs each VM as a systemd user service."""
+    """A runtime folder of the test's own, with the user manager's sockets linked in: the
+    micro VM provisioner runs each VM as a systemd user service, and `systemctl --user`
+    reaches the manager through `systemd/private`."""
     path.mkdir(mode=0o700)
-    bus = Path(os.environ.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}') / 'bus'
-    if bus.exists():
-        (path / 'bus').symlink_to(bus)
+    real = Path(os.environ.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}')
+    for name in ('bus', 'systemd'):
+        if (real / name).exists():
+            (path / name).symlink_to((real / name).resolve())
     return path
 
 
