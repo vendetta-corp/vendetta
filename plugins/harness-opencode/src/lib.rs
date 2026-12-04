@@ -9,9 +9,14 @@ use vendetta_protocol::{Capability, Declaration, Detect, HarnessIcon, Logo, Prov
 
 pub struct OpenCode;
 
+mod blocker;
+
 impl Plugin for OpenCode {
     fn id(&self) -> &'static str {
         "opencode"
+    }
+    fn blocker(&self, screen: &str) -> Option<vendetta_harness::native::Blocker> {
+        blocker::blocker(screen)
     }
     fn declaration(&self) -> Declaration {
         Declaration {

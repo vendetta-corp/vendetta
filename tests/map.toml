@@ -931,6 +931,13 @@ needs = "claude"
 note = "Real Claude Code with the Mod, an owned worker, and a synthetic model: /mcp, /memory, /hooks, and /doctor come back as send_message's output; /config and a bare /model are refused terminal_only; no panel opens and the next prompt goes."
 
 [[test]]
+run = "python3 tests/opencode_unblock.py"
+paths = ["plugins/harness-opencode/src/blocker.rs", "plugins/harness-opencode/src/lib.rs", "plugins/harness-opencode/integrations/opencode.ts", "src/agents/dialogs.rs", "src/control/methods.rs", "src/control/methods/conversation.rs", "tests/opencode_unblock.py"]
+before = ["itest"]
+needs = "opencode, and the network once: OpenCode installs its plugin package into the owned config folder on its first start"
+note = "Real OpenCode with Vendetta's plugin in owned folders: listed with its session; with its model picker open, a message goes natively and no dialog is told; a slash command is refused, the picker read with screen: true and dismissed with Esc, and the command then goes."
+
+[[test]]
 run = "python3 tests/omp_unblock.py"
 paths = ["plugins/harness-omp/src/blocker.rs", "plugins/harness-omp/src/lib.rs", "src/agents/dialogs.rs", "src/control/methods.rs", "src/control/methods/conversation.rs", "crates/protocol/src/rpc/conversation.rs", "tests/omp_unblock.py"]
 before = ["itest"]
