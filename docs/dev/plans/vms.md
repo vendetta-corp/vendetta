@@ -511,7 +511,7 @@ tracks that call it.
 
 - **Delivered** (what E uses):
   - Methods `sandbox_runtimes`, `host_options`, `host_list`, `host_create|start|stop|update|destroy`
-    (jobs, target the host's name; kinds `host_create` …), `sandbox_project_create`'s
+    (each a job of the same kind, its target the host's name), `sandbox_project_create`'s
     `runtime` and `size`, `runtime` on `sandbox_projects` and `list_sandboxes` rows; all in
     docs/protocol.md and the schema. `sandbox project set --memory/--cpus/--disk` (CLI only).
   - The host provisioner's request goes on stdin (`host -`), so the code is in no argv;
