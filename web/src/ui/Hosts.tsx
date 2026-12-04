@@ -283,6 +283,11 @@ function HostPage({ worker, name }: { worker: string; name: string }) {
   const [agents, setAgents] = useState<string[]>();
   const [refused, setRefused] = useState<string>();
   const busy = useApp((s) => [...s.sharingBusy].some((k) => k.startsWith(`host:${worker}/${name}:`)));
+  // A host on another worker being changed: its job there, whoever started it.
+  const changing = !!host && ["creating", "updating", "busy"].includes(host.state);
+  useEffect(() => {
+    if (at && changing && !running) void store.findHostJob(at, name);
+  }, [at, name, changing, !!running]);
   // A destroy that ended: the page closes.
   useEffect(() => {
     if (followed?.kind === "host_destroy" && followed.state === "done") openHost("");

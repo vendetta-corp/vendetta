@@ -148,3 +148,18 @@ test("with a fleet, each worker has its section, and a host made on another foll
   await expect(page).toHaveURL(/#\/hosts\/vm\/burst$/);
   await expect(page.locator("#host-made-by dd")).toHaveText("vm");
 });
+
+test("a host page on another worker shows a job another device started there, and its end", async ({ page }) => {
+  await open(page, "#/hosts", ["/fleet?on", "/hosts?at=vm&add=edge"]);
+  await hosts(page).locator("#host-row-edge").click();
+  await expect(page.locator("#host-state dd")).toHaveText("Stopped");
+  // Another device starts it: only `jobs list {at: "vm"}` says so.
+  const started = await fetch(`${MOCK}/hosts?at=vm&name=edge&act=start&step=2500`);
+  expect(started.ok).toBe(true);
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(page.locator("#host-state dd")).toHaveText("Busy");
+  await expect(page.locator(".job__step")).toHaveText(["Start the VM", "Wait for its worker to link"]);
+  await expect(page.locator("#host-start, #host-stop, #host-destroy")).toHaveCount(0);
+  await expect(page.locator("#host-state dd")).toHaveText("Running", { timeout: 15_000 });
+  await expect(page.locator("#host-stop")).toBeVisible();
+});

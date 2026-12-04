@@ -100,7 +100,7 @@ export function createSharing(d: SharingDeps) {
 
   /** Hosts made as VMs and the runtimes a new project can take. */
   const hostsWorld = createHosts({
-    startJob: (kind, target, steps, done, at) => startJob(kind, undefined, target, steps, done, undefined, at),
+    startJob: (kind, target, steps, done, at, stepMs) => startJob(kind, undefined, target, steps, done, undefined, at, stepMs),
     worker: (name) => fleetWorker(name),
     relay: () => relayWorker(),
   });
@@ -334,10 +334,10 @@ export function createSharing(d: SharingDeps) {
   }
 
   /**
-   * Starts a job whose steps each take STEP_MS; `/sharing/job-fail` fails the next at a step.
+   * Starts a job whose steps each take STEP_MS (or `stepMs`); `/sharing/job-fail` fails the next at a step.
    * As the worker's: no `person` on the admin's own sandbox, no `step` before the first.
    */
-  function startJob(kind: string, instance: string | undefined, target: string, steps: string[], done?: (job: J) => void, title?: string, at?: string): J {
+  function startJob(kind: string, instance: string | undefined, target: string, steps: string[], done?: (job: J) => void, title?: string, at?: string, stepMs = STEP_MS): J {
     const job: J = { id: `job-${nextJob++}`, kind, ...(title ? { title } : {}), ...(instance && instance !== ME.name ? { person: instance } : {}), target, steps, state: "running", started_ms: Date.now() };
     const failAt = failStep;
     failStep = undefined;
@@ -366,9 +366,9 @@ export function createSharing(d: SharingDeps) {
       }
       announceJobs();
       peopleWorld.jobStep(job);
-      d.later(() => advance(i + 1), STEP_MS);
+      d.later(() => advance(i + 1), stepMs);
     };
-    d.later(() => advance(0), STEP_MS);
+    d.later(() => advance(0), stepMs);
     return job;
   }
 
@@ -641,6 +641,8 @@ export function createSharing(d: SharingDeps) {
       reset();
       return new Response(on ? "sharing on" : "sharing off");
     }
+    const hosts = hostsWorld.route(url);
+    if (hosts) return hosts;
     if (!url.pathname.startsWith("/sharing/")) return undefined;
     const q = (name: string) => url.searchParams.get(name) ?? "";
     switch (url.pathname) {
