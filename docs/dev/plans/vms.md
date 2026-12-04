@@ -375,6 +375,28 @@ tracks that call it.
   `stop`/`start` → `remove`, and `host create` with a stand-in enrollment → `hosts` →
   `destroy`; a 2 GiB budget refused; teardown asserts no domain of its prefix and an empty
   `[vms] dir`.
+- **Delivered** (what D uses):
+  - Each VM's record is `disks/NAME/vm.json` (0600: role, sizes, image id, the agent's
+    token, the seed without its enrollment), its domain `disks/NAME/domain.xml`, its serial
+    console `disks/NAME/console.log`. The domain carries `<vendetta:vm role=…/>` metadata
+    and a pvpanic device, so a guest's panic restarts it (`on_crash`); a guest's own poweroff
+    leaves it off. `start` marks it autostart, `stop` unmarks it; `setup` writes and enables
+    `vendetta-vms.service` (connects to the session at login, whose daemon starts the marked
+    ones; with linger, after a reboot).
+  - `exec_command`'s argv is `vendetta-provision-vm exec NAME --dir DIR --connect URI
+    [--user U] [--workdir W] [--tty] [--env K=V]… -- ARGV`; the CID is read from the live
+    domain on each exec. A sandbox's default user is `agent`, a host's `root`; an empty
+    command is `bash -l`.
+  - `create` and `start` return once the guest agent runs `true`. `stop` powers off
+    through the agent, 20 s, then `virsh destroy`. `build_command` adds `--target guest`.
+    `run_once` without volumes is the image runtime's container; with volumes it runs in
+    the running VM that has them at the same paths, else in a transient VM (synced, then
+    removed), since an ext4 volume is never attached to two VMs. `save_command` and
+    `load_command` are refused `not_supported`; `image_remove` is refused while a VM uses
+    the image, then prunes the bases.
+  - A host's home disk is serial `home`, mounted at `/home` through the seed. Once `hosts`,
+    `stop`, or `update` sees `/var/lib/vendetta/enrolled`, the seed is rewritten without
+    the enrollment.
 
 ### C. `plugins/provision-microvm` (Cloud Hypervisor)
 

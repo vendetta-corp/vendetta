@@ -162,7 +162,12 @@ impl Vms {
             workdir: workdir.map(|path| path.display().to_string()),
             env: terminal.map(|t| t.env.clone()).unwrap_or_default(),
             tty: terminal.is_some(),
-            command: command.to_vec(),
+            // An empty command is a login shell, as `vendetta host shell` asks.
+            command: if command.is_empty() {
+                vec!["bash".into(), "-l".into()]
+            } else {
+                command.to_vec()
+            },
         }
     }
 
@@ -878,7 +883,8 @@ impl Vms {
         Ok(())
     }
 
-    /// Whether `name`'s worker has joined: marked here once its guest says so.
+    /// Whether `name`'s worker has joined: marked here once its guest says so,
+    /// and its seed rewritten without the enrollment.
     fn enrolled(&self, name: &str, running: bool) -> bool {
         let mark = self.layout.disks(name).join(record::ENROLLED);
         if mark.exists() {
@@ -897,11 +903,17 @@ impl Vms {
         let joined = self
             .exec_captured(&args, Duration::from_secs(5).min(self.left()))
             .is_ok_and(|ran| ran.success());
-        joined && std::fs::write(&mark, b"").is_ok()
+        if !joined || std::fs::write(&mark, b"").is_err() {
+            return false;
+        }
+        // The seed loses the code at once; the disk is replaced, never written in place.
+        if let Ok(Some(record)) = Record::read(&self.layout, name) {
+            let _ = self.forget_enrollment(name, &record);
+        }
+        true
     }
 
-    /// Once its worker joined, a host's seed loses the enrollment: the next
-    /// boot reads one without the code.
+    /// Once its worker joined, a host's seed loses the enrollment.
     fn forget_enrollment(&self, name: &str, record: &Record) -> Result<()> {
         if self.layout.disks(name).join(record::ENROLLED).exists() {
             seed::write(&self.layout.disks(name).join("seed.img"), &record.seed)?;

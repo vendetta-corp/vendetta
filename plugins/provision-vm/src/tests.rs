@@ -453,3 +453,10 @@ fn builds_are_the_guest_stage() {
     assert_eq!(argv.argv[build + 1..build + 3], ["--target", "guest"]);
     assert_eq!(argv.argv.last().unwrap(), "/ctx");
 }
+
+#[test]
+fn an_empty_command_is_a_login_shell() {
+    let dir = tempfile::tempdir().unwrap();
+    let args = vms(dir.path()).exec_args("lab", Some("root"), None, None, &[]);
+    assert_eq!(args.command, strings(&["bash", "-l"]));
+}
