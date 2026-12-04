@@ -69,9 +69,15 @@ fn load_paths(
         }
         if let Some(fresh) = bridged {
             let key = (hook.pid, hook.process_start.clone());
-            if native.get(&key).is_none_or(|(previous, was_fresh)| {
-                (fresh, hook.heartbeat_ms) > (*was_fresh, previous.heartbeat_ms)
-            }) {
+            // A new helper reads unknown until its Mod reports: the state a
+            // replaced one left, fresh, stands meanwhile.
+            let rank = |hook: &HookRecord, fresh: bool| {
+                (fresh, hook.state != State::Unknown, hook.heartbeat_ms)
+            };
+            if native
+                .get(&key)
+                .is_none_or(|(previous, was_fresh)| rank(&hook, fresh) > rank(previous, *was_fresh))
+            {
                 native.insert(key, (hook, fresh));
             }
             continue;

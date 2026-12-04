@@ -66,7 +66,8 @@ These rules are the owner's: change them only when asked, and add new ones here,
   The owner withdraws a held prompt or command (`withdraw`) only while it is still held,
   by the same versioned write a join or flush races with; it reads cancelled, never runs.
   A helper restart or a stale Mod is never activity: an unknown record keeps the
-  last known state's time, and the next helper of the same root carries it.
+  last known state's time, the next helper carries it, and an upgraded
+  one's state reads until the next reports.
   A reloaded Mod takes up the idle main loop the one before it settled in the same
   Claude process, kept in the session, unless a turn or any activity came since;
   never at startup or a resume. At startup or a resume, the band Claude drew

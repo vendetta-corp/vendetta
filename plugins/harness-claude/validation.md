@@ -39,7 +39,8 @@ unknown meanwhile; idle, it keeps its activity time across the reinstall and the
 and replaced helpers' records are removed.
 Bridge helper, Mod, install, or worker turn-end changes also run `python3 tests/claude_deploy.py
 [OLD_DIR]`, which deploys under sessions idle, waiting on the model, and running a tool, on a Mod
-from another release (or the release built in OLD_DIR): each reads its state throughout, a turn
+from another release (or the release built in OLD_DIR): each reads its state throughout, never
+unknown while its helper is replaced, a turn
 that ends while the worker restarts is told once it is back, a send meanwhile fails cleanly, and
 each takes prompts after.
 Native record staleness, Claude composer reading, or idle-stop changes also run

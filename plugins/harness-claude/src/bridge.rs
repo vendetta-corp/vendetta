@@ -1066,6 +1066,11 @@ impl Host {
         servers
     }
     fn persist(&mut self) -> Result<()> {
+        self.write(false)
+    }
+    /// Writes the record; `replaced` as this helper exits on an upgrade, so
+    /// the state the Mod last reported stands until the next helper reports.
+    fn write(&mut self, replaced: bool) -> Result<()> {
         let (state, mut background) = match self.snapshot.as_ref().filter(|_| self.fresh()) {
             Some(s) => (s.state, s.background.clone()),
             None => (State::Unknown, Vec::new()),
@@ -1198,7 +1203,11 @@ impl Host {
                 question,
             })
         };
-        let record = NativeRecord { hook, known };
+        let record = NativeRecord {
+            hook,
+            known,
+            replaced,
+        };
         match (self.hook_inode, fs::symlink_metadata(&self.hook)) {
             (None, Err(e)) if e.kind() == std::io::ErrorKind::NotFound => (),
             (Some((dev, ino)), Ok(meta))
@@ -1787,6 +1796,15 @@ pub(crate) fn run() -> Result<()> {
     let earlier = earlier_records(&hooks, ID, root, &start, &host.hook);
     host.observed = carried(&earlier, root, &start);
     host.persist()?;
+    // The state a replaced helper left reads until this one's Mod reports;
+    // the next prune takes it.
+    let now = chrono::Utc::now().timestamp_millis();
+    let handing_over =
+        |path: &Path| NativeRecord::read(path).is_some_and(|record| record.handing_over(now));
+    let earlier: Vec<_> = earlier
+        .into_iter()
+        .filter(|(path, _)| !handing_over(path))
+        .collect();
     prune(&earlier);
     let mut prune_deadline = Instant::now() + PRUNE_EVERY;
     // A session named at launch keeps its name; the mod never retitles it.
@@ -1800,7 +1818,14 @@ pub(crate) fn run() -> Result<()> {
     let mut health_deadline = Instant::now();
     loop {
         if Instant::now() >= health_deadline {
-            if executable.replaced() || verify_self(root, &start).is_err() {
+            // Upgraded, the Mod starts the next helper once this one ends: what
+            // it last reported reads on meanwhile, never unknown.
+            if executable.replaced() {
+                let _ = host.write(true);
+                host.invalidate();
+                return Ok(());
+            }
+            if verify_self(root, &start).is_err() {
                 host.invalidate();
                 let _ = host.persist();
                 return Ok(());
