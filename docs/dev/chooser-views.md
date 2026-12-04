@@ -21,8 +21,8 @@ chooser: [chooser.md](chooser.md); Chats: [chooser-chats.md](chooser-chats.md).
   Alt+v switches, `[tui.preview] show` picks the first, per profile. The chat is
   Chats' own `ChatView` with only the open chat drawn; after Shift+Enter its keys act
   as in Chats (`ui::chats::chat_outcome`): a screen's key opens it, the list's keys
-  (`m`, Tab, `/`, Alt+↓…) go on to the Chats view, and Esc leaves the box, then the
-  chat, as Back does. An agent in a sandbox, shared, or on another worker shows the screen the
+  (`m`, Tab, `/`, Alt+↓…) go on to the Chats view, the box keeps Chats' Shift+Enter and
+  Alt+q (a new line, queue), and Esc leaves the box, then the chat, as Back does. An agent in a sandbox, shared, or on another worker shows the screen the
   worker's `screen` reads (routed through the coordinator), once a second, labelled
   read-only; one in no pane anywhere shows its chat with the reason on one line.
 - Once Chats has its link, each agent's row and history entry shows its chat's unread
@@ -54,12 +54,16 @@ read-only screen and chat).
   Usage & context (`usage.rs`) reads `agents info` at once and every 10 s while it shows
   (`Model::infos`, a read never a toast), and offers `set_choice` where the harness has
   `changes_model_live` and the chat is neither ended, shared, nor a sandbox's.
-- A plugin page's letter (`nav.rs`, the kit's `nav_letters`) skips every plain letter a
-  Chats key takes (`ChatKeys::taken_letters`), opens the page on the Overview, and is kept
-  in the chooser's remembered choices (`nav_letters`); detached tests never write it. The
-  Overview takes it after `g` (`go_to_page`): its own keys and Chats' together leave about
-  one letter free. `?` gives the web's letter, from its default keys, where a Chats key
-  holds it (`NavLetter::web`).
+- A plugin page's letter (`nav.rs`) is the web's: the kit's `nav_letters` over the web's
+  default keys (`bound_letters`), so every client gives a page the same letter (owner,
+  2026-12-04). `g` then the letter opens it, in Chats (`goToPage`), the preview's chat,
+  and the Overview (`go_to_page`). Kept in the chooser's remembered choices
+  (`page_letters`); detached tests never write it.
+- The list holds its rows' order for `HOLD` after a key in it (`relist`), so a digit
+  opens the chat it showed; added or removed chats list at once. Back opens the chat
+  open before (`previous_chat`). Ctrl+g hands the switcher the open chat's agent to
+  select (`Outcome::Hide`). Ctrl+c in a message box with text clears it
+  (`clear_box`, undone by Ctrl+z) before the chooser's quit.
 - `fixtures/kit/chat_menu.json` (written by `web/scripts/chat-menu-fixture.ts` from web's
   `chatMenu`) is what the kit's `chat_menu` tests and web's both check, so the menus
   can't drift; regenerate it after changing web's.

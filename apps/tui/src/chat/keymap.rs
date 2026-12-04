@@ -679,6 +679,16 @@ impl ChatKeys {
             "Write it in your editor ($VISUAL, $EDITOR)".to_owned(),
             vec!["Alt+Shift+E".to_owned()],
         ));
+        out.push((
+            "Message box",
+            "Drop the reply, before leaving".to_owned(),
+            labels(&composer.leave),
+        ));
+        out.push((
+            "Message box",
+            "Clear it; Ctrl+Z brings it back".to_owned(),
+            vec!["Ctrl+C".to_owned()],
+        ));
         for (_, chat, label, _) in TERMINAL {
             out.push(("Terminal", (*label).to_owned(), self.labels(*chat)));
         }
