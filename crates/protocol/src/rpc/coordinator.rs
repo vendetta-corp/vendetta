@@ -16,8 +16,6 @@ use serde::{Deserialize, Serialize};
 /// 5: a worker's `sandboxes`, and targets named `sandbox:`.
 pub const LINK_PROTOCOL: u32 = 5;
 
-/// A worker method that needs a coordinator, called on a worker with none.
-pub const COORDINATOR_OFF: &str = "coordinator_off";
 /// A change that needs the coordinator while the link is down.
 pub const COORDINATOR_UNREACHABLE: &str = "coordinator_unreachable";
 /// A coordinator's method called on a worker.

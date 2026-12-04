@@ -17,7 +17,6 @@ use std::{
 /// A VM's files in its folder.
 pub const OS: &str = "os.qcow2";
 pub const HOME: &str = "home.img";
-pub const SEED: &str = "seed.img";
 const LABELS: &str = "labels.json";
 
 /// What a new overlay allocates before the guest writes, at most.

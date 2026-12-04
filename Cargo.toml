@@ -53,12 +53,10 @@ license = "AGPL-3.0-only"
 
 [dependencies]
 vendetta-tools = { path = "plugins/tools" }
-vendetta-git-proxy = { path = "crates/git-proxy" }
 anyhow.workspace = true
 base64.workspace = true
 qrcode = { version = "0.15", default-features = false, features = ["std"] }
 chrono.workspace = true
-chrono-tz.workspace = true
 clap.workspace = true
 libc.workspace = true
 vendetta-harness = { path = "crates/harness" }
@@ -71,9 +69,7 @@ vendetta-link = { path = "crates/link" }
 vendetta-plugins = { path = "crates/plugins" }
 vendetta-protocol = { path = "crates/protocol" }
 vendetta-app-wire = { path = "crates/app-wire" }
-vendetta-schedule = { path = "crates/schedule" }
 vendetta-scheduler = { path = "crates/scheduler" }
-vendetta-secret-exec = { path = "crates/secret-exec" }
 vendetta-secrets = { path = "crates/secrets" }
 vendetta-ui-common = { path = "crates/ui-common" }
 png.workspace = true
