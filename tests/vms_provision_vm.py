@@ -4,7 +4,9 @@
 In its own `[vms] dir` with a 12 GiB budget and its own image tag: a 2 GiB budget refused
 before anything is made; a sandbox created from the test guest image, a command run in it
 as its user and as root, binary-safe stdio through `exec_command`'s argv, `containers` and
-`stats`, a file on its volume kept across stop and start, removal refused while it runs;
+`stats`, a terminal's size and variables, `run_once` on its volume in a throwaway VM and
+then in it while it runs, a file on its volume kept across stop and start, removal refused
+while it runs;
 then a host created with a stand-in enrollment whose code reaches only its seed disk,
 `hosts`, a root command, and `destroy`. Teardown removes every domain of its prefix, the
 image, and the bases, and asserts the folder holds nothing but its lock.
@@ -12,13 +14,17 @@ image, and the bases, and asserts the folder holds nothing but its lock.
 Skipped, with the reason, without a writable /dev/kvm, qemu, virsh, passt, Podman, or a
 libvirt session.
 """
+import fcntl
 import json
 import os
 from pathlib import Path
+import pty
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
+import termios
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fixtures import build  # noqa: E402
@@ -147,6 +153,34 @@ def spec(name, tag):
     }
 
 
+def run_once(provisioner, tag, script, volumes, user=None):
+    params = {'image': tag, 'entrypoint': '/bin/sh', 'args': ['-c', script], 'binds': [],
+              'volumes': volumes, 'network': False}
+    if user:
+        params['user'] = user
+    return provisioner.call('run_once', params)
+
+
+def on_terminal(argv, rows, cols):
+    """What `argv` prints on a terminal of `rows` by `cols`, its returns as newlines."""
+    leader, follower = pty.openpty()
+    fcntl.ioctl(follower, termios.TIOCSWINSZ, struct.pack('HHHH', rows, cols, 0, 0))
+    child = subprocess.Popen(argv, stdin=follower, stdout=follower, stderr=follower, close_fds=True)
+    os.close(follower)
+    out = b''
+    while True:
+        try:
+            chunk = os.read(leader, 4096)
+        except OSError:
+            break
+        if not chunk:
+            break
+        out += chunk
+    os.close(leader)
+    assert child.wait(timeout=60) == 0, out
+    return out.decode(errors='replace').replace('\r\n', '\n')
+
+
 def exec_in(provisioner, name, command, user=None):
     params = {'name': name, 'workdir': None, 'command': command}
     if user:
@@ -159,9 +193,23 @@ def sandbox(provisioner, tag, image_id, vms):
     volume = f'{name}-claude'
     provisioner.call('volume_create', {'name': volume, 'labels': [['vendetta.volume', 'claude']]})
     assert provisioner.call('volume', {'name': volume}) == {'labels': {'vendetta.volume': 'claude'}}
+    claude = [{'volume': volume, 'path': '/home/agent/.claude'}]
+    ran = run_once(provisioner, tag, 'echo once > /home/agent/.claude/once', claude, user='root')
+    assert ran['code'] == 0, ran
+    assert not [d for d in virsh('list', '--all', '--name').stdout.split() if d.startswith('vendetta-once-')]
+    ran = run_once(provisioner, tag, 'echo container', [])
+    assert ran['code'] == 0 and ran['stdout'] == 'container\n', ran
+    print('PASS run_once: on a volume in a throwaway VM, removed after; without one, a container')
+
     provisioner.call('create', {'spec': spec(name, tag)})
     assert (vms / 'bases').is_dir() and (vms / 'disks' / name / 'os.qcow2').is_file()
-    print('PASS create: a base, an OS disk over it, the domain started')
+    assert name in autostarted()
+    ran = exec_in(provisioner, name, ['sh', '-c', 'cat ~/.claude/once; printenv VENDETTA_TEST_MARK'])
+    assert ran['stdout'] == 'once\nmarked\n', ran
+    ran = run_once(provisioner, tag, 'cat /home/agent/.claude/once; hostname', claude)
+    assert ran['stdout'] == f'once\n{name}\n', ran
+    print("PASS create: a base, an OS disk over it, started and marked to restart; the seed's "
+          'env; run_once on its volume runs in it while it runs')
 
     ran = exec_in(provisioner, name, ['id', '-un'])
     assert ran['code'] == 0 and ran['stdout'].strip() == 'agent', ran
@@ -182,6 +230,11 @@ def sandbox(provisioner, tag, image_id, vms):
     attach = provisioner.call('exec_command', {'name': name, 'workdir': None, 'command': ['bash'],
                                                'terminal': {'env': [['VENDETTA_PANE', 'p1']]}})['argv']
     assert name in attach and any(a.endswith('VENDETTA_PANE=p1') for a in attach), attach
+    shell = provisioner.call('exec_command', {
+        'name': name, 'workdir': None, 'command': ['sh', '-c', 'tty; echo "$VENDETTA_PANE"; stty size'],
+        'terminal': {'env': [['VENDETTA_PANE', 'p1']]}})['argv']
+    lines = on_terminal(shell, rows=33, cols=101).splitlines()
+    assert lines[0].startswith('/dev/pts/') and lines[1:3] == ['p1', '33 101'], lines
     print("PASS exec_command's argv: 128 KiB of every byte through cat and back")
 
     found = provisioner.call('containers', {'names': [name, f'{PREFIX}-none']})

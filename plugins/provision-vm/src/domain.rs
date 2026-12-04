@@ -105,6 +105,10 @@ impl Domain<'_> {
                  <model type='virtio'/>\n    </interface>\n",
             );
         }
+        if arch == "x86_64" {
+            // A guest's kernel panic reaches libvirt, whose on_crash restarts it.
+            out.push_str("    <panic model='isa'/>\n");
+        }
         let _ = write!(
             out,
             "    <serial type='pty'>\n      <log file='{console}' append='off'/>\n      \
