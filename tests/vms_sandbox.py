@@ -81,10 +81,11 @@ def systemctl_stand_in(folder):
 def libvirt_session(kind):
     """For a full VM, a connection to libvirt's session held for the test's lifetime, from the
     real folders (`--real-dirs`): its daemon exits after two idle minutes, and one the worker
-    started again would run in the test's folders and outlive them. None for a micro VM."""
-    if kind != 'vm':
+    started again would run in the test's folders and outlive them. None for a micro VM, or
+    with no session to hold."""
+    if kind != 'vm' or not shutil.which('virsh') or \
+            run(['virsh', '-c', 'qemu:///session', 'uri'], check=False).returncode:
         return None
-    run(['virsh', '-c', 'qemu:///session', 'uri'])
     return subprocess.Popen(['virsh', '-c', 'qemu:///session', 'event', '--all', '--loop'],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
