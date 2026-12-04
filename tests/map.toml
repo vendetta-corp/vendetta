@@ -1520,3 +1520,9 @@ before = ["itest", "sandbox"]
 needs = "rootless Podman, a writable /dev/kvm and /dev/vhost-vsock, qemu-system-x86_64, cloud-hypervisor-static, mke2fs 1.47.1+ (skipped without them); the network for the guest stage's packages once"
 exclusive = "kvm"  # two VMs, one after the other
 dirs = "real"  # builds the guest image with rootless Podman
+
+[[test]]
+run = "python3 tests/coordinator_hosts.py"
+paths = ["src/coordinator/serve.rs", "src/coordinator/enroll.rs", "src/coordinator/registry.rs", "src/coordinator/credentials.rs", "src/coordinator/leases.rs", "crates/protocol/src/rpc/hosts.rs", "tests/coordinator_hosts.py", "tests/coordinator_credentials.py"]
+before = ["itest"]
+note = "Hosts on an owned coordinator and owned workers, fixture values only: a worker gets an invite over its link for its own host only, the host joins listed as its, only its maker removes it, and the host makes no hosts, holds no lease, and is never sealed a credential."
