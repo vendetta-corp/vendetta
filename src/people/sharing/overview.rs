@@ -286,8 +286,11 @@ fn home_relative(folder: &str) -> String {
 }
 
 /// A state as a person's link or a share reports it.
-fn sandbox_project_state(state: &str) -> wire::SandboxProjectState {
-    serde_json::from_value(json!(state)).unwrap_or(wire::SandboxProjectState::Unreachable)
+fn sandbox_project_state(state: &str) -> vendetta_app_wire::SandboxProjectState {
+    serde_json::from_value(json!(state)).map_or(
+        vendetta_app_wire::SandboxProjectState::Unreachable,
+        |state: wire::SandboxProjectState| state.into(),
+    )
 }
 
 /// This person's projects: container ones (from the sandboxes), then host
@@ -297,7 +300,7 @@ fn my_projects(
     given: &[wire::GivenShare],
 ) -> (
     Vec<wire::MyProject>,
-    BTreeMap<String, wire::SandboxProjectState>,
+    BTreeMap<String, vendetta_app_wire::SandboxProjectState>,
 ) {
     let chats = |name: &str| name.eq_ignore_ascii_case(vendetta_protocol::CHATS);
     let sandboxes: wire::SandboxList = control
@@ -305,10 +308,10 @@ fn my_projects(
         .ok()
         .and_then(|sandboxes| serde_json::from_value(sandboxes).ok())
         .unwrap_or_default();
-    let states: BTreeMap<String, wire::SandboxProjectState> = sandboxes
+    let states: BTreeMap<String, vendetta_app_wire::SandboxProjectState> = sandboxes
         .sandboxes
         .into_iter()
-        .map(|sandbox| (sandbox.name, sandbox.state))
+        .map(|sandbox| (sandbox.name, sandbox.state.into()))
         .collect();
     let containers = super::methods::admin_projects();
     let shared_with = |project: &str| -> Vec<wire::SharedWith> {
@@ -601,8 +604,12 @@ fn received_project(share: &wire::ReceivedShare) -> wire::PersonProject {
         shared_with_me: Some(true),
         share: Some(share.id.clone()),
         state: match share.state {
-            vendetta_protocol::SharedState::Linked => wire::SandboxProjectState::Running,
-            vendetta_protocol::SharedState::Unreachable => wire::SandboxProjectState::Unreachable,
+            vendetta_protocol::SharedState::Linked => {
+                vendetta_app_wire::SandboxProjectState::Running
+            }
+            vendetta_protocol::SharedState::Unreachable => {
+                vendetta_app_wire::SandboxProjectState::Unreachable
+            }
         },
     }
 }
@@ -610,7 +617,7 @@ fn received_project(share: &wire::ReceivedShare) -> wire::PersonProject {
 /// A project of this person's shared with another.
 fn given_project(
     share: &wire::GivenShare,
-    states: &BTreeMap<String, wire::SandboxProjectState>,
+    states: &BTreeMap<String, vendetta_app_wire::SandboxProjectState>,
 ) -> wire::PersonProject {
     wire::PersonProject {
         name: share.project.clone(),
@@ -683,7 +690,7 @@ fn person_view(control: &mut Control) -> Result<wire::PersonOverview> {
             name: person.name.clone(),
             display_name: person.display_name.clone(),
             sharing: given.sharing,
-            project_sharing: given.project_sharing,
+            project_sharing: given.project_sharing.into_iter().collect(),
         }
     });
     let people = directory

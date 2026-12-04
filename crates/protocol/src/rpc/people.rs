@@ -5,6 +5,12 @@ use crate::schema::{Typed, typed};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
+pub use vendetta_app_wire::{
+    Address, AddressState, AdminSharing, Connect, EveryoneSharing, JobKind, JobState, LoginSource,
+    MyProject, OverviewMe, PersonProject, PersonSetup, PersonStatus, SandboxHost, SearchItem,
+    SharedWith, SharingAvailable, SharingEntry, SharingItem, SharingKind, SharingLogin,
+    SharingSource, SharingState, SourceItem, SourceState, SourcesPlugin,
+};
 
 /// This group's typed methods, as `crate::schema::typed::<T>()`.
 pub(crate) fn schemas() -> Vec<Typed> {
@@ -105,37 +111,6 @@ pub struct Job {
     pub result: Option<JobResult>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum JobKind {
-    PeopleAdd,
-    PeopleUpdate,
-    PeopleRemove,
-    ProjectCreate,
-    /// A project's origin cloned on this worker, for a launch there.
-    ProjectClone,
-    ProjectRemove,
-    SandboxRecreate,
-    SandboxesUpdate,
-    /// A host made, started, stopped, updated, or destroyed (`host_*`).
-    HostCreate,
-    HostStart,
-    HostStop,
-    HostUpdate,
-    HostDestroy,
-}
-
-#[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum JobState {
-    #[default]
-    Running,
-    Done,
-    Failed,
-}
-
 /// What a finished job made, by its kind.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(untagged)]
@@ -192,22 +167,6 @@ pub struct PeopleConnect {
 }
 
 request!(PeopleConnect = "people_connect" => Connect);
-
-/// How a person connects a device.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(default)]
-pub struct Connect {
-    pub url: String,
-    pub code: String,
-    /// What the QR code holds.
-    pub qr: String,
-    pub expires_ms: i64,
-    /// What Copy invite copies.
-    pub invite: String,
-    /// The port address, only while their address needs fixing.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub fallback_url: Option<String>,
-}
 
 /// Renames a person. Admin only.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
@@ -332,14 +291,6 @@ pub struct ProjectShare {
     pub person: String,
 }
 
-/// A host of `[hosts]` and its tags.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(default)]
-pub struct SandboxHost {
-    pub name: String,
-    pub tags: Vec<String>,
-}
-
 /// A sandbox project's sandbox, or `absent` while none is made.
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
@@ -369,6 +320,21 @@ impl From<Option<crate::SandboxState>> for SandboxProjectState {
             Some(Unreachable) => Self::Unreachable,
             Some(Unavailable) => Self::Unavailable,
             Some(Updating) => Self::Updating,
+        }
+    }
+}
+
+/// As the apps show it, which never see `busy`: only `vendetta sandbox project
+/// list` reads it.
+impl From<SandboxProjectState> for vendetta_app_wire::SandboxProjectState {
+    fn from(state: SandboxProjectState) -> Self {
+        match state {
+            SandboxProjectState::Running => Self::Running,
+            SandboxProjectState::Stopped => Self::Stopped,
+            SandboxProjectState::Unreachable => Self::Unreachable,
+            SandboxProjectState::Unavailable => Self::Unavailable,
+            SandboxProjectState::Updating | SandboxProjectState::Busy => Self::Updating,
+            SandboxProjectState::Absent => Self::Absent,
         }
     }
 }
@@ -607,65 +573,10 @@ pub struct PersonOverview {
     pub people: Vec<PersonViewPerson>,
 }
 
-/// This worker's person and their projects.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(default)]
-pub struct OverviewMe {
-    pub name: String,
-    pub display_name: String,
-    pub admin: bool,
-    /// "3 projects · 1 shared with Ana".
-    pub line: String,
-    /// Sandbox projects first, then host ones; never Chats.
-    pub projects: Vec<MyProject>,
-}
-
-#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(default)]
-pub struct MyProject {
-    pub name: String,
-    pub sandbox: bool,
-    /// A sandbox project's sandbox.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub state: Option<SandboxProjectState>,
-    /// A host project's folder, `~` for the home.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub folder: Option<String>,
-    pub shared_with: Vec<SharedWith>,
-}
-
-/// Someone a project is shared with, and the share.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(default)]
-pub struct SharedWith {
-    pub person: String,
-    pub display_name: String,
-    pub share: String,
-}
-
-/// What every person and sandbox project gets.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(default)]
-pub struct EveryoneSharing {
-    pub line: String,
-    pub sharing: Vec<SharingItem>,
-}
-
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct SharingList {
     pub sharing: Vec<SharingItem>,
-}
-
-/// Which rows a Sharing list shows at all.
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(default)]
-pub struct SharingAvailable {
-    pub claude: bool,
-    pub git: bool,
-    pub voice: bool,
-    pub skills: bool,
-    pub passwords: bool,
 }
 
 /// A person on the admin's People.
@@ -709,68 +620,6 @@ pub struct PersonViewPerson {
     pub projects: Vec<PersonProject>,
 }
 
-#[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum PersonStatus {
-    /// Their Vendetta is linked.
-    Online,
-    #[default]
-    Offline,
-    /// An add job runs or failed: `setup` says which.
-    SettingUp,
-    Removing,
-}
-
-/// A person's add job, or the step it failed on before a restart.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(default)]
-pub struct PersonSetup {
-    /// Empty when the job ended with an earlier worker.
-    pub job: String,
-    pub step: Option<String>,
-    pub state: JobState,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
-}
-
-/// A project of another person's, or one of this person's shared with them.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(default)]
-pub struct PersonProject {
-    pub name: String,
-    /// The person's name, or `me` for one of this person's.
-    pub owner: String,
-    /// Theirs and shared with this person.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub shared_with_me: Option<bool>,
-    /// The share: received for theirs, given for this person's.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub share: Option<String>,
-    pub state: SandboxProjectState,
-}
-
-/// A person's one address.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(default)]
-pub struct Address {
-    pub state: AddressState,
-    pub url: String,
-}
-
-#[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum AddressState {
-    Live,
-    /// Served, but not live yet: `fix` says what to do.
-    Fix,
-    #[default]
-    Offline,
-}
-
 /// What makes a person's address live.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
@@ -783,16 +632,6 @@ pub struct AddressFix {
     pub note: Option<String>,
 }
 
-/// On a person's worker: what the admin gives them, read-only.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(default)]
-pub struct AdminSharing {
-    pub name: String,
-    pub display_name: String,
-    pub sharing: Vec<SharingItem>,
-    pub project_sharing: BTreeMap<String, Vec<SharingItem>>,
-}
-
 /// What the admin gives a person and each of their projects, as the
 /// admin's worker answers the link's `sharing_for`: nothing `here`.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
@@ -800,97 +639,6 @@ pub struct AdminSharing {
 pub struct SharingFor {
     pub sharing: Vec<SharingItem>,
     pub project_sharing: BTreeMap<String, Vec<SharingItem>>,
-}
-
-/// One resolved entry of a Sharing list.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(default)]
-pub struct SharingItem {
-    /// As the store keeps it: `claude`, `skill:humanizer`, `vault:pass://ID`.
-    pub what: String,
-    pub kind: SharingKind,
-    pub title: String,
-    pub detail: String,
-    /// Where it comes from, widest first.
-    pub sources: Vec<SharingSource>,
-    /// Set on the target this list belongs to: its switch turns it off.
-    pub here: bool,
-    pub state: SharingState,
-    /// Running sandboxes that take it when next recreated: Claude's only.
-    pub restart: Vec<String>,
-    /// Your own agents' or project's Claude, which they always have: no
-    /// switch, only its source.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub always: bool,
-    /// Claude's: where its login comes from.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub login: Option<SharingLogin>,
-}
-
-#[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum SharingKind {
-    #[default]
-    Claude,
-    Git,
-    Voice,
-    Skill,
-    /// Every tool of an MCP server.
-    Mcp,
-    /// One tool of an MCP server.
-    Tool,
-    Vault,
-    Item,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum SharingSource {
-    Everyone,
-    Person,
-    Project,
-}
-
-#[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum SharingState {
-    #[default]
-    Ok,
-    /// The target has its own of that name, which wins.
-    Own,
-    /// The admin's side has none now.
-    Unavailable,
-    /// The admin no longer has it; it serves nothing.
-    Gone,
-}
-
-/// Where a Claude login comes from: this worker's own, or the coordinator's.
-#[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum LoginSource {
-    #[default]
-    Own,
-    Coordinator,
-}
-
-/// A Claude item's login source.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(default)]
-pub struct SharingLogin {
-    /// The source it uses now.
-    pub uses: LoginSource,
-    /// The source named on this list's own target; none: the worker's default.
-    pub here: Option<LoginSource>,
-    /// The worker's default (`[claude] login`).
-    pub default: LoginSource,
-    /// Whether to offer the choice: joined to a coordinator, or a source named.
-    pub choose: bool,
 }
 
 /// Turns one sharing entry on or off, at once; or, with `login` and `what:
@@ -929,14 +677,6 @@ pub enum SharingSetAnswer {
     },
 }
 
-/// One store entry: `to` gets `what`.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(default)]
-pub struct SharingEntry {
-    pub to: String,
-    pub what: String,
-}
-
 /// Every skill, MCP server, or vault the admin has, each with whether `to`
 /// gets it and from where. Admin only.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
@@ -968,47 +708,6 @@ pub struct SourcesAnswer {
     pub items: Vec<SourceItem>,
 }
 
-#[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum SourcesPlugin {
-    Running,
-    #[default]
-    Unavailable,
-}
-
-#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(default)]
-pub struct SourceItem {
-    pub what: String,
-    pub title: String,
-    pub detail: String,
-    pub state: SourceState,
-    /// Why it is `refused`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
-    /// Resolved for the target asked about.
-    pub on: bool,
-    pub sources: Vec<SharingSource>,
-}
-
-#[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum SourceState {
-    #[default]
-    Ok,
-    /// Cannot be shared: `reason` says why.
-    Refused,
-    Failed,
-    /// The target has its own of that name.
-    Own,
-    /// A vault of a locked provider.
-    Locked,
-}
-
 /// The admin's password items by title, never a value. The owner's only.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -1029,17 +728,6 @@ request!(SharingSearch = "sharing_search" => SearchAnswer);
 #[serde(default)]
 pub struct SearchAnswer {
     pub items: Vec<SearchItem>,
-}
-
-#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(default)]
-pub struct SearchItem {
-    /// `item:SCHEME://VAULT_ID/ITEM_ID`.
-    pub what: String,
-    pub title: String,
-    /// Its vault's name.
-    pub detail: String,
-    pub on: bool,
 }
 
 // People and shares
