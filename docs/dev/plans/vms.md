@@ -509,6 +509,21 @@ tracks that call it.
   and `tests/vms_host.py` (create → linked on an owned coordinator → an agent runs there →
   for `vm`, a container sandbox there → destroy refused while it runs → destroy).
 
+- **Delivered** (what E uses):
+  - Methods `sandbox_runtimes`, `host_options`, `host_list`, `host_create|start|stop|update|destroy`
+    (jobs, target the host's name; kinds `host_create` …), `sandbox_project_create`'s
+    `runtime` and `size`, `runtime` on `sandbox_projects` and `list_sandboxes` rows; all in
+    docs/protocol.md and the schema. `sandbox project set --memory/--cpus/--disk` (CLI only).
+  - The host provisioner's request goes on stdin (`host -`), so the code is in no argv;
+    `coordinator join URL -` reads the code from stdin (#113: the guest's enroll pipes it).
+  - The coordinator's link calls `coordinator_invite_for`, `coordinator_provisioned`,
+    `coordinator_remove_provisioned`; a made host's worker is sealed nothing, refused
+    `provisioned_host` for approvals and invites, and `lease_acquire` answers it the holder.
+  - Images per target (`sandboxes/image.json`, `image-guest.json`, `hosts/image.json`),
+    the Dockerfile cut so the target is its last stage.
+  - Left: fleet routing of the host methods by `at` (#114), a stopped VM sandbox's
+    unfetched branches (#115), the end-to-end tests once A and B merge (#116).
+
 ### E. Apps (after D's methods merge)
 
 - **Owns:** `ios/`, `web/`, `apps/tui`, `plugins/app` if a frame is needed.
