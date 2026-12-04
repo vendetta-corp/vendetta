@@ -5458,3 +5458,84 @@ fn the_switchers_footer_names_the_chats_and_the_previews_chat() {
         "{screen}"
     );
 }
+
+#[test]
+fn alt_shift_arrows_select_the_next_agent_needing_you_over_every_project() {
+    let terminals = &crate::terminal::tests::terminals("/unused".into());
+    let press = |app: &mut App, code: KeyCode, modifiers: KeyModifiers| {
+        keys::event(
+            app,
+            Event::Key(crossterm::event::KeyEvent::new(code, modifiers)),
+            terminals,
+            &None,
+        )
+        .unwrap()
+    };
+    let alt_shift = KeyModifiers::ALT | KeyModifiers::SHIFT;
+    let mut app = team_fixture();
+    app.panes[2].agents[0].state = State::Input;
+    app.panes[3].agents[0].state = State::Approval;
+    app.rebuild();
+    app.selected = row_of(&app, "Lead");
+    // Folded away, it is still found, and its project opens.
+    app.expanded.clear();
+    app.rebuild();
+    press(&mut app, KeyCode::Down, alt_shift);
+    assert!(
+        app.rows[app.selected].label.contains("Fix A"),
+        "{}",
+        app.rows[app.selected].label
+    );
+    press(&mut app, KeyCode::Down, alt_shift);
+    assert!(app.rows[app.selected].label.contains("Fix B"));
+    press(&mut app, KeyCode::Up, alt_shift);
+    assert!(app.rows[app.selected].label.contains("Fix A"));
+    // A question or approval before unread replies; none at all, it says so.
+    for pane in [2, 3] {
+        app.panes[pane].agents[0].state = State::Idle;
+    }
+    app.rebuild();
+    press(&mut app, KeyCode::Down, alt_shift);
+    assert_eq!(app.notice, "Nothing else needs you.");
+    assert!(app.rows[app.selected].label.contains("Fix A"));
+}
+
+#[test]
+fn alt_r_reads_the_selected_agents_chat_and_comma_opens_settings() {
+    let terminals = &crate::terminal::tests::terminals("/unused".into());
+    let press = |app: &mut App, code: KeyCode, modifiers: KeyModifiers| {
+        keys::event(
+            app,
+            Event::Key(crossterm::event::KeyEvent::new(code, modifiers)),
+            terminals,
+            &None,
+        )
+        .unwrap()
+    };
+    let mut app = chat_panel_fixture(crate::config::PreviewShow::Terminal);
+    let unread = |app: &App| app.chats.as_ref().unwrap().model.unread("t2");
+    assert!(unread(&app) > 0, "the fixture's t2 has unread replies");
+    press(&mut app, KeyCode::Char('r'), KeyModifiers::ALT);
+    assert_eq!(unread(&app), 0);
+    // Alt+Shift+R reads every chat.
+    let all = |app: &App| {
+        let model = &app.chats.as_ref().unwrap().model;
+        model
+            .chat
+            .state
+            .topics
+            .keys()
+            .map(|t| model.unread(t))
+            .sum::<usize>()
+    };
+    assert!(all(&app) > 0);
+    press(
+        &mut app,
+        KeyCode::Char('R'),
+        KeyModifiers::ALT | KeyModifiers::SHIFT,
+    );
+    assert_eq!(all(&app), 0);
+    // `,` opens Settings.
+    press(&mut app, KeyCode::Char(','), KeyModifiers::empty());
+    assert!(app.overview.is_some());
+}

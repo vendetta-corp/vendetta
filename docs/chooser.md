@@ -138,6 +138,7 @@ not be told; the footer says why.
 | Esc | Leave search; in a project's agents, back to the projects; otherwise clear search and filters and show every project, including those with no agent |
 | c | Cycle view: all → agents → each provider |
 | ! | Only agents that need you |
+| Alt+Shift+↓ / Alt+Shift+↑ | Select the next / previous agent needing you, in any project: a question or approval first, then unread replies |
 | e | Hide or show exited conversations in the tree and history; remembered |
 | g | Switch focus between the projects or tree and history |
 | n / N | New agent (a new chat from Chats, or with no project and folder), or a manager for the tagged agents / new ordinary session |
@@ -147,6 +148,8 @@ not be told; the footer says why.
 | Ctrl+g | [Chats](#chats): the chats as the apps show them; Ctrl+g again comes back |
 | o | The selected agent's chat, in Chats |
 | w, Alt+w | [Overview](overview.md#overview) |
+| , | Settings |
+| Alt+r / Alt+Shift+R | Mark the selected agent's chat / every chat as read |
 | v | Toggle the preview |
 | Shift+Enter, Alt+q | Type into the previewed terminal or write in the previewed chat / back to navigation |
 | Alt+v | The selected agent's chat or its terminal, in the preview |

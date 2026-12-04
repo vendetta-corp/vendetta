@@ -667,10 +667,10 @@ impl ChatView {
 
     /// Opens the chat of an agent the switcher names, by its conversation
     /// key, and on a coordinator its worker's id: false when no chat has it yet.
-    pub(crate) fn open_conversation(&mut self, key: &str) -> bool {
+    /// The chat of the conversation `key` names, when the app lists it.
+    fn conversation_topic(&self, key: &str) -> Option<String> {
         let hashes = conversation_hashes(key, self.own_worker.as_deref());
-        let found = self
-            .model
+        self.model
             .chat
             .state
             .topics
@@ -680,14 +680,38 @@ impl ChatView {
                     t.conversation.as_deref() == Some(hash) || t.fleet_key.as_deref() == Some(hash)
                 })
             })
-            .map(|t| t.id.clone());
+            .map(|t| t.id.clone())
+    }
+
+    /// Marks the chat of the conversation `key` names as read: false when
+    /// the app doesn't list it.
+    pub(crate) fn mark_conversation_read(&mut self, key: &str) -> bool {
+        let Some(topic) = self.conversation_topic(key) else {
+            return false;
+        };
+        self.model.mark_read(&topic);
+        self.flush();
+        true
+    }
+
+    /// Marks every chat as read.
+    pub(crate) fn mark_all_read(&mut self) {
+        self.model.mark_all_read();
+        self.flush();
+    }
+
+    pub(crate) fn open_conversation(&mut self, key: &str) -> bool {
+        let found = self.conversation_topic(key);
         match found {
             Some(topic) => {
                 self.open_chat(&topic);
                 true
             }
             None => {
-                if let Some(hash) = hashes.into_iter().next() {
+                if let Some(hash) = conversation_hashes(key, self.own_worker.as_deref())
+                    .into_iter()
+                    .next()
+                {
                     self.model.want(hash);
                 }
                 false
