@@ -228,6 +228,8 @@ pub(crate) struct ChatView {
     composer_topic: Option<String>,
     /// A page letter typed, waiting for its digit.
     page: Option<char>,
+    /// When each chat was first drawn running, for its working clock.
+    running_seen: std::collections::HashMap<String, i64>,
     help: bool,
     /// How far down the shortcuts overlay is scrolled.
     help_scroll: usize,
@@ -362,6 +364,7 @@ impl ChatView {
             composer: Composer::new(),
             composer_topic: None,
             page: None,
+            running_seen: std::collections::HashMap::new(),
             help: false,
             help_scroll: 0,
             menu: None,
@@ -2595,6 +2598,11 @@ impl ChatView {
                 .as_ref()
                 .map(|s| s.state == vendetta_app_wire::PeerState::Linked);
             view.turn_started_ms = topic.turn_started_ms;
+            view.seen_running_ms = (topic.state == AgentState::Running)
+                .then(|| *self.running_seen.entry(topic.id.clone()).or_insert(now));
+            if topic.state != AgentState::Running {
+                self.running_seen.remove(&topic.id);
+            }
             view.agent = Some(topic.title.clone());
             view.cap = self.chat_width;
             view.graphics = self.images.enabled();

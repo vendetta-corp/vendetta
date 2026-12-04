@@ -34,6 +34,9 @@ pub(crate) struct TranscriptView {
     pub shared: Option<bool>,
     /// When the running turn began (the topic's `turn_started_ms`).
     pub turn_started_ms: Option<i64>,
+    /// When this chooser first saw the turn run: its clock's start while the
+    /// worker has given none, as the apps count it.
+    pub seen_running_ms: Option<i64>,
     /// The agent's name, above each of its replies.
     pub agent: Option<String>,
     /// `[tui] chat_width`: the widest the text runs, centered past it; 0
@@ -183,9 +186,9 @@ pub(crate) fn transcript(
         out.spans.push((row.id.clone(), start..out.lines.len()));
     }
     if options.running {
-        let since = view
-            .turn_started_ms
-            .unwrap_or_else(|| models::turn_start(messages, now_ms));
+        let since = view.turn_started_ms.unwrap_or_else(|| {
+            models::turn_start(messages, view.seen_running_ms.unwrap_or(now_ms))
+        });
         let elapsed = models::elapsed_text((now_ms - since) as f64 / 1000.0);
         out.ticks(next_second(since, now_ms));
         if !out.lines.is_empty() {
