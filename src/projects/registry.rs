@@ -13,7 +13,7 @@ use super::identity;
 use anyhow::{Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     path::Path,
     sync::{Mutex, OnceLock},
     time::{Duration, Instant},
@@ -466,6 +466,38 @@ fn sweep(saved: &mut Saved, now: i64, temp: &Path) -> bool {
         });
         changed |= record.checkouts.len() != before;
     }
+    changed | drop_shadowed(&mut saved.projects)
+}
+
+/// Drops each gone checkout whose folder is present again, under any
+/// record: a worktree reused, or a repository whose id moved. Whether any
+/// went.
+fn drop_shadowed(records: &mut [ProjectRecord]) -> bool {
+    let present: BTreeSet<(String, String, String)> = records
+        .iter()
+        .flat_map(|record| &record.checkouts)
+        .filter(|checkout| checkout.state == CheckoutState::Present)
+        .map(|checkout| {
+            (
+                checkout.worker.clone(),
+                checkout.place.clone(),
+                checkout.path.clone(),
+            )
+        })
+        .collect();
+    let mut changed = false;
+    for record in records {
+        let before = record.checkouts.len();
+        record.checkouts.retain(|checkout| {
+            checkout.state == CheckoutState::Present
+                || !present.contains(&(
+                    checkout.worker.clone(),
+                    checkout.place.clone(),
+                    checkout.path.clone(),
+                ))
+        });
+        changed |= record.checkouts.len() != before;
+    }
     changed
 }
 
@@ -506,7 +538,7 @@ fn named_elsewhere(id: &str) -> bool {
 /// A record nothing points at: a `local:` project with no checkout left
 /// anywhere, which no place can clone (a `git:` one, or a sandbox project
 /// with its origin, can, so it stays).
-fn unused(record: &ProjectRecord) -> bool {
+pub(crate) fn unused(record: &ProjectRecord) -> bool {
     !record.chats
         && record.id.starts_with("local:")
         && record.origin.is_none()
@@ -676,6 +708,10 @@ fn merge_from(
     now: i64,
 ) -> Result<bool> {
     ensure!(place != HOST, "A sandbox's checkouts are on its own place");
+    // One its own sweep keeps as gone, though present again, is not filed.
+    let mut reported = reported.to_vec();
+    drop_shadowed(&mut reported);
+    let reported = reported.as_slice();
     let mut changed = false;
     update_in(dir, |saved| {
         if let Some(repo) = repo
@@ -1114,11 +1150,18 @@ pub(crate) fn sync(
 
 /// Keeps the coordinator's answer: each record's name and place as it holds
 /// them, the other workers' checkouts as it has them, and this worker's own
-/// as filed here. Whether anything changed.
+/// as filed here. A record it no longer holds goes, unless this worker has a
+/// checkout of it, which the next sync files. Whether anything changed.
 fn adopt_in(dir: &Path, reply: ProjectsSyncReply) -> Result<bool> {
     let mut changed = false;
     update_in(dir, |saved| {
         let before = saved.clone();
+        let held: BTreeSet<String> = reply.records.iter().map(|r| r.id.clone()).collect();
+        saved.projects.retain(|known| {
+            known.chats
+                || held.contains(&known.id)
+                || known.checkouts.iter().any(|c| c.worker.is_empty())
+        });
         for theirs in reply.records {
             match saved
                 .projects
@@ -1695,6 +1738,135 @@ mod tests {
         assert!(ids.contains(&"local:host:bbbb"), "{ids:?}");
         assert!(ids.contains(&"git:git.example.dev/o/c"), "{ids:?}");
         assert!(ids.contains(&CHATS_ID), "{ids:?}");
+    }
+
+    #[test]
+    fn a_gone_checkout_present_again_goes_at_once_and_its_emptied_record_with_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path().canonicalize().unwrap();
+        let state = base.join("state");
+        let repo = base.join("home");
+        std::fs::create_dir_all(&repo).unwrap();
+        let path = repo.to_str().unwrap();
+        let at = |state: CheckoutState, worktree: bool| Checkout {
+            worker: String::new(),
+            place: HOST.into(),
+            path: path.into(),
+            seen_ms: 5,
+            state,
+            worktree,
+        };
+        let record = |id: &str, name: &str, checkouts: Vec<Checkout>| ProjectRecord {
+            id: id.into(),
+            name: name.into(),
+            checkouts,
+            ..ProjectRecord::default()
+        };
+        // The folder's id moved (`local:host:old`, gone there), and it was a
+        // worktree once (gone, under its record now).
+        let saved = Saved {
+            projects: vec![
+                record(
+                    "local:host:old",
+                    "home",
+                    vec![at(CheckoutState::Gone, false)],
+                ),
+                record(
+                    "local:host:new",
+                    "home-2",
+                    vec![
+                        at(CheckoutState::Present, false),
+                        at(CheckoutState::Gone, true),
+                    ],
+                ),
+            ],
+            ..Saved::default()
+        };
+        update_in(&state, |stored| {
+            *stored = saved;
+            true
+        })
+        .unwrap();
+        let named = |_: &str| false;
+        let records = records_in(&state, 6, None, false, Some(&named), no_temp()).unwrap();
+        let ids: Vec<&str> = records.iter().map(|r| r.id.as_str()).collect();
+        assert!(!ids.contains(&"local:host:old"), "{ids:?}");
+        let new = records.iter().find(|r| r.id == "local:host:new").unwrap();
+        assert_eq!(new.checkouts, [at(CheckoutState::Present, false)]);
+
+        // A sandbox's report keeping one gone, though present again, files
+        // only the present one.
+        let on_lab = |state: CheckoutState, worktree: bool| Checkout {
+            place: "lab".into(),
+            ..at(state, worktree)
+        };
+        let reports = vec![record(
+            "local:host:lab",
+            "lab",
+            vec![
+                on_lab(CheckoutState::Present, false),
+                on_lab(CheckoutState::Gone, true),
+            ],
+        )];
+        assert!(merge_in(&state, "lab", &reports, 7).unwrap());
+        let saved = read(&state).unwrap();
+        let lab = saved
+            .projects
+            .iter()
+            .find(|r| r.id == "local:host:lab")
+            .unwrap();
+        assert_eq!(lab.checkouts, [on_lab(CheckoutState::Present, false)]);
+    }
+
+    #[test]
+    fn a_coordinated_cache_drops_a_record_the_coordinator_no_longer_holds() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = temp.path().canonicalize().unwrap().join("state");
+        let own = Checkout {
+            worker: String::new(),
+            place: HOST.into(),
+            path: "/h/mine".into(),
+            seen_ms: 5,
+            state: CheckoutState::Present,
+            worktree: false,
+        };
+        let theirs = Checkout {
+            worker: "bbbb".into(),
+            place: "beta".into(),
+            path: "/b/gone".into(),
+            ..own.clone()
+        };
+        let record = |id: &str, checkouts: Vec<Checkout>| ProjectRecord {
+            id: id.into(),
+            name: id.into(),
+            checkouts,
+            ..ProjectRecord::default()
+        };
+        update_in(&state, |saved| {
+            saved.projects = vec![
+                record("local:host:mine", vec![own.clone()]),
+                record("local:beta:dropped", vec![theirs.clone()]),
+                record("local:beta:empty", Vec::new()),
+            ];
+            true
+        })
+        .unwrap();
+        let reply = ProjectsSyncReply {
+            me: "alpha".into(),
+            records: Vec::new(),
+            places: Vec::new(),
+            trust: Default::default(),
+            bindings: Default::default(),
+        };
+        assert!(adopt_in(&state, reply).unwrap());
+        // Its own, not yet filed, stays for the next sync to file.
+        let ids: Vec<String> = read(&state)
+            .unwrap()
+            .projects
+            .into_iter()
+            .map(|r| r.id)
+            .collect();
+        assert_eq!(ids, ["local:host:mine"]);
     }
 
     #[test]

@@ -9,7 +9,7 @@
 //! Ids come from content (the origin's URL), so the union of what workers
 //! report is safe: a record new to one is the same record on another.
 
-use crate::projects::registry::{Change, change_in, chats_record, free_name_in};
+use crate::projects::registry::{Change, change_in, chats_record, free_name_in, unused};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -150,6 +150,7 @@ impl Projects {
     pub fn serve(
         &self,
         workers: &[Worker],
+        scheduled: &BTreeSet<String>,
         caller: &str,
         method: &str,
         params: Value,
@@ -181,6 +182,7 @@ impl Projects {
                     ..view
                 };
                 file_sync(&mut file, &view, sync);
+                forget_unused(&mut file, scheduled);
                 serde_json::to_value(reply(&file, &view))?
             }
             "projects_set" => {
@@ -351,6 +353,24 @@ fn file_sync(file: &mut File, view: &View, sync: ProjectsSync) {
     }
 }
 
+/// Drops a record nothing points at (`registry::unused`): no worker has a
+/// checkout of it and none can clone it, and no trust, declared agents, or
+/// schedule (`scheduled`, by project id) names it.
+fn forget_unused(file: &mut File, scheduled: &BTreeSet<String>) {
+    let File {
+        projects,
+        trust,
+        bindings,
+        ..
+    } = file;
+    projects.retain(|record| {
+        !unused(record)
+            || trust.contains_key(&record.id)
+            || bindings.contains_key(&record.id)
+            || scheduled.contains(&record.id)
+    });
+}
+
 fn reply(file: &File, view: &View) -> ProjectsSyncReply {
     let mut records: Vec<ProjectRecord> = file
         .projects
@@ -434,7 +454,13 @@ mod tests {
         let projects = Projects::open(temp.path().join("projects.json")).unwrap();
         let workers = [worker("aaaa", "alpha"), worker("bbbb", "beta")];
         projects
-            .serve(&workers, "bbbb", "projects_sync", sync("/b/api"))
+            .serve(
+                &workers,
+                &BTreeSet::new(),
+                "bbbb",
+                "projects_sync",
+                sync("/b/api"),
+            )
             .unwrap();
         let mut cloned = sync("/b/api");
         cloned["records"][0]["checkouts"]
@@ -446,11 +472,18 @@ mod tests {
             .unwrap()
             .push(json!({"place": "lab", "os": "linux", "tags": []}));
         projects
-            .serve(&workers, "bbbb", "projects_sync", cloned.clone())
+            .serve(
+                &workers,
+                &BTreeSet::new(),
+                "bbbb",
+                "projects_sync",
+                cloned.clone(),
+            )
             .unwrap();
         let (answer, _) = projects
             .serve(
                 &workers,
+                &BTreeSet::new(),
                 "aaaa",
                 "projects_sync",
                 json!({"records": [], "places": []}),
@@ -462,13 +495,14 @@ mod tests {
         projects
             .serve(
                 &workers,
+                &BTreeSet::new(),
                 "aaaa",
                 "projects_set",
                 json!({"id": "git:git.example.dev/o/api", "default_place": "beta"}),
             )
             .unwrap();
         let (answer, _) = projects
-            .serve(&workers, "bbbb", "projects_sync", cloned)
+            .serve(&workers, &BTreeSet::new(), "bbbb", "projects_sync", cloned)
             .unwrap();
         let reply: ProjectsSyncReply = serde_json::from_value(answer).unwrap();
         assert_eq!(reply.records[0].default_place, "host");
@@ -480,11 +514,23 @@ mod tests {
         let projects = Projects::open(temp.path().join("projects.json")).unwrap();
         let workers = [worker("aaaa", "alpha"), worker("bbbb", "beta")];
         let (_, told) = projects
-            .serve(&workers, "aaaa", "projects_sync", sync("/a/api"))
+            .serve(
+                &workers,
+                &BTreeSet::new(),
+                "aaaa",
+                "projects_sync",
+                sync("/a/api"),
+            )
             .unwrap();
         assert!(told);
         let (answer, _) = projects
-            .serve(&workers, "bbbb", "projects_sync", sync("/b/api"))
+            .serve(
+                &workers,
+                &BTreeSet::new(),
+                "bbbb",
+                "projects_sync",
+                sync("/b/api"),
+            )
             .unwrap();
         let reply: ProjectsSyncReply = serde_json::from_value(answer).unwrap();
         assert_eq!(reply.me, "beta");
@@ -510,13 +556,20 @@ mod tests {
         projects
             .serve(
                 &workers,
+                &BTreeSet::new(),
                 "aaaa",
                 "projects_trust",
                 json!({"id": "git:git.example.dev/o/api"}),
             )
             .unwrap();
         let (answer, _) = projects
-            .serve(&workers, "aaaa", "projects_sync", sync("/a/api"))
+            .serve(
+                &workers,
+                &BTreeSet::new(),
+                "aaaa",
+                "projects_sync",
+                sync("/a/api"),
+            )
             .unwrap();
         let reply: ProjectsSyncReply = serde_json::from_value(answer).unwrap();
         assert!(reply.trust.is_empty());
@@ -524,6 +577,7 @@ mod tests {
         let (answer, told) = projects
             .serve(
                 &workers,
+                &BTreeSet::new(),
                 "bbbb",
                 "projects_set",
                 json!({"id": "git:git.example.dev/o/api", "default_place": "host", "name": "web"}),
@@ -532,7 +586,13 @@ mod tests {
         assert!(told);
         assert_eq!(answer["default_place"], "host");
         let (answer, _) = projects
-            .serve(&workers, "aaaa", "projects_sync", sync("/a/api"))
+            .serve(
+                &workers,
+                &BTreeSet::new(),
+                "aaaa",
+                "projects_sync",
+                sync("/a/api"),
+            )
             .unwrap();
         let reply: ProjectsSyncReply = serde_json::from_value(answer).unwrap();
         let web = reply.records.iter().find(|r| r.name == "web").unwrap();
@@ -541,6 +601,7 @@ mod tests {
             projects
                 .serve(
                     &workers,
+                    &BTreeSet::new(),
                     "aaaa",
                     "projects_set",
                     json!({"id": "git:git.example.dev/o/api", "default_place": "gamma"}),
@@ -553,6 +614,7 @@ mod tests {
         projects
             .serve(
                 &workers,
+                &BTreeSet::new(),
                 "bbbb",
                 "projects_sync",
                 json!({"records": [], "places": []}),
@@ -566,5 +628,64 @@ mod tests {
                 .iter()
                 .all(|c| c.state == CheckoutState::Present)
         }));
+    }
+
+    #[test]
+    fn a_local_record_no_worker_has_goes_unless_something_names_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let projects = Projects::open(temp.path().join("projects.json")).unwrap();
+        let workers = [worker("aaaa", "alpha")];
+        let local = |id: &str| {
+            json!({"id": id, "name": "home",
+            "checkouts": [{"place": "host", "path": format!("/a/{id}"), "seen_ms": 1}]})
+        };
+        let ids = [
+            "local:host:gone",
+            "local:host:trusted",
+            "local:host:scheduled",
+            "local:host:bound",
+        ];
+        let all: Vec<Value> = ids.iter().map(|id| local(id)).collect();
+        projects
+            .serve(
+                &workers,
+                &BTreeSet::new(),
+                "aaaa",
+                "projects_sync",
+                json!({"records": all, "places": [],
+                       "trust": {"local:host:trusted": {"trusted_ms": 1}}}),
+            )
+            .unwrap();
+        projects
+            .serve(
+                &workers,
+                &BTreeSet::new(),
+                "aaaa",
+                "projects_bindings",
+                json!({"id": "local:host:bound", "agents": [{"name": "a"}]}),
+            )
+            .unwrap();
+        // Its checkouts all go: only what something names stays.
+        let scheduled = BTreeSet::from(["local:host:scheduled".to_owned()]);
+        projects
+            .serve(
+                &workers,
+                &scheduled,
+                "aaaa",
+                "projects_sync",
+                json!({"records": [], "places": []}),
+            )
+            .unwrap();
+        let file = projects.file.lock().unwrap();
+        let mut left: Vec<&str> = file.projects.iter().map(|r| r.id.as_str()).collect();
+        left.sort_unstable();
+        assert_eq!(
+            left,
+            [
+                "local:host:bound",
+                "local:host:scheduled",
+                "local:host:trusted"
+            ]
+        );
     }
 }

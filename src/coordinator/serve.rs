@@ -791,10 +791,21 @@ fn worker_call(coordinator: &Coordinator, id: &str, method: &str, params: Value)
         return coordinator.shared.serve(method, &params);
     }
     if method.starts_with("projects_") {
-        let (answer, changed) =
-            coordinator
-                .projects
-                .serve(&coordinator.registry.list(), id, method, params)?;
+        // The projects a schedule runs in, which keep their records.
+        let scheduled = coordinator
+            .schedules
+            .records()
+            .1
+            .into_iter()
+            .filter_map(|record| Some(record.schedule.placement?.project_id))
+            .collect();
+        let (answer, changed) = coordinator.projects.serve(
+            &coordinator.registry.list(),
+            &scheduled,
+            id,
+            method,
+            params,
+        )?;
         if changed {
             coordinator
                 .router
