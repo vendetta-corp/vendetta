@@ -16,7 +16,8 @@ folder is gone (tests/fixtures/reaper.py).
 `--changed` counts committed, staged, unstaged, and untracked changes. A map entry with
 `impact = true` (the web e2e) runs only the specs whose recorded coverage the change touches
 (web/scripts/impact.ts, from web/e2e/impact.jsonl), or none, or all of them when the map cannot
-tell; `impact = "isim"` (the iOS app's VendettaTests) likewise runs only the tests that ran what
+tell; `--record-impact` records what those specs run into the tracked web/e2e/impact.jsonl
+(E2E_IMPACT=1), which a plain run never writes; `impact = "isim"` (the iOS app's VendettaTests) likewise runs only the tests that ran what
 changed (ios/scripts/isim-impact.py), or the build alone; `--all` runs all. A test with no
 paths in the map is run by hand and never selected. `--run` runs the `before` commands one
 by one and each test as soon as its own are built, several at once (`--jobs`, default
@@ -173,8 +174,7 @@ def select(paths, config):
 
 def narrow(entry, base, paths, others):
     """The web e2e entry cut to the specs the change needs (web/scripts/impact.ts), or None for none.
-    Specs another selected entry runs (diff.spec.ts) are left to it. Its runs record coverage
-    (E2E_IMPACT=1 in the map), which keeps the entries of the specs they ran up to date."""
+    Specs another selected entry runs (diff.spec.ts) are left to it."""
     web = ROOT / 'web'
     if not (web / 'node_modules/rolldown').exists():
         subprocess.run(['bun', 'install', '--frozen-lockfile'], cwd=web, check=True, capture_output=True)
@@ -193,7 +193,7 @@ def narrow(entry, base, paths, others):
     minutes = chosen['seconds'] / 60
     # Each shard starts its own mock and dev server: a few specs need one or two.
     shards = min(4, max(1, -(-chosen['seconds'] // 120)))
-    return {**entry, 'run': entry['run'].replace('E2E_IMPACT=1 bun run e2e', f'E2E_IMPACT=1 E2E_SHARDS={shards} bun run e2e {" ".join(specs)}'),
+    return {**entry, 'run': entry['run'].replace('bun run e2e', f'E2E_SHARDS={shards} bun run e2e {" ".join(specs)}'),
             'impact': f'{len(specs)} of the specs ({chosen["tests"]} tests, about {minutes:.1f} min of test time): '
                       + '; '.join(f'{spec[4:-8]} ({chosen["why"][spec][0]})' for spec in specs[:4]) + (' …' if len(specs) > 4 else '')}
 
@@ -387,9 +387,16 @@ def main():
     parser.add_argument('--all', action='store_true', help='every check the map selects by path')
     parser.add_argument('--jobs', type=int, default=int(os.environ.get('VENDETTA_INTEGRATION_SLOTS') or 6),
                         help='checks run at once (1: one by one, output as it comes)')
+    parser.add_argument('--record-impact', action='store_true',
+                        help='the web e2e records what each spec ran into web/e2e/impact.jsonl')
     parser.add_argument('paths', nargs='*')
     args = parser.parse_args()
     config = load()
+    if args.record_impact:
+        # Recording rewrites a tracked file: only when asked.
+        for entry in config['test']:
+            if entry.get('impact') is True:
+                entry['run'] = entry['run'].replace('bun run e2e', 'E2E_IMPACT=1 bun run e2e')
     if args.check:
         return check(config)
     paths = list(args.paths)

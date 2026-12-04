@@ -609,7 +609,7 @@ except = ["crates/kit/src/ffi*.rs", "crates/kit/uniffi-bindgen.rs"]  # the iOS b
 before = ["web"]
 
 [[test]]
-run = "cd web && E2E_IMPACT=1 bun run e2e"
+run = "cd web && bun run e2e"
 paths = ["web/**", "crates/kit/**", "crates/app-wire/**"]
 except = ["crates/kit/src/ffi*.rs", "crates/kit/uniffi-bindgen.rs"]  # the iOS bindings
 before = ["web"]
