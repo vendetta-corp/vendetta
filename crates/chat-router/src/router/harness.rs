@@ -215,6 +215,8 @@ pub struct Harness {
     pub batches: HashMap<Option<String>, Value>,
     pub commentary: std::collections::VecDeque<Value>,
     pub todos: Option<Value>,
+    /// What `agent_info` answers; unset, it fails.
+    pub info: Option<Value>,
     pub after_todos: Option<Vec<Value>>,
     /// Each chat's Progress strip as shown, in order: `null` when cleared.
     pub strips: Vec<(Destination, Value)>,
@@ -1503,6 +1505,7 @@ pub fn open_with(
                 }
                 Ok(result)
             }
+            "agent_info" => harness.info.clone().context("No agent info scripted"),
             "read_agent_dialog" => Ok(json!({"id":args["id"],"dialog":harness.dialog.clone()})),
             "answer_agent_dialog" => {
                 if let Some(receipt) = &harness.dialog_receipt {

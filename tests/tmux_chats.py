@@ -19,7 +19,8 @@ and reaches the agent as its private copy, shows as its 📄 line, and Enter ope
 clears it; F2 on the selected row renames the chat through the worker; Delete asks, is
 refused while the agent works, and once it is idle removes the chat and stops its agent.
 Alt+. then Usage & context shows the agent's model, context, and tokens read
-through the worker, and m switches its model. `?` shows the shortcuts and Ctrl+g goes back to the switcher. Beside the list with no chat
+through the worker, and m switches its model; /usage answers in the chat from the same
+records and sends the agent nothing. `?` shows the shortcuts and Ctrl+g goes back to the switcher. Beside the list with no chat
 open, and in an empty chat, Chats says what to do.
 
 A second chooser with `--profile chats` (`preview.show = "chat"`, `exit_on_jump =
@@ -873,6 +874,15 @@ def main():
         pane.until(lambda text: 'Enter to write' not in text, 'Enter did not return to the message box')
         print('PASS Alt+. Usage & context reads the agent\'s model, context, and tokens through the worker, '
               'and m sends a model switch it answers')
+
+        # /usage answers in the chat from the same records, and never reaches the agent.
+        sent_before = inputs.read_bytes()
+        pane.type('/usage')
+        pane.keys('Enter')
+        pane.until(lambda text: 'Model: fixture' in text and 'Context: 12.3k tokens' in text,
+                   lambda: f'/usage got no answer in the chat: {worker_log()}')
+        assert b'/usage' not in inputs.read_bytes()[len(sent_before):], 'The agent was sent /usage'
+        print('PASS /usage answers in the chat with the model and context, and the agent is sent nothing')
 
         # An unsent draft is kept: its row says so, it is in tui-drafts.json (0600), and it comes back.
         pane.type('half a thought')

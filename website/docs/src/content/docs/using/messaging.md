@@ -117,6 +117,7 @@ Discord layout and behavior:
 | --- | --- |
 | `/help`, `/agents` | Commands; live agents and idle-timeout eligibility |
 | `/status` | Whether the agent can take a prompt now, and why not |
+| `/usage`, `/cost`, `/stats`, `/context` | The agent's model, context, tokens, cost, and plan limits, from its own records; Claude's usage panel never opens in its terminal |
 | `/read` | Read-only terminal snapshot (untrusted) |
 | `/progress` | The agent's Progress in full (omp and Claude natively, any agent through `vendetta agent plan`); your personal tasks in the Master's topic |
 | `/queue <prompt>`, `/q` | omp's native queue: a follow-up without steering |

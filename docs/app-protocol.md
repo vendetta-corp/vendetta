@@ -1543,7 +1543,7 @@ what follows the `/`, `hint` the argument hint or `null`. The agent's own come
 first-hand (`live: true`) or from its provider's vendored list, with `source`
 `builtin`, `user`, `project`, `plugin`, `skill`, `mcp`, `extension`, or
 `prompt`; names this router handles itself are replaced by its own that work
-from the app, `source: "vendetta"`: `/help`, `/agents`, `/status`, `/progress`,
+from the app, `source: "vendetta"`: `/help`, `/agents`, `/status`, `/usage` (`/cost`, `/stats`, `/context` too), `/progress`,
 `/read`, `/photo <path>`, `/stop`, `/delete`, `/mute`,
 `/unmute`, `/keep`, `/unkeep`, `/queue <prompt>` when the chat's harness has `queues_prompts`, and `/new`
 when it has `resets_from_chat`. Nothing is kept;

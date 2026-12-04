@@ -56,6 +56,13 @@ const COMMANDS: &[Command] = &[
         app: App::Same,
     },
     Command {
+        name: "usage",
+        aliases: &["cost", "stats", "context"],
+        argument: None,
+        description: "show the agent's model, context, tokens, cost, and plan limits (/cost, /stats, /context aliases)",
+        app: App::Text("show the agent's model, context, tokens, cost, and plan limits"),
+    },
+    Command {
         name: "read",
         aliases: &[],
         argument: None,
@@ -273,6 +280,7 @@ mod tests {
             json!({"name":"q","description":"","hint":null,"source":"user"}),
             json!({"name":"new","description":"start a new chat","hint":"[prompt]","source":"builtin"}),
             json!({"name":"session","description":"","hint":null,"source":"builtin"}),
+            json!({"name":"context","description":"context grid","hint":null,"source":"builtin"}),
         ];
         let codex = app_commands(&["launch", "transcripts"], &agent);
         assert_eq!(
@@ -292,6 +300,7 @@ mod tests {
                 ("stop", "vendetta"),
                 ("unkeep", "vendetta"),
                 ("unmute", "vendetta"),
+                ("usage", "vendetta"),
             ]
         );
         let status = codex.iter().find(|c| c["name"] == "status").unwrap();

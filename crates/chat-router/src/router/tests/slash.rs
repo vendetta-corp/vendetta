@@ -159,3 +159,39 @@ fn a_checkpoint_from_before_read_aloud_uploads_were_removed_still_opens() {
     let saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     assert!(saved["topics"][0].get("speech_intent").is_none());
 }
+
+#[test]
+fn usage_and_its_aliases_answer_in_the_chat_and_never_reach_the_agent() {
+    for input in ["/usage", "/cost", "/stats", "/context"] {
+        let (_directory, harness, mut router) = fixture("running");
+        harness.lock().info = Some(json!({
+            "provider": "claude", "supported": true,
+            "model": {"id": "claude-opus-5-5", "name": "Opus 5.5", "effort": null},
+            "context": {"used": 500, "window": 1000},
+            "session": null, "limits": [], "plan": null, "credits": null,
+        }));
+        router.tick().unwrap();
+        update(&mut router, &harness, 1, input, false);
+        router.tick().unwrap();
+        assert!(mutations(&harness).is_empty(), "{input}");
+        let key = router.state.topics[0].conversation_key.clone();
+        assert!(
+            harness.lock().calls.iter().any(
+                |(name, args)| name == "agent_info" && args["conversation_key"] == key.as_str()
+            ),
+            "{input}"
+        );
+        let sent: Vec<String> = harness
+            .lock()
+            .sent
+            .iter()
+            .filter_map(|payload| payload["text"].as_str().map(str::to_owned))
+            .collect();
+        assert!(
+            sent.last()
+                .is_some_and(|text| text.contains("Model: Opus 5.5")
+                    && text.contains("Context: 500 of 1k tokens · 50%")),
+            "{input}: {sent:?}"
+        );
+    }
+}
