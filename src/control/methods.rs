@@ -557,17 +557,27 @@ impl Control {
     }
 
     /// The origin a prompt this caller sends a sandbox's agent has: checked
-    /// and decided here, as for the host's own agents.
+    /// and decided here, as for the host's own agents (`send_message`): a
+    /// worker relaying over the coordinator's link, or a sandbox's host,
+    /// decided it; anyone else may only claim a schedule or dictation.
     pub(crate) fn origin_for_sandbox(&mut self, claimed: Option<Value>) -> Result<Value> {
         let claimed = match claimed.filter(|claim| !claim.is_null()) {
             Some(claim) => {
                 let origin: crate::agents::prompts::Origin = serde_json::from_value(claim)?;
-                claimed_origin(&origin)?;
+                if !self.relays_decided_origins() {
+                    claimed_origin(&origin)?;
+                }
                 Some(origin)
             }
             None => None,
         };
         Ok(serde_json::to_value(self.prompt_origin(claimed))?)
+    }
+
+    /// Whether the caller decided the origin of each prompt it relays: a
+    /// sandbox's host over its link, or another worker over the coordinator's.
+    pub(crate) fn relays_decided_origins(&self) -> bool {
+        self.sandbox_link || self.coordinator_link
     }
 
     /// This connection is a sandbox's link from its host, which decided

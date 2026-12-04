@@ -224,6 +224,37 @@ fn a_prompt_to_a_sandbox_carries_the_origin_the_host_decided() {
 }
 
 #[test]
+fn a_relayed_prompt_to_a_sandbox_keeps_the_origin_its_relay_decided() {
+    // Over the coordinator's link, another worker decided who sent it, as
+    // send_message takes it for this host's own agents: the owner's prompt,
+    // relayed to a sandbox on a host, stays the owner's.
+    let dir = crate::test_support::tempdir().unwrap();
+    let host = crate::terminals::terminal::open(Some(dir.path().join("no-tmux"))).unwrap();
+    let mut control = Control::new(host).coordinator_link(true);
+    for claim in [json!({"kind": "owner"}), json!({"kind": "worker"})] {
+        assert_eq!(
+            control.origin_for_sandbox(Some(claim.clone())).unwrap(),
+            claim
+        );
+    }
+    let host = crate::terminals::terminal::open(Some(dir.path().join("no-tmux"))).unwrap();
+    let mut control = Control::new(host).sandbox_link(true);
+    assert_eq!(
+        control
+            .origin_for_sandbox(Some(json!({"kind": "owner"})))
+            .unwrap()["kind"],
+        "owner"
+    );
+    // Anyone else still claims only a schedule or dictation.
+    let (_dir, mut plain) = plugin_control(false);
+    assert!(
+        plain
+            .origin_for_sandbox(Some(json!({"kind": "owner"})))
+            .is_err()
+    );
+}
+
+#[test]
 fn only_a_schedule_or_dictation_says_it_sent_a_prompt_for_the_owner() {
     use crate::agents::prompts::{Origin, OriginKind};
     assert!(claimed_origin(&Origin::of(OriginKind::Schedule, Some("daily".into()))).is_ok());

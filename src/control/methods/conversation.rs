@@ -541,8 +541,7 @@ fn answer_agent_question(control: &mut Control, _name: &str, arguments: Value) -
 fn send_message(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let args: SendMessage = serde_json::from_value(arguments)?;
     if let Some(origin) = &args.origin
-        && !control.sandbox_link
-        && !control.coordinator_link
+        && !control.relays_decided_origins()
     {
         claimed_origin(origin)?;
     }
