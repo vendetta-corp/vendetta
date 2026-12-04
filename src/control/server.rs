@@ -15,7 +15,7 @@ use std::{
     hash::{DefaultHasher, Hash, Hasher},
     io::{BufReader, ErrorKind},
     os::unix::{
-        fs::{DirBuilderExt, MetadataExt, PermissionsExt},
+        fs::{MetadataExt, PermissionsExt},
         net::{UnixListener, UnixStream},
     },
     path::{Path, PathBuf},
@@ -503,7 +503,10 @@ impl Server {
 
     fn bind(path: PathBuf, tmux_socket: PathBuf, supervision: Supervision) -> Result<Self> {
         let directory = path.parent().context("Control socket has no directory")?;
-        private_directory(directory)?;
+        vendetta_protocol::private_directory(
+            directory,
+            "Control socket directory must be a private directory owned by you",
+        )?;
         let lock = File::options()
             .create(true)
             .truncate(false)
@@ -577,24 +580,6 @@ impl Drop for Server {
         }
         let _ = fs::remove_file(&self.path);
     }
-}
-
-fn private_directory(path: &Path) -> Result<()> {
-    match fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(path)
-    {
-        Ok(()) => {}
-        Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
-        Err(error) => return Err(error.into()),
-    }
-    let metadata = fs::symlink_metadata(path)?;
-    ensure!(
-        metadata.is_dir() && metadata.uid() == current_uid() && metadata.mode() & 0o077 == 0,
-        "Control socket directory must be a private directory owned by you"
-    );
-    Ok(())
 }
 
 fn current_uid() -> u32 {

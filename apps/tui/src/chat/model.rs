@@ -170,11 +170,7 @@ pub(crate) struct Model {
     pub open_folder: std::path::PathBuf,
 }
 
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as i64)
-}
+use vendetta_protocol::now_ms_i64 as now_ms;
 
 /// The text a `result` failed with.
 fn failure(frame: &Value) -> String {

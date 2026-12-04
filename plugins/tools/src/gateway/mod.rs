@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
+    os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, RwLock, Weak,
@@ -269,7 +269,7 @@ impl Gateway {
     fn keep(&self, name: &str, hash: &str, tools: &[Value]) {
         let path = self.cache.join(format!("{}.json", Self::file_name(name)));
         let body = json!({"name": name, "hash": hash, "tools": tools}).to_string();
-        if let Err(error) = write_private(&path, body.as_bytes()) {
+        if let Err(error) = vendetta_protocol::write_private(&path, body.as_bytes()) {
             eprintln!("vendetta-tools: keep {name}'s tools: {error:#}");
         }
     }
@@ -515,7 +515,7 @@ impl Gateway {
                 Err(error) => eprintln!("vendetta-tools: {provider}'s skill {name}: {error:#}"),
             }
         }
-        write_private(
+        vendetta_protocol::write_private(
             &root.join("index.json"),
             &serde_json::to_vec(&index).unwrap_or_default(),
         )?;
@@ -868,7 +868,7 @@ impl Gateway {
         if names != *before {
             *before = names.clone();
             let body = serde_json::to_vec(&names).unwrap_or_default();
-            if let Err(error) = write_private(&path, &body) {
+            if let Err(error) = vendetta_protocol::write_private(&path, &body) {
                 eprintln!("vendetta-tools: keep {id}'s tool names: {error:#}");
             }
         }
@@ -892,27 +892,6 @@ impl Gateway {
             }
         }
     }
-}
-
-/// Writes `path` whole, 0600 in a 0700 folder.
-fn write_private(path: &Path, body: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
-    if let Some(parent) = path.parent() {
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(parent)?;
-    }
-    let temporary = path.with_extension("tmp");
-    let _ = std::fs::remove_file(&temporary);
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&temporary)?;
-    file.write_all(body)?;
-    drop(file);
-    std::fs::rename(&temporary, path)
 }
 
 #[cfg(test)]

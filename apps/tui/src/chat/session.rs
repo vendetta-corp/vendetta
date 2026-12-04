@@ -451,11 +451,7 @@ fn jitter() -> f64 {
     0.8 + f64::from(nanos % 1000) / 1000.0 * 0.4
 }
 
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as i64)
-}
+use vendetta_protocol::now_ms_i64 as now_ms;
 
 /// How one connection ended.
 enum Ended {

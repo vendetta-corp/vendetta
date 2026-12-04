@@ -206,8 +206,4 @@ pub(crate) fn sha256_file(path: &Path) -> Result<(String, u64)> {
     ))
 }
 
-pub(super) fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_millis() as i64)
-}
+pub(super) use vendetta_protocol::now_ms_i64 as now_ms;

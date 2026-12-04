@@ -11,9 +11,7 @@ use ring::{
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
-    fs::{self, File, OpenOptions},
-    io::Write,
-    os::unix::fs::OpenOptionsExt,
+    fs,
     path::Path,
     sync::{
         Arc,
@@ -177,7 +175,8 @@ impl Vapid {
                 let file = KeyFile {
                     vapid_pkcs8: URL_SAFE_NO_PAD.encode(pkcs8.as_ref()),
                 };
-                write_private(directory, &path, &serde_json::to_vec(&file)?)?;
+                vendetta_protocol::write_private(&path, &serde_json::to_vec(&file)?)
+                    .context("Cannot keep the web push key")?;
                 pkcs8.as_ref().to_vec()
             }
             Err(error) => return Err(error).context("Cannot read the web push key"),
@@ -215,22 +214,6 @@ impl Vapid {
             self.public_key()
         ))
     }
-}
-
-fn write_private(directory: &Path, path: &Path, bytes: &[u8]) -> Result<()> {
-    let temporary = directory.join(format!(".{KEY_FILE}.tmp"));
-    let _ = fs::remove_file(&temporary);
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&temporary)
-        .context("Cannot keep the web push key")?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    fs::rename(&temporary, path)?;
-    File::open(directory)?.sync_all()?;
-    Ok(())
 }
 
 /// What the service worker shows: the APNs notice's wording and chat.

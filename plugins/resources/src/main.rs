@@ -11,7 +11,7 @@ use std::{
     collections::BTreeMap,
     path::PathBuf,
     sync::{Arc, Mutex},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 use vendetta_protocol::{Client, Event, Heartbeat, ServiceCall, Topic};
 use vendetta_ui_common::plugin::{plugin_table, terminating};
@@ -65,11 +65,7 @@ fn main() {
     vendetta_protocol::run_main("vendetta-resources", run);
 }
 
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as i64)
-}
+use vendetta_protocol::now_ms_i64 as now_ms;
 
 /// This host's name, as the page titles its host.
 fn hostname() -> String {

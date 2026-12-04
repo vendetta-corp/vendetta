@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
-    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
 };
 
@@ -37,17 +37,10 @@ pub(super) fn process(entry: &Entry) -> String {
 }
 
 fn private_directory(path: &Path) -> Result<File> {
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(path)?;
-    let metadata = fs::symlink_metadata(path)?;
-    ensure!(
-        metadata.is_dir()
-            && metadata.uid() == vendetta_protocol::process::uid()
-            && metadata.mode() & 0o077 == 0,
-        "Lifecycle directory must be private and owned by you"
-    );
+    vendetta_protocol::private_directory(
+        path,
+        "Lifecycle directory must be private and owned by you",
+    )?;
     let file = File::open(path)?;
     file.lock()?;
     if let Some(parent) = path.parent() {

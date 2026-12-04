@@ -114,9 +114,7 @@ pub(crate) fn begin(method: &str, params: &mut Value) -> Result<Option<Begin>> {
     ledger.begin(method, id).map(Some)
 }
 
-fn now_ms() -> i64 {
-    chrono::Utc::now().timestamp_millis()
-}
+use vendetta_protocol::now_ms_i64 as now_ms;
 
 /// An error that leaves the outcome unknown: a lost link's, or one that says so.
 fn uncertain(error: &anyhow::Error) -> bool {
