@@ -39,6 +39,42 @@ pub(crate) mod test_support {
             tempfile::tempdir()
         }
     }
+
+    /// What `draw` shows on a `width` by `height` screen, row by row.
+    pub(crate) fn rows(
+        width: u16,
+        height: u16,
+        draw: impl FnOnce(&mut ratatui::Frame),
+    ) -> Vec<String> {
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
+        terminal.draw(draw).unwrap();
+        let buffer = terminal.backend().buffer();
+        (0..height)
+            .map(|y| (0..width).map(|x| buffer[(x, y)].symbol()).collect())
+            .collect()
+    }
+
+    /// [`rows`], a line each.
+    pub(crate) fn screen(
+        width: u16,
+        height: u16,
+        draw: impl FnOnce(&mut ratatui::Frame),
+    ) -> String {
+        rows(width, height, draw).join("\n")
+    }
+
+    /// [`rows`], each without its trailing blanks.
+    pub(crate) fn trimmed(
+        width: u16,
+        height: u16,
+        draw: impl FnOnce(&mut ratatui::Frame),
+    ) -> Vec<String> {
+        rows(width, height, draw)
+            .into_iter()
+            .map(|row| row.trim_end().to_owned())
+            .collect()
+    }
 }
 
 /// Runs `work` on a thread of its own; its answer arrives on the receiver,

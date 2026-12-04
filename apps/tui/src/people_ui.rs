@@ -900,7 +900,6 @@ impl crate::ui::Screen for Screen {
 mod tests {
     use super::*;
     use crossterm::event::KeyCode;
-    use ratatui::{Terminal, backend::TestBackend};
     use vendetta_app_wire::SharingKind;
 
     fn fixture() -> serde_json::Value {
@@ -933,13 +932,8 @@ mod tests {
             .unwrap();
         screen.key(key(KeyCode::Char('a')), &context, &terminals);
         assert!(screen.acting.open());
-        let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
-        terminal.draw(|frame| screen.draw(frame, &context)).unwrap();
-        let buffer = terminal.backend().buffer().clone();
-        let text: String = (0..40)
-            .flat_map(|y| (0..120).map(move |x| (x, y)))
-            .map(|(x, y)| buffer[(x, y)].symbol().to_owned())
-            .collect();
+        let text =
+            crate::test_support::rows(120, 40, |frame| screen.draw(frame, &context)).concat();
         assert!(
             text.contains("Connect a device") && text.contains("Remove Ana"),
             "{text}"
@@ -968,17 +962,7 @@ mod tests {
         let terminals = crate::terminal::tests::terminals("/unused".into());
         let key = |code| KeyEvent::new(code, crossterm::event::KeyModifiers::empty());
         let drawn = |screen: &Screen| {
-            let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
-            terminal.draw(|frame| screen.draw(frame, &context)).unwrap();
-            let buffer = terminal.backend().buffer().clone();
-            (0..40)
-                .map(|y| {
-                    (0..120)
-                        .map(|x| buffer[(x, y)].symbol().to_owned())
-                        .collect::<String>()
-                })
-                .collect::<Vec<_>>()
-                .join("\n")
+            crate::test_support::screen(120, 40, |frame| screen.draw(frame, &context))
         };
         assert!(drawn(&screen).contains("?\u{a0}keys"));
         assert_eq!(
@@ -1006,20 +990,9 @@ mod tests {
     }
 
     fn rendered(screen: &Screen, width: u16, height: u16) -> String {
-        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-        let keys = Keys::default();
-        terminal
-            .draw(|frame| screen.draw_screen(frame, &keys))
-            .unwrap();
-        let buffer = terminal.backend().buffer().clone();
-        (0..height)
-            .map(|y| {
-                (0..width)
-                    .map(|x| buffer[(x, y)].symbol().to_owned())
-                    .collect::<String>()
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
+        crate::test_support::screen(width, height, |frame| {
+            screen.draw_screen(frame, &Keys::default())
+        })
     }
 
     #[test]

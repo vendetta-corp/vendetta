@@ -110,16 +110,10 @@ fn a_digit_opens_its_row_and_the_composer_sends_to_the_open_chat() {
 }
 
 fn drawn(view: &mut ChatView, width: u16, height: u16) -> Vec<String> {
-    let mut terminal =
-        ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
     let icons = IconSet::detect(vendetta_protocol::Icons::Text);
-    terminal
-        .draw(|frame| view.draw(frame, frame.area(), &icons, false, None))
-        .unwrap();
-    let buffer = terminal.backend().buffer();
-    (0..height)
-        .map(|y| (0..width).map(|x| buffer[(x, y)].symbol()).collect())
-        .collect()
+    crate::test_support::rows(width, height, |frame| {
+        view.draw(frame, frame.area(), &icons, false, None)
+    })
 }
 
 #[test]
@@ -852,21 +846,14 @@ fn the_working_rows_time_counts_up_with_no_frame_arriving() {
     let mut view = view(&[snapshot]);
     view.open_chat("t1");
     let icons = IconSet::detect(vendetta_protocol::Icons::Text);
-    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 30)).unwrap();
-    let mut working_at = |view: &mut ChatView, now: i64| {
-        terminal
-            .draw(|frame| view.draw_chat(frame, frame.area(), &icons, now))
-            .unwrap();
-        let buffer = terminal.backend().buffer();
-        (0..30)
-            .map(|y| {
-                (0..120)
-                    .map(|x| buffer[(x, y)].symbol())
-                    .collect::<String>()
-            })
-            .find(|line| line.contains("Working ·"))
-            .map(|line| line.trim().to_owned())
-            .expect("the working row")
+    let working_at = |view: &mut ChatView, now: i64| {
+        crate::test_support::rows(120, 30, |frame| {
+            view.draw_chat(frame, frame.area(), &icons, now)
+        })
+        .into_iter()
+        .find(|line| line.contains("Working ·"))
+        .map(|line| line.trim().to_owned())
+        .expect("the working row")
     };
     let first = working_at(&mut view, started + 5_000);
     assert!(first.ends_with("Working · 5s"), "{first}");
@@ -897,21 +884,14 @@ fn without_the_workers_turn_start_the_working_clock_counts_from_first_sight() {
     let mut view = view(&[snapshot]);
     view.open_chat("t1");
     let icons = IconSet::detect(vendetta_protocol::Icons::Text);
-    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 30)).unwrap();
-    let mut working_at = |view: &mut ChatView, now: i64| {
-        terminal
-            .draw(|frame| view.draw_chat(frame, frame.area(), &icons, now))
-            .unwrap();
-        let buffer = terminal.backend().buffer();
-        (0..30)
-            .map(|y| {
-                (0..120)
-                    .map(|x| buffer[(x, y)].symbol())
-                    .collect::<String>()
-            })
-            .find(|line| line.contains("Working ·"))
-            .map(|line| line.trim().to_owned())
-            .expect("the working row")
+    let working_at = |view: &mut ChatView, now: i64| {
+        crate::test_support::rows(120, 30, |frame| {
+            view.draw_chat(frame, frame.area(), &icons, now)
+        })
+        .into_iter()
+        .find(|line| line.contains("Working ·"))
+        .map(|line| line.trim().to_owned())
+        .expect("the working row")
     };
     working_at(&mut view, started);
     // Counted from when it was first drawn running, not from each frame.

@@ -318,20 +318,9 @@ fn question_mark_lists_the_schedules_keys_over_the_list() {
     let keys = Keys::default();
     let press = |c: KeyCode| KeyEvent::new(c, KeyModifiers::empty());
     let drawn = |manager: &Manager| {
-        let mut terminal =
-            ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 40)).unwrap();
-        terminal
-            .draw(|frame| manager.draw(frame, &keys, true, &records, &[]))
-            .unwrap();
-        let buffer = terminal.backend().buffer().clone();
-        (0..40)
-            .map(|y| {
-                (0..120)
-                    .map(|x| buffer[(x, y)].symbol().to_owned())
-                    .collect::<String>()
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
+        crate::test_support::screen(200, 40, |frame| {
+            manager.draw(frame, &keys, true, &records, &[])
+        })
     };
     assert!(drawn(&manager).contains("?\u{a0}keys"));
     assert!(!manager.key(press(KeyCode::Char('?')), &keys, &records, true));

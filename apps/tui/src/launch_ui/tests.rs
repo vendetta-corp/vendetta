@@ -334,17 +334,7 @@ fn a_new_managers_team_fields_render_after_its_type() {
 }
 
 fn rendered(draw: impl FnOnce(&mut Frame)) -> String {
-    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 40)).unwrap();
-    terminal.draw(draw).unwrap();
-    let buffer = terminal.backend().buffer();
-    (0..buffer.area.height)
-        .map(|y| {
-            (0..buffer.area.width)
-                .map(|x| buffer[(x, y)].symbol())
-                .collect::<String>()
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+    crate::test_support::screen(100, 40, draw)
 }
 
 fn press_team(dialog: &mut TeamDialog, code: KeyCode) -> bool {

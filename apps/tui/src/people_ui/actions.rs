@@ -2101,17 +2101,7 @@ mod tests {
         assert_eq!(t.acting.notice, Some(("Invite copied".into(), false)));
         // The QR code, light modules filled, where it fits; a word where not.
         let screen = |height| {
-            let mut terminal =
-                ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, height)).unwrap();
-            terminal
-                .draw(|frame| t.acting.draw(frame, &t.keys))
-                .unwrap();
-            let buffer = terminal.backend().buffer().clone();
-            buffer
-                .content()
-                .iter()
-                .map(|c| c.symbol())
-                .collect::<String>()
+            crate::test_support::rows(120, height, |frame| t.acting.draw(frame, &t.keys)).concat()
         };
         let tall = screen(60);
         assert!(

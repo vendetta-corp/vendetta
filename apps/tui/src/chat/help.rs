@@ -130,22 +130,11 @@ pub(crate) fn draw_help(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ratatui::backend::TestBackend;
 
     fn screen(width: u16, height: u16) -> String {
-        let mut terminal = ratatui::Terminal::new(TestBackend::new(width, height)).unwrap();
-        terminal
-            .draw(|frame| draw_help(frame, frame.area(), &ChatKeys::default(), &[], &mut 0))
-            .unwrap();
-        let buffer = terminal.backend().buffer();
-        (0..height)
-            .map(|y| {
-                (0..width)
-                    .map(|x| buffer[(x, y)].symbol())
-                    .collect::<String>()
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
+        crate::test_support::screen(width, height, |frame| {
+            draw_help(frame, frame.area(), &ChatKeys::default(), &[], &mut 0)
+        })
     }
 
     #[test]
@@ -175,15 +164,9 @@ mod tests {
     #[test]
     fn a_short_terminal_scrolls_to_the_last_group() {
         let draw = |scroll: &mut usize| {
-            let mut terminal = ratatui::Terminal::new(TestBackend::new(70, 20)).unwrap();
-            terminal
-                .draw(|frame| draw_help(frame, frame.area(), &ChatKeys::default(), &[], scroll))
-                .unwrap();
-            let buffer = terminal.backend().buffer().clone();
-            (0..20)
-                .map(|y| (0..70).map(|x| buffer[(x, y)].symbol()).collect::<String>())
-                .collect::<Vec<_>>()
-                .join("\n")
+            crate::test_support::screen(70, 20, |frame| {
+                draw_help(frame, frame.area(), &ChatKeys::default(), &[], scroll)
+            })
         };
         let top = draw(&mut 0);
         assert!(top.contains("GO TO") && !top.contains("TERMINAL"), "{top}");
