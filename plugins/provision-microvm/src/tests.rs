@@ -460,3 +460,27 @@ fn sandbox_images_are_built_from_the_guest_stage() {
     assert!(argv.contains(&"REVISION=abc".to_owned()));
     assert_eq!(argv.last().unwrap(), "/ctx");
 }
+
+#[test]
+fn host_images_are_built_from_the_host_stage() {
+    let folder = tempfile::tempdir().unwrap();
+    let provisioner = CloudHypervisor {
+        tools: tools(folder.path()),
+    };
+    let settings = json!({"dir": folder.path().display().to_string(), "images": "/usr/bin/podman"});
+    let argv = provisioner
+        .host(vendetta_provision::host::HostCall {
+            request: vendetta_provision::host::HostRequest::BuildCommand {
+                tag: "vendetta-host:x".into(),
+                context: "/ctx".into(),
+                args: vec![],
+            },
+            settings: Some(settings),
+            deadline_ms: 5_000,
+        })
+        .unwrap();
+    let argv: Vec<String> = serde_json::from_value(argv["argv"].clone()).unwrap();
+    let build = argv.iter().position(|arg| arg == "build").unwrap();
+    assert_eq!(argv[build + 1..build + 3], ["--target", "host"]);
+    assert_eq!(argv.last().unwrap(), "/ctx");
+}

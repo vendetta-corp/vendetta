@@ -7,7 +7,7 @@
 use crate::{Status, Terminal};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{collections::BTreeMap, time::Duration};
+use std::{collections::BTreeMap, path::PathBuf, time::Duration};
 
 /// A call a provisioner does not make, such as `save_command` on a VM
 /// runtime or `host` on a container runtime: the error's first word.
@@ -100,6 +100,15 @@ pub enum HostRequest {
         command: Vec<String>,
         terminal: Option<Terminal>,
     },
+    /// `{argv}`: builds `tag` from `context` as the sandbox contract's
+    /// `build_command` does, but the image a host boots: the Dockerfile's
+    /// `host` stage. The image's other calls (`image`, `image_tag`,
+    /// `pull_command`, `image_remove`) are the same program's sandbox calls.
+    BuildCommand {
+        tag: String,
+        context: PathBuf,
+        args: Vec<(String, String)>,
+    },
 }
 
 impl HostRequest {
@@ -113,6 +122,7 @@ impl HostRequest {
             Self::Update { .. } => "update",
             Self::Destroy { .. } => "destroy",
             Self::ExecCommand { .. } => "exec_command",
+            Self::BuildCommand { .. } => "build_command",
         }
     }
 }
@@ -197,6 +207,17 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<HostCall>(describe).unwrap().request,
             HostRequest::Describe
+        );
+        let build = HostRequest::BuildCommand {
+            tag: "vendetta-host:x".into(),
+            context: "/ctx".into(),
+            args: vec![("REVISION".into(), "abc".into())],
+        };
+        assert_eq!(build.method(), "build_command");
+        assert_eq!(
+            serde_json::to_value(&build).unwrap(),
+            serde_json::json!({"method": "build_command", "params": {
+                "tag": "vendetta-host:x", "context": "/ctx", "args": [["REVISION", "abc"]]}})
         );
     }
 
