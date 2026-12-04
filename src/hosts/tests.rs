@@ -20,11 +20,19 @@ fn a_host_is_refused_without_a_linked_coordinator() {
 }
 
 #[test]
-fn a_hosts_worker_takes_claude_from_the_coordinator_and_a_micro_vm_runs_no_sandboxes() {
+fn a_hosts_worker_runs_agents_in_tmux_takes_claude_from_the_coordinator_and_a_micro_vm_runs_no_sandboxes()
+ {
     let vm = guest_config("vm", &["gpu".into()]);
     let parsed: toml::Table = toml::from_str(&vm).unwrap();
     assert_eq!(parsed["claude"]["login"].as_str(), Some("coordinator"));
     assert_eq!(parsed["worker"]["tags"][0].as_str(), Some("gpu"));
+    // Its agents run in tmux's default server.
+    assert!(
+        parsed["plugins"]["terminal-tmux"]
+            .as_table()
+            .unwrap()
+            .is_empty()
+    );
     assert!(parsed.get("sandboxes").is_none());
     let micro: toml::Table = toml::from_str(&guest_config("microvm", &[])).unwrap();
     assert_eq!(micro["sandboxes"]["runtime"].as_str(), Some("none"));
