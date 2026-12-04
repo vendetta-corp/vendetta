@@ -266,8 +266,8 @@ export function SandboxPanel({ project, instance, owner, onClose }: { project: s
                   <dd className="mono small">{p.repo}</dd>
                 </div>
                 <div>
-                  <dt>Began as</dt>
-                  <dd>{p.origin === "clone" ? "A clone" : p.origin === "new" ? "A new repository" : "An existing project"}</dd>
+                  <dt>Began</dt>
+                  <dd>{kit.sandboxOriginLabel(p.origin)}</dd>
                 </div>
               </>
             )}

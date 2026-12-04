@@ -2084,6 +2084,39 @@
    },
    "start": false,
    "stop": false
+  },
+  {
+   "changes": {
+    "none": {
+     "error": null,
+     "settled": null,
+     "state": "Running"
+    },
+    "starting": {
+     "error": null,
+     "settled": true,
+     "state": "Running"
+    },
+    "stopping": {
+     "error": null,
+     "settled": false,
+     "state": "Stopping…"
+    }
+   },
+   "fetch": true,
+   "label": "Running",
+   "origin": "Another Vendetta's sandbox",
+   "project": {
+    "agents": 0,
+    "image_current": true,
+    "memory": "",
+    "name": "p",
+    "origin": "attached",
+    "repo": "",
+    "state": "running"
+   },
+   "start": false,
+   "stop": true
   }
  ],
  "failures": [

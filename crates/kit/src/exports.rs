@@ -236,6 +236,13 @@ pub fn sandbox_state_label(state: &str) -> String {
     crate::sharing::sandbox_project_state_label(state).to_owned()
 }
 
+/// For web; iOS reads it through `ffi::sandbox_origin_label`.
+#[cfg(feature = "wasm")]
+#[wasm_bindgen(js_name = sandboxOriginLabel)]
+pub fn sandbox_origin_label(origin: &str) -> String {
+    crate::sharing::sandbox_origin_label(origin).to_owned()
+}
+
 #[cfg_attr(feature = "wasm", wasm_bindgen(js_name = sandboxChangeLabel))]
 #[cfg_attr(feature = "ffi", uniffi::export)]
 pub fn sandbox_change_label(change: &str) -> String {

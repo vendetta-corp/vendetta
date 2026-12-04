@@ -251,7 +251,7 @@ for (const size of sizes) {
       const sheet = page.locator("dialog[open]").last();
       await expect(sheet.getByRole("button", { name: "Remove project" })).toBeVisible();
       await expect(sheet.getByRole("button", { name: /Stop|Start/ }).first()).toBeVisible();
-      for (const gone of ["Fetch", "Repository", "Began as", "Memory"]) await expect(sheet.getByText(gone, { exact: true })).toHaveCount(0);
+      for (const gone of ["Fetch", "Repository", "Began", "Memory"]) await expect(sheet.getByText(gone, { exact: true })).toHaveCount(0);
       await shot(page, "sandbox");
     });
 

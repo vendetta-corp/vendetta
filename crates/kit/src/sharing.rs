@@ -266,6 +266,7 @@ pub fn sandbox_origin_label(origin: &str) -> &'static str {
     match origin {
         "new" => "New repository",
         "clone" => "Cloned",
+        "attached" => "Another Vendetta's sandbox",
         _ => "Existing folder",
     }
 }
