@@ -101,9 +101,11 @@ def one_each(snapshot, named):
 
 
 def connect(port):
+    """A connection to the app port, or None while it is not served yet: refused,
+    or answered without the upgrade (a 404 before the app's route is up)."""
     try:
         return Client(port)
-    except OSError:
+    except (OSError, AssertionError):
         return None
 
 
