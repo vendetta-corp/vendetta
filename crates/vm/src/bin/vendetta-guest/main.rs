@@ -3,13 +3,25 @@
 //! (`sandbox`), a host's enrollment (`enroll`), and the image build's
 //! `install guest|host`.
 
+#[cfg(target_os = "linux")]
 mod boot;
+#[cfg(target_os = "linux")]
 mod install;
 
+#[cfg(not(target_os = "linux"))]
+fn main() {
+    eprintln!("vendetta-guest runs inside a Linux VM only");
+    std::process::exit(1);
+}
+
+#[cfg(target_os = "linux")]
 use anyhow::{Result, bail};
+#[cfg(target_os = "linux")]
 use std::sync::Arc;
+#[cfg(target_os = "linux")]
 use vendetta_vm::{agent::Agent, guest::PORT};
 
+#[cfg(target_os = "linux")]
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
@@ -30,6 +42,7 @@ fn main() {
 
 /// The agent, reading the seed's token and env for each connection: a seed
 /// read late still lets the next one in.
+#[cfg(target_os = "linux")]
 fn serve() -> Result<()> {
     let listener = vendetta_vm::agent::listen_vsock(PORT)?;
     loop {

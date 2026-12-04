@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     io::{Read, Write},
     os::{
-        fd::{AsRawFd, FromRawFd, OwnedFd},
+        fd::{FromRawFd, OwnedFd},
         unix::net::UnixStream,
     },
     path::PathBuf,
@@ -233,29 +233,7 @@ pub fn wait_ready(dial: &Dial, token: &str, timeout: Duration) -> Result<()> {
 /// A connection to the agent: kernel vsock or a VMM's hybrid socket.
 pub fn connect(dial: &Dial) -> Result<UnixStream> {
     match dial {
-        Dial::Kernel { cid } => {
-            let fd =
-                unsafe { libc::socket(libc::AF_VSOCK, libc::SOCK_STREAM | libc::SOCK_CLOEXEC, 0) };
-            ensure!(fd >= 0, "vsock: {}", std::io::Error::last_os_error());
-            let fd = unsafe { OwnedFd::from_raw_fd(fd) };
-            let mut address: libc::sockaddr_vm = unsafe { std::mem::zeroed() };
-            address.svm_family = libc::AF_VSOCK as libc::sa_family_t;
-            address.svm_port = PORT;
-            address.svm_cid = *cid;
-            let connected = unsafe {
-                libc::connect(
-                    fd.as_raw_fd(),
-                    (&address as *const libc::sockaddr_vm).cast(),
-                    std::mem::size_of::<libc::sockaddr_vm>() as libc::socklen_t,
-                )
-            };
-            ensure!(
-                connected == 0,
-                "vsock {cid}:{PORT}: {}",
-                std::io::Error::last_os_error()
-            );
-            Ok(UnixStream::from(fd))
-        }
+        Dial::Kernel { cid } => kernel(*cid),
         Dial::Hybrid { socket } => {
             let mut stream = UnixStream::connect(socket)
                 .with_context(|| format!("Connecting to {}", socket.display()))?;
@@ -279,6 +257,37 @@ pub fn connect(dial: &Dial) -> Result<UnixStream> {
             Ok(stream)
         }
     }
+}
+
+/// Kernel vsock to `cid`'s agent: Linux's vhost-vsock (QEMU).
+#[cfg(target_os = "linux")]
+fn kernel(cid: u32) -> Result<UnixStream> {
+    use std::os::fd::AsRawFd;
+    let fd = unsafe { libc::socket(libc::AF_VSOCK, libc::SOCK_STREAM | libc::SOCK_CLOEXEC, 0) };
+    ensure!(fd >= 0, "vsock: {}", std::io::Error::last_os_error());
+    let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+    let mut address: libc::sockaddr_vm = unsafe { std::mem::zeroed() };
+    address.svm_family = libc::AF_VSOCK as libc::sa_family_t;
+    address.svm_port = PORT;
+    address.svm_cid = cid;
+    let connected = unsafe {
+        libc::connect(
+            fd.as_raw_fd(),
+            (&address as *const libc::sockaddr_vm).cast(),
+            std::mem::size_of::<libc::sockaddr_vm>() as libc::socklen_t,
+        )
+    };
+    ensure!(
+        connected == 0,
+        "vsock {cid}:{PORT}: {}",
+        std::io::Error::last_os_error()
+    );
+    Ok(UnixStream::from(fd))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn kernel(_cid: u32) -> Result<UnixStream> {
+    bail!("Kernel vsock is Linux's")
 }
 
 /// One command over `stream`: `input` to its stdin, its output to `out` and
@@ -366,10 +375,13 @@ fn winches() -> Result<mpsc::Receiver<(u16, u16)>> {
     }
     let mut fds = [0; 2];
     ensure!(
-        unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } == 0,
+        unsafe { libc::pipe(fds.as_mut_ptr()) } == 0,
         "pipe: {}",
         std::io::Error::last_os_error()
     );
+    for fd in fds {
+        unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
+    }
     PIPE.store(fds[1], std::sync::atomic::Ordering::Relaxed);
     unsafe {
         libc::signal(

@@ -4,6 +4,8 @@
 //! It names no VMM: `plugins/provision-vm` (libvirt) and
 //! `plugins/provision-microvm` (Cloud Hypervisor) drive theirs.
 
+/// The guest agent runs inside a Linux guest only.
+#[cfg(target_os = "linux")]
 pub mod agent;
 pub mod budget;
 pub mod disk;
@@ -20,5 +22,6 @@ mod util;
 
 pub use util::allocated;
 
-#[cfg(test)]
+/// mke2fs, debugfs, and the agent: Linux.
+#[cfg(all(test, target_os = "linux"))]
 mod tests;
