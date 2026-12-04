@@ -12,9 +12,13 @@ use unicode_width::UnicodeWidthStr;
 /// The keys column's width.
 const KEYS: usize = 18;
 
-fn lines(keys: &ChatKeys) -> Vec<Vec<Line<'static>>> {
+fn lines(keys: &ChatKeys, pages: &[(String, String)]) -> Vec<Vec<Line<'static>>> {
     let mut groups: Vec<(&'static str, Vec<Line<'static>>)> = Vec::new();
-    for (group, label, bound) in keys.help() {
+    // The plugins' pages by their letters, after the apps' Go to keys.
+    let pages = pages
+        .iter()
+        .map(|(letter, title)| ("Plugin pages", title.clone(), vec![letter.clone()]));
+    for (group, label, bound) in keys.help().into_iter().chain(pages) {
         if groups.last().is_none_or(|(name, _)| *name != group) {
             groups.push((group, vec![heading(group)]));
         }
@@ -36,8 +40,14 @@ fn lines(keys: &ChatKeys) -> Vec<Vec<Line<'static>>> {
 /// Draws the overlay centred in `area`, two columns where they fit, from
 /// `scroll` lines down when it is taller than `area`; `scroll` is kept
 /// within what there is to see.
-pub(crate) fn draw_help(frame: &mut Frame, area: Rect, keys: &ChatKeys, scroll: &mut usize) {
-    let groups = lines(keys);
+pub(crate) fn draw_help(
+    frame: &mut Frame,
+    area: Rect,
+    keys: &ChatKeys,
+    pages: &[(String, String)],
+    scroll: &mut usize,
+) {
+    let groups = lines(keys, pages);
     let total: usize = groups.iter().map(|g| g.len() + 1).sum();
     let columns = if area.width >= 110 { 2 } else { 1 };
     // Groups go to the left column until half the lines are there.
@@ -125,7 +135,7 @@ mod tests {
     fn screen(width: u16, height: u16) -> String {
         let mut terminal = ratatui::Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal
-            .draw(|frame| draw_help(frame, frame.area(), &ChatKeys::default(), &mut 0))
+            .draw(|frame| draw_help(frame, frame.area(), &ChatKeys::default(), &[], &mut 0))
             .unwrap();
         let buffer = terminal.backend().buffer();
         (0..height)
@@ -167,7 +177,7 @@ mod tests {
         let draw = |scroll: &mut usize| {
             let mut terminal = ratatui::Terminal::new(TestBackend::new(70, 20)).unwrap();
             terminal
-                .draw(|frame| draw_help(frame, frame.area(), &ChatKeys::default(), scroll))
+                .draw(|frame| draw_help(frame, frame.area(), &ChatKeys::default(), &[], scroll))
                 .unwrap();
             let buffer = terminal.backend().buffer().clone();
             (0..20)

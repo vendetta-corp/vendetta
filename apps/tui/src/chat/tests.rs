@@ -1572,3 +1572,30 @@ fn the_masters_and_a_running_managers_menus_differ_as_the_apps() {
         "{sent:?}"
     );
 }
+
+#[test]
+fn a_plugin_pages_letter_opens_it_and_help_lists_it() {
+    let mut view = view(&fixture("sync.json")[..1]);
+    view.model.apply(Incoming::Frame(json!({"type": "ui", "version": 1, "contributions": [
+        {"plugin": "dashboard", "id": "board", "slot": "nav", "label": "Board", "home": true, "on": {"page": "board"}},
+        {"plugin": "resources", "id": "res", "slot": "nav", "label": "Resources", "key": "F", "on": {"page": "resources"}},
+    ]})));
+    let navs = view.nav_letters();
+    assert_eq!(navs.len(), 1, "{navs:?}");
+    let letter = navs[0].letter;
+    // `f` finds in the chat here, so Resources takes another letter.
+    assert_ne!(letter, 'f');
+    assert!(!view.keys.taken_letters().contains(&letter.to_string()));
+    match press(&mut view, KeyCode::Char(letter)) {
+        Outcome::Page { plugin, page } => {
+            assert_eq!((plugin.as_str(), page.as_str()), ("resources", "resources"))
+        }
+        other => panic!("{other:?}"),
+    }
+    view.help = true;
+    let screen = drawn(&mut view, 200, 120).join("\n");
+    assert!(
+        screen.contains("PLUGIN PAGES") && screen.contains("Resources"),
+        "{screen}"
+    );
+}
