@@ -4,7 +4,8 @@
 //! inotify is unavailable, the loop keeps its tick alone.
 
 use std::{
-    collections::HashSet,
+    collections::{BTreeSet, HashSet},
+    ffi::OsString,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -46,6 +47,27 @@ impl Wake {
         let _ = directories;
     }
 
+    /// Makes `directory`, once watched, a folder of records: only a `.json`
+    /// file written, renamed in, or removed there wakes the loop, and
+    /// [`Self::written`] names it.
+    pub(crate) fn records(&mut self, directory: &Path) {
+        #[cfg(target_os = "linux")]
+        if let Some(inner) = self.inner.as_mut() {
+            inner.records = Some(directory.to_owned());
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = directory;
+    }
+
+    /// The records written since last asked, as [`Self::records`] set.
+    pub(crate) fn written(&mut self) -> Written {
+        #[cfg(target_os = "linux")]
+        if let Some(inner) = self.inner.as_mut() {
+            return std::mem::take(&mut inner.written);
+        }
+        Written::default()
+    }
+
     fn watching(&self, directory: &Path) -> bool {
         #[cfg(target_os = "linux")]
         if let Some(inner) = self.inner.as_ref() {
@@ -75,15 +97,33 @@ impl Wake {
     pub(crate) fn sleep(&mut self, earliest: Instant, deadline: Instant) -> bool {
         #[cfg(target_os = "linux")]
         if let Some(inner) = self.inner.as_mut() {
-            if inner.wait(deadline) {
+            // Events that do not count (a file beside the records, another
+            // name than the one asked for) wait on.
+            while inner.wait(deadline) {
                 sleep_until(earliest.min(deadline));
-                return inner.drain();
+                if inner.drain() {
+                    return true;
+                }
             }
             return false;
         }
         let _ = earliest;
         sleep_until(deadline);
         false
+    }
+}
+
+/// The records a folder of them had written, by file name.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Written {
+    pub(crate) names: BTreeSet<OsString>,
+    /// Events were lost: any record may have changed.
+    pub(crate) lost: bool,
+}
+
+impl Written {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.names.is_empty() && !self.lost
     }
 }
 
@@ -135,7 +175,7 @@ fn sleep_until(at: Instant) {
 mod linux {
     use std::{
         collections::{HashMap, HashSet},
-        ffi::CString,
+        ffi::{CString, OsStr},
         os::{
             fd::{AsRawFd, FromRawFd, OwnedFd},
             unix::ffi::OsStrExt,
@@ -158,6 +198,9 @@ mod linux {
         pub(super) watches: HashMap<PathBuf, i32>,
         /// The one file name whose events count, when set.
         only: Option<Vec<u8>>,
+        /// The folder of records, whose `.json` files alone count.
+        pub(super) records: Option<PathBuf>,
+        pub(super) written: super::Written,
     }
 
     impl Inotify {
@@ -167,6 +210,8 @@ mod linux {
                 fd: unsafe { OwnedFd::from_raw_fd(fd) },
                 watches: HashMap::new(),
                 only: None,
+                records: None,
+                written: super::Written::default(),
             })
         }
 
@@ -243,6 +288,11 @@ mod linux {
                 if read == 0 {
                     return counted;
                 }
+                let records = self
+                    .records
+                    .as_ref()
+                    .and_then(|directory| self.watches.get(directory))
+                    .copied();
                 let mut offset = 0;
                 let header = std::mem::size_of::<libc::inotify_event>();
                 while offset + header <= read {
@@ -254,16 +304,27 @@ mod linux {
                     if event.mask & libc::IN_IGNORED != 0 {
                         self.watches.retain(|_, watch| *watch != event.wd);
                     }
-                    if self.only.is_none() {
+                    let start = (offset + header).min(read);
+                    let end = (start + event.len as usize).min(read);
+                    let name = &buffer[start..end];
+                    let name = &name[..name.iter().position(|b| *b == 0).unwrap_or(name.len())];
+                    let lost = event.mask & libc::IN_Q_OVERFLOW != 0;
+                    if lost && records.is_some() {
+                        self.written.lost = true;
                         counted = true;
-                    }
-                    if let Some(only) = &self.only {
-                        let start = (offset + header).min(read);
-                        let end = (start + event.len as usize).min(read);
-                        let name = &buffer[start..end];
-                        let name = &name[..name.iter().position(|b| *b == 0).unwrap_or(name.len())];
+                    } else if records.is_some_and(|wd| wd == event.wd) {
+                        // Temporary files and locks beside the records never count.
+                        if name.ends_with(b".json") {
+                            self.written
+                                .names
+                                .insert(OsStr::from_bytes(name).to_os_string());
+                            counted = true;
+                        }
+                    } else if let Some(only) = &self.only {
                         // A lost queue may have held it.
-                        counted |= name == only.as_slice() || event.mask & libc::IN_Q_OVERFLOW != 0;
+                        counted |= name == only.as_slice() || lost;
+                    } else {
+                        counted = true;
                     }
                     offset += header + event.len as usize;
                 }
@@ -341,6 +402,48 @@ mod tests {
         assert!(
             wake.sleep(now, now + Duration::from_secs(5)),
             "its file did not count"
+        );
+    }
+
+    #[test]
+    fn a_records_folder_wakes_only_for_records_and_names_them() {
+        let dir = crate::test_support::tempdir().unwrap();
+        let mut wake = Wake::new();
+        wake.records(dir.path());
+        wake.watch(&HashSet::from([dir.path().to_path_buf()]));
+        // A lock and a record's temporary file beside the records.
+        std::fs::write(dir.path().join("projects.lock"), "x").unwrap();
+        std::fs::write(dir.path().join("7.json.tmp"), "{}").unwrap();
+        let now = Instant::now();
+        assert!(
+            !wake.sleep(now, now + Duration::from_millis(300)),
+            "a file beside the records counted"
+        );
+        assert!(
+            now.elapsed() >= Duration::from_millis(300),
+            "it woke the loop"
+        );
+        assert!(wake.written().is_empty());
+        std::fs::rename(dir.path().join("7.json.tmp"), dir.path().join("7.json")).unwrap();
+        let now = Instant::now();
+        assert!(
+            wake.sleep(now, now + Duration::from_secs(5)),
+            "a record did not count"
+        );
+        let written = wake.written();
+        assert_eq!(written.names, BTreeSet::from([OsString::from("7.json")]));
+        assert!(!written.lost);
+        // Asked once: the next ask has nothing new.
+        assert!(wake.written().is_empty());
+        std::fs::remove_file(dir.path().join("7.json")).unwrap();
+        let now = Instant::now();
+        assert!(
+            wake.sleep(now, now + Duration::from_secs(5)),
+            "a removal did not count"
+        );
+        assert_eq!(
+            wake.written().names,
+            BTreeSet::from([OsString::from("7.json")])
         );
     }
 

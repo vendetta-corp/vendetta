@@ -10,7 +10,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fs::{self, File},
     hash::{DefaultHasher, Hash, Hasher},
     io::{BufReader, ErrorKind},
@@ -37,11 +37,13 @@ const QUEUE: usize = 256;
 const NOTIFICATIONS: usize = 100;
 /// Numbers each connection, so the one that reported a dictation owns it.
 static CONNECTIONS: AtomicU64 = AtomicU64::new(0);
-/// Files are stat'ed every tick, and as soon as a live agent's transcript is
-/// written (see [`crate::worker::file_wake`]), at most once per [`WAKE_GAP`]. Status
-/// records wait for the tick: native helpers rewrite theirs many times a
-/// second as heartbeats, which would keep the loop awake for nothing. Agent discovery queries tmux and walks /proc, so it runs on
-/// a slower cadence, or at once when a status record changes.
+/// Files are stat'ed every tick, and as soon as a live agent's transcript or
+/// a status record is written (see [`crate::worker::file_wake`]), at most once
+/// per [`WAKE_GAP`]. Native helpers rewrite their records several times a
+/// second as heartbeats, so a record's wake reads only the records written,
+/// and a heartbeat alone goes no further. Agent discovery queries tmux and
+/// walks /proc, so it runs on a slower cadence, or at once when what a status
+/// record says changes.
 const FILE_TICK: Duration = Duration::from_millis(250);
 /// The shortest pass a write wakes: writes within it are seen together.
 const WAKE_GAP: Duration = Duration::from_millis(50);
@@ -2719,12 +2721,17 @@ struct Observed {
 
 impl Observed {
     /// What wakes the loop when written: the folders of the live agents'
-    /// transcripts. Nothing while nobody listens.
+    /// transcripts, and the status records'. Nothing while nobody listens.
     fn watched(&self) -> HashSet<PathBuf> {
         self.transcripts
             .values()
             .filter_map(|transcript| transcript.path.as_deref()?.parent())
             .map(Path::to_path_buf)
+            .chain(
+                self.statuses
+                    .is_some()
+                    .then(crate::agents::hooks::directory),
+            )
             .collect()
     }
 }
@@ -2753,6 +2760,7 @@ fn publish_loop(tmux_socket: &Path, hub: &Mutex<Hub>, stop: &AtomicBool) {
     let mut control = None;
     let mut observed = Observed::default();
     let mut wake = crate::worker::file_wake::Wake::new();
+    wake.records(&crate::agents::hooks::directory());
     // The last pass that looked at everything; one a transcript write wakes
     // between ticks looks at transcripts alone.
     let mut swept: Option<Instant> = None;
@@ -2775,8 +2783,11 @@ fn publish_loop(tmux_socket: &Path, hub: &Mutex<Hub>, stop: &AtomicBool) {
                     .map(|host| (Control::new(host.clone()).publishing_scans(scans), host));
             }
             if let Some((control, host)) = control.as_mut() {
+                let written = wake.written();
                 let events = if full {
                     scan(control, host.as_ref(), &mut observed)
+                } else if !written.is_empty() {
+                    status_events(control, host.as_ref(), &mut observed, &written)
                 } else {
                     transcript_events(&mut observed)
                 };
@@ -2887,61 +2898,92 @@ fn changed(previous: &mut Option<u64>, current: u64) -> bool {
     previous.replace(current) != Some(current)
 }
 
+/// What a status record says that matters, by its file's inode, size, and
+/// modification time: a file not rewritten is not read again. None for a
+/// JSON file that is not a status record.
+type Said = Option<(
+    crate::agents::discovery::State,
+    Option<bool>,
+    String,
+    String,
+    i64,
+)>;
+type Stamp = (u64, u64, i64, i64);
+/// Each folder's records as last read, by file name.
+type Read = HashMap<PathBuf, BTreeMap<std::ffi::OsString, (Stamp, Said)>>;
+static READ: Mutex<Option<Read>> = Mutex::new(None);
+
 /// Status records without their liveness heartbeats: a change here is an
 /// observed agent transition and warrants discovery before the next cadence.
 fn status_stamp(path: &Path) -> u64 {
-    /// What a status record says that matters, by its file's inode, size,
-    /// and modification time: a file not rewritten is not read again. None
-    /// for a JSON file that is not a status record.
-    type Said = Option<(
-        crate::agents::discovery::State,
-        Option<bool>,
-        String,
-        String,
-        i64,
-    )>;
-    type Read = HashMap<std::ffi::OsString, ((u64, u64, i64, i64), Said)>;
-    static READ: std::sync::Mutex<Option<Read>> = std::sync::Mutex::new(None);
-    let mut read = READ.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let read = read.get_or_insert_with(HashMap::new);
-    let mut seen = HashSet::new();
-    let mut entries: Vec<_> = fs::read_dir(path)
+    let names: Vec<_> = fs::read_dir(path)
         .into_iter()
         .flatten()
         .flatten()
-        .filter(|entry| entry.path().extension().is_some_and(|s| s == "json"))
-        .filter_map(|entry| {
-            let name = entry.file_name();
-            let meta = entry.metadata().ok()?;
-            let stamp = (meta.ino(), meta.len(), meta.mtime(), meta.mtime_nsec());
-            seen.insert(name.clone());
-            let said = match read.get(&name) {
-                Some((known, said)) if *known == stamp => said.clone(),
-                _ => {
-                    let said: Said = fs::read(entry.path())
-                        .ok()
-                        .and_then(|raw| {
-                            serde_json::from_slice::<vendetta_harness::status::HookRecord>(&raw)
-                                .ok()
-                        })
-                        .map(|record| {
-                            (
-                                record.state,
-                                record.question_pending,
-                                record.session_id,
-                                record.detail,
-                                record.updated_ms,
-                            )
-                        });
-                    read.insert(name.clone(), (stamp, said.clone()));
-                    said
-                }
-            }?;
-            Some((name, said.0, said.1, said.2, said.3, said.4))
+        .map(|entry| entry.file_name())
+        .collect();
+    statuses_read(path, names, true)
+}
+
+/// [`status_stamp`] after only `names` were written, as the records folder's
+/// wake names them: the same stamp, without listing the folder.
+fn status_stamp_of(path: &Path, names: &std::collections::BTreeSet<std::ffi::OsString>) -> u64 {
+    statuses_read(path, names.iter().cloned(), false)
+}
+
+/// Reads `names` again where rewritten, forgetting the rest when `all` lists
+/// the whole folder, and stamps what every record says.
+fn statuses_read(
+    path: &Path,
+    names: impl IntoIterator<Item = std::ffi::OsString>,
+    all: bool,
+) -> u64 {
+    let mut read = READ.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let read = read
+        .get_or_insert_with(HashMap::new)
+        .entry(path.to_owned())
+        .or_default();
+    let mut seen = HashSet::new();
+    for name in names {
+        if Path::new(&name).extension().is_none_or(|s| s != "json") {
+            continue;
+        }
+        let file = path.join(&name);
+        let Ok(meta) = fs::symlink_metadata(&file) else {
+            read.remove(&name);
+            continue;
+        };
+        let stamp = (meta.ino(), meta.len(), meta.mtime(), meta.mtime_nsec());
+        seen.insert(name.clone());
+        if read.get(&name).is_some_and(|(known, _)| *known == stamp) {
+            continue;
+        }
+        let said: Said = fs::read(&file)
+            .ok()
+            .and_then(|raw| {
+                serde_json::from_slice::<vendetta_harness::status::HookRecord>(&raw).ok()
+            })
+            .map(|record| {
+                (
+                    record.state,
+                    record.question_pending,
+                    record.session_id,
+                    record.detail,
+                    record.updated_ms,
+                )
+            });
+        read.insert(name, (stamp, said));
+    }
+    if all {
+        read.retain(|name, _| seen.contains(name));
+    }
+    let entries: Vec<_> = read
+        .iter()
+        .filter_map(|(name, (_, said))| {
+            let said = said.as_ref()?;
+            Some((name, &said.0, said.1, &said.2, &said.3, said.4))
         })
         .collect();
-    read.retain(|name, _| seen.contains(name));
-    entries.sort_by(|a, b| a.0.cmp(&b.0));
     fingerprint(&entries)
 }
 
@@ -3021,8 +3063,7 @@ fn scan(control: &mut Control, host: &Terminals, observed: &mut Observed) -> Vec
         crate::control::methods::invalidate_scans();
     }
     if statuses {
-        thread::sleep(STATUS_SETTLE);
-        observed.statuses = Some(status_stamp(&crate::agents::hooks::directory()));
+        settle_statuses(observed);
     }
     let due = observed
         .scanned
@@ -3063,6 +3104,41 @@ fn scan(control: &mut Control, host: &Terminals, observed: &mut Observed) -> Vec
     {
         events.push(Event::Deletions);
     }
+    events
+}
+
+/// Waits for records written with a changed one, so agents changing
+/// together are one scan, and stamps them all.
+fn settle_statuses(observed: &mut Observed) {
+    thread::sleep(STATUS_SETTLE);
+    observed.statuses = Some(status_stamp(&crate::agents::hooks::directory()));
+}
+
+/// A pass status records' writes wake between ticks: a heartbeat alone reads
+/// the records written and stops there; a change in what one says reads its
+/// agent again at once, as the next tick would.
+fn status_events(
+    control: &mut Control,
+    host: &Terminals,
+    observed: &mut Observed,
+    written: &crate::worker::file_wake::Written,
+) -> Vec<Event> {
+    let mut events = Vec::new();
+    let directory = crate::agents::hooks::directory();
+    let stamp = if written.lost {
+        status_stamp(&directory)
+    } else {
+        status_stamp_of(&directory, &written.names)
+    };
+    if changed(&mut observed.statuses, stamp) {
+        crate::control::methods::invalidate_scans();
+        settle_statuses(observed);
+        control.reuse_process_table(Some(agent_scan()));
+        scan_agents(control, host, observed, &mut events);
+        control.reuse_process_table(None);
+        resolve_pending(observed);
+    }
+    events.extend(transcript_events(observed));
     events
 }
 
