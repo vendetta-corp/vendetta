@@ -109,7 +109,7 @@ fn worker() -> Result<vendetta_protocol::Client> {
 /// when named.
 fn follow(client: &vendetta_protocol::Client, started: &Value, at: Option<&str>) -> Result<()> {
     let id = started["job"]["id"].as_str().context("No job")?.to_owned();
-    let mut said = None;
+    let mut said: Option<String> = None;
     loop {
         let jobs = client.call("jobs", with_at(json!({}), at))?;
         let job = jobs["jobs"]
@@ -121,8 +121,17 @@ fn follow(client: &vendetta_protocol::Client, started: &Value, at: Option<&str>)
             .with_context(|| format!("The job {id} is gone"))?;
         let step = job["step"].as_str().map(str::to_owned);
         if step != said {
-            if let Some(step) = &step {
-                println!("== {}: {step}", job["target"].as_str().unwrap_or_default());
+            let steps: Vec<&str> = job["steps"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            for passed in passed_steps(&steps, said.as_deref(), step.as_deref()) {
+                println!(
+                    "== {}: {passed}",
+                    job["target"].as_str().unwrap_or_default()
+                );
             }
             said = step;
         }
@@ -132,6 +141,28 @@ fn follow(client: &vendetta_protocol::Client, started: &Value, at: Option<&str>)
             _ => std::thread::sleep(Duration::from_millis(500)),
         }
     }
+}
+
+/// The steps to print on reaching `now` from `said`: those of `steps` after
+/// `said` through `now`, so a step shorter than a poll is still said.
+pub(super) fn passed_steps<'a>(
+    steps: &[&'a str],
+    said: Option<&str>,
+    now: Option<&'a str>,
+) -> Vec<&'a str> {
+    let Some(now) = now else {
+        return Vec::new();
+    };
+    let Some(to) = steps.iter().position(|step| *step == now) else {
+        return vec![now];
+    };
+    let from = said
+        .and_then(|said| steps.iter().position(|step| *step == said))
+        .map_or(0, |at| at + 1);
+    if from > to {
+        return vec![now];
+    }
+    steps[from..=to].to_vec()
 }
 
 fn with_at(mut args: Value, at: Option<&str>) -> Value {

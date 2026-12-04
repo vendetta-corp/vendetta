@@ -236,3 +236,23 @@ fn a_coordinator_on_this_host_is_reached_through_the_vms_gateway() {
         None
     );
 }
+
+#[test]
+fn a_step_shorter_than_a_poll_is_still_said() {
+    use super::cli::passed_steps;
+    let steps = ["image", "disks", "boot", "enroll", "linked"];
+    assert_eq!(passed_steps(&steps, None, Some("image")), ["image"]);
+    assert_eq!(
+        passed_steps(&steps, Some("disks"), Some("enroll")),
+        ["boot", "enroll"]
+    );
+    assert_eq!(
+        passed_steps(&steps, None, Some("disks")),
+        ["image", "disks"]
+    );
+    assert_eq!(
+        passed_steps(&steps, Some("enroll"), Some("other")),
+        ["other"]
+    );
+    assert!(passed_steps(&steps, Some("enroll"), None).is_empty());
+}
