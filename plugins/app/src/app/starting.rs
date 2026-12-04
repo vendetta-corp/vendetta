@@ -211,8 +211,8 @@ impl State {
 
     /// The chat opened for an agent the router would give one: matched by
     /// its launch's process or conversation key, or server and pane, and
-    /// provider; held while a launch of its provider in its project has no
-    /// receipt.
+    /// provider; held while a launch of its provider has no receipt, if
+    /// Vendetta launched it or it is in that launch's project.
     pub(crate) fn opened_for(&self, agent: &crate::router::Agent) -> crate::Opened {
         let mut hold = false;
         for meta in self.persisted.topics.values().filter(|meta| !meta.deleted) {
@@ -224,7 +224,11 @@ impl State {
                 continue;
             }
             if launch.in_flight {
-                hold |= launch.project == crate::project_key(agent);
+                // Its keys come with the worker's reply, which under load can
+                // come after the agent is listed, and the worker may list it
+                // in another project than the one asked for (Chats): any agent
+                // Vendetta launched waits for that reply too.
+                hold |= agent.managed || launch.project == crate::project_key(agent);
                 continue;
             }
             let by_key = launch.process_key.as_deref() == Some(agent.process_key.as_str())
