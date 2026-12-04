@@ -22,9 +22,10 @@ Read with people.md, which points here. File notes for sandboxes (`src/people/sa
   `[sandboxes] runtime`'s when made; `Runtime::for_sandbox` reads it, and a VM runtime gets
   `[vms]` as its `settings`. Image families: `sandboxes/image.json` (the container image),
   `sandboxes/image-guest.json` (VM sandboxes, the Dockerfile's `guest` target), and
-  `hosts/image.json` (`host`), each with its own tags and registry suffix;
-  `cli::dockerfile_for` cuts the Dockerfile so the target is its last stage, while the
-  sources hash stays over the whole file. `runtimes.rs`: `sandbox_runtimes`.
+  `hosts/image.json` (`host`), each with its own tags and registry suffix, built
+  from the whole Dockerfile: a container runtime builds its default stage (`sandbox`), a VM
+  provisioner's `build_command` the `guest` stage, and a host image goes through the host
+  contract's `build_command` (`Runtime::host_image`), its other image calls the sandbox ones. `runtimes.rs`: `sandbox_runtimes`.
 - `src/people/sandboxes/ssh_hosts.rs`: sandboxes on an SSH host (`[hosts]`, a project's `host`):
   nothing of this host is mounted there; before each container is made, its volumes are
   given back to the image's user as root in a throwaway run (an earlier one may have written

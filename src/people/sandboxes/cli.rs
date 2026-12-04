@@ -373,7 +373,10 @@ pub const HOST_SUFFIX: &str = "-host";
 /// The image a host VM is made from, got as this install's sandbox images
 /// are (pulled from CI when it is this install's, else built here) through
 /// `[vms] images`, recorded in `hosts/image.json`: its tag.
-pub fn host_image(config: &crate::config::Config) -> Result<String> {
+/// The image hosts of `kind` boot, got as the sandbox image is: built by
+/// that kind's provisioner through the host contract, pulled and kept
+/// through its sandbox calls.
+pub fn host_image(config: &crate::config::Config, kind: &str) -> Result<String> {
     ensure!(
         !crate::people::person::is_person(),
         "image_unavailable: only the admin makes hosts"
@@ -386,7 +389,10 @@ pub fn host_image(config: &crate::config::Config) -> Result<String> {
     }
     settings.projects.clear();
     let context = Sandboxes {
-        runtime: Runtime::named(&settings, &settings.vms.images)?,
+        runtime: Runtime {
+            host_image: true,
+            ..Runtime::named(&settings, kind)?
+        },
         instance: super::instance(&state),
         built: crate::hosts::made::directory(&state)?.join("image.json"),
         settings,
@@ -396,62 +402,6 @@ pub fn host_image(config: &crate::config::Config) -> Result<String> {
         obtain(&context, None)?;
     }
     Ok(context.image()?.tag)
-}
-
-/// Which of the Dockerfile's targets an image is: its stages up to that
-/// one are what a build is given, so the runtime builds it as the last.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Target {
-    Sandbox,
-    Guest,
-    Host,
-}
-
-impl Target {
-    fn of(image: &str) -> Self {
-        if image.ends_with(HOST_SUFFIX) {
-            Self::Host
-        } else if image.ends_with(GUEST_SUFFIX) {
-            Self::Guest
-        } else {
-            Self::Sandbox
-        }
-    }
-
-    /// The stage after this target's, where its Dockerfile is cut.
-    fn next(self) -> Option<&'static str> {
-        match self {
-            Self::Sandbox => Some("guest"),
-            Self::Guest => Some("host"),
-            Self::Host => None,
-        }
-    }
-}
-
-/// `dockerfile` up to the stage after `target`'s (`FROM … AS guest`), so its
-/// last stage is the target; whole when it has no such stage.
-fn dockerfile_for(dockerfile: &str, target: Target) -> String {
-    let Some(next) = target.next() else {
-        return dockerfile.to_owned();
-    };
-    let mut kept = Vec::new();
-    for line in dockerfile.lines() {
-        let words: Vec<String> = line
-            .split_whitespace()
-            .map(str::to_ascii_lowercase)
-            .collect();
-        if words.first().is_some_and(|word| word == "from")
-            && words.len() >= 4
-            && words[words.len() - 2] == "as"
-            && words[words.len() - 1] == next
-        {
-            break;
-        }
-        kept.push(line);
-    }
-    let mut cut = kept.join("\n");
-    cut.push('\n');
-    cut
 }
 
 /// What a VM image's name and registry add to `[sandboxes] image` and
@@ -1298,18 +1248,13 @@ fn pull(context: &Sandboxes) -> Result<()> {
 
 /// Writes the build context's files for `target`, and returns a tag naming
 /// them: the install's, whichever target is built.
-fn build_context(directory: &Path, target: Target) -> Result<String> {
+fn build_context(directory: &Path) -> Result<String> {
     let files = context_files()?;
     private_directory(directory)?;
     for (name, bytes) in &files {
         let path = directory.join(name);
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
-        }
-        if *name == "Dockerfile" {
-            let dockerfile = String::from_utf8_lossy(bytes);
-            std::fs::write(&path, dockerfile_for(&dockerfile, target))?;
-            continue;
         }
         std::fs::write(&path, bytes)?;
         if *name != "Dockerfile" {
@@ -1328,7 +1273,7 @@ pub fn build(context: &Sandboxes, claude: Option<&str>) -> Result<()> {
         .state
         .join(format!("sandboxes/.build-{}", std::process::id()));
     let result = (|| {
-        let hash = build_context(&directory, Target::of(&context.image_name()))?;
+        let hash = build_context(&directory)?;
         let mode = context.settings.claude_proxy;
         let tag = format!(
             "{}{}{}",
@@ -2426,29 +2371,6 @@ mod tests {
         let sandbox = Sandbox::new(&settings, "g", state).unwrap();
         assert_eq!(image_runtime(&settings, &sandbox), "microvm");
         assert_eq!(container_runtime(&settings), "podman");
-    }
-
-    #[test]
-    fn each_target_is_built_as_its_dockerfiles_last_stage() {
-        use super::{DOCKERFILE, Target, dockerfile_for};
-        let file = "FROM debian AS sandbox\nRUN a\nFROM sandbox AS guest\nRUN b\nFROM guest as HOST\nRUN c\n";
-        assert_eq!(
-            dockerfile_for(file, Target::Sandbox),
-            "FROM debian AS sandbox\nRUN a\n"
-        );
-        assert_eq!(
-            dockerfile_for(file, Target::Guest),
-            "FROM debian AS sandbox\nRUN a\nFROM sandbox AS guest\nRUN b\n"
-        );
-        assert_eq!(dockerfile_for(file, Target::Host), file);
-        // Today's, with no VM stages, is built whole.
-        assert_eq!(
-            dockerfile_for(DOCKERFILE, Target::Sandbox).trim_end(),
-            DOCKERFILE.trim_end()
-        );
-        assert_eq!(Target::of("vendetta-sandbox-guest"), Target::Guest);
-        assert_eq!(Target::of("vendetta-sandbox-host"), Target::Host);
-        assert_eq!(Target::of("vendetta-sandbox"), Target::Sandbox);
     }
 
     #[test]
