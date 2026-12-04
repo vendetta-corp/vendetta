@@ -182,11 +182,11 @@ fn boot_args(arguments: &[String]) -> Result<(PathBuf, String)> {
 }
 
 fn run_boot(dir: &Path, name: &str) -> Result<i32> {
-    let tools = crate::Tools::find();
     let layout = Layout::new(dir);
     let machine = Machine::read(&layout, machine::valid_name(name)?)?;
+    let (hypervisor, passt) = programs(&machine);
     machine::prepare_runtime(&machine)?;
-    let mut passt = Command::new(&tools.passt)
+    let mut passt = Command::new(&passt)
         .args(["--vhost-user", "--foreground", "--quiet", "--socket"])
         .arg(machine.passt_socket())
         .spawn()
@@ -202,7 +202,7 @@ fn run_boot(dir: &Path, name: &str) -> Result<i32> {
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-    let hypervisor = Command::new(&tools.hypervisor)
+    let hypervisor = Command::new(&hypervisor)
         .args(machine.hypervisor_args())
         .status();
     stop(&mut passt);
@@ -211,6 +211,18 @@ fn run_boot(dir: &Path, name: &str) -> Result<i32> {
         use std::os::unix::process::ExitStatusExt;
         128 + status.signal().unwrap_or(0)
     }))
+}
+
+/// The VMM and passt `boot` runs: the record's, else `PATH`'s.
+pub fn programs(machine: &Machine) -> (PathBuf, PathBuf) {
+    let found = || crate::Tools::find(&Default::default());
+    (
+        machine
+            .hypervisor
+            .clone()
+            .unwrap_or_else(|| found().hypervisor),
+        machine.passt.clone().unwrap_or_else(|| found().passt),
+    )
 }
 
 fn stop(child: &mut Child) {
