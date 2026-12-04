@@ -95,7 +95,9 @@ These rules are the owner's (2026-11-28): change them only when asked.
   group whole, ended chats too, and goes (the app's `group_removed`); a mixed one moves only
   its live chats, and a sandbox's ended chats there follow its live ones when they all leave
   for one group, which moved chats left with a checkout of the sandbox's repository before
-  sandboxes were their own projects. Chats and shared projects stay. Discord moves none.
+  sandboxes were their own projects. Another person's shared project is keyed by its name: only
+  their sandbox's chats move, from another of that person's groups, as its name follows its own
+  project; their other shared chats and Chats stay. Discord moves none.
 - A launch with no place runs on the project's `default_place`, `host` unless set. When a
   sandbox's clone of a project is first filed (here, or by its worker at the coordinator), a
   default still on that worker's `host` moves to the sandbox: it is a sandbox project now.
