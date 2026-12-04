@@ -192,6 +192,7 @@ impl Router {
             "unmute" => "/unmute",
             "keep" => "/keep",
             "unkeep" => "/unkeep",
+            "usage" => "/usage",
             _ => unreachable!(),
         });
         let queue = local == Some("queue");
@@ -211,6 +212,10 @@ impl Router {
         }
         if command == Some("/help") {
             return done(self.notice(&update.destination, &commands::help()));
+        }
+        if command == Some("/usage") {
+            ensure!(update.authorized, "Unauthorized usage inspection");
+            return done(self.usage_command(&update.destination));
         }
         if command == Some("/progress") {
             ensure!(update.authorized, "Unauthorized Progress inspection");

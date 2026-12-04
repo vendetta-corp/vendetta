@@ -128,6 +128,8 @@ pub mod status;
 mod targets;
 #[path = "topics.rs"]
 mod topics;
+#[path = "usage.rs"]
+mod usage;
 #[path = "voice.rs"]
 mod voice;
 

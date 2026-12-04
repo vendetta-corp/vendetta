@@ -52,6 +52,9 @@ An unconfirmed prompt or answer is never resent; its message says it may not
 have arrived, and the next goes to the live agent (owner, 2026-12-02).
 Refusals for an open question show its card; state changes sync at once.
 A refusal before sending is settled; it never stops the router.
+`/usage` (`/cost`, `/stats`, `/context`) is answered in the chat from the worker's
+`agent_info`, never sent to the agent: Claude's usage panel would hold its terminal
+(owner, 2026-12-04).
 
 ### Deletion and stop
 

@@ -115,6 +115,7 @@ plugin's table shows no cards there. [Secrets](/using/secrets/) has the rest.
 | Command | Telegram | Discord |
 | --- | --- | --- |
 | `/status` | Whether the agent takes a prompt now, and why not | Same |
+| `/usage` | The agent's model, context, tokens, cost, and plan limits | Same |
 | `/stop` | Stops the agent; the conversation and topic stay | Interrupts the turn |
 | `/delete` | Deletes the agent and its topic after **Yes, delete** | Deletes at once |
 | `/mute`, `/unmute` | Silence or restore the topic's agent | Same |

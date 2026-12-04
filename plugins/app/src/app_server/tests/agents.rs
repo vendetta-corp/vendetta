@@ -329,6 +329,7 @@ fn a_chats_commands_are_its_agents_and_the_routers_own() {
             ("todo", "builtin"),
             ("unkeep", "vendetta"),
             ("unmute", "vendetta"),
+            ("usage", "vendetta"),
         ]
     );
     let photo = commands.iter().find(|c| c["name"] == "photo").unwrap();
