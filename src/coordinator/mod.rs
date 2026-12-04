@@ -63,7 +63,8 @@ pub enum Command {
         /// The joining worker's name; else the name it gives.
         name: Option<String>,
     },
-    /// Join this worker to the coordinator at URL with an invite's CODE.
+    /// Join this worker to the coordinator at URL with an invite's CODE;
+    /// `-` reads it from stdin, so it is in no process's argv.
     Join {
         url: String,
         code: String,
@@ -134,7 +135,10 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
             code,
             name,
             tags,
-        } => crate::worker::coordinator::join(config, &url, &code, name, tags),
+        } => {
+            let code = invite_code(code, std::io::stdin().lock())?;
+            crate::worker::coordinator::join(config, &url, &code, name, tags)
+        }
         Command::Leave => crate::worker::coordinator::leave(config),
         Command::Pair { json } => plugins::pair(json),
         Command::Status { json } => status::command(json),
@@ -523,5 +527,30 @@ mod tests {
             Line::Open { c: 1 }
         ));
         assert!(Line::parse(br#"{"exec":{}}"#).is_err());
+    }
+}
+
+/// An invite's code as `join` was given it: `-` is the first line of `input`.
+fn invite_code(code: String, mut input: impl std::io::BufRead) -> Result<String> {
+    if code != "-" {
+        return Ok(code);
+    }
+    let mut line = String::new();
+    input.read_line(&mut line)?;
+    let line = line.trim();
+    anyhow::ensure!(!line.is_empty(), "No code on stdin");
+    Ok(line.to_owned())
+}
+
+#[cfg(test)]
+mod invite_code_tests {
+    #[test]
+    fn a_dash_reads_the_code_from_stdin() {
+        assert_eq!(super::invite_code("ABC".into(), &b""[..]).unwrap(), "ABC");
+        assert_eq!(
+            super::invite_code("-".into(), &b"XYZ\nrest"[..]).unwrap(),
+            "XYZ"
+        );
+        assert!(super::invite_code("-".into(), &b"\n"[..]).is_err());
     }
 }
