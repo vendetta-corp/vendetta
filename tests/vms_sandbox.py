@@ -78,6 +78,40 @@ def systemctl_stand_in(folder):
     return {'VENDETTA_TEST_SYSTEMCTL': str(script)}
 
 
+def libvirt_session(kind):
+    """For a full VM, a connection to libvirt's session held for the test's lifetime, from the
+    real folders (`--real-dirs`): its daemon exits after two idle minutes, and one the worker
+    started again would run in the test's folders and outlive them. None for a micro VM."""
+    if kind != 'vm':
+        return None
+    run(['virsh', '-c', 'qemu:///session', 'uri'])
+    return subprocess.Popen(['virsh', '-c', 'qemu:///session', 'event', '--all', '--loop'],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def left_in(*folders):
+    """This user's processes whose environment names one of `folders`: what a test left running."""
+    marks = [f'={folder}'.encode() for folder in folders]
+    left = []
+    for entry in Path('/proc').iterdir():
+        if not entry.name.isdigit() or int(entry.name) == os.getpid():
+            continue
+        try:
+            environment = (entry / 'environ').read_bytes()
+            command = (entry / 'cmdline').read_bytes().replace(b'\0', b' ').decode(errors='replace')
+        except OSError:
+            continue
+        if any(mark in environment for mark in marks):
+            left.append(f'{entry.name} {command[:120]}')
+    return left
+
+
+def end_session(session):
+    if session:
+        session.terminate()
+        session.wait(timeout=30)
+
+
 def install(folder):
     """An install as install.sh lays it out, with the VM images' binaries built on the
     image's Debian (tests/vms_image.py): its `vendetta`."""
@@ -142,6 +176,7 @@ def main():
     config = scratch / 'config.toml'
     cli = [str(binary), '--config', str(config)]
     model = None
+    session = libvirt_session(kind)
     failed = None
     try:
         model, proxy_table = proxy_fixture(scratch)
@@ -291,6 +326,7 @@ listen = "{relay_socket}"
             run([*cli, 'vm', 'prune'], env=env, check=False, timeout=300)
         if model:
             model.terminate()
+        end_session(session)
         kept = [str(path) for path in vms.dir.rglob('*')
                 if path.is_file() and path.name != 'vms.lock'] if vms.dir.exists() else []
         shutil.rmtree(scratch, ignore_errors=True)
@@ -298,6 +334,7 @@ listen = "{relay_socket}"
     if failed:
         raise failed
     assert not kept, f'the VM folder kept: {kept}'
+    assert not (left := left_in(short, scratch)), f'left running: {left}'
     print('PASS the VM folder ends empty')
 
 
