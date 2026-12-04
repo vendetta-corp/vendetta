@@ -524,8 +524,9 @@ tracks that call it.
     provisioner's host `build_command`.
   - Host methods and `jobs` take `at`, a worker's name, routed by the coordinator's
     `fleet_host` (#114).
-  - Left: a stopped VM sandbox's
-    unfetched branches (#115), the end-to-end tests once A and B merge (#116).
+  - A stopped VM sandbox's unfetched branches are read in a throwaway run on its clone
+    volume, as an SSH host's (#115).
+  - Left: the end-to-end tests (#116).
 
 ### E. Apps (after D's methods merge)
 
