@@ -108,20 +108,38 @@ fn send_up(out: &Out, up: &Up) {
 
 /// Whether `pid`, a peer of this sandbox's control socket, is a reporter the
 /// host exec'd: this worker runs in a sandbox, and the peer runs
-/// `/usr/local/bin/vendetta sandbox-report` with parent 0, which only a
-/// process entering the container from outside has (PID 1 aside). It is no
-/// boundary: whatever runs in a sandbox can act as its worker (see
+/// `/usr/local/bin/vendetta sandbox-report` with a parent from outside: 0,
+/// which only a process entering the container has (PID 1 aside), or in a VM
+/// root's guest agent, which runs only what the host sends with its token. It
+/// is no boundary: whatever runs in a sandbox can act as its worker (see
 /// docs/sandboxes.md); the host trusts nothing a sandbox says.
 pub fn is_reporter(pid: u32) -> bool {
     if std::env::var_os(INSIDE_ENV).is_none() || pid <= 1 {
         return false;
     }
     let info = vendetta_protocol::process::info(pid);
+    info.is_some_and(|(parent, name)| {
+        name == "vendetta"
+            && runs(pid, super::provisioner::VENDETTA, "sandbox-report")
+            && (parent == 0 || is_guest_agent(parent))
+    })
+}
+
+/// A VM's guest agent, as `vendetta-guest.service` runs it.
+const GUEST_AGENT: &str = "/usr/local/sbin/vendetta-guest";
+
+fn is_guest_agent(pid: u32) -> bool {
+    use vendetta_protocol::process;
+    process::owner(pid) == Some(0)
+        && process::info(pid).is_some_and(|(_, name)| name == "vendetta-guest")
+        && runs(pid, GUEST_AGENT, "serve")
+}
+
+/// Whether `pid` runs `program` with first argument `argument`.
+fn runs(pid: u32, program: &str, argument: &str) -> bool {
     let command_line = vendetta_protocol::process::command_line(pid).unwrap_or_default();
-    let arguments: Vec<&[u8]> = command_line.split(|byte| *byte == 0).collect();
-    info.is_some_and(|(parent, name)| parent == 0 && name == "vendetta")
-        && arguments.first() == Some(&super::provisioner::VENDETTA.as_bytes())
-        && arguments.get(1) == Some(&b"sandbox-report".as_slice())
+    let mut arguments = command_line.split(|byte| *byte == 0);
+    arguments.next() == Some(program.as_bytes()) && arguments.next() == Some(argument.as_bytes())
 }
 
 /// The launchable harnesses whose executable this sandbox's image has.
@@ -504,5 +522,15 @@ mod tests {
         assert!(!is_reporter(std::process::id()));
         assert!(!is_reporter(1));
         assert!(!is_reporter(0));
+        // A VM's guest agent: root's, running vendetta-guest serve.
+        assert!(!is_guest_agent(std::process::id()));
+        assert!(!is_guest_agent(1));
+        let own = std::fs::read(format!("/proc/{}/cmdline", std::process::id())).unwrap();
+        let mut own = own
+            .split(|byte| *byte == 0)
+            .map(|part| String::from_utf8_lossy(part).into_owned());
+        let (program, argument) = (own.next().unwrap(), own.next().unwrap_or_default());
+        assert!(runs(std::process::id(), &program, &argument));
+        assert!(!runs(std::process::id(), GUEST_AGENT, &argument));
     }
 }
