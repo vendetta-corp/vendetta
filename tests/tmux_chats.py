@@ -350,7 +350,11 @@ class StandIn:
                     'session_id': f'session-{id}', 'project': 'orchard', 'updated_ms': 1_700_000_000_000,
                     'cwd': '/tmp/orchard', 'pane': '', 'window': '', 'tmux_session_id': '', 'sessions': [],
                     'server_key': '', 'managed': True}
-        return [agent('asker-1', 'Asker', 4242, 'input' if self.asking else 'running', self.asking),
+        # A new question rewrites the Asker's record, as a worker's listing shows by its time: a
+        # router that lists only once both the answer and the next question landed still sees it.
+        asker = dict(agent('asker-1', 'Asker', 4242, 'input' if self.asking else 'running', self.asking),
+                     updated_ms=1_700_000_000_000 + (1_000 if self.multi else 0))
+        return [asker,
                 agent('approver-1', 'Approver', 4243, 'approval' if self.approving else 'idle'),
                 agent('runner-1', 'Runner', 4244, 'running' if self.running else 'idle'),
                 agent('archive-1', 'Archive', 4245, 'idle'),
@@ -941,7 +945,8 @@ def main():
             pane.settled(selected, f'{name} was never selected')
             pane.keys('Enter')
             wait(lambda: opener_log.exists() and len(opener_log.read_text().splitlines()) == count,
-                 lambda: f'Enter did not open {name}: {opener_log.read_text() if opener_log.exists() else None}')
+                 lambda: f'Enter did not open {name}: {opener_log.read_text() if opener_log.exists() else None}'
+                         f'\n--- screen ---\n{pane.screen()}')
             path = Path(opener_log.read_text().splitlines()[-1])
             assert stat.S_IMODE(path.stat().st_mode) == 0o600, oct(path.stat().st_mode)
             return path
