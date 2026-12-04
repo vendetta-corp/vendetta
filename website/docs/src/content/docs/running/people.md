@@ -219,4 +219,4 @@ People see each other's names only. You also see each person's projects and thei
 and can start, stop, fetch, recreate, and remove them, and make new ones in their folder:
 their Vendetta does it. You never see their chats unless they share one.
 
-The chooser lists people and what they have, read-only.
+The chooser lists people and what they have, read-only; **?** lists its keys.

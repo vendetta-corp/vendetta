@@ -45,6 +45,7 @@ in a diff, line by line. Esc goes back through the pages opened from others.
 | Space | Open or close the selected manager's team, a tree beneath its card in Top level; the arrows reach its cards. Open trees are kept. On a folded section, such as an app's notes, open or close it |
 | o | Open the chat the selected row names, such as an app in use's agent, in its pane |
 | i | Message the agent, with the same guards as the apps |
+| Ctrl+x | Interrupt the agent's running turn, as in Chats |
 | S / x / s | Stop it / close its terminal (an agent outside tmux has none) / schedule it, confirmed as in the tree |
 | R | Rename the agent; every app shows the name |
 | d | Mute or unmute the agent ([muted agents](/using/notifications/) show `nf-fa-bell_slash`, fallback ⊘) |

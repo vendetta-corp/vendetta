@@ -14,7 +14,7 @@ use chrono::Utc;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{
     prelude::*,
-    widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap},
+    widgets::{Block, BorderType, Borders, Clear, Paragraph},
 };
 use serde_json::{Value, json};
 use std::{
@@ -4311,33 +4311,16 @@ fn draw_help(frame: &mut Frame, keys: &Keys) {
         (keys.label(Action::Help), "Keys / return"),
         (keys.label(Action::Cancel), "Leave the overview"),
     ]);
-    let width = rows
-        .iter()
-        .map(|(key, _)| dialog::width(key))
-        .max()
-        .unwrap_or_default();
-    let mut lines: Vec<Line> = rows
+    let rows: Vec<(String, String)> = rows
         .into_iter()
-        .map(|(key, description)| {
-            Line::from(vec![
-                Span::styled(format!("{key:>width$}  "), Style::default().fg(BLUE).bold()),
-                Span::styled(description.to_owned(), Style::default().fg(FG)),
-            ])
-        })
+        .map(|(key, description)| (key, description.to_owned()))
         .collect();
-    lines.push(Line::default());
-    lines.push(Line::styled(
-        "Mouse: click selects and opens, a second click opens a card; right-click a card for its actions; the wheel moves the selection.",
-        Style::default().fg(MUTED),
-    ));
-    let screen = frame.area();
-    let inner = dialog::modal(
+    dialog::keys_overlay(
         frame,
         "Overview keys",
-        dialog::width_for(screen.width, 110),
-        (lines.len() as u16 + 5).min(screen.height),
+        &rows,
+        "Mouse: click selects and opens, a second click opens a card; right-click a card for its actions; the wheel moves the selection.",
     );
-    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
 }
 
 mod forward;

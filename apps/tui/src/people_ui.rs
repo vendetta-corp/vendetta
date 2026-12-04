@@ -461,6 +461,8 @@ pub(crate) struct Screen {
     stop: Arc<AtomicBool>,
     selected: usize,
     scroll: u16,
+    /// `?`: the keys, over the screen.
+    help: bool,
 }
 
 impl Drop for Screen {
@@ -483,6 +485,7 @@ impl Screen {
             stop,
             selected: 0,
             scroll: 0,
+            help: false,
         }
     }
 
@@ -495,6 +498,7 @@ impl Screen {
             stop: Arc::new(AtomicBool::new(false)),
             selected: 0,
             scroll: 0,
+            help: false,
         };
         screen.take(Loaded {
             overview,
@@ -633,7 +637,11 @@ impl Screen {
             frame.render_widget(
                 Paragraph::new(dialog::action_hints(
                     keys,
-                    &[(Action::Down, "move"), (Action::Cancel, "close")],
+                    &[
+                        (Action::Down, "move"),
+                        (Action::Help, "keys"),
+                        (Action::Cancel, "close"),
+                    ],
                 )),
                 regions[2],
             );
@@ -720,9 +728,20 @@ impl crate::ui::Screen for Screen {
         context: &crate::ui::ScreenContext,
         _hosts: &crate::terminal::Terminals,
     ) -> crate::ui::Keyed {
-        match context.keys.action(key) {
+        let action = context.keys.action(key);
+        if self.help {
+            if matches!(action, Some(Action::Help | Action::Cancel | Action::Quit)) {
+                self.help = false;
+            }
+            return crate::ui::Keyed::Stay;
+        }
+        match action {
             Some(Action::Abort) => crate::ui::Keyed::Quit,
             Some(Action::Cancel | Action::Quit | Action::People) => crate::ui::Keyed::Close,
+            Some(Action::Help) => {
+                self.help = true;
+                crate::ui::Keyed::Stay
+            }
             Some(Action::Down) => {
                 self.step(1);
                 crate::ui::Keyed::Stay
@@ -762,12 +781,28 @@ impl crate::ui::Screen for Screen {
 
     fn draw(&self, frame: &mut Frame, context: &crate::ui::ScreenContext) {
         self.draw_screen(frame, context.keys);
+        if self.help {
+            let keys = context.keys;
+            let rows = [
+                (keys.pair(Action::Up, Action::Down), "Move"),
+                (keys.pair(Action::First, Action::Last), "First / last"),
+                (
+                    keys.pair(Action::PageUp, Action::PageDown),
+                    "Scroll the details",
+                ),
+                (keys.label(Action::Help), "Keys / return"),
+                (keys.label(Action::Cancel), "Close"),
+            ]
+            .map(|(key, does)| (key, does.to_owned()));
+            dialog::keys_overlay(frame, "People keys", &rows, "");
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crossterm::event::KeyCode;
     use ratatui::{Terminal, backend::TestBackend};
     use vendetta_app_wire::SharingKind;
 
@@ -777,6 +812,51 @@ mod tests {
             "/../../fixtures/kit/people_overview.json"
         );
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn question_mark_lists_the_keys_and_esc_closes_them_first() {
+        use crate::ui::Screen as _;
+        let mut screen = Screen::with(overview(), None);
+        let keys = Keys::default();
+        let hub = crate::tasks_ui::Hub::default();
+        let context = crate::ui::ScreenContext {
+            keys: &keys,
+            hub: &hub,
+            schedules: &[],
+            runs: &[],
+            scheduler_running: false,
+        };
+        let terminals = crate::terminal::tests::terminals("/unused".into());
+        let key = |code| KeyEvent::new(code, crossterm::event::KeyModifiers::empty());
+        let drawn = |screen: &Screen| {
+            let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
+            terminal.draw(|frame| screen.draw(frame, &context)).unwrap();
+            let buffer = terminal.backend().buffer().clone();
+            (0..40)
+                .map(|y| {
+                    (0..120)
+                        .map(|x| buffer[(x, y)].symbol().to_owned())
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        assert!(drawn(&screen).contains("?\u{a0}keys"));
+        assert_eq!(
+            screen.key(key(KeyCode::Char('?')), &context, &terminals),
+            crate::ui::Keyed::Stay
+        );
+        assert!(drawn(&screen).contains("People keys"));
+        assert_eq!(
+            screen.key(key(KeyCode::Esc), &context, &terminals),
+            crate::ui::Keyed::Stay
+        );
+        assert!(!drawn(&screen).contains("People keys"));
+        assert_eq!(
+            screen.key(key(KeyCode::Esc), &context, &terminals),
+            crate::ui::Keyed::Close
+        );
     }
 
     fn overview() -> PeopleOverview {

@@ -370,6 +370,37 @@ pub fn status(text: &str, tone: Tone) -> Paragraph<'static> {
 }
 
 /// A section heading such as `── When ──`.
+/// A screen's keys over it, for `?`: each key, right-aligned, beside what it
+/// does, then `note` muted.
+pub fn keys_overlay(frame: &mut Frame, title: &str, rows: &[(String, String)], note: &str) {
+    let width = rows
+        .iter()
+        .map(|(key, _)| width(key))
+        .max()
+        .unwrap_or_default();
+    let mut lines: Vec<Line> = rows
+        .iter()
+        .map(|(key, description)| {
+            Line::from(vec![
+                Span::styled(format!("{key:>width$}  "), Style::default().fg(BLUE).bold()),
+                Span::styled(description.clone(), Style::default().fg(FG)),
+            ])
+        })
+        .collect();
+    if !note.is_empty() {
+        lines.push(Line::default());
+        lines.push(Line::styled(note.to_owned(), Style::default().fg(MUTED)));
+    }
+    let screen = frame.area();
+    let inner = modal(
+        frame,
+        title,
+        width_for(screen.width, 110),
+        (lines.len() as u16 + 5).min(screen.height),
+    );
+    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
+}
+
 pub fn heading(text: &str) -> Line<'static> {
     Line::from(vec![Span::styled(
         text.to_uppercase(),
