@@ -187,7 +187,8 @@ listen = "{relay_socket}"
 
             control.call('create_agent', {'project': name, 'provider': 'claude', 'cwd': str(repo)}, timeout=240)
             agent = wait(lambda: next((a for a in sandbox_agents(control) if a['state'] == 'idle'), None),
-                         'the VM sandbox\'s agent to idle', timeout=180)
+                         lambda: f'the VM sandbox\'s agent to idle: {control.call("list_agents")["agents"]}',
+                         timeout=180)
             cursor = control.call('read_agent_messages', {'id': agent['id']})['cursor']
             control.call('send_message', {'id': agent['id'], 'text': 'hello vm'})
             wait(lambda: any('SYNTHETIC REPLY' in m.get('text', '') for m in control.call(
@@ -233,12 +234,16 @@ listen = "{relay_socket}"
         failed = error
         log = scratch / 'worker.log'
         if log.exists():
-            print('worker.log, its end:\n' + '\n'.join(log.read_text(errors='replace').splitlines()[-80:]))
+            lines = [line for line in log.read_text(errors='replace').splitlines() if 'tap refused' not in line]
+            print('worker.log, its end:\n' + '\n'.join(lines[-80:]))
         if vms.exists(container):
             panes = vms.call('exec', {'name': container, 'user': None, 'workdir': None, 'command': [
                 'sh', '-c', 'for p in $(tmux -L vendetta list-panes -a -F "#{pane_id}"); do '
                 'echo "== $p"; tmux -L vendetta capture-pane -p -t "$p" | tail -30; done']}, check=False)
             print(f'the VM\'s tmux: {panes}')
+            journal = vms.call('exec', {'name': container, 'user': 'root', 'workdir': None, 'command': [
+                'journalctl', '-u', 'vendetta-sandbox', '--no-pager', '-n', '60']}, check=False)
+            print('the VM\'s sandbox service:\n' + ((journal or {}).get('stdout') or str(journal)))
     finally:
         if vms.exists(container):
             print(f'teardown: a VM left behind: {container}')
