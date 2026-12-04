@@ -88,6 +88,11 @@ def png(size):
             + chunk(b'IDAT', zlib.compress(rows)) + chunk(b'IEND', b''))
 
 
+# Waits that end on an event: the limit only catches a hang, so it leaves a
+# loaded host's slow steps room.
+REPLY = 90
+
+
 def wait_for(predicate, description, timeout=20):
     return waiting.wait(predicate, description, timeout, every=.05)
 
@@ -212,9 +217,11 @@ def delete_history(client, env, root, binary):
     def agents(action, args=None):
         request = f'agents-{next(counter)}'
         client.send({'type': 'agents', 'request': request, 'action': action, 'args': args})
+        # A reply ends the wait; the limit only catches a hang. A delete stops,
+        # rescans, and deletes, which on a loaded host takes well past 20 s.
         return client.until(lambda f: seen.append(f) or (f['type'] in ('agents_result', 'error')
                                                          and request in (f.get('request'), f.get('id'))),
-                            f'{action} reply')
+                            f'{action} reply', timeout=REPLY)
 
     def entry(conversation):
         reply = agents('history')
@@ -916,7 +923,7 @@ def main():
         try:
             wait_for(lambda: 'app=running' in subprocess.run(
                 command + ['status'], env=env, capture_output=True, text=True, timeout=20).stdout,
-                'messaging plugin running')
+                'messaging plugin running', REPLY)
 
             pairing = subprocess.run([str(plugin), 'pair'], env=env, capture_output=True,
                                      text=True, timeout=20, check=True).stdout
