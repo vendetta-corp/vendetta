@@ -157,7 +157,8 @@ export const register = on => {
       }
       return result;
     } catch (error) { bridge.activity++; bridge.state = 'unknown'; void bridge.publish(api); throw error; }
-    finally { bridge.activePrompts--; }
+    // Submittable again once no prompt is entering: told now, not at the next heartbeat.
+    finally { bridge.activePrompts--; void bridge.publish(api); }
   });
   on('turn.start', async ($, e, next) => {
     // A subagent's run is not the main loop's turn, which its end must close;
@@ -422,7 +423,8 @@ export const register = on => {
         if (now !== null && bridge.takeApproval(e, now)) result = { decision: 'allow', reason: 'The owner approved this call from Vendetta.' };
       }
       bridge.checked(e, result);
-      if (result.decision === 'allow') entry.checking = false;
+      // An allowed call takes queued prompts again: told now, not at the next heartbeat.
+      if (result.decision === 'allow') { entry.checking = false; void bridge.publish(api); }
       // A root question asks through its own dialog, which is remote input, not an approval.
       const question = e.tool === 'AskUserQuestion' && result.decision === 'ask' &&
         bridge.tools.get(e.tool_use_id)?.wire;

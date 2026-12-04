@@ -719,6 +719,35 @@ test('a root question dialog is input even when drawn with reordered keys after 
   }
 });
 
+test('a running tool takes queued prompts once its check allows it, and a prompt once entered, without waiting for a heartbeat', { timeout: 2000 }, async () => {
+  const harness = await nativeHookHarness();
+  const local = deferred();
+  let call;
+  try {
+    const entered = deferred();
+    const entering = harness.invoke('prompt.submit', { text: 'run', origin: { kind: 'user' } }, () => entered.promise);
+    await harness.stateWhere(state => state.state === 'running' && !state.can_submit);
+    entered.resolve({ text: 'run' });
+    await entering;
+    assert.equal(harness.states.at(-1).can_submit, true);
+    await harness.invoke('turn.start', { turnId: 'turn', text: 'run' }, async () => ({ turnId: 'turn' }));
+    const e = { tool: 'Bash', tool_use_id: 'tool-3', command: 'sleep 9' };
+    const before = harness.states.length;
+    call = harness.invoke('tool.call', e, () => local.promise);
+    await harness.stateWhere(state => harness.states.length > before && state.state === 'running');
+    await harness.invoke('tool.check', { tool: 'Bash', tool_use_id: 'tool-3', input: {} }, async () => {
+      assert.equal(harness.states.at(-1).can_submit, false);
+      return { decision: 'allow' };
+    });
+    assert.equal(harness.states.at(-1).state, 'running');
+    assert.equal(harness.states.at(-1).can_submit, true);
+  } finally {
+    local.resolve({ result: 'ok' });
+    if (call) await call.catch(() => {});
+    await harness.close();
+  }
+});
+
 test('other ask checks still block remote input', { timeout: 2000 }, async () => {
   const harness = await nativeHookHarness();
   const local = deferred();
