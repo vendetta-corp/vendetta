@@ -455,7 +455,11 @@ fn receive(stream: &UnixStream) -> Result<(String, OwnedFd)> {
     message.msg_control = space.as_mut_ptr().cast();
     message.msg_controllen = space.len() as _;
     // SAFETY: `message` points at buffers that live through the call.
-    let read = unsafe { libc::recvmsg(stream.as_raw_fd(), &mut message, libc::MSG_CMSG_CLOEXEC) };
+    #[cfg(target_os = "linux")]
+    let flags = libc::MSG_CMSG_CLOEXEC;
+    #[cfg(not(target_os = "linux"))]
+    let flags = 0;
+    let read = unsafe { libc::recvmsg(stream.as_raw_fd(), &mut message, flags) };
     ensure!(read >= 0, "recvmsg: {}", std::io::Error::last_os_error());
     // SAFETY: the kernel filled the control buffer `message` describes.
     let fd = unsafe {
@@ -470,6 +474,12 @@ fn receive(stream: &UnixStream) -> Result<(String, OwnedFd)> {
     };
     // SAFETY: SCM_RIGHTS gave this process a new descriptor it alone owns.
     let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+    // Elsewhere recvmsg cannot mark it close-on-exec as it arrives.
+    #[cfg(not(target_os = "linux"))]
+    // SAFETY: `fd` is open and owned here.
+    unsafe {
+        libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC);
+    }
     let pane = String::from_utf8(data[..read as usize].to_vec())?;
     Ok((pane, fd))
 }
