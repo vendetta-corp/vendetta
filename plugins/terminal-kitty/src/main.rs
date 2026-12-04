@@ -8,7 +8,7 @@ mod rc;
 mod shortcuts;
 mod tree;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use clap::Parser;
 use serde::Deserialize;
 use std::{
@@ -67,26 +67,12 @@ impl Default for Settings {
     }
 }
 
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Config {
-    plugins: Plugins,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Plugins {
-    #[serde(rename = "terminal-kitty")]
-    kitty: Settings,
-}
-
-fn load(path: Option<&Path>) -> Result<Config> {
-    let (path, _) = vendetta_protocol::config_path(path.map(Path::to_owned));
-    match fs::read_to_string(&path) {
-        Ok(text) => toml::from_str(&text).with_context(|| format!("Read {}", path.display())),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
-        Err(error) => Err(error.into()),
-    }
+fn load(path: Option<&Path>) -> Result<Settings> {
+    Ok(
+        vendetta_ui_common::plugin::plugin_table(path, "terminal-kitty")?
+            .settings
+            .unwrap_or_default(),
+    )
 }
 
 /// The actions this plugin offers for desktop-wide keys: Vendetta's, always
@@ -155,10 +141,9 @@ fn main() {
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
-    let config = load(cli.config.as_deref())?;
+    let settings = load(cli.config.as_deref())?;
     vendetta_protocol::supervise()?;
     let kitten = write_kitten()?;
-    let settings = config.plugins.kitty;
     let backend = Arc::new(kitty::Kitty::new(settings.sockets, settings.popup, kitten));
     let socket = vendetta_terminal::rpc::serve(backend.clone())?;
     let client = Arc::new(vendetta_protocol::Client::from_env("terminal-kitty")?);
@@ -193,16 +178,20 @@ fn run() -> Result<()> {
 mod tests {
     use super::*;
 
-    fn parse(text: &str) -> Result<Config, toml::de::Error> {
-        toml::from_str(text)
+    pub(crate) fn parse(text: &str) -> Result<Settings, toml::de::Error> {
+        Ok(
+            vendetta_ui_common::plugin::parse_plugin_table(text, "terminal-kitty")?
+                .settings
+                .unwrap_or_default(),
+        )
     }
 
     #[test]
     fn settings_read_strictly() {
         let config =
             parse("[plugins.terminal-kitty]\npopup = \"overlay\"\nenabled = true\n").unwrap();
-        assert_eq!(config.plugins.kitty.popup, kitty::Popup::Overlay);
-        assert_eq!(parse("").unwrap().plugins.kitty.popup, kitty::Popup::Auto);
+        assert_eq!(config.popup, kitty::Popup::Overlay);
+        assert_eq!(parse("").unwrap().popup, kitty::Popup::Auto);
         assert!(parse("[plugins.terminal-kitty]\npopup = \"overlay \"\n").is_err());
         assert!(parse("[plugins.terminal-kitty]\ntab_label = true\n").is_err());
         // Other plugins' tables are theirs.
