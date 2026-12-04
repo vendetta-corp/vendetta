@@ -28,6 +28,11 @@ Read with people.md, which points here. File notes for sandboxes (`src/people/sa
   contract's `build_command` (`Runtime::host_image`), its other image calls the sandbox ones. A local build's context and install hash follow its `cli::Target`: `guest` adds the
   installed `vendetta-guest`, `host` also `vendetta-provision-podman`; the sandbox's files are
   unchanged, so are its tags. `runtimes.rs`: `sandbox_runtimes`.
+- A clone and inbox are bound at their paths here. Where this host's home is the image's
+  (`/home/agent`, a host VM's), they land in the sandbox's state volume: `cli.rs`
+  `make_mount_points` makes them there as the image's user first, since the runtime would
+  make the folders as root. Inside, `refuse_clone` lets through the sandbox's own clone
+  (`VENDETTA_PROJECT_DIR`, resolved, no `..`) and nothing else under its state's `sandboxes`.
 - `src/people/sandboxes/ssh_hosts.rs`: sandboxes on an SSH host (`[hosts]`, a project's `host`):
   nothing of this host is mounted there; before each container is made, its volumes are
   given back to the image's user as root in a throwaway run (an earlier one may have written
