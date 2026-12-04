@@ -65,6 +65,9 @@ pub enum Command {
         #[arg(long, requires = "purge")]
         force: bool,
     },
+    /// What a new sandbox project can run on here, as JSON: the container
+    /// runtime and the VMs, each available or why not.
+    Runtimes,
     /// State, image, memory, and unfetched branches.
     Status {
         name: Option<String>,
@@ -670,6 +673,15 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
     if let Command::Detach { name } = command {
         return super::attached::detach(&name);
     }
+    if let Command::Runtimes = command {
+        let settings = super::settings(config)?;
+        let listed = super::runtimes::listed(&settings, |name| {
+            super::provisioner::Runtime::named(&settings, name)
+                .and_then(|runtime| runtime.describe())
+        });
+        println!("{}", serde_json::to_string_pretty(&listed)?);
+        return Ok(());
+    }
     if let Command::UpdateAll { wait, run } = command {
         if run {
             let client = super::updates::worker().ok();
@@ -769,6 +781,7 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
         }
         Command::AttachPane { .. } => unreachable!(),
         Command::UpdateAll { .. }
+        | Command::Runtimes
         | Command::Project { .. }
         | Command::Attach { .. }
         | Command::Detach { .. }
