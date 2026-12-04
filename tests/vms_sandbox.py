@@ -27,6 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 from fixtures import build  # noqa: E402
 from sandboxes import BINARY, RELAY, Owner, proxy_fixture, run, sandbox_agents, wait  # noqa: E402
+import vms_image  # noqa: E402
 
 NEEDS = {
     'vm': ('qemu-system-x86_64', 'virsh', 'passt', 'podman'),
@@ -52,15 +53,21 @@ def preflight(kind):
         sys.exit(f'Build the test binaries first ({build.BUILD})')
 
 
+def install(folder):
+    """An install as install.sh lays it out, with the VM images' binaries built on the
+    image's Debian (tests/vms_image.py): its `vendetta`."""
+    return vms_image.install_folder(folder, vms_image.guest_binaries()) / 'vendetta'
+
+
 class Vms:
     """The KIND's provisioner called directly, as the worker calls it: to look
     inside the VM and to clean up after."""
 
-    def __init__(self, kind, folder):
+    def __init__(self, kind, folder, binary=BINARY):
         self.kind = kind
         self.dir = folder
         self.settings = {'dir': str(folder), 'budget': '12G', 'min_free': '8G', 'images': 'podman'}
-        self.program = BINARY.with_name(f'vendetta-provision-{kind}')
+        self.program = binary.with_name(f'vendetta-provision-{kind}')
 
     def call(self, method, params=None, deadline=120, check=True):
         request = {'method': method, 'deadline_ms': deadline * 1000, 'settings': self.settings, 'program': None}
@@ -95,7 +102,8 @@ def main():
     scratch = Path(tempfile.mkdtemp(prefix='vt-vms-', dir=os.environ.get('VENDETTA_TEST_TMP')))
     runtime_dir = short / 'run'
     runtime_dir.mkdir(mode=0o700)
-    vms = Vms(kind, scratch / 'vms')
+    binary = install(scratch)
+    vms = Vms(kind, scratch / 'vms', binary)
     env = dict(os.environ)
     for variable in ('TMUX', 'TMUX_PANE', 'VENDETTA_CONTROL_SOCKET', 'VENDETTA_CONFIG'):
         env.pop(variable, None)
@@ -106,7 +114,7 @@ def main():
     (scratch / 'relay.py').write_text(RELAY)
     repo = scratch / name
     config = scratch / 'config.toml'
-    cli = [str(BINARY), '--config', str(config)]
+    cli = [str(binary), '--config', str(config)]
     model = None
     failed = None
     try:
@@ -157,7 +165,7 @@ listen = "{relay_socket}"
             env=env)
         run(['tmux', '-S', str(tmux_socket), 'new-session', '-d', '-s', name, '-x', '160', '-y', '45',
              '-c', str(repo)], env=env)
-        with owned_worker.worker(BINARY, tmux_socket, config, env, scratch / 'worker.log'):
+        with owned_worker.worker(binary, tmux_socket, config, env, scratch / 'worker.log'):
             control = Owner(relay_socket)
 
             def entry():
