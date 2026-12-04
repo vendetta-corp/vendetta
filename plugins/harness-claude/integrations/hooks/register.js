@@ -8,9 +8,20 @@ function nativeApi($) {
   return {
     session: {
       id: () => $.session.id(), cwd: () => $.session.cwd(), turns: () => $.session.turns(),
-      usage: () => $.session.usage(),
+      usage: args => $.session.usage(args),
       append: input => $.session.append(input),
+      version: () => $.session.version(),
+      info: () => $.session.info(),
     },
+    // Claude's own readings, for the panels the Mod answers in the chat.
+    engine: {
+      servers: () => $.state.get({ plugin: 'engine', key: 'servers' }),
+      plugins: () => $.state.get({ plugin: 'engine', key: 'plugins' }),
+      rules: () => $.state.get({ plugin: 'engine', key: 'rules' }),
+      mode: () => $.state.get({ plugin: 'engine', key: 'mode' }),
+    },
+    settings: { read: () => $.settings.read() },
+    vcs: { detect: input => $.vcs.detect(input), diff: input => $.vcs.diff(input) },
     http: { fetch: (url, init) => $.http.fetch(url, init) },
     process: { spawn: request => $.process.spawn(request) },
     clock: {

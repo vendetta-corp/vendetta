@@ -253,6 +253,10 @@ pub struct Sent {
     pub prompt: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery: Option<crate::relayed::Delivery>,
+    /// What a command the agent's bridge answered itself says, shown in the
+    /// chat as its reply (Claude's info-only panels: `/mcp`, `/memory`, …).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
 }
 
 /// A running agent's new model, effort, or both, by its handle or

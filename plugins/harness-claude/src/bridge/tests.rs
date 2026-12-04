@@ -1050,7 +1050,7 @@ fn expired_dispatch_cannot_be_accepted() {
         submit: false,
     });
     assert!(host.control("/settle", br#"{"v":1,"id":"0123456789abcdef0123456789abcdef","session_id":"session","status":"accepted"}"#).is_err());
-    host.finish(Settlement::Uncertain, None);
+    host.finish(Settlement::Uncertain, None, None);
     assert!(host.pending.is_none());
     assert!(matches!(host.settled, Some((_, _, Settlement::Uncertain))));
 }
@@ -1622,5 +1622,60 @@ fn a_dialog_claude_opens_in_place_of_another_is_activity_and_the_same_one_is_not
         updated(&next),
         second,
         "a helper restart counted as activity"
+    );
+}
+#[test]
+fn a_command_the_mod_answered_or_refused_carries_its_output() {
+    use std::io::BufRead;
+    let mut host = host();
+    let mut sent = 0;
+    let mut settle = |status: &str, output: &str| {
+        // Each its own command: a repeated acceptance is already settled.
+        sent += 1;
+        let id = format!("{sent:032x}");
+        let (stream, client) = UnixStream::pair().unwrap();
+        host.pending = Some(Pending {
+            id: id.clone(),
+            session_id: "session".into(),
+            command: None,
+            stream,
+            deadline: Instant::now() + COMMAND_TIME,
+            dispatched: true,
+            queued: None,
+            submit: true,
+        });
+        let body = json!({"v":1,"id":id,"session_id":"session",
+            "status":status,"output":output});
+        host.control("/settle", body.to_string().as_bytes())
+            .unwrap();
+        let mut line = String::new();
+        std::io::BufReader::new(client)
+            .read_line(&mut line)
+            .unwrap();
+        serde_json::from_str::<Value>(&line).unwrap()
+    };
+    let answered = settle("accepted", "MCP servers (1):\n• github (user): connected");
+    assert_eq!(answered["submitted"], true);
+    assert_eq!(
+        answered["output"],
+        "MCP servers (1):\n• github (user): connected"
+    );
+    let refused = settle(
+        "rejected",
+        "/config opens a panel in Claude's terminal; run it there.",
+    );
+    assert_eq!(
+        (&refused["rejected"], &refused["error"]),
+        (&json!(true), &json!("unavailable"))
+    );
+    assert_eq!(
+        refused["output"],
+        "/config opens a panel in Claude's terminal; run it there."
+    );
+    // Control characters or too much, and nothing is passed on.
+    assert_eq!(settle("accepted", "a\u{1b}[31mb")["output"], Value::Null);
+    assert_eq!(
+        settle("accepted", &"x".repeat(MAX_OUTPUT_CHARS + 1))["output"],
+        Value::Null
     );
 }

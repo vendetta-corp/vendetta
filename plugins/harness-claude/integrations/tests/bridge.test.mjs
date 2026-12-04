@@ -2392,3 +2392,42 @@ test('a vendetta.toml the agent writes is checked, and only an error goes back w
     assert.deepEqual(checked, ['/project/vendetta.toml', '/project/vendetta.toml']);
   } finally { await harness.close(); }
 });
+
+test('an info-only panel is answered in the chat and never run; a panel is refused unrun', async () => {
+  const { bridge, $, calls } = fixture();
+  const ran = [];
+  $.command = { run: async input => { ran.push(input); return {}; }, list: async () => [] };
+  $.state = { get: async () => ({ value: undefined }) };
+  $.engine = {
+    servers: async () => ({ value: [{ name: 'github', scope: 'user', state: 'connected' }, { name: 'jira', scope: 'project', state: 'failed' }] }),
+    plugins: async () => ({ value: [{ name: 'vendetta', scope: 'user', state: 'enabled' }] }),
+    rules: async () => ({ value: { rules: [{ behavior: 'allow', rule: 'Bash(ls:*)', source: 'userSettings' }], directories: [] } }),
+    mode: async () => ({ value: 'default' }),
+  };
+  $.session.usage = async () => ({ context: { breakdown: { mcpTools: [{ name: 'a', serverName: 'github' }, { name: 'b', serverName: 'github' }],
+    memoryFiles: [{ path: '/project/CLAUDE.md', type: 'Project', tokens: 1234 }], agents: [], skills: { skillFrontmatter: [] } } } });
+  $.session.version = async () => ({ version: '2.1.336', base: '2.1.336', builtAt: '2026-12-01T10:00:00Z' });
+  $.settings = { read: async () => ({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'guard.sh' }] }] } }) };
+  const settled = () => calls.filter(c => c.url.endsWith('/settle')).at(-1).body;
+  const send = async (text, n) => bridge.dispatch($, { id: String(n).repeat(32), session_id: 'session', op: 'submit', text }, bridge.socket);
+  await send('/mcp', 1);
+  assert.equal(settled().status, 'accepted');
+  assert.equal(settled().output, 'MCP servers (2):\n• github (user): connected, 2 tools\n• jira (project): failed');
+  await send('/memory', 2);
+  assert.equal(settled().output, 'Memory files loaded (1):\n• Project: /project/CLAUDE.md (1.2k tokens)');
+  await send('/hooks', 3);
+  assert.equal(settled().output, 'Hooks in settings (1):\n• PreToolUse [Bash]: guard.sh');
+  await send('/permissions', 4);
+  assert.equal(settled().output, 'Permission mode: default\n\nAllow (1):\n• Bash(ls:*) (userSettings)');
+  await send('/doctor', 5);
+  assert.equal(settled().output, 'Claude Code 2.1.336, built 2026-12-01\nPlugins: 1 on\nMCP servers: 1 connected; jira (failed)\nPermission mode: default');
+  await send('/tasks', 6);
+  assert.equal(settled().output, 'Nothing runs in the background.');
+  for (const [text, n] of [['/config', 7], ['/model', 8], ['/mcp enable jira', 9]]) {
+    await send(text, n);
+    assert.equal(settled().status, 'rejected', text);
+    assert.equal(settled().output, `/${text.slice(1).split(' ')[0]} opens a panel in Claude's terminal; run it there.`, text);
+  }
+  assert.deepEqual(ran, []);
+  assert.equal(bridge.pending, null);
+});

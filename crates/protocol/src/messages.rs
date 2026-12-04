@@ -179,6 +179,8 @@ pub enum InputBlockReason {
     Working,
     /// A dialog in the agent's terminal waits for an answer there.
     TerminalPrompt,
+    /// The command opens a panel only the agent's terminal shows; never run.
+    TerminalOnly,
 }
 
 impl InputBlockReason {
@@ -207,6 +209,9 @@ impl InputBlockReason {
             Self::Working => "The agent is working on a turn; try again once it is idle.",
             Self::TerminalPrompt => {
                 "The agent asks for confirmation in its terminal; it takes input again once that is answered there."
+            }
+            Self::TerminalOnly => {
+                "This command opens a panel in the agent's terminal; run it there."
             }
             Self::Stopped => {
                 "Escape was pressed in this agent's terminal. It takes prompts from Vendetta again once something is typed there."
