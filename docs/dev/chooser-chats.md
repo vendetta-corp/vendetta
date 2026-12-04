@@ -119,7 +119,7 @@ Rust with tests, never into `apps/tui`; only drawing and keys are the chooser's 
   works) and Cancel (`n:cancel`, while `cancellable`) on a waiting one, Send again on a
   failed or refused one (`Model::can_send_again`; a failed one under its client ID) with
   its reply, files, and mentions: the newest `SENDS_KEPT` sends keep their files (clipboard
-  copies too) and mentions in memory (`resendable`); a refused one from before a restart
+  copies too) and mentions in memory (`resendable`), for a send a restart lost too (`send_lost_again`); a refused one from before a restart
   names what the kit read from its references block (`Message::mentions`), files not
   held offering only Discard. Discard on a failed one. An open menu follows its message
   (`refresh_menu`): rebuilt on each change, closed once the message is gone.

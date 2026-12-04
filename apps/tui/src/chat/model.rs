@@ -624,7 +624,8 @@ impl Model {
     }
 
     /// Sends Vendetta lost in a restart before passing them on go again once,
-    /// under their own IDs; one this device no longer holds stays unsent.
+    /// under their own IDs, with the files and mentions this run still holds
+    /// (`resendable`, never saved); one whose files are gone stays unsent.
     fn send_lost(&mut self, event: &Value) {
         for lost in event["sends"].as_array().into_iter().flatten() {
             let (Some(client_id), Some(id)) = (
@@ -649,17 +650,9 @@ impl Model {
             let Some(copy) = copy else {
                 continue;
             };
-            if !copy.blobs.is_empty() {
+            if !self.send_lost_again(client_id, &copy) {
                 self.toast = Some(("Vendetta restarted before your message reached its agent; its attachments are not here to send again.".into(), true));
-                continue;
             }
-            let mut frame = json!({"type": "send", "client_id": client_id, "topic": copy.topic, "text": copy.text});
-            if let Some(reply) = &copy.reply_to {
-                frame["reply_to"] = json!(reply);
-            }
-            self.outbox.push(frame.clone());
-            self.unanswered
-                .insert(client_id.to_owned(), Unanswered { frame, again: true });
         }
     }
 
