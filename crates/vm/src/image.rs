@@ -64,8 +64,9 @@ impl Images {
         Ok(Self { program })
     }
 
-    /// `reference`'s id and labels; `None` when there is no such image.
-    fn inspect(&self, reference: &str) -> Result<Option<(String, serde_json::Value)>> {
+    /// `reference`'s id, labels, and size unpacked (0 when the runtime does
+    /// not say); `None` when there is no such image.
+    fn inspect(&self, reference: &str) -> Result<Option<(String, serde_json::Value, u64)>> {
         let output = std::process::Command::new(&self.program)
             .args(["image", "inspect", reference])
             .stdin(std::process::Stdio::null())
@@ -85,14 +86,15 @@ impl Images {
             serde_json::Value::Object(_) => image["Config"]["Labels"].clone(),
             _ => image["Labels"].clone(),
         };
-        Ok(Some((id.to_owned(), labels)))
+        let size = image["Size"].as_u64().unwrap_or(0);
+        Ok(Some((id.to_owned(), labels, size)))
     }
 }
 
 /// `image_id`'s base, made when missing (within the budget). A tag names its
 /// image too; the base is kept by the image's id.
 pub fn base_for(layout: &Layout, budget: &Budget, images: &Images, image_id: &str) -> Result<Base> {
-    let (id, labels) = images
+    let (id, labels, size) = images
         .inspect(image_id)?
         .with_context(|| format!("No image {image_id}"))?;
     if let Some(base) = base(layout, &id)? {
@@ -103,7 +105,9 @@ pub fn base_for(layout: &Layout, budget: &Budget, images: &Images, image_id: &st
     if let Some(base) = base(layout, &id)? {
         return Ok(base);
     }
-    budget.check(&lock, layout, 0)?;
+    // The export's tar and the filesystem made from it are each about the
+    // image's size, both there until the tar goes: refused before exporting.
+    budget.check(&lock, layout, size.saturating_mul(2))?;
     let dir = layout.base(&id);
     let partial = dir.with_file_name(format!(
         ".{}.partial",
