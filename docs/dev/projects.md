@@ -83,7 +83,8 @@ These rules are the owner's (2026-11-28): change them only when asked.
   `regroup.rs`, `Transport::move_chats`). A group keyed by a name, as a terminal session
   named them before records, whose live agents all belong to one record merges into its
   group whole, ended chats too, and goes (the app's `group_removed`); a mixed one moves only
-  its live chats. Chats, shared projects, and sandboxes' agents stay. Discord moves none.
+  its live chats. A sandbox's agents move too: a sandbox is one of its project's places (owner,
+  2026-12-04). Chats and shared projects stay. Discord moves none.
 - A launch with no place runs on the project's `default_place`, `host` unless set. When a
   sandbox's clone of a project is first filed (here, or by its worker at the coordinator), a
   default still on that worker's `host` moves to the sandbox: it is a sandbox project now.
