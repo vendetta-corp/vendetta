@@ -1101,11 +1101,17 @@ at once.
   none for a person); `state` `running`, `stopped`, `unreachable`,
   `unavailable`, `absent`, or `updating` (being made again on a new image, its volumes
   kept: show "Updating" and no actions until it ends); `origin` `existing`, `new`, or `clone`.
-- `create {from, make_git?, host?}`: `from` `{existing: folder}` ("Run in a sandbox"),
+- `create {from, make_git?, host?, runtime?, size?}`: `from` `{existing: folder}` ("Run in a sandbox"),
   `{new: name}`, or `{clone: url, name?}`, on the host named by `host` (one of `hosts`) or
-  this host → `{job}`. A name goes as typed; the worker
+  this host → `{job}`. `runtime` is one of `runtimes`' (`docker`, `podman`, `vm`,
+  `microvm`; `[sandboxes] runtime` when absent), and `size` `{cpus?, memory?, disk?}`
+  (`"4g"`, `"40G"`) a VM runtime's, each left out `[vms]`'s. A name goes as typed; the worker
   folds it into the sandbox's name (`fixtures/sandbox-names.json`), and clients preview
   that under the field ("Makes ~/projects/test626"), with an error only when nothing is left.
+- `runtimes` → `{runtimes: [{runtime, kind, available, reason?, default, defaults?}],
+  budget: {used, total, free}}` (`sandbox_runtimes`): what a new project can run on here,
+  `kind` `container`, `vm`, or `microvm`, one that cannot with `reason`, VM kinds'
+  `defaults` `{cpus, memory, disk}`, and the VM folder's bytes.
 - `start`, `stop`, `recreate`, `fetch`, `update {name, ref?}` as their sandbox methods.
 - `finish {name}` → `{job}`: a project `absent` with no create job running was never
   finished (its create failed, or a restart cut it off; the worker finishes the latter itself
@@ -1132,7 +1138,30 @@ one by `step_label` ("Starting" before the first), the failing one's
 `error`, and offer Retry, the same request again. A job with no `person` acts on the
 admin's own host (adding a person is one); one with no `step` is starting. Events
 are not replayed: a device asks `jobs {request, action: "list"}` when it connects, as it
-does `people` and `shares`, and `jobs_result`'s `value` is `{jobs}`.
+does `people` and `shares`, and `jobs_result`'s `value` is `{jobs}`; `args` `{at}` lists
+another fleet worker's (the owner's only).
+
+### Hosts
+
+`hosts {request, action, args?}` replies `hosts_result` the same way, from the admin's
+devices only: the [hosts](hosts.md) a worker makes as VMs. Each takes `at`, a fleet worker's
+name from `workers`, to ask that worker through the coordinator; an `at` naming the worker
+the app is relayed through is dropped.
+
+- `options {at?}` → `{kinds: [{kind, available, reason?, defaults}], budget, can_enroll,
+  worker?}` (`host_options`).
+- `list {at?}` → `{hosts: [{name, kind, state, cpus, memory, disk, disk_used, worker_id?,
+  linked}], worker?}` (`host_list`); `state` `running`, `stopped`, `busy`, `creating`,
+  `updating`, or `missing`, sizes in bytes. Both carry `worker`, the name of the worker that
+  answered (absent with no coordinator), so a client asking each worker tells them apart.
+- `create {name, kind, size?, tags?, at?}`, `start`, `stop`, `update`, `destroy {name, at?}`
+  → `{job}`, of kinds `host_create`, `host_start`, `host_stop`, `host_update`, and
+  `host_destroy`. A job on another worker is read with `jobs list {at}`; `jobs` events carry
+  this worker's only.
+
+Refusals carry `reason`: `admin_only`, `host_busy` (the host is being changed, one is being
+made, or its agents run: the message names them, `agents run on lab: Fix login, Review PR.
+Stop them first`), and `host_needs_coordinator`.
 
 ### Shares
 

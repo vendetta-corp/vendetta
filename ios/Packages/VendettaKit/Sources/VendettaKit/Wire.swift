@@ -1273,9 +1273,16 @@ public enum WireJobKind: String, Codable, Equatable, Sendable {
 	case peopleUpdate = "people_update"
 	case peopleRemove = "people_remove"
 	case projectCreate = "project_create"
+	/// A project's origin cloned on a worker, for a launch there.
+	case projectClone = "project_clone"
 	case projectRemove = "project_remove"
 	case sandboxRecreate = "sandbox_recreate"
 	case sandboxesUpdate = "sandboxes_update"
+	case hostCreate = "host_create"
+	case hostStart = "host_start"
+	case hostStop = "host_stop"
+	case hostUpdate = "host_update"
+	case hostDestroy = "host_destroy"
 }
 
 public enum WireJobState: String, Codable, Equatable, Sendable {
@@ -3275,4 +3282,9 @@ public enum WireRefusal: String, Codable, Equatable, Sendable {
 	case sharingUnknown = "sharing_unknown"
 	/// Sharing is being changed elsewhere; nothing was changed.
 	case sharingBusy = "sharing_busy"
+	/// A made host is being changed, or its agents run (the sentence names
+	/// them); one host is made at a time.
+	case hostBusy = "host_busy"
+	/// Making a host on a worker joined to no coordinator.
+	case hostNeedsCoordinator = "host_needs_coordinator"
 }
