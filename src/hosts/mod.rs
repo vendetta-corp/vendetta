@@ -236,8 +236,9 @@ fn entry(
 
 /// A host's worker's config, written inside before its first start: its
 /// agents in its user's default tmux server; Claude
-/// from the coordinator's proxy, never a login of its own; a micro VM host
-/// runs agents only.
+/// from the coordinator's proxy, never a login of its own; a full VM host's
+/// sandboxes in its rootless Podman, the only runtime its image has; a micro
+/// VM host runs agents only.
 pub fn guest_config(kind: &str, tags: &[String]) -> String {
     let mut config = String::from("[plugins.terminal-tmux]\n\n[claude]\nlogin = \"coordinator\"\n");
     if !tags.is_empty() {
@@ -246,9 +247,8 @@ pub fn guest_config(kind: &str, tags: &[String]) -> String {
             serde_json::to_string(tags).unwrap_or_else(|_| "[]".into())
         ));
     }
-    if kind == "microvm" {
-        config.push_str("\n[sandboxes]\nruntime = \"none\"\n");
-    }
+    let runtime = if kind == "microvm" { "none" } else { "podman" };
+    config.push_str(&format!("\n[sandboxes]\nruntime = \"{runtime}\"\n"));
     config
 }
 

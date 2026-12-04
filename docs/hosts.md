@@ -53,4 +53,5 @@ the fleet makes, through the coordinator. The apps make and manage every worker'
 devices. Every host counts against
 `[vms] budget` and `min_free`.
 
-A micro VM host runs no sandboxes: its config says `[sandboxes] runtime = "none"`.
+A full VM host runs its sandboxes in its rootless Podman (`[sandboxes] runtime = "podman"`);
+a micro VM host runs none (`runtime = "none"`).
