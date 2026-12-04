@@ -180,6 +180,58 @@ mod tests {
         }
     }
 
+    /// The web's menu for every case in the shared fixture, which
+    /// web/scripts/chat-menu-fixture.ts writes from web's chatMenu.
+    #[test]
+    fn every_case_lists_what_the_web_lists() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/kit/chat_menu.json"
+        );
+        let fixture: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let cases = fixture["cases"].as_array().unwrap();
+        assert!(cases.len() > 300);
+        let mut wrong = Vec::new();
+        for case in cases {
+            let o = &case["options"];
+            let flag = |name: &str| o[name].as_bool().unwrap();
+            let options = Options {
+                window: flag("window"),
+                interrupt: flag("interrupt"),
+                unread: flag("unread"),
+                master: flag("master"),
+                live: flag("live"),
+                member: flag("member"),
+                manager: flag("manager"),
+                voice: flag("voice"),
+                declared: flag("declared"),
+                startable: flag("startable"),
+                shared: o["shared"].as_str().map(|state| state == "linked"),
+                simple: flag("simple"),
+                working: flag("working"),
+                starting: flag("starting"),
+                unreachable: flag("unreachable"),
+            };
+            let expected: Vec<&str> = case["actions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|a| a.as_str().unwrap())
+                .collect();
+            let got = actions(&options);
+            if got != expected {
+                wrong.push(format!("{o}\n  web:  {expected:?}\n  kit:  {got:?}"));
+            }
+        }
+        assert!(
+            wrong.is_empty(),
+            "{} cases differ:\n{}",
+            wrong.len(),
+            wrong.join("\n")
+        );
+    }
+
     #[test]
     fn an_agents_chat_lists_its_actions_in_groups() {
         assert_eq!(

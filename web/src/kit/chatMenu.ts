@@ -127,7 +127,8 @@ export function chatMenu(options: ChatMenuOptions): (ChatAction | typeof RULE)[]
   if (options.simple) actions = tidy(actions.filter((action) => action === RULE || (SIMPLE.has(action) && (action !== "stop" || !!options.working))));
   if (options.starting) actions = tidy(actions.filter((action) => action === RULE || !STARTING_HIDDEN.has(action)));
   if (options.unreachable) actions = tidy(actions.filter((action) => action === RULE || !UNREACHABLE_HIDDEN.has(action)));
-  return actions;
+  // An ended Master's menu has nothing after its last rule.
+  return tidy(actions);
 }
 
 function menuActions({ window = false, interrupt = false, unread = false, master = false, live = true, member = false, manager = false, declared = false, startable = false }: ChatMenuOptions): (ChatAction | typeof RULE)[] {
