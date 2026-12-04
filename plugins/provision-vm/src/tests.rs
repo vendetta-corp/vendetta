@@ -1,5 +1,6 @@
 use super::*;
 use std::os::unix::fs::PermissionsExt;
+use vendetta_provision::Description;
 
 fn settings(dir: &Path) -> Value {
     json!({"dir": dir.display().to_string(), "budget": "12G", "min_free": "1G"})

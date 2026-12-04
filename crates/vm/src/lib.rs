@@ -7,6 +7,7 @@
 /// The guest agent runs inside a Linux guest only.
 #[cfg(target_os = "linux")]
 pub mod agent;
+pub mod backend;
 pub mod budget;
 pub mod disk;
 pub mod guest;
