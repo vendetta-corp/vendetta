@@ -48,3 +48,9 @@ which has the admin's owned worker and a person added through `tests/people.py`:
 and a loopback stand-in voice service on a synthetic key, and a person with neither whom the store gives
 Voice. A recording is transcribed and pieces are read through the admin, the person's app device
 gets the voice features and a reading, limits refuse, and either side turning voice off gives none.
+VM sandbox changes also run `python3 tests/vms_sandbox.py --kind vm|microvm` (`exclusive = "kvm"`):
+a project in a VM from a local install (its guest image built here), its agent answering through the
+Claude proxy over the link, the attach pane, recreate keeping the clone and Claude volume, a stopped
+VM's unfetched branch refusing `--purge`, and nothing left: the VM folder empty, no process with the
+test's folders. Its runtime folder links the user's systemd and libvirt sockets; it holds libvirt's
+session open from the real folders and gives provision-vm a stand-in `systemctl` for its boot unit.
