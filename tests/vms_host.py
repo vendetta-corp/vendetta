@@ -47,11 +47,11 @@ def default_gateway():
     return any(line.split()[1:2] == ['00000000'] for line in Path('/proc/net/route').read_text().splitlines()[1:])
 
 
-def inside_host(vms, script):
-    """`script`'s output as root inside the host, through its provisioner's exec_command."""
+def inside_host(vms, script, user='root'):
+    """`script`'s output as `user` inside the host, through its provisioner's exec_command."""
     asked = subprocess.run([str(vms.program), 'host', '-'], input=json.dumps({
         'method': 'exec_command', 'deadline_ms': 30000, 'settings': vms.settings,
-        'params': {'name': HOST, 'user': 'root', 'terminal': None, 'command': ['sh', '-c', script]}}),
+        'params': {'name': HOST, 'user': user, 'terminal': None, 'command': ['sh', '-c', script]}}),
         capture_output=True, text=True, timeout=60)
     try:
         argv = json.loads(asked.stdout)['ok']['argv']
@@ -217,7 +217,12 @@ listen = "{relay_socket}"
                     'systemctl list-units --no-legend "vendetta*"; ip -4 route; '
                     'journalctl --no-pager -n 30 -u vendetta-enroll -u vendetta-seed; '
                     'journalctl --no-pager -n 80 _SYSTEMD_USER_UNIT=vendetta-worker.service | grep -v "is not installed"; '
-                    'ps -eo pid,user,args | grep -E "vendetta|tmux" | grep -v grep')))
+                    'ps -eo pid,user,args | grep -E "vendetta|tmux|claude" | grep -v grep')))
+                print('inside the host, as agent:\n' + inside_host(vms, (
+                    'export XDG_RUNTIME_DIR=/run/user/$(id -u); journalctl --user --no-pager -n 60 | grep -v "is not installed"; '
+                    'for p in $(tmux list-panes -a -F "#{pane_id}"); do tmux display -p -t "$p" "== #{pane_id} dead=#{pane_dead} '
+                    'status=#{pane_dead_status} #{pane_current_command} #{pane_start_command}"; tmux capture-pane -p -t "$p" | tail -25; done; '
+                    'cat ~/.local/state/vendetta/native-failures.log; ls -la ~/.claude ~/.local/state/vendetta | head -40'), user='agent'))
             for name in ('coordinator', 'parent'):
                 log = scratch / f'{name}.log'
                 if log.exists():
