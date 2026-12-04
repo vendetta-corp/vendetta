@@ -533,7 +533,8 @@ tracks that call it.
     clone volume's empty `lost+found`; a host's worker had no tmux terminal and no Claude
     Mod; a loopback `[coordinator] url` given to a host as its gateway, which passt maps to
     loopback; `host create`'s steps shorter than a poll. Left: a container sandbox inside
-    a `vm` host (#145); `create_agent` right after a sandbox or host links (#137).
+    a `vm` host (#145). `create_agent` right after a sandbox or host links waits for its
+    terminal (#137).
 
 ### E. Apps (after D's methods merge)
 
