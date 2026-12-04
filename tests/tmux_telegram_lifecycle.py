@@ -1292,8 +1292,18 @@ def main():
                 key('/')
                 key('-l', '--', 'owned-survivor-window')
                 key('Enter')
-                key('Home')
-                key('Down')
+
+                def on_survivor():
+                    # The selected row is a pane's (`▸`, not a group's `▾`), and the
+                    # preview names the survivor's pane.
+                    shown = screen()
+                    row = next((line for line in shown.splitlines() if '│›' in line), '')
+                    return '▸' in row and f'Preview · {panes[1]} ' in shown
+
+                # A session appearing reorders the list under the keys: from the
+                # top again until the survivor's pane is the one selected.
+                wait_for(lambda: on_survivor() or (key('Home'), key('Down'), False)[2],
+                         'The chooser never selected the survivor\'s pane')
                 key('x')
                 confirmation_screen = wait_for(
                     lambda: s if 'Enter delete' in (s := screen())
