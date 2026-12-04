@@ -11,7 +11,6 @@ mod coordinator;
 mod git_proxy;
 mod hosts;
 mod listing;
-mod migrate_project_groups;
 mod people;
 mod plugins;
 mod projects;
@@ -92,9 +91,6 @@ enum ApiCommand {
 enum Action {
     /// Print a live snapshot as JSON.
     Snapshot,
-    /// Re-key messaging's project groups saved by name to their records' ids, once.
-    #[command(hide = true)]
-    MigrateProjectGroups(migrate_project_groups::Args),
     #[command(about = agents::agent_cli::ABOUT, long_about = agents::agent_cli::LONG_ABOUT)]
     Agent {
         #[command(subcommand)]
@@ -478,9 +474,6 @@ fn main() -> Result<()> {
     }
     if let Some(Action::PluginInstall { command }) = cli.command {
         return plugins::install::cli::run(command, cli.config);
-    }
-    if let Some(Action::MigrateProjectGroups(args)) = cli.command {
-        return migrate_project_groups::command(args);
     }
     if matches!(cli.command, Some(Action::SandboxReport)) {
         return people::sandboxes::report::run();
