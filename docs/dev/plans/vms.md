@@ -519,8 +519,9 @@ tracks that call it.
   - The coordinator's link calls `coordinator_invite_for`, `coordinator_provisioned`,
     `coordinator_remove_provisioned`; a made host's worker is sealed nothing, refused
     `provisioned_host` for approvals and invites, and `lease_acquire` answers it the holder.
-  - Images per target (`sandboxes/image.json`, `image-guest.json`, `hosts/image.json`),
-    the Dockerfile cut so the target is its last stage.
+  - Images per target (`sandboxes/image.json`, `image-guest.json`, `hosts/image.json`):
+    the guest built by the VM runtime's `build_command`, the host by the host kind's
+    provisioner's host `build_command`.
   - Left: fleet routing of the host methods by `at` (#114), a stopped VM sandbox's
     unfetched branches (#115), the end-to-end tests once A and B merge (#116).
 

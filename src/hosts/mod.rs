@@ -298,8 +298,8 @@ fn run_job(
 }
 
 /// The host image: the `host` target, as this install's sandbox images are got.
-fn host_image(config: &crate::config::Config) -> Result<String> {
-    crate::people::sandboxes::cli::host_image(config)
+fn host_image(config: &crate::config::Config, kind: &str) -> Result<String> {
+    crate::people::sandboxes::cli::host_image(config, kind)
 }
 
 /// `host_create`: checked now, then made as a job.
@@ -365,7 +365,7 @@ fn make(
     step: &dyn Fn(&str),
 ) -> Result<()> {
     step("image");
-    let image = host_image(&context.config)?;
+    let image = host_image(&context.config, &made.kind)?;
     step("disks");
     let driver = vms::driver(context.vms(), &made.kind)?;
     let url = context
@@ -596,7 +596,7 @@ pub fn update(name: &str) -> Result<Job> {
     let host = name.to_owned();
     run_job(&job, host.clone(), move |step| {
         step("image");
-        let image = host_image(&context.config)?;
+        let image = host_image(&context.config, &made.kind)?;
         let driver = vms::driver(context.vms(), &made.kind)?;
         let running = driver
             .host::<vendetta_provision::host::Hosts>(HostRequest::Hosts, vms::QUICK)?

@@ -63,6 +63,9 @@ const CREATE_DEADLINE: Duration = Duration::from_secs(300);
 #[derive(Clone, Debug)]
 pub struct Runtime {
     pub driver: Driver,
+    /// Builds the image a host boots (the host contract's `build_command`),
+    /// not a sandbox's; its other image calls are the sandbox ones.
+    pub host_image: bool,
 }
 
 type Users = HashMap<(String, Option<PathBuf>), (u32, u32)>;
@@ -141,7 +144,10 @@ impl Runtime {
         if super::is_vm(name) {
             driver.settings = Some(serde_json::to_value(&settings.vms)?);
         }
-        Ok(Self { driver })
+        Ok(Self {
+            driver,
+            host_image: false,
+        })
     }
 
     /// This runtime with `[vms] disk` as `disk`: what one VM sandbox's
@@ -167,6 +173,7 @@ impl Runtime {
                 env: Vec::new(),
                 settings: None,
             },
+            host_image: false,
         }
     }
 
@@ -180,6 +187,7 @@ impl Runtime {
                 env: Vec::new(),
                 settings: None,
             },
+            host_image: false,
         }
     }
 
@@ -195,7 +203,10 @@ impl Runtime {
         let mut driver = Driver::find(SSH_HOSTS, beside.as_deref(), None)?;
         driver.env = environment();
         driver.settings = Some(serde_json::to_value(on_host)?);
-        Ok(Self { driver })
+        Ok(Self {
+            driver,
+            host_image: false,
+        })
     }
 
     /// Whether two runtimes are one: the same provisioner, program, and host.
@@ -222,6 +233,7 @@ impl Runtime {
                 env: Vec::new(),
                 settings: None,
             },
+            host_image: false,
         }
     }
 
@@ -521,6 +533,22 @@ impl Runtime {
         context: &Path,
         args: Vec<(String, String)>,
     ) -> Result<Command> {
+        if self.host_image {
+            let vendetta_provision::Argv { argv } = self.driver.host(
+                vendetta_provision::host::HostRequest::BuildCommand {
+                    tag: tag.into(),
+                    context: context.into(),
+                    args,
+                },
+                DEADLINE,
+            )?;
+            let (program, arguments) = argv
+                .split_first()
+                .ok_or_else(|| anyhow::anyhow!("An empty command"))?;
+            let mut command = Command::new(program);
+            command.args(arguments);
+            return Ok(self.driver.prepare(command));
+        }
         self.driver.command(
             Request::BuildCommand {
                 tag: tag.into(),
@@ -1073,5 +1101,40 @@ mod tests {
         let env = attach_env("%4:99");
         assert!(env.contains(&("VENDETTA_ATTACH".into(), "%4:99".into())));
         assert!(env.contains(&("TERM".into(), "tmux-256color".into())));
+    }
+
+    #[test]
+    fn a_host_image_is_built_through_the_host_contract() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let program = root.path().join("vendetta-provision-stand");
+        let seen = root.path().join("seen");
+        std::fs::write(
+            &program,
+            format!(
+                "#!/bin/sh\nread -r line\nprintf '%s | %s\\n' \"$*\" \"$line\" >> {}\n\
+                 echo '{{\"ok\":{{\"argv\":[\"stand-build\",\"--target\",\"host\"]}}}}'\n",
+                seen.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let runtime = Runtime {
+            driver: Driver {
+                name: "stand".into(),
+                path: program,
+                program: None,
+                env: Vec::new(),
+                settings: None,
+            },
+            host_image: true,
+        };
+        let command = runtime
+            .build_command("vendetta-sandbox-host:x", Path::new("/ctx"), Vec::new())
+            .unwrap();
+        assert_eq!(command.get_program(), "stand-build");
+        let seen = std::fs::read_to_string(&seen).unwrap();
+        assert!(seen.starts_with("host - | "), "{seen}");
+        assert!(seen.contains("\"method\":\"build_command\""), "{seen}");
     }
 }
