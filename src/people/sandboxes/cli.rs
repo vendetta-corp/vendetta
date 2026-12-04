@@ -237,12 +237,22 @@ pub enum ProjectCommand {
         #[arg(long, value_name = "PERSON")]
         person: Option<String>,
     },
-    /// Change a sandbox project: the tags agents select its sandbox by.
+    /// Change a sandbox project: the tags agents select its sandbox by, and
+    /// its size, applied when its sandbox is next recreated.
     Set {
         name: String,
         /// Its tags, comma-separated, replacing what it had; "" for none.
         #[arg(long, value_name = "TAGS")]
         tags: Option<String>,
+        /// Its memory limit (a VM's RAM), as 2g; "" for `[sandboxes]`' (a VM's `[vms]`').
+        #[arg(long, value_name = "SIZE")]
+        memory: Option<String>,
+        /// A VM sandbox's vCPUs; 0 for `[vms]`'.
+        #[arg(long, value_name = "N")]
+        cpus: Option<u32>,
+        /// A VM sandbox's OS disk, as 20G; "" for `[vms]`'.
+        #[arg(long, value_name = "SIZE")]
+        disk: Option<String>,
     },
     /// The sandbox projects, as JSON.
     List {
@@ -250,6 +260,45 @@ pub enum ProjectCommand {
         #[arg(long, value_name = "PERSON")]
         person: Option<String>,
     },
+}
+
+/// Changes a project's size: "" (or 0 vCPUs) goes back to the default;
+/// vCPUs and a disk only for a VM runtime.
+fn set_size(
+    settings: &super::Settings,
+    entry: &mut super::projects::Entry,
+    memory: Option<&str>,
+    cpus: Option<u32>,
+    disk: Option<&str>,
+) -> Result<()> {
+    let runtime = if entry.on_host.is_some() {
+        None
+    } else {
+        Some(entry.runtime.as_deref().unwrap_or(&settings.runtime))
+    };
+    let vm = runtime.is_some_and(super::is_vm);
+    let memory = memory.map(|value| (!value.trim().is_empty()).then(|| value.trim().to_owned()));
+    let cpus = cpus.map(|value| (value != 0).then_some(value));
+    let disk = disk.map(|value| (!value.trim().is_empty()).then(|| value.trim().to_owned()));
+    if !vm && (cpus.flatten().is_some() || disk.clone().flatten().is_some()) {
+        bail!("--cpus and --disk size a VM sandbox only");
+    }
+    super::validate_size(
+        "sandbox project set",
+        cpus.flatten(),
+        memory.clone().flatten().as_deref(),
+        disk.clone().flatten().as_deref(),
+    )?;
+    if let Some(memory) = memory {
+        entry.memory = memory;
+    }
+    if let Some(cpus) = cpus {
+        entry.cpus = cpus;
+    }
+    if let Some(disk) = disk {
+        entry.disk = disk;
+    }
+    Ok(())
 }
 
 #[derive(clap::Subcommand)]
@@ -822,28 +871,45 @@ fn project(config: Option<PathBuf>, command: ProjectCommand) -> Result<()> {
             }
             container::remove(config, expect.as_deref().unwrap_or(&removal.plan))
         }
-        ProjectCommand::Set { name, tags } => {
-            let Some(tags) = tags else {
-                bail!("Say what to change: --tags");
-            };
-            let tags: Vec<String> = tags
-                .split(',')
-                .map(|tag| tag.trim().to_owned())
-                .filter(|tag| !tag.is_empty())
-                .collect();
-            super::validate_tags("--tags", &tags)?;
+        ProjectCommand::Set {
+            name,
+            tags,
+            memory,
+            cpus,
+            disk,
+        } => {
+            if tags.is_none() && memory.is_none() && cpus.is_none() && disk.is_none() {
+                bail!("Say what to change: --tags, --memory, --cpus, --disk");
+            }
+            let tags: Option<Vec<String>> = tags.map(|tags| {
+                tags.split(',')
+                    .map(|tag| tag.trim().to_owned())
+                    .filter(|tag| !tag.is_empty())
+                    .collect()
+            });
+            if let Some(tags) = &tags {
+                super::validate_tags("--tags", tags)?;
+            }
             let state = vendetta_protocol::state_directory();
+            let loaded = crate::config::Config::load(config.clone())?;
+            let settings = &loaded.sandboxes;
             super::projects::update(&state, |projects| {
                 let entry = projects
                     .get_mut(&name)
                     .with_context(|| format!("{name} is not a sandbox project"))?;
-                entry.tags = tags.clone();
+                set_size(settings, entry, memory.as_deref(), cpus, disk.as_deref())?;
+                if let Some(tags) = &tags {
+                    entry.tags = tags.clone();
+                }
                 Ok(())
             })?;
-            if tags.is_empty() {
-                println!("{name} has no tags");
-            } else {
-                println!("{name} is tagged {}", tags.join(", "));
+            match &tags {
+                Some(tags) if tags.is_empty() => println!("{name} has no tags"),
+                Some(tags) => println!("{name} is tagged {}", tags.join(", ")),
+                None => {}
+            }
+            if memory.is_some() || cpus.is_some() || disk.is_some() {
+                println!("{name}'s size applies when its sandbox is next recreated");
             }
             Ok(())
         }
@@ -2275,6 +2341,31 @@ fn status_print(entries: &[serde_json::Value]) {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_projects_size_changes_and_goes_back_to_the_default() {
+        use super::*;
+        let settings = super::super::Settings::default();
+        let mut entry: super::super::projects::Entry = serde_json::from_value(
+            serde_json::json!({"repo": "/r", "origin": "existing", "created_ms": 0, "runtime": "vm"}),
+        )
+        .unwrap();
+        set_size(&settings, &mut entry, Some("4g"), Some(4), Some("30G")).unwrap();
+        assert_eq!(
+            (entry.memory.as_deref(), entry.cpus, entry.disk.as_deref()),
+            (Some("4g"), Some(4), Some("30G"))
+        );
+        set_size(&settings, &mut entry, Some(""), Some(0), None).unwrap();
+        assert_eq!(
+            (entry.memory.as_deref(), entry.cpus, entry.disk.as_deref()),
+            (None, None, Some("30G"))
+        );
+        assert!(set_size(&settings, &mut entry, None, None, Some("1G")).is_err());
+        entry.runtime = Some("podman".into());
+        let refused = set_size(&settings, &mut entry, None, Some(2), None).unwrap_err();
+        assert!(refused.to_string().contains("VM sandbox only"), "{refused}");
+        set_size(&settings, &mut entry, Some("1g"), None, None).unwrap();
+    }
 
     #[test]
     fn a_vm_sandbox_keeps_this_hosts_image_of_its_own_target() {
