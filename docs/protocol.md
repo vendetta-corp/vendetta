@@ -1249,13 +1249,17 @@ callers).
 
 | Method | Notes |
 |---|---|
-| `jobs {}` | `{jobs: [{id, kind, person, target, step, steps, state, error?, result?, started_ms, ended_ms?, title?}]}`, newest first, the newest 32, kept in memory and ended with the worker: `kind` `people_add`, `people_update`, `people_remove`, `project_create`, `project_clone` (a launch's clone of a project's origin on this worker; `result.checkout` its folder), `project_remove`, `sandbox_recreate`, `sandboxes_update`, or a [host](#hosts)'s `host_create`, `host_start`, `host_stop`, `host_update`, `host_destroy`; `title` what it does in words when its kind's are not enough ("Turning Ana's Master off"); `state` `running`, `done`, or `failed` with `error`, the step's command and output. A failed job is never retried on its own; running the same method again checks each step before acting and finishes it. Owner callers and host agents. |
+| `jobs {at?}` | `{jobs: [{id, kind, person, target, step, steps, state, error?, result?, started_ms, ended_ms?, title?}]}`, newest first, the newest 32, kept in memory and ended with the worker: `kind` `people_add`, `people_update`, `people_remove`, `project_create`, `project_clone` (a launch's clone of a project's origin on this worker; `result.checkout` its folder), `project_remove`, `sandbox_recreate`, `sandboxes_update`, or a [host](#hosts)'s `host_create`, `host_start`, `host_stop`, `host_update`, `host_destroy`; `title` what it does in words when its kind's are not enough ("Turning Ana's Master off"); `state` `running`, `done`, or `failed` with `error`, the step's command and output. A failed job is never retried on its own; running the same method again checks each step before acting and finishes it. Owner callers and host agents; with `at`, another worker's, the owner's only ([hosts](#hosts)). |
 
 ### Hosts
 
 Hosts this worker makes as VMs, each with a worker that joins the coordinator this one
 joined ([hosts](hosts.md)). The owner and supervised plugins; a person's worker makes none
 (`admin_only`). Each change is a [job](#jobs) whose `target` is the host's name.
+Each method takes `at`, another worker's name: the owner's call (refused `owner_only`
+otherwise, before it goes) runs there through the coordinator, as that worker's owner's;
+`jobs {at}` follows its jobs. Refused `worker_unreachable` for a worker not linked, and
+`coordinator_unreachable` while the coordinator is down.
 
 | Method | Notes |
 |---|---|
@@ -2018,6 +2022,8 @@ channels into a worker for the calls above; a worker opens channels into the
 coordinator for `fleet_list {method, params}` (`{workers: [{id, name, result}]}`, a
 linked worker whose call failed as `{id, name, error}`),
 `fleet_call {key, history, method, params}`, `fleet_create {worker, params}`,
+`fleet_host {worker, method, params}` (a [host](#hosts) method or `jobs` on the worker
+named `worker`, for the owner, whom the asking worker checked),
 `coordinator_app {}` (`{app_url?}`, the coordinator's own app, its `[plugins.app] public_url` as `wss://…/v1`, asked once per link; a coordinator that does not know it answers an error, read as none), `fleet_master {method, params}` (`start_master {}` or `master_feed {text, name}`, for
 the worker that runs the Master, below), `fleet_schedule {worker, method, params}`
 (`run_schedule` on the worker a [schedule](#schedules) runs on), the project calls below,

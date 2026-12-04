@@ -449,6 +449,34 @@ fn create_vm(
     Ok(())
 }
 
+/// `method` on the fleet's worker `at`, through the coordinator: the
+/// caller is the owner, which the asking worker checked; `at` is dropped
+/// from what that worker is given.
+pub fn elsewhere(at: &str, method: &str, mut params: Value) -> Result<Value> {
+    if let Some(params) = params.as_object_mut() {
+        params.remove("at");
+    }
+    crate::worker::fleet::ask_coordinator(
+        "fleet_host",
+        json!({"worker": at, "method": method, "params": params}),
+        FLEET_TIME,
+    )
+    .map_err(|error| {
+        if crate::worker::fleet::linked() {
+            error
+        } else {
+            anyhow::anyhow!(
+                "{}: {at} is another worker, and the coordinator cannot be reached",
+                vendetta_protocol::rpc::coordinator::COORDINATOR_UNREACHABLE
+            )
+        }
+    })
+}
+
+/// How long a host call on another worker may take: each answers at once,
+/// its work a job.
+const FLEET_TIME: Duration = Duration::from_secs(60);
+
 /// Waits for the host's worker to join and link: its id.
 fn linked(name: &str, step: &dyn Fn(&str)) -> Result<String> {
     let wait = test_ms("VENDETTA_TEST_HOST_LINK_MS").unwrap_or(LINK_WAIT);

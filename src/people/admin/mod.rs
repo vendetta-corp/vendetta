@@ -137,7 +137,12 @@ pub(crate) fn route(control: &mut Control, name: &str, args: &Value) -> Result<O
     let result = match name {
         // Host agents too: a job says what it does and how far, nothing secret.
         "jobs" => {
-            let wire::Jobs {} = parse(args)?;
+            let wire::Jobs { at } = parse(args)?;
+            if let Some(at) = at {
+                // Another worker's, for the owner following a host's job there.
+                control.require_owner(name)?;
+                return crate::hosts::elsewhere(&at, name, args.clone()).map(Some);
+            }
             answer(wire::JobList { jobs: jobs::list() })
         }
         // People are systemd units: refused on a Mac before a job starts.

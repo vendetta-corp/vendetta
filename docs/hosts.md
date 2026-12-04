@@ -43,7 +43,8 @@ and refuses it making hosts of its own.
 | `vendetta host options [--json]` | The kinds this worker can make, their default sizes, and the VM folder's budget. |
 | `vendetta vm prune` | Removes VM base images nothing uses, and says what the VM folder holds. |
 
-The apps make and manage hosts from the fleet list. Every host counts against
+Each command but `shell` takes `--at WORKER` to make or manage the hosts another worker of
+the fleet makes, through the coordinator. The apps make and manage hosts from the fleet list. Every host counts against
 `[vms] budget` and `min_free`.
 
 A micro VM host runs no sandboxes: its config says `[sandboxes] runtime = "none"`.

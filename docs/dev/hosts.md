@@ -15,7 +15,10 @@ docs/dev/sandboxes.md and docs/dev/coordinator.md. The design is docs/dev/plans/
 - `src/hosts/vms.rs`: `[vms]` as each provisioner's settings, kinds, the budget, and
   `vendetta vm prune`.
 - `src/hosts/cli.rs`: `vendetta host` and `vendetta vm`, through the worker's methods.
-- `src/control/methods/hosts.rs`: the method table.
+- `src/control/methods/hosts.rs`: the method table. A call with `at` is checked as the
+  owner's here, then goes to that worker through the coordinator (`hosts::elsewhere`,
+  `fleet_host`, which passes on `route::HOST_CALLS` only); `jobs {at}` likewise
+  (`people/admin`).
 - On the coordinator: `coordinator_invite_for`, `coordinator_provisioned`,
   `coordinator_remove_provisioned` (`src/coordinator/serve.rs` `hosts_call`, link calls
   only), `Record.provisioned_by` (`registry.rs`).
