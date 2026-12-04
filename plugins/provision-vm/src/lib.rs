@@ -21,12 +21,14 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_provision::{
-    Argv, Call, Container, Description, Endpoint, ImageInfo, ImageUser, Provisioner, Ran, Request,
-    Spec, Stats, Status, Terminal, Volume, VolumeInfo, arch_name, bounded, find_on_path,
-    host::{HostCall, HostDescription, HostInfo, HostRequest, HostSpec, NOT_SUPPORTED},
+    Argv, Call, Container, ImageInfo, Provisioner, Ran, Request, Spec, Stats, Status, Terminal,
+    Volume, bounded,
+    host::{HostCall, HostInfo, HostRequest, HostSpec, NOT_SUPPORTED},
 };
-use vendetta_provision_docker::{Kind, Runtime, image_uid};
+use vendetta_provision_docker::{Runtime, image_uid};
+pub use vendetta_vm::backend::IMAGE_USER;
 use vendetta_vm::{
+    backend::{self, Backend, HOST_TARGET, Holding, ONCE_MEMORY},
     budget::Budget,
     disk,
     image::{self, Base, Images},
@@ -39,8 +41,6 @@ use virsh::Virsh;
 
 pub struct Libvirt;
 
-/// The image's user inside, whom a command runs as unless one is named.
-pub const IMAGE_USER: &str = "agent";
 /// A host's home disk's serial and file.
 pub const HOME_SERIAL: &str = "home";
 pub const HOME_FILE: &str = "home.img";
@@ -48,8 +48,6 @@ pub const HOME_FILE: &str = "home.img";
 pub const ENROLLED_MARK: &str = "/var/lib/vendetta/enrolled";
 /// How long `stop` waits for the guest to power off before turning it off.
 const SHUTDOWN: Duration = Duration::from_secs(20);
-/// A throwaway run's VM.
-const ONCE_MEMORY: u64 = 1 << 30;
 
 impl Provisioner for Libvirt {
     fn call(&self, call: Call) -> Result<Value> {
@@ -100,22 +98,7 @@ impl Vms {
 
     /// The container runtime that holds the images.
     pub fn images(&self) -> Result<Runtime> {
-        let named = Path::new(&self.settings.images);
-        let kind = match named.file_name().and_then(|name| name.to_str()) {
-            Some(name) if name.contains("docker") => Kind::Docker,
-            _ => Kind::Podman,
-        };
-        let program = if named.is_absolute() {
-            named.to_owned()
-        } else {
-            find_on_path(&self.settings.images)
-                .with_context(|| format!("{} is not on PATH", self.settings.images))?
-        };
-        Ok(Runtime {
-            kind,
-            program,
-            ssh: None,
-        })
+        backend::images(&self.settings.images)
     }
 
     fn image_id(&self, runtime: &Runtime, reference: &str) -> Result<String> {
@@ -482,254 +465,8 @@ impl Vms {
     /// an ext4 volume is never mounted by two at once: the running VM that
     /// has them, or a transient one removed after.
     #[allow(clippy::too_many_arguments)]
-    fn run_once(
-        &self,
-        image: String,
-        entrypoint: String,
-        args: Vec<String>,
-        binds: Vec<vendetta_provision::Bind>,
-        volumes: Vec<Volume>,
-        network: bool,
-        user: Option<String>,
-    ) -> Result<Value> {
-        if volumes.is_empty() {
-            return self.images()?.call(
-                Request::RunOnce {
-                    image,
-                    entrypoint,
-                    args,
-                    binds,
-                    volumes,
-                    network,
-                    user,
-                },
-                self.left(),
-            );
-        }
-        ensure!(
-            binds.is_empty(),
-            "{NOT_SUPPORTED}: a VM mounts nothing of this host's (binds)"
-        );
-        let mut command = vec![entrypoint];
-        command.extend(args);
-        let user = user.unwrap_or_else(|| IMAGE_USER.into());
-        let virsh = self.virsh()?;
-        if let Some(name) = self.holder(&virsh, &volumes)? {
-            let args = self.exec_args(&name, Some(&user), None, None, &command);
-            return Ok(json!(self.exec_captured(&args, self.left())?));
-        }
-        let name = format!("vendetta-once-{}", std::process::id());
-        let base = self.base(&image)?;
-        let seed = Seed {
-            name: name.clone(),
-            hostname: name.clone(),
-            token: seed::token()?,
-            env: Vec::new(),
-            workdir: None,
-            pids: None,
-            volumes: seed_volumes(&volumes),
-            config: None,
-            enroll: None,
-        };
-        let record = Record {
-            role: Role::Once,
-            image: base.meta.image_id.clone(),
-            cpus: 1,
-            memory: ONCE_MEMORY,
-            disk: bytes(&self.settings.disk)?,
-            volumes: volumes.iter().map(|v| v.volume.clone()).collect(),
-            network,
-            seed: seed.clone(),
-        };
-        let ran = self.make(&name, record, &seed, &[]).and_then(|()| {
-            let args = self.exec_args(&name, Some(&user), None, None, &command);
-            let ran = self.exec_captured(&args, self.left())?;
-            // What it wrote reaches the volume's file before the VM is turned off.
-            let sync = self.exec_args(&name, Some("root"), None, None, &["sync".into()]);
-            self.exec_captured(&sync, self.left())?
-                .checked("Syncing the volumes")?;
-            Ok(ran)
-        });
-        let removed = self.remove(&virsh, &name);
-        let ran = ran?;
-        removed?;
-        Ok(json!(ran))
-    }
-
-    /// The running VM that has `volumes` attached at the same paths, if any;
-    /// refused when one has them elsewhere.
-    fn holder(&self, virsh: &Virsh, volumes: &[Volume]) -> Result<Option<String>> {
-        let states = virsh.list(self.left())?;
-        for name in record::names(&self.layout)? {
-            let Some(record) = Record::read(&self.layout, &name)? else {
-                continue;
-            };
-            let shared: Vec<&Volume> = volumes
-                .iter()
-                .filter(|v| record.volumes.contains(&v.volume))
-                .collect();
-            if shared.is_empty() || states.get(&name) != Some(&Status::Running) {
-                continue;
-            }
-            for wanted in &shared {
-                let serial = volume::serial(&wanted.volume);
-                ensure!(
-                    record
-                        .seed
-                        .volumes
-                        .iter()
-                        .any(|v| v.serial == serial && v.path == wanted.path),
-                    "{} is in use by {name}, mounted elsewhere: stop it first",
-                    wanted.volume
-                );
-            }
-            ensure!(
-                shared.len() == volumes.len(),
-                "{name} has some of these volumes: stop it first"
-            );
-            return Ok(Some(name));
-        }
-        Ok(None)
-    }
-
     pub fn call(&self, request: Request) -> Result<Value> {
-        Ok(match request {
-            Request::Setup { person } => {
-                if !person {
-                    setup::install(&self.settings.libvirt)?;
-                }
-                null()
-            }
-            Request::ImageUser => {
-                let (uid, gid) = self.image_user()?;
-                json!(ImageUser { uid, gid })
-            }
-            Request::Describe => json!(Description {
-                os: "linux".into(),
-                arch: arch_name(std::env::consts::ARCH),
-                no_binds: true,
-                vm: Some(self.support()),
-            }),
-            Request::Containers { names } => json!(self.containers(&names)?),
-            Request::Create { spec } => {
-                self.create_sandbox(spec)?;
-                null()
-            }
-            Request::Start { name } => {
-                self.record(&name, Role::Sandbox)?;
-                self.start(&self.virsh()?, &name)?;
-                null()
-            }
-            Request::Stop { name } => {
-                self.record(&name, Role::Sandbox)?;
-                self.stop(&self.virsh()?, &name)?;
-                null()
-            }
-            Request::Remove { name, force } => {
-                let virsh = self.virsh()?;
-                if let Some(record) = Record::read(&self.layout, &name)? {
-                    ensure!(record.role == Role::Sandbox, "{name} is not a sandbox");
-                }
-                ensure!(
-                    force || virsh.state(&name, self.left())? != Some(Status::Running),
-                    "{name} is running: stop it first"
-                );
-                self.remove(&virsh, &name)?;
-                null()
-            }
-            Request::VolumeCreate { name, labels } => {
-                volume::create(
-                    &self.layout,
-                    &self.budget,
-                    &name,
-                    &labels,
-                    self.image_user()?,
-                    volume::DEFAULT_SIZE,
-                )?;
-                null()
-            }
-            Request::Volume { name } => {
-                json!(volume::labels(&self.layout, &name)?.map(|labels| VolumeInfo { labels }))
-            }
-            Request::VolumeRemove { name } => {
-                for vm in record::names(&self.layout)? {
-                    if let Some(record) = Record::read(&self.layout, &vm)? {
-                        ensure!(
-                            !record.volumes.contains(&name),
-                            "Volume {name} is in use by {vm}"
-                        );
-                    }
-                }
-                volume::remove(&self.layout, &name)?;
-                null()
-            }
-            Request::ImageRemove { reference } => {
-                let runtime = self.images()?;
-                if let Ok(id) = self.image_id(&runtime, &reference) {
-                    for vm in record::names(&self.layout)? {
-                        if let Some(record) = Record::read(&self.layout, &vm)? {
-                            ensure!(record.image != id, "{reference} is in use by {vm}");
-                        }
-                    }
-                }
-                runtime.call(Request::ImageRemove { reference }, self.left())?;
-                image::prune(&self.layout)?;
-                null()
-            }
-            request @ (Request::Image { .. }
-            | Request::ImageLabel { .. }
-            | Request::ImageTag { .. }
-            | Request::Images
-            | Request::PullCommand { .. }) => self.images()?.call(request, self.left())?,
-            // The guest stage: the sandbox image with a kernel, systemd, and the agent.
-            Request::BuildCommand { tag, context, args } => {
-                self.build_command("guest", &tag, &context, &args)?
-            }
-            Request::RunOnce {
-                image,
-                entrypoint,
-                args,
-                binds,
-                volumes,
-                network,
-                user,
-            } => self.run_once(image, entrypoint, args, binds, volumes, network, user)?,
-            Request::Exec {
-                name,
-                user,
-                workdir,
-                command,
-            } => {
-                self.record(&name, Role::Sandbox)?;
-                let user = user.unwrap_or_else(|| IMAGE_USER.into());
-                let args = self.exec_args(&name, Some(&user), workdir.as_deref(), None, &command);
-                json!(self.exec_captured(&args, self.left())?)
-            }
-            Request::ExecCommand {
-                name,
-                user,
-                workdir,
-                command,
-                terminal,
-            } => {
-                let user = user.unwrap_or_else(|| IMAGE_USER.into());
-                let args = self.exec_args(
-                    &name,
-                    Some(&user),
-                    workdir.as_deref(),
-                    terminal.as_ref(),
-                    &command,
-                );
-                json!(Argv {
-                    argv: self.exec_argv(&args)?
-                })
-            }
-            Request::Endpoint => json!(Endpoint { socket: None }),
-            Request::Stats { running, sized } => json!(self.stats(&running, &sized)?),
-            Request::SaveCommand { .. } | Request::LoadCommand => {
-                bail!("{NOT_SUPPORTED}: a VM sandbox runs on this host only, its image never moves")
-            }
-        })
+        backend::call(self, request)
     }
 
     /// Whether VMs run here, and why not.
@@ -771,15 +508,9 @@ impl Vms {
 
     pub fn host(&self, request: HostRequest) -> Result<Value> {
         Ok(match request {
-            HostRequest::Describe => json!(HostDescription {
-                kinds: vec!["vm".into()],
-                support: self.support(),
-                max_cpus: std::thread::available_parallelism()
-                    .map(|n| n.get() as u32)
-                    .unwrap_or(1),
-                max_memory: total_memory().unwrap_or(0),
-                budget: self.budget.report(&self.layout)?,
-            }),
+            HostRequest::Describe => {
+                backend::host_description("vm", self.support(), &self.layout, &self.budget)?
+            }
             HostRequest::Hosts => json!(self.hosts()?),
             HostRequest::Create { spec } => {
                 self.create_host(spec)?;
@@ -826,25 +557,9 @@ impl Vms {
             }
             // The host stage: the guest with rootless Podman and the worker's units.
             HostRequest::BuildCommand { tag, context, args } => {
-                self.build_command("host", &tag, &context, &args)?
+                backend::build_command(&self.images()?, HOST_TARGET, &tag, &context, &args)
             }
         })
-    }
-
-    /// `{argv}`: the image runtime's build of the Dockerfile's `target` stage.
-    fn build_command(
-        &self,
-        target: &str,
-        tag: &str,
-        context: &std::path::Path,
-        args: &[(String, String)],
-    ) -> Result<Value> {
-        let runtime = self.images()?;
-        let mut arguments = runtime.build_arguments(tag, context, args);
-        arguments.splice(1..1, ["--target".to_owned(), target.to_owned()]);
-        Ok(json!(Argv {
-            argv: runtime.argv(arguments, false)
-        }))
     }
 
     fn create_host(&self, spec: HostSpec) -> Result<()> {
@@ -966,6 +681,154 @@ impl Vms {
     }
 }
 
+impl Backend for Vms {
+    const WHAT: &'static str = "a VM";
+    const STAYS: &'static str = "a VM sandbox runs on this host only, its image never moves";
+
+    fn left(&self) -> Duration {
+        Vms::left(self)
+    }
+    fn layout(&self) -> &Layout {
+        &self.layout
+    }
+    fn budget(&self) -> &Budget {
+        &self.budget
+    }
+    fn images(&self) -> Result<Runtime> {
+        Vms::images(self)
+    }
+    fn setup(&self, person: bool) -> Result<()> {
+        if !person {
+            setup::install(&self.settings.libvirt)?;
+        }
+        Ok(())
+    }
+    fn image_user(&self) -> Result<(u32, u32)> {
+        Vms::image_user(self)
+    }
+    fn support(&self) -> vendetta_provision::VmSupport {
+        Vms::support(self)
+    }
+    fn containers(&self, names: &[String]) -> Result<BTreeMap<String, Container>> {
+        Vms::containers(self, names)
+    }
+    fn stats(&self, running: &[String], sized: &[String]) -> Result<BTreeMap<String, Stats>> {
+        Vms::stats(self, running, sized)
+    }
+    fn create(&self, spec: Spec) -> Result<()> {
+        self.create_sandbox(spec)
+    }
+    fn start(&self, name: &str) -> Result<()> {
+        self.record(name, Role::Sandbox)?;
+        Vms::start(self, &self.virsh()?, name)
+    }
+    fn stop(&self, name: &str) -> Result<()> {
+        self.record(name, Role::Sandbox)?;
+        Vms::stop(self, &self.virsh()?, name)
+    }
+    fn remove(&self, name: &str, force: bool) -> Result<()> {
+        let virsh = self.virsh()?;
+        if let Some(record) = Record::read(&self.layout, name)? {
+            ensure!(record.role == Role::Sandbox, "{name} is not a sandbox");
+        }
+        ensure!(
+            force || virsh.state(name, Vms::left(self))? != Some(Status::Running),
+            "{name} is running: stop it first"
+        );
+        Vms::remove(self, &virsh, name)
+    }
+    fn using_volume(&self, name: &str) -> Result<Option<String>> {
+        self.using(|record| record.volumes.iter().any(|volume| volume == name))
+    }
+    fn using_image(&self, id: &str) -> Result<Option<String>> {
+        self.using(|record| record.image == id)
+    }
+    fn holdings(&self) -> Result<Vec<Holding>> {
+        let states = self.virsh()?.list(Vms::left(self))?;
+        let mut running = Vec::new();
+        for name in record::names(&self.layout)? {
+            let Some(record) = Record::read(&self.layout, &name)? else {
+                continue;
+            };
+            if states.get(&name) == Some(&Status::Running) {
+                running.push(Holding {
+                    serials: record.volumes.iter().map(|v| volume::serial(v)).collect(),
+                    mounts: record.seed.volumes,
+                    name,
+                });
+            }
+        }
+        Ok(running)
+    }
+    fn exec(
+        &self,
+        name: &str,
+        user: Option<String>,
+        workdir: Option<&Path>,
+        command: Vec<String>,
+    ) -> Result<Ran> {
+        self.record(name, Role::Sandbox)?;
+        let user = user.unwrap_or_else(|| IMAGE_USER.into());
+        let args = self.exec_args(name, Some(&user), workdir, None, &command);
+        self.exec_captured(&args, Vms::left(self))
+    }
+    fn exec_command(
+        &self,
+        name: &str,
+        user: Option<String>,
+        workdir: Option<&Path>,
+        terminal: Option<Terminal>,
+        command: Vec<String>,
+    ) -> Result<Vec<String>> {
+        let user = user.unwrap_or_else(|| IMAGE_USER.into());
+        self.exec_argv(&self.exec_args(name, Some(&user), workdir, terminal.as_ref(), &command))
+    }
+    fn make_once(&self, name: &str, image: &str, volumes: &[Volume], network: bool) -> Result<()> {
+        let base = self.base(image)?;
+        let seed = Seed {
+            name: name.into(),
+            hostname: name.into(),
+            token: seed::token()?,
+            env: Vec::new(),
+            workdir: None,
+            pids: None,
+            volumes: seed_volumes(volumes),
+            config: None,
+            enroll: None,
+        };
+        let record = Record {
+            role: Role::Once,
+            image: base.meta.image_id.clone(),
+            cpus: 1,
+            memory: ONCE_MEMORY,
+            disk: bytes(&self.settings.disk)?,
+            volumes: volumes.iter().map(|v| v.volume.clone()).collect(),
+            network,
+            seed: seed.clone(),
+        };
+        self.make(name, record, &seed, &[])
+    }
+    fn run_as(&self, name: &str, user: &str, command: Vec<String>) -> Result<Ran> {
+        let args = self.exec_args(name, Some(user), None, None, &command);
+        self.exec_captured(&args, Vms::left(self))
+    }
+    fn destroy_once(&self, name: &str) -> Result<()> {
+        Vms::remove(self, &self.virsh()?, name)
+    }
+}
+
+impl Vms {
+    /// The VM whose record `uses` says yes to, if any.
+    fn using(&self, uses: impl Fn(&Record) -> bool) -> Result<Option<String>> {
+        for vm in record::names(&self.layout)? {
+            if Record::read(&self.layout, &vm)?.is_some_and(|record| uses(&record)) {
+                return Ok(Some(vm));
+            }
+        }
+        Ok(None)
+    }
+}
+
 fn seed_volumes(volumes: &[Volume]) -> Vec<SeedVolume> {
     volumes
         .iter()
@@ -995,13 +858,6 @@ fn qemu_arch() -> &'static str {
         "aarch64" => "aarch64",
         _ => "x86_64",
     }
-}
-
-fn total_memory() -> Option<u64> {
-    let text = std::fs::read_to_string("/proc/meminfo").ok()?;
-    let line = text.lines().find(|line| line.starts_with("MemTotal:"))?;
-    let kib: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
-    Some(kib * 1024)
 }
 
 #[cfg(test)]

@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use std::time::Duration;
 use vendetta_provision::{
     Argv, Status,
-    host::{HostDescription, HostInfo, HostRequest, HostSpec, Hosts},
+    host::{HostInfo, HostRequest, HostSpec, Hosts},
 };
 use vendetta_vm::{
     disk,
@@ -27,15 +27,12 @@ pub const ENROLLED: &str = "/var/lib/vendetta/enrolled";
 impl Vms<'_> {
     pub(crate) fn host(&self, request: HostRequest) -> Result<Value> {
         Ok(match request {
-            HostRequest::Describe => json!(HostDescription {
-                kinds: vec!["microvm".into()],
-                support: self.tools.support(),
-                max_cpus: std::thread::available_parallelism()
-                    .map(|cpus| cpus.get() as u32)
-                    .unwrap_or(1),
-                max_memory: total_memory(),
-                budget: self.budget.report(&self.layout)?,
-            }),
+            HostRequest::Describe => vendetta_vm::backend::host_description(
+                "microvm",
+                self.tools.support(),
+                &self.layout,
+                &self.budget,
+            )?,
             HostRequest::Hosts => json!(self.hosts()?),
             HostRequest::Create { spec } => {
                 self.create_host(spec)?;
@@ -79,7 +76,13 @@ impl Vms<'_> {
                 })
             }
             HostRequest::BuildCommand { tag, context, args } => {
-                self.build_command(crate::HOST_TARGET, &tag, &context, &args)?
+                vendetta_vm::backend::build_command(
+                    &self.images()?,
+                    crate::HOST_TARGET,
+                    &tag,
+                    &context,
+                    &args,
+                )
             }
         })
     }
@@ -232,23 +235,4 @@ impl Vms<'_> {
         }
         Ok(())
     }
-}
-
-/// This host's RAM in bytes.
-fn total_memory() -> u64 {
-    std::fs::read_to_string("/proc/meminfo")
-        .ok()
-        .and_then(|text| {
-            text.lines()
-                .find_map(|line| line.strip_prefix("MemTotal:"))
-                .and_then(|rest| {
-                    rest.trim()
-                        .trim_end_matches("kB")
-                        .trim()
-                        .parse::<u64>()
-                        .ok()
-                })
-        })
-        .map(|kib| kib * 1024)
-        .unwrap_or(0)
 }

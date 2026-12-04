@@ -15,7 +15,7 @@ mod tests;
 use anyhow::{Context, Result, bail, ensure};
 use cli::Exec;
 use machine::{Disk, Kind, Machine};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -24,12 +24,13 @@ use std::{
 };
 use systemd::Systemd;
 use vendetta_provision::{
-    Argv, Call, Container, Description, Endpoint, ImageInfo, ImageUser, Provisioner, Request, Spec,
-    Stats, Status, VmSupport, Volume, VolumeInfo, arch_name, bounded, find_on_path,
-    host::{HostCall, NOT_SUPPORTED},
+    Call, Container, ImageInfo, Provisioner, Request, Spec, Stats, Status, VmSupport, Volume,
+    bounded, host::HostCall,
 };
-use vendetta_provision_docker::{Kind as OciKind, Runtime};
+use vendetta_provision_docker::Runtime;
+pub use vendetta_vm::backend::{GUEST_TARGET, HOST_TARGET, IMAGE_USER as IMAGE_USER_NAME};
 use vendetta_vm::{
+    backend::{self, Backend, Holding, ONCE_MEMORY},
     budget::Budget,
     disk,
     image::{self, Base, Images},
@@ -42,14 +43,6 @@ use vendetta_vm::{
 /// The image's user inside a sandbox: the sandbox image's `agent`, as
 /// rootless Podman maps it.
 pub const IMAGE_USER: (u32, u32) = (1000, 1000);
-/// The Dockerfile stage a sandbox VM's image is built from.
-pub const GUEST_TARGET: &str = "guest";
-/// The stage a host VM's image is built from.
-pub const HOST_TARGET: &str = "host";
-/// Its name: the guest stage runs as root, so its config names no user.
-pub const IMAGE_USER_NAME: &str = "agent";
-/// A throwaway run's RAM.
-const ONCE_MEMORY: u64 = 1 << 30;
 /// How long a guest powering off has before its VMM is stopped.
 const POWEROFF: Duration = Duration::from_secs(20);
 /// One probe of the guest agent.
@@ -199,170 +192,12 @@ impl<'a> Vms<'a> {
     }
 
     /// The container runtime that holds the images.
-    /// `{argv}`: the image runtime's build of the Dockerfile's `target` stage.
-    pub fn build_command(
-        &self,
-        target: &str,
-        tag: &str,
-        context: &std::path::Path,
-        args: &[(String, String)],
-    ) -> Result<Value> {
-        let images = self.images()?;
-        let mut arguments = images.build_arguments(tag, context, args);
-        arguments.splice(1..1, ["--target".to_owned(), target.to_owned()]);
-        Ok(json!(Argv {
-            argv: images.argv(arguments, false)
-        }))
-    }
-
     pub fn images(&self) -> Result<Runtime> {
-        let named = self.settings.images.trim();
-        let program = if named.contains('/') {
-            PathBuf::from(named)
-        } else {
-            find_on_path(named).with_context(|| format!("{named} is not on PATH ([vms] images)"))?
-        };
-        let file = program.file_name().unwrap_or_default().to_string_lossy();
-        let kind = if file.contains("docker") {
-            OciKind::Docker
-        } else {
-            OciKind::Podman
-        };
-        Ok(Runtime {
-            kind,
-            program,
-            ssh: None,
-        })
+        backend::images(&self.settings.images)
     }
 
     fn call(&self, request: Request) -> Result<Value> {
-        let null = || Value::Null;
-        Ok(match request {
-            // Enabled units start with the user's manager: nothing to set up.
-            Request::Setup { .. } => null(),
-            Request::ImageUser => json!(ImageUser {
-                uid: IMAGE_USER.0,
-                gid: IMAGE_USER.1
-            }),
-            Request::Describe => json!(Description {
-                os: "linux".into(),
-                arch: arch_name(std::env::consts::ARCH),
-                no_binds: true,
-                vm: Some(self.tools.support()),
-            }),
-            Request::Containers { names } => json!(self.containers(&names)?),
-            Request::Stats { running, sized } => json!(self.stats(&running, &sized)?),
-            Request::Create { spec } => {
-                self.create_sandbox(spec)?;
-                null()
-            }
-            Request::Start { name } => {
-                self.start(&name)?;
-                null()
-            }
-            Request::Stop { name } => {
-                self.stop(&name)?;
-                null()
-            }
-            Request::Remove { name, force } => {
-                self.remove(&name, force)?;
-                null()
-            }
-            Request::VolumeCreate { name, labels } => {
-                volume::create(
-                    &self.layout,
-                    &self.budget,
-                    &name,
-                    &labels,
-                    IMAGE_USER,
-                    volume::DEFAULT_SIZE,
-                )?;
-                null()
-            }
-            Request::Volume { name } => {
-                json!(volume::labels(&self.layout, &name)?.map(|labels| VolumeInfo { labels }))
-            }
-            Request::VolumeRemove { name } => {
-                let serial = volume::serial(&name);
-                for (vm, machine) in self.machines()? {
-                    ensure!(
-                        !machine.disks.iter().any(|disk| disk.serial == serial),
-                        "Volume {name} is in use by {vm}"
-                    );
-                }
-                volume::remove(&self.layout, &name)?;
-                null()
-            }
-            Request::ImageRemove { reference } => {
-                let images = self.images()?;
-                let found: Option<ImageInfo> = serde_json::from_value(images.call(
-                    Request::Image {
-                        reference: reference.clone(),
-                    },
-                    self.left(),
-                )?)?;
-                if let Some(found) = found {
-                    for (vm, machine) in self.machines()? {
-                        ensure!(machine.image != found.id, "{reference} is in use by {vm}");
-                    }
-                }
-                images.call(Request::ImageRemove { reference }, self.left())?;
-                image::prune(&self.layout)?;
-                null()
-            }
-            Request::RunOnce {
-                image,
-                entrypoint,
-                args,
-                binds,
-                volumes,
-                network,
-                user,
-            } if !volumes.is_empty() => {
-                json!(self.run_once(&image, entrypoint, args, &binds, &volumes, network, user)?)
-            }
-            request @ (Request::Image { .. }
-            | Request::ImageLabel { .. }
-            | Request::ImageTag { .. }
-            | Request::Images
-            | Request::RunOnce { .. }
-            | Request::PullCommand { .. }) => self.images()?.call(request, self.left())?,
-            // A sandbox VM boots the image's `guest` stage.
-            Request::BuildCommand { tag, context, args } => {
-                self.build_command(GUEST_TARGET, &tag, &context, &args)?
-            }
-            Request::SaveCommand { .. } | Request::LoadCommand => {
-                bail!("{NOT_SUPPORTED}: micro VM sandboxes run on this host only")
-            }
-            Request::Endpoint => json!(Endpoint { socket: None }),
-            Request::Exec {
-                name,
-                user,
-                workdir,
-                command,
-            } => {
-                let exec = self.exec(&name, user, workdir.as_deref(), None, command)?;
-                json!(self.run_exec(&exec, self.left())?)
-            }
-            Request::ExecCommand {
-                name,
-                user,
-                workdir,
-                command,
-                terminal,
-            } => {
-                let exec = self.exec(
-                    &name,
-                    user,
-                    workdir.as_deref(),
-                    terminal.map(|terminal| terminal.env),
-                    command,
-                )?;
-                json!(Argv {
-                    argv: exec.argv(&self.tools.this)
-                })
-            }
-        })
+        backend::call(self, request)
     }
 
     /// `exec`'s command line for `name`, as its default user unless named.
@@ -538,67 +373,6 @@ impl<'a> Vms<'a> {
         })
     }
 
-    /// `run_once` with volumes: in the running sandbox that has them at the
-    /// same paths, else in a throwaway VM, synced and removed after. An ext4
-    /// volume is never attached to two running VMs.
-    #[allow(clippy::too_many_arguments)]
-    fn run_once(
-        &self,
-        image: &str,
-        entrypoint: String,
-        args: Vec<String>,
-        binds: &[vendetta_provision::Bind],
-        volumes: &[Volume],
-        network: bool,
-        user: Option<String>,
-    ) -> Result<vendetta_provision::Ran> {
-        ensure!(
-            binds.is_empty(),
-            "{NOT_SUPPORTED}: a micro VM mounts nothing of this host's (binds)"
-        );
-        let mut command = vec![entrypoint];
-        command.extend(args);
-        let user = user.unwrap_or_else(|| IMAGE_USER_NAME.into());
-        let exec = |name: &str, user: &str, command: Vec<String>| Exec {
-            dir: self.dir.clone(),
-            name: name.to_owned(),
-            user: Some(user.to_owned()),
-            workdir: None,
-            env: Vec::new(),
-            tty: false,
-            command,
-        };
-        if let Some(name) = self.holder(volumes)? {
-            return self.run_exec(&exec(&name, &user, command), self.left());
-        }
-        let name = format!("vendetta-once-{}", std::process::id());
-        self.make(Made {
-            name: &name,
-            kind: Kind::Once,
-            image,
-            memory: ONCE_MEMORY,
-            cpus: 1,
-            volumes,
-            env: Vec::new(),
-            workdir: None,
-            pids: None,
-            labels: &[],
-            network,
-        })?;
-        let ran = self
-            .run_exec(&exec(&name, &user, command), self.left())
-            .and_then(|ran| {
-                // What it wrote reaches the volumes' files before the VM goes.
-                self.run_exec(&exec(&name, "root", vec!["sync".into()]), self.left())?
-                    .checked("Syncing the volumes")?;
-                Ok(ran)
-            });
-        let removed = self.destroy(&name);
-        let ran = ran?;
-        removed?;
-        Ok(ran)
-    }
-
     /// Every VM in the folder, of any kind, by name.
     fn machines(&self) -> Result<Vec<(String, Machine)>> {
         let mut machines = Vec::new();
@@ -606,50 +380,6 @@ impl<'a> Vms<'a> {
             machines.extend(Machine::all(&self.layout, kind)?);
         }
         Ok(machines)
-    }
-
-    /// The running VM that has all of `volumes` at their paths; none when
-    /// none has any. One with some of them, or one elsewhere, refuses.
-    fn holder(&self, volumes: &[Volume]) -> Result<Option<String>> {
-        let mut holders = Vec::new();
-        for kind in [Kind::Sandbox, Kind::Once] {
-            holders.extend(Machine::all(&self.layout, kind)?);
-        }
-        let names: Vec<String> = holders.iter().map(|(name, _)| name.clone()).collect();
-        let units = self.tools.systemd().units(&names)?;
-        for (name, machine) in holders {
-            if units.get(&name).map(|unit| unit.status) == Some(Status::Stopped)
-                || !units.contains_key(&name)
-            {
-                continue;
-            }
-            let held = |wanted: &Volume| {
-                let serial = volume::serial(&wanted.volume);
-                machine.disks.iter().any(|disk| disk.serial == serial)
-            };
-            let shared: Vec<&Volume> = volumes.iter().filter(|wanted| held(wanted)).collect();
-            if shared.is_empty() {
-                continue;
-            }
-            for wanted in &shared {
-                let serial = volume::serial(&wanted.volume);
-                ensure!(
-                    machine
-                        .seed
-                        .volumes
-                        .iter()
-                        .any(|mount| mount.serial == serial && mount.path == wanted.path),
-                    "{} is in use by {name}, mounted elsewhere: stop it first",
-                    wanted.volume
-                );
-            }
-            ensure!(
-                shared.len() == volumes.len(),
-                "{name} has some of these volumes: stop it first"
-            );
-            return Ok(Some(name));
-        }
-        Ok(None)
     }
 
     /// At least one, at most this host's.
@@ -858,6 +588,151 @@ impl<'a> Vms<'a> {
             machine::remove_runtime(&machine)?;
         }
         disk::remove(&self.layout, name)
+    }
+}
+
+impl Backend for Vms<'_> {
+    const WHAT: &'static str = "a micro VM";
+    const STAYS: &'static str = "micro VM sandboxes run on this host only";
+
+    fn left(&self) -> Duration {
+        Vms::left(self)
+    }
+    fn layout(&self) -> &Layout {
+        &self.layout
+    }
+    fn budget(&self) -> &Budget {
+        &self.budget
+    }
+    fn images(&self) -> Result<Runtime> {
+        Vms::images(self)
+    }
+    // Enabled units start with the user's manager: nothing to set up.
+    fn setup(&self, _person: bool) -> Result<()> {
+        Ok(())
+    }
+    fn image_user(&self) -> Result<(u32, u32)> {
+        Ok(IMAGE_USER)
+    }
+    fn support(&self) -> VmSupport {
+        self.tools.support()
+    }
+    fn containers(&self, names: &[String]) -> Result<BTreeMap<String, Container>> {
+        Vms::containers(self, names)
+    }
+    fn stats(&self, running: &[String], sized: &[String]) -> Result<BTreeMap<String, Stats>> {
+        Vms::stats(self, running, sized)
+    }
+    fn create(&self, spec: Spec) -> Result<()> {
+        self.create_sandbox(spec)
+    }
+    fn start(&self, name: &str) -> Result<()> {
+        Vms::start(self, name)
+    }
+    fn stop(&self, name: &str) -> Result<()> {
+        Vms::stop(self, name)
+    }
+    fn remove(&self, name: &str, force: bool) -> Result<()> {
+        Vms::remove(self, name, force)
+    }
+    fn using_volume(&self, name: &str) -> Result<Option<String>> {
+        let serial = volume::serial(name);
+        Ok(self
+            .machines()?
+            .into_iter()
+            .find(|(_, machine)| machine.disks.iter().any(|disk| disk.serial == serial))
+            .map(|(vm, _)| vm))
+    }
+    fn using_image(&self, id: &str) -> Result<Option<String>> {
+        Ok(self
+            .machines()?
+            .into_iter()
+            .find(|(_, machine)| machine.image == id)
+            .map(|(vm, _)| vm))
+    }
+    fn holdings(&self) -> Result<Vec<Holding>> {
+        let mut machines = Vec::new();
+        for kind in [Kind::Sandbox, Kind::Once] {
+            machines.extend(Machine::all(&self.layout, kind)?);
+        }
+        let names: Vec<String> = machines.iter().map(|(name, _)| name.clone()).collect();
+        let units = self.tools.systemd().units(&names)?;
+        Ok(machines
+            .into_iter()
+            .filter(|(name, _)| {
+                units
+                    .get(name)
+                    .is_some_and(|unit| unit.status != Status::Stopped)
+            })
+            .map(|(name, machine)| Holding {
+                serials: machine.disks.into_iter().map(|disk| disk.serial).collect(),
+                mounts: machine.seed.volumes,
+                name,
+            })
+            .collect())
+    }
+    fn exec(
+        &self,
+        name: &str,
+        user: Option<String>,
+        workdir: Option<&Path>,
+        command: Vec<String>,
+    ) -> Result<vendetta_provision::Ran> {
+        let exec = Vms::exec(self, name, user, workdir, None, command)?;
+        self.run_exec(&exec, Vms::left(self))
+    }
+    fn exec_command(
+        &self,
+        name: &str,
+        user: Option<String>,
+        workdir: Option<&Path>,
+        terminal: Option<vendetta_provision::Terminal>,
+        command: Vec<String>,
+    ) -> Result<Vec<String>> {
+        let exec = Vms::exec(
+            self,
+            name,
+            user,
+            workdir,
+            terminal.map(|terminal| terminal.env),
+            command,
+        )?;
+        Ok(exec.argv(&self.tools.this))
+    }
+    fn make_once(&self, name: &str, image: &str, volumes: &[Volume], network: bool) -> Result<()> {
+        self.make(Made {
+            name,
+            kind: Kind::Once,
+            image,
+            memory: ONCE_MEMORY,
+            cpus: 1,
+            volumes,
+            env: Vec::new(),
+            workdir: None,
+            pids: None,
+            labels: &[],
+            network,
+        })
+    }
+    fn run_as(
+        &self,
+        name: &str,
+        user: &str,
+        command: Vec<String>,
+    ) -> Result<vendetta_provision::Ran> {
+        let exec = Exec {
+            dir: self.dir.clone(),
+            name: name.to_owned(),
+            user: Some(user.to_owned()),
+            workdir: None,
+            env: Vec::new(),
+            tty: false,
+            command,
+        };
+        self.run_exec(&exec, Vms::left(self))
+    }
+    fn destroy_once(&self, name: &str) -> Result<()> {
+        self.destroy(name)
     }
 }
 

@@ -10,7 +10,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use vendetta_provision::{Call, Provisioner, Request, Status, host::HostCall};
-use vendetta_vm::{layout::Layout, seed::Seed};
+use vendetta_vm::{backend::Backend, layout::Layout, seed::Seed};
 
 /// A stand-in `systemctl`: records each argv in `calls`, answers `show`
 /// with `show.txt` (its `UnitPath` with `unitpath.txt`), and every other
@@ -552,26 +552,29 @@ fn a_run_with_volumes_goes_to_the_running_vm_holding_them_at_their_paths_or_none
     };
     let claude = volume("vendetta-groceries-claude", "/home/agent/.claude");
     assert_eq!(
-        vms.holder(std::slice::from_ref(&claude))
+        vendetta_vm::backend::holder(vms.holdings().unwrap(), std::slice::from_ref(&claude))
             .unwrap()
             .as_deref(),
         Some("sand")
     );
     let elsewhere = volume("vendetta-groceries-claude", "/mnt");
     assert!(
-        vms.holder(&[elsewhere])
+        vendetta_vm::backend::holder(vms.holdings().unwrap(), &[elsewhere])
             .unwrap_err()
             .to_string()
             .contains("mounted elsewhere")
     );
     let other = volume("vendetta-groceries-state", "/state");
     assert!(
-        vms.holder(&[claude, other.clone()])
+        vendetta_vm::backend::holder(vms.holdings().unwrap(), &[claude, other.clone()])
             .unwrap_err()
             .to_string()
             .contains("some of these volumes")
     );
-    assert_eq!(vms.holder(&[other]).unwrap(), None);
+    assert_eq!(
+        vendetta_vm::backend::holder(vms.holdings().unwrap(), &[other]).unwrap(),
+        None
+    );
     // Stopped, it holds nothing: a throwaway VM may take the volume.
     std::fs::write(
         folder.path().join("show.txt"),
@@ -579,7 +582,10 @@ fn a_run_with_volumes_goes_to_the_running_vm_holding_them_at_their_paths_or_none
     )
     .unwrap();
     let claude = volume("vendetta-groceries-claude", "/home/agent/.claude");
-    assert_eq!(vms.holder(&[claude]).unwrap(), None);
+    assert_eq!(
+        vendetta_vm::backend::holder(vms.holdings().unwrap(), &[claude]).unwrap(),
+        None
+    );
 }
 
 #[test]

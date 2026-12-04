@@ -5055,6 +5055,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "vendetta-provision",
+ "vendetta-provision-docker",
 ]
 
 [[package]]
