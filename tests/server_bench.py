@@ -10,7 +10,7 @@ snapshot, actions and reconnects; then, with one app connected, the worker tree'
 memory and launches while idle and while agents run, how long a finished reply takes to
 reach the app, and what each app frame type cost on the wire.
 
-Usage, after cargo build --release --locked:
+Usage, after cargo build --profile itest --locked (or --release, naming target/release):
     python3 tests/server_bench.py [BINARY_DIR] [--agents N] [--history N] [--running N]
                                   [--managed N] [--seconds S] [--no-extra] [--keep]
                                   [--prose] [--claude-records N] [--peer] [--scan-ms MS]
@@ -64,6 +64,7 @@ import zlib
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 from app_transport import Client as BaseClient, wait_for, free_port  # noqa: E402
+from fixtures import build  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 BOOT = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
@@ -409,7 +410,7 @@ def main():
                              "needs binaries with symbols, such as the itest build")
     args = parser.parse_args()
     if args.bin is None:
-        args.bin = ROOT / 'target/release'
+        args.bin = build.BIN
     binary = (args.bin / 'vendetta').resolve(strict=True)
     plugin = (args.bin / 'vendetta-app').resolve(strict=True)
     root = Path(tempfile.mkdtemp(prefix='mxperf-'))
