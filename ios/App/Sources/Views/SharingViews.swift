@@ -629,6 +629,11 @@ struct NewSandboxProjectSheet: View {
     @State private var refused: String?
     /// A `new_project` source whose projects are being picked from.
     @State private var picking: UiContribution?
+    /// The runtime it runs on, one `runtimes` lists; "" until they are read.
+    @State private var runtime = ""
+    @State private var cpus = 2
+    @State private var memoryGB = 2
+    @State private var diskGB = 20
 
     var body: some View {
         NavigationStack {
@@ -669,6 +674,8 @@ struct NewSandboxProjectSheet: View {
             .task {
                 if model.sandboxHosts[""] == nil { await model.refreshSandboxProjects() }
                 if model.state.admin { await model.refreshPeople() }
+                await model.refreshSandboxRuntimes()
+                if runtime.isEmpty { runtime = model.sandboxRuntimes?.initial?.runtime ?? "" }
             }
             .sheet(item: $picking) { offer in
                 SourceItemsPicker(source: offer) { item in
@@ -770,6 +777,10 @@ struct NewSandboxProjectSheet: View {
                 Text(host.isEmpty ? "Its sandbox runs on this host." : "Its sandbox runs on the host \(host), over SSH.")
             }
         }
+        // Container, VM, or Micro VM, on this host and for one's own only.
+        if let runtimes = offeredRuntimes {
+            SandboxRuntimeSection(runtimes: runtimes, runtime: $runtime, cpus: $cpus, memoryGB: $memoryGB, diskGB: $diskGB)
+        }
         // Each `new_project` source, beside the URL: this person's own projects only.
         let sources = model.uiSlot("new_project").filter { if case .action = $0.on { true } else { false } }
         if folder == nil, person.isEmpty, source != .existing, !sources.isEmpty {
@@ -796,6 +807,19 @@ struct NewSandboxProjectSheet: View {
         }
     }
 
+    /// The runtimes to choose from: one's own project on this host, outside Simple mode, where a VM runtime is listed.
+    private var offeredRuntimes: SandboxRuntimes? {
+        guard !model.simple, person.isEmpty, host.isEmpty, let runtimes = model.sandboxRuntimes, runtimes.offersVMs else { return nil }
+        return runtimes
+    }
+
+    /// The runtime and VM size Create sends: none unless the choice shows.
+    private var chosenRuntime: (runtime: String?, size: VmSize?) {
+        guard let runtimes = offeredRuntimes, let picked = runtimes.available.first(where: { $0.runtime == runtime }) else { return (nil, nil) }
+        guard picked.isVM, let defaults = picked.defaults else { return (picked.runtime, nil) }
+        return (picked.runtime, VmSize.chosen(cpus: cpus, memoryGB: memoryGB, diskGB: diskGB, defaults: defaults))
+    }
+
     private var chosen: ProjectSource? {
         func clean(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
         switch source {
@@ -813,12 +837,13 @@ struct NewSandboxProjectSheet: View {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         sent = from
         starting = true
+        let (runtime, size) = chosenRuntime
         Task {
             defer { starting = false }
             switch await model.startJob(
                 .createProject(
                     person: person.isEmpty ? nil : person, from: from, makeGit: makeGit,
-                    host: person.isEmpty && !host.isEmpty ? host : nil), inline: true)
+                    host: person.isEmpty && !host.isEmpty ? host : nil, runtime: runtime, size: size), inline: true)
             {
             case .done(let value): job = startedJob(value) ?? ""
             case .refused(_, let refusal) where refusal == .notGit: askGit = true

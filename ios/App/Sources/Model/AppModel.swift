@@ -38,6 +38,10 @@ enum Route: Hashable {
     case providerItems(plugin: String, page: String, node: String)
     /// A plugin's page, such as the dashboard plugin's Overview.
     case plugin(plugin: String, page: String)
+    /// The fleet's workers and the hosts they made.
+    case hosts
+    /// A host a fleet worker made: `at` that worker's name, nil for the one the app is relayed through.
+    case madeHost(at: String?, name: String)
 
     /// A compact form for scene storage and links: `topic/<id>`, `root`, `tasks`, `settings`.
     var path: String {
@@ -61,6 +65,9 @@ enum Route: Hashable {
         case .homePins: return "home-pins"
         case .providerItems(let plugin, let page, let node): return "items/\(plugin)/\(page)/\(node)"
         case .plugin(let plugin, let page): return "p/\(plugin)/\(page)"
+        case .hosts: return "hosts"
+        case .madeHost(let at?, let name): return "hosts/\(at)/\(name)"
+        case .madeHost(nil, let name): return "hosts/\(name)"
         }
     }
 
@@ -87,6 +94,11 @@ enum Route: Hashable {
         case "everyone": self = .everyone
         case "connections": self = .connections
         case "home-pins": self = .homePins
+        case "hosts" where parts.count == 2:
+            let rest = parts[1].split(separator: "/").map(String.init)
+            guard (1...2).contains(rest.count), !rest.contains(where: \.isEmpty) else { return nil }
+            self = .madeHost(at: rest.count == 2 ? rest[0] : nil, name: rest.last!)
+        case "hosts": self = .hosts
         case "items" where parts.count == 2:
             let rest = parts[1].split(separator: "/", maxSplits: 2).map(String.init)
             guard rest.count == 3, !rest.contains(where: \.isEmpty) else { return nil }
@@ -404,6 +416,14 @@ final class AppModel {
     var sandboxProjectsError: [String: String] = [:]
     /// The SSH hosts a new sandbox project can run on, by person as `sandboxProjects`.
     var sandboxHosts: [String: [WireSandboxHost]] = [:]
+    /// What a new sandbox project of this person's can run on, as last read.
+    var sandboxRuntimes: SandboxRuntimes?
+    /// The fleet's workers with the hosts each can make and made, as Hosts last read them.
+    var fleetHosts: [FleetHostsWorker] = []
+    var fleetHostsRead = false
+    /// Other workers' jobs, by worker name, while one started from here runs.
+    var remoteJobs: [String: Jobs] = [:]
+    @ObservationIgnored var followingJobs: [String: Task<Void, Never>] = [:]
     /// Shares being changed, left, or made, by ID (or `topic:`/`project:` for a new one).
     var sharingBusy: Set<String> = []
     /// Who else sees each shared chat, as `notes people` last listed them: what @ offers first.
@@ -917,6 +937,11 @@ final class AppModel {
 
     /// The worker a chat's agent runs on, by name, while the coordinator has more than one;
     /// in a project whose chats all run on one, its header says it instead.
+    /// The coordinator's workers by name, each with whether it hears it; none off a coordinator.
+    var fleetWorkerNames: [(name: String, linked: Bool)] {
+        knownWorkerNames.map { (name: $0.value, linked: workerLinks[$0.key] ?? false) }.sorted { $0.name < $1.name }
+    }
+
     func workerName(_ topic: Topic) -> String? {
         guard onWorkers, let worker = worker(of: topic) else { return nil }
         // Master heads the list, outside its project's section.
@@ -1347,8 +1372,10 @@ final class AppModel {
                 // Sandbox projects are reread as a job to make, remove, or recreate one starts and ends,
                 // so home shows a new one building, then ready.
                 let changed = jobs.changedProjects(since: self.jobs)
+                let hostsChanged = jobs.hostJobsChanged(since: self.jobs)
                 self.jobs = jobs
                 for person in changed { Task { await refreshSandboxProjects(person: person) } }
+                if hostsChanged && fleetHostsRead { Task { await refreshFleetHosts() } }
             case .sandboxesChanged:
                 // Each list shown is read again: a recreated sandbox reads running once it does.
                 for person in sandboxProjects.keys {

@@ -84,6 +84,23 @@ struct SettingsView: View {
             .quietSettingsRow()
             note("Pages and apps you put on the Home Screen, which the Vendetta widget opens.")
 
+            // The admin's fleet: hosts its workers make as VMs.
+            if model.state.admin && !model.simple {
+                SectionLabel(title: "Fleet").quietSettingsRow(separator: false)
+                NavigationLink(value: Route.hosts) {
+                    HStack(spacing: 8) {
+                        SettingsLabel("Hosts", symbol: "server.rack", color: .indigo)
+                        Spacer(minLength: 0)
+                        if model.madeHostCount > 0 {
+                            Text("\(model.madeHostCount)").font(Quiet.Fonts.figure).foregroundStyle(Quiet.muted)
+                        }
+                    }
+                }
+                .accessibilityIdentifier("settings-hosts")
+                .quietSettingsRow()
+                note("Computers the fleet's workers make as VMs, each with its own worker.")
+            }
+
             SectionLabel(title: "Look").quietSettingsRow(separator: false)
             Picker(selection: $appearance) {
                 ForEach(Appearance.allCases) { Text($0.title).tag($0) }

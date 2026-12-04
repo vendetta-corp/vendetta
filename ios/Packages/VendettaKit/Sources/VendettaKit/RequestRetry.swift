@@ -14,8 +14,9 @@ public enum RequestRetry {
         "sharing": ["sources", "search"],
         "shares": ["list"],
         "notes": ["people"],
-        "projects": ["list"],
+        "projects": ["list", "runtimes"],
         "jobs": ["list"],
+        "hosts": ["options", "list"],
         "page": ["open", "load"],
     ]
 
