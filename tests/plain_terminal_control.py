@@ -170,8 +170,9 @@ def main():
                      'history did not list the live agent outside tmux:\n' + capture())
             assert '(exited)' not in capture(), capture()
             subprocess.run([*screen, 'send-keys', '-t', '=0:', 'Down'], env=env, check=True)
-            wait_for(lambda: f'Runs outside tmux · codex · pid {pid}' in capture(),
-                     'chooser preview did not describe the agent outside tmux:\n' + capture())
+            # In no pane, the preview is its chat, saying why.
+            wait_for(lambda: f'Runs outside tmux · pid {pid}' in capture(),
+                     lambda: 'chooser preview did not describe the agent outside tmux:\n' + capture())
             # R on the agent's row names its conversation through the worker.
             keys = lambda *names: subprocess.run([*screen, 'send-keys', '-t', '=0:', *names], env=env, check=True)
             keys('R')
