@@ -1,14 +1,10 @@
 //! The web client's bindings (`web/src/kit/rust.ts` loads them), where a core
 //! function cannot be exported as it is. Structured results go out as JSON
 //! text; offsets into text count UTF-16 units, as JavaScript strings do.
+use crate::exports::{cue_edit, name_of, strs, wire_name};
 use crate::{commands, markdown, mentions};
 use std::fmt::Write;
 use wasm_bindgen::prelude::*;
-
-#[wasm_bindgen(js_name = kitVersion)]
-pub fn kit_version() -> String {
-    crate::version().to_owned()
-}
 
 /// Words and limits both apps show as they are (`constants`), as JSON.
 #[wasm_bindgen(js_name = kitConstants)]
@@ -41,27 +37,12 @@ pub fn update_label(provider: &str, running: &str) -> String {
     )
 }
 
-#[wasm_bindgen(js_name = restartOffersForce)]
-pub fn restart_offers_force(message: &str) -> bool {
-    crate::restart::offers_force(message)
-}
-
-#[wasm_bindgen(js_name = forceRestartPrompt)]
-pub fn force_restart_prompt() -> String {
-    crate::restart::FORCE_RESTART_PROMPT.into()
-}
-
 /// A chat's Stop control, as JSON (`stop::stop_control`); a negative
 /// `stopping_ms` is none.
 #[wasm_bindgen(js_name = stopControl)]
 pub fn stop_control(stopping_ms: f64, now_ms: f64) -> String {
     let stopping = (stopping_ms >= 0.0).then_some(stopping_ms as i64);
     serde_json::to_string(&crate::stop::stop_control(stopping, now_ms as i64)).unwrap_or_default()
-}
-
-#[wasm_bindgen(js_name = projectColorName)]
-pub fn project_color_name(color: u32) -> String {
-    crate::colors::project_color_name(color).to_owned()
 }
 
 /// One tool-call line (`⏺ Bash(cargo test)`) as `[name, detail?]`; none for any other line.
@@ -83,28 +64,6 @@ pub fn approval_card(approval: &str) -> Option<String> {
     serde_json::to_string(&crate::approval::card(&approval)).ok()
 }
 
-/// How a question or approval can still be answered, or why not, from its
-/// wire `answerable` JSON; none while it can be answered now.
-#[wasm_bindgen(js_name = answerableNote)]
-pub fn answerable_note(answerable: &str) -> Option<String> {
-    let answerable = serde_json::from_str(answerable).ok()?;
-    crate::approval::answerable_note(Some(&answerable))
-}
-
-/// Whether a question's or approval's buttons show, from its wire `answerable`
-/// JSON (none when it has none) and the chat's share: `linked` in another
-/// person's chat, undefined in one's own.
-#[wasm_bindgen(js_name = questionShowsButtons)]
-pub fn question_shows_buttons(
-    has_buttons: bool,
-    answerable: Option<String>,
-    shared: Option<bool>,
-    approval: bool,
-) -> bool {
-    let answerable = answerable.and_then(|json| serde_json::from_str(&json).ok());
-    crate::question::shows_buttons(has_buttons, answerable.as_ref(), shared, approval)
-}
-
 /// Where each message sits among the approvals next to it: `none`, `alone`,
 /// `first`, `middle`, or `last`; the flags say which are approvals (1).
 #[wasm_bindgen(js_name = approvalGroupPlaces)]
@@ -119,17 +78,6 @@ pub fn approval_group_places(approvals: &[u8]) -> Vec<String> {
                 .unwrap_or_default()
         })
         .collect()
-}
-
-#[wasm_bindgen(js_name = mentionTyping)]
-pub fn mention_typing(text: &str) -> Option<String> {
-    mentions::typing(text).map(str::to_owned)
-}
-
-#[wasm_bindgen(js_name = mentionMatches)]
-pub fn mention_matches(fields: Vec<String>, term: &str) -> bool {
-    let fields: Vec<&str> = fields.iter().map(String::as_str).collect();
-    mentions::matches(&fields, term)
 }
 
 /// The indexes of the mentions the text names; `kinds`, `ids`, and `names` run in parallel.
@@ -150,67 +98,6 @@ pub fn mention_references(
         .into_iter()
         .map(|index| index as u32)
         .collect()
-}
-
-/// What the composer says while a message in a shared chat names a person.
-#[wasm_bindgen(js_name = noteWarning)]
-pub fn note_warning() -> String {
-    mentions::NOTE_WARNING.to_owned()
-}
-
-/// The people of a shared chat a message names, as indexes into `names`.
-#[wasm_bindgen(js_name = notePeopleNamed)]
-pub fn note_people_named(text: &str, names: Vec<String>) -> Vec<u32> {
-    let names: Vec<&str> = names.iter().map(String::as_str).collect();
-    mentions::people_named(text, &names)
-        .into_iter()
-        .map(|index| index as u32)
-        .collect()
-}
-
-/// A note's heading, from its `note` JSON: "Ana to you".
-#[wasm_bindgen(js_name = noteHeading)]
-pub fn note_heading(note: &str) -> String {
-    serde_json::from_str::<vendetta_app_wire::Note>(note)
-        .map(|note| mentions::heading(&note))
-        .unwrap_or_default()
-}
-
-/// An owner message's text as shown and its mention links, as JSON
-/// `{text, mentions}`; null when it has no references block.
-#[wasm_bindgen(js_name = mentionShown)]
-pub fn mention_shown(text: &str) -> Option<String> {
-    mentions::shown(text)
-        .map(|(text, links)| serde_json::json!({"text": text, "mentions": links}).to_string())
-}
-
-/// A team update as the apps show it, as Markdown; null when the text is not one.
-/// What a member's tag reads after its glyph (crate::team::member_names).
-#[wasm_bindgen(js_name = teamMemberNames)]
-pub fn team_member_names(names: Vec<String>, also: bool, limit: usize) -> String {
-    crate::team::member_names(&names, also, limit)
-}
-
-/// What a member's tag says aloud.
-#[wasm_bindgen(js_name = teamMemberSpoken)]
-pub fn team_member_spoken(names: Vec<String>, also: bool) -> String {
-    crate::team::member_spoken(&names, also)
-}
-
-/// A name shortened as a team tag shortens it.
-#[wasm_bindgen(js_name = teamShortened)]
-pub fn team_shortened(name: &str, limit: usize) -> String {
-    crate::team::shortened(name, limit)
-}
-
-#[wasm_bindgen(js_name = slashTyping)]
-pub fn slash_typing(text: &str) -> Option<String> {
-    commands::typing(text).map(str::to_owned)
-}
-
-#[wasm_bindgen(js_name = slashSourceLabel)]
-pub fn slash_source_label(source: &str) -> Option<String> {
-    commands::source_label(source).map(str::to_owned)
 }
 
 fn utf16(text: &str, byte: usize) -> usize {
@@ -263,16 +150,6 @@ fn mark_rect(v: &[f64]) -> marks::MarkRect {
         w: v[2],
         h: v[3],
     }
-}
-
-#[wasm_bindgen(js_name = markNoteLength)]
-pub fn mark_note_length(note: &str) -> u32 {
-    marks::note_length(note) as u32
-}
-
-#[wasm_bindgen(js_name = markFitted)]
-pub fn mark_fitted(note: &str) -> String {
-    marks::fitted(note).to_owned()
 }
 
 #[wasm_bindgen(js_name = markRectClamped)]
@@ -379,43 +256,7 @@ pub fn video_frame_play_start(time: f64, duration: f64, duration_ms: Option<f64>
 
 // MARK: Names, sharing, and providers.
 
-use crate::{names, providers};
-
-fn strs(list: &[String]) -> Vec<&str> {
-    list.iter().map(String::as_str).collect()
-}
-
-#[wasm_bindgen(js_name = displayNameProblem)]
-pub fn display_name_problem(name: &str) -> Option<String> {
-    names::display_name_problem(name).map(str::to_owned)
-}
-
-#[wasm_bindgen(js_name = instanceNameProblem)]
-pub fn instance_name_problem(name: &str) -> Option<String> {
-    names::instance_name_problem(name).map(str::to_owned)
-}
-
-#[wasm_bindgen(js_name = sharedWith)]
-pub fn shared_with(list: Vec<String>) -> Option<String> {
-    names::shared_with(&strs(&list))
-}
-
-#[wasm_bindgen(js_name = providerStatusLine)]
-pub fn provider_status_line(
-    status: &str,
-    account: Option<String>,
-    detail: Option<String>,
-) -> String {
-    providers::status_line(status, account.as_deref(), detail.as_deref())
-}
-
-#[wasm_bindgen(js_name = providerButtons)]
-pub fn provider_buttons(origin: &str, actions: Vec<String>, showing_flow: bool) -> Vec<String> {
-    providers::buttons(origin, &strs(&actions), showing_flow)
-        .into_iter()
-        .map(str::to_owned)
-        .collect()
-}
+use crate::providers;
 
 /// `[kind, code, url, label, placeholder, help_url]`, empty strings for none.
 #[wasm_bindgen(js_name = providerFlow)]
@@ -465,16 +306,6 @@ pub fn provider_flow(
 #[wasm_bindgen(js_name = providerExpiry)]
 pub fn provider_expiry(expires_ms: Option<f64>, now_ms: f64) -> Option<String> {
     providers::expiry(expires_ms.map(|ms| ms as i64), now_ms)
-}
-
-#[wasm_bindgen(js_name = providerEntryStatus)]
-pub fn provider_entry_status(status: &str) -> Option<String> {
-    providers::entry_status(status).map(str::to_owned)
-}
-
-#[wasm_bindgen(js_name = providerEntryDetail)]
-pub fn provider_entry_detail(status: &str, detail: Option<String>) -> Option<String> {
-    providers::entry_detail(status, detail.as_deref()).map(str::to_owned)
 }
 
 /// For each row, the index of its group (`-1` when the query leaves it out);
@@ -528,25 +359,6 @@ pub fn timer_elapsed(ends_ms: f64, now_ms: f64, start_ms: f64) -> f64 {
     crate::models::timer_elapsed(ends_ms as i64, now_ms as i64, start_ms as i64)
 }
 
-fn named<T: serde::de::DeserializeOwned>(name: &str) -> Option<T> {
-    serde_json::from_value(serde_json::Value::from(name)).ok()
-}
-
-fn name_of<T: serde::Serialize>(value: &T) -> String {
-    serde_json::to_value(value)
-        .ok()
-        .and_then(|v| v.as_str().map(str::to_owned))
-        .unwrap_or_default()
-}
-
-/// An alert sound's name as settings show it; `sound` as the wire names it.
-#[wasm_bindgen(js_name = alertLabel)]
-pub fn alert_label(sound: &str) -> String {
-    named(sound).map_or_else(String::new, |sound| {
-        crate::models::alert_label(sound).to_owned()
-    })
-}
-
 /// The sound an agent's alert makes when it arrives live at `now_ms`, as
 /// the wire names it: within a minute of when it was due, never as history.
 #[wasm_bindgen(js_name = messageLiveAlert)]
@@ -558,17 +370,11 @@ pub fn message_live_alert(
     timer_ends_ms: Option<f64>,
     now_ms: f64,
 ) -> Option<String> {
-    let from = named(from)?;
-    let alert = alert.as_deref().and_then(named);
+    let from = wire_name(from)?;
+    let alert = alert.as_deref().and_then(wire_name);
     let ends = timer_ends_ms.map(|ms| ms as i64);
     crate::models::live_alert(from, history, alert, ts as i64, ends, now_ms as i64)
         .map(|sound| name_of(&sound))
-}
-
-/// Whether a chat in `state` needs the owner: an approval or a question.
-#[wasm_bindgen(js_name = agentNeedsAttention)]
-pub fn agent_needs_attention(state: &str) -> bool {
-    crate::models::AgentState::parse(state).needs_attention()
 }
 
 /// The lead, then the sender's name when there is one.
@@ -576,12 +382,6 @@ pub fn agent_needs_attention(state: &str) -> bool {
 pub fn origin_label(kind: &str, name: Option<String>) -> Vec<String> {
     let (lead, name) = crate::models::origin_label(&crate::models::origin(kind, name));
     std::iter::once(lead).chain(name).collect()
-}
-
-/// The origin's label as one line, for screen readers and quotes.
-#[wasm_bindgen(js_name = originTitle)]
-pub fn origin_title(kind: &str, name: Option<String>) -> String {
-    crate::models::origin_title(&crate::models::origin(kind, name))
 }
 
 /// Each step's words then status, flattened: `[title, status, title, status, …]`.
@@ -603,41 +403,6 @@ pub fn sharing_job_steps(
             ]
         })
         .collect()
-}
-
-#[wasm_bindgen(js_name = sharingInstanceStatus)]
-pub fn sharing_instance_status(
-    worker_running: bool,
-    linked: bool,
-    current: bool,
-    state: &str,
-) -> String {
-    crate::sharing::instance_status(worker_running, linked, current, state)
-}
-
-#[wasm_bindgen(js_name = sandboxStateLabel)]
-pub fn sandbox_state_label(state: &str) -> String {
-    crate::sharing::sandbox_project_state_label(state).to_owned()
-}
-
-#[wasm_bindgen(js_name = sandboxChangeLabel)]
-pub fn sandbox_change_label(change: &str) -> String {
-    crate::sharing::sandbox_change_label(change).to_owned()
-}
-
-#[wasm_bindgen(js_name = sandboxShownError)]
-pub fn sandbox_shown_error(
-    state: &str,
-    error: Option<String>,
-    change: Option<String>,
-) -> Option<String> {
-    crate::sharing::sandbox_shown_error(state, error.as_deref(), change.as_deref())
-        .map(str::to_owned)
-}
-
-#[wasm_bindgen(js_name = sandboxFolderName)]
-pub fn sandbox_folder_name(path: &str) -> String {
-    crate::sharing::folder_name(path).to_owned()
 }
 
 #[wasm_bindgen(js_name = sharingPlainJobFailure)]
@@ -704,15 +469,6 @@ pub fn subtitle_added_hint(text: &str, cues: &str) -> Option<String> {
     crate::subtitles::added_hint(text, &cues).map(hint_json)
 }
 
-#[wasm_bindgen(js_name = subtitleTrackTitle)]
-pub fn subtitle_track_title(label: &str, language: Option<String>) -> String {
-    crate::subtitles::track_title(label, language.as_deref())
-}
-
-fn cue_edit(edit: Option<String>) -> Option<vendetta_app_wire::CueEdit> {
-    serde_json::from_value(serde_json::Value::from(edit?)).ok()
-}
-
 /// `[edit, suggest]` (empty for none), or none when it changes nothing.
 #[wasm_bindgen(js_name = subtitleCueChange)]
 pub fn subtitle_cue_change(
@@ -722,13 +478,15 @@ pub fn subtitle_cue_change(
     note: &str,
     spoken: bool,
 ) -> Option<Vec<String>> {
-    crate::subtitles::cue_change(cue_edit(edit), cue_text, text, note, spoken).map(|change| {
-        let edit = change
-            .edit
-            .and_then(|edit| serde_json::to_value(edit).ok())
-            .and_then(|v| v.as_str().map(str::to_owned));
-        vec![edit.unwrap_or_default(), change.suggest.unwrap_or_default()]
-    })
+    crate::subtitles::cue_change(cue_edit(edit.as_deref()), cue_text, text, note, spoken).map(
+        |change| {
+            let edit = change
+                .edit
+                .and_then(|edit| serde_json::to_value(edit).ok())
+                .and_then(|v| v.as_str().map(str::to_owned));
+            vec![edit.unwrap_or_default(), change.suggest.unwrap_or_default()]
+        },
+    )
 }
 
 #[wasm_bindgen(js_name = subtitleCueProblem)]
@@ -747,12 +505,6 @@ pub fn subtitle_cue_problem(
     crate::subtitles::cue_problem(&mark, &blob, cues.as_deref(), spoken)
 }
 
-#[wasm_bindgen(js_name = subtitleSendProblem)]
-pub fn subtitle_send_problem(marks: &str, media: &str, cues: &str) -> Option<String> {
-    let (marks, media, cues) = crate::subtitles::read_send(marks, media, cues)?;
-    crate::subtitles::send_problem(&marks, &media, &cues)
-}
-
 #[wasm_bindgen(js_name = subtitleCueHeading)]
 pub fn subtitle_cue_heading(
     edit: Option<String>,
@@ -761,16 +513,12 @@ pub fn subtitle_cue_heading(
     at_ms: Option<f64>,
 ) -> String {
     let role = role.and_then(|role| serde_json::from_value(serde_json::Value::from(role)).ok());
-    crate::subtitles::cue_heading(cue_edit(edit), cue, role, at_ms.map(|ms| ms as i64))
-}
-
-#[wasm_bindgen(js_name = subtitleCueWords)]
-pub fn subtitle_cue_words(
-    edit: Option<String>,
-    current: Option<String>,
-    suggest: Option<String>,
-) -> Option<String> {
-    crate::subtitles::cue_words(cue_edit(edit), current.as_deref(), suggest.as_deref())
+    crate::subtitles::cue_heading(
+        cue_edit(edit.as_deref()),
+        cue,
+        role,
+        at_ms.map(|ms| ms as i64),
+    )
 }
 
 /// A `ProjectFile` as the wire has it, in JSON, to `files::FileView` in JSON.
@@ -783,23 +531,6 @@ pub fn file_view(harnesses: &str, file: &str) -> Option<String> {
         &file,
     ))
     .ok()
-}
-
-/// The most pressing of a project's files' needs (`trust`, `invalid`, `approval`).
-#[wasm_bindgen(js_name = filesMostPressing)]
-pub fn files_most_pressing(needs: Vec<String>) -> Option<String> {
-    let needs = needs
-        .iter()
-        .filter_map(|need| named::<crate::files::Need>(need));
-    crate::files::most_pressing(needs).map(|need| name_of(&need))
-}
-
-/// A file need's tag, then what a screen reader says of it.
-#[wasm_bindgen(js_name = fileNeedWords)]
-pub fn file_need_words(need: &str) -> Vec<String> {
-    named::<crate::files::Need>(need).map_or_else(Vec::new, |need| {
-        vec![need.tag().to_owned(), need.spoken().to_owned()]
-    })
 }
 
 /// A `FileSchedule` as the wire has it, in JSON: `[run, when, target]`;
@@ -828,32 +559,6 @@ pub fn declared_words(agent: &str) -> Vec<String> {
         crate::files::agent_detail(&agent),
         crate::files::agent_setup(&agent),
     ]
-}
-
-/// The harness ids a target (`new`, `reuse`, `session`) can start or prompt;
-/// `harnesses` is the snapshot's list, in JSON.
-#[wasm_bindgen(js_name = scheduleTargetProviders)]
-pub fn schedule_target_providers(harnesses: &str, target: &str) -> Vec<String> {
-    crate::schedules::target_providers(&crate::harnesses::read(harnesses), target)
-}
-
-/// `schedules` `list` read, as JSON: `{running, schedules}`, by title.
-#[wasm_bindgen(js_name = schedulesRead)]
-pub fn schedules_read(json: &str) -> String {
-    let value: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
-    let (running, list) = crate::schedules::status(&value);
-    serde_json::json!({"running": running, "schedules": list}).to_string()
-}
-
-#[wasm_bindgen(js_name = scheduleRunsRead)]
-pub fn schedule_runs_read(json: &str) -> String {
-    let value: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
-    serde_json::to_string(&crate::schedules::runs(&value)).unwrap_or_default()
-}
-
-#[wasm_bindgen(js_name = taskStatusLabel)]
-pub fn task_status_label(status: &str) -> String {
-    crate::tasks::status_label(status).to_owned()
 }
 
 /// The tasks' order; the lists run in parallel, a due time of NaN being none.
@@ -886,12 +591,6 @@ pub fn instant_parse(text: &str) -> Option<f64> {
 #[wasm_bindgen(js_name = instantStamp)]
 pub fn instant_stamp(ms: f64) -> String {
     crate::clock::stamp(ms as i64)
-}
-
-/// `harnesses` is the snapshot's list, in JSON.
-#[wasm_bindgen(js_name = wordsProviderName)]
-pub fn words_provider_name(harnesses: &str, provider: &str) -> String {
-    crate::words::provider_name(&crate::harnesses::read(harnesses), provider)
 }
 
 /// A chat as the list reads it, in the JSON `treeBuild` takes.
@@ -1173,11 +872,6 @@ pub fn page_reply(json: &str) -> String {
     serde_json::json!({"kind": kind, "index": index, "line": line}).to_string()
 }
 
-#[wasm_bindgen(js_name = pageWaitingText)]
-pub fn page_waiting_text(delivery: Option<String>, reason: Option<String>) -> String {
-    crate::pages::waiting_text(delivery.as_deref(), reason.as_deref())
-}
-
 /// Pinned projects and chats first: `{sections: [{id, title, rows}], ids,
 /// projects, chats}` in, with rows as `[[topic, depth], …]` and `ids` the
 /// chats' IDs by topic index; the sections arranged out, in the same shape.
@@ -1248,26 +942,6 @@ pub fn tree_arrange(json: &str) -> String {
 
 // MARK: Photo references and edits
 
-/// Of `photos`, the attachment numbers that are photos, those the text names.
-#[wasm_bindgen(js_name = photoReferences)]
-pub fn photo_references(text: &str, photos: Vec<u32>) -> Vec<u32> {
-    mentions::photo_references(text, &photos)
-}
-
-/// A message on its way with the references lines for the photos it names.
-#[wasm_bindgen(js_name = photoOutgoing)]
-pub fn photo_outgoing(text: &str, named: Vec<u32>, attachments: u32) -> String {
-    mentions::with_photo_references(text, &named, attachments as usize)
-}
-
-/// Shapes (JSON) after a quarter turn clockwise.
-#[wasm_bindgen(js_name = photoEditRotated)]
-pub fn photo_edit_rotated(shapes: &str) -> String {
-    crate::photo_edit::to_json(&crate::photo_edit::rotated(&crate::photo_edit::from_json(
-        shapes,
-    )))
-}
-
 /// Shapes (JSON) on the part a crop `[x, y, w, h]` keeps.
 #[wasm_bindgen(js_name = photoEditCropped)]
 pub fn photo_edit_cropped(shapes: &str, crop: &[f64], aspect: f64) -> String {
@@ -1299,19 +973,6 @@ pub fn photo_edit_arrow_head(
         .into_iter()
         .flatten()
         .collect()
-}
-
-#[wasm_bindgen(js_name = photoEditColors)]
-pub fn photo_edit_colors() -> Vec<String> {
-    crate::photo_edit::COLORS
-        .iter()
-        .map(|c| (*c).to_owned())
-        .collect()
-}
-
-#[wasm_bindgen(js_name = photoEditWidths)]
-pub fn photo_edit_widths() -> Vec<f64> {
-    crate::photo_edit::WIDTHS.to_vec()
 }
 
 /// The jump dialog's order, as `switcher::rank` gives it: `projects[i]` is

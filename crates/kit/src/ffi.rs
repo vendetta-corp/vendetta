@@ -1,13 +1,9 @@
 //! The iOS kit's bindings, through UniFFI (`KitFFI.swift` is generated from
 //! them), where a core function or type cannot be exported as it is. Offsets
 //! into text count UTF-8 bytes.
+use crate::exports::{cue_edit, name_of, strs, wire_name};
 use crate::subtitles::KitCue;
 use crate::{commands, fold, markdown, mentions};
-
-#[uniffi::export]
-pub fn kit_version() -> String {
-    crate::version().to_owned()
-}
 
 /// Words and limits both apps show as they are (`constants`).
 #[derive(uniffi::Record)]
@@ -43,18 +39,6 @@ pub fn update_label(provider: String, running: Option<String>) -> String {
     crate::restart::update_label(&provider, running.as_deref())
 }
 
-/// Whether a refused restart's message asks to offer Force restart.
-#[uniffi::export]
-pub fn restart_offers_force(message: String) -> bool {
-    crate::restart::offers_force(&message)
-}
-
-/// What Force restart asks before it runs.
-#[uniffi::export]
-pub fn force_restart_prompt() -> String {
-    crate::restart::FORCE_RESTART_PROMPT.into()
-}
-
 /// A chat's Stop control, from its topic's `stopping_ms` (`stop::stop_control`).
 #[uniffi::export]
 pub fn stop_control(stopping_ms: Option<i64>, now_ms: i64) -> crate::stop::KitStopControl {
@@ -67,11 +51,6 @@ pub fn stop_control(stopping_ms: Option<i64>, now_ms: i64) -> crate::stop::KitSt
 pub fn start_view(start: String, now_ms: i64) -> Option<crate::start::KitStartView> {
     let start = serde_json::from_str(&start).ok()?;
     Some(crate::start::start_view(&start, now_ms))
-}
-
-#[uniffi::export]
-pub fn project_color_name(color: u32) -> String {
-    crate::colors::project_color_name(color).to_owned()
 }
 
 /// One tool-call line's tool and what it was given.
@@ -101,28 +80,6 @@ pub fn approval_card(approval: String) -> Option<crate::approval::ApprovalCard> 
         .map(|approval| crate::approval::card(&approval))
 }
 
-/// How a question or approval can still be answered, or why not, from its
-/// wire `answerable` JSON; none while it can be answered now.
-#[uniffi::export]
-pub fn answerable_note(answerable: String) -> Option<String> {
-    let answerable = serde_json::from_str(&answerable).ok()?;
-    crate::approval::answerable_note(Some(&answerable))
-}
-
-/// Whether a question's or approval's buttons show, from its wire `answerable`
-/// JSON (none when it has none) and the chat's share: `linked` in another
-/// person's chat, none in one's own.
-#[uniffi::export]
-pub fn question_shows_buttons(
-    has_buttons: bool,
-    answerable: Option<String>,
-    shared: Option<bool>,
-    approval: bool,
-) -> bool {
-    let answerable = answerable.and_then(|json| serde_json::from_str(&json).ok());
-    crate::question::shows_buttons(has_buttons, answerable.as_ref(), shared, approval)
-}
-
 /// Where each message sits among the approvals next to it.
 #[uniffi::export]
 pub fn approval_group_places(approvals: Vec<bool>) -> Vec<crate::approval::GroupPlace> {
@@ -135,46 +92,12 @@ pub fn fold_matches(query: String, text: String) -> bool {
     fold::Matcher::new(&query).matches(&text)
 }
 
-#[uniffi::export]
-pub fn mention_typing(text: String) -> Option<String> {
-    mentions::typing(&text).map(str::to_owned)
-}
-
-#[uniffi::export]
-pub fn mention_matches(fields: Vec<String>, term: String) -> bool {
-    let fields: Vec<&str> = fields.iter().map(String::as_str).collect();
-    mentions::matches(&fields, &term)
-}
-
 /// What the composer says while a message in a shared chat names a person.
 /// A queued owner message with its shown text edited: the edit with the
 /// references block's lines for the names it still has.
 #[uniffi::export]
 pub fn mention_edited(queued: String, edited: String) -> String {
     mentions::edited(&queued, &edited)
-}
-
-#[uniffi::export]
-pub fn note_warning() -> String {
-    mentions::NOTE_WARNING.to_owned()
-}
-
-/// The people of a shared chat a message names, as indexes into `names`.
-#[uniffi::export]
-pub fn note_people_named(text: String, names: Vec<String>) -> Vec<u32> {
-    let names: Vec<&str> = names.iter().map(String::as_str).collect();
-    mentions::people_named(&text, &names)
-        .into_iter()
-        .map(|index| index as u32)
-        .collect()
-}
-
-/// A note's heading, from its `note` JSON: "Ana to you".
-#[uniffi::export]
-pub fn note_heading(note: String) -> String {
-    serde_json::from_str::<vendetta_app_wire::Note>(&note)
-        .map(|note| mentions::heading(&note))
-        .unwrap_or_default()
 }
 
 /// A mention as the kit reads it: its kind, chat topic or task ID, and name.
@@ -196,24 +119,6 @@ pub fn mention_references(text: String, mentions: Vec<KitMention>) -> Vec<u32> {
         .into_iter()
         .map(|index| index as u32)
         .collect()
-}
-
-/// An owner message's text as shown and its mention links, as JSON
-/// `{text, mentions}`; none when it has no references block.
-#[uniffi::export]
-pub fn mention_shown(text: String) -> Option<String> {
-    mentions::shown(&text)
-        .map(|(text, links)| serde_json::json!({"text": text, "mentions": links}).to_string())
-}
-
-#[uniffi::export]
-pub fn slash_typing(text: String) -> Option<String> {
-    commands::typing(&text).map(str::to_owned)
-}
-
-#[uniffi::export]
-pub fn slash_source_label(source: String) -> Option<String> {
-    commands::source_label(&source).map(str::to_owned)
 }
 
 /// A command as the kit matches it.
@@ -286,16 +191,6 @@ fn kit_rect(r: marks::MarkRect) -> KitRect {
         w: r.w,
         h: r.h,
     }
-}
-
-#[uniffi::export]
-pub fn mark_note_length(note: String) -> u32 {
-    marks::note_length(&note) as u32
-}
-
-#[uniffi::export]
-pub fn mark_fitted(note: String) -> String {
-    marks::fitted(&note).to_owned()
 }
 
 #[uniffi::export]
@@ -383,44 +278,7 @@ pub fn video_frame_attempts(time: f64, fps: f64, tries: u32) -> Vec<f64> {
 
 // MARK: Names, sharing, and providers.
 
-use crate::{names, providers};
-
-#[uniffi::export]
-pub fn name_display_problem(name: String) -> Option<String> {
-    names::display_name_problem(&name).map(str::to_owned)
-}
-
-#[uniffi::export]
-pub fn name_instance_problem(name: String) -> Option<String> {
-    names::instance_name_problem(&name).map(str::to_owned)
-}
-
-#[uniffi::export]
-pub fn name_shared_with(names_: Vec<String>) -> Option<String> {
-    let list: Vec<&str> = names_.iter().map(String::as_str).collect();
-    names::shared_with(&list)
-}
-
-#[uniffi::export]
-pub fn provider_status_line(
-    status: String,
-    account: Option<String>,
-    detail: Option<String>,
-) -> String {
-    providers::status_line(&status, account.as_deref(), detail.as_deref())
-}
-
-fn strs(list: &[String]) -> Vec<&str> {
-    list.iter().map(String::as_str).collect()
-}
-
-#[uniffi::export]
-pub fn provider_buttons(origin: String, actions: Vec<String>, showing_flow: bool) -> Vec<String> {
-    providers::buttons(&origin, &strs(&actions), showing_flow)
-        .into_iter()
-        .map(str::to_owned)
-        .collect()
-}
+use crate::providers;
 
 /// A connect flow: `kind` is `device_code`, `open_url`, `secret`, or `unknown`.
 #[derive(uniffi::Record)]
@@ -484,16 +342,6 @@ pub fn provider_flow(flow: KitFlow) -> KitFlow {
     }
 }
 
-#[uniffi::export]
-pub fn provider_entry_status(status: String) -> Option<String> {
-    providers::entry_status(&status).map(str::to_owned)
-}
-
-#[uniffi::export]
-pub fn provider_entry_detail(status: String, detail: Option<String>) -> Option<String> {
-    providers::entry_detail(&status, detail.as_deref()).map(str::to_owned)
-}
-
 #[derive(uniffi::Record)]
 pub struct KitEntryGroup {
     pub title: Option<String>,
@@ -530,14 +378,6 @@ pub fn provider_entry_groups(
         .collect()
 }
 
-/// An alert sound's name as settings show it; `sound` as the wire names it.
-#[uniffi::export]
-pub fn alert_label(sound: String) -> String {
-    wire_name(&sound).map_or_else(String::new, |sound| {
-        crate::models::alert_label(sound).to_owned()
-    })
-}
-
 /// The sound an agent's alert makes when it arrives live at `now_ms`, as
 /// the wire names it: within a minute of when it was due, never as history.
 #[uniffi::export]
@@ -555,12 +395,6 @@ pub fn message_live_alert(
         .map(|sound| name_of(&sound))
 }
 
-/// Whether a chat in `state` needs the owner: an approval or a question.
-#[uniffi::export]
-pub fn agent_needs_attention(state: String) -> bool {
-    crate::models::AgentState::parse(&state).needs_attention()
-}
-
 /// An origin card's label: a lead, and the sender's name after it.
 #[derive(uniffi::Record)]
 pub struct KitOriginLabel {
@@ -573,12 +407,6 @@ pub struct KitOriginLabel {
 pub fn origin_label(kind: String, name: Option<String>) -> KitOriginLabel {
     let (lead, name) = crate::models::origin_label(&crate::models::origin(&kind, name));
     KitOriginLabel { lead, name }
-}
-
-/// The origin's label as one line, for screen readers and quotes.
-#[uniffi::export]
-pub fn origin_title(kind: String, name: Option<String>) -> String {
-    crate::models::origin_title(&crate::models::origin(&kind, name))
 }
 
 #[uniffi::export]
@@ -612,43 +440,13 @@ pub fn sharing_job_steps(
 }
 
 #[uniffi::export]
-pub fn sharing_instance_status(
-    worker_running: bool,
-    linked: bool,
-    current: bool,
-    state: String,
-) -> String {
-    crate::sharing::instance_status(worker_running, linked, current, &state)
-}
-
-#[uniffi::export]
 pub fn sharing_name_taken(typed: String, taken: Vec<String>) -> bool {
     crate::sharing::person_name_taken(&typed, &strs(&taken))
 }
 
 #[uniffi::export]
-pub fn sandbox_state_label(state: String) -> String {
-    crate::sharing::sandbox_project_state_label(&state).to_owned()
-}
-
-#[uniffi::export]
-pub fn sandbox_change_label(change: String) -> String {
-    crate::sharing::sandbox_change_label(&change).to_owned()
-}
-
-#[uniffi::export]
 pub fn sandbox_shown_state(state: String, change: Option<String>) -> String {
     crate::sharing::sandbox_shown_state(&state, change.as_deref()).to_owned()
-}
-
-#[uniffi::export]
-pub fn sandbox_shown_error(
-    state: String,
-    error: Option<String>,
-    change: Option<String>,
-) -> Option<String> {
-    crate::sharing::sandbox_shown_error(&state, error.as_deref(), change.as_deref())
-        .map(str::to_owned)
 }
 
 /// What the sandbox panel offers in a state.
@@ -668,11 +466,6 @@ pub fn sandbox_offers(state: String) -> KitSandboxOffers {
 #[uniffi::export]
 pub fn sandbox_origin_label(origin: String) -> String {
     crate::sharing::sandbox_origin_label(&origin).to_owned()
-}
-
-#[uniffi::export]
-pub fn sandbox_folder_name(path: String) -> String {
-    crate::sharing::folder_name(&path).to_owned()
 }
 
 #[uniffi::export]
@@ -731,15 +524,6 @@ pub fn subtitle_added_hint(text: String, cues: Vec<KitCue>) -> Option<KitHint> {
     crate::subtitles::added_hint(&text, &cues).map(kit_hint)
 }
 
-#[uniffi::export]
-pub fn subtitle_track_title(label: String, language: Option<String>) -> String {
-    crate::subtitles::track_title(&label, language.as_deref())
-}
-
-fn cue_edit(edit: Option<&str>) -> Option<vendetta_app_wire::CueEdit> {
-    serde_json::from_value(serde_json::Value::from(edit?)).ok()
-}
-
 fn edit_name(edit: Option<vendetta_app_wire::CueEdit>) -> Option<String> {
     serde_json::to_value(edit?)
         .ok()?
@@ -783,14 +567,6 @@ pub fn subtitle_cue_problem(
     crate::subtitles::cue_problem(&mark, &blob, cues.as_deref(), spoken)
 }
 
-/// Across the send: the marks and media as the wire has them, and the loaded
-/// cues by track (`subtitles::KitCue`s), in JSON.
-#[uniffi::export]
-pub fn subtitle_send_problem(marks: String, media: String, cues: String) -> Option<String> {
-    let (marks, media, cues) = crate::subtitles::read_send(&marks, &media, &cues)?;
-    crate::subtitles::send_problem(&marks, &media, &cues)
-}
-
 #[uniffi::export]
 pub fn subtitle_cue_heading(
     edit: Option<String>,
@@ -803,19 +579,6 @@ pub fn subtitle_cue_heading(
 }
 
 #[uniffi::export]
-pub fn subtitle_cue_words(
-    edit: Option<String>,
-    current: Option<String>,
-    suggest: Option<String>,
-) -> Option<String> {
-    crate::subtitles::cue_words(
-        cue_edit(edit.as_deref()),
-        current.as_deref(),
-        suggest.as_deref(),
-    )
-}
-
-#[uniffi::export]
 pub fn subtitle_role_words(role: Option<String>) -> String {
     let role = role.and_then(|role| serde_json::from_value(serde_json::Value::from(role)).ok());
     crate::subtitles::role_words(role).to_owned()
@@ -824,18 +587,6 @@ pub fn subtitle_role_words(role: Option<String>) -> String {
 #[uniffi::export]
 pub fn declared_line(paused: bool, idle_stopped: bool, failed: Option<String>) -> Option<String> {
     crate::files::declared_line(paused, idle_stopped, failed.as_deref())
-}
-
-fn wire_name<T: serde::de::DeserializeOwned>(name: &str) -> Option<T> {
-    serde_json::from_value(serde_json::Value::from(name)).ok()
-}
-
-/// A value's name as the wire writes it.
-fn name_of<T: serde::Serialize>(value: &T) -> String {
-    serde_json::to_value(value)
-        .ok()
-        .and_then(|v| v.as_str().map(str::to_owned))
-        .unwrap_or_default()
 }
 
 #[uniffi::export]
@@ -918,24 +669,6 @@ pub fn file_schedule_words(harnesses: String, schedule: KitFileSchedule) -> KitS
         when: crate::files::schedule_when(&schedule),
         target: crate::files::schedule_target(&crate::harnesses::read(&harnesses), &schedule),
     }
-}
-
-/// A file need's tag and what a screen reader says of it: `trust`, `invalid`, or `approval`.
-#[uniffi::export]
-pub fn file_need_words(need: String) -> Vec<String> {
-    let need: Option<crate::files::Need> = wire_name(&need);
-    need.map_or_else(Vec::new, |need| {
-        vec![need.tag().to_owned(), need.spoken().to_owned()]
-    })
-}
-
-/// The most pressing of a project's files' needs, each as `file_need_words` takes it.
-#[uniffi::export]
-pub fn files_most_pressing(needs: Vec<String>) -> Option<String> {
-    let needs = needs
-        .iter()
-        .filter_map(|need| wire_name::<crate::files::Need>(need));
-    crate::files::most_pressing(needs).map(|need| name_of(&need))
 }
 
 /// What both apps show of a project file, worked out once.
@@ -1035,34 +768,6 @@ pub fn schedule_target_label(target: String) -> String {
     crate::schedules::target_label(&target).to_owned()
 }
 
-/// The harness ids a target (`new`, `reuse`, `session`) can start or prompt;
-/// `harnesses` is the snapshot's list, in JSON.
-#[uniffi::export]
-pub fn schedule_target_providers(harnesses: String, target: String) -> Vec<String> {
-    crate::schedules::target_providers(&crate::harnesses::read(&harnesses), &target)
-}
-
-/// `schedules` `list` read: whether the scheduler runs, and its schedules
-/// (`schedules::Schedule`s) as JSON, by title.
-#[uniffi::export]
-pub fn schedules_read(json: String) -> String {
-    let value: serde_json::Value = serde_json::from_str(&json).unwrap_or_default();
-    let (running, list) = crate::schedules::status(&value);
-    serde_json::json!({"running": running, "schedules": list}).to_string()
-}
-
-/// A schedule's runs (`schedules::Run`s), newest first, as JSON.
-#[uniffi::export]
-pub fn schedule_runs_read(json: String) -> String {
-    let value: serde_json::Value = serde_json::from_str(&json).unwrap_or_default();
-    serde_json::to_string(&crate::schedules::runs(&value)).unwrap_or_default()
-}
-
-#[uniffi::export]
-pub fn task_status_label(status: String) -> String {
-    crate::tasks::status_label(&status).to_owned()
-}
-
 #[uniffi::export]
 pub fn task_priority_label(priority: String) -> String {
     crate::tasks::priority_label(&priority).to_owned()
@@ -1092,12 +797,6 @@ pub fn task_order(tasks: Vec<KitTaskKey>) -> Vec<u32> {
         .into_iter()
         .map(|i| i as u32)
         .collect()
-}
-
-/// `harnesses` is the snapshot's list, in JSON.
-#[uniffi::export]
-pub fn words_provider_name(harnesses: String, provider: String) -> String {
-    crate::words::provider_name(&crate::harnesses::read(&harnesses), &provider)
 }
 
 /// What the chat list reads of a chat.
@@ -1457,11 +1156,6 @@ pub fn page_reply(replies: Vec<KitReplyFacts>) -> KitPageReply {
     }
 }
 
-#[uniffi::export]
-pub fn page_waiting_text(delivery: Option<String>, reason: Option<String>) -> String {
-    crate::pages::waiting_text(delivery.as_deref(), reason.as_deref())
-}
-
 /// Which of Simple's chats, in their order, show before "Show N more".
 #[uniffi::export]
 pub fn tree_simple_shown(states: Vec<String>, expanded: bool, limit: u32) -> Vec<bool> {
@@ -1473,26 +1167,6 @@ pub fn tree_simple_shown(states: Vec<String>, expanded: bool, limit: u32) -> Vec
 }
 
 // MARK: Photo references and edits
-
-/// Of `photos`, the attachment numbers that are photos, those the text names.
-#[uniffi::export]
-pub fn photo_references(text: String, photos: Vec<u32>) -> Vec<u32> {
-    mentions::photo_references(&text, &photos)
-}
-
-/// A message on its way with the references lines for the photos it names.
-#[uniffi::export]
-pub fn photo_outgoing(text: String, named: Vec<u32>, attachments: u32) -> String {
-    mentions::with_photo_references(&text, &named, attachments as usize)
-}
-
-/// Shapes (JSON, `photo_edit::Shape`) after a quarter turn clockwise.
-#[uniffi::export]
-pub fn photo_edit_rotated(shapes: String) -> String {
-    crate::photo_edit::to_json(&crate::photo_edit::rotated(&crate::photo_edit::from_json(
-        &shapes,
-    )))
-}
 
 /// Shapes (JSON) on the part a crop keeps, `aspect` width over height before it.
 #[uniffi::export]
@@ -1517,36 +1191,4 @@ pub fn photo_edit_arrow_head(from: KitPoint, to: KitPoint, width: f64) -> Vec<Ki
         .into_iter()
         .map(|[x, y]| KitPoint { x, y })
         .collect()
-}
-
-#[uniffi::export]
-pub fn photo_edit_colors() -> Vec<String> {
-    crate::photo_edit::COLORS
-        .iter()
-        .map(|c| (*c).to_owned())
-        .collect()
-}
-
-#[uniffi::export]
-pub fn photo_edit_widths() -> Vec<f64> {
-    crate::photo_edit::WIDTHS.to_vec()
-}
-
-/// What a member's team tag reads after its glyph: `also `, the first
-/// managers' names in at most `limit` characters each, then how many more.
-#[uniffi::export]
-pub fn team_member_names(names: Vec<String>, also: bool, limit: u32) -> String {
-    crate::team::member_names(&names, also, limit as usize)
-}
-
-/// What a member's team tag says aloud.
-#[uniffi::export]
-pub fn team_member_spoken(names: Vec<String>, also: bool) -> String {
-    crate::team::member_spoken(&names, also)
-}
-
-/// A name shortened as a team tag shortens it.
-#[uniffi::export]
-pub fn team_shortened(name: String, limit: u32) -> String {
-    crate::team::shortened(&name, limit as usize)
 }

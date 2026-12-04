@@ -2,8 +2,8 @@
 //! WebAssembly for the web client (`wasm`), and to a static library with
 //! Swift bindings for the iOS kit (`ffi`). Each module is plain Rust with its
 //! cases in `fixtures/kit`. A function an app calls as it is carries its own
-//! export; `wasm.rs` and `ffi.rs` adapt the rest. Where the apps differed,
-//! the kit does what iOS did.
+//! export; `exports.rs` exports what both apps call alike, and `wasm.rs` and
+//! `ffi.rs` adapt the rest. Where the apps differed, the kit does what iOS did.
 
 pub mod approval;
 pub mod carry;
@@ -52,6 +52,8 @@ pub mod words;
 #[cfg(feature = "ffi")]
 uniffi::setup_scaffolding!();
 
+#[cfg(any(feature = "wasm", feature = "ffi"))]
+mod exports;
 #[cfg(feature = "ffi")]
 mod ffi;
 #[cfg(any(feature = "ffi", test))]
