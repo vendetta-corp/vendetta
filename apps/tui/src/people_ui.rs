@@ -11,7 +11,7 @@ use ratatui::{
     prelude::*,
     widgets::{Paragraph, Wrap},
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
     sync::{
@@ -35,6 +35,27 @@ struct Loaded {
     overview: PeopleOverview,
     /// The admin's web address, for the footer.
     web: Option<String>,
+    /// The MCP gateway is there: MCP servers are picked on its tools page.
+    tools: bool,
+    /// The Secrets page a plugin offers: its plugin and page.
+    secrets: Option<(String, String)>,
+}
+
+/// What People takes from the plugins' contributions: whether the MCP
+/// gateway is there, and the Secrets page.
+fn contributed(listed: &Value) -> (bool, Option<(String, String)>) {
+    let entries = listed["contributions"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let tools = entries
+        .iter()
+        .any(|c| c["plugin"] == "vendetta" && c["id"] == "mcp-gateway");
+    let secrets = entries
+        .iter()
+        .find(|c| c["plugin"] == "vendetta" && c["id"] == "secrets")
+        .and_then(|c| Some(("vendetta".to_owned(), c["on"]["page"].as_str()?.to_owned())));
+    (tools, secrets)
 }
 
 /// One row of the list.
@@ -451,7 +472,16 @@ fn reader(socket: PathBuf, sender: mpsc::Sender<Result<Loaded, String>>, stop: A
                 .call("app_address", json!({}))
                 .ok()
                 .and_then(|address| address["url"].as_str().map(str::to_owned));
-            Ok(Loaded { overview, web })
+            let (tools, secrets) = server
+                .call("ui_contributions", json!({}))
+                .map(|listed| contributed(&listed))
+                .unwrap_or_default();
+            Ok(Loaded {
+                overview,
+                web,
+                tools,
+                secrets,
+            })
         };
         if sender.send(read()).is_err() {
             return;
@@ -530,6 +560,8 @@ impl Screen {
         screen.take(Loaded {
             overview,
             web: web.map(str::to_owned),
+            tools: false,
+            secrets: None,
         });
         screen
     }
@@ -543,6 +575,9 @@ impl Screen {
 
     fn take(&mut self, loaded: Loaded) {
         let before = self.rows().get(self.selected).cloned();
+        self.acting.tools = loaded.tools;
+        self.acting.secrets = loaded.secrets.clone();
+        self.acting.follow(&loaded.overview);
         self.loaded = Some(loaded);
         self.error = None;
         let rows = self.rows();
@@ -772,6 +807,9 @@ impl crate::ui::Screen for Screen {
             let row = self.rows().get(self.selected).cloned();
             let overview = self.loaded.as_ref().map(|l| &l.overview);
             self.acting.key(key, context.keys, overview, row.as_ref());
+            if let Some((plugin, page)) = self.acting.page.take() {
+                return crate::ui::Keyed::Page { plugin, page };
+            }
             return crate::ui::Keyed::Stay;
         }
         if !self.help && context.keys.page_action(key) == Some(Action::Actions) {
@@ -1108,6 +1146,8 @@ mod tests {
         screen.take(Loaded {
             overview: overview(),
             web: None,
+            tools: false,
+            secrets: None,
         });
         assert_eq!(screen.rows()[screen.selected], selected);
     }

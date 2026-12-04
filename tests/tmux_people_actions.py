@@ -6,7 +6,8 @@ whose chooser runs in an owned client. People's actions go through that worker
 as the apps' do: `people add` runs for real with only `systemctl` and
 `tailscale` stood in (tests/people.py), so the person gets a worker of their own.
 
-Checks: a adds a person, who comes online; a renames them; Sharing turns Git
+Checks: a adds a person, follows the setup to the Connect card with its QR
+code, and they come online; a renames them; Sharing turns Git
 off in the admin's sharing store, and on again is refused (this host has no Git
 to share), the switch flipping back with the worker's sentence; Connect shows
 an address and code; Remove asks for the name, then removes them. Nothing of the user's is touched.
@@ -172,9 +173,15 @@ def main():
             wait(lambda: any(p['name'] == 'ana' for p in control.call('people_overview')['people']),
                  'the worker to list ana', timeout=180)
             people.wait_running('ana', timeout=120)
+            # Done, the add's Connect card opens on its own, with a QR code.
+            shown(lambda s: 'Connect Ana' in s and 'Code' in s and '▀' in s and 'c copy address' in s,
+                  'the Connect card at the end of the add', timeout=120)
+            press('Escape')
+            shown(lambda s: 'Code' not in s, 'Esc to close the Connect card')
             shown(lambda s: 'Ana' in s and '●' in s, 'Ana online in People', timeout=60)
             assert sharing_of('ana') >= {'claude', 'git', 'voice'}, people.store()
-            print('PASS a, n adds a person through the worker; they come online with Claude, Git, and Voice')
+            print('PASS a, n adds a person through the worker, follows the setup to the Connect card and its QR code; '
+                  'they come online with Claude, Git, and Voice')
 
             # Rename.
             select_person('Ana')
@@ -217,7 +224,7 @@ def main():
             press('a')
             shown(lambda s: 'Connect a device' in s, "Ana B's actions")
             press('c')
-            shown(lambda s: 'Code' in s and 'Address' in s and 'test.ts.net' in s and 'Esc close' in s,
+            shown(lambda s: 'Code' in s and 'Address' in s and 'test.ts.net' in s and '▀' in s,
                   'the Connect card', timeout=60)
             press('Escape')
             shown(lambda s: 'Code' not in s, 'Esc to close the Connect card')

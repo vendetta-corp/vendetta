@@ -22,6 +22,11 @@ pub(crate) enum Keyed {
     Close,
     /// The chooser exits.
     Quit,
+    /// The screen closes and a plugin's page opens.
+    Page {
+        plugin: String,
+        page: String,
+    },
 }
 
 pub(crate) trait Screen {

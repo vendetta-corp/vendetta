@@ -5022,6 +5022,7 @@ dependencies = [
  "imagesize",
  "libc",
  "png",
+ "qrcode",
  "ratatui",
  "serde",
  "serde_json",

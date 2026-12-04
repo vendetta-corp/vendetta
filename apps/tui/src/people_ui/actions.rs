@@ -4,8 +4,10 @@
 //! rename, remove (its plan first, then their name typed), share a project
 //! or stop sharing it, leave a project shared with you, and Sharing: the
 //! row's Claude, Git, and Voice switches, Claude's login, and its skills,
-//! MCP servers, and passwords. Each call runs off the UI thread; the
-//! overview's reader shows what it changed.
+//! MCP servers (or the MCP gateway's tools page), and passwords. Add follows
+//! its job to the Connect card, which has a QR code and copies through OSC 52;
+//! a broken address has its fix's steps to open or copy. Each call runs off
+//! the UI thread; the overview's reader shows what it changed.
 use super::Row;
 use crate::dialog::{self, BLUE, FG, MUTED};
 use crate::keys::{Action, Keys};
@@ -18,7 +20,8 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::mpsc;
 use vendetta_app_wire::{
-    Connect, OverviewPerson, PeopleOverview, SharingItem, SharingKind, SourceItem, SourceState,
+    Connect, JobState, OverviewPerson, PeopleOverview, SearchItem, SharingItem, SharingKind,
+    SourceItem, SourceState,
 };
 
 /// A menu entry's effect.
@@ -41,6 +44,18 @@ pub(super) enum Act {
     Leave(String, String, String),
     /// The row's Sharing: its target and title.
     Sharing(String, String),
+    /// A broken address's fix: its steps to open or copy.
+    Fix(String),
+    /// A plugin's page: the Secrets page.
+    Page(String, String),
+}
+
+/// A fix step's effect.
+#[derive(Clone, Debug, PartialEq)]
+enum FixDo {
+    Open(String),
+    /// What to copy, and what it is.
+    Copy(String, String),
 }
 
 /// A Sharing menu entry's effect.
@@ -54,6 +69,8 @@ enum Switch {
     Sources(&'static str),
     /// Passwords' single items, by a search.
     Search,
+    /// The MCP gateway's tools page for this target.
+    Tools(String),
 }
 
 /// A picked person or project to share.
@@ -63,6 +80,12 @@ enum Share {
     Go { project: String, person: String },
     /// A project not in a sandbox: move it into one first, from its folder.
     Sandbox { project: String, folder: String },
+    /// The move, on this host (none) or a configured host.
+    Create {
+        project: String,
+        folder: String,
+        host: Option<String>,
+    },
 }
 
 /// What a typed line is for.
@@ -109,6 +132,7 @@ fn sentence(message: &str) -> &str {
 enum After {
     /// A toast once done.
     Done(String),
+    /// The Connect card, titled with the person's name.
     Connect(String),
     RemovePlan {
         name: String,
@@ -133,6 +157,21 @@ enum After {
     Sandbox {
         project: String,
         folder: String,
+        host: Option<String>,
+    },
+    /// The hosts a sandbox can run on, for a move.
+    Hosts {
+        project: String,
+        folder: String,
+    },
+    /// An add started: follow its job.
+    Added {
+        name: String,
+        display: String,
+    },
+    /// Single passwords found for `query`, as it is typed.
+    Found {
+        query: String,
     },
 }
 
@@ -165,6 +204,18 @@ pub(super) struct Acting {
     confirm: Option<Confirm>,
     sources: Option<Sources>,
     connect: Option<(String, Connect)>,
+    fix: Option<dialog::Menu<FixDo>>,
+    /// An add's job, its person, and their name, until it ends.
+    following: Option<(String, String, String)>,
+    /// Single passwords found for the search typed, and the selected one.
+    found: Vec<SourceItem>,
+    found_at: usize,
+    /// A plugin page to open in place of People.
+    pub page: Option<(String, String)>,
+    /// The MCP gateway is there: MCP servers are picked on its tools page.
+    pub tools: bool,
+    /// The Secrets page's plugin and page, when a plugin offers it.
+    pub secrets: Option<(String, String)>,
     /// The last outcome, and whether it failed.
     pub notice: Option<(String, bool)>,
     replies: Option<mpsc::Receiver<(After, Result<Value, String>)>>,
@@ -174,6 +225,39 @@ pub(super) struct Acting {
     /// Calls made with no worker, for tests.
     #[cfg(test)]
     pub sent: Vec<(String, Value)>,
+    /// What was copied, for tests.
+    #[cfg(test)]
+    pub copied: Vec<String>,
+}
+
+/// The MCP gateway's tools page for a Sharing target: Everyone, a person, or
+/// one of my projects; a person's project has none.
+fn tools_page(to: &str) -> Option<String> {
+    if to == "everyone" {
+        return Some("tools-_everyone".into());
+    }
+    if let Some(person) = to.strip_prefix("person:") {
+        return Some(format!("tools-{person}"));
+    }
+    to.strip_prefix("project:")
+        .filter(|project| !project.contains('/'))
+        .map(|project| format!("tools-_project-{project}"))
+}
+
+/// A QR code of `text` as terminal block art, two modules a row.
+fn qr_lines(text: &str) -> Vec<String> {
+    qrcode::QrCode::new(text.as_bytes())
+        .map(|code| {
+            code.render::<qrcode::render::unicode::Dense1x2>()
+                .dark_color(qrcode::render::unicode::Dense1x2::Light)
+                .light_color(qrcode::render::unicode::Dense1x2::Dark)
+                .quiet_zone(true)
+                .build()
+                .lines()
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// A login name from a typed name, as the apps make one.
@@ -295,6 +379,56 @@ impl Acting {
             || self.confirm.is_some()
             || self.sources.is_some()
             || self.connect.is_some()
+            || self.fix.is_some()
+    }
+
+    /// Puts `text` on the terminal's clipboard and says so.
+    fn copy(&mut self, text: &str, what: &str) {
+        #[cfg(not(test))]
+        crate::clipboard::copy(text);
+        #[cfg(test)]
+        self.copied.push(text.to_owned());
+        self.notice = Some((format!("{what} copied"), false));
+    }
+
+    /// An add's job, as the overview lists it: its step while it runs, the
+    /// Connect card once done.
+    pub(super) fn follow(&mut self, overview: &PeopleOverview) {
+        let Some((id, name, display)) = self.following.clone() else {
+            return;
+        };
+        let Some(job) = overview.jobs.iter().find(|job| job.id == id) else {
+            return;
+        };
+        match job.state {
+            JobState::Running => {
+                let step = job.clone().labelled().step_label;
+                self.notice = Some((format!("Setting up {display}: {step}"), false));
+            }
+            JobState::Failed => {
+                self.following = None;
+                let why = job
+                    .error
+                    .as_deref()
+                    .and_then(|e| e.lines().next())
+                    .unwrap_or("");
+                self.notice = Some((
+                    format!("Setting up {display} failed. {why}")
+                        .trim_end()
+                        .to_owned(),
+                    true,
+                ));
+            }
+            JobState::Done => {
+                self.following = None;
+                self.notice = Some((format!("{display} is ready"), false));
+                self.call(
+                    "people_connect",
+                    json!({"name": name}),
+                    After::Connect(display),
+                );
+            }
+        }
     }
 
     pub(super) fn busy(&self) -> bool {
@@ -346,14 +480,22 @@ impl Acting {
             Ok(value) => value,
             Err(message) => {
                 // A move refused as no git repository offers to make one.
-                if let After::Sandbox { project, folder } = &after
+                if let After::Sandbox {
+                    project,
+                    folder,
+                    host,
+                } = &after
                     && message.contains("not_git")
                 {
+                    let mut params = json!({"from": {"existing": folder}, "make_git": true});
+                    if let Some(host) = host {
+                        params["host"] = json!(host);
+                    }
                     self.confirm = Some(Confirm {
                         title: format!("Make {project} a git repository?"),
                         text: "A sandbox runs a git repository. Vendetta makes this folder one, with its files as the first commit, then moves it.".into(),
                         method: "sandbox_project_create",
-                        params: json!({"from": {"existing": folder}, "make_git": true}),
+                        params,
                         after: After::Done(format!("{project} moves into its sandbox")),
                     });
                     return;
@@ -370,12 +512,82 @@ impl Acting {
                         *on = !*on;
                     }
                 }
+                // A search typed on goes on; a stale one's refusal says nothing.
+                if let After::Found { query } = &after
+                    && !self.searching(query)
+                {
+                    return;
+                }
+                // Hosts unread, the move goes on this host.
+                if let After::Hosts { project, folder } = after {
+                    self.create(project, folder, None);
+                    return;
+                }
                 self.notice = Some((sentence(&message).to_owned(), true));
                 return;
             }
         };
         match after {
             After::Switched { .. } => {}
+            After::Added { name, display } => {
+                let id = value["job"]["id"].as_str().unwrap_or_default().to_owned();
+                self.notice = Some((format!("Setting up {display}"), false));
+                if !id.is_empty() {
+                    self.following = Some((id, name, display));
+                }
+            }
+            After::Found { query } => {
+                if self.searching(&query) {
+                    let found: Vec<SearchItem> =
+                        serde_json::from_value(value["items"].clone()).unwrap_or_default();
+                    self.found = found
+                        .into_iter()
+                        .map(|item| SourceItem {
+                            what: item.what,
+                            title: item.title,
+                            detail: item.detail,
+                            state: SourceState::Ok,
+                            reason: None,
+                            on: item.on,
+                            sources: Vec::new(),
+                        })
+                        .collect();
+                    self.found_at = self.found_at.min(self.found.len().saturating_sub(1));
+                }
+            }
+            After::Hosts { project, folder } => {
+                let hosts: Vec<String> = value["hosts"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|host| host["name"].as_str().map(str::to_owned))
+                    .collect();
+                if hosts.is_empty() {
+                    self.create(project, folder, None);
+                } else {
+                    let mut items = vec![dialog::Item::new(
+                        '1',
+                        "This host",
+                        Share::Create {
+                            project: project.clone(),
+                            folder: folder.clone(),
+                            host: None,
+                        },
+                    )];
+                    for (n, host) in hosts.into_iter().enumerate().take(8) {
+                        items.push(dialog::Item::new(
+                            char::from(b'2' + n as u8),
+                            host.clone(),
+                            Share::Create {
+                                project: project.clone(),
+                                folder: folder.clone(),
+                                host: Some(host),
+                            },
+                        ));
+                    }
+                    self.share = Some(dialog::Menu::new(format!("Where {project} runs"), items));
+                }
+            }
             After::Done(text) => {
                 if !text.is_empty() {
                     self.notice = Some((text, false));
@@ -389,6 +601,9 @@ impl Acting {
                     .as_mut()
                     .and_then(|s| s.items.iter_mut().find(|i| i.what == what))
                 {
+                    item.on = !item.on;
+                }
+                if let Some(item) = self.found.iter_mut().find(|i| i.what == what) {
                     item.on = !item.on;
                 }
             }
@@ -477,6 +692,13 @@ impl Acting {
                             .checked(on),
                         );
                     }
+                    if p.fix.is_some() {
+                        items.push(dialog::Item::new(
+                            'f',
+                            "Fix their address…",
+                            Act::Fix(name.clone()),
+                        ));
+                    }
                     items.push(dialog::Item::new('r', "Rename…", Act::Rename(name.clone())));
                     items.push(dialog::Item::new(
                         's',
@@ -554,6 +776,13 @@ impl Acting {
         }
         if admin {
             items.push(dialog::Item::new('n', "Add person…", Act::Add));
+            if let Some((plugin, page)) = &self.secrets {
+                items.push(dialog::Item::new(
+                    't',
+                    "Secrets…",
+                    Act::Page(plugin.clone(), page.clone()),
+                ));
+            }
         }
         if items.is_empty() {
             self.notice = Some((
@@ -583,7 +812,8 @@ impl Acting {
                 })
             }
             Act::Connect(name) => {
-                self.call("people_connect", json!({"name": name}), After::Connect(name))
+                let title = display(&name);
+                self.call("people_connect", json!({"name": name}), After::Connect(title))
             }
             Act::Update(name) => self.call(
                 "people_update",
@@ -716,7 +946,91 @@ impl Acting {
                 })
             }
             Act::Sharing(to, title) => self.open_sharing(overview, row, to, title),
+            Act::Fix(name) => {
+                let Some(fix) = overview
+                    .people
+                    .iter()
+                    .find(|p| p.name == name)
+                    .and_then(|p| p.fix.as_ref())
+                else {
+                    return;
+                };
+                let mut items = Vec::new();
+                for step in &fix.steps {
+                    let key = |items: &Vec<_>| char::from(b'1' + (items.len() % 9) as u8);
+                    if let Some(url) = &step.url {
+                        let item = dialog::Item::new(
+                            key(&items),
+                            format!("Open: {}", step.label),
+                            FixDo::Open(url.clone()),
+                        );
+                        items.push(item);
+                    }
+                    if let Some(copy) = &step.copy {
+                        let item = dialog::Item::new(
+                            key(&items),
+                            format!("Copy: {}", step.label),
+                            FixDo::Copy(copy.clone(), step.label.clone()),
+                        );
+                        items.push(item);
+                    }
+                }
+                if items.is_empty() {
+                    self.notice = Some((fix.title.clone(), true));
+                } else {
+                    self.fix = Some(dialog::Menu::new(fix.title.clone(), items));
+                }
+            }
+            Act::Page(plugin, page) => self.page = Some((plugin, page)),
         }
+    }
+
+    /// Whether `query` is what the open search has typed.
+    fn searching(&self, query: &str) -> bool {
+        self.prompt
+            .as_ref()
+            .is_some_and(|p| matches!(p.typing, Typing::Search { .. }) && p.typed.trim() == query)
+    }
+
+    /// Searches single passwords for what the search has typed, as it is typed.
+    fn search(&mut self) {
+        let Some(Prompt {
+            typed,
+            typing: Typing::Search { to },
+            ..
+        }) = &self.prompt
+        else {
+            return;
+        };
+        let query = typed.trim().to_owned();
+        self.found_at = 0;
+        if query.is_empty() {
+            self.found.clear();
+            return;
+        }
+        let to = to.clone();
+        self.call(
+            "sharing_search",
+            json!({"query": query, "to": to}),
+            After::Found { query },
+        );
+    }
+
+    /// Moves a project's folder into a sandbox on `host` (none: this host).
+    fn create(&mut self, project: String, folder: String, host: Option<String>) {
+        let mut params = json!({"from": {"existing": folder}});
+        if let Some(host) = &host {
+            params["host"] = json!(host);
+        }
+        self.call(
+            "sandbox_project_create",
+            params,
+            After::Sandbox {
+                project,
+                folder,
+                host,
+            },
+        );
     }
 
     fn open_sharing(&mut self, overview: &PeopleOverview, row: &Row, to: String, title: String) {
@@ -778,11 +1092,14 @@ impl Acting {
         }
         if available.is_none_or(|a| a.skills) {
             menu.push(dialog::Item::new('s', "Skills…", Switch::Sources("skill")));
-            menu.push(dialog::Item::new(
-                'm',
-                "MCP servers…",
-                Switch::Sources("mcp"),
-            ));
+            match tools_page(&to).filter(|_| self.tools) {
+                Some(page) => menu.push(dialog::Item::new('m', "MCP tools…", Switch::Tools(page))),
+                None => menu.push(dialog::Item::new(
+                    'm',
+                    "MCP servers…",
+                    Switch::Sources("mcp"),
+                )),
+            }
         }
         if available.is_none_or(|a| a.passwords) {
             menu.push(dialog::Item::new(
@@ -837,12 +1154,18 @@ impl Acting {
             }
             Switch::Search => {
                 self.sharing = None;
+                self.found.clear();
+                self.found_at = 0;
                 self.prompt = Some(Prompt {
                     title: "Single passwords".into(),
-                    text: "Find items by title; never a value.".into(),
+                    text: "Find items by title as you type; never a value.".into(),
                     typed: String::new(),
                     typing: Typing::Search { to },
                 });
+            }
+            Switch::Tools(page) => {
+                self.sharing = None;
+                self.page = Some(("vendetta".into(), page));
             }
         }
     }
@@ -856,6 +1179,20 @@ impl Acting {
         row: Option<&Row>,
     ) {
         self.notice = None;
+        if let Some((_, connect)) = &self.connect
+            && let KeyCode::Char(c @ ('c' | 'i')) = key.code
+            && !key
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        {
+            let (text, what) = if c == 'c' {
+                (connect.url.clone(), "Address")
+            } else {
+                (connect.invite.clone(), "Invite")
+            };
+            self.copy(&text, what);
+            return;
+        }
         if self.connect.is_some() {
             if matches!(
                 keys.action(key),
@@ -917,6 +1254,23 @@ impl Acting {
             }
             return;
         }
+        if let Some(menu) = &mut self.fix {
+            match menu.key(key, keys) {
+                dialog::Pick::Chosen(FixDo::Open(url)) => {
+                    if crate::chat::actions::opens_here()
+                        && crate::chat::actions::open(&url).is_ok()
+                    {
+                        self.notice = Some(("Opened in your browser".into(), false));
+                    } else {
+                        self.copy(&url, "Its link");
+                    }
+                }
+                dialog::Pick::Chosen(FixDo::Copy(text, label)) => self.copy(&text, &label),
+                dialog::Pick::Closed => self.fix = None,
+                dialog::Pick::None => {}
+            }
+            return;
+        }
         if let Some(menu) = &mut self.share {
             match menu.key(key, keys) {
                 dialog::Pick::Chosen(Share::Go { project, person }) => {
@@ -930,13 +1284,22 @@ impl Acting {
                         After::Done(format!("Shared {project} with {with}")),
                     );
                 }
+                // Where it runs first, when there are hosts to choose from.
                 dialog::Pick::Chosen(Share::Sandbox { project, folder }) => {
                     self.share = None;
                     self.call(
-                        "sandbox_project_create",
-                        json!({"from": {"existing": folder}}),
-                        After::Sandbox { project, folder },
+                        "sandbox_projects",
+                        json!({}),
+                        After::Hosts { project, folder },
                     );
+                }
+                dialog::Pick::Chosen(Share::Create {
+                    project,
+                    folder,
+                    host,
+                }) => {
+                    self.share = None;
+                    self.create(project, folder, host);
                 }
                 dialog::Pick::Closed => self.share = None,
                 dialog::Pick::None => {}
@@ -1004,21 +1367,34 @@ impl Acting {
         let plain = !key
             .modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        let search = matches!(prompt.typing, Typing::Search { .. });
         match key.code {
             KeyCode::Esc => {
                 self.prompt = None;
+                self.found.clear();
                 return;
             }
             KeyCode::Backspace => {
                 prompt.typed.pop();
+                self.search();
                 return;
             }
             KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                 prompt.typed.clear();
+                self.search();
                 return;
             }
             KeyCode::Char(c) if plain => {
                 prompt.typed.push(c);
+                self.search();
+                return;
+            }
+            KeyCode::Down if search => {
+                self.found_at = (self.found_at + 1).min(self.found.len().saturating_sub(1));
+                return;
+            }
+            KeyCode::Up if search => {
+                self.found_at = self.found_at.saturating_sub(1);
                 return;
             }
             KeyCode::Enter => {}
@@ -1036,10 +1412,11 @@ impl Acting {
                 self.prompt = None;
                 self.call(
                     "people_add",
-                    json!({"name": name, "display_name": typed}),
-                    After::Done(format!(
-                        "Setting up {typed}; Connect a device on their row once they are ready"
-                    )),
+                    json!({"name": name.clone(), "display_name": typed}),
+                    After::Added {
+                        name,
+                        display: typed,
+                    },
                 );
             }
             Typing::Rename { name, before } => {
@@ -1072,15 +1449,26 @@ impl Acting {
                     After::Done(format!("Removing {display}")),
                 );
             }
+            // Enter switches the selected item found.
             Typing::Search { to } => {
-                if typed.is_empty() {
+                let Some(item) = self.found.get(self.found_at).cloned() else {
+                    return;
+                };
+                if item.state != SourceState::Ok {
+                    self.notice = Some((
+                        item.reason.unwrap_or_else(|| "It can't be shared.".into()),
+                        true,
+                    ));
                     return;
                 }
-                self.prompt = None;
                 self.call(
-                    "sharing_search",
-                    json!({"query": typed, "to": to}),
-                    After::Sources { to, kind: "item" },
+                    "sharing_set",
+                    json!({"to": to, "what": item.what, "on": !item.on}),
+                    After::Reread {
+                        to,
+                        kind: "item",
+                        what: item.what,
+                    },
                 );
             }
         }
@@ -1111,6 +1499,9 @@ impl Acting {
             menu.draw(frame, keys);
         }
         if let Some(menu) = &self.share {
+            menu.draw(frame, keys);
+        }
+        if let Some(menu) = &self.fix {
             menu.draw(frame, keys);
         }
         if let Some(sources) = &self.sources {
@@ -1167,9 +1558,31 @@ impl Acting {
                 format!("{}▏", prompt.typed),
                 Style::default().fg(FG),
             ));
+            let search = matches!(prompt.typing, Typing::Search { .. });
+            if search && !prompt.typed.trim().is_empty() {
+                lines.push(Line::default());
+                if self.found.is_empty() {
+                    lines.push(Line::styled("None found yet.", Style::default().fg(MUTED)));
+                }
+                for (index, item) in self.found.iter().enumerate().take(12) {
+                    let mark = if item.on { "● " } else { "○ " };
+                    let style = if index == self.found_at {
+                        Style::default().fg(BLUE).bold()
+                    } else if item.state == SourceState::Ok {
+                        Style::default().fg(FG)
+                    } else {
+                        Style::default().fg(MUTED)
+                    };
+                    lines.push(Line::styled(format!("{mark}{}", item.title), style));
+                }
+            }
             lines.push(Line::default());
             lines.push(Line::styled(
-                "Enter go · Esc cancel",
+                if search {
+                    "↑↓ move · Enter switch · Esc close"
+                } else {
+                    "Enter go · Esc cancel"
+                },
                 Style::default().fg(MUTED),
             ));
             let width = dialog::width_for(frame.area().width, 72);
@@ -1201,8 +1614,26 @@ impl Acting {
                 connect.invite.clone(),
                 Style::default().fg(FG),
             ));
+            // The QR code, when the screen has room for it.
+            let qr = qr_lines(&connect.qr);
+            let room = frame.area().height.saturating_sub(16) as usize;
+            let wide = qr.first().map_or(0, |l| l.chars().count()) + 4;
+            if !qr.is_empty() && qr.len() <= room && wide <= frame.area().width as usize {
+                lines.push(Line::default());
+                let ink = Style::default().fg(Color::White).bg(Color::Black);
+                lines.extend(qr.into_iter().map(|line| Line::styled(line, ink)));
+            } else if !qr.is_empty() {
+                lines.push(Line::default());
+                lines.push(Line::styled(
+                    "A taller window shows its QR code.",
+                    Style::default().fg(MUTED),
+                ));
+            }
             lines.push(Line::default());
-            lines.push(Line::styled("Esc close", Style::default().fg(MUTED)));
+            lines.push(Line::styled(
+                "c copy address · i copy invite · Esc close",
+                Style::default().fg(MUTED),
+            ));
             let width = dialog::width_for(frame.area().width, 80);
             let height = (Paragraph::new(lines.clone())
                 .wrap(Wrap { trim: false })
@@ -1228,6 +1659,7 @@ mod tests {
         rows.push(Row::PersonProject(0, "pinebox".into()));
         for row in rows {
             let mut acting = Acting::new(None);
+            acting.secrets = Some(("vendetta".into(), "secrets".into()));
             acting.open_menu(&t.overview, &row);
             let mut letters: Vec<char> = acting
                 .menu
@@ -1622,5 +2054,235 @@ mod tests {
         assert_eq!(person_name("Éva Nagy"), "eva-nagy");
         assert_eq!(person_name("  9 lives"), "lives");
         assert_eq!(person_name("Ana!"), "ana");
+    }
+
+    #[test]
+    fn an_add_follows_its_job_to_the_connect_card_which_copies_and_has_a_qr_code() {
+        let mut t = Test::new();
+        let everyone = Row::Everyone;
+        t.open(&everyone);
+        t.press(KeyCode::Char('n'), &everyone);
+        t.typed("Dana", &everyone);
+        assert_eq!(t.last().0, "people_add");
+        t.acting.answer(
+            After::Added {
+                name: "dana".into(),
+                display: "Dana".into(),
+            },
+            Ok(json!({"job": {"id": "job-1"}})),
+        );
+        // While it runs, its step; once done, a new code for the card.
+        t.acting.follow(&t.overview);
+        let (said, failed) = t.acting.notice.clone().unwrap();
+        assert!(said.starts_with("Setting up Dana: ") && !failed, "{said}");
+        let mut done = t.overview.clone();
+        done.jobs[0].state = JobState::Done;
+        t.acting.follow(&done);
+        assert_eq!(t.last(), ("people_connect".into(), json!({"name": "dana"})));
+        t.acting.follow(&done);
+        assert_eq!(
+            t.acting
+                .sent
+                .iter()
+                .filter(|(m, _)| m == "people_connect")
+                .count(),
+            1,
+            "followed once"
+        );
+        t.acting.answer(
+            After::Connect("dana".into()),
+            Ok(fixture()["connect"]["ana"].clone()),
+        );
+        // c copies the address, i the invite.
+        t.press(KeyCode::Char('c'), &everyone);
+        t.press(KeyCode::Char('i'), &everyone);
+        let connect = t.acting.connect.clone().unwrap().1;
+        assert_eq!(t.acting.copied, vec![connect.url, connect.invite]);
+        assert_eq!(t.acting.notice, Some(("Invite copied".into(), false)));
+        // The QR code, light modules filled, where it fits; a word where not.
+        let screen = |height| {
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, height)).unwrap();
+            terminal
+                .draw(|frame| t.acting.draw(frame, &t.keys))
+                .unwrap();
+            let buffer = terminal.backend().buffer().clone();
+            buffer
+                .content()
+                .iter()
+                .map(|c| c.symbol())
+                .collect::<String>()
+        };
+        let tall = screen(60);
+        assert!(
+            tall.contains('▀') && tall.contains("c copy address"),
+            "{tall}"
+        );
+        assert!(!screen(24).contains('▀'));
+        assert!(screen(24).contains("A taller window shows its QR code."));
+        // A failed add says why.
+        let mut t = Test::new();
+        t.acting.answer(
+            After::Added {
+                name: "dana".into(),
+                display: "Dana".into(),
+            },
+            Ok(json!({"job": {"id": "job-1"}})),
+        );
+        let mut failed = t.overview.clone();
+        failed.jobs[0].state = JobState::Failed;
+        failed.jobs[0].error = Some("systemctl failed\nmore".into());
+        t.acting.follow(&failed);
+        assert_eq!(
+            t.acting.notice,
+            Some(("Setting up Dana failed. systemctl failed".into(), true))
+        );
+        assert!(t.acting.sent.iter().all(|(m, _)| m != "people_connect"));
+    }
+
+    #[test]
+    fn a_broken_address_has_its_fix_and_pages_open_in_place_of_people() {
+        let mut t = Test::new();
+        let boris = Row::Person(index(&t.overview, "boris"));
+        assert!(t.row(&boris).contains(&"Fix their address…".to_string()));
+        let ana = Row::Person(index(&t.overview, "ana"));
+        assert!(!t.row(&ana).contains(&"Fix their address…".to_string()));
+        t.open(&boris);
+        t.press(KeyCode::Char('f'), &boris);
+        let fix = t.acting.fix.as_ref().unwrap();
+        let labels: Vec<&str> = fix.items.iter().map(|i| i.label.as_str()).collect();
+        assert_eq!(labels.len(), 3, "{labels:?}");
+        assert!(labels[0].starts_with("Open: ") && labels[2].starts_with("Copy: "));
+        let FixDo::Copy(snippet, _) = fix.items[2].value.clone() else {
+            panic!("a copy step")
+        };
+        t.press(KeyCode::Char('3'), &boris);
+        assert_eq!(t.acting.copied, vec![snippet]);
+        t.press(KeyCode::Esc, &boris);
+        assert!(t.acting.fix.is_none());
+        // With the MCP gateway, MCP tools open its page for the target.
+        t.acting.tools = true;
+        t.acting.open_sharing_for_test(&t.overview, &ana);
+        t.press(KeyCode::Char('m'), &ana);
+        assert_eq!(
+            t.acting.page.take(),
+            Some(("vendetta".into(), "tools-ana".into()))
+        );
+        assert_eq!(tools_page("everyone").as_deref(), Some("tools-_everyone"));
+        assert_eq!(
+            tools_page("project:vendetta").as_deref(),
+            Some("tools-_project-vendetta")
+        );
+        assert_eq!(tools_page("project:ana/pinebox"), None);
+        // Secrets, when a plugin offers it.
+        t.acting.secrets = Some(("vendetta".into(), "secrets".into()));
+        t.open(&ana);
+        t.press(KeyCode::Char('t'), &ana);
+        assert_eq!(
+            t.acting.page.take(),
+            Some(("vendetta".into(), "secrets".into()))
+        );
+    }
+
+    #[test]
+    fn a_move_into_a_sandbox_asks_where_and_passwords_are_found_as_typed() {
+        let mut t = Test::new();
+        let ana = Row::Person(index(&t.overview, "ana"));
+        let pick_dotfiles = |t: &mut Test| {
+            t.open(&ana);
+            t.press(KeyCode::Char('s'), &ana);
+            let key = t
+                .acting
+                .share
+                .as_ref()
+                .unwrap()
+                .items
+                .iter()
+                .find(|i| i.label.starts_with("dotfiles"))
+                .unwrap()
+                .key;
+            t.press(KeyCode::Char(key), &ana);
+            assert_eq!(t.last(), ("sandbox_projects".into(), json!({})));
+        };
+        let after = After::Hosts {
+            project: "dotfiles".into(),
+            folder: "~/projects/dotfiles".into(),
+        };
+        pick_dotfiles(&mut t);
+        t.acting.answer(
+            after.clone(),
+            Ok(json!({"projects": [], "hosts": [{"name": "lab"}]})),
+        );
+        assert_eq!(t.acting.share.as_ref().unwrap().items[0].label, "This host");
+        t.press(KeyCode::Char('2'), &ana);
+        assert_eq!(
+            t.last(),
+            (
+                "sandbox_project_create".into(),
+                json!({"from": {"existing": "~/projects/dotfiles"}, "host": "lab"})
+            )
+        );
+        // No hosts: on this host, at once.
+        pick_dotfiles(&mut t);
+        t.acting
+            .answer(after, Ok(json!({"projects": [], "hosts": []})));
+        assert_eq!(
+            t.last(),
+            (
+                "sandbox_project_create".into(),
+                json!({"from": {"existing": "~/projects/dotfiles"}})
+            )
+        );
+        // Single passwords: each key searches; a stale answer is dropped.
+        t.acting.open_sharing_for_test(&t.overview, &ana);
+        t.press(KeyCode::Char('i'), &ana);
+        t.press(KeyCode::Char('g'), &ana);
+        t.press(KeyCode::Char('i'), &ana);
+        let searched: Vec<Value> = t
+            .acting
+            .sent
+            .iter()
+            .filter(|(m, _)| m == "sharing_search")
+            .map(|(_, p)| p["query"].clone())
+            .collect();
+        assert_eq!(searched, vec![json!("g"), json!("gi")]);
+        let found: Vec<Value> = fixture()["search"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| {
+                let mut item = item.clone();
+                item["on"] = json!(false);
+                item
+            })
+            .collect();
+        t.acting.answer(
+            After::Found { query: "g".into() },
+            Ok(json!({"items": found[..1]})),
+        );
+        assert!(t.acting.found.is_empty(), "a stale answer");
+        t.acting.answer(
+            After::Found { query: "gi".into() },
+            Ok(json!({"items": found})),
+        );
+        assert_eq!(t.acting.found.len(), 3);
+        t.press(KeyCode::Down, &ana);
+        t.press(KeyCode::Enter, &ana);
+        assert_eq!(
+            t.last(),
+            (
+                "sharing_set".into(),
+                json!({"to": "person:ana", "what": "item:pass://v-agents/i-npm", "on": true})
+            )
+        );
+        t.acting.answer(
+            After::Reread {
+                to: "person:ana".into(),
+                kind: "item",
+                what: "item:pass://v-agents/i-npm".into(),
+            },
+            Ok(json!({})),
+        );
+        assert!(t.acting.found[1].on && t.acting.prompt.is_some());
     }
 }

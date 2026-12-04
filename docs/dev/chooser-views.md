@@ -70,3 +70,7 @@ read-only screen and chat).
   `sandbox_project_create`, and `sharing_*` methods off the UI thread, as the app server
   maps the apps' requests; the overview's reader shows what changed. Menu letters never
   take a key menus move or close with (`h j k l q`; a test checks).
+- Add follows its job in the overview's `jobs` and calls `people_connect` once it is
+  done. Copies go through `clipboard.rs` (OSC 52), so they reach the terminal you
+  type in, over SSH too. The QR code paints light modules white on black, so it scans
+  on any theme. A plugin page (MCP tools, Secrets) closes People with `Keyed::Page`.

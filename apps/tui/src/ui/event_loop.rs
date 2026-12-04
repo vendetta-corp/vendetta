@@ -795,6 +795,10 @@ pub fn run(
                     Keyed::Stay => {}
                     Keyed::Close => app.close_keyed_screen(),
                     Keyed::Quit => leave!(None, abort),
+                    Keyed::Page { plugin, page } => {
+                        app.close_keyed_screen();
+                        app.open_plugin_page(&plugin, &page, &terminals);
+                    }
                 }
                 continue;
             }
