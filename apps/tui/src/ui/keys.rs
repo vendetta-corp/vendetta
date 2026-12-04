@@ -759,6 +759,11 @@ fn handle(
         Some(Action::Native) => {
             return Ok(Flow::Native);
         }
+        Some(Action::Settings) => app.open_settings(terminals),
+        Some(Action::MarkRead) => app.mark_selected_read(),
+        Some(Action::MarkAllRead) => app.mark_all_read(),
+        Some(Action::NextWaiting) => app.step_waiting(true),
+        Some(Action::PreviousWaiting) => app.step_waiting(false),
         Some(Action::Overview) => {
             app.overview = Some(crate::pages_ui::Screen::new(
                 terminals.clone(),

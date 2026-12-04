@@ -144,6 +144,110 @@ impl App {
     }
 
     /// A plugin's page on the Overview, opening it over Chats if it is not.
+    /// The Settings page, on a new Overview, even before the plugins are read.
+    pub(super) fn open_settings(&mut self, terminals: &Terminals) {
+        let mut screen = crate::pages_ui::Screen::new(terminals.clone(), false, self.wake.clone());
+        screen.open_settings();
+        self.overview = Some(screen);
+    }
+
+    /// The selected agent's chat, read up to its newest reply.
+    pub(super) fn mark_selected_read(&mut self) {
+        let Some(key) = self.selected_conversation().filter(|key| !key.is_empty()) else {
+            self.error = "Select an agent to mark its chat as read.".into();
+            return;
+        };
+        match self
+            .chats
+            .as_mut()
+            .map(|chats| chats.mark_conversation_read(&key))
+        {
+            Some(true) => {}
+            Some(false) => self.notice = "Its chat isn't listed yet.".into(),
+            None => self.notice = "Chats isn't connected yet.".into(),
+        }
+    }
+
+    /// Every chat, read.
+    pub(super) fn mark_all_read(&mut self) {
+        match self.chats.as_mut() {
+            Some(chats) => {
+                chats.mark_all_read();
+                self.notice = "Marked every chat as read.".into();
+            }
+            None => self.notice = "Chats isn't connected yet.".into(),
+        }
+    }
+
+    /// Alt+Shift+↓/↑: the next (previous) agent needing the owner, by the
+    /// kit's `waiting::next` over every agent here, whatever the tree shows:
+    /// a question or approval, then unread replies, never a muted one's.
+    pub(super) fn step_waiting(&mut self, forward: bool) {
+        use vendetta_kit::models::AgentState;
+        use vendetta_kit::waiting::{Waiting, next};
+        let unread = self
+            .chats
+            .as_ref()
+            .map(ChatView::unread_by_conversation)
+            .unwrap_or_default();
+        let shown = |state: State| match state {
+            State::Running => AgentState::Running,
+            State::Input => AgentState::Question,
+            State::Approval => AgentState::Approval,
+            State::Limited => AgentState::Limited,
+            State::Idle => AgentState::Idle,
+            State::Unknown => AgentState::Unknown,
+        };
+        let waiting = |id: String, agent: &vendetta_protocol::agent::Agent| {
+            let key =
+                self.teams.key(agent).map(str::to_owned).unwrap_or_else(|| {
+                    live_key(agent.provider.as_str(), agent.pid, &agent.session_id)
+                });
+            Waiting {
+                id,
+                state: shown(agent.state),
+                unread: self.chat_unread(&unread, &key),
+                muted: self.teams.muted.contains(&key),
+            }
+        };
+        let mut list: Vec<Waiting> = self
+            .panes
+            .iter()
+            .enumerate()
+            .filter(|(_, pane)| !pane.dead)
+            .filter_map(|(i, pane)| Some(waiting(format!("p{i}"), pane.agents.first()?)))
+            .collect();
+        list.extend(
+            self.unplaced
+                .iter()
+                .enumerate()
+                .map(|(i, agent)| waiting(format!("u{i}"), agent)),
+        );
+        let current = self.rows.get(self.selected).and_then(|row| {
+            row.pane
+                .map(|i| format!("p{i}"))
+                .or_else(|| row.agents.first().map(|i| format!("u{i}")))
+        });
+        let Some(found) = next(&list, current.as_deref(), forward).map(str::to_owned) else {
+            self.notice = "Nothing else needs you.".into();
+            return;
+        };
+        let (kind, index) = found.split_at(1);
+        let index: usize = index.parse().expect("an index");
+        self.focus = Focus::Tree;
+        if kind == "p" {
+            self.reveal(index);
+            return;
+        }
+        let project = self.unplaced_project(&self.unplaced[index]);
+        self.expanded.insert(project, true);
+        self.rebuild();
+        if let Some(row) = self.rows.iter().position(|row| row.agents.contains(&index)) {
+            self.selected = row;
+            self.keep_visible();
+        }
+    }
+
     pub(super) fn open_plugin_page(&mut self, plugin: &str, page: &str, terminals: &Terminals) {
         let screen = self.overview.get_or_insert_with(|| {
             crate::pages_ui::Screen::new(terminals.clone(), false, self.wake.clone())
@@ -290,14 +394,14 @@ impl App {
                 self.chat_team_choices(&hashes, terminals);
             }
             Outcome::Page { plugin, page } => self.open_plugin_page(&plugin, &page, terminals),
-            Outcome::Overview | Outcome::Settings => {
-                let mut screen =
-                    crate::pages_ui::Screen::new(terminals.clone(), false, self.wake.clone());
-                if matches!(outcome, Outcome::Settings) {
-                    screen.open_settings();
-                }
-                self.overview = Some(screen);
+            Outcome::Overview => {
+                self.overview = Some(crate::pages_ui::Screen::new(
+                    terminals.clone(),
+                    false,
+                    self.wake.clone(),
+                ));
             }
+            Outcome::Settings => self.open_settings(terminals),
             Outcome::Tasks => self.open_tasks(terminals.socket(), false),
             Outcome::Calendar => self.open_tasks(terminals.socket(), true),
             Outcome::Schedules => self.open_schedules(terminals.socket()),
