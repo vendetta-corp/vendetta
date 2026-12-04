@@ -8,8 +8,9 @@ use std::collections::BTreeMap;
 pub use vendetta_app_wire::{
     Address, AddressFix, AddressState, AdminSharing, Connect, EveryoneSharing, JobKind, JobState,
     LoginSource, MyProject, NotePerson, OverviewMe, OverviewPerson, PersonProject, PersonSetup,
-    PersonStatus, SandboxHost, SearchItem, SharedWith, SharingAvailable, SharingEntry, SharingItem,
-    SharingKind, SharingLogin, SharingSource, SharingState, SourceItem, SourceState, SourcesPlugin,
+    PersonStatus, SandboxHost, SandboxOrigin, SandboxProjectState, SearchItem, SharedWith,
+    SharingAvailable, SharingEntry, SharingItem, SharingKind, SharingLogin, SharingSource,
+    SharingState, SourceItem, SourceState, SourcesPlugin,
 };
 
 /// This group's typed methods, as `crate::schema::typed::<T>()`.
@@ -289,69 +290,6 @@ pub struct SandboxProject {
 pub struct ProjectShare {
     pub id: String,
     pub person: String,
-}
-
-/// A sandbox project's sandbox, or `absent` while none is made.
-#[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum SandboxProjectState {
-    Running,
-    Stopped,
-    Unreachable,
-    Unavailable,
-    /// Being made again on a new image, its volumes kept.
-    Updating,
-    /// The container runtime is changing it now: `vendetta sandbox project list` alone.
-    Busy,
-    /// Configured or listed, not made yet.
-    #[default]
-    Absent,
-}
-
-impl From<Option<crate::SandboxState>> for SandboxProjectState {
-    fn from(state: Option<crate::SandboxState>) -> Self {
-        use crate::SandboxState::*;
-        match state {
-            None => Self::Absent,
-            Some(Running) => Self::Running,
-            Some(Stopped) => Self::Stopped,
-            Some(Unreachable) => Self::Unreachable,
-            Some(Unavailable) => Self::Unavailable,
-            Some(Updating) => Self::Updating,
-        }
-    }
-}
-
-/// As the apps show it, which never see `busy`: only `vendetta sandbox project
-/// list` reads it.
-impl From<SandboxProjectState> for vendetta_app_wire::SandboxProjectState {
-    fn from(state: SandboxProjectState) -> Self {
-        match state {
-            SandboxProjectState::Running => Self::Running,
-            SandboxProjectState::Stopped => Self::Stopped,
-            SandboxProjectState::Unreachable => Self::Unreachable,
-            SandboxProjectState::Unavailable => Self::Unavailable,
-            SandboxProjectState::Updating | SandboxProjectState::Busy => Self::Updating,
-            SandboxProjectState::Absent => Self::Absent,
-        }
-    }
-}
-
-/// How a sandbox project began.
-#[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
-)]
-#[serde(rename_all = "lowercase")]
-pub enum SandboxOrigin {
-    /// A folder the person brought.
-    #[default]
-    Existing,
-    New,
-    Clone,
-    /// A sandbox of a host's own Vendetta.
-    Attached,
 }
 
 /// Creates a sandbox project, as a job (`project_create`): `config`,

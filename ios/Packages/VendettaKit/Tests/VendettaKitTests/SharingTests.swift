@@ -330,6 +330,25 @@ final class SharingTests: XCTestCase {
         XCTAssertEqual(projects[1].originLabel, "Cloned")
     }
 
+    func testSandboxProjectsKeepOneWithNoMemoryLimitOrAttached() {
+        // As the worker sends them: an absent project with no limit has memory null.
+        let projects = WireSandboxProject.list([
+            "projects": [
+                [
+                    "name": "notes", "state": "absent", "repo": "~/projects/notes", "origin": "new",
+                    "image_current": false, "memory": nil, "agents": 0, "runtime": "podman",
+                ],
+                [
+                    "name": "lab", "state": "running", "repo": "~/projects/lab", "origin": "attached",
+                    "image_current": true, "memory": "8g", "agents": 1,
+                ],
+            ]
+        ])
+        XCTAssertEqual(projects.map(\.name), ["notes", "lab"])
+        XCTAssertNil(projects[0].memory)
+        XCTAssertEqual(projects[1].origin, .attached)
+    }
+
     func testANewProjectNamesItselfFromItsSource() {
         XCTAssertEqual(ProjectSource.cloneName("https://git.example.com/me/groceries.git"), "groceries")
         XCTAssertEqual(ProjectSource.cloneName("git@github.com:me/garden.git/"), "garden")

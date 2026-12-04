@@ -189,6 +189,13 @@ describe("parsers", () => {
     expect(onHost).toMatchObject({ name: "garden", state: "updating", host: "lab" });
   });
 
+  test("sandbox projects keep one with no memory limit, and an attached one", () => {
+    const projects = parseSandboxProjects({ projects: [{ name: "notes", state: "absent", origin: "new", memory: null, agents: 0 }, { name: "lab", state: "running", origin: "attached", memory: "8g" }] });
+    expect(projects.map((p) => p.name)).toEqual(["notes", "lab"]);
+    expect(projects[0].memory).toBeUndefined();
+    expect(projects[1]).toMatchObject({ origin: "attached", memory: "8g" });
+  });
+
   test("the hosts a new project can run on", () => {
     expect(parseSandboxHosts({ projects: [], hosts: [{ name: "lab", tags: ["gpu", 3] }, { name: "attic", tags: [] }, { tags: ["x"] }] })).toEqual([{ name: "lab", tags: ["gpu"] }, { name: "attic" }]);
     expect(parseSandboxHosts({ projects: [] })).toEqual([]);

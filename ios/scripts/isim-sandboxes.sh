@@ -3,7 +3,8 @@
 # runs on the SSH host lab, and its Sandbox sheet says so; with MUX_UPDATING=garden it is being
 # made again on a new image, as updating every sandbox does: the sheet reads Updating with the
 # job's progress and offers none of its actions, and its chat's badge says updating; a new
-# project offers where it runs, this host or an SSH host.
+# project offers where it runs, this host or an SSH host; half-made, sent with no memory limit
+# (memory null), is listed and its sheet offers Finish creating.
 # One isim process per case, all at once, driven from here and waiting on the screen. With SHOTS
 # set, the cases' screenshots are copied there.
 #
@@ -31,6 +32,19 @@ updating() {
   panel; until_has sandbox-updating; until_says "Update each sandbox"
   look updating; to "shot $out/updating.png"
 }
+# half-made has no memory limit anywhere: the worker sends memory null, which the list keeps.
+unfinished() {
+  until_says Master; until_has project-menu-half-made
+  to "tapid project-menu-half-made"
+  wait_for grep -qF "id=menu-Open Project"
+  to "tapid menu-Open Project"
+  until_has project-actions
+  to "tapid project-actions"
+  wait_for grep -qF "id=menu-Sandbox…"
+  to "tapid menu-Sandbox…"
+  until_has sandbox-finish
+  look unfinished; to "shot $out/unfinished.png"
+}
 picker() {
   until_says Master; to "tapid chats-layout"
   until_has new-sandbox-project
@@ -45,6 +59,7 @@ picker() {
 drive host ssh_host MUX_SHARING=1
 drive updating updating MUX_SHARING=1 MUX_UPDATING=garden
 drive picker picker MUX_SHARING=1
+drive unfinished unfinished MUX_SHARING=1
 cases_done
 
 check says host "Runs on"
@@ -59,6 +74,8 @@ check not has updating sandbox-update-simple
 check not has updating sandbox-remove
 check not says updating "timed out"
 check not says updating "Not finished"
+check says unfinished "never finished"
+check has unfinished sandbox-finish
 check says picker "This host"
 check has hosts menu-studio
 check says picked "Its sandbox runs on the host lab, over SSH."

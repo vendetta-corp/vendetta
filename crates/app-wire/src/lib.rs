@@ -1896,7 +1896,9 @@ pub struct SandboxProject {
     pub origin: SandboxOrigin,
     /// It runs the image the person's Vendetta builds now.
     pub image_current: bool,
-    pub memory: String,
+    /// Its memory limit; none when neither it nor `[sandboxes]` sets one.
+    #[serde(default)]
+    pub memory: Option<String>,
     /// Live agents in it.
     pub agents: u32,
     /// Its branches not yet fetched into `repo`.
@@ -1937,14 +1939,33 @@ pub enum SandboxProjectState {
     Updating,
 }
 
+impl From<Option<SandboxState>> for SandboxProjectState {
+    fn from(state: Option<SandboxState>) -> Self {
+        match state {
+            None => Self::Absent,
+            Some(SandboxState::Running) => Self::Running,
+            Some(SandboxState::Stopped) => Self::Stopped,
+            Some(SandboxState::Unreachable) => Self::Unreachable,
+            Some(SandboxState::Unavailable) => Self::Unavailable,
+            Some(SandboxState::Updating) => Self::Updating,
+        }
+    }
+}
+
 /// How a sandbox project began.
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(
+    Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum SandboxOrigin {
+    /// A folder the person brought.
+    #[default]
     Existing,
     New,
     Clone,
+    /// A sandbox of a host's own Vendetta.
+    Attached,
 }
 
 /// Whether a project sandbox can be reached (docs/sandboxes.md).
