@@ -85,6 +85,10 @@ def main():
                      lambda: f'OpenCode is not listed ready: {agent()}\n{screen()}', 60)
             print('PASS OpenCode in an owned config folder is listed with its session')
 
+            # It is listed once its session exists, before its terminal leaves the start
+            # screen for the session's: keys typed meanwhile are lost in the switch.
+            wait_for(lambda: 'Context' in (shown := screen()) and 'START THE SESSION' in shown,
+                     lambda: f'OpenCode did not show the session:\n{screen()}')
             keys('-l', '/models')
             wait_for(lambda: '/models' in screen(), lambda: f'/models was not typed:\n{screen()}')
             keys('Enter')

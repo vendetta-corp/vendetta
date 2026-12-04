@@ -146,6 +146,10 @@ def main():
         env = dict(os.environ)
         for key in ('TMUX', 'TMUX_PANE', 'OMP_PROFILE', 'PI_PROFILE', 'VENDETTA_SESSION_PROFILE'):
             env.pop(key, None)
+        # Under load omp can take past the idle stop's 5 s to exit after its SIGTERM; the stop
+        # then reads unconfirmed, which the smoke takes for a failure. The test asks that the
+        # stop ends it, not how fast.
+        env['VENDETTA_TEST_CLOSE_EXIT_MS'] = '30000'
         # The worker of a smoke serves tmux here too, so every process shares its runtime.
         (root / 'runtime').mkdir(mode=0o700, exist_ok=True)
         env.update(XDG_RUNTIME_DIR=str(root / 'runtime'))
