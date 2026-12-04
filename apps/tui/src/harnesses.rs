@@ -110,14 +110,24 @@ pub(crate) mod tests {
                 "omp",
                 "OMP",
                 ["\u{e22c}", "pi", "#94e2d5"],
-                &["launch", "transcripts", "session_profiles"],
+                &[
+                    "launch",
+                    "transcripts",
+                    "session_profiles",
+                    "changes_model_live"
+                ],
                 &["off", "minimal", "low", "medium", "high", "xhigh", "max"]
             ),
             harness(
                 "claude",
                 "Claude",
                 ["\u{ec82}", "Claude", "#fab387"],
-                &["launch", "transcripts", "session_profiles"],
+                &[
+                    "launch",
+                    "transcripts",
+                    "session_profiles",
+                    "changes_model_live"
+                ],
                 &["low", "medium", "high", "xhigh", "max"]
             ),
             harness(

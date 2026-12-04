@@ -24,6 +24,7 @@ pub(crate) mod reader;
 mod reading;
 pub(crate) mod session;
 pub(crate) mod transcript;
+pub(crate) mod usage;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use model::{Changed, Model};
@@ -75,6 +76,8 @@ enum Dialog {
         topic: String,
     },
     Queue(queue::QueueDialog),
+    /// Usage & context of a chat's agent.
+    Usage(usage::UsageDialog),
     /// The chat's picture: an emoji or an image's path typed; empty removes it.
     Picture {
         topic: String,
@@ -435,6 +438,19 @@ impl ChatView {
             let incoming: Vec<_> = session.incoming.try_iter().take(256).collect();
             for incoming in incoming {
                 self.absorb(incoming, &mut changed);
+            }
+        }
+        // Usage & context stays current while it shows.
+        if let Some(Dialog::Usage(view)) = &self.dialog {
+            let topic = view.topic.clone();
+            if self.model.online()
+                && self
+                    .model
+                    .infos
+                    .get(&topic)
+                    .is_none_or(|i| now_ms() - i.asked_ms >= usage::REREAD_MS)
+            {
+                self.model.read_info(&topic);
             }
         }
         let delivered = self.deliver();
@@ -892,6 +908,22 @@ impl ChatView {
                 Outcome::Stay
             }
         }
+    }
+
+    /// What Usage & context's chat's agent can switch to, and its provider:
+    /// none until its provider is read, or where it can't switch live.
+    fn usage_choices(&self, topic: &str) -> Option<(usage::Choices, String)> {
+        let provider = self
+            .model
+            .infos
+            .get(topic)?
+            .read
+            .as_ref()?
+            .0
+            .provider
+            .clone();
+        let choices = usage::choices(&provider, self.model.topic(topic)?)?;
+        Some((choices, provider))
     }
 
     /// Whether Chats runs against a real worker, whose choices it keeps.
@@ -1780,6 +1812,24 @@ impl ChatView {
         if let Dialog::Queue(queue) = dialog {
             if !queue.key(key, &mut self.model) {
                 self.dialog = None;
+            }
+            return;
+        }
+        if let Dialog::Usage(view) = dialog {
+            let topic = view.topic.clone();
+            let mut view = view.clone();
+            let choices = self.usage_choices(&topic);
+            let asked = view.key(key, choices.as_ref().map(|(c, _)| c));
+            self.dialog = Some(Dialog::Usage(view));
+            match asked {
+                usage::Asked::Stay => {}
+                usage::Asked::Close => self.dialog = None,
+                usage::Asked::Refresh => self.model.read_info(&topic),
+                usage::Asked::Choose { model, effort } => {
+                    if let Some((_, provider)) = choices {
+                        self.model.set_choice(&topic, &provider, &model, &effort);
+                    }
+                }
             }
             return;
         }
@@ -2702,6 +2752,24 @@ impl ChatView {
             ),
             Dialog::Managers(managers) => {
                 managers.draw(frame, &self.model);
+                return;
+            }
+            Dialog::Usage(view) => {
+                let info = self.model.infos.get(&view.topic);
+                let title = self
+                    .model
+                    .topic(&view.topic)
+                    .map(|t| t.title.clone())
+                    .unwrap_or_default();
+                let choices = self.usage_choices(&view.topic);
+                view.draw(
+                    frame,
+                    &title,
+                    info.and_then(|i| i.read.as_ref()),
+                    info.and_then(|i| i.error.as_deref()),
+                    choices.as_ref().map(|(c, _)| c),
+                    now_ms(),
+                );
                 return;
             }
             Dialog::Rename { name, .. } => (

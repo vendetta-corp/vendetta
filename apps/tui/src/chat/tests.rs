@@ -1459,6 +1459,7 @@ fn alt_period_lists_the_chats_actions_and_each_acts_as_in_the_apps() {
             "Mute",
             "Keep",
             "Make Ephemeral",
+            "Usage & context…",
             "View terminal",
             "Rename",
             "Change picture…",
@@ -1484,7 +1485,7 @@ fn alt_period_lists_the_chats_actions_and_each_acts_as_in_the_apps() {
     );
     // ↓ to the plugin's item and Enter: its ui_action, with this chat.
     view.key(alt_period);
-    for _ in 0..9 {
+    for _ in 0..10 {
         press(&mut view, KeyCode::Down);
     }
     press(&mut view, KeyCode::Enter);
@@ -1742,4 +1743,64 @@ fn a_picture_file_goes_as_it_is_within_the_servers_limits() {
     assert!(refused.contains("2000×1"), "{refused}");
     assert!(chat_actions::picture_args("t2", "no such thing").is_err());
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn usage_reads_the_agent_and_switches_its_model_and_effort_as_the_apps() {
+    let mut view = view(&fixture("sync.json")[..1]);
+    pick_from_menu(&mut view, "t2", "Usage & context…");
+    assert!(matches!(&view.dialog, Some(Dialog::Usage(_))));
+    let asked = view.model.outbox.last().unwrap().clone();
+    assert_eq!(asked["action"], "info");
+    assert_eq!(asked["args"], json!({"topic": "t2"}));
+    let mut changed = model::Changed::default();
+    view.absorb(
+        Incoming::Frame(
+            json!({"type": "agents_result", "request": asked["request"], "action": "info",
+            "ok": true, "value": {"provider": "claude", "supported": true,
+                "model": {"id": "opus", "name": "Opus (latest)", "effort": "high"},
+                "context": {"used": 713_000, "window": 1_000_000},
+                "session": {"input": 1200, "output": 3400, "responses": 7},
+                "limits": [{"name": "Weekly", "used_percent": 41.6}]}}),
+        ),
+        &mut changed,
+    );
+    let screen = drawn(&mut view, 120, 50).join("\n");
+    for shown in [
+        "Opus (latest)",
+        "high effort",
+        "713k of 1M tokens · 71%",
+        "Weekly",
+        "42% used",
+        "m switch model",
+    ] {
+        assert!(screen.contains(shown), "{shown} in {screen}");
+    }
+    // m, the second model, Enter: only the model goes.
+    press(&mut view, KeyCode::Char('m'));
+    press(&mut view, KeyCode::Down);
+    press(&mut view, KeyCode::Enter);
+    let sent = view.model.outbox.last().unwrap().clone();
+    assert_eq!(sent["action"], "set_choice");
+    assert_eq!(sent["args"], json!({"topic": "t2", "model": "sonnet"}));
+    view.absorb(
+        Incoming::Frame(
+            json!({"type": "agents_result", "request": sent["request"], "action": "set_choice",
+            "ok": true, "value": {"model": "sonnet", "queued": true, "saved": true}}),
+        ),
+        &mut changed,
+    );
+    assert_eq!(
+        view.model.toast.as_ref().map(|(t, _)| t.as_str()),
+        Some("Switches to Sonnet (latest) when this turn ends")
+    );
+    // The figures are read again once it took.
+    assert_eq!(view.model.outbox.last().unwrap()["action"], "info");
+    // e picks an effort.
+    press(&mut view, KeyCode::Char('e'));
+    press(&mut view, KeyCode::Enter);
+    let sent = view.model.outbox.last().unwrap().clone();
+    assert_eq!(sent["args"], json!({"topic": "t2", "effort": "low"}));
+    press(&mut view, KeyCode::Esc);
+    assert!(view.dialog.is_none());
 }
