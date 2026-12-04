@@ -321,6 +321,48 @@ fn sandbox_own(id: &str, place: &str) -> bool {
             .is_some_and(|rest| rest.starts_with(':'))
 }
 
+/// The records a sandbox of their own took over ([`take_over`]) though no
+/// folder here moved: one with no checkout anywhere whose own container
+/// (`placing::own_container`, the sandbox named after it) has its own
+/// project. Each goes unless `keeps` (the record, that project) says
+/// something names it, the sandbox's project taking its name and colour. A
+/// coordinator, which never sees a folder move, files a take-over so. The ids
+/// gone.
+pub(crate) fn taken_over(
+    records: &mut Vec<ProjectRecord>,
+    keeps: &dyn Fn(&ProjectRecord, &ProjectRecord) -> bool,
+) -> Vec<String> {
+    let mut gone = Vec::new();
+    loop {
+        let found = records.iter().enumerate().find_map(|(index, record)| {
+            if record.chats || !record.checkouts.is_empty() {
+                return None;
+            }
+            let sandbox = vendetta_protocol::sandbox_name(&record.name)?;
+            let mut owners = records.iter().enumerate().filter(|(_, other)| {
+                other.id != record.id && !other.chats && sandbox_own(&other.id, &sandbox)
+            });
+            let (owner, project) = owners.next()?;
+            (owners.next().is_none() && !keeps(record, project)).then_some((index, owner))
+        });
+        let Some((index, owner)) = found else {
+            return gone;
+        };
+        let record = records.remove(index);
+        let owner = if owner > index { owner - 1 } else { owner };
+        let free = !records
+            .iter()
+            .enumerate()
+            .any(|(other, known)| other != owner && known.name.eq_ignore_ascii_case(&record.name));
+        let project = &mut records[owner];
+        if free {
+            project.name = record.name;
+        }
+        project.color = record.color;
+        gone.push(record.id);
+    }
+}
+
 /// A sandbox made from folder `path` here, a project's checkout, is that
 /// project moved into it ("Run in a Sandbox", #161): the folder is its own
 /// project `id`'s now, on sandbox `place`, and a record it leaves with no
@@ -582,6 +624,7 @@ fn records_in(
                 .projects
                 .retain(|record| !unused(record) || named(&record.id));
             changed |= saved.projects.len() != before;
+            changed |= !taken_over(&mut saved.projects, &|record, _| named(&record.id)).is_empty();
         }
         changed
     })?;
@@ -1867,6 +1910,54 @@ mod tests {
             .map(|r| r.id)
             .collect();
         assert_eq!(ids, ["local:host:mine"]);
+    }
+
+    #[test]
+    fn a_record_its_own_sandbox_took_over_goes_unless_something_names_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = temp.path().canonicalize().unwrap().join("state");
+        let record = |id: &str, name: &str, color: u32, place: Option<&str>| ProjectRecord {
+            id: id.into(),
+            name: name.into(),
+            color,
+            checkouts: place
+                .map(|place| Checkout {
+                    worker: String::new(),
+                    place: place.into(),
+                    path: format!("/s/{place}/{name}"),
+                    seen_ms: 5,
+                    state: CheckoutState::Present,
+                    worktree: false,
+                })
+                .into_iter()
+                .collect(),
+            ..ProjectRecord::default()
+        };
+        let projects = vec![
+            // Its folder moved into sandbox `home` before the take-over could
+            // see it: no checkout left anywhere.
+            record("git:git.example.dev/o/home", "Home", 3, None),
+            record("local:home:aaaa", "home-2", 0, Some("home")),
+            // Another sandbox's, and one whose name no sandbox has.
+            record("git:git.example.dev/o/api", "api", 4, None),
+            record("local:api:bbbb", "api-2", 0, Some("api")),
+            record("git:git.example.dev/o/web", "web", 5, None),
+        ];
+        update_in(&state, |saved| {
+            saved.projects = projects;
+            true
+        })
+        .unwrap();
+        let named = |id: &str| id == "git:git.example.dev/o/api";
+        let records = records_in(&state, 6, None, false, Some(&named), no_temp()).unwrap();
+        let by_id = |id: &str| records.iter().find(|r| r.id == id);
+        assert!(by_id("git:git.example.dev/o/home").is_none(), "{records:?}");
+        let home = by_id("local:home:aaaa").unwrap();
+        assert_eq!((home.name.as_str(), home.color), ("Home", 3));
+        // Trusted or scheduled: it stays, and so do the names.
+        assert_eq!(by_id("local:api:bbbb").unwrap().name, "api-2");
+        assert!(by_id("git:git.example.dev/o/api").is_some());
+        assert!(by_id("git:git.example.dev/o/web").is_some());
     }
 
     #[test]

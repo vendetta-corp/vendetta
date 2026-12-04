@@ -51,7 +51,8 @@ These rules are the owner's (2026-11-28): change them only when asked.
 - `src/coordinator/projects.rs`: the records, trust, and declared agents' bindings by
   project id (`projects_*`), answered as each caller names places. A sync drops the
   `local:` records no worker has a checkout of (`registry::unused`) that no trust, binding,
-  or schedule names.
+  or schedule names, and a record a sandbox of its own took over (`registry::taken_over`)
+  unless trust, a schedule, or a declared agent the sandbox's project lacks names it.
 
 ## Follow-ups
 
