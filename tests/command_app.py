@@ -31,6 +31,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 import team_relay  # noqa: E402
+import teams  # noqa: E402
 from app_transport import Client  # noqa: E402
 from fixtures.waiting import free_port  # noqa: E402
 
@@ -44,7 +45,7 @@ PENDING = 'Vendetta command feed, not yet told: '
 ENDS = 'holding only its chat link.'
 # The feed's windows, the agent scan, and an alert's hold, shortened for this owned worker.
 URGENT = .5
-BATCH = 6
+BATCH = 10  # A send under load can take 5 s; the take must land inside the window.
 SCAN = .25
 # What the stand-in transcriber hears in any recording.
 HEARD = 'allow TRANSCRIBE_SENTINEL'
@@ -110,7 +111,9 @@ public_url = "wss://example.invalid:{port}/v1"
                     'VENDETTA_TEST_COMMAND_URGENT_MS': str(int(URGENT * 1000)),
                     'VENDETTA_TEST_COMMAND_BATCH_MS': str(int(BATCH * 1000)),
                     'VENDETTA_TEST_ALERT_HOLD_MS': '250',
-                    'VENDETTA_TEST_ALERT_REPEAT_MS': '1000',
+                    # The sentinel question comes about a second after the dropped one:
+                    # within a window of one alert per chat, it would read as repeated.
+                    'VENDETTA_TEST_ALERT_REPEAT_MS': '100',
                     'VENDETTA_TEST_AGENT_SCAN_MS': str(int(SCAN * 1000))})
         tmux = ['tmux', '-S', socket]
         fixtures = {}
@@ -132,6 +135,26 @@ public_url = "wss://example.invalid:{port}/v1"
 
         def set_state(name, **changes):
             (temp / f'state-{fixtures[name][1]}').write_text(json.dumps(changes))
+
+        def published(name, state, description):
+            """Sets `name`'s state, and waits until the worker published a scan
+            showing it: an `agents` event after the change, then a read on the
+            subscribed connection, which answers from that scan. The notifier
+            gets each published scan, never `list_agents`' own: a state only
+            those saw, under load, is no change to it."""
+            events.drain(.05)
+            set_state(name, state=state, **({'question_pending': True, 'detail': description}
+                                            if state == 'input' else
+                                            {'question_pending': False, 'detail': 'Done'}
+                                            if state == 'idle' else {'detail': 'Working'}))
+            pid = fixtures[name][1]
+
+            def shown():
+                if next(events.frames(.2), None) is None:
+                    return False
+                return any(a['pid'] == pid and a['state'] == state
+                           for a in watcher.call('list_agents')['agents'])
+            wait_for(shown, f'{name} was not published {state}')
 
         def transcript(name, user, answer):
             pid = fixtures[name][1]
@@ -209,6 +232,9 @@ public_url = "wss://example.invalid:{port}/v1"
             start('top', 'work', False)
             with owned_worker.worker(BINARY, socket, config, env, log):
                 rpc = owned_worker.Control(env, 'command-app-test')
+                watcher = owned_worker.Control(env, 'command-app-scans')
+                watcher.call('subscribe', {'topics': ['agents']})
+                events = teams.Events(watcher)
                 wait_for(lambda: 'app=running' in subprocess.run(
                     [str(BINARY), '--socket', socket, '--config', str(config), 'notify', 'status'],
                     env=env, capture_output=True, text=True, timeout=20).stdout, 'The app plugin did not run')
@@ -232,7 +258,7 @@ public_url = "wss://example.invalid:{port}/v1"
                 # Each chat names its conversation's hash.
                 shown = next((t for t in topics.values() if t.get('conversation') == looking), None) \
                     or commander.until(lambda f: f['type'] == 'topic' and f['topic'].get('conversation') == looking,
-                                       'the top agent\'s chat with its conversation hash')['topic']
+                                       'the top agent\'s chat with its conversation hash', timeout=60)['topic']
                 master_topic = next((t for t in topics.values() if t.get('conversation') == hashed(key['master'])),
                                     None)
                 assert master_topic is None or master_topic['master'], master_topic
@@ -297,10 +323,7 @@ public_url = "wss://example.invalid:{port}/v1"
 
                 # "What's new": a finished turn waiting for the batch window goes below the
                 # owner's words, and never in a feed prompt.
-                set_state('top', state='running', detail='Working')
-                wait_for(lambda: any(a['pid'] == fixtures['top'][1] and a['state'] == 'running'
-                                     for a in rpc.call('list_agents')['agents']), 'top did not run')
-                time.sleep(2 * SCAN)  # The worker's own scan sees the turn, as in command_feed.py.
+                published('top', 'running', 'Working')
                 transcript('top', 'Go', 'TOP_FIRST_REPLY: the migration is done.')
                 set_state('top', state='idle', detail='Done')
                 finished_at = time.monotonic()
@@ -317,6 +340,10 @@ public_url = "wss://example.invalid:{port}/v1"
                     if time.monotonic() - asked[0] > .5:
                         asked[0] = time.monotonic()
                         say(commander, f'What is new {next(sends)}?')
+                        # A send under load can outlast the wait: what it took counts.
+                        new = typed('master')[len(before):]
+                        if 'TOP_FIRST_REPLY' in new:
+                            return new
                     return None
                 got = wait_for(taken, 'The pending turn did not come with the words', timeout=BATCH * .8)
                 assert time.monotonic() - finished_at < BATCH, 'The take came after the batch window'
@@ -329,10 +356,7 @@ public_url = "wss://example.invalid:{port}/v1"
                 # A later turn is the sentinel: its feed prompt comes after the batch window,
                 # without the taken one.
                 before = typed('master')
-                set_state('top', state='running', detail='Working')
-                wait_for(lambda: any(a['pid'] == fixtures['top'][1] and a['state'] == 'running'
-                                     for a in rpc.call('list_agents')['agents']), 'top did not run again')
-                time.sleep(2 * SCAN)
+                published('top', 'running', 'Working')
                 transcript('top', 'Go', 'TOP_SECOND_REPLY')
                 set_state('top', state='idle', detail='Done')
                 fed = master_got(before, ENDS, 'The later turn did not reach the Master in the feed')
@@ -352,12 +376,8 @@ public_url = "wss://example.invalid:{port}/v1"
                     wait_for(lambda: rpc.call('command_mode')['devices'] == 0,
                              f'The worker still holds a device in command mode ({label})')
                     # A question now reaches no feed: the sentinel below shows it.
-                    set_state('top', state='input', question_pending=True, detail=f'{label} QUESTION?')
-                    wait_for(lambda: any(a['pid'] == fixtures['top'][1] and a['state'] == 'input'
-                                         for a in rpc.call('list_agents')['agents']), 'top did not ask')
-                    set_state('top', state='idle', question_pending=False, detail='Done')
-                    wait_for(lambda: any(a['pid'] == fixtures['top'][1] and a['state'] == 'idle'
-                                         for a in rpc.call('list_agents')['agents']), 'top did not settle')
+                    published('top', 'input', f'{label} QUESTION?')
+                    published('top', 'idle', 'Done')
                     return commander_now, before
                 commander.send({'type': 'command', 'on': False})
                 commander, off_before = feed_ends(lambda: commander, 'OFF')
@@ -382,7 +402,9 @@ public_url = "wss://example.invalid:{port}/v1"
                 say(commander, 'Sentinel on')
                 master_got(before, MARKER, 'The marker did not come back')
                 set_state('top', state='input', question_pending=True, detail='SENTINEL QUESTION?')
-                fed = master_got(before, ENDS, 'The sentinel question did not reach the feed')
+                fed = master_got(before, ENDS, lambda: 'The sentinel question did not reach the feed; '
+                                 f'command mode {_try(rpc.call, "command_mode")}, top '
+                                 f'{[(a["state"], a.get("question_pending")) for a in rpc.call("list_agents")["agents"] if a["pid"] == fixtures["top"][1]]}')
                 assert 'SENTINEL QUESTION?' in fed, fed
                 assert 'OFF QUESTION?' not in typed('master')[len(off_before):], typed('master')
                 assert 'DROPPED QUESTION?' not in typed('master')[len(drop_before):], typed('master')
@@ -431,7 +453,11 @@ public_url = "wss://example.invalid:{port}/v1"
                 commander.close()
         except BaseException:
             if log.exists():
-                print(log.read_text(errors='replace')[-6000:], file=sys.stderr)
+                text = log.read_text(errors='replace')
+                print(text[-6000:], file=sys.stderr)
+                # The feed's own lines, which other output can push out of the tail.
+                print('--- command feed:', *[line for line in text.splitlines() if 'Command feed' in line],
+                      sep='\n', file=sys.stderr)
             for name in fixtures:
                 print(f'--- {name} typed:', typed(name)[-2500:], file=sys.stderr)
             raise
