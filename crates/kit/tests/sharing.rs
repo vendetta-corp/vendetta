@@ -62,7 +62,7 @@ fn people_and_sandboxes_read_as_on_ios() {
             sharing::sandbox_origin_label(s(&p["origin"])),
             case["origin"]
         );
-        let (start, stop, fetch) = sharing::sandbox_offers(state);
+        let sharing::KitSandboxOffers { start, stop, fetch } = sharing::sandbox_offers(state);
         assert_eq!(
             json!([start, stop, fetch]),
             json!([case["start"], case["stop"], case["fetch"]])
@@ -116,8 +116,11 @@ fn people_and_sandboxes_read_as_on_ios() {
         assert_eq!(sharing::peer_state_label(peer), case["peer"]);
     }
     for case in fixture["confirm"].as_array().unwrap() {
-        let (title, message, button) =
-            sharing::sandbox_update_confirm("groceries", case["running"].as_bool().unwrap());
+        let sharing::KitConfirm {
+            title,
+            message,
+            button,
+        } = sharing::sandbox_update_confirm("groceries", case["running"].as_bool().unwrap());
         assert_eq!(
             json!([title, message, button]),
             json!([case["title"], case["message"], case["button"]])

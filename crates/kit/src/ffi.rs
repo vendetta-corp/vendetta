@@ -3,6 +3,7 @@
 //! into text count UTF-8 bytes.
 use crate::exports::{cue_edit, name_of, strs, wire_name};
 use crate::subtitles::KitCue;
+use crate::tree::{KitTree, KitTreeRow};
 use crate::{commands, fold, markdown, mentions};
 
 /// Words and limits both apps show as they are (`constants`).
@@ -449,20 +450,6 @@ pub fn sandbox_shown_state(state: String, change: Option<String>) -> String {
     crate::sharing::sandbox_shown_state(&state, change.as_deref()).to_owned()
 }
 
-/// What the sandbox panel offers in a state.
-#[derive(uniffi::Record)]
-pub struct KitSandboxOffers {
-    pub start: bool,
-    pub stop: bool,
-    pub fetch: bool,
-}
-
-#[uniffi::export]
-pub fn sandbox_offers(state: String) -> KitSandboxOffers {
-    let (start, stop, fetch) = crate::sharing::sandbox_offers(&state);
-    KitSandboxOffers { start, stop, fetch }
-}
-
 #[uniffi::export]
 pub fn sandbox_origin_label(origin: String) -> String {
     crate::sharing::sandbox_origin_label(&origin).to_owned()
@@ -471,24 +458,6 @@ pub fn sandbox_origin_label(origin: String) -> String {
 #[uniffi::export]
 pub fn sharing_plain_job_failure(kind: String, error: Option<String>) -> String {
     crate::sharing::plain_job_failure(&kind, error.as_deref().unwrap_or("")).to_owned()
-}
-
-/// Simple mode's confirmation of updating a sandbox.
-#[derive(uniffi::Record)]
-pub struct KitConfirm {
-    pub title: String,
-    pub message: String,
-    pub button: String,
-}
-
-#[uniffi::export]
-pub fn sandbox_update_confirm(project: String, running: bool) -> KitConfirm {
-    let (title, message, button) = crate::sharing::sandbox_update_confirm(&project, running);
-    KitConfirm {
-        title,
-        message,
-        button: button.to_owned(),
-    }
 }
 
 /// A rough length for new wording: seconds it takes, the cue's own, and whether it is long.
@@ -719,42 +688,17 @@ pub fn file_view(file: String) -> Option<KitFileView> {
     })
 }
 
-/// A `page_view` route's page (`ui::PageView`): its name, whether it is a
-/// preview, and the chat messaging named for it.
-#[derive(uniffi::Record)]
-pub struct KitPageView {
-    pub page: String,
-    pub preview: bool,
-    pub topic: Option<String>,
-}
-
 /// The page a `navigate` route opens in the viewer, the route as JSON; none
 /// when it is no `page_view` of a page's name.
 #[uniffi::export]
-pub fn ui_page_view(route: String) -> Option<KitPageView> {
-    let route: serde_json::Value = serde_json::from_str(&route).ok()?;
-    crate::ui::page_view(&route).map(|view| KitPageView {
-        page: view.page,
-        preview: view.preview,
-        topic: view.topic,
-    })
-}
-
-/// A `page_preview` node's page and its box's aspect, width over height (`ui::PagePreview`).
-#[derive(uniffi::Record)]
-pub struct KitPagePreview {
-    pub page: String,
-    pub aspect: f64,
+pub fn ui_page_view(route: String) -> Option<crate::ui::KitPageView> {
+    crate::ui::page_view(&serde_json::from_str(&route).ok()?)
 }
 
 /// The page a `page_preview` node draws, the node as JSON; none for another kind.
 #[uniffi::export]
-pub fn ui_page_preview(node: String) -> Option<KitPagePreview> {
-    let node: serde_json::Value = serde_json::from_str(&node).ok()?;
-    crate::ui::page_preview(&node).map(|preview| KitPagePreview {
-        page: preview.page,
-        aspect: preview.aspect,
-    })
+pub fn ui_page_preview(node: String) -> Option<crate::ui::KitPagePreview> {
+    crate::ui::page_preview(&serde_json::from_str(&node).ok()?)
 }
 
 /// The width a preview's page is laid out at before it is scaled to its box.
@@ -816,33 +760,6 @@ pub struct KitTreeTopic {
     pub start: bool,
 }
 
-/// A row: a chat by its index in the topics given, and how deep in teams it is.
-#[derive(uniffi::Record)]
-pub struct KitTreeRow {
-    pub topic: u32,
-    pub depth: u32,
-    /// On a top-level row of a member none of whose managers share its
-    /// project: its oldest manager's topic index, which "Managed by" opens.
-    #[uniffi(default = None)]
-    pub managed_by: Option<u32>,
-    /// On a nested row in another project than its manager's: the row shows its project.
-    #[uniffi(default = false)]
-    pub elsewhere: bool,
-}
-
-#[derive(uniffi::Record)]
-pub struct KitTreeSection {
-    pub id: String,
-    pub title: String,
-    pub rows: Vec<KitTreeRow>,
-}
-
-#[derive(uniffi::Record)]
-pub struct KitTree {
-    pub master: Option<u32>,
-    pub sections: Vec<KitTreeSection>,
-}
-
 /// A project group's ID and the title its section shows.
 #[derive(uniffi::Record)]
 pub struct KitGroup {
@@ -865,43 +782,6 @@ fn tree_topics(topics: &[KitTreeTopic]) -> Vec<crate::tree::TreeTopic<'_>> {
             start: t.start,
         })
         .collect()
-}
-
-fn kit_rows(rows: &[crate::tree::Row]) -> Vec<KitTreeRow> {
-    rows.iter()
-        .map(|r| KitTreeRow {
-            topic: r.topic as u32,
-            depth: r.depth,
-            managed_by: r.managed_by.map(|m| m as u32),
-            elsewhere: r.elsewhere,
-        })
-        .collect()
-}
-
-fn tree_rows(rows: &[KitTreeRow]) -> Vec<crate::tree::Row> {
-    rows.iter()
-        .map(|r| crate::tree::Row {
-            topic: r.topic as usize,
-            depth: r.depth,
-            managed_by: r.managed_by.map(|m| m as usize),
-            elsewhere: r.elsewhere,
-        })
-        .collect()
-}
-
-fn kit_tree(tree: crate::tree::Tree) -> KitTree {
-    KitTree {
-        master: tree.master.map(|m| m as u32),
-        sections: tree
-            .sections
-            .into_iter()
-            .map(|s| KitTreeSection {
-                rows: kit_rows(&s.rows),
-                id: s.id,
-                title: s.title,
-            })
-            .collect(),
-    }
 }
 
 /// The chats by project, as the list shows them; `project` keeps one project's
@@ -927,7 +807,7 @@ pub fn tree_build(
         starting: &starting,
         project: project.as_deref(),
     };
-    kit_tree(crate::tree::tree(&list, &groups, &query))
+    crate::tree::tree(&list, &groups, &query)
 }
 
 /// What Mark all as read covers, by ID, each once: every chat, as home lists
@@ -987,24 +867,7 @@ pub fn tree_arrange(
             start: false,
         })
         .collect();
-    let tree = crate::tree::Tree {
-        master: tree.master.map(|m| m as usize),
-        sections: tree
-            .sections
-            .into_iter()
-            .map(|s| crate::tree::Section {
-                rows: tree_rows(&s.rows),
-                id: s.id,
-                title: s.title,
-            })
-            .collect(),
-    };
-    kit_tree(crate::tree::arrange(
-        &tree,
-        &topics,
-        &strs(&projects),
-        &strs(&chats),
-    ))
+    crate::tree::arrange(&tree, &topics, &strs(&projects), &strs(&chats))
 }
 
 fn titled(titles: &[String]) -> Vec<crate::tree::TreeTopic<'_>> {
@@ -1027,11 +890,7 @@ fn titled(titles: &[String]) -> Vec<crate::tree::TreeTopic<'_>> {
 /// The rows whose titles hold `query`, each team kept whole under a match.
 #[uniffi::export]
 pub fn tree_matching(rows: Vec<KitTreeRow>, titles: Vec<String>, query: String) -> Vec<KitTreeRow> {
-    kit_rows(&crate::tree::matching(
-        &tree_rows(&rows),
-        &titled(&titles),
-        &query,
-    ))
+    crate::tree::matching(&rows, &titled(&titles), &query)
 }
 
 /// A project page's teams: the live ones, then those that ended, each whole.
@@ -1062,11 +921,8 @@ pub fn tree_live_and_ended(rows: Vec<KitTreeRow>, alive: Vec<bool>) -> KitLiveAn
             start: false,
         })
         .collect();
-    let (live, ended) = crate::tree::live_and_ended(&tree_rows(&rows), &topics, &[]);
-    KitLiveAndEnded {
-        live: kit_rows(&live),
-        ended: kit_rows(&ended),
-    }
+    let (live, ended) = crate::tree::live_and_ended(&rows, &topics, &[]);
+    KitLiveAndEnded { live, ended }
 }
 
 /// Simple mode's chats of a section: each once, newest first, and which
@@ -1100,7 +956,7 @@ pub fn tree_simple(
             start: false,
         })
         .collect();
-    let chats = crate::tree::simple_chats(&tree_rows(&rows), &topics);
+    let chats = crate::tree::simple_chats(&rows, &topics);
     let shown_states: Vec<crate::models::AgentState> =
         chats.iter().map(|c| topics[*c].state).collect();
     KitSimpleChats {

@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 use std::path::Path;
 use vendetta_kit::models::AgentState;
-use vendetta_kit::tree::{self, Query, Row, TreeTopic};
+use vendetta_kit::tree::{self, KitTreeRow, Query, TreeTopic};
 
 fn fixture() -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/kit/tree.json");
@@ -11,12 +11,12 @@ fn fixture() -> Value {
 }
 
 /// Each row `{id, depth}`, with `managedBy` (the manager's ID) and `elsewhere` when set.
-fn rows(rows: &[Row], topics: &[TreeTopic]) -> Value {
+fn rows(rows: &[KitTreeRow], topics: &[TreeTopic]) -> Value {
     rows.iter()
         .map(|r| {
-            let mut row = json!({"id": topics[r.topic].id, "depth": r.depth});
+            let mut row = json!({"id": topics[r.index()].id, "depth": r.depth});
             if let Some(manager) = r.managed_by {
-                row["managedBy"] = json!(topics[manager].id);
+                row["managedBy"] = json!(topics[manager as usize].id);
             }
             if r.elsewhere {
                 row["elsewhere"] = json!(true);
@@ -83,7 +83,7 @@ fn the_list_is_built_as_on_ios() {
                 .collect();
             assert_eq!(Value::from(sections), result["sections"], "{q}");
             assert_eq!(
-                json!(built.master.map(|m| topics[m].id)),
+                json!(built.master.map(|m| topics[m as usize].id)),
                 result["master"],
                 "{q}"
             );
@@ -252,7 +252,7 @@ fn a_starting_chat_stays_listed_whatever_its_state_so_retry_is_reachable() {
     let mut listed: Vec<&str> = built.sections[0]
         .rows
         .iter()
-        .map(|row| topics[row.topic].id)
+        .map(|row| topics[row.index()].id)
         .collect();
     listed.sort();
     assert_eq!(listed, ["failed", "launching"]);
@@ -287,7 +287,7 @@ fn chats_is_the_first_section_below_the_master_ahead_of_pins() {
     };
     let built = tree::tree(&topics, &groups, &query);
     assert_eq!(built.master, Some(0));
-    let titles = |tree: &tree::Tree| -> Vec<String> {
+    let titles = |tree: &tree::KitTree| -> Vec<String> {
         tree.sections.iter().map(|s| s.title.clone()).collect()
     };
     assert_eq!(titles(&built), ["Chats", "web", "site"]);

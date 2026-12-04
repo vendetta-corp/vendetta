@@ -259,7 +259,8 @@ pub const ROUTES: &[&str] = &[
 /// the page viewer with its chat, as a `?page=NAME` link opens it; with
 /// `preview`, sending and saving are off and no chat shows.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PageView {
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct KitPageView {
     pub page: String,
     #[serde(default)]
     pub preview: bool,
@@ -280,10 +281,10 @@ pub fn page_name(name: &str) -> bool {
 
 /// The page a `navigate` route names, when it is a `page_view` with a page's
 /// name; nothing for any other route or a name no page has.
-pub fn page_view(route: &Value) -> Option<PageView> {
+pub fn page_view(route: &Value) -> Option<KitPageView> {
     let args = route.get("page_view")?;
     let page = args.get("page")?.as_str()?;
-    page_name(page).then(|| PageView {
+    page_name(page).then(|| KitPageView {
         page: page.to_owned(),
         preview: args.get("preview").and_then(Value::as_bool) == Some(true),
         topic: args
@@ -308,7 +309,8 @@ pub fn save_as_app_draft(title: &str, page: &str) -> String {
 /// A `page_preview` node: a pages-folder page drawn small and inert in a box of
 /// `aspect` (width over height), by the client's page view in preview mode.
 #[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct PagePreview {
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct KitPagePreview {
     pub page: String,
     pub aspect: f64,
 }
@@ -320,7 +322,7 @@ pub const PREVIEW_WIDTH: u32 = 390;
 
 /// The page a `page_preview` node draws and its box's shape; nothing for another
 /// kind or a name no page has. An aspect out of 0.25 to 4 takes the phone's.
-pub fn page_preview(node: &Value) -> Option<PagePreview> {
+pub fn page_preview(node: &Value) -> Option<KitPagePreview> {
     if node.get("kind")?.as_str()? != "page_preview" {
         return None;
     }
@@ -330,13 +332,13 @@ pub fn page_preview(node: &Value) -> Option<PagePreview> {
         .and_then(Value::as_f64)
         .filter(|a| (0.25..=4.0).contains(a))
         .unwrap_or(PREVIEW_ASPECT);
-    page_name(page).then(|| PagePreview {
+    page_name(page).then(|| KitPagePreview {
         page: page.to_owned(),
         aspect,
     })
 }
 
-/// [`page_preview`] over JSON: the `PagePreview`, or `null`.
+/// [`page_preview`] over JSON: the `KitPagePreview`, or `null`.
 #[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen(js_name = uiPagePreview))]
 pub fn page_preview_json(node: &str) -> String {
     let preview = serde_json::from_str::<Value>(node)
@@ -345,7 +347,7 @@ pub fn page_preview_json(node: &str) -> String {
     serde_json::to_string(&preview).unwrap_or_else(|_| "null".to_owned())
 }
 
-/// [`page_view`] over JSON, as the apps call it: the `PageView`, or `null`.
+/// [`page_view`] over JSON, as the apps call it: the `KitPageView`, or `null`.
 #[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen(js_name = uiPageView))]
 pub fn page_view_json(route: &str) -> String {
     let view = serde_json::from_str::<Value>(route)
@@ -545,7 +547,7 @@ mod tests {
         assert!(ROUTES.contains(&"page_view"));
         assert_eq!(
             page_view(&json!({"page_view": {"page": "gym-log-a1b2c3"}})),
-            Some(PageView {
+            Some(KitPageView {
                 page: "gym-log-a1b2c3".into(),
                 preview: false,
                 topic: None
@@ -588,7 +590,7 @@ mod tests {
             page_preview(
                 &json!({"kind": "page_preview", "page": "preview-vendetta-gym-log", "aspect": 1.5})
             ),
-            Some(PagePreview {
+            Some(KitPagePreview {
                 page: "preview-vendetta-gym-log".into(),
                 aspect: 1.5
             })

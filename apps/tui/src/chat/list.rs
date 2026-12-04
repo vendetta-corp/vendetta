@@ -102,7 +102,7 @@ pub(crate) fn rows(model: &Model, filter: &Filter) -> Vec<Row> {
     let mut rows = Vec::new();
     if let Some(master) = built.master.filter(|_| project.is_none()) {
         rows.push(Row::Chat {
-            topic: topics[master].id.clone(),
+            topic: topics[master as usize].id.clone(),
             depth: 0,
         });
     }
@@ -116,7 +116,7 @@ pub(crate) fn rows(model: &Model, filter: &Filter) -> Vec<Row> {
             continue;
         }
         rows.extend(section.rows.iter().map(|row| Row::Chat {
-            topic: topics[row.topic].id.clone(),
+            topic: topics[row.index()].id.clone(),
             depth: row.depth,
         }));
     }

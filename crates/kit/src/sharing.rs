@@ -241,14 +241,24 @@ pub fn sandbox_shown_error<'a>(
     Some(error)
 }
 
+/// What the sandbox panel offers in a state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct KitSandboxOffers {
+    pub start: bool,
+    pub stop: bool,
+    pub fetch: bool,
+}
+
 /// What the sandbox panel offers in a state: Start, Stop, and Fetch. One
 /// never finished has no sandbox to start.
-pub fn sandbox_offers(state: &str) -> (bool, bool, bool) {
-    (
-        state == "stopped",
-        matches!(state, "running" | "unreachable"),
-        matches!(state, "running" | "stopped"),
-    )
+#[cfg_attr(feature = "ffi", uniffi::export)]
+pub fn sandbox_offers(state: &str) -> KitSandboxOffers {
+    KitSandboxOffers {
+        start: state == "stopped",
+        stop: matches!(state, "running" | "unreachable"),
+        fetch: matches!(state, "running" | "stopped"),
+    }
 }
 
 /// Where a sandbox project came from, in words.
@@ -294,18 +304,30 @@ pub fn plain_job_failure(kind: &str, error: &str) -> &'static str {
     }
 }
 
+/// Simple mode's confirmation of updating a sandbox.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct KitConfirm {
+    pub title: String,
+    pub message: String,
+    pub button: String,
+}
+
 /// Simple mode's confirmation of updating a sandbox: its title, message, and button.
-pub fn sandbox_update_confirm(project: &str, running: bool) -> (String, String, &'static str) {
+#[cfg_attr(feature = "ffi", uniffi::export)]
+pub fn sandbox_update_confirm(project: &str, running: bool) -> KitConfirm {
     let lead = if running {
         "It stops first, so its agents end. "
     } else {
         ""
     };
-    (
-        format!("Update {project}?"),
-        format!("{lead}It starts again with the new version, keeping its conversations and files."),
-        if running { "Stop and Update" } else { "Update" },
-    )
+    KitConfirm {
+        title: format!("Update {project}?"),
+        message: format!(
+            "{lead}It starts again with the new version, keeping its conversations and files."
+        ),
+        button: if running { "Stop and Update" } else { "Update" }.to_owned(),
+    }
 }
 
 /// What a share gives, for the share sheet.

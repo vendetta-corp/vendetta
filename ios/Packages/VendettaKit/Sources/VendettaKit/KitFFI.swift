@@ -4308,7 +4308,8 @@ public func FfiConverterTypeKitOriginLabel_lower(_ value: KitOriginLabel) -> Rus
 
 
 /**
- * A `page_preview` node's page and its box's aspect, width over height (`ui::PagePreview`).
+ * A `page_preview` node: a pages-folder page drawn small and inert in a box of
+ * `aspect` (width over height), by the client's page view in preview mode.
  */
 public struct KitPagePreview {
     public var page: String
@@ -4463,17 +4464,26 @@ public func FfiConverterTypeKitPageReply_lower(_ value: KitPageReply) -> RustBuf
 
 
 /**
- * A `page_view` route's page (`ui::PageView`): its name, whether it is a
- * preview, and the chat messaging named for it.
+ * `{page_view: {page, preview?}}`: a pages-folder page by name, opened in
+ * the page viewer with its chat, as a `?page=NAME` link opens it; with
+ * `preview`, sending and saving are off and no chat shows.
  */
 public struct KitPageView {
     public var page: String
     public var preview: Bool
+    /**
+     * The page's chat as messaging names it from the node's `chat_key`, for a
+     * page never sent in one (an app in use); `open`'s chat comes first.
+     */
     public var topic: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(page: String, preview: Bool, topic: String?) {
+    public init(page: String, preview: Bool, 
+        /**
+         * The page's chat as messaging names it from the node's `chat_key`, for a
+         * page never sent in one (an app in use); `open`'s chat comes first.
+         */topic: String?) {
         self.page = page
         self.preview = preview
         self.topic = topic
@@ -7167,12 +7177,18 @@ public func FfiConverterTypeKitTrack_lower(_ value: KitTrack) -> RustBuffer {
 
 
 public struct KitTree {
+    /**
+     * The most recently active Master chat shown, by topic index.
+     */
     public var master: UInt32?
     public var sections: [KitTreeSection]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(master: UInt32?, sections: [KitTreeSection]) {
+    public init(
+        /**
+         * The most recently active Master chat shown, by topic index.
+         */master: UInt32?, sections: [KitTreeSection]) {
         self.master = master
         self.sections = sections
     }
@@ -7237,18 +7253,23 @@ public func FfiConverterTypeKitTree_lower(_ value: KitTree) -> RustBuffer {
 
 
 /**
- * A row: a chat by its index in the topics given, and how deep in teams it is.
+ * One row: a chat, by its index in the topics given, and how many managers
+ * above it it is listed beneath. A chat with several shown managers has a
+ * row beneath each; the row's manager is the nearest row above it one
+ * level up.
  */
 public struct KitTreeRow {
     public var topic: UInt32
     public var depth: UInt32
     /**
      * On a top-level row of a member none of whose managers share its
-     * project: its oldest manager's topic index, which "Managed by" opens.
+     * project: its oldest manager, by topic index, in any state. The row
+     * reads "Managed by" it, which opens the manager's chat.
      */
     public var managedBy: UInt32?
     /**
-     * On a nested row in another project than its manager's: the row shows its project.
+     * On a nested row whose chat's project differs from its manager's: the
+     * row shows the member's project.
      */
     public var elsewhere: Bool
 
@@ -7257,10 +7278,12 @@ public struct KitTreeRow {
     public init(topic: UInt32, depth: UInt32, 
         /**
          * On a top-level row of a member none of whose managers share its
-         * project: its oldest manager's topic index, which "Managed by" opens.
+         * project: its oldest manager, by topic index, in any state. The row
+         * reads "Managed by" it, which opens the manager's chat.
          */managedBy: UInt32? = nil, 
         /**
-         * On a nested row in another project than its manager's: the row shows its project.
+         * On a nested row whose chat's project differs from its manager's: the
+         * row shows the member's project.
          */elsewhere: Bool = false) {
         self.topic = topic
         self.depth = depth
@@ -7340,13 +7363,25 @@ public func FfiConverterTypeKitTreeRow_lower(_ value: KitTreeRow) -> RustBuffer 
 
 
 public struct KitTreeSection {
+    /**
+     * The group's ID, or `ungrouped`.
+     */
     public var id: String
     public var title: String
+    /**
+     * Each chat in order, a manager followed by its team at any depth.
+     */
     public var rows: [KitTreeRow]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(id: String, title: String, rows: [KitTreeRow]) {
+    public init(
+        /**
+         * The group's ID, or `ungrouped`.
+         */id: String, title: String, 
+        /**
+         * Each chat in order, a manager followed by its team at any depth.
+         */rows: [KitTreeRow]) {
         self.id = id
         self.title = title
         self.rows = rows
@@ -10518,6 +10553,10 @@ public func sandboxFolderName(path: String) -> String  {
     )
 })
 }
+/**
+ * What the sandbox panel offers in a state: Start, Stop, and Fetch. One
+ * never finished has no sandbox to start.
+ */
 public func sandboxOffers(state: String) -> KitSandboxOffers  {
     return try!  FfiConverterTypeKitSandboxOffers_lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_sandbox_offers(
@@ -10556,6 +10595,9 @@ public func sandboxStateLabel(state: String) -> String  {
     )
 })
 }
+/**
+ * Simple mode's confirmation of updating a sandbox: its title, message, and button.
+ */
 public func sandboxUpdateConfirm(project: String, running: Bool) -> KitConfirm  {
     return try!  FfiConverterTypeKitConfirm_lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_sandbox_update_confirm(
@@ -11648,7 +11690,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_sandbox_folder_name() != 65085) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_sandbox_offers() != 42028) {
+    if (uniffi_vendetta_kit_checksum_func_sandbox_offers() != 16917) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_sandbox_origin_label() != 57726) {
@@ -11663,7 +11705,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_sandbox_state_label() != 13256) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_sandbox_update_confirm() != 24196) {
+    if (uniffi_vendetta_kit_checksum_func_sandbox_update_confirm() != 26847) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_save_as_app_draft() != 26834) {
