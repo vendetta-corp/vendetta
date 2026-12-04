@@ -24,6 +24,31 @@ pub struct Ranked<'a> {
     pub placement: Placement,
 }
 
+impl Ranked<'_> {
+    /// The agent's name as a panel shows it: its title, else its tab's name.
+    pub fn shown_title(&self) -> &str {
+        if self.agent.title.trim().is_empty() {
+            &self.placement.window_name
+        } else {
+            &self.agent.title
+        }
+    }
+}
+
+/// Every agent's team, so a member listed names its manager.
+pub fn roster(agents: &[AgentInfo]) -> crate::team::Roster {
+    let mut teams = crate::team::Roster::default();
+    for item in ranked(agents, usize::MAX) {
+        teams.add(
+            &item.agent.conversation_key,
+            item.agent.manager,
+            &item.agent.managers,
+            item.shown_title(),
+        );
+    }
+    teams
+}
+
 /// The first `count` agents in display order. A pane linked into several
 /// sessions is shown once, under its lowest session ID.
 pub fn ranked(agents: &[AgentInfo], count: usize) -> Vec<Ranked<'_>> {

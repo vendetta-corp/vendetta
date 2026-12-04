@@ -12,7 +12,7 @@ use vendetta_ui_common::{
     icons::{Icon, IconSet, Rgb},
     plugin::Feed,
     rank::ranked,
-    team::{MANAGER_TAG, Roster},
+    team::MANAGER_TAG,
 };
 
 pub const TITLE: &str = "Agents";
@@ -80,15 +80,6 @@ pub fn feed() -> Result<Receiver<Agents>> {
 const MANAGER: Color = Color::hex(0xf5c2e7);
 const MEMBER: Color = Color::hex(0xb08ca8);
 
-/// An agent's name as the HUD shows it: its title, else its tab's name.
-fn shown_title<'a>(item: &'a vendetta_ui_common::rank::Ranked<'_>) -> &'a str {
-    if item.agent.title.trim().is_empty() {
-        &item.placement.window_name
-    } else {
-        &item.agent.title
-    }
-}
-
 fn state_color(state: State) -> Color {
     STATES
         .iter()
@@ -114,21 +105,13 @@ pub fn section(listing: &Listing, max: usize, icons: &IconSet) -> Section {
         }
     }
     // Every agent the worker lists, so a member's manager has its name.
-    let mut teams = Roster::default();
-    for item in ranked(agents, usize::MAX) {
-        teams.add(
-            &item.agent.conversation_key,
-            item.agent.manager,
-            &item.agent.managers,
-            shown_title(&item),
-        );
-    }
+    let teams = vendetta_ui_common::rank::roster(agents);
     let rows = ranked(agents, max)
         .iter()
         .map(|item| {
             let agent = item.agent;
             let (glyph, color) = icons.harness(listing.harnesses.get(agent.provider.as_str()));
-            let title = shown_title(item);
+            let title = item.shown_title();
             // The HUD lists every agent on its own: a manager's tag leads its
             // name, and a member's names its manager after it.
             let tags = teams.tags(&agent.conversation_key);
