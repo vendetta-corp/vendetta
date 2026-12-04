@@ -3003,6 +3003,7 @@ fn transcript_events(observed: &mut Observed) -> Vec<Event> {
             continue;
         };
         if transcript.stamp.replace(stamp) != Some(stamp) {
+            trace(format_args!("{key} changed"));
             events.push(Event::Transcript {
                 process_key: key.clone(),
             });
@@ -3201,9 +3202,13 @@ fn scan_agents(
         .iter()
         .filter_map(|agent| agent["process_key"].as_str())
         .collect();
-    observed
-        .transcripts
-        .retain(|key, _| live.contains(key.as_str()));
+    observed.transcripts.retain(|key, _| {
+        let keep = live.contains(key.as_str());
+        if !keep {
+            trace(format_args!("{key} dropped: not listed"));
+        }
+        keep
+    });
     for agent in &agents {
         let (Some(key), Some(provider), Some(session_id)) = (
             agent["process_key"].as_str(),
@@ -3239,9 +3244,20 @@ fn scan_agents(
             transcript.resolved = Instant::now();
             transcript.state = state.to_owned();
             transcript.path = transcript_path(key, provider, session_id);
+            trace(format_args!(
+                "{key} looked up at scan ({state}): {}",
+                if transcript.path.is_some() {
+                    "found"
+                } else {
+                    "missed"
+                }
+            ));
         }
         if transcript.path.is_none() {
             transcript.path = located(key, session_id);
+            if transcript.path.is_some() {
+                trace(format_args!("{key} found by its harness at scan"));
+            }
         }
     }
 }
@@ -3256,10 +3272,33 @@ fn resolve_pending(observed: &mut Observed) {
             continue;
         }
         transcript.path = located(key, &transcript.session_id);
-        if transcript.path.is_none() && resolve_again(transcript, &transcript.state) {
+        if transcript.path.is_some() {
+            trace(format_args!("{key} found by its harness"));
+        } else if resolve_again(transcript, &transcript.state) {
             transcript.resolved = Instant::now();
             transcript.path = transcript_path(key, &transcript.provider, &transcript.session_id);
+            trace(format_args!(
+                "{key} looked up again ({}): {}",
+                transcript.state,
+                if transcript.path.is_some() {
+                    "found"
+                } else {
+                    "missed"
+                }
+            ));
         }
+    }
+}
+
+/// A line on stderr about following live agents' transcripts, when
+/// `VENDETTA_TRANSCRIPT_TRACE` is set: by process key and time only.
+fn trace(what: std::fmt::Arguments) {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *ON.get_or_init(|| std::env::var_os("VENDETTA_TRANSCRIPT_TRACE").is_some()) {
+        eprintln!(
+            "transcript {} {what}",
+            chrono::Utc::now().timestamp_millis()
+        );
     }
 }
 
@@ -3276,9 +3315,16 @@ fn resolve_again(transcript: &Transcript, state: &str) -> bool {
 }
 
 /// Transcripts the harnesses found for live agents, by process key: the
-/// conversation asked for, and the answer once there is one.
-type Locating = HashMap<String, (String, Option<Option<PathBuf>>)>;
+/// conversation asked for, the answer once there is one, and whether it was
+/// asked again while the harness looked, so a miss is looked for once more.
+type Locating = HashMap<String, Asked>;
 static LOCATING: Mutex<Option<Locating>> = Mutex::new(None);
+
+struct Asked {
+    session: String,
+    answer: Option<Option<PathBuf>>,
+    again: bool,
+}
 
 /// The transcript the harness found for this agent's conversation, once it
 /// answered.
@@ -3286,40 +3332,76 @@ fn located(process_key: &str, session_id: &str) -> Option<PathBuf> {
     let mut locating = LOCATING.lock().unwrap();
     let locating = locating.get_or_insert_with(HashMap::new);
     match locating.get(process_key) {
-        Some((asked, Some(_))) if asked == session_id => locating.remove(process_key)?.1?,
+        Some(asked) if asked.session == session_id && asked.answer.is_some() => {
+            locating.remove(process_key)?.answer?
+        }
         _ => None,
     }
 }
 
 /// Asks the agent's harness for its transcript on the `harness-calls`
-/// thread, unless it is already asked; [`located`] takes the answer.
+/// thread; [`located`] takes the answer.
 fn locate_later(process_key: &str, provider: &str, session_id: &str) {
+    let (session, provider) = (session_id.to_owned(), provider.to_owned());
+    locate_with(process_key, session_id, move || {
+        crate::agents::harness::resolve_session_file(&provider, &session, None)
+            .ok()
+            .flatten()
+    });
+}
+
+/// [`locate_later`] with `find` as the harness's lookup. Asked while the
+/// harness still looks, it looks once more should that miss: the file may
+/// have been written since it began (a turn's first reply). An unread miss
+/// is replaced by a new look; an unread find stands.
+fn locate_with(
+    process_key: &str,
+    session_id: &str,
+    find: impl Fn() -> Option<PathBuf> + Send + 'static,
+) {
     let mut locating = LOCATING.lock().unwrap();
     let locating = locating.get_or_insert_with(HashMap::new);
-    if locating
-        .get(process_key)
-        .is_some_and(|(asked, _)| asked == session_id)
+    if let Some(asked) = locating
+        .get_mut(process_key)
+        .filter(|asked| asked.session == session_id)
     {
-        return;
+        match asked.answer {
+            None => {
+                asked.again = true;
+                return;
+            }
+            Some(Some(_)) => return,
+            Some(None) => {}
+        }
     }
-    locating.insert(process_key.to_owned(), (session_id.to_owned(), None));
-    let (key, session, provider) = (
+    locating.insert(
         process_key.to_owned(),
-        session_id.to_owned(),
-        provider.to_owned(),
+        Asked {
+            session: session_id.to_owned(),
+            answer: None,
+            again: false,
+        },
     );
+    let (key, session) = (process_key.to_owned(), session_id.to_owned());
     let queued = crate::agents::harness_link::later(move || {
-        let found = crate::agents::harness::resolve_session_file(&provider, &session, None)
-            .ok()
-            .flatten();
-        if let Some(entry) = LOCATING
-            .lock()
-            .unwrap()
-            .get_or_insert_with(HashMap::new)
-            .get_mut(&key)
-            .filter(|(asked, _)| *asked == session)
-        {
-            entry.1 = Some(found);
+        loop {
+            let found = find();
+            let mut locating = LOCATING.lock().unwrap();
+            let Some(asked) = locating
+                .get_or_insert_with(HashMap::new)
+                .get_mut(&key)
+                .filter(|asked| asked.session == session)
+            else {
+                return;
+            };
+            if found.is_none() && std::mem::take(&mut asked.again) {
+                trace(format_args!(
+                    "{key} looked for again: asked while its harness looked"
+                ));
+                continue;
+            }
+            asked.answer = Some(found);
+            return;
         }
     });
     if !queued {

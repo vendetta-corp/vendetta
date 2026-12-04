@@ -1092,7 +1092,14 @@ fn a_harness_answer_is_taken_and_watched_between_agent_scans() {
         .lock()
         .unwrap()
         .get_or_insert_with(HashMap::new)
-        .insert(key.into(), ("s".into(), Some(Some(path.clone()))));
+        .insert(
+            key.into(),
+            Asked {
+                session: "s".into(),
+                answer: Some(Some(path.clone())),
+                again: false,
+            },
+        );
     let mut observed = Observed::default();
     observed.transcripts.insert(
         key.into(),
@@ -1120,6 +1127,55 @@ fn a_harness_answer_is_taken_and_watched_between_agent_scans() {
             .as_ref()
             .is_some_and(|locating| locating.contains_key(key))
     );
+}
+
+#[test]
+fn a_lookup_asked_while_its_harness_looks_looks_again_after_a_miss() {
+    use std::sync::atomic::AtomicUsize;
+    let key = "vendetta:process:v1/test-locate-again";
+    let path = PathBuf::from("/tmp/vt-locate-again/sessions/a.jsonl");
+    let looks = Arc::new(AtomicUsize::new(0));
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let held = Mutex::new(held);
+    let finder = {
+        let (looks, path) = (looks.clone(), path.clone());
+        move || {
+            // The first look began before the file was written.
+            if looks.fetch_add(1, Ordering::SeqCst) == 0 {
+                held.lock().unwrap().recv().unwrap();
+                None
+            } else {
+                Some(path.clone())
+            }
+        }
+    };
+    locate_with(key, "s", finder);
+    // The turn starts while the harness still looks: asked again.
+    locate_with(key, "s", || panic!("a second look while one runs"));
+    release.send(()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut found = None;
+    while found.is_none() && Instant::now() < deadline {
+        found = located(key, "s");
+        thread::yield_now();
+    }
+    assert_eq!(found, Some(path));
+    assert_eq!(looks.load(Ordering::SeqCst), 2);
+    // An unread miss is replaced by a new look.
+    LOCATING.lock().unwrap().as_mut().unwrap().insert(
+        key.into(),
+        Asked {
+            session: "s".into(),
+            answer: Some(None),
+            again: false,
+        },
+    );
+    let (done, finished) = std::sync::mpsc::channel();
+    locate_with(key, "s", move || {
+        done.send(()).unwrap();
+        None
+    });
+    finished.recv_timeout(Duration::from_secs(10)).unwrap();
 }
 
 #[test]
