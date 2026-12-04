@@ -19,7 +19,7 @@ These rules are the owner's: change them only when asked, and add new ones here,
 - A hook records no prompt, answer, tool name, or tool argument; it never reports another thread's event.
 - Installing hooks keeps every hook it did not write and replaces the Vendetta hook commands an earlier install wrote.
 - install.sh points the hooks at this binary before it replaces `vendetta`: a hook Codex runs must never fail, since a PreToolUse hook that exits 2 blocks the tool call.
-- While the composer does not show, nothing is typed into Codex's pane: the worker refuses typed input `terminal_prompt` and mirrors the screen to the owner as a card. `blocker` returns `None` only when a `›` line that is no numbered option sits among the last four lines.
+- While the composer does not show, nothing is typed into Codex's pane: the worker refuses typed input `terminal_prompt` and mirrors the screen to the owner as a card. `blocker` names only views Codex is known to draw (a numbered picker over its "Press enter to" footer, the `/resume` list); any other screen, a fixture's included, holds nothing.
 
 ## Validation
 

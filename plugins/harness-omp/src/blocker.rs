@@ -14,17 +14,15 @@ const FRAME: &[char] = &[
 ];
 
 /// What holds omp's terminal on `screen` (plain text, as its host captures
-/// it); `None` when its editor shows: the `╰─` line under its status line,
-/// which a selector's closed frame (`╰──╯`) is not.
+/// it): a selector omp draws, a titled frame (`╭─ Session Tree ─╮`) closed
+/// (`╰──╯`) on the screen's last line, as its text; `None` for anything
+/// else, and whenever its editor shows (the `╰─` line under its status line).
 pub(crate) fn blocker(screen: &str) -> Option<Blocker> {
     let lines: Vec<&str> = screen
         .lines()
         .map(str::trim_end)
         .filter(|line| !line.trim().is_empty())
         .collect();
-    if lines.is_empty() {
-        return None;
-    }
     let bottom = &lines[lines.len().saturating_sub(12)..];
     if bottom
         .iter()
@@ -32,13 +30,27 @@ pub(crate) fn blocker(screen: &str) -> Option<Blocker> {
     {
         return None;
     }
+    let last = lines.last()?;
+    if !(last.starts_with("\u{2570}\u{2500}") && last.ends_with('\u{256f}')) {
+        return None;
+    }
     let view = &lines[lines.len().saturating_sub(VIEW_LINES)..];
-    // From the selector's top frame where it shows, its title first.
-    let view = view
-        .iter()
-        .rposition(|line| line.starts_with('\u{256d}'))
-        .map_or(view, |top| &view[top..]);
-    Some(Blocker::Unknown { text: text(view) })
+    let top = view.iter().rposition(|line| {
+        line.strip_prefix("\u{256d}\u{2500} ")
+            .is_some_and(|title| title.chars().next().is_some_and(char::is_alphanumeric))
+    });
+    // A selector taller than the view shows its rows without its title.
+    let tall = top.is_none()
+        && view.len() == VIEW_LINES
+        && view
+            .iter()
+            .all(|line| line.starts_with(['\u{2502}', '\u{251c}', '\u{2570}']));
+    if top.is_none() && !tall {
+        return None;
+    }
+    Some(Blocker::Unknown {
+        text: text(top.map_or(view, |top| &view[top..])),
+    })
 }
 
 /// Rows as a chat shows them: each row's words without its frame, the last
@@ -82,6 +94,14 @@ mod tests {
         );
         assert_eq!(blocker(&typing), None);
         assert_eq!(blocker(""), None);
+    }
+
+    #[test]
+    fn an_unknown_screen_holds_nothing() {
+        assert_eq!(blocker("RAW FIXTURE READY\n$ \n"), None);
+        // A reply's box is no selector.
+        assert_eq!(blocker(" MSG\n╭┄┄┄┄╮\n┆ REPLY ┆\n╰┄┄┄┄╯\n"), None);
+        assert_eq!(blocker("╭──────╮\n│ boxed │\n╰──────╯\n"), None);
     }
 
     #[test]

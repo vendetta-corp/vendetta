@@ -25,7 +25,7 @@ These rules are the owner's: change them only when asked, and add new ones here,
   turn running until it ends (owner, 2026-12-01): the extension publishes them as
   `background` and republishes as they end. Its job snapshot names no process,
   so a server job cannot be told apart (`vendetta_harness::serving`) and counts.
-- A selector or view open in omp's terminal never holds a message, which goes natively; a slash command, which is typed, is refused while one covers the editor (`/tree`'s Enter switches the session) and the chat shows its text with Dismiss.
+- A selector or view open in omp's terminal never holds a message, which goes natively; a slash command, which is typed, is refused while one covers the editor (`/tree`'s Enter switches the session) and the chat shows its text with Dismiss. `blocker` names only omp's titled selector frame closed on the last line; any other screen holds nothing.
 - Native questions need omp 18.1.14+, and permission dialogs a release with
   `tool_approval_requested`. Only the owner makes approval decisions.
 
