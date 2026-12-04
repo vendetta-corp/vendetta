@@ -96,8 +96,13 @@ def tree(pid):
     while queue:
         current = queue.pop()
         found.append(current)
-        with contextlib.suppress(OSError):
-            for task in Path(f'/proc/{current}/task').iterdir():
+        try:
+            tasks = list(Path(f'/proc/{current}/task').iterdir())
+        except OSError:
+            continue  # It exited since its parent named it.
+        for task in tasks:
+            # A thread may end while its siblings are read.
+            with contextlib.suppress(OSError):
                 queue.extend(int(child) for child in (task / 'children').read_text().split())
     return found
 
