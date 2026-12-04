@@ -265,6 +265,10 @@ def key(kind, *parts):
 
 QUESTION_ID = '0123456789abcdef0123456789abcdef'
 MULTI_ID = 'fedcba9876543210fedcba9876543210'
+# The people of the stand-in's shared chat: Ana is this owner.
+ANA = {'name': 'ana', 'display_name': 'Ana'}
+BOB = {'name': 'bob', 'display_name': 'Bob'}
+CARA = {'name': 'cara', 'display_name': 'Cara'}
 APPROVAL_ID = 'approval-7'
 # The approval's command: more lines than a folded card shows.
 COMMAND = '\n'.join(f'echo step {n}' for n in range(1, 9))
@@ -295,7 +299,8 @@ class StandIn:
     dialog, Runner works on a turn whose interrupt is held until `release`, and
     Archive's conversation holds NOTES messages. Asker asks a multi-select
     question next once `multi` is set; a prompt to Runner waits for its turn,
-    cancellable, until an interrupt delivers it."""
+    cancellable, until an interrupt delivers it. Garden's chat is shared: its people
+    are the owner Ana, Bob, and Cara, and its notes are kept here."""
 
     def __init__(self, path):
         self.path = path
@@ -307,6 +312,7 @@ class StandIn:
         self.running = True
         self.multi = False
         self.prompts = {}
+        self.notes = []
         self.release = threading.Event()
         self.subscribers = []
         self.server = socket.socket(socket.AF_UNIX)
@@ -326,7 +332,11 @@ class StandIn:
                 agent('approver-1', 'Approver', 4243, 'approval' if self.approving else 'idle'),
                 agent('runner-1', 'Runner', 4244, 'running' if self.running else 'idle'),
                 agent('archive-1', 'Archive', 4245, 'idle'),
-                agent('lead-1', 'Lead', 4246, 'idle')]
+                agent('lead-1', 'Lead', 4246, 'idle'),
+                dict(agent('garden-1', 'Garden', 4247, 'idle'), shares=[{'id': 's-1', 'person': 'bob', 'name': 'Bob'}])]
+
+    def garden(self):
+        return next(a for a in self.agents() if a['id'] == 'garden-1')['conversation_key']
 
     def question(self):
         if self.multi:
@@ -361,11 +371,11 @@ class StandIn:
             connection, _ = self.server.accept()
             threading.Thread(target=self.serve, args=(connection,), daemon=True).start()
 
-    def emit(self, kind):
+    def emit(self, kind, **fields):
         with self.lock:
             for connection, counter in self.subscribers:
                 counter[0] += 1
-                frame = {'type': 'event', 'seq': counter[0], 'event': {'kind': kind}}
+                frame = {'type': 'event', 'seq': counter[0], 'event': {'kind': kind, **fields}}
                 with contextlib.suppress(OSError):
                     connection.sendall(json.dumps(frame).encode() + b'\n')
 
@@ -468,6 +478,29 @@ class StandIn:
                     'input_blocked_reason': None, 'text': ''}
         if method == 'alerts':
             return {method: []}
+        if method == 'people':
+            return {'me': dict(ANA, admin=True), 'people': [dict(BOB, admin=False, state='linked'),
+                                                            dict(CARA, admin=False, state='linked')]}
+        if method == 'chat_people':
+            if params.get('conversation_key') != self.garden():
+                raise LookupError('not_shared: only a shared chat has people')
+            return {'people': [ANA, BOB, CARA]}
+        if method == 'person_notes':
+            if params.get('conversation_key') != self.garden():
+                raise LookupError('not_shared: only a shared chat has notes between people')
+            with self.lock:
+                return {'notes': list(self.notes)}
+        if method == 'add_person_note':
+            assert params['conversation_key'] == self.garden(), params
+            now = int(time.time() * 1000)
+            people = {'ana': ANA, 'bob': BOB, 'cara': CARA}
+            note = {'id': now * 1000 + len(self.notes), 'at_ms': now, 'from': ANA, 'text': params['text'],
+                    'mentions': [people[name] for name in params['mentions']]}
+            with self.lock:
+                self.notes.append(note)
+            threading.Thread(target=self.emit, args=('person_notes',), kwargs={'conversation_key': self.garden()},
+                             daemon=True).start()
+            return {'note': note}
         if method == 'live':
             return {'activities': []}
         if method == 'ui_contributions':
@@ -1324,6 +1357,38 @@ def main():
                         'The message sent again still read Not sent')
             print('PASS sends while offline fail; . offers Send again, which sends it once back online, '
                   'and Discard, which removes it')
+
+            # A shared chat: @ offers its other people; naming one makes a note for them, never the agent.
+            for _ in range(3):
+                if not re.search(r'Asker\s+(Working|Ready)', chat_of(asker.screen())):
+                    break
+                before = asker.screen()
+                asker.keys('Escape')
+                asker.until(lambda text: text != before, 'Esc changed nothing')
+            listed = asker.until(lambda text: 'Garden' in list_of(text)
+                                 and not re.search(r'Asker\s+(Working|Ready)', chat_of(text)), 'Esc did not close the chat')
+            open_chat('Garden', listed)
+            asker.until(lambda text: re.search(r'Garden\s+Ready', chat_of(text)), 'The Garden chat did not open')
+            asker.keys('Enter')
+            asker.until(lambda text: 'Esc leave' in text, 'Enter did not open the message box')
+            sends = len(stand_in.called('send_message'))
+            asker.type('Hose the beds @Bo')
+            asker.shows('@Bob', 'Tab or Enter name it', description='@ did not offer the chat\'s people')
+            asker.keys('Tab')
+            asker.type('please')
+            asker.shows('Hose the beds @Bob please', 'Only people see this; the agent won\'t.',
+                        description='Naming a person did not warn the message is a note')
+            asker.keys('Enter')
+            wait(lambda: stand_in.called('add_person_note'),
+                 lambda: f'No note reached the worker:\n{asker.screen()}')
+            assert stand_in.called('add_person_note') == [{'conversation_key': stand_in.garden(),
+                                                           'text': 'Hose the beds @Bob please',
+                                                           'mentions': ['bob']}], stand_in.called('add_person_note')
+            asker.until(lambda text: re.search(r'Ana → Bob', chat_of(text)) and 'Hose the beds @Bob please' in chat_of(text)
+                        and 'Only people see' not in text, 'The note did not show in the chat with the box emptied')
+            assert len(stand_in.called('send_message')) == sends, stand_in.called('send_message')[sends:]
+            print('PASS in a shared chat @ offers its people; naming Bob sends a note to him alone, '
+                  'never the agent, and it shows in the chat')
             asker.keys('q')
         except BaseException:
             app_log.flush()
