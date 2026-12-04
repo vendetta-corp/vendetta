@@ -1876,7 +1876,50 @@ pub fn ensure_created(context: &Sandboxes, sandbox: &Sandbox) -> Result<()> {
         }
     }
     proxies_ready(sandbox)?;
+    make_mount_points(context, sandbox)?;
     context.run(sandbox).map(|_| ())
+}
+
+/// The binds whose mount point lies in one of the container's volumes: a
+/// clone or inbox bound at its path here, under the image's home when this
+/// host's is the same (`/home/agent`, a host VM's).
+fn mount_points_in_volumes(spec: &vendetta_provision::Spec) -> Vec<String> {
+    spec.binds
+        .iter()
+        .filter(|bind| {
+            spec.volumes
+                .iter()
+                .any(|volume| bind.path.starts_with(&volume.path))
+        })
+        .map(|bind| bind.path.display().to_string())
+        .collect()
+}
+
+/// Those mount points made in their volumes as the image's user before the
+/// container is: the runtime would make the missing folders as root, and the
+/// image's user could then not write in its own `~/.local/state/vendetta`.
+fn make_mount_points(context: &Sandboxes, sandbox: &Sandbox) -> Result<()> {
+    let spec = super::provisioner::spec(sandbox, "", "");
+    let points = mount_points_in_volumes(&spec);
+    if points.is_empty() {
+        return Ok(());
+    }
+    let image = context.images_for(sandbox)?.image()?.tag;
+    let mut arguments = vec!["-c", "umask 077 && mkdir -p \"$@\"", "sh"];
+    arguments.extend(points.iter().map(String::as_str));
+    context
+        .on(sandbox)?
+        .run_once(
+            &image,
+            "/bin/sh",
+            &arguments,
+            Vec::new(),
+            spec.volumes,
+            false,
+            Duration::from_secs(300),
+        )?
+        .checked("Making the sandbox's mount points in its volumes")
+        .map(|_| ())
 }
 
 pub fn start(context: &Sandboxes, sandbox: &Sandbox) -> Result<()> {
@@ -2323,6 +2366,46 @@ fn status_print(entries: &[serde_json::Value]) {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn only_a_bind_mounted_inside_a_volume_has_its_mount_point_made() {
+        use vendetta_provision::{Bind, Spec, Volume};
+        let bind = |source: &str, path: &str| Bind {
+            source: source.into(),
+            path: path.into(),
+            read_only: false,
+        };
+        let volume = |path: &str| Volume {
+            volume: format!("v{path}"),
+            path: path.into(),
+        };
+        let spec = Spec {
+            volumes: vec![
+                volume("/home/agent/.claude"),
+                volume("/home/agent/.local/state"),
+            ],
+            binds: vec![
+                // A host VM's: its user is the image's, so its clone is under the volume.
+                bind(
+                    "/home/agent/.local/state/vendetta/sandboxes/shop/shop",
+                    "/home/agent/.local/state/vendetta/sandboxes/shop/shop",
+                ),
+                // A desktop's: another home.
+                bind(
+                    "/home/o/.local/state/x/inbox",
+                    "/home/o/.local/state/x/inbox",
+                ),
+                bind("/srv/claude", "/run/vendetta-claude"),
+                // A sibling's name is no prefix of it.
+                bind("/x", "/home/agent/.local/stateful"),
+            ],
+            ..Spec::default()
+        };
+        assert_eq!(
+            super::mount_points_in_volumes(&spec),
+            ["/home/agent/.local/state/vendetta/sandboxes/shop/shop"]
+        );
+    }
 
     #[test]
     fn a_vm_images_context_adds_the_guest_agent_and_a_hosts_its_podman() {
