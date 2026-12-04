@@ -178,11 +178,12 @@ Other slash commands go to the provider literally. Claude's built-ins that open 
   for. A form's checkbox is ticked when you press Accept. Vendetta types your answer into Claude's terminal and checks the dialog closed;
   if it stayed open, the chat says so and you answer it there. Messages you send
   meanwhile wait.
-- **Something open in Claude's terminal** when your message arrives: a view that only
-  shows (`/mcp`, settings, `/memory`, `/hooks`, `/help`) is closed with Esc and your
-  message sent, with one line saying so. A picker or dialog with numbered options
-  becomes a card with those options and Cancel (Esc). Anything else shows the
-  terminal's text with Dismiss (Esc) and Leave it. Other MCP forms, such as one of
+- **Something open in Claude's or Codex's terminal** when your message arrives: a view
+  that only shows in Claude (`/mcp`, settings, `/memory`, `/hooks`, `/help`) is closed
+  with Esc and your message sent, with one line saying so. A picker or dialog with
+  numbered options becomes a card with those options and Cancel (Esc). Anything else
+  over the composer shows the terminal's text with Dismiss (Esc) and Leave it. Your
+  message waits until it closes; nothing is typed into it. Other MCP forms, such as one of
   several fields or a number, and Claude outside tmux get a message instead,
   "Claude is asking in its terminal:", with the question and its choices; answer it there.
 - **A card that can no longer be answered** loses its buttons in the iPhone and web

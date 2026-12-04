@@ -398,10 +398,15 @@ fn read_agent_dialog(control: &mut Control, _name: &str, arguments: Value) -> Re
         .context("Agent identity unavailable")?
         .start
         .clone();
-    let dialog = if agent.state == State::Input && !agent.question_pending {
-        crate::agents::interactive::read_dialog(&agent, &start)?.map(|dialog| {
-            crate::agents::dialogs::shown(dialog, &agent, pane.as_ref(), &*control.terminals)
-        })
+    // A harness with no Mod tells of none: its screen alone shows one.
+    let bridged = crate::agents::harness::capabilities(agent.provider.as_str()).has_mod;
+    // A permission prompt stays the terminal's, as it was.
+    let screen = !bridged && agent.state != State::Approval;
+    let dialog = if (agent.state == State::Input || screen) && !agent.question_pending {
+        crate::agents::dialogs::open_dialog(&agent, &start, pane.as_ref(), &*control.terminals)?
+            .map(|dialog| {
+                crate::agents::dialogs::shown(dialog, &agent, pane.as_ref(), &*control.terminals)
+            })
     } else {
         None
     };
@@ -436,7 +441,11 @@ fn answer_agent_dialog(control: &mut Control, name: &str, arguments: Value) -> R
     let Ok((pane, agent)) = control.controllable(&args.id) else {
         return refused("unavailable");
     };
-    if agent.state != State::Input || agent.question_pending {
+    let bridged = crate::agents::harness::capabilities(agent.provider.as_str()).has_mod;
+    if (bridged && agent.state != State::Input)
+        || (!bridged && agent.state == State::Approval)
+        || agent.question_pending
+    {
         return refused("closed");
     }
     let start = control
