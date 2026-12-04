@@ -1949,30 +1949,8 @@ pub fn unfetched_in(
     let Some(container) = container.filter(|_| !sandbox.attached) else {
         return Ok(Vec::new());
     };
-    // A VM's volumes are its own disks: read in the running sandbox, and
-    // not at all while it is stopped.
-    if !sandbox.remote() {
-        if container.status != Status::Running {
-            return Ok(Vec::new());
-        }
-        let clone = sandbox.clone.display().to_string();
-        let heads = context
-            .on(sandbox)?
-            .exec(
-                &sandbox.container,
-                None,
-                &[
-                    super::provisioner::GIT,
-                    "-C",
-                    &clone,
-                    "for-each-ref",
-                    "--format=%(objectname)%09%(refname)",
-                    "refs/heads/",
-                ],
-            )?
-            .checked("Listing the sandbox's branches")?;
-        return unknown_heads(sandbox, &heads);
-    }
+    // Read in a throwaway run on the clone's volume, so a stopped sandbox
+    // answers too: on an SSH host, or in a VM of its own.
     let heads = super::ssh_hosts::heads(&context.on(sandbox)?, sandbox, &container.image)?;
     unknown_heads(sandbox, &heads)
 }
