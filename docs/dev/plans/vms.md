@@ -355,6 +355,31 @@ tracks that call it.
   `tests/vms_image.py` (`exclusive = "kvm"`): the test sandbox image's `guest` target into
   a base, booted with bare `qemu-system-x86_64` and with `cloud-hypervisor-static`, `id`
   through the agent in each, everything deleted after; skipped with its reason.
+- **Delivered** (what B, C, and D use):
+  - Images: `--target guest` and `--target host`; a build with no target is still the
+    sandbox (its stage is now named `sandbox`, and the last stage is `FROM sandbox`). A
+    `BINARIES=context` build of `guest` needs `vendetta-guest` in the context, `host` also
+    `vendetta-provision-podman` (D's `context_files`). CI publishes
+    `vendetta-sandbox-guest:latest` and `vendetta-sandbox-host:latest` beside
+    `vendetta-sandbox:latest` (one kaniko job, a cache repository deleted after).
+  - The guest keeps no image config: `vendetta-guest install` saves the image's `ENV` to
+    `/etc/vendetta-guest/image.json`, which the sandbox unit and every `exec` start from,
+    then the seed's `env`, then the hello's. A host's is only `PATH` and `LANG`.
+  - Volumes mount at their seed path with `nodev,nosuid`; an empty one first gets what the
+    image has there, as a container runtime fills a new named volume. The root filesystem
+    grows to the OS disk's size at boot (`resize2fs`). A host's home disk is a volume at
+    `/home`; `/var/lib/vendetta` links to `/home/.vendetta`, so the enrollment mark and
+    the worker's home survive `update`. The seed's `config` becomes
+    `~agent/.config/vendetta/config.toml` once, when missing.
+  - `guest::wait_ready(dial, token, timeout)` waits for a boot; `guest::connect` and
+    `guest::session` are the parts of `exec`. `disk::{names, backing, OS, HOME, SEED}`,
+    `image::{bases, Images::from_settings}`, `vendetta_vm::allocated`.
+  - Booted by `tests/vms_image.py`: QEMU about 7-13 s to the agent's answer, Cloud
+    Hypervisor 2-4 s. Cloud Hypervisor reads the qcow2 OS disk over the raw base
+    (`backing_files=on`): the base stays raw. Cloud Hypervisor v54 refuses a disk without
+    `image_type`: the seed and volumes are `image_type=raw`.
+  - `crates/vm/examples/vm-tool.rs` drives the library by hand (bases, disks, volumes,
+    seeds, `exec`, `wait`, `prune`).
 
 ### B. `plugins/provision-vm` (libvirt session)
 

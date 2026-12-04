@@ -1512,3 +1512,11 @@ needs = "/dev/kvm, qemu, virsh with a libvirt session, passt, and rootless Podma
 dirs = "real"  # rootless Podman and the libvirt session
 exclusive = "kvm"
 note = "vendetta-provision-vm by direct calls in its own [vms] dir (12 GiB budget), on the guest and host stages: a 2 GiB budget refused; run_once in a throwaway VM; a sandbox's create, exec as agent and root, binary-safe exec_command, a terminal, containers, stats, stop/start keeping its volume, remove; a host's create with a stand-in enrollment whose code reaches only its seed, hosts, a root shell, destroy; the folder empty after."
+
+[[test]]
+run = "python3 tests/vms_image.py"
+paths = ["crates/vm/**", "integrations/sandbox/Dockerfile", "integrations/sandbox/guest/**", "tests/vms_image.py"]
+before = ["itest", "sandbox"]
+needs = "rootless Podman, a writable /dev/kvm and /dev/vhost-vsock, qemu-system-x86_64, cloud-hypervisor-static, mke2fs 1.47.1+ (skipped without them); the network for the guest stage's packages once"
+exclusive = "kvm"  # two VMs, one after the other
+dirs = "real"  # builds the guest image with rootless Podman

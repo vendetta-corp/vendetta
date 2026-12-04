@@ -4,7 +4,9 @@ Builds the test sandbox image's `guest` target, makes its base with crates/vm (t
 `vm-tool` example), and boots it twice, under bare QEMU (kernel vsock) and under Cloud
 Hypervisor (hybrid vsock, the OS disk's raw backing file): the guest agent answers `id` as
 root and as `agent`, the seed's hostname, volume, and sandbox start took, and `systemctl
-poweroff` through the agent ends the VM. Everything it made is deleted after: the VMs, the
+poweroff` through the agent ends the VM. The `host` target boots too, under Cloud
+Hypervisor: its home disk at /home, the worker's state there, the seeded config, and
+agent's worker running with no one logged in. Everything it made is deleted after: the VMs, the
 disks, the base, the image; its own [vms] folder ends empty but for its lock.
 
 Run after `[before] itest` and `sandbox`; needs rootless Podman (`dirs = "real"`), and is
@@ -30,6 +32,7 @@ ROOT = build.ROOT
 BOOT_S = int(os.environ.get('VENDETTA_TEST_VMS_BOOT_MS', '90000')) / 1000
 CMDLINE = 'root=/dev/vda rw console=ttyS0 quiet'
 CACHE = Path.home() / '.cache/vendetta-tests'
+HOST_CONFIG = '# seeded by vms_image.py\n'
 
 
 def skip_reason():
@@ -46,8 +49,9 @@ def skip_reason():
     return None
 
 
-def guest_binary():
-    """vendetta-guest, built on the image's Debian as the sandbox's binaries are."""
+def guest_binaries():
+    """vendetta-guest and the host's vendetta-provision-podman, built on the image's Debian
+    as the sandbox's binaries are."""
     target = sandbox_build.TARGET
     cargo_home = target / 'cargo-home'
     cargo_home.mkdir(parents=True, exist_ok=True)
@@ -57,9 +61,10 @@ def guest_binary():
         '-e', 'CARGO_TARGET_DIR=/target', '-e', 'CARGO_HOME=/cargo',
         '-e', 'PATH=/usr/local/cargo/bin:/usr/bin:/bin',
         '-w', '/src', sandbox_build.base(),
-        'cargo', 'build', '--profile', 'itest', '--locked', '-p', 'vendetta-vm', '--bin', 'vendetta-guest',
+        'sh', '-c', 'cargo build --profile itest --locked -p vendetta-vm --bin vendetta-guest'
+                    ' && cargo build --profile itest --locked -p vendetta-provision-podman',
     ], check=True)
-    return target / 'itest/vendetta-guest'
+    return [target / 'itest/vendetta-guest', target / 'itest/vendetta-provision-podman']
 
 
 def vm_tool():
@@ -68,7 +73,7 @@ def vm_tool():
     return build.ROOT / 'target/itest/examples/vm-tool'
 
 
-def build_image(tag, guest):
+def build_image(tag, target, binaries):
     context = Path(tempfile.mkdtemp(prefix='vt-vms-context-'))
     try:
         shutil.copy(ROOT / 'integrations/sandbox/Dockerfile', context / 'Dockerfile')
@@ -76,8 +81,9 @@ def build_image(tag, guest):
         shutil.copy(ROOT / 'integrations/sandbox/entrypoint.sh', context / 'integrations/sandbox/entrypoint.sh')
         for name in sandbox_build.IMAGE_BINARIES:
             shutil.copy(sandbox_build.SANDBOX_BIN / name, context / name)
-        shutil.copy(guest, context / 'vendetta-guest')
-        subprocess.run(['podman', 'build', '-q', '--target', 'guest', '--build-arg', 'BINARIES=context',
+        for binary in binaries:
+            shutil.copy(binary, context / binary.name)
+        subprocess.run(['podman', 'build', '-q', '--target', target, '--build-arg', 'BINARIES=context',
                         '-t', tag, str(context)], check=True, stdout=subprocess.DEVNULL)
     finally:
         shutil.rmtree(context)
@@ -98,13 +104,20 @@ class World:
             raise AssertionError(f'vm-tool {" ".join(args[:2])}: {done.returncode} {done.stderr}')
         return done
 
-    def seed(self, name, token, volume_serial):
-        seed = {
-            'name': name, 'hostname': f'{name}-host', 'token': token,
-            'env': [['VENDETTA_SANDBOX', name], ['VENDETTA_PROJECT_DIR', '/home/agent']],
-            'workdir': '/home/agent', 'pids': 512,
-            'volumes': [{'serial': volume_serial, 'path': '/home/agent/.local/share'}],
-        }
+    def seed(self, name, token, volume_serial, host=False):
+        if host:
+            seed = {
+                'name': name, 'hostname': f'{name}-host', 'token': token,
+                'volumes': [{'serial': volume_serial, 'path': '/home'}],
+                'config': HOST_CONFIG,
+            }
+        else:
+            seed = {
+                'name': name, 'hostname': f'{name}-host', 'token': token,
+                'env': [['VENDETTA_SANDBOX', name], ['VENDETTA_PROJECT_DIR', '/home/agent']],
+                'workdir': '/home/agent', 'pids': 512,
+                'volumes': [{'serial': volume_serial, 'path': '/home/agent/.local/share'}],
+            }
         spec = self.folder / f'{name}-seed.json'
         spec.write_text(json.dumps(seed))
         path = self.vms / 'disks' / name / 'seed.img'
@@ -119,8 +132,18 @@ class World:
                 process.wait()
 
 
+def wait_boot(world, process, address, token):
+    deadline = time.monotonic() + BOOT_S
+    while True:
+        if process.poll() is not None:
+            raise AssertionError(f'the VMM exited ({process.returncode}) before the agent answered')
+        if world.call('wait', address, token, '2', check=False, timeout=30).returncode == 0:
+            return
+        if time.monotonic() > deadline:
+            raise AssertionError(f'no answer from the guest agent in {BOOT_S} s')
+
+
 def check_guest(world, address, token, name):
-    world.call('wait', address, token, str(BOOT_S), timeout=BOOT_S + 30)
     root = world.call('exec', address, token, '--', 'id').stdout
     assert root.startswith('uid=0(root)'), root
     agent = world.call('exec', address, token, '--user', 'agent', '--', 'id', '-un').stdout
@@ -154,6 +177,32 @@ def check_guest(world, address, token, name):
     assert world.call('exec', address, token, '--', 'sh', '-c', 'exit 3', check=False).returncode == 3
 
 
+def check_host(world, address, token, name):
+    """The host image: its home disk at /home (filled from the image), the worker's state
+    on it, the seeded config, no sandbox, and agent's worker running with no login."""
+    def run(*command, user=None):
+        prefix = ['--user', user] if user else []
+        return world.call('exec', address, token, *prefix, '--', *command).stdout.strip()
+    assert '/home' == run('findmnt', '-no', 'TARGET', '/home'), 'no home disk'
+    assert run('stat', '-c', '%U', '/home/agent') == 'agent'
+    assert run('readlink', '/var/lib/vendetta') == '/home/.vendetta'
+    run('test', '-d', '/home/.vendetta')
+    assert run('cat', '/home/agent/.config/vendetta/config.toml') + '\n' == HOST_CONFIG
+    assert run('stat', '-c', '%U %a', '/home/agent/.config/vendetta/config.toml') == 'agent 600'
+    state = world.call('exec', address, token, '--', 'systemctl', 'is-enabled',
+                       'vendetta-sandbox.service', check=False).stdout.strip()
+    assert state == 'disabled', state
+    assert run('podman', '--version', user='agent').startswith('podman version')
+    deadline = time.monotonic() + 30
+    while True:
+        worker = world.call('exec', address, token, '--', 'systemctl', '--user', '-M', 'agent@',
+                            'is-active', 'vendetta-worker.service', check=False).stdout.strip()
+        if worker == 'active' or time.monotonic() > deadline:
+            break
+        time.sleep(0.5)
+    assert worker == 'active', worker
+
+
 def power_off(world, process, address, token):
     world.call('exec', address, token, '--', 'systemctl', 'poweroff', check=False)
     process.wait(timeout=60)
@@ -178,13 +227,13 @@ def boot_qemu(world, base, os_disk, seed, volume, log):
 
 
 def boot_cloud_hypervisor(world, base, os_disk, seed, volume, log):
-    socket = world.vms / 'disks' / 'ch' / 'vsock.sock'
+    socket = Path(os_disk).parent / 'vsock.sock'
     process = subprocess.Popen([
         'cloud-hypervisor-static', '--kernel', base['kernel'], '--initramfs', base['initrd'],
         '--cmdline', CMDLINE, '--cpus', 'boot=2', '--memory', 'size=1024M',
         '--disk', f'path={os_disk},image_type=qcow2,backing_files=on',
-        f'path={seed},readonly=on,serial=seed',
-        f'path={volume[0]},serial={volume[1]}',
+        f'path={seed},image_type=raw,readonly=on,serial=seed',
+        f'path={volume[0]},image_type=raw,serial={volume[1]}',
         '--vsock', f'cid=3,socket={socket}',
         '--serial', f'file={log}', '--console', 'off',
     ], stdin=subprocess.DEVNULL)
@@ -193,41 +242,52 @@ def boot_cloud_hypervisor(world, base, os_disk, seed, volume, log):
 
 
 def main():
+    sys.stdout.reconfigure(line_buffering=True)
     reason = skip_reason()
     if reason:
         print(f'SKIP {reason}')
         return
     tool = vm_tool()
-    guest = guest_binary()
-    tag = f'localhost/vendetta-test-vms-image-{os.getpid()}:guest'
+    tags = {target: f'localhost/vendetta-test-vms-image-{os.getpid()}:{target}' for target in ('guest', 'host')}
     CACHE.mkdir(parents=True, exist_ok=True)
     folder = Path(tempfile.mkdtemp(prefix='vms-image-', dir=CACHE))
     world = World(tool, folder)
-    image_built = False
+    built = []
     try:
-        build_image(tag, guest)
-        image_built = True
-        base = json.loads(world.call('base', tag).stdout)
-        assert base['meta']['kernel'], base
-        image_id = base['meta']['image_id']
+        binaries = guest_binaries()
+        build_image(tags['guest'], 'guest', binaries[:1])
+        built.append(tags['guest'])
+        build_image(tags['host'], 'host', binaries)
+        built.append(tags['host'])
+        bases = {}
+        for target, tag in tags.items():
+            bases[target] = json.loads(world.call('base', tag).stdout)
+            assert bases[target]['meta']['kernel'], bases[target]
         # A second call reuses it.
-        again = json.loads(world.call('base', tag).stdout)
-        assert again['dir'] == base['dir']
+        again = json.loads(world.call('base', tags['guest']).stdout)
+        assert again['dir'] == bases['guest']['dir']
 
-        for name, boot in (('qemu', boot_qemu), ('ch', boot_cloud_hypervisor)):
+        for name, boot, target in (('qemu', boot_qemu, 'guest'), ('ch', boot_cloud_hypervisor, 'guest'),
+                                   ('host', boot_cloud_hypervisor, 'host')):
+            base = bases[target]
             started = time.monotonic()
-            os_disk = world.call('disk', name, image_id, '8G').stdout.strip()
+            os_disk = world.call('disk', name, base['meta']['image_id'], '8G').stdout.strip()
             token = world.call('token').stdout.strip()
             volume_name = f'{name}-share'
-            volume_path = world.call('volume', volume_name, '1000:1000', '1G').stdout.strip()
+            owner = '0:0' if target == 'host' else '1000:1000'
+            volume_path = world.call('volume', volume_name, owner, '1G').stdout.strip()
             serial = subprocess.run(['debugfs', '-R', 'stats', volume_path], capture_output=True,
                                     text=True).stdout
             volume_serial = re.search(r'Filesystem volume name:\s+(\S+)', serial).group(1)
-            seed = world.seed(name, token, volume_serial)
+            seed = world.seed(name, token, volume_serial, host=target == 'host')
             log = folder / f'{name}-console.log'
             process, address = boot(world, base, os_disk, seed, (volume_path, volume_serial), log)
             try:
-                check_guest(world, address, token, name)
+                wait_boot(world, process, address, token)
+                if target == 'host':
+                    check_host(world, address, token, name)
+                else:
+                    check_guest(world, address, token, name)
                 print(f'{name}: booted and answered in {time.monotonic() - started:.1f} s')
                 power_off(world, process, address, token)
             except BaseException:
@@ -242,7 +302,7 @@ def main():
         print('vms_image: ok')
     finally:
         world.stop_all()
-        if image_built:
+        for tag in reversed(built):
             subprocess.run(['podman', 'rmi', '-f', tag], stdout=subprocess.DEVNULL, check=False)
         shutil.rmtree(folder, ignore_errors=True)
 
