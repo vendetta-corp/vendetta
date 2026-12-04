@@ -287,6 +287,15 @@ impl Registry {
     }
 
     /// Whether worker `id` is linked now.
+    /// Whether worker `id` ever linked since it enrolled.
+    pub fn ever_linked(&self, id: &str) -> bool {
+        self.records
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|record| record.id == id && record.last_seen_ms != 0)
+    }
+
     pub fn linked(&self, id: &str) -> bool {
         self.live.lock().unwrap().contains_key(id)
     }

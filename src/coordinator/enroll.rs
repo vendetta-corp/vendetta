@@ -27,8 +27,22 @@ struct Pending {
     failures: u32,
 }
 
+/// A code just redeemed: the same worker may ask again with it for a
+/// while, until it links, since its answer may not have reached it.
+struct Redeemed {
+    code_sha256: String,
+    identity_pub: String,
+    worker_id: String,
+    name: Option<String>,
+    provisioned_by: Option<String>,
+    until_ms: i64,
+}
+
+/// How long a worker may join again with a code it redeemed.
+const REJOIN: Duration = Duration::from_secs(60);
+
 #[derive(Default)]
-pub struct Invites(Mutex<Option<Pending>>);
+pub struct Invites(Mutex<Option<Pending>>, Mutex<Option<Redeemed>>);
 
 /// A code compared after dropping spacing and dashes, in any case.
 fn normalize(code: &str) -> String {
@@ -124,7 +138,43 @@ impl Invites {
 
     /// A worker's `join`: its id and token, once its code checks.
     pub fn join(&self, registry: &Registry, join: Join) -> Result<Joined> {
-        let (named, provisioned_by) = self.redeem(&join.code)?;
+        let (named, provisioned_by) = match self.rejoin(registry, &join) {
+            Some(again) => again,
+            None => self.redeem(&join.code)?,
+        };
+        let code_sha256 = digest(&normalize(&join.code));
+        let identity_pub = join.identity_pub.clone();
+        let joined = self.enroll(registry, join, named.clone(), provisioned_by.clone())?;
+        *self.1.lock().unwrap() = Some(Redeemed {
+            code_sha256,
+            identity_pub,
+            worker_id: joined.worker_id.clone(),
+            name: named,
+            provisioned_by,
+            until_ms: now_ms() + REJOIN.as_millis() as i64,
+        });
+        Ok(joined)
+    }
+
+    /// The same worker's join again with the code it just redeemed, before
+    /// it linked: a join whose answer was lost. Its name and maker, as then.
+    fn rejoin(&self, registry: &Registry, join: &Join) -> Option<(Option<String>, Option<String>)> {
+        let redeemed = self.1.lock().unwrap();
+        let redeemed = redeemed.as_ref()?;
+        (redeemed.until_ms > now_ms()
+            && redeemed.code_sha256 == digest(&normalize(&join.code))
+            && redeemed.identity_pub == join.identity_pub
+            && !registry.ever_linked(&redeemed.worker_id))
+        .then(|| (redeemed.name.clone(), redeemed.provisioned_by.clone()))
+    }
+
+    fn enroll(
+        &self,
+        registry: &Registry,
+        join: Join,
+        named: Option<String>,
+        provisioned_by: Option<String>,
+    ) -> Result<Joined> {
         let name = named.unwrap_or(join.name);
         ensure!(
             valid_worker_name(&name),
@@ -364,7 +414,35 @@ mod tests {
             &joined.worker_id
         ));
         assert_eq!(registry.list()[0].name, "desk", "the invite's name wins");
-        assert!(invites.join(&registry, join(&code)).is_err(), "used once");
+        // Used once: another worker is refused it, while the same one, whose
+        // answer may have been lost, joins again as itself until it links.
+        let mut other = join(&code);
+        other.identity_pub = base64::engine::general_purpose::STANDARD.encode([3; 32]);
+        assert!(invites.join(&registry, other).is_err(), "used once");
+        invites.1.lock().unwrap().as_mut().unwrap().until_ms = now_ms() - 1;
+        assert!(
+            invites.join(&registry, join(&code)).is_err(),
+            "not past its while"
+        );
+        invites.1.lock().unwrap().as_mut().unwrap().until_ms = now_ms() + 60_000;
+        let again = invites.join(&registry, join(&code)).unwrap();
+        assert_eq!(again.worker_id, joined.worker_id);
+        assert_ne!(again.token, joined.token);
+        assert_eq!(registry.list().len(), 1);
+        assert_eq!(registry.list()[0].name, "desk", "named as the first time");
+        // Once it linked, never again.
+        registry
+            .link(&vendetta_protocol::rpc::coordinator::LinkHello {
+                worker_id: again.worker_id.clone(),
+                token: again.token.clone(),
+                protocol: vendetta_protocol::rpc::coordinator::LINK_PROTOCOL,
+                version: "1".into(),
+                revision: None,
+                build: "b".into(),
+                app_url: None,
+            })
+            .unwrap();
+        assert!(invites.join(&registry, join(&code)).is_err(), "linked");
         let code = invites.invite(None).unwrap().code;
         for _ in 0..INVITE_ATTEMPTS {
             assert!(

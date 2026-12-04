@@ -25,6 +25,9 @@ These rules are the owner's (2026-11-28): change them only when asked.
   option); routing never depends on reading a payload a later E2E round would seal.
 - A worker joins with a single-use code and keeps an Ed25519 identity key and an X25519
   sealing key from join; the coordinator keeps public keys and token digests only.
+  `join` asks again for 45 s while the coordinator does not answer; the same identity
+  key may redeem its code again for 60 s until it first links (a new token, the same
+  id), so an answer lost on a loaded host costs no new code (`enroll.rs`).
 - When the coordinator is down, agents keep running on their workers, and changes that
   need it (teams, mutes, project settings, schedules) are refused
   `coordinator_unreachable` (`coordinator-state.md`). Apps, the relay, and pushes:
