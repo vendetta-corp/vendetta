@@ -259,7 +259,8 @@ pub fn sandbox() -> Result<()> {
 }
 
 /// `vendetta-enroll.service`: the host's `vendetta coordinator join`, retried
-/// while the network comes up; once joined, the code is gone from the copy.
+/// while the network comes up, the code on its stdin (never an argv); once
+/// joined, the code is gone from the copy.
 pub fn enroll() -> Result<()> {
     let mut seed = read_seed()?;
     let Some(enroll) = seed.enroll.take() else {
@@ -270,7 +271,7 @@ pub fn enroll() -> Result<()> {
         "coordinator".to_owned(),
         "join".to_owned(),
         enroll.url.clone(),
-        enroll.code.clone(),
+        "-".to_owned(),
         "--name".to_owned(),
         enroll.worker_name.clone(),
     ];
@@ -297,9 +298,15 @@ pub fn enroll() -> Result<()> {
         if Path::new(&runtime).is_dir() {
             command.env("XDG_RUNTIME_DIR", &runtime);
         }
-        let status = command
-            .status()
+        let mut child = command
+            .stdin(std::process::Stdio::piped())
+            .spawn()
             .context("Running vendetta coordinator join")?;
+        if let Some(mut stdin) = child.stdin.take() {
+            use std::io::Write;
+            let _ = writeln!(stdin, "{}", enroll.code);
+        }
+        let status = child.wait()?;
         if status.success() {
             break;
         }

@@ -381,8 +381,8 @@ tracks that call it.
   - `crates/vm/examples/vm-tool.rs` drives the library by hand (bases, disks, volumes,
     seeds, `exec`, `wait`, `prune`).
   - Left: a local (`BINARIES=context`) build of the VM images needs `vendetta-guest` in
-    the install and the context (#112); the enrollment code still passes through
-    `coordinator join`'s argv inside the guest (#113).
+    the install and the context (#112); the enrollment code reaches
+    `coordinator join URL -` on its stdin (#113, with track D).
 
 ### B. `plugins/provision-vm` (libvirt session)
 
