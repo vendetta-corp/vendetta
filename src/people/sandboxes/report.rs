@@ -525,10 +525,8 @@ mod tests {
         // A VM's guest agent: root's, running vendetta-guest serve.
         assert!(!is_guest_agent(std::process::id()));
         assert!(!is_guest_agent(1));
-        let own = std::fs::read(format!("/proc/{}/cmdline", std::process::id())).unwrap();
-        let mut own = own
-            .split(|byte| *byte == 0)
-            .map(|part| String::from_utf8_lossy(part).into_owned());
+        // Its own arguments as it started, not from /proc: macOS has none.
+        let mut own = std::env::args();
         let (program, argument) = (own.next().unwrap(), own.next().unwrap_or_default());
         assert!(runs(std::process::id(), &program, &argument));
         assert!(!runs(std::process::id(), GUEST_AGENT, &argument));

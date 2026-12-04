@@ -34,6 +34,9 @@ watch and `page_state`; `ios/scripts/isim-apps.sh` drives them in isim.
 
 App transport, media, jobs, sandbox, resume, and mute changes also run their integration
 tests: [Apps: transport tests](apps-transport-tests.md).
+The Mac runner runs `cargo test`, every test in one process: a test's switch (a stand-in
+converter, a polled folder) is its thread's or its fixture's, never the process's, and a test
+that waits on frames runs under a whole-test limit (`page_state.rs`'s `limited`).
 
 Web client changes run `bun run check`, `bun run test`, and `bun run e2e` in `web/`;
 each first builds the kit to WebAssembly, which needs the `wasm32-unknown-unknown` target and
