@@ -113,9 +113,14 @@ dir = "{folder / 'vms-local'}"
 budget = "12G"
 min_free = "0"
 ''')
-    env = dict(os.environ, XDG_STATE_HOME=str(folder / 'state'), PATH=f'{install}:{os.environ["PATH"]}')
-    done = subprocess.run([str(install / 'vendetta'), '--config', str(config), 'sandbox', 'image', 'build',
-                           '--local'], env=env, capture_output=True, text=True, timeout=1800)
+    # A short state folder: native bridges' sockets live under it (tests/fixtures/own_folders.py).
+    state = Path(tempfile.mkdtemp(prefix='vt-vmsl-'))
+    env = dict(os.environ, XDG_STATE_HOME=str(state), PATH=f'{install}:{os.environ["PATH"]}')
+    try:
+        done = subprocess.run([str(install / 'vendetta'), '--config', str(config), 'sandbox', 'image', 'build',
+                               '--local'], env=env, capture_output=True, text=True, timeout=1800)
+    finally:
+        shutil.rmtree(state, ignore_errors=True)
     assert done.returncode == 0, f'image build --local: {done.stdout[-2000:]}\n{done.stderr[-3000:]}'
     listed = subprocess.run(['podman', 'images', '--format', '{{.Repository}}:{{.Tag}}',
                              '--filter', f'reference={prefix}sandbox-guest'],
