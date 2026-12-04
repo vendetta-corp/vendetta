@@ -234,8 +234,18 @@ pub fn make_clone(runtime: &Runtime, sandbox: &Sandbox, origin: Option<&str>) ->
     let clone = sandbox.clone.display().to_string();
     let container = &sandbox.container;
     // The volume's folder is root's when made; the clone is the image user's.
+    // A VM's volume is ext4: its empty lost+found would stop `git clone`.
     runtime
-        .exec_root(container, &["chown", "agent:agent", &clone])?
+        .exec_root(
+            container,
+            &[
+                "/bin/sh",
+                "-c",
+                "rmdir \"$1/lost+found\" 2>/dev/null; chown agent:agent \"$1\"",
+                "sh",
+                &clone,
+            ],
+        )?
         .checked("Giving the clone's volume to the image's user")?;
     let made = runtime
         .exec(container, None, &["test", "-e", &format!("{clone}/.git")])?
