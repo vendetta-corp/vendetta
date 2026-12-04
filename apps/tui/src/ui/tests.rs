@@ -3232,17 +3232,7 @@ fn archive_rows_render_muted_with_restore_guidance_in_compact_and_full_views() {
 }
 
 fn rendered(app: &mut App, width: u16, height: u16) -> String {
-    let mut terminal =
-        ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
-    terminal.draw(|frame| app.draw(frame)).unwrap();
-    terminal
-        .backend()
-        .buffer()
-        .content()
-        .chunks(width as usize)
-        .map(|line| line.iter().map(|cell| cell.symbol()).collect::<String>())
-        .collect::<Vec<_>>()
-        .join("\n")
+    crate::test_support::screen(width, height, |frame| app.draw(frame))
 }
 
 #[test]
@@ -4801,7 +4791,6 @@ fn selection_survives_refresh_and_linked_windows_are_unique() {
 }
 #[test]
 fn render_handles_small_and_wide_terminals() {
-    use ratatui::{Terminal, backend::TestBackend};
     let mut app = App::new(Config {
         view: View::All,
         expand: Expand::Panes,
@@ -4810,15 +4799,7 @@ fn render_handles_small_and_wide_terminals() {
     app.panes = panes();
     app.rebuild();
     for (w, h) in [(20, 5), (80, 24), (160, 40)] {
-        let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
-        terminal.draw(|f| app.draw(f)).unwrap();
-        let text = terminal
-            .backend()
-            .buffer()
-            .content()
-            .iter()
-            .map(|c| c.symbol())
-            .collect::<String>();
+        let text = crate::test_support::rows(w, h, |f| app.draw(f)).concat();
         assert_eq!(text.contains("Preview"), w >= 120);
     }
 }

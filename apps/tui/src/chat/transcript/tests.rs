@@ -1,6 +1,5 @@
 use super::*;
 use crate::chat::markdown::tests::text;
-use ratatui::backend::TestBackend;
 use ratatui::widgets::Paragraph;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -79,20 +78,9 @@ fn after_day<T: AsRef<str>>(mut lines: Vec<T>) -> Vec<T> {
 
 /// The transcript as a terminal shows it, through ratatui's test backend.
 fn screen(lines: &[Line<'static>], width: u16, height: u16) -> Vec<String> {
-    let mut terminal = ratatui::Terminal::new(TestBackend::new(width, height)).unwrap();
-    terminal
-        .draw(|frame| frame.render_widget(Paragraph::new(lines.to_vec()), frame.area()))
-        .unwrap();
-    let buffer = terminal.backend().buffer();
-    (0..height)
-        .map(|y| {
-            (0..width)
-                .map(|x| buffer[(x, y)].symbol())
-                .collect::<String>()
-                .trim_end()
-                .to_owned()
-        })
-        .collect()
+    crate::test_support::trimmed(width, height, |frame| {
+        frame.render_widget(Paragraph::new(lines.to_vec()), frame.area())
+    })
 }
 
 #[test]

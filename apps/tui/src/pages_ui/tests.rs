@@ -1,5 +1,4 @@
 use super::*;
-use ratatui::{Terminal, backend::TestBackend};
 
 type Log = Arc<Mutex<Vec<(String, Value)>>>;
 
@@ -61,19 +60,9 @@ fn icons() -> IconSet {
 }
 
 fn draw(screen: &Screen, width: u16, height: u16) -> String {
-    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-    terminal
-        .draw(|frame| screen.draw(frame, &Keys::default(), &icons(), None))
-        .unwrap();
-    let buffer = terminal.backend().buffer().clone();
-    (0..height)
-        .map(|y| {
-            (0..width)
-                .map(|x| buffer[(x, y)].symbol().to_owned())
-                .collect::<String>()
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+    crate::test_support::screen(width, height, |frame| {
+        screen.draw(frame, &Keys::default(), &icons(), None)
+    })
 }
 
 fn press(screen: &mut Screen, code: KeyCode) -> Outcome {

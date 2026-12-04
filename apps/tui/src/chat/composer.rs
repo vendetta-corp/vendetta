@@ -1079,7 +1079,6 @@ impl Composer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ratatui::backend::TestBackend;
 
     fn press(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
         KeyEvent::new(code, modifiers)
@@ -1107,24 +1106,11 @@ mod tests {
         width: u16,
         height: u16,
     ) -> Vec<String> {
-        let mut terminal = ratatui::Terminal::new(TestBackend::new(width, height)).unwrap();
-        terminal
-            .draw(|frame| {
-                let box_height = composer.height(width, height * 3, &Images::new(None));
-                let area = Rect::new(0, height - box_height, width, box_height);
-                let _ = composer.draw(frame, area, commands, loading, &[], &Images::new(None));
-            })
-            .unwrap();
-        let buffer = terminal.backend().buffer();
-        (0..height)
-            .map(|y| {
-                (0..width)
-                    .map(|x| buffer[(x, y)].symbol())
-                    .collect::<String>()
-                    .trim_end()
-                    .to_owned()
-            })
-            .collect()
+        crate::test_support::trimmed(width, height, |frame| {
+            let box_height = composer.height(width, height * 3, &Images::new(None));
+            let area = Rect::new(0, height - box_height, width, box_height);
+            let _ = composer.draw(frame, area, commands, loading, &[], &Images::new(None));
+        })
     }
 
     #[test]
@@ -1352,23 +1338,10 @@ mod tests {
         let keys = ChatKeys::default();
         let mut composer = Composer::new();
         let drawn = |composer: &Composer, width, height| {
-            let mut terminal = ratatui::Terminal::new(TestBackend::new(width, height)).unwrap();
-            terminal
-                .draw(|frame| {
-                    let area = Rect::new(0, height - 2, width, 2);
-                    let _ = composer.draw(frame, area, &[], false, &people(), &Images::new(None));
-                })
-                .unwrap();
-            let buffer = terminal.backend().buffer().clone();
-            (0..height)
-                .map(|y| {
-                    (0..width)
-                        .map(|x| buffer[(x, y)].symbol())
-                        .collect::<String>()
-                        .trim_end()
-                        .to_owned()
-                })
-                .collect::<Vec<_>>()
+            crate::test_support::trimmed(width, height, |frame| {
+                let area = Rect::new(0, height - 2, width, 2);
+                let _ = composer.draw(frame, area, &[], false, &people(), &Images::new(None));
+            })
         };
         typed(&mut composer, &keys, "ask @");
         let shown = drawn(&composer, 50, 8);

@@ -70,25 +70,13 @@ fn look<'a>(
 fn screen(view: &View, width: u16, height: u16) -> String {
     let icons = IconSet::detect(vendetta_ui_common::icons::Icons::Text);
     let (teams, colors, answered) = (team::Roster::default(), HashMap::new(), HashSet::new());
-    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-    terminal
-        .draw(|frame| {
-            view.draw(
-                frame,
-                frame.area(),
-                &look(&icons, &teams, &colors, &answered),
-            )
-        })
-        .unwrap();
-    let buffer = terminal.backend().buffer().clone();
-    (0..height)
-        .map(|y| {
-            (0..width)
-                .map(|x| buffer[(x, y)].symbol().to_owned())
-                .collect::<String>()
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+    crate::test_support::screen(width, height, |frame| {
+        view.draw(
+            frame,
+            frame.area(),
+            &look(&icons, &teams, &colors, &answered),
+        )
+    })
 }
 
 fn step(view: &mut View, direction: Direction) {

@@ -343,18 +343,8 @@ mod tests {
     #[test]
     fn the_editor_shows_every_field_and_its_hints() {
         let dialog = Dialog::new(project());
-        let backend = ratatui::backend::TestBackend::new(120, 40);
-        let mut terminal = ratatui::Terminal::new(backend).unwrap();
-        terminal
-            .draw(|frame| dialog.draw(frame, &Keys::default()))
-            .unwrap();
-        let text: String = terminal
-            .backend()
-            .buffer()
-            .content()
-            .chunks(120)
-            .map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>() + "\n")
-            .collect();
+        let text =
+            crate::test_support::screen(120, 40, |frame| dialog.draw(frame, &Keys::default()));
         for shown in ["Name", "Colour", "Default place", "choice"] {
             assert!(text.contains(shown), "{shown}: {text}");
         }

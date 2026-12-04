@@ -1897,20 +1897,7 @@ mod tests {
         let keys = Keys::default();
         let key = |code| KeyEvent::new(code, KeyModifiers::empty());
         let drawn = |screen: &Screen| {
-            let mut terminal =
-                ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
-            terminal
-                .draw(|frame| screen.draw(frame, &keys, &hub))
-                .unwrap();
-            let buffer = terminal.backend().buffer().clone();
-            (0..40)
-                .map(|y| {
-                    (0..120)
-                        .map(|x| buffer[(x, y)].symbol().to_owned())
-                        .collect::<String>()
-                })
-                .collect::<Vec<_>>()
-                .join("\n")
+            crate::test_support::screen(120, 40, |frame| screen.draw(frame, &keys, &hub))
         };
         assert!(!screen.key(key(KeyCode::Char('?')), &keys, &hub));
         let shown = drawn(&screen);
