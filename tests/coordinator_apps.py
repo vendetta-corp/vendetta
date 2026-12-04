@@ -483,10 +483,11 @@ def main():
         print('PASS a coordinator whose messaging state was reset keeps one chat per conversation, its worker named')
 
         # The coordinator lists and revokes its devices; the workers' copies follow.
-        for device in listed().values():
+        before = listed()
+        for device in before.values():
             revoked = subprocess.run([str(BINARY), 'coordinator', 'revoke', '--', device['id']], env=coordinator_env,
                                      capture_output=True, text=True, timeout=60)
-            assert revoked.returncode == 0, revoked
+            assert revoked.returncode == 0, (revoked, before, listed(), log('coordinator')[-2000:])
         assert listed() == {}
         waiting.wait(lambda: names('a') == [], lambda: f'The revoked devices stayed on A: {names("a")}', 30)
         waiting.wait(lambda: names('b') == [], lambda: f'The revoked devices stayed on B: {names("b")}', 30)
