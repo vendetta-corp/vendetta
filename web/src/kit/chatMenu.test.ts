@@ -1,6 +1,10 @@
 import { describe, expect, it, test } from "vitest";
 import { RULE, chatMenu } from "./chatMenu";
 
+const fixture = Object.values(
+  import.meta.glob<{ cases: { options: Record<string, boolean | string | null>; actions: string[] }[] }>("../../../fixtures/kit/chat_menu.json", { eager: true, import: "default" }),
+)[0];
+
 describe("a chat's menu", () => {
   test("on a chat row: a voice note first, then its other actions", () => {
     expect(chatMenu({ unread: true })).toEqual(["voice", "pin", "mute", "keep", "ephemeral", "read", RULE, "usage", "terminal", "voiceMode", "rename", "picture", "managers", RULE, "restart", "stop", "delete"]);
@@ -32,7 +36,7 @@ describe("a chat's menu", () => {
   });
 
   test("Master's is never renamed, kept, or deleted, and an agent no longer there is not stopped", () => {
-    expect(chatMenu({ window: true, interrupt: true, master: true, live: false })).toEqual(["open", "voice", RULE, "interrupt", RULE, "pin", "mute", RULE, "usage", "terminal", "voiceMode", "picture", RULE]);
+    expect(chatMenu({ window: true, interrupt: true, master: true, live: false })).toEqual(["open", "voice", RULE, "interrupt", RULE, "pin", "mute", RULE, "usage", "terminal", "voiceMode", "picture"]);
   });
 
   test("only a declared agent or the Master is never ephemeral", () => {
@@ -107,4 +111,18 @@ describe("a starting chat's menu", () => {
     expect(actions.at(-1)).not.toBe(RULE);
     expect(actions.some((a, i) => a === RULE && actions[i + 1] === RULE)).toBe(false);
   });
+});
+
+// The kit's Rust chat_menu tests read the same cases (web/scripts/chat-menu-fixture.ts writes them).
+test("every case of the shared fixture lists what it says", () => {
+  expect(fixture.cases.length).toBeGreaterThan(300);
+  for (const { options, actions } of fixture.cases) {
+    const { shared, ...flags } = options;
+    const asked = { ...flags, ...(shared ? { shared: { by: "Ana", state: shared } } : {}) } as Parameters<typeof chatMenu>[0];
+    expect(chatMenu(asked), JSON.stringify(options)).toEqual(actions);
+  }
+});
+
+test("an ended Master's menu never ends on a rule", () => {
+  expect(chatMenu({ master: true, live: false }).at(-1)).not.toBe(RULE);
 });
