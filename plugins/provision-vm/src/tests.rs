@@ -106,6 +106,9 @@ fn a_domain_boots_its_base_with_the_os_disk_first_and_disks_by_serial() {
     at("<cid auto='yes'/>");
     at("freePageReporting='on'");
     at("<on_crash>restart</on_crash>");
+    if std::env::consts::ARCH == "x86_64" {
+        at("<panic model='isa'/>");
+    }
     at("<memory unit='b'>2147483648</memory>");
     // Nothing of this host's but the VM folder.
     let paths = xml
