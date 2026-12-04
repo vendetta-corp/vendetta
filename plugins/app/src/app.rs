@@ -175,6 +175,14 @@ pub(crate) struct Direct {
     pub payload: Value,
 }
 
+/// A chat's state as the worker lists its agent, with its running turn's
+/// start, so a chat shown running always says since when.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Live {
+    pub(crate) state: TopicState,
+    pub(crate) turn_started_ms: Option<i64>,
+}
+
 pub(crate) struct State {
     pub epoch: String,
     pub seq: u64,
@@ -286,9 +294,10 @@ pub(crate) struct State {
     /// Each bound chat's conversation key, as the router last reported it.
     /// Never persisted.
     conversation_keys: HashMap<String, String>,
-    /// Each bound chat's state as the worker last listed its agent, shown
-    /// before the router's saved name catches up (`watch_states`). Never persisted.
-    live_states: HashMap<String, TopicState>,
+    /// Each bound chat's state and turn start as the worker last listed its
+    /// agent, shown before the router's saved name catches up
+    /// (`watch_states`). Never persisted.
+    live_states: HashMap<String, Live>,
     /// On a worker's own app, its id in its coordinator's fleet, while it has one.
     worker_id: Option<String>,
     /// Each project record's name by id, as `list_projects` last gave it.

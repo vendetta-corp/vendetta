@@ -252,10 +252,9 @@ pub(super) fn watch_states(shared: Arc<Shared>) -> Result<()> {
 }
 
 /// Each listed agent's state by conversation key, as its chat's name shows
-/// it; agents whose state is unknown are left to the router.
-pub(super) fn live_states(
-    listed: &Value,
-) -> std::collections::HashMap<String, crate::app::TopicState> {
+/// it, with its turn's start; agents whose state is unknown are left to the
+/// router.
+pub(super) fn live_states(listed: &Value) -> std::collections::HashMap<String, crate::app::Live> {
     listed["agents"]
         .as_array()
         .into_iter()
@@ -264,7 +263,14 @@ pub(super) fn live_states(
             let agent: crate::router::Agent = serde_json::from_value(value.clone()).ok()?;
             let symbol = crate::router::live_symbol(&agent)?;
             let (state, _) = crate::app::parse_name(&format!("{symbol} chat"));
-            Some((agent.conversation_key, state))
+            let turn_started_ms = agent.turn_started_ms;
+            Some((
+                agent.conversation_key,
+                crate::app::Live {
+                    state,
+                    turn_started_ms,
+                },
+            ))
         })
         .collect()
 }
