@@ -1370,9 +1370,12 @@ pub enum JobKind {
 }
 
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(
+    Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum JobState {
+    #[default]
     Running,
     Done,
     Failed,
@@ -1405,7 +1408,7 @@ pub struct PeopleOverview {
 
 /// This device's person and their projects.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct OverviewMe {
     pub name: String,
     pub display_name: String,
@@ -1418,7 +1421,7 @@ pub struct OverviewMe {
 
 /// One of this person's projects.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct MyProject {
     pub name: String,
     pub sandbox: bool,
@@ -1434,7 +1437,7 @@ pub struct MyProject {
 
 /// Someone a project is shared with, and the share's id.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SharedWith {
     pub person: String,
     pub display_name: String,
@@ -1443,7 +1446,7 @@ pub struct SharedWith {
 
 /// The Everyone row: what every person and sandbox project gets.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct EveryoneSharing {
     pub sharing: Vec<SharingItem>,
     pub line: String,
@@ -1459,7 +1462,9 @@ pub struct HostSharing {
 
 /// Which rows a Sharing list shows at all.
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(
+    Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 pub struct SharingAvailable {
     pub claude: bool,
     pub git: bool,
@@ -1470,7 +1475,7 @@ pub struct SharingAvailable {
 
 /// On a person's devices: what the admin gives them, never a switch.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct AdminSharing {
     pub name: String,
     pub display_name: String,
@@ -1480,12 +1485,15 @@ pub struct AdminSharing {
 }
 
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(
+    Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum PersonStatus {
     /// Their Vendetta is linked.
     Online,
     /// Their workers are stopped or cannot be reached.
+    #[default]
     Offline,
     /// An add job runs or failed: `setup` says which.
     SettingUp,
@@ -1535,7 +1543,7 @@ pub struct OverviewPerson {
 
 /// The add job of a person being set up.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct PersonSetup {
     pub job: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1547,7 +1555,7 @@ pub struct PersonSetup {
 
 /// A project of a person's, or one of this person's shared with them.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct PersonProject {
     pub name: String,
     /// Their name, or `me` for one of this person's shared with them.
@@ -1562,18 +1570,21 @@ pub struct PersonProject {
 }
 
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(
+    Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum AddressState {
     Live,
     /// Served, but not live yet: `fix` says what to do.
     Fix,
+    #[default]
     Offline,
 }
 
 /// A person's one address.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Address {
     pub state: AddressState,
     pub url: String,
@@ -1603,9 +1614,12 @@ pub struct FixStep {
 }
 
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(
+    Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum SharingKind {
+    #[default]
     Claude,
     Git,
     Voice,
@@ -1629,9 +1643,12 @@ pub enum SharingSource {
 }
 
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(
+    Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum SharingState {
+    #[default]
     Ok,
     /// Their sandbox has its own of that name, which wins.
     Own,
@@ -1643,7 +1660,7 @@ pub enum SharingState {
 
 /// One resolved entry of a Sharing list.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SharingItem {
     /// As the store keeps it: `claude`, `skill:humanizer`, `vault:pass://ID`.
     pub what: String,
@@ -1670,16 +1687,19 @@ pub struct SharingItem {
 
 /// Where a Claude login comes from: this worker's own, or the coordinator's.
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(
+    Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum LoginSource {
+    #[default]
     Own,
     Coordinator,
 }
 
 /// A Claude item's source: `sharing` `login` changes it on the list's own target.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SharingLogin {
     /// The source it uses now.
     pub uses: LoginSource,
@@ -1694,7 +1714,7 @@ pub struct SharingLogin {
 
 /// `people` `connect`: how a person connects a device.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Connect {
     pub url: String,
     pub code: String,
@@ -1727,24 +1747,30 @@ pub struct SharingLoginResult {
 
 /// One store entry: `to` gets `what`.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SharingEntry {
     pub to: String,
     pub what: String,
 }
 
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(
+    Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum SourcesPlugin {
     Running,
+    #[default]
     Unavailable,
 }
 
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(
+    Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum SourceState {
+    #[default]
     Ok,
     /// Cannot be shared: `reason` says why.
     Refused,
@@ -1764,7 +1790,7 @@ pub struct SharingSources {
 }
 
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SourceItem {
     pub what: String,
     pub title: String,
@@ -1787,7 +1813,7 @@ pub struct SharingSearch {
 }
 
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SearchItem {
     pub what: String,
     pub title: String,
@@ -1887,7 +1913,7 @@ pub struct SandboxProject {
 
 /// A host a new sandbox project can run on (`projects` `list`'s `hosts`).
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SandboxHost {
     pub name: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1895,7 +1921,9 @@ pub struct SandboxHost {
 }
 
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(
+    Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum SandboxProjectState {
     Running,
@@ -1903,6 +1931,7 @@ pub enum SandboxProjectState {
     Unreachable,
     Unavailable,
     /// Listed, not made yet (a job may be making it).
+    #[default]
     Absent,
     /// Being made again on a new image, its volumes kept.
     Updating,
