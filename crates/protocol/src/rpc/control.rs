@@ -183,7 +183,7 @@ pub struct Unresolved {
 // The Master and teams across workers.
 
 /// The Master's start the chat router saw through: carried on only while the
-/// Master is still the one it started.
+/// Master is still the one it started; with no start waiting, confirmed at once.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ConfirmMasterStart {
