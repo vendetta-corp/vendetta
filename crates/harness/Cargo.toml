@@ -23,3 +23,6 @@ vendetta-protocol = { path = "../protocol" }
 [dev-dependencies]
 vendetta-protocol = { path = "../protocol", features = ["isolated-dirs"] }
 tempfile.workspace = true
+# The moved omp transcript tests (tests/omp_transcripts) read through `testing`.
+vendetta-harness = { path = ".", features = ["conformance"] }
+vendetta-harness-omp = { path = "../../plugins/harness-omp" }

@@ -2341,27 +2341,27 @@ vendetta_harness::both_ways! {
         let hash = format!("{:x}", Sha256::digest(&bytes));
         let path = blobs.join(&hash);
         fs::write(&path, b"corrupt").unwrap();
-        assert!(crate::read_blob(&blobs, &hash, "png").is_err());
+        assert!(vendetta_harness_omp::read_blob(&blobs, &hash, "png").is_err());
         fs::write(&path, &bytes).unwrap();
         fs::hard_link(&path, blobs.join("unknown")).unwrap();
-        assert!(crate::read_blob(&blobs, &hash, "png").is_err());
+        assert!(vendetta_harness_omp::read_blob(&blobs, &hash, "png").is_err());
         fs::hard_link(&path, blobs.join(format!("{hash}.png"))).unwrap();
-        assert!(crate::read_blob(&blobs, &hash, "png").is_err());
+        assert!(vendetta_harness_omp::read_blob(&blobs, &hash, "png").is_err());
         fs::remove_file(blobs.join("unknown")).unwrap();
-        assert!(crate::read_blob(&blobs, &hash, "webp").is_err());
+        assert!(vendetta_harness_omp::read_blob(&blobs, &hash, "webp").is_err());
         fs::remove_file(blobs.join(format!("{hash}.png"))).unwrap();
         let saved = blobs.join("saved");
         fs::rename(&path, &saved).unwrap();
         symlink(&saved, &path).unwrap();
-        assert!(crate::read_blob(&blobs, &hash, "png").is_err());
+        assert!(vendetta_harness_omp::read_blob(&blobs, &hash, "png").is_err());
         fs::remove_file(&path).unwrap();
         fs::rename(&saved, &path).unwrap();
         let alias = dir.path().join("alias");
         symlink(&blobs, &alias).unwrap();
-        assert!(crate::read_blob(&alias, &hash, "png").is_err());
+        assert!(vendetta_harness_omp::read_blob(&alias, &hash, "png").is_err());
         let reference = image_block(&format!("blob:sha256:{hash}"));
-        assert!(crate::read_image(&reference, None).is_err());
-        assert!(crate::read_image(&image_block("blob:sha256:../../outside"), Some(&blobs)).is_err());
+        assert!(vendetta_harness_omp::read_image(&reference, None).is_err());
+        assert!(vendetta_harness_omp::read_image(&image_block("blob:sha256:../../outside"), Some(&blobs)).is_err());
     }
 
 
