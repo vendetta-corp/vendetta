@@ -1498,7 +1498,7 @@ note = "The real app plugin on an owned worker: an agent whose worktree is remov
 
 [[test]]
 run = "python3 tests/vms_provision_microvm.py"
-paths = ["plugins/provision-microvm/**", "crates/vm/**", "crates/provision/**", "integrations/sandbox/Dockerfile", "integrations/sandbox/guest/**", "tests/vms_provision_microvm.py"]
+paths = ["plugins/provision-microvm/**", "crates/vm/**", "crates/provision/**", "integrations/sandbox/Dockerfile", "tests/vms_provision_microvm.py"]
 before = ["itest", "sandbox"]
 needs = "/dev/kvm, cloud-hypervisor-static, ch-remote-static, passt, rootless Podman, and a systemd user manager (skipped without them); builds the guest and host images once per run"
 exclusive = "kvm"  # micro VMs of 1-2 GiB, and the start time it measures
