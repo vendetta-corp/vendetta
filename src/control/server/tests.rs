@@ -37,6 +37,39 @@ fn heartbeats_do_not_count_as_status_changes() {
 }
 
 #[test]
+fn a_status_stamp_from_the_records_written_matches_a_full_read() {
+    let directory = crate::test_support::tempdir().unwrap();
+    let write = |name: &str, state: &str, heartbeat: i64| {
+        fs::write(
+            directory.path().join(name),
+            json!({"provider":"omp","pid":1,"process_start":"1","session_id":"s",
+                       "state":state,"detail":"d","updated_ms":5,"heartbeat_ms":heartbeat})
+            .to_string(),
+        )
+        .unwrap();
+    };
+    let names = |list: &[&str]| list.iter().map(std::ffi::OsString::from).collect();
+    write("1.json", "idle", 1);
+    write("2.json", "idle", 1);
+    fs::write(directory.path().join("projects.json"), "[]").unwrap();
+    let idle = status_stamp(directory.path());
+    // A heartbeat alone: the same stamp.
+    write("1.json", "idle", 2);
+    assert_eq!(status_stamp_of(directory.path(), &names(&["1.json"])), idle);
+    // A turn starts: what a full read finds.
+    write("1.json", "running", 3);
+    let running = status_stamp_of(directory.path(), &names(&["1.json"]));
+    assert_ne!(running, idle);
+    assert_eq!(status_stamp(directory.path()), running);
+    // A record removed, and one added.
+    fs::remove_file(directory.path().join("2.json")).unwrap();
+    write("3.json", "idle", 1);
+    let after = status_stamp_of(directory.path(), &names(&["2.json", "3.json"]));
+    assert_ne!(after, running);
+    assert_eq!(status_stamp(directory.path()), after);
+}
+
+#[test]
 fn socket_is_private_singleton_and_removed_on_drop() {
     let (directory, server) = server();
     let path = server.path().to_path_buf();
