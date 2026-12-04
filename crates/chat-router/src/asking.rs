@@ -250,11 +250,10 @@ impl Router {
         self.show_question(key, destination)
     }
 
-    /// Whether this chat holds `update` behind an open question: a plain
-    /// message, on a transport that shows it waiting.
+    /// Whether `update` waits behind an open question: a plain message, in
+    /// any chat; a reply to the card is its answer.
     pub(super) fn holds_behind_question(&self, update: &Incoming) -> bool {
-        self.transport.capabilities().holds_input_behind_questions
-            && update.callback.is_none()
+        update.callback.is_none()
             && update.reply_to.is_none()
             && update.voice.is_none()
             && update.reply_voice.is_none()
@@ -262,8 +261,8 @@ impl Router {
 
     /// The agent's terminal held the owner's message: a dialog its bridge has
     /// just found. Its card, a left one's again; the message waits behind it
-    /// where the chat holds input, else it is refused. False when no card can
-    /// show, for the plain refusal.
+    /// unless it is a press or reply, which is refused. False when no card
+    /// can show, for the plain refusal.
     pub(super) fn held_by_dialog(
         &mut self,
         index: usize,
@@ -296,18 +295,33 @@ impl Router {
     /// Holds owner input sent while the agent waits on a question, shown
     /// waiting, until the question ends; `retry_held_prompts` sends it then,
     /// through every normal guard. Held only in memory, like a resume's.
+    /// A chat that marks no message waiting (Telegram, Discord) says so.
     pub(super) fn hold_behind_question(&mut self, update: &Incoming, agent: &Agent) -> Result<()> {
         let key = agent.conversation_key.clone();
+        let before = self.held_prompts.get(&key).map_or(0, |held| held.len());
         self.hold_question_input(update, &key, &agent.process_key)?;
+        if self.held_prompts.get(&key).map_or(0, |held| held.len()) == before {
+            return Ok(()); // Refused: the queue is full.
+        }
+        let mut marked = false;
         if let Some(message) = update.message_id.as_deref() {
-            let _ = self.effect()?.input_delivery(
-                &update.destination,
-                message,
-                Some(crate::app_wire::Receipt::Waiting),
-            );
+            marked = self
+                .effect()?
+                .input_delivery(
+                    &update.destination,
+                    message,
+                    Some(crate::app_wire::Receipt::Waiting),
+                )
+                .unwrap_or(false);
             let _ = self
                 .effect()?
                 .input_cancellable(&update.destination, message);
+        }
+        if !marked {
+            self.notice(
+                &update.destination,
+                "Held: it goes to the agent once the question above is answered.",
+            )?;
         }
         Ok(())
     }
@@ -562,7 +576,9 @@ impl Router {
         } else {
             None
         };
+        let key = agent.conversation_key.clone();
         let Some(open) = open else {
+            self.young_dialogs.remove(&key);
             if self.state.topics[index].dialog.take().is_some() {
                 self.save()?;
             }
@@ -571,8 +587,27 @@ impl Router {
         // One the owner answers here is its question card instead; one they
         // left open is told of by their next message.
         if open.answer.is_some() {
+            self.young_dialogs.remove(&key);
             return Ok(());
         }
+        // In a tmux pane it may not be drawn yet (an MCP form is told before
+        // Claude draws it): looked at again each tick, and told only if no
+        // card can show it by then.
+        if !agent.pane.is_empty() {
+            let seen = match self.young_dialogs.get(&key) {
+                Some((id, seen)) if *id == open.id => *seen,
+                _ => {
+                    let now = std::time::Instant::now();
+                    self.young_dialogs
+                        .insert(key.clone(), (open.id.clone(), now));
+                    now
+                }
+            };
+            if seen.elapsed() < self.dialog_drawn_wait {
+                return Ok(());
+            }
+        }
+        self.young_dialogs.remove(&key);
         let notice = DialogNotice {
             id: open.id.clone(),
             process_key: agent.process_key.clone(),

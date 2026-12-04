@@ -912,28 +912,40 @@ fn a_message_held_behind_a_question_is_cancelled_and_never_sent() {
 }
 
 #[test]
-fn a_chat_service_still_refuses_messages_during_a_question_with_one_live_menu() {
+fn a_chat_service_holds_messages_during_a_question_and_sends_them_after_it() {
     let (_directory, harness, mut router) = super::super::harness::platform_fixture("input", true);
     pending_question(&harness);
     router.tick().unwrap();
     let first = harness.lock().tracked.clone();
     let destination = router.state.topics[0].destination.clone().unwrap();
-    let mut message = rich_update(1, destination);
-    message.text = Some("refused sentinel".into());
+    let mut message = rich_update(1, destination.clone());
+    message.text = Some("held sentinel".into());
     harness.lock().rich_updates.push(message);
     router.tick().unwrap();
+    // Held, said so, its one menu kept: never refused.
     assert!(sent_prompts(&harness).is_empty());
     assert!(
-        harness
+        !harness
             .lock()
             .acknowledgments
             .iter()
             .any(|(_, _, outcome)| *outcome == InputOutcome::Rejected)
     );
-    // The menu comes again below, and the one above loses its buttons.
-    assert_eq!(harness.lock().tracked.len(), 2);
-    assert_eq!(harness.lock().cleared_keyboards, first);
-    assert_eq!(router.state.topics[0].question_menus.len(), 1);
+    assert!(harness.lock().sent.iter().any(|sent| {
+        sent["text"].as_str()
+            == Some("Held: it goes to the agent once the question above is answered.")
+    }));
+    assert_eq!(harness.lock().tracked, first);
+    router.tick().unwrap();
+    assert!(sent_prompts(&harness).is_empty());
+    click(&harness, 2, destination, &button(&harness, "1"));
+    router.tick().unwrap();
+    router.tick().unwrap();
+    router.tick().unwrap();
+    assert_eq!(native_answers(&harness).len(), 1);
+    assert_eq!(sent_prompts(&harness).len(), 1);
+    assert!(sent_prompts(&harness)[0].contains("held sentinel"));
+    assert!(router.held_prompts.is_empty() && router.state.held_inputs.is_empty());
 }
 
 #[test]
@@ -1213,6 +1225,44 @@ fn a_message_a_dialog_held_waits_behind_its_card_and_leaving_it_brings_the_card_
     harness.lock().rich_updates.push(again);
     router.tick().unwrap();
     assert_eq!(cards(&harness).len(), 2, "its buttons back");
+}
+
+#[test]
+fn a_dialog_not_drawn_yet_is_not_told_as_the_terminals_once_its_card_can_show() {
+    let told = |harness: &Arc<Mutex<Harness>>| {
+        harness.lock().sent.iter().any(|sent| {
+            sent["text"]
+                .as_str()
+                .is_some_and(|text| text.contains("is asking in its terminal"))
+        })
+    };
+    let (_directory, harness, mut router) = super::super::harness::platform_fixture("input", true);
+    router.dialog_drawn_wait = std::time::Duration::from_secs(3600);
+    // Told by the bridge before its terminal draws it: no answer yet.
+    let mut early = mods_dialog(&"d".repeat(32));
+    early.as_object_mut().unwrap().remove("answer");
+    harness.lock().dialog = Some(early.clone());
+    router.tick().unwrap();
+    router.tick().unwrap();
+    assert!(!told(&harness));
+    // Drawn: read off the screen, its card shows, and nothing else.
+    harness.lock().dialog = Some(screen_dialog(&"e".repeat(32)));
+    router.tick().unwrap();
+    assert!(!told(&harness));
+    assert!(harness.lock().sent.iter().any(|sent| {
+        sent["text"]
+            .as_str()
+            .is_some_and(|text| text.contains("4. Leave it"))
+    }));
+    // One no card ever shows is told once its wait is over.
+    let (_directory, harness, mut router) = super::super::harness::platform_fixture("input", true);
+    router.dialog_drawn_wait = std::time::Duration::from_secs(3600);
+    harness.lock().dialog = Some(early);
+    router.tick().unwrap();
+    assert!(!told(&harness));
+    router.dialog_drawn_wait = std::time::Duration::ZERO;
+    router.tick().unwrap();
+    assert!(told(&harness));
 }
 
 #[test]
