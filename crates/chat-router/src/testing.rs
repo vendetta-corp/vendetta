@@ -2,6 +2,38 @@
 //! tests call, under their own names, through traits the harness brings into
 //! scope. The methods stay `pub(crate)`; only tests reach them this way.
 
+pub mod http;
+
+/// What a platform's router tests start from: `use
+/// vendetta_chat_router::testing::prelude::*;`.
+pub mod prelude {
+    pub use crate::router::harness::*;
+    pub use crate::router::*;
+    pub use crate::{
+        Destination, Format, HistoryCursor, Incoming, InputOutcome, RenameOutcome, Transport,
+        backend::Backend,
+    };
+    pub use anyhow::{Context, Result, bail, ensure};
+    pub use base64::{Engine as _, engine::general_purpose::STANDARD};
+    pub use parking_lot::Mutex;
+    pub use serde_json::{Value, json};
+    pub use std::{
+        collections::{BTreeMap, HashMap, HashSet},
+        fs::{self, File, OpenOptions},
+        io::{Read, Write},
+        os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
+        path::{Path, PathBuf},
+        sync::{
+            Arc,
+            atomic::{AtomicBool, AtomicU64, Ordering},
+        },
+        time::{Duration, Instant},
+    };
+    pub use tempfile::TempDir;
+    pub use vendetta_media::Image;
+    pub use vendetta_protocol::{Deletion, DeletionState};
+}
+
 use crate::{
     IdleTimeoutSettings, Incoming, StyledText, Transport,
     backend::Backend,

@@ -3,12 +3,6 @@
 use super::*;
 use base64::Engine;
 use parking_lot::Mutex;
-use std::{
-    io::{ErrorKind, Write},
-    net::{TcpListener, TcpStream},
-    sync::mpsc,
-    thread,
-};
 
 mod attachments;
 mod channels;
@@ -17,150 +11,59 @@ mod payload;
 mod status;
 mod transport;
 
-struct Request {
-    method: String,
-    path: String,
-    headers: String,
-    body: Vec<u8>,
-}
+use vendetta_chat_router::testing::http::{self, Reply, Request};
 
-impl Request {
-    fn json(&self) -> Value {
-        serde_json::from_slice(&self.body).unwrap_or(Value::Null)
-    }
-}
-
-struct Reply {
-    status: u16,
-    body: Vec<u8>,
-    mime: &'static str,
-    extra_headers: String,
-    disconnect: bool,
-    delay: Duration,
-}
-
-impl Reply {
-    fn json(value: Value) -> Self {
-        Self {
-            status: 200,
-            body: serde_json::to_vec(&value).unwrap(),
-            mime: "application/json",
-            extra_headers: String::new(),
-            disconnect: false,
-            delay: Duration::ZERO,
-        }
-    }
-
-    fn bytes(bytes: Vec<u8>, mime: &'static str) -> Self {
-        Self {
-            body: bytes,
-            mime,
-            ..Self::json(Value::Null)
-        }
-    }
-}
-
+/// The loopback Discord: `handler`'s replies, and the messages pushed to the
+/// client paged as Discord pages them where `handler` has none.
 struct Server {
+    http: http::Server,
     endpoint: String,
-    requests: mpsc::Receiver<Request>,
-    stop: Arc<AtomicBool>,
-    worker: Option<thread::JoinHandle<()>>,
     messages: Arc<Mutex<Vec<Value>>>,
 }
 
 impl Server {
     fn new(mut handler: impl FnMut(&Request) -> Reply + Send + 'static) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.set_nonblocking(true).unwrap();
-        let endpoint = format!("http://{}", listener.local_addr().unwrap());
-        let (sender, requests) = mpsc::channel();
-        let stop = Arc::new(AtomicBool::new(false));
-        let stopping = stop.clone();
         let messages = Arc::new(Mutex::new(Vec::new()));
         let stored = messages.clone();
-        let worker = thread::spawn(move || {
-            while !stopping.load(Ordering::Relaxed) {
-                let (mut stream, _) = match listener.accept() {
-                    Ok(connection) => connection,
-                    Err(error) if error.kind() == ErrorKind::WouldBlock => {
-                        thread::sleep(Duration::from_millis(2));
-                        continue;
-                    }
-                    Err(_) => break,
-                };
-                // macOS hands on the listener's nonblocking mode.
-                stream.set_nonblocking(false).unwrap();
-                stream
-                    .set_read_timeout(Some(Duration::from_secs(2)))
-                    .unwrap();
-                stream
-                    .set_write_timeout(Some(Duration::from_secs(2)))
-                    .unwrap();
-                let Some(request) = read_request(&mut stream) else {
-                    continue;
-                };
-                let mut reply = handler(&request);
-                if reply.status == 404
-                    && request.method == "GET"
-                    && let Some((route, query)) = request.path.split_once("/messages?")
-                {
-                    let channel = route.strip_prefix("/channels/").unwrap();
-                    let values = query
-                        .split('&')
-                        .filter_map(|part| part.split_once('='))
-                        .collect::<HashMap<_, _>>();
-                    let limit: usize = values["limit"].parse().unwrap();
-                    let after = values.get("after").map(|id| id.parse::<u64>().unwrap());
-                    let mut page = stored
-                        .lock()
-                        .iter()
-                        .filter(|message: &&Value| {
-                            message["channel_id"] == channel
-                                && after.is_none_or(|after| {
-                                    message["id"].as_str().unwrap().parse::<u64>().unwrap() > after
-                                })
-                        })
-                        .cloned()
-                        .collect::<Vec<_>>();
-                    page.sort_by_key(|message| {
-                        message["id"].as_str().unwrap().parse::<u64>().unwrap()
-                    });
-                    if after.is_some() {
-                        page.truncate(limit);
-                        page.reverse();
-                    } else {
-                        page.reverse();
-                        page.truncate(limit);
-                    }
-                    reply = Reply::json(json!(page));
+        let http = http::Server::new(move |request| {
+            let reply = handler(request);
+            if reply.status == 404
+                && request.method == "GET"
+                && let Some((route, query)) = request.path.split_once("/messages?")
+            {
+                let channel = route.strip_prefix("/channels/").unwrap();
+                let values = query
+                    .split('&')
+                    .filter_map(|part| part.split_once('='))
+                    .collect::<HashMap<_, _>>();
+                let limit: usize = values["limit"].parse().unwrap();
+                let after = values.get("after").map(|id| id.parse::<u64>().unwrap());
+                let mut page = stored
+                    .lock()
+                    .iter()
+                    .filter(|message: &&Value| {
+                        message["channel_id"] == channel
+                            && after.is_none_or(|after| {
+                                message["id"].as_str().unwrap().parse::<u64>().unwrap() > after
+                            })
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>();
+                page.sort_by_key(|message| message["id"].as_str().unwrap().parse::<u64>().unwrap());
+                if after.is_some() {
+                    page.truncate(limit);
+                    page.reverse();
+                } else {
+                    page.reverse();
+                    page.truncate(limit);
                 }
-                sender.send(request).unwrap();
-                if reply.disconnect {
-                    continue;
-                }
-                let until = Instant::now() + reply.delay;
-                while Instant::now() < until && !stopping.load(Ordering::Relaxed) {
-                    thread::sleep(Duration::from_millis(2));
-                }
-                if stopping.load(Ordering::Relaxed) {
-                    break;
-                }
-                let _ = write!(
-                    stream,
-                    "HTTP/1.1 {} Test\r\nContent-Type: {}\r\nContent-Length: {}\r\n{}Connection: close\r\n\r\n",
-                    reply.status,
-                    reply.mime,
-                    reply.body.len(),
-                    reply.extra_headers
-                );
-                let _ = stream.write_all(&reply.body);
+                return Reply::json(json!(page));
             }
+            reply
         });
         Self {
-            endpoint,
-            requests,
-            stop,
-            worker: Some(worker),
+            endpoint: http.endpoint.clone(),
+            http,
             messages,
         }
     }
@@ -187,51 +90,8 @@ impl Server {
     }
 
     fn requests(&self) -> Vec<Request> {
-        self.requests.try_iter().collect()
+        self.http.requests()
     }
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-        self.worker.take().unwrap().join().unwrap();
-    }
-}
-
-fn read_request(stream: &mut TcpStream) -> Option<Request> {
-    let mut bytes = Vec::new();
-    while !bytes.ends_with(b"\r\n\r\n") {
-        let mut byte = [0];
-        stream.read_exact(&mut byte).ok()?;
-        bytes.push(byte[0]);
-        if bytes.len() > 16 * 1024 {
-            return None;
-        }
-    }
-    let headers = String::from_utf8(bytes).ok()?;
-    let mut line = headers.lines().next()?.split_whitespace();
-    let method = line.next()?.to_owned();
-    let path = line.next()?.to_owned();
-    let size = headers
-        .lines()
-        .find_map(|line| {
-            let (name, value) = line.split_once(':')?;
-            name.eq_ignore_ascii_case("content-length")
-                .then(|| value.trim().parse::<usize>().ok())
-                .flatten()
-        })
-        .unwrap_or(0);
-    if size > MAX_IMAGE_BYTES + 16 * 1024 {
-        return None;
-    }
-    let mut body = vec![0; size];
-    stream.read_exact(&mut body).ok()?;
-    Some(Request {
-        method,
-        path,
-        headers,
-        body,
-    })
 }
 
 fn settings() -> DiscordSettings {
