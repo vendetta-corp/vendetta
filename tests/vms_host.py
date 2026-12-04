@@ -47,6 +47,20 @@ def default_gateway():
     return any(line.split()[1:2] == ['00000000'] for line in Path('/proc/net/route').read_text().splitlines()[1:])
 
 
+def inside_host(vms, script):
+    """`script`'s output as root inside the host, through its provisioner's exec_command."""
+    asked = subprocess.run([str(vms.program), 'host', '-'], input=json.dumps({
+        'method': 'exec_command', 'deadline_ms': 30000, 'settings': vms.settings,
+        'params': {'name': HOST, 'user': 'root', 'terminal': None, 'command': ['sh', '-c', script]}}),
+        capture_output=True, text=True, timeout=60)
+    try:
+        argv = json.loads(asked.stdout)['ok']['argv']
+    except (ValueError, KeyError, TypeError):
+        return f'no exec_command: {asked.stdout[-500:]} {asked.stderr[-500:]}'
+    ran = subprocess.run(argv, capture_output=True, text=True, timeout=60)
+    return ran.stdout + ran.stderr
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--kind', choices=['vm', 'microvm'], default='microvm')
@@ -73,7 +87,7 @@ def main():
             def environment(name):
                 runtime = short / name
                 runtime_folder(runtime)
-                env = {**environ, **systemctl_stand_in(scratch), 'XDG_STATE_HOME': str(scratch / name / 'state'),
+                env = {**environ, **systemctl_stand_in(scratch), 'XDG_STATE_HOME': str(short / f'{name}-s'),
                        'XDG_CONFIG_HOME': str(scratch / name / 'config'), 'XDG_RUNTIME_DIR': str(runtime)}
                 (scratch / name / 'config/vendetta').mkdir(parents=True)
                 return env
@@ -151,7 +165,7 @@ listen = "{relay_socket}"
             assert built.startswith(image['id'].removeprefix('sha256:')[:12]), (image, built)
             record = json.loads((scratch / 'parent/state/vendetta/hosts/made.json').read_text())[HOST]
             assert record['worker_id'] == box['id'], (record, box)
-            for path in (scratch / 'parent/state').rglob('*'):
+            for path in (short / 'parent-s').rglob('*'):
                 if path.is_file():
                     assert invited not in path.read_text(errors='replace'), path
             print(f'PASS host create makes {HOST} as a {kind}: it boots, enrolls with the code made for it, '
@@ -193,6 +207,10 @@ listen = "{relay_socket}"
             print('PASS destroy removes the host\'s worker from the coordinator, its VM, and its record')
         except BaseException as error:  # noqa: BLE001: reported after teardown
             failed = error
+            if vms.dir.exists():
+                print('inside the host:\n' + inside_host(vms, (
+                    'systemctl list-units --no-legend "vendetta*"; ip -4 route; '
+                    'journalctl --no-pager -n 60 -u vendetta-enroll -u vendetta-worker -u vendetta-seed')))
             for name in ('coordinator', 'parent'):
                 log = scratch / f'{name}.log'
                 if log.exists():
@@ -209,7 +227,7 @@ listen = "{relay_socket}"
                     run(['podman', 'image', 'rm', '--force', image], check=False)
     if (scratch / 'parent.toml').exists():
         run([str(binary), '--config', str(scratch / 'parent.toml'), 'vm', 'prune'],
-            env={**os.environ, 'XDG_STATE_HOME': str(scratch / 'parent/state')}, check=False, timeout=300)
+            env={**os.environ, 'XDG_STATE_HOME': str(short / 'parent-s')}, check=False, timeout=300)
     kept = [str(path) for path in vms.dir.rglob('*')
             if path.is_file() and path.name != 'vms.lock'] if vms.dir.exists() else []
     shutil.rmtree(scratch, ignore_errors=True)
