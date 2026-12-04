@@ -3,7 +3,7 @@
 A project can run its agents in a **sandbox**: one container per project, on a private
 clone of the project, never your checkout. Everything Vendetta does with an agent works
 for a sandbox's agents too: the chooser, the CLI, schedules, Telegram, Discord, and the
-apps. Projects stay local unless you list them. A sandbox runs on this host or on
+apps. Projects stay local unless you list them. A sandbox is a container or a [VM](#in-a-vm), and runs on this host or on
 [another host](#on-another-host) your worker reaches over SSH; it is one of its
 project's [places](projects.md#where-agents-run).
 
@@ -17,7 +17,7 @@ login](#your-git-login): no token is ever inside the sandbox.
 ```toml
 # ~/.config/vendetta/config.toml
 [sandboxes]
-runtime = "docker"          # or "podman"
+runtime = "docker"          # or "podman", "vm", "microvm"
 memory = "2g"
 ```
 
@@ -47,7 +47,9 @@ state directory, changed only through `vendetta sandbox project` and the apps:
 | `vendetta sandbox project add --new NAME` | An empty repository with one commit in `[sandboxes] checkouts`/NAME. |
 | `vendetta sandbox project add --clone URL [NAME]` | `git clone URL` there, with your git credentials. |
 | `vendetta sandbox project remove NAME [--delete-folder]` | Lists what goes, then removes the container, its volumes, and its clone, and the project's folder when Vendetta made it (`--new` or `--clone`); a folder you brought (`--existing`) stays unless `--delete-folder`. Before you confirm it warns, plainly, of work that would be lost: uncommitted changes and commits on no remote in a folder that goes, and the sandbox's uncommitted changes and unfetched branches. Shares of it end first. From the apps, its conversations, each listed, go too, with their chats and topics. |
+| `vendetta sandbox project add … --runtime NAME [--cpus N] [--memory 4g] [--disk 30G]` | Runs it in `NAME`'s sandbox, kept for good: `docker`, `podman`, or a [VM](#in-a-vm); `[sandboxes] runtime` when omitted. `--cpus` and `--disk` size a VM. |
 | `vendetta sandbox project set NAME --tags a,b` | Its sandbox's tags, replacing what it had (`""` for none). |
+| `vendetta sandbox project set NAME [--memory 4g] [--cpus N] [--disk 30G]` | Its size, applied when its sandbox is next recreated; `""` (or `--cpus 0`) goes back to the default. |
 | `vendetta sandbox project list` | The sandbox projects as JSON. |
 
 The admin adds `--person PERSON` to these and to `start`, `stop`, `recreate`, `fetch`, and
@@ -152,7 +154,8 @@ vendetta sandbox detach groceries          # forget it here; it keeps running th
 
 | Key | Default | Meaning |
 |---|---|---|
-| `[sandboxes] runtime` | `"docker"` | `docker` (rootful) or `podman` (rootless): the [provisioner](plugins.md#writing-a-provisioner) `vendetta-provision-NAME` that makes sandboxes. |
+| `[sandboxes] runtime` | `"docker"` | New projects' runtime: `docker` (rootful), `podman` (rootless), `vm`, or `microvm` ([VMs](#in-a-vm)), the [provisioner](plugins.md#writing-a-provisioner) `vendetta-provision-NAME` that makes sandboxes; `none` runs none (a [micro VM host](hosts.md)'s). A project keeps the one it was added with. |
+| `[vms]` | | Both VM kinds' folder, disk budget, and default sizes: [VMs](#in-a-vm). |
 | `[sandboxes] runtime_path` | found on `PATH` | The runtime's CLI, which the provisioner runs. |
 | `[hosts.NAME]` | none | An [SSH host](#on-another-host): `ssh`, `runtime`, `runtime_path`, `ssh_config`, and `tags`, its sandboxes' tags; `vendetta = true` (and `vendetta_path`) for one whose own Vendetta's sandboxes are [attached to](#attach-to-another-vendettas-sandbox). |
 | `[worker] tags` | `[]` | This host's tags, as a place agents run. |
@@ -189,6 +192,7 @@ project already has it, which the refusal names.
 | `vendetta sandbox fetch NAME` | Brings the sandbox's branches into your repo as `refs/remotes/sandbox/*`. |
 | `vendetta sandbox update NAME [REF]` | Sends your `REF` (default: your current branch) into the sandbox. |
 | `vendetta sandbox shell NAME` | A shell in the clone. |
+| `vendetta sandbox runtimes` | What a new project can run on here: the container runtime, `vm`, and `microvm`, each available or why not, VMs' default sizes, and the disk budget. |
 
 ## The image
 
@@ -338,6 +342,42 @@ sandbox says as untrusted, names only that sandbox's agents with its keys, and n
 a path of the sandbox's. The container gets the clone, three volumes (Claude's config,
 Vendetta's state, and installed tools), its Claude proxy socket, and nothing else of the host: no Docker
 socket, no runtime directory, no published ports. Its network reaches the internet.
+
+## In a VM
+
+A project added with `--runtime vm` or `--runtime microvm` runs its sandbox in a VM of its
+own: a full VM (QEMU in your libvirt session, `vendetta-provision-vm`) or a micro VM (Cloud
+Hypervisor, `vendetta-provision-microvm`, booting in about 2 s). Both run rootless, need
+a writable `/dev/kvm` and `passt`, and boot the same image: the sandbox image's `guest`
+target, from CI as `-guest` beside the sandbox image, or built with `image build --local`.
+`vendetta sandbox runtimes` lists which runtimes run here, and why one does not; so do the
+apps' "New Sandbox Project".
+
+```toml
+[vms]                     # both VM kinds, sandboxes and hosts
+# dir = "~/.local/share/vendetta/vms"
+# budget = "40G"          # bytes the folder may hold
+# min_free = "30G"        # free on its filesystem, or nothing new is made
+# images = "podman"       # the container runtime that builds and pulls the images
+# cpus = 2
+# memory = "2g"
+# disk = "20G"            # each VM's OS disk, thin
+# libvirt = "qemu:///session"
+```
+
+What differs from a container sandbox:
+
+- Nothing of this host is mounted. The clone is a disk of the VM's, made from your repo
+  and moved as bundles, as on an [SSH host](#on-another-host); its unfetched branches are
+  read while it runs.
+- The link, the attach pane, and shells reach it over vsock through its guest agent, never
+  its network, which reaches the internet only. Your Claude and git logins stay outside.
+- `--memory` is its RAM, `--cpus` its vCPUs, `--disk` the cap on its OS disk. Every VM
+  counts against `[vms] budget`; a create past it, or below `min_free`, is refused
+  `vm_disk_budget`, naming the figures. `vendetta vm prune` removes base images no VM
+  uses, which `update-all` does too.
+- It restarts after a crash, and after a reboot unless you stopped it.
+- People's sandboxes stay in Podman.
 
 ## Docker or Podman
 
