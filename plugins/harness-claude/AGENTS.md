@@ -4,7 +4,7 @@ Rules for the Claude Mod (`plugins/harness-claude/integrations/`), its helper an
 
 ## Files
 
-- `plugins/harness-claude` (`vendetta-harness-claude`): `bridge` is the exact-root helper the Mod starts (`src/bridge.rs`), `install` installs the Mod (`src/install.rs`); a helper that fails writes why to the state folder's `native-failures.log` (`native::record_failure`), which the worker repeats in its log, since the Mod reads none of its output. `plugins/harness-claude/integrations/`: the native Claude Mod and its guarded prompt/question/task APIs.
+- `plugins/harness-claude` (`vendetta-harness-claude`): `bridge` is the exact-root helper the Mod starts (`src/bridge.rs`), `install` installs the Mod (`src/install.rs`); a helper that fails writes why to the state folder's `native-failures.log` (`native::record_failure`), which the worker logs; the Mod reads none of its output. `plugins/harness-claude/integrations/`: the native Claude Mod and its guarded prompt/question/task APIs.
 - `integrations/master`: the Master's launcher, Claude's native UI with no MCP servers; `master_command` writes it to Vendetta's state directory (`tests/claude_master.py`).
 - `plugins/harness-claude/src/shared.rs`: the `claude-shared` service beside the harness: sessions reloaded for what the admin shares, own names that win, and their notes (rules in `plugins/claude-proxy/AGENTS.md`).
 - `plugins/harness-claude/src/lib.rs`: Claude as a harness the worker runs as a plugin: transcripts, resume, usage and account limits (`usage.rs`, live limits merged from the Mod's readings), models, slash commands, workspace trust, and its composer as its terminal shows it (`composer.rs`).
@@ -28,9 +28,8 @@ These rules are the owner's: change them only when asked, and add new ones here,
   finds running under Claude that the Mod does not name (a Mod a deploy reloaded
   knows nothing of earlier turns), writes the loop's own state with it, and the
   worker shows the ended turn running from its end
-  (`HookRecord::background_shown`). `vendetta_harness::status` alone judges it: subagents Claude lists as working, and every task its Stop names (builds,
-  test runs, scripts, watchers, tasks) count, whether started in the background
-  or moved there. A server does not: a background shell whose own command holds a
+  (`HookRecord::background_shown`). `vendetta_harness::status` alone judges it: subagents Claude lists as working, and every task its Stop names count,
+  started in the background or moved there. A server does not: a background shell whose own command holds a
   listening TCP socket, itself or a process at most three levels below the shell
   (`npm run dev` → sh → node; owner, 2026-12-01), never one deeper under another
   program (a test run's worker) nor a Unix or UDP socket; judged a server once a
@@ -53,16 +52,14 @@ These rules are the owner's: change them only when asked, and add new ones here,
   Mid-turn prompts are held in native session state (`$.state`), join the next root
   tool result exactly once, and fall back to Claude's own queue at turn end or reload;
   a mid-turn slash command Claude knows is held with them, never joins a tool result,
-  and runs through Claude's command API at turn end or reload, in the order it came,
-  so the session keeps taking Vendetta input (Claude's run of a command queued behind
+  and runs through Claude's command API at turn end or reload, in order, so the
+  session keeps taking Vendetta input (Claude's run of a command queued behind
   a turn settles only once it has run);
-  a command it runs idle that still runs 4.5 s with no dialog (`/compact` compacting)
-  is accepted, and prompts and commands sent until it has run are held, in order, and
-  go once it has (owner, 2026-12-02);
+  one run idle still running 4.5 s with no dialog (`/compact`) is accepted, and what
+  comes until it has run is held, in order, then goes (owner, 2026-12-02);
   a turn Vendetta interrupts keeps them out of its refused tools' results, so they run
   as the next turn (the apps' Send now). An interrupt holds until its turn ends: a call
   queued behind the refused ones, or streamed after them, is refused before it starts;
-
   until then a band above Claude's prompt shows them, marked sent from Vendetta.
   The Mod reports each accepted prompt read once it joins or enters Claude's input, and
   dropped when Claude refuses it (after Escape), by its command id; never sent again.
@@ -75,14 +72,12 @@ These rules are the owner's: change them only when asked, and add new ones here,
   never at startup or a resume. At startup or a resume, the band Claude drew
   above its prompt before the start settled, idle, counts once it has, unless
   anything came since: Claude draws it again only when its props change.
-  The Mod keeps reporting with no event to wake it, as an idle session may see
-  none for days: a session it could not read when an event bound it is bound by
+  The Mod reports with no event to wake it (an idle session may see none for days): a session it could not read when an event bound it is bound by
   its heartbeat, each of its timers arms the other again once Claude has ended
   it, and a heartbeat whose native call never settles is left behind.
   An upgrade replaces the helper at once while Claude keeps a running Mod until
-  its turn ends: the helper reads a Mod from the release before or after it,
-  ignoring fields it does not know and leaving out a part it cannot read, so a
-  running session stays linked through a deploy.
+  its turn ends: the helper reads a Mod a release older or newer, ignoring unknown
+  fields and leaving out a part it cannot read, so a session stays linked.
   Commands expire without replay; reloads, session changes, and process replacement
   invalidate pending work. An AskUserQuestion answer's note goes in Claude's
   `annotations[question].notes`, a multi-select's words after its picks; one the
@@ -141,6 +136,9 @@ These rules are the owner's: change them only when asked, and add new ones here,
   /login, reads `auth_failed` until the next turn starts, never continued; the helper says
   whether the login file (`$CLAUDE_CONFIG_DIR/.credentials.json`) was written after the
   process started (`login_renewed`), judged from its time alone, never its contents.
+  A built-in that opens a panel never runs from Vendetta (owner, 2026-12-04): an
+  info-only one run bare is answered from what the Mod reads (`hooks/answers.js`,
+  `output`), the rest refused unrun with one line.
   Claude conversation reset stays local: reject remote /new and /clear before
   input or durable reset intent; never forward them as model text. Preserve
   normal observation of local /clear. Provider-tagged OMP/Claude profiles retain
@@ -148,5 +146,5 @@ These rules are the owner's: change them only when asked, and add new ones here,
 
 ## Validation
 
-Each kind of change here also runs the live Claude checks `validation.md` beside
-this file names: read it before you report or merge a change in this area.
+Each kind of change also runs the live Claude checks `validation.md` names: read it
+before you report or merge here.

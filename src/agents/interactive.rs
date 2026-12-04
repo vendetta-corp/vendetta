@@ -114,6 +114,10 @@ struct Response {
     prompt: Option<String>,
     #[serde(default)]
     delivery: Option<Delivery>,
+    /// What a command its bridge answered or refused itself says, for the
+    /// chat: an info-only panel's answer, or why a panel was not run.
+    #[serde(default)]
+    output: Option<String>,
     /// The fates the Mod reported of the prompts it accepted.
     #[serde(default)]
     deliveries: Option<Vec<Fate>>,
@@ -185,6 +189,27 @@ struct ImagePayload<'a> {
 
 #[derive(Debug)]
 struct Rejected(&'static str, Refusal);
+
+/// A command its bridge refused unrun because it opens a panel only the
+/// agent's terminal shows, with the bridge's line saying so.
+#[derive(Debug)]
+pub(crate) struct TerminalOnly(pub(crate) String);
+
+impl std::fmt::Display for TerminalOnly {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for TerminalOnly {}
+
+/// What a submission did: the prompt's id and delivery, when its fate is
+/// followed, and what a command its bridge answered itself says.
+#[derive(Debug, Default)]
+pub(crate) struct Submitted {
+    pub(crate) prompt: Option<(String, Delivery)>,
+    pub(crate) output: Option<String>,
+}
 
 /// Why nothing was sent, as an app card says it (docs/app-protocol.md,
 /// "Answerable").
@@ -365,7 +390,7 @@ pub(crate) fn send_text(
     text: &str,
     require_idle: bool,
     naming: Option<&vendetta_harness::native::Naming>,
-) -> Result<Option<(String, Delivery)>> {
+) -> Result<Submitted> {
     let client = directory()
         .and_then(|directory| Client::new(agent, process_start, directory))
         .map_err(|_| rejection("Native text target is unavailable"))?;
@@ -407,10 +432,15 @@ pub(crate) fn send_text(
         response.submitted == Some(true),
         "Native text was not acknowledged"
     );
-    Ok(response
-        .prompt
-        .filter(|id| id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()))
-        .zip(response.delivery))
+    Ok(Submitted {
+        prompt: response
+            .prompt
+            .filter(|id| id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+            .zip(response.delivery),
+        output: response
+            .output
+            .filter(|output| vendetta_protocol::text_ok(output, 64 * 1024)),
+    })
 }
 
 /// The fates the Mod reported of the prompts it accepted, newest last.
@@ -776,6 +806,13 @@ impl Client {
                 }
                 _ => None,
             };
+            if response.rejected == Some(true)
+                && let Some(output) = response
+                    .output
+                    .filter(|output| vendetta_protocol::text_ok(output, 64 * 1024))
+            {
+                return Err(anyhow::Error::new(TerminalOnly(output)));
+            }
             if response.rejected == Some(true)
                 && let Some(why) = why
             {

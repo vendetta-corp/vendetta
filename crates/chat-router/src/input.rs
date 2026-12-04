@@ -1326,9 +1326,16 @@ impl Router {
             )
             .unwrap_or(vendetta_protocol::InputBlockReason::Unavailable);
             self.refuse_input(update, Refusal::Worker(reason))?;
+            // A command that only opens in the terminal: the bridge's own line names it.
+            let message = match receipt["message"].as_str() {
+                Some(message) if reason == vendetta_protocol::InputBlockReason::TerminalOnly => {
+                    message.to_owned()
+                }
+                _ => reason.message().to_owned(),
+            };
             return self.notice(
                 &update.destination,
-                &format!("Nothing was submitted. {}", reason.message()),
+                &format!("Nothing was submitted. {message}"),
             );
         }
         if !(receipt["id"] == current.id && receipt["submitted"] == true) {
@@ -1357,6 +1364,13 @@ impl Router {
         }
         self.state.topics[index].pending = None;
         self.accept_input(update)?;
+        // A command the agent's bridge answered itself: the answer is its reply.
+        if let Some(output) = receipt["output"]
+            .as_str()
+            .filter(|output| !output.trim().is_empty())
+        {
+            self.notice(&update.destination, output)?;
+        }
         // A photo's batch has no read to follow.
         if images.is_empty()
             && let Some(message) = update.message_id.as_deref()

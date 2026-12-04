@@ -2,6 +2,7 @@ import { describeQuestion, nativeAnswer, sameNativeAnswer, sameValue, questionRa
 import { TaskSnapshots } from './tasks.js';
 import { executable } from './host.js';
 import { generateTitle } from './titles.js';
+import { localCommand, answerCommand, refusal } from './answers.js';
 
 const MAX_HELD = 16;
 // How often, and how many times, a command Vendetta runs is checked for a
@@ -821,11 +822,11 @@ export class NativeBridge {
     if (!this.socket || !this.session || !this.cwd) return Promise.resolve();
     return this.post(api, this.socket, 'state', this.snapshot()).catch(() => {});
   }
-  settle(api, command, status, socket = this.socket, delivery = undefined) {
+  settle(api, command, status, socket = this.socket, delivery = undefined, output = undefined) {
     if (!socket) return Promise.resolve();
     // Never retry even if the transport loses a settlement reply.
     return this.post(api, socket, 'settle', { v: 1, id: command.id, session_id: command.session_id, status,
-      ...(delivery ? { delivery } : {}) }).catch(() => {});
+      ...(delivery ? { delivery } : {}), ...(output ? { output } : {}) }).catch(() => {});
   }
   // What became of accepted prompts after their settlement: read once in
   // Claude's input, dropped when Claude refused them. Told once, never retried.
@@ -1017,6 +1018,12 @@ export class NativeBridge {
     if (command.op !== 'submit' || !this.canSubmit() || (command.require_idle && this.shownState() !== 'idle') || typeof command.text !== 'string' || !command.text.trim() || new TextEncoder().encode(command.text).length > 65536) return this.settle(api, command, 'rejected', socket);
     // Conversation reset is local-only; never turn reset commands into model text.
     if (/^\/(?:new|clear)(?:\s|$)/.test(command.text.trim())) return this.settle(api, command, 'rejected', socket);
+    // A panel in Claude's terminal would hold its keys: an info-only one is
+    // answered here, from what the Mod reads, and the rest refused unrun.
+    const named = slashCommand(command.text);
+    const local = named && localCommand(named.name, named.args);
+    if (local === 'refuse') return this.settle(api, command, 'rejected', socket, undefined, refusal(named.name));
+    if (local === 'answer') return this.answerLocally(api, command, socket, named.name);
     // A command Vendetta ran still runs (/compact compacting): prompts and
     // commands wait held, in order, and go once it has run.
     if (this.commandRun) return this.hold(api, command, socket, false);
@@ -1147,6 +1154,15 @@ export class NativeBridge {
   refusesCall(e) {
     return e.agentId === undefined && this.interruption !== null && this.interruption.turnId === this.currentTurn
       ? { deny: INTERRUPTED } : null;
+  }
+  // An info-only panel's answer, read while the session stays as it was:
+  // accepted with the answer as its output, never run in Claude.
+  async answerLocally(api, command, socket, name) {
+    this.pending = command;
+    const output = await answerCommand(api, this, name);
+    if (this.pending === command) this.pending = null;
+    if (command.session_id !== this.session || socket !== this.socket) return this.settle(api, command, 'rejected', socket);
+    await this.settle(api, command, 'accepted', socket, undefined, output);
   }
   // A slash command runs as if typed, never folded into a turn as text.
   // Claude refuses mod prompts that start with a slash, so a name it doesn't

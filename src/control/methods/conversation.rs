@@ -619,7 +619,12 @@ fn send_message(control: &mut Control, _name: &str, arguments: Value) -> Result<
                 control.prompted(&args.id);
                 control.named(named, &agent.provider);
                 let mut receipt = Sent::submitted(&args.id);
-                match submitted {
+                // A command its bridge answered itself: its reply is this.
+                if let Some(output) = submitted.output {
+                    receipt.completed = Some(true);
+                    receipt.output = Some(output);
+                }
+                match submitted.prompt {
                     // A slash command the Mod holds behind its turn waits as a prompt does.
                     Some((command, delivery))
                         if !slash || delivery == crate::agents::prompts::Delivery::Waiting =>
@@ -652,6 +657,14 @@ fn send_message(control: &mut Control, _name: &str, arguments: Value) -> Result<
                     .is_some_and(|inspection| inspection.stopped);
                 Ok(serde_json::to_value(Sent {
                     reason: stopped.then_some(SendRefusal::Blocked(InputBlockReason::Stopped)),
+                    ..Sent::refused(&args.id)
+                })?)
+            }
+            // A command that opens a panel only its terminal shows: never run.
+            Err(error) if error.is::<crate::agents::interactive::TerminalOnly>() => {
+                Ok(serde_json::to_value(Sent {
+                    reason: Some(SendRefusal::Blocked(InputBlockReason::TerminalOnly)),
+                    message: Some(error.to_string()),
                     ..Sent::refused(&args.id)
                 })?)
             }

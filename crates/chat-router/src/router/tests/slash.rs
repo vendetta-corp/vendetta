@@ -195,3 +195,37 @@ fn usage_and_its_aliases_answer_in_the_chat_and_never_reach_the_agent() {
         );
     }
 }
+
+#[test]
+fn a_command_the_bridge_answered_or_refused_shows_its_words_in_the_chat() {
+    let texts = |harness: &Arc<Mutex<Harness>>| -> Vec<String> {
+        harness
+            .lock()
+            .sent
+            .iter()
+            .filter_map(|payload| payload["text"].as_str().map(str::to_owned))
+            .collect()
+    };
+    let (_directory, harness, mut router) = fixture("idle");
+    harness.lock().input_receipt = Some(json!({"id":"live-a","submitted":true,"completed":true,
+        "output":"MCP servers (1):\n• github (user): connected"}));
+    router.tick().unwrap();
+    update(&mut router, &harness, 1, "/mcp", false);
+    router.tick().unwrap();
+    assert_eq!(
+        texts(&harness).last().map(String::as_str),
+        Some("MCP servers (1):\n• github (user): connected")
+    );
+    let (_directory, harness, mut router) = fixture("idle");
+    harness.lock().input_receipt = Some(json!({"id":"live-a","submitted":false,"rejected":true,
+        "reason":"terminal_only","message":"/config opens a panel in Claude's terminal; run it there."}));
+    router.tick().unwrap();
+    update(&mut router, &harness, 1, "/config", false);
+    router.tick().unwrap();
+    assert!(
+        texts(&harness).iter().any(|text| text
+            == "Nothing was submitted. /config opens a panel in Claude's terminal; run it there."),
+        "{:?}",
+        texts(&harness)
+    );
+}

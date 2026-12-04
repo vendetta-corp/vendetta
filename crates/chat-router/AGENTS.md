@@ -51,6 +51,8 @@ Refusals for an open question show its card; state changes sync at once.
 A refusal before sending is settled; it never stops the router.
 `/usage` (`/cost`, `/stats`, `/context`) is answered from `agent_info`, never sent
 to the agent (owner, 2026-12-04).
+A send's `output` (a command the bridge answered) shows as the reply; a
+`terminal_only` refusal shows the bridge's line.
 
 ### Deletion and stop
 

@@ -69,6 +69,9 @@ server), and that Claude's Stop still names background work as the Mod reads it.
 Claude Mod usage changes also run `python3 tests/claude_usage.py`, which checks a live
 session's agent_info shows its cost mid-turn and the limits its synthetic
 subscription's responses reported.
+Claude Mod panel-command changes (`hooks/answers.js`) also run `python3 tests/claude_panels.py`, which
+checks `/mcp` and `/memory` sent through the worker come back as `output` and a bare `/config` is
+refused `terminal_only`, Claude's terminal showing no panel and taking the next prompt.
 Claude Mod dialog or `answer_agent_dialog` changes also run `python3 tests/claude_dialog.py`:
 an app device answers Claude's mods confirmation and three MCP forms from their cards;
 one only the terminal takes is told.

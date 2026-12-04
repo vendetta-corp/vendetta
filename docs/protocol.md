@@ -237,6 +237,12 @@ first, or `cancelled` once the owner withdrew it (`cancel_prompt`). Each change
 publishes `prompts`. Claude's Mod reports it, also for a slash command it holds
 behind a running turn; Codex and omp are read when their transcript shows the
 prompt as user input. Other providers and other slash commands carry no `delivery`.
+Claude's Mod never runs a built-in that opens a panel in its terminal, which would hold
+the session's input until someone closed it there: an info-only one run bare (`/mcp`,
+`/memory`, `/agents`, `/skills`, `/hooks`, `/permissions`, `/tasks`, `/diff`, `/doctor`,
+`/release-notes`) is answered from what the Mod reads, the receipt's `output` its answer
+and `completed: true`; any other (`/config`, `/plugin`, `/resume`, a bare `/model`, …) is
+refused, `reason: "terminal_only"` with the Mod's line in `message`.
 
 The worker records who sent each accepted prompt other than a slash command
 (one Claude's Mod holds aside):

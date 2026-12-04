@@ -274,7 +274,13 @@ struct Settle {
     /// An accepted submission: held for the turn, or already in Claude's input.
     #[serde(default)]
     delivery: Option<Delivery>,
+    /// What the chat reads of a command the Mod answered or refused itself:
+    /// an info-only panel's answer, or why a panel was not run.
+    #[serde(default)]
+    output: Option<String>,
 }
+/// The most characters of a command's output the helper passes on.
+const MAX_OUTPUT_CHARS: usize = 12_000;
 /// What became of a prompt after its settlement, as the Mod saw it.
 #[derive(Deserialize)]
 struct Fate {
@@ -930,7 +936,7 @@ impl Host {
     fn response(&self) -> Value {
         json!({"v":1,"identity":self.identity,"ok":true,"images_supported":false,"can_submit":self.ready()})
     }
-    fn finish(&mut self, status: Settlement, delivery: Option<Delivery>) {
+    fn finish(&mut self, status: Settlement, delivery: Option<Delivery>, output: Option<String>) {
         if let Some(mut pending) = self.pending.take() {
             let mut response = json!({"v":1,"identity":{"provider":"claude","pid":self.identity.pid,"process_start":self.identity.process_start,"session_id":pending.session_id},"ok":status == Settlement::Accepted,"images_supported":false,"can_submit":false});
             if status == Settlement::Accepted {
@@ -952,6 +958,18 @@ impl Host {
                 response["rejected"] =
                     json!(matches!(status, Settlement::Rejected | Settlement::Invalid));
             }
+            // Plain text only, bounded; the worker shows it in the chat.
+            if let Some(output) = output.filter(|output| {
+                pending.submit
+                    && matches!(status, Settlement::Accepted | Settlement::Rejected)
+                    && !output.trim().is_empty()
+                    && output.chars().count() <= MAX_OUTPUT_CHARS
+                    && !output
+                        .chars()
+                        .any(|c| c.is_control() && c != '\n' && c != '\t')
+            }) {
+                response["output"] = json!(output);
+            }
             respond_external(&mut pending.stream, &response);
             self.settled = Some((pending.id, pending.session_id, status));
         }
@@ -967,7 +985,7 @@ impl Host {
             _ => Settlement::Rejected,
         };
         // Accepted by its row in Claude's own queue, it waits there.
-        self.finish(status, Some(Delivery::Waiting));
+        self.finish(status, Some(Delivery::Waiting), None);
     }
     /// A fate the Mod reported, kept for the worker to read; the newest 64.
     fn report(&mut self, id: String, state: Delivery) {
@@ -983,7 +1001,7 @@ impl Host {
         } else {
             Settlement::Rejected
         };
-        self.finish(status, None);
+        self.finish(status, None, None);
         self.snapshot = None;
         self.healthy = None;
     }
@@ -1303,7 +1321,7 @@ impl Host {
                         && Instant::now() < p.deadline),
                     "Unknown settlement"
                 );
-                self.finish(settle.status, settle.delivery);
+                self.finish(settle.status, settle.delivery, settle.output);
                 Ok(json!({"v":1,"ok":true}))
             }
             "/delivery" => {

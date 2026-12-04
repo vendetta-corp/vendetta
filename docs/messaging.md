@@ -120,7 +120,7 @@ Discord layout and behavior:
 | `/mute`, `/unmute` | Mute the topic's agent, or unmute it (see below) |
 | `/keep`, `/unkeep` | Keep the topic's conversation from auto-delete, or stop keeping it |
 
-Other slash commands go to the provider literally. Optional: register `queue` and
+Other slash commands go to the provider literally. Claude's built-ins that open a panel in its terminal never run from a chat: `/mcp`, `/memory`, `/agents`, `/skills`, `/hooks`, `/permissions`, `/tasks`, `/diff`, `/doctor`, and `/release-notes` are answered in the chat; others, such as `/config` or `/resume`, are refused with a line saying they open in the terminal. Optional: register `queue` and
 `transcribe` with BotFather's `/setcommands` so they appear in the menu.
 
 ## Talking to agents

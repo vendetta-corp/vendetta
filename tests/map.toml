@@ -924,6 +924,13 @@ before = ["itest"]
 needs = "claude"
 
 [[test]]
+run = "python3 tests/claude_panels.py"
+paths = ["plugins/harness-claude/integrations/hooks/answers.js", "plugins/harness-claude/integrations/hooks/register.js", "plugins/harness-claude/src/bridge.rs", "src/agents/interactive.rs", "src/control/methods/conversation.rs", "tests/claude_panels.py"]
+before = ["itest"]
+needs = "claude"
+note = "Real Claude Code with the Mod, an owned worker, and a synthetic model: /mcp, /memory, /hooks, and /doctor come back as send_message's output; /config and a bare /model are refused terminal_only; no panel opens and the next prompt goes."
+
+[[test]]
 run = "python3 tests/claude_slash.py"
 paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/integrations/hooks/register.js", "tests/claude_slash.py"]
 before = ["itest"]
