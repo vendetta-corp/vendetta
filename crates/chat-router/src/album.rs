@@ -2,8 +2,16 @@ use super::*;
 
 const MAX_RECEIPTS: usize = 4096;
 const MAX_PENDING: usize = 128;
+#[cfg(not(test))]
 const QUIET: Duration = Duration::from_secs(2);
+#[cfg(not(test))]
 const DEADLINE: Duration = Duration::from_secs(10);
+// Unit tests end an album only by moving its clock: a loaded host's slow
+// steps never pass these.
+#[cfg(test)]
+pub(crate) const QUIET: Duration = Duration::from_secs(60);
+#[cfg(test)]
+pub(crate) const DEADLINE: Duration = Duration::from_secs(600);
 
 /// An album's quiet window and longest collection, lengthened for an owned
 /// test by `VENDETTA_TEST_ALBUM_QUIET_MS` and `VENDETTA_TEST_ALBUM_DEADLINE_MS`,
