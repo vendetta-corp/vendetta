@@ -102,6 +102,25 @@ def cpu(pid):
     return (int(fields[11]) + int(fields[12])) / os.sysconf('SC_CLK_TCK')
 
 
+def children(parent):
+    """Each process whose parent is `parent`; one that exits while listed is left out."""
+    for entry in Path('/proc').iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            if int((entry / 'stat').read_text().rsplit(')', 1)[1].split()[1]) == parent:
+                yield int(entry.name)
+        except (OSError, IndexError, ValueError):
+            continue
+
+
+def comm(pid):
+    try:
+        return Path(f'/proc/{pid}/comm').read_text().strip()
+    except OSError:
+        return None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     parser.add_argument('bin', type=Path, nargs='?', default=build.BIN)
@@ -131,9 +150,7 @@ def main():
             wait_for(lambda: all(f'{name}=running' in subprocess.run(
                 command + ['status'], env=env, capture_output=True, text=True, timeout=20).stdout
                 for name in ('app', 'pages')), 'the plugins running', timeout=60)
-            app = next(int(entry.name) for entry in Path('/proc').iterdir() if entry.name.isdigit()
-                       and (entry / 'stat').read_text().split()[3] == str(worker.pid)
-                       and (entry / 'comm').read_text().strip() == 'vendetta-app')
+            app = next(pid for pid in children(worker.pid) if comm(pid) == 'vendetta-app')
             pairing = subprocess.run([str(binary.parent / 'vendetta-app'), 'pair'], env=env,
                                      capture_output=True, text=True, timeout=20, check=True).stdout
             code = re.search(r'Pairing code: ([A-Z0-9-]+)', pairing).group(1)
