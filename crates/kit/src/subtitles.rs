@@ -188,13 +188,23 @@ pub fn track_title(label: &str, language: Option<&str>) -> String {
 
 /// A rough length for new wording, from how fast the cue was read.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Hint {
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct KitHint {
     /// Seconds the new text would take.
     pub estimate: f64,
     /// The cue's own seconds; none for an added cue.
     pub own: Option<f64>,
     /// Longer than the cue has room for: past its length × 1.2 + 0.3 s.
     pub long: bool,
+    /// "≈ 3.4 s / 2.7 s", or "≈ 1.2 s" for an added cue.
+    pub text: String,
+}
+
+fn hint_text(estimate: f64, own: Option<f64>) -> String {
+    match own {
+        Some(own) => format!("≈ {estimate:.1} s / {own:.1} s"),
+        None => format!("≈ {estimate:.1} s"),
+    }
 }
 
 fn scalars(text: &str) -> usize {
@@ -208,19 +218,20 @@ fn rate(cue: &KitCue) -> Option<f64> {
 }
 
 /// For a changed cue: its rate applied to the new text.
-pub fn hint(cue: &KitCue, text: &str) -> Option<Hint> {
+pub fn hint(cue: &KitCue, text: &str) -> Option<KitHint> {
     let rate = rate(cue)?;
     let own = cue.duration_ms() as f64 / 1000.0;
     let estimate = scalars(text) as f64 / rate;
-    Some(Hint {
+    Some(KitHint {
         estimate,
         own: Some(own),
         long: estimate > own * 1.2 + 0.3 + 1e-9,
+        text: hint_text(estimate, Some(own)),
     })
 }
 
 /// For an added cue: the track's median rate; never long.
-pub fn added_hint(text: &str, cues: &[KitCue]) -> Option<Hint> {
+pub fn added_hint(text: &str, cues: &[KitCue]) -> Option<KitHint> {
     let mut rates: Vec<f64> = cues.iter().filter_map(rate).collect();
     if rates.is_empty() {
         return None;
@@ -232,19 +243,13 @@ pub fn added_hint(text: &str, cues: &[KitCue]) -> Option<Hint> {
     } else {
         (rates[half - 1] + rates[half]) / 2.0
     };
-    Some(Hint {
-        estimate: scalars(text) as f64 / median,
+    let estimate = scalars(text) as f64 / median;
+    Some(KitHint {
+        estimate,
         own: None,
         long: false,
+        text: hint_text(estimate, None),
     })
-}
-
-/// "≈ 3.4 s / 2.7 s", or "≈ 1.2 s" for an added cue.
-pub fn hint_text(hint: &Hint) -> String {
-    match hint.own {
-        Some(own) => format!("≈ {:.1} s / {own:.1} s", hint.estimate),
-        None => format!("≈ {:.1} s", hint.estimate),
-    }
 }
 
 /// Wording as Vendetta compares it: each line trimmed, outer blank lines gone.

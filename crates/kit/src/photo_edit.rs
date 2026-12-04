@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::marks::MarkRect;
+use crate::marks::KitRect;
 
 /// What a shape is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,7 +61,7 @@ pub fn rotated(shapes: &[Shape]) -> Vec<Shape> {
 
 /// The shapes on the part of the picture `crop` keeps, its `aspect` width
 /// over height before the crop. Widths keep their size on the picture.
-pub fn cropped(shapes: &[Shape], crop: MarkRect, aspect: f64) -> Vec<Shape> {
+pub fn cropped(shapes: &[Shape], crop: KitRect, aspect: f64) -> Vec<Shape> {
     let crop = crop_clamped(crop);
     let shorter = aspect.min(1.0);
     let kept = (crop.w * aspect).min(crop.h);
@@ -81,7 +81,8 @@ pub fn cropped(shapes: &[Shape], crop: MarkRect, aspect: f64) -> Vec<Shape> {
 }
 
 /// A crop inside the picture, at least `MIN_CROP` a side.
-pub fn crop_clamped(crop: MarkRect) -> MarkRect {
+#[cfg_attr(feature = "ffi", uniffi::export(name = "photo_edit_crop_clamped"))]
+pub fn crop_clamped(crop: KitRect) -> KitRect {
     crate::marks::rect_clamped(crop, MIN_CROP)
 }
 
@@ -158,7 +159,7 @@ mod tests {
     #[test]
     fn a_crop_keeps_shapes_where_they_were_on_the_picture() {
         // A 2:1 picture cropped to its right half: a square.
-        let crop = MarkRect {
+        let crop = KitRect {
             x: 0.5,
             y: 0.0,
             w: 0.5,
@@ -170,7 +171,7 @@ mod tests {
         // The shorter side was the height and still is: the width stays.
         assert!((kept[0].width - 0.01).abs() < 1e-12);
         // A square cropped to a quarter: lines keep their pixels, twice the share.
-        let quarter = MarkRect {
+        let quarter = KitRect {
             x: 0.0,
             y: 0.0,
             w: 0.5,
@@ -178,7 +179,7 @@ mod tests {
         };
         assert!((cropped(&shapes, quarter, 1.0)[0].width - 0.02).abs() < 1e-12);
         // A crop past the picture is brought inside it, never under the least.
-        let wild = crop_clamped(MarkRect {
+        let wild = crop_clamped(KitRect {
             x: 0.9,
             y: -1.0,
             w: 0.01,
@@ -186,7 +187,7 @@ mod tests {
         });
         assert_eq!(
             wild,
-            MarkRect {
+            KitRect {
                 x: 0.9,
                 y: 0.0,
                 w: MIN_CROP,

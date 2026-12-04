@@ -3411,17 +3411,41 @@ public func FfiConverterTypeKitGroup_lower(_ value: KitGroup) -> RustBuffer {
 
 
 /**
- * A rough length for new wording: seconds it takes, the cue's own, and whether it is long.
+ * A rough length for new wording, from how fast the cue was read.
  */
 public struct KitHint {
+    /**
+     * Seconds the new text would take.
+     */
     public var estimate: Double
+    /**
+     * The cue's own seconds; none for an added cue.
+     */
     public var own: Double?
+    /**
+     * Longer than the cue has room for: past its length × 1.2 + 0.3 s.
+     */
     public var long: Bool
+    /**
+     * "≈ 3.4 s / 2.7 s", or "≈ 1.2 s" for an added cue.
+     */
     public var text: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(estimate: Double, own: Double?, long: Bool, text: String) {
+    public init(
+        /**
+         * Seconds the new text would take.
+         */estimate: Double, 
+        /**
+         * The cue's own seconds; none for an added cue.
+         */own: Double?, 
+        /**
+         * Longer than the cue has room for: past its length × 1.2 + 0.3 s.
+         */long: Bool, 
+        /**
+         * "≈ 3.4 s / 2.7 s", or "≈ 1.2 s" for an added cue.
+         */text: String) {
         self.estimate = estimate
         self.own = own
         self.long = long
@@ -4235,7 +4259,8 @@ public func FfiConverterTypeKitMessage_lower(_ value: KitMessage) -> RustBuffer 
 
 
 /**
- * An origin card's label: a lead, and the sender's name after it.
+ * An origin card's label: a lead, and the sender's name after it, which
+ * opens the sender's chat when it has one.
  */
 public struct KitOriginLabel {
     public var lead: String
@@ -4710,6 +4735,9 @@ public func FfiConverterTypeKitPin_lower(_ value: KitPin) -> RustBuffer {
 }
 
 
+/**
+ * A point on a picture.
+ */
 public struct KitPoint {
     public var x: Double
     public var y: Double
@@ -5212,6 +5240,9 @@ public func FfiConverterTypeKitRange_lower(_ value: KitRange) -> RustBuffer {
 }
 
 
+/**
+ * A rectangle on a picture.
+ */
 public struct KitRect {
     public var x: Double
     public var y: Double
@@ -10087,6 +10118,9 @@ public func markNoteLength(note: String) -> UInt32  {
     )
 })
 }
+/**
+ * Kept inside the picture and at least `minimum` a side.
+ */
 public func markRectClamped(rect: KitRect, minimum: Double) -> KitRect  {
     return try!  FfiConverterTypeKitRect_lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_mark_rect_clamped(
@@ -10350,6 +10384,9 @@ public func photoEditColors() -> [String]  {
     )
 })
 }
+/**
+ * A crop inside the picture, at least `MIN_CROP` a side.
+ */
 public func photoEditCropClamped(crop: KitRect) -> KitRect  {
     return try!  FfiConverterTypeKitRect_lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_photo_edit_crop_clamped(
@@ -11546,7 +11583,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_mark_note_length() != 24306) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_mark_rect_clamped() != 13627) {
+    if (uniffi_vendetta_kit_checksum_func_mark_rect_clamped() != 29413) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_mark_rect_valid() != 1782) {
@@ -11627,7 +11664,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_photo_edit_colors() != 47229) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_photo_edit_crop_clamped() != 63276) {
+    if (uniffi_vendetta_kit_checksum_func_photo_edit_crop_clamped() != 2157) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_photo_edit_cropped() != 3214) {

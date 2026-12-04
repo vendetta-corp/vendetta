@@ -15,10 +15,11 @@ fn read<T: serde::de::DeserializeOwned>(value: &Value) -> T {
     serde_json::from_value(value.clone()).unwrap()
 }
 
-fn hint(hint: Option<subtitles::Hint>) -> Value {
-    hint.map_or(Value::Null, |h| {
-        json!({"estimate": h.estimate, "own": h.own, "long": h.long, "text": subtitles::hint_text(&h)})
-    })
+fn hint(hint: Option<subtitles::KitHint>) -> Value {
+    hint.map_or(
+        Value::Null,
+        |h| json!({"estimate": h.estimate, "own": h.own, "long": h.long, "text": h.text}),
+    )
 }
 
 fn close(a: &Value, b: &Value) {

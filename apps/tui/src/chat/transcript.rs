@@ -654,7 +654,7 @@ impl Drawing<'_> {
             return;
         }
         let bar = Style::default().fg(MAUVE);
-        let (lead, name) = models::origin_label(origin);
+        let models::KitOriginLabel { lead, name } = models::origin_label(origin);
         let mut head = vec![Span::styled("┃ ", bar), Span::styled(lead, dim())];
         if let Some(name) = name {
             head.push(Span::styled(

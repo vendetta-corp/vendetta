@@ -976,10 +976,18 @@ pub fn alert_label(sound: wire::AlertSound) -> &'static str {
 
 /// An origin card's label: a lead, and the sender's name after it, which
 /// opens the sender's chat when it has one.
-pub fn origin_label(origin: &wire::Origin) -> (String, Option<String>) {
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct KitOriginLabel {
+    pub lead: String,
+    pub name: Option<String>,
+}
+
+/// An origin card's label ([`KitOriginLabel`]).
+pub fn origin_label(origin: &wire::Origin) -> KitOriginLabel {
     use wire::OriginKind as K;
     let name = origin.name.clone();
-    match origin.kind {
+    let (lead, name) = match origin.kind {
         K::Worker => (name.unwrap_or_else(|| "Vendetta".to_owned()), None),
         K::Agent => match name {
             Some(name) => ("From".to_owned(), Some(name)),
@@ -999,14 +1007,18 @@ pub fn origin_label(origin: &wire::Origin) -> (String, Option<String>) {
             Some(name) => ("From".to_owned(), Some(name)),
             None => ("From someone else".to_owned(), None),
         },
-    }
+    };
+    KitOriginLabel { lead, name }
 }
 
 /// The label as one line, for screen readers and quotes.
 pub fn origin_title(origin: &wire::Origin) -> String {
     match origin_label(origin) {
-        (lead, Some(name)) => format!("{lead} {name}"),
-        (lead, None) => lead,
+        KitOriginLabel {
+            lead,
+            name: Some(name),
+        } => format!("{lead} {name}"),
+        KitOriginLabel { lead, name: None } => lead,
     }
 }
 

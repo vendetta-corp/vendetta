@@ -2,7 +2,7 @@
 //! called this crate.
 use serde_json::Value;
 use std::path::Path;
-use vendetta_kit::marks::{self, MarkPoint, MarkRect, MarkTime, RegionKind};
+use vendetta_kit::marks::{self, KitPoint, KitRect, MarkTime, RegionKind};
 
 fn fixture(name: &str) -> Value {
     let path =
@@ -51,7 +51,7 @@ fn marks_are_what_ios_made() {
     }
     for case in m["rects"].as_array().unwrap() {
         let v = nums(&case["rect"]);
-        let r = MarkRect {
+        let r = KitRect {
             x: v[0],
             y: v[1],
             w: v[2],
@@ -66,13 +66,13 @@ fn marks_are_what_ios_made() {
         close(&[c.x, c.y, c.w, c.h], &nums(&case["clamped"]), "clamped");
     }
     for case in m["strokes"].as_array().unwrap() {
-        let points: Vec<MarkPoint> = case["points"]
+        let points: Vec<KitPoint> = case["points"]
             .as_array()
             .unwrap()
             .iter()
             .map(|p| {
                 let v = nums(p);
-                MarkPoint { x: v[0], y: v[1] }
+                KitPoint { x: v[0], y: v[1] }
             })
             .collect();
         let (width, aspect) = (

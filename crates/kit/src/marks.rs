@@ -5,16 +5,18 @@
 
 /// A point on a picture.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 #[repr(C)]
-pub struct MarkPoint {
+pub struct KitPoint {
     pub x: f64,
     pub y: f64,
 }
 
 /// A rectangle on a picture.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 #[repr(C)]
-pub struct MarkRect {
+pub struct KitRect {
     pub x: f64,
     pub y: f64,
     pub w: f64,
@@ -47,10 +49,11 @@ pub fn has_control(note: &str) -> bool {
 }
 
 /// Kept inside the picture and at least `minimum` a side.
-pub fn rect_clamped(rect: MarkRect, minimum: f64) -> MarkRect {
+#[cfg_attr(feature = "ffi", uniffi::export(name = "mark_rect_clamped"))]
+pub fn rect_clamped(rect: KitRect, minimum: f64) -> KitRect {
     let w = rect.w.max(minimum).min(1.0);
     let h = rect.h.max(minimum).min(1.0);
-    MarkRect {
+    KitRect {
         x: rect.x.max(0.0).min(1.0 - w),
         y: rect.y.max(0.0).min(1.0 - h),
         w,
@@ -58,7 +61,8 @@ pub fn rect_clamped(rect: MarkRect, minimum: f64) -> MarkRect {
     }
 }
 
-pub fn rect_valid(rect: MarkRect) -> bool {
+#[cfg_attr(feature = "ffi", uniffi::export(name = "mark_rect_valid"))]
+pub fn rect_valid(rect: KitRect) -> bool {
     rect.x >= 0.0
         && rect.y >= 0.0
         && rect.w > 0.0
@@ -67,7 +71,7 @@ pub fn rect_valid(rect: MarkRect) -> bool {
         && rect.y + rect.h <= 1.0 + 1e-9
 }
 
-pub fn stroke_valid(width: f64, points: &[MarkPoint]) -> bool {
+pub fn stroke_valid(width: f64, points: &[KitPoint]) -> bool {
     width > 0.0
         && width <= MAX_STROKE_WIDTH
         && (2..=MAX_POINTS).contains(&points.len())
@@ -78,9 +82,9 @@ pub fn stroke_valid(width: f64, points: &[MarkPoint]) -> bool {
 
 /// A stroke's points' bounds, widened by half its width (in the picture's
 /// height units through `aspect`, width over height), clamped to the picture.
-pub fn stroke_bounds(width: f64, points: &[MarkPoint], aspect: f64) -> MarkRect {
+pub fn stroke_bounds(width: f64, points: &[KitPoint], aspect: f64) -> KitRect {
     let Some(first) = points.first() else {
-        return MarkRect {
+        return KitRect {
             x: 0.0,
             y: 0.0,
             w: 0.0,
@@ -100,7 +104,7 @@ pub fn stroke_bounds(width: f64, points: &[MarkPoint], aspect: f64) -> MarkRect 
     let y0 = (min_y - half_y).max(0.0);
     let x1 = (max_x + half).min(1.0);
     let y1 = (max_y + half_y).min(1.0);
-    MarkRect {
+    KitRect {
         x: x0,
         y: y0,
         w: x1 - x0,
@@ -116,10 +120,10 @@ pub fn stroke_width(width: f64) -> f64 {
 }
 
 /// A stroke's points as sent: inside the picture, at most `MAX_POINTS`.
-pub fn stroke_points(points: &[MarkPoint], aspect: f64) -> Vec<MarkPoint> {
-    let clamped: Vec<MarkPoint> = points
+pub fn stroke_points(points: &[KitPoint], aspect: f64) -> Vec<KitPoint> {
+    let clamped: Vec<KitPoint> = points
         .iter()
-        .map(|p| MarkPoint {
+        .map(|p| KitPoint {
             x: p.x.clamp(0.0, 1.0),
             y: p.y.clamp(0.0, 1.0),
         })
@@ -130,8 +134,8 @@ pub fn stroke_points(points: &[MarkPoint], aspect: f64) -> Vec<MarkPoint> {
 /// Ramer–Douglas–Peucker with a growing tolerance until at most `max` points
 /// remain, then even sampling. `aspect` (width over height) makes distances
 /// square on the picture.
-pub fn simplify(points: &[MarkPoint], max: usize, aspect: f64) -> Vec<MarkPoint> {
-    let mut points: Vec<MarkPoint> = points.iter().fold(Vec::new(), |mut out, &point| {
+pub fn simplify(points: &[KitPoint], max: usize, aspect: f64) -> Vec<KitPoint> {
+    let mut points: Vec<KitPoint> = points.iter().fold(Vec::new(), |mut out, &point| {
         if out.last() != Some(&point) {
             out.push(point);
         }
@@ -158,7 +162,7 @@ pub fn simplify(points: &[MarkPoint], max: usize, aspect: f64) -> Vec<MarkPoint>
         .collect()
 }
 
-fn rdp(points: &[MarkPoint], tolerance: f64, aspect: f64) -> Vec<MarkPoint> {
+fn rdp(points: &[KitPoint], tolerance: f64, aspect: f64) -> Vec<KitPoint> {
     if points.len() <= 2 {
         return points.to_vec();
     }
@@ -192,7 +196,7 @@ fn rdp(points: &[MarkPoint], tolerance: f64, aspect: f64) -> Vec<MarkPoint> {
         .collect()
 }
 
-fn segment_distance(p: MarkPoint, a: MarkPoint, b: MarkPoint, aspect: f64) -> f64 {
+fn segment_distance(p: KitPoint, a: KitPoint, b: KitPoint, aspect: f64) -> f64 {
     // In picture-width units: y scaled by height over width.
     let (px, py, ax, ay, bx, by) = (p.x, p.y / aspect, a.x, a.y / aspect, b.x, b.y / aspect);
     let (dx, dy) = (bx - ax, by - ay);
