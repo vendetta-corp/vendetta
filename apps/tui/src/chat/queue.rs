@@ -49,7 +49,7 @@ impl QueueDialog {
                     .collect()
             })
             .unwrap_or_default();
-        self.selected = self.selected.min(items.len().saturating_sub(1));
+        self.selected = crate::select::within(self.selected, items.len());
         if let Some((id, draft)) = &mut self.editing {
             match key.code {
                 KeyCode::Esc => self.editing = None,
@@ -94,7 +94,7 @@ impl QueueDialog {
             KeyCode::Char('J') => moved(1, self, model),
             KeyCode::Up | KeyCode::Char('k') => self.selected = self.selected.saturating_sub(1),
             KeyCode::Down | KeyCode::Char('j') => {
-                self.selected = (self.selected + 1).min(items.len().saturating_sub(1));
+                self.selected = crate::select::down(self.selected, items.len())
             }
             KeyCode::Char('e') | KeyCode::Enter => {
                 if let Some((id, text)) = items.get(self.selected) {

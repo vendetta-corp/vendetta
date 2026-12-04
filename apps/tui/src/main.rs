@@ -20,6 +20,7 @@ mod project_ui;
 mod sandboxes_ui;
 mod scheduling_ui;
 mod secrets_ui;
+mod select;
 mod server;
 mod session_ui;
 mod tasks_ui;

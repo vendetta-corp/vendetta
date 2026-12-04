@@ -634,8 +634,8 @@ impl Manager {
                     return;
                 }
                 let next = match choices.iter().position(|p| *p == self.fields[2]) {
-                    Some(i) if backwards => (i + count - 1) % count,
-                    Some(i) => (i + 1) % count,
+                    Some(i) if backwards => crate::select::previous(i, count),
+                    Some(i) => crate::select::next(i, count),
                     None => 0,
                 };
                 self.fields[2].clone_from(&choices[next]);
@@ -643,8 +643,8 @@ impl Manager {
             3 => {
                 let count = MODES.len();
                 let next = match MODES.iter().position(|mode| *mode == self.fields[3]) {
-                    Some(i) if backwards => (i + count - 1) % count,
-                    Some(i) => (i + 1) % count,
+                    Some(i) if backwards => crate::select::previous(i, count),
+                    Some(i) => crate::select::next(i, count),
                     None => 0,
                 };
                 // Session fields wait aside while a mode without them is chosen.
@@ -894,7 +894,7 @@ impl Manager {
                         }
                     }
                     Some(Action::NextProject | Action::Down) => {
-                        self.selected = visible[(position + 1) % visible.len()]
+                        self.selected = visible[crate::select::next(position, visible.len())]
                     }
                     Some(Action::PreviousProject | Action::Up) => {
                         self.selected = visible[(position + visible.len() - 1) % visible.len()]

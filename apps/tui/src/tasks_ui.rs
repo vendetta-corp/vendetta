@@ -617,7 +617,7 @@ impl Screen {
                     self.failed = false;
                 }
                 Some(Action::NextProject | Action::Down) => {
-                    editor.selected = (field + 1) % LABELS.len()
+                    editor.selected = crate::select::next(field, LABELS.len())
                 }
                 Some(Action::PreviousProject | Action::Up) => {
                     editor.selected = (field + LABELS.len() - 1) % LABELS.len()
@@ -726,7 +726,7 @@ impl Screen {
             (View::Week, Some(Action::Down | Action::Up)) => {
                 let count = list.agenda(self.day(list), now).len();
                 self.entry = if action == Some(Action::Down) {
-                    (self.entry + 1).min(count.saturating_sub(1))
+                    crate::select::down(self.entry, count)
                 } else {
                     self.entry.saturating_sub(1)
                 };

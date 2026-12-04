@@ -517,9 +517,8 @@ impl Managers {
         model: &super::model::Model,
     ) -> Option<(String, Vec<String>, String)> {
         let rows = self.rows(model);
-        let last = rows.len().saturating_sub(1);
         match key.code {
-            KeyCode::Down | KeyCode::Tab => self.at = (self.at + 1).min(last),
+            KeyCode::Down | KeyCode::Tab => self.at = crate::select::down(self.at, rows.len()),
             KeyCode::Up | KeyCode::BackTab => self.at = self.at.saturating_sub(1),
             KeyCode::Char(' ') => {
                 if let Some(id) = rows.get(self.at) {
