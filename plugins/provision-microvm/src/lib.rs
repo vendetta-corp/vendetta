@@ -306,7 +306,9 @@ impl<'a> Vms<'a> {
                         ensure!(machine.image != found.id, "{reference} is in use by {vm}");
                     }
                 }
-                images.call(Request::ImageRemove { reference }, self.left())?
+                images.call(Request::ImageRemove { reference }, self.left())?;
+                image::prune(&self.layout)?;
+                null()
             }
             Request::RunOnce {
                 image,
