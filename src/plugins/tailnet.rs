@@ -296,19 +296,15 @@ const COPY_MAX: usize = 8 * 1024;
 /// A report's shape: the node, and the targets, with only the fields the
 /// status shows.
 fn valid(report: &Value) -> bool {
-    let only = |value: &Value, fields: &[&str]| {
-        value
-            .as_object()
-            .is_some_and(|object| object.keys().all(|key| fields.contains(&key.as_str())))
-    };
-    report.as_object().is_some_and(|object| object.len() == 2)
-        && only(&report["node"], NODE_FIELDS)
-        && report["targets"].as_array().is_some_and(|targets| {
-            targets.len() <= 1024
-                && targets
-                    .iter()
-                    .all(|target| only(target, TARGET_FIELDS) && target["id"].is_string())
-        })
+    crate::proxies::valid_report(
+        report,
+        "node",
+        |node| crate::proxies::only(node, NODE_FIELDS),
+        1024,
+        TARGET_FIELDS,
+    ) && report["targets"]
+        .as_array()
+        .is_some_and(|targets| targets.iter().all(|target| target["id"].is_string()))
 }
 
 /// Text of at most `max` characters, with no control characters but those

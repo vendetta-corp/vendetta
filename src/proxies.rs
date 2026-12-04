@@ -3,10 +3,120 @@
 //! person asks before a container exists.
 
 use anyhow::Result;
+use serde_json::Value;
 use std::{
     collections::BTreeMap,
+    path::{Path, PathBuf},
     sync::{Mutex, OnceLock},
 };
+
+/// Which proxy a sandbox's target folder is for.
+#[derive(Clone, Copy)]
+pub enum Proxy {
+    Claude,
+    Git,
+}
+
+impl Proxy {
+    /// An admin sandbox's target folder: `<state>/sandboxes/NAME/claude`, or `/git`.
+    pub fn sandbox_dir(self, sandbox_directory: &Path) -> PathBuf {
+        sandbox_directory.join(match self {
+            Self::Claude => "claude",
+            Self::Git => "git",
+        })
+    }
+
+    /// A person's sandbox's target folder, in the admin's state directory.
+    pub fn person_sandbox_dir(self, person: &str, sandbox: &str) -> PathBuf {
+        let root = crate::people::person::root(&vendetta_protocol::state_directory(), person);
+        match self {
+            Self::Claude => crate::people::person::sandbox_target(&root, sandbox),
+            Self::Git => crate::people::person::git_target(&root, sandbox),
+        }
+    }
+
+    /// A sandbox's target folder on this side: the admin's under its sandbox
+    /// folder; a person's in their folder, always, served what the admin's
+    /// resolver gives it.
+    pub fn sandbox_target_dir(self, sandbox_directory: &Path, sandbox: &str) -> Option<PathBuf> {
+        Some(match (crate::people::person::current(), self) {
+            (Some(person), Self::Claude) => person.sandbox_target(sandbox),
+            (Some(person), Self::Git) => person.git_target(sandbox),
+            (None, _) => self.sandbox_dir(sandbox_directory),
+        })
+    }
+
+    /// The sandboxes a proxy may serve: the admin's, and each person's
+    /// reported one, before the resolver says what each is given.
+    pub fn sandbox_targets(
+        self,
+        sandboxes: &[(String, PathBuf)],
+        people: &[String],
+        reported: &Reported,
+    ) -> Vec<SandboxTarget> {
+        let admin = sandboxes.iter().map(|(name, directory)| SandboxTarget {
+            id: format!("sandbox:{name}"),
+            instance: None,
+            sandbox: name.clone(),
+            dir: self.sandbox_dir(directory),
+        });
+        let people = people.iter().flat_map(|person| {
+            reported
+                .get(person)
+                .into_iter()
+                .flatten()
+                .map(move |sandbox| SandboxTarget {
+                    id: format!("instance:{person}/sandbox:{sandbox}"),
+                    instance: Some(person.clone()),
+                    sandbox: sandbox.clone(),
+                    dir: self.person_sandbox_dir(person, sandbox),
+                })
+        });
+        admin.chain(people).collect()
+    }
+}
+
+/// A sandbox a proxy may serve: `sandbox`, the admin's or `instance`'s.
+pub struct SandboxTarget {
+    pub id: String,
+    pub instance: Option<String>,
+    pub sandbox: String,
+    pub dir: PathBuf,
+}
+
+impl SandboxTarget {
+    /// What the resolver shares with it: its project.
+    pub fn project(&self) -> crate::people::sharing::To {
+        crate::people::sharing::To::Project {
+            owner: self.instance.clone(),
+            name: self.sandbox.clone(),
+        }
+    }
+}
+
+/// An object of `fields` alone.
+pub fn only(value: &Value, fields: &[&str]) -> bool {
+    value
+        .as_object()
+        .is_some_and(|object| object.keys().all(|key| fields.contains(&key.as_str())))
+}
+
+/// A proxy's report has the shape its status shows: `source`, which
+/// `source_ok` checks, and at most `max` `targets`, each of `target_fields`
+/// alone, and nothing beside.
+pub fn valid_report(
+    report: &Value,
+    source: &str,
+    source_ok: impl Fn(&Value) -> bool,
+    max: usize,
+    target_fields: &[&str],
+) -> bool {
+    report.as_object().is_some_and(|object| object.len() == 2)
+        && source_ok(&report[source])
+        && report["targets"].as_array().is_some_and(|targets| {
+            targets.len() <= max && targets.iter().all(|target| only(target, target_fields))
+        })
+}
 
 /// A plugin's latest report, kept until the next or until the plugin ends.
 pub struct Report(Mutex<Option<serde_json::Value>>);

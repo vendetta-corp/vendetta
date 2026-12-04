@@ -39,7 +39,7 @@ pub const MOUNT: &str = "/run/vendetta-claude";
 pub const LINK: &str = "/run/vendetta-link/claude";
 /// The `vendetta` a sandbox's processes run, which runs the MCP bridge there.
 pub const SANDBOX_BRIDGE: &str = "/usr/local/bin/vendetta";
-pub const SOCKET: &str = "claude.sock";
+pub const SOCKET: &str = crate::worker::proxies::CLAUDE_SOCKET;
 /// What Claude runs with in a target: its native socket mode.
 pub const PLACEHOLDER: &str = "ssh-placeholder";
 /// Token mode: the forwarder's loopback address inside a sandbox, and the
@@ -153,29 +153,6 @@ pub struct Target {
     pub bridge: Option<PathBuf>,
 }
 
-/// An admin sandbox's target folder: `<state>/sandboxes/NAME/claude`.
-pub fn sandbox_dir(sandbox_directory: &Path) -> PathBuf {
-    sandbox_directory.join("claude")
-}
-
-/// A person's sandbox's target folder, in the admin's state directory.
-pub fn person_sandbox_dir(person: &str, sandbox: &str) -> PathBuf {
-    crate::people::person::sandbox_target(
-        &crate::people::person::root(&vendetta_protocol::state_directory(), person),
-        sandbox,
-    )
-}
-
-/// A sandbox's target folder on this side: the admin's under its sandbox
-/// folder; a person's in their folder, always, served what the admin's
-/// resolver gives it.
-pub fn sandbox_target_dir(sandbox_directory: &Path, sandbox: &str) -> Option<PathBuf> {
-    match crate::people::person::current() {
-        Some(person) => Some(person.sandbox_target(sandbox)),
-        None => Some(sandbox_dir(sandbox_directory)),
-    }
-}
-
 /// Before a sandbox runs or starts: its target folder exists (Docker would
 /// make a missing bind source as root): the admin makes their own; a
 /// person's is the admin's proxy's to make.
@@ -238,55 +215,25 @@ pub fn targets(
     store: &crate::people::sharing::Store,
     default: Login,
 ) -> Vec<Target> {
-    use crate::people::sharing::To;
-    let mut targets = Vec::new();
-    for (name, directory) in sandboxes {
-        let (_, login, shared) = given(
-            store,
-            &To::Project {
-                owner: None,
-                name: name.clone(),
-            },
-            default,
-        );
-        targets.push(Target {
-            id: format!("sandbox:{name}"),
-            kind: "sandbox",
-            instance: None,
-            sandbox: Some(name.clone()),
-            dir: sandbox_dir(directory),
-            inside: LINK.into(),
-            claude: true,
-            login,
-            shared,
-            bridge: Some(SANDBOX_BRIDGE.into()),
-        });
-    }
-    for person in people {
-        for sandbox in reported.get(person).into_iter().flatten() {
-            let (claude, login, shared) = given(
-                store,
-                &To::Project {
-                    owner: Some(person.clone()),
-                    name: sandbox.clone(),
-                },
-                default,
-            );
-            targets.push(Target {
-                id: format!("instance:{person}/sandbox:{sandbox}"),
+    crate::proxies::Proxy::Claude
+        .sandbox_targets(sandboxes, people, reported)
+        .into_iter()
+        .map(|target| {
+            let (claude, login, shared) = given(store, &target.project(), default);
+            Target {
+                claude: target.instance.is_none() || claude,
+                id: target.id,
                 kind: "sandbox",
-                instance: Some(person.clone()),
-                sandbox: Some(sandbox.clone()),
-                dir: person_sandbox_dir(person, sandbox),
+                instance: target.instance,
+                sandbox: Some(target.sandbox),
+                dir: target.dir,
                 inside: LINK.into(),
-                claude,
                 login,
                 shared,
                 bridge: Some(SANDBOX_BRIDGE.into()),
-            });
-        }
-    }
-    targets
+            }
+        })
+        .collect()
 }
 
 /// The worker's current targets: none on a person's.
@@ -451,39 +398,29 @@ static COORDINATOR: crate::proxies::Report = crate::proxies::Report::new();
 /// A report's shape, checked before it is kept: the source and the targets,
 /// with nothing beside the fields the status shows.
 fn valid(report: &Value) -> bool {
-    let Some(object) = report.as_object() else {
-        return false;
-    };
-    let source_ok = report["source"].as_object().is_some_and(|source| {
-        source.keys().all(|key| {
-            matches!(
-                key.as_str(),
-                "present" | "expires_ms" | "refreshed_ms" | "refresh" | "synced"
+    crate::proxies::valid_report(
+        report,
+        "source",
+        |source| {
+            crate::proxies::only(
+                source,
+                &["present", "expires_ms", "refreshed_ms", "refresh", "synced"],
             )
-        })
-    });
-    let targets_ok = report["targets"].as_array().is_some_and(|targets| {
-        targets.len() <= 4096
-            && targets.iter().all(|target| {
-                target.as_object().is_some_and(|fields| {
-                    fields.keys().all(|key| {
-                        matches!(
-                            key.as_str(),
-                            "id" | "kind"
-                                | "instance"
-                                | "sandbox"
-                                | "state"
-                                | "last_used_ms"
-                                | "requests"
-                                | "input_tokens"
-                                | "output_tokens"
-                                | "error"
-                        )
-                    })
-                })
-            })
-    });
-    object.len() == 2 && source_ok && targets_ok
+        },
+        4096,
+        &[
+            "id",
+            "kind",
+            "instance",
+            "sandbox",
+            "state",
+            "last_used_ms",
+            "requests",
+            "input_tokens",
+            "output_tokens",
+            "error",
+        ],
+    )
 }
 
 /// A proxy's report, this worker's own or the coordinator's, kept until
