@@ -105,7 +105,8 @@ final class MockSharing: @unchecked Sendable {
                 // A create a restart cut off, or that failed: recorded, with no sandbox and no job.
                 [
                     "name": "half-made", "state": "absent", "repo": "/home/georgi/projects/half-made", "origin": "new",
-                    "image_current": false, "memory": "4g", "agents": 0,
+                    // No limit set anywhere: the worker sends memory null.
+                    "image_current": false, "memory": nil, "agents": 0, "runtime": "docker",
                 ],
             ],
             "ana": [

@@ -218,7 +218,9 @@ struct SandboxPanel: View {
                         if !model.simple {
                             LabeledContent("Repository", value: sandbox.repo)
                             LabeledContent("Began", value: sandbox.originLabel)
-                            LabeledContent("Memory", value: sandbox.memory)
+                            if let memory = sandbox.memory {
+                                LabeledContent("Memory", value: memory)
+                            }
                         }
                         LabeledContent("Agents", value: "\(sandbox.agents)")
                         // While its image is replaced: no warning, and no error from the moment it was gone.

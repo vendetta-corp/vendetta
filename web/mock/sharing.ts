@@ -141,7 +141,7 @@ export function createSharing(d: SharingDeps) {
         { name: "groceries", state: "running", repo: "/home/georgi/projects/groceries", origin: "existing", image_current: true, memory: "4g", agents: 1, shares: [{ id: "s-groceries", name: "Ana" }] },
         { name: "garden", state: "stopped", repo: "/home/georgi/projects/garden", origin: "new", image_current: false, memory: "4g", agents: 0, unfetched: ["watering-v2"], shares: [{ id: "s-garden", name: "Boris" }], host: "lab" },
         // A create a restart cut off, or that failed: recorded, with no sandbox and no job.
-        { name: "half-made", state: "absent", repo: "/home/georgi/projects/half-made", origin: "new", image_current: false, memory: "4g", agents: 0 },
+        { name: "half-made", state: "absent", repo: "/home/georgi/projects/half-made", origin: "new", image_current: false, memory: null, agents: 0, runtime: "docker" },
       ],
       ana: [{ name: "recipes", state: "running", repo: "/home/ana/projects/recipes", origin: "clone", image_current: true, memory: "4g", agents: 2 }],
       boris: [],

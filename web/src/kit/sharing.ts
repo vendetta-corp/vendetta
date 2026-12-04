@@ -168,7 +168,7 @@ export function parseConnect(value: unknown): Connect | undefined {
 }
 
 const SANDBOX_STATES: Wire.SandboxProjectState[] = ["running", "stopped", "unreachable", "unavailable", "absent", "updating"];
-const ORIGINS: Wire.SandboxOrigin[] = ["existing", "new", "clone"];
+const ORIGINS: Wire.SandboxOrigin[] = ["existing", "new", "clone", "attached"];
 
 export function parseSandboxProjects(value: unknown): SandboxProject[] {
   return arr(obj(value).projects).flatMap((item): SandboxProject[] => {
@@ -180,6 +180,7 @@ export function parseSandboxProjects(value: unknown): SandboxProject[] {
     const shares = parseShareTo(p.shares);
     const error = str(p.error);
     const host = str(p.host);
+    const memory = str(p.memory);
     return [
       {
         name,
@@ -187,8 +188,8 @@ export function parseSandboxProjects(value: unknown): SandboxProject[] {
         repo: str(p.repo) ?? "",
         origin: ORIGINS.includes(p.origin as Wire.SandboxOrigin) ? (p.origin as Wire.SandboxOrigin) : "existing",
         image_current: p.image_current !== false,
-        memory: str(p.memory) ?? "",
         agents: num(p.agents) ?? 0,
+        ...(memory ? { memory } : {}),
         ...(unfetched.length ? { unfetched } : {}),
         ...(shares.length ? { shares } : {}),
         ...(error ? { error } : {}),

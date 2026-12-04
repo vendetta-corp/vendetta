@@ -1116,7 +1116,7 @@ export interface ProviderItem {
 }
 
 /** How a sandbox project began. */
-export type SandboxOrigin = "existing" | "new" | "clone";
+export type SandboxOrigin = "existing" | "new" | "clone" | "attached";
 
 /** A sandbox project (`projects` `list`). */
 export interface SandboxProject {
@@ -1127,7 +1127,8 @@ export interface SandboxProject {
 	origin: SandboxOrigin;
 	/** It runs the image the person's Vendetta builds now. */
 	image_current: boolean;
-	memory: string;
+	/** Its memory limit; none when neither it nor `[sandboxes]` sets one. */
+	memory?: string;
 	/** Live agents in it. */
 	agents: number;
 	/** Its branches not yet fetched into `repo`. */

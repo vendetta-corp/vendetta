@@ -1910,9 +1910,12 @@ public struct WireProviderItem: Codable, Equatable, Sendable {
 
 /// How a sandbox project began.
 public enum WireSandboxOrigin: String, Codable, Equatable, Sendable {
+	/// A folder the person brought.
 	case existing
 	case new
 	case clone
+	/// A sandbox of a host's own Vendetta.
+	case attached
 }
 
 /// A sandbox project (`projects` `list`).
@@ -1924,7 +1927,8 @@ public struct WireSandboxProject: Codable, Equatable, Sendable {
 	public let origin: WireSandboxOrigin
 	/// It runs the image the person's Vendetta builds now.
 	public let image_current: Bool
-	public let memory: String
+	/// Its memory limit; none when neither it nor `[sandboxes]` sets one.
+	public let memory: String?
 	/// Live agents in it.
 	public let agents: UInt32
 	/// Its branches not yet fetched into `repo`.
@@ -1934,7 +1938,7 @@ public struct WireSandboxProject: Codable, Equatable, Sendable {
 	/// The host it runs on (`[hosts]`); none for this host.
 	public let host: String?
 
-	public init(name: String, state: WireSandboxProjectState, repo: String, origin: WireSandboxOrigin, image_current: Bool, memory: String, agents: UInt32, unfetched: [String]?, shares: [WireShareTo]?, error: String?, host: String?) {
+	public init(name: String, state: WireSandboxProjectState, repo: String, origin: WireSandboxOrigin, image_current: Bool, memory: String?, agents: UInt32, unfetched: [String]?, shares: [WireShareTo]?, error: String?, host: String?) {
 		self.name = name
 		self.state = state
 		self.repo = repo
