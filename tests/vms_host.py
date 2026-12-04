@@ -33,8 +33,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import coordinator as base  # noqa: E402
 import owned_worker  # noqa: E402
 from fixtures import build, waiting  # noqa: E402
-from sandboxes import BINARY, RELAY, Owner, proxy_fixture, run, wait  # noqa: E402
-from vms_sandbox import Vms, preflight  # noqa: E402
+from sandboxes import RELAY, Owner, proxy_fixture, run, wait  # noqa: E402
+from vms_sandbox import Vms, install, preflight  # noqa: E402
 
 HOST = 'box'
 
@@ -60,7 +60,8 @@ def main():
     prefix = f'vt-vmh-{os.getpid()}-'
     short = Path(tempfile.mkdtemp(prefix='vth-', dir='/tmp'))
     scratch = Path(tempfile.mkdtemp(prefix='vt-vmh-', dir=os.environ.get('VENDETTA_TEST_TMP')))
-    vms = Vms(kind, scratch / 'vms')
+    binary = install(scratch)
+    vms = Vms(kind, scratch / 'vms', binary)
     failed = None
     with contextlib.ExitStack() as stack:
         try:
@@ -84,7 +85,7 @@ def main():
             (scratch / 'coordinator/config/vendetta/coordinator.toml').write_text(
                 f'[coordinator]\nlisten = "{address}:{port}"\n' + proxy_table)
             log = open(scratch / 'coordinator.log', 'ab')
-            coordinator = subprocess.Popen([str(BINARY), 'coordinator', 'run'], env=coordinator_env,
+            coordinator = subprocess.Popen([str(binary), 'coordinator', 'run'], env=coordinator_env,
                                            stdout=log, stderr=log)
             stack.callback(lambda: (coordinator.terminate(), coordinator.wait(timeout=30)))
             waiting.wait(lambda: 'Coordinator running' in (scratch / 'coordinator.log').read_text(),
@@ -113,15 +114,15 @@ images = "podman"
 command = ["{sys.executable}", "{scratch / 'relay.py'}"]
 listen = "{relay_socket}"
 ''')
-            cli = [str(BINARY), '--config', str(config)]
+            cli = [str(binary), '--config', str(config)]
             run(['tmux', '-S', str(tmux_socket), '-f', '/dev/null', 'new-session', '-d', '-s', 'home',
                  'sleep 3600'], env=env)
             stack.callback(lambda: run(['tmux', '-S', str(tmux_socket), 'kill-server'], env=env, check=False))
-            stack.enter_context(owned_worker.worker(BINARY, tmux_socket, config, env, scratch / 'parent.log'))
+            stack.enter_context(owned_worker.worker(binary, tmux_socket, config, env, scratch / 'parent.log'))
             control = Owner(relay_socket)
             refused = control.call('host_create', {'name': HOST, 'kind': kind}, error=True)
             assert refused.startswith('host_needs_coordinator'), refused
-            invited = run([str(BINARY), 'coordinator', 'invite'], env=coordinator_env).stdout.strip()
+            invited = run([str(binary), 'coordinator', 'invite'], env=coordinator_env).stdout.strip()
             run([*cli, 'coordinator', 'join', url, '-', '--name', 'parent'], env=env, input=invited + '\n')
             wait(lambda: control.call('coordinator_status')['state'] == 'linked', 'the parent to link', timeout=30)
             options = control.call('host_options')
@@ -195,7 +196,7 @@ listen = "{relay_socket}"
                 if prefix in image:
                     run(['podman', 'image', 'rm', '--force', image], check=False)
     if (scratch / 'parent.toml').exists():
-        run([str(BINARY), '--config', str(scratch / 'parent.toml'), 'vm', 'prune'],
+        run([str(binary), '--config', str(scratch / 'parent.toml'), 'vm', 'prune'],
             env={**os.environ, 'XDG_STATE_HOME': str(scratch / 'parent/state')}, check=False, timeout=300)
     kept = [str(path) for path in vms.dir.rglob('*')
             if path.is_file() and path.name != 'vms.lock'] if vms.dir.exists() else []
