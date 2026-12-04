@@ -11,8 +11,8 @@ proxy over box's link, with no login inside. `host destroy` is refused while it 
 naming it; closed, the host goes: its worker removed from the coordinator, its VM and
 disks gone, the folder empty after `vendetta vm prune`.
 
-The coordinator listens on this host's own address (not loopback), which the guest
-reaches through passt, for the test's lifetime only.
+The coordinator listens on loopback, as every coordinator does: host create gives the guest
+its URL at its gateway, which passt takes to this host's loopback.
 
 Skipped, with the reason, without a writable /dev/kvm, the KIND's VMM, passt, rootless
 Podman, the Dockerfile's host stage, or the sandbox image's binaries. With no registry, the
@@ -41,10 +41,10 @@ from vms_sandbox import (Vms, end_session, install, left_in, libvirt_session, pr
 HOST = 'box'
 
 
-def own_address():
-    """This host's source address toward the internet: what the guest reaches through passt."""
-    route = subprocess.run(['ip', '-4', 'route', 'get', '1.1.1.1'], capture_output=True, text=True).stdout.split()
-    return route[route.index('src') + 1] if 'src' in route else None
+def default_gateway():
+    """Whether this host has an IPv4 default route: the guest's gateway, which passt takes to
+    this host's loopback, where the coordinator listens."""
+    return any(line.split()[1:2] == ['00000000'] for line in Path('/proc/net/route').read_text().splitlines()[1:])
 
 
 def main():
@@ -55,9 +55,8 @@ def main():
     if ' AS host' not in (build.ROOT / 'integrations/sandbox/Dockerfile').read_text():
         print('SKIP: integrations/sandbox/Dockerfile has no host stage')
         return
-    address = own_address()
-    if not address:
-        print('SKIP: no non-loopback address for the guest to reach the coordinator on')
+    if not default_gateway():
+        print('SKIP: no default route, through which the guest reaches the coordinator on this host')
         return
     prefix = f'vt-vmh-{os.getpid()}-'
     short = Path(tempfile.mkdtemp(prefix='vth-', dir='/tmp'))
@@ -84,9 +83,9 @@ def main():
             stack.callback(model.terminate)
             coordinator_env = environment('coordinator')
             port = waiting.free_port()
-            url = f'http://{address}:{port}'
+            url = f'http://127.0.0.1:{port}'
             (scratch / 'coordinator/config/vendetta/coordinator.toml').write_text(
-                f'[coordinator]\nlisten = "{address}:{port}"\n' + proxy_table)
+                f'[coordinator]\nlisten = "127.0.0.1:{port}"\n' + proxy_table)
             log = open(scratch / 'coordinator.log', 'ab')
             coordinator = subprocess.Popen([str(binary), 'coordinator', 'run'], env=coordinator_env,
                                            stdout=log, stderr=log)

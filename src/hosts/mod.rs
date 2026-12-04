@@ -357,6 +357,54 @@ pub fn create(args: HostCreate) -> Result<Job> {
 }
 
 /// The steps of a create: image, disks and boot, enrollment, link.
+/// The coordinator's URL as the VM reaches it. A coordinator listens on
+/// loopback; one on this host is reached from the VM through passt, which
+/// gives the guest this host's default gateway and takes the guest's
+/// connections to it to this host's loopback.
+fn guest_url(url: &str, gateway: Option<std::net::Ipv4Addr>) -> Result<String> {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return Ok(url.to_owned());
+    };
+    let authority_end = rest.find('/').unwrap_or(rest.len());
+    let (authority, path) = rest.split_at(authority_end);
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((host, port)) if !host.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => {
+            (host, Some(port))
+        }
+        _ => (authority, None),
+    };
+    let loopback = host == "localhost"
+        || host == "[::1]"
+        || host
+            .parse::<std::net::Ipv4Addr>()
+            .is_ok_and(|address| address.is_loopback());
+    if !loopback {
+        return Ok(url.to_owned());
+    }
+    let gateway = gateway.with_context(|| {
+        format!(
+            "{HOST_NEEDS_COORDINATOR}: the coordinator is at {url} on this host, which a VM reaches through this host's default gateway, and there is none"
+        )
+    })?;
+    Ok(match port {
+        Some(port) => format!("{scheme}://{gateway}:{port}{path}"),
+        None => format!("{scheme}://{gateway}{path}"),
+    })
+}
+
+/// The IPv4 default gateway in `/proc/net/route`'s text.
+fn default_gateway(routes: &str) -> Option<std::net::Ipv4Addr> {
+    routes.lines().skip(1).find_map(|line| {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        let (destination, gateway) = (fields.get(1)?, fields.get(2)?);
+        (*destination == "00000000" && *gateway != "00000000")
+            .then(|| u32::from_str_radix(gateway, 16).ok())
+            .flatten()
+            // The kernel prints the address as a native u32 of its network-order bytes.
+            .map(|raw| std::net::Ipv4Addr::from(raw.to_ne_bytes()))
+    })
+}
+
 fn make(
     context: &Context,
     parent: &str,
@@ -374,6 +422,13 @@ fn make(
         .as_ref()
         .map(|coordinator| coordinator.url.clone())
         .with_context(|| format!("{HOST_NEEDS_COORDINATOR}: no [coordinator] url"))?;
+    let url = guest_url(
+        &url,
+        std::fs::read_to_string("/proc/net/route")
+            .ok()
+            .as_deref()
+            .and_then(default_gateway),
+    )?;
     let invitation: vendetta_protocol::rpc::coordinator::Invitation = serde_json::from_value(
         crate::worker::fleet::coordinator_call(
             "coordinator_invite_for",

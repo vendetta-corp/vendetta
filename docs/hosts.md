@@ -26,6 +26,10 @@ The VM joins with it as `lab`, tagged `gpu`, and the create ends once it links (
 minutes). Sizes default to `[vms]`'s ([sandboxes](sandboxes.md#in-a-vm)). One host is
 made at a time per worker.
 
+The VM reaches the coordinator at `[coordinator] url`. A coordinator on this machine, on
+loopback, it reaches at this machine's default gateway, which its network maps to this
+machine's loopback; with no default route, such a host cannot be made.
+
 A made host takes Claude and git from the coordinator's [proxies](coordinator.md#claude-and-git-from-the-coordinator)
 over its link: nothing of your logins is copied into it. The coordinator never syncs a
 [credential](coordinator.md#synced-credentials) to it, never gives it a job that runs once,
