@@ -317,6 +317,9 @@ fn file_sync(file: &mut File, view: &View, sync: ProjectsSync) {
             if let Some(sandbox) = sandbox.filter(|_| held && known.default_place == caller) {
                 known.default_place = super::places::join(caller, sandbox);
             }
+            if record.origin.is_some() {
+                known.origin.clone_from(&record.origin);
+            }
             known.checkouts.retain(|checkout| checkout.worker != caller);
             known.checkouts.extend(own);
             known.checkouts.truncate(MAX_CHECKOUTS * 4);

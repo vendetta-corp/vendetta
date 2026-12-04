@@ -599,8 +599,8 @@ listen = "{relay_socket}"
             clone_path = str(scratch / 'state/vendetta/sandboxes' / name / name)
             agent = wait(lambda: next((a for a in sandbox_agents(owner) if a.get('project_id')), None),
                          'the sandbox agent\'s project_id', timeout=30)
-            # Its clone is a checkout of the repository it was made from, whose id has no remote.
-            assert agent['project_id'].startswith('local:host:'), agent
+            # Its clone is the sandbox's own project, whatever repository it was made from.
+            assert agent['project_id'].startswith(f'local:{name}:'), agent
             assert agent['checkout'] == {'place': name, 'path': clone_path}, agent
 
             def filed():
@@ -1100,8 +1100,11 @@ print(",".join(reached))
                   'carried over its link: concurrent connections, and megabytes each way')
 
             # Its record outlives its sandbox: a launch by it makes the project's own container again,
-            # cloned from its origin, and starts there.
-            git_id = f'git:{git_proxy.HOST}/owner/gitdemo'
+            # cloned from its origin, and starts there. A sandbox is its own project, by the sandbox's id,
+            # its origin kept.
+            git_id = wait(lambda: next((p['id'] for p in owner.call('list_projects')['projects']
+                                        if p['name'] == 'gitdemo'), None), 'the sandbox project\'s record')
+            assert git_id.startswith('local:gitdemo:'), git_id
 
             def record_of(id):
                 return next((p for p in owner.call('list_projects')['projects'] if p['id'] == id), None)

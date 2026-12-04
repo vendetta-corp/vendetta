@@ -2602,7 +2602,7 @@ fn record_live(declared: &Declared, agent: &Value) -> Result<()> {
 /// back its conversation. `None` is an untrusted folder, or a trusted one
 /// whose file and bindings are both gone: its agents run on, unmanaged.
 /// The places a project's agents can run on: this host, with a checkout
-/// of it here, and each configured sandbox whose clone is of it.
+/// of it here, and the sandbox whose clone is it, a project of its own.
 fn places_for(folder: &str) -> crate::projects::placement::Places {
     use crate::projects::placement::{Candidate, Places};
     use vendetta_protocol::rpc::projects::{CheckoutState, HOST};

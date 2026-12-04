@@ -1,8 +1,9 @@
 # Projects
 
-A project is a repository. Every checkout and worktree of it, on this host, in its
-[sandbox](sandboxes.md), and on your other [workers](coordinator.md), is one project, and
-its agents are listed together wherever they run. An agent in a folder outside every
+A project is a repository. Every checkout and worktree of it, on this host and on your
+other [workers](coordinator.md), is one project, and its agents are listed together
+wherever they run. A [sandbox](sandboxes.md) project is its own project, named after its
+sandbox, even when a checkout here has the same remote. An agent in a folder outside every
 repository is in **Chats**.
 
 ## What makes one project

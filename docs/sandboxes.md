@@ -65,8 +65,9 @@ admin's proxy; it fails `claude_unavailable` with the proxy's reason. With Podma
 
 Each sandbox is a [place](projects.md#places) for its project's agents, with its OS and
 its tags: its project's (`vendetta sandbox project set NAME --tags a,b`) and its host's.
-A new agent of the project can start there or on this host, and a project file's `on`
-can ask for a sandbox by name or tag.
+A sandbox project is its own project, listed under the sandbox's name, even when a
+checkout on this host has the same remote: their agents, chats, and settings stay apart.
+A project file's `on` can ask for a sandbox by name or tag.
 
 ## On another host
 

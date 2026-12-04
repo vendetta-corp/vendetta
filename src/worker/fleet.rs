@@ -642,7 +642,7 @@ fn missing_places(
                 "tags": place.map(|place| place.tags.clone()).unwrap_or_default(),
                 // Only a repository with a remote clones elsewhere.
                 "clonable": worker.linked && !chats && checkout.is_none()
-                    && text(project, "id").starts_with("git:"),
+                    && (text(project, "id").starts_with("git:") || project["origin"].is_string()),
             });
             if !worker.linked {
                 choice["reason"] = json!(format!("{WORKER_UNREACHABLE}: {}", worker.why));

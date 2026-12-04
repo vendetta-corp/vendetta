@@ -292,8 +292,12 @@ listen = "{relay_socket}"
             assert run(['git', '-C', str(bare), 'log', '-1', '--format=%s', 'from-remote'],
                        env=quiet).stdout.strip() == 'from the remote'
             assert GIT_TOKEN not in run([*git_inside, 'env'], env=boxed).stdout + pushed.stderr
-            # Its record is made once its link reports the clone, its checkout there.
-            git_id = f'git:{git_proxy.HOST}/owner/gitdemo'
+            # Its record is made once its link reports the clone, its checkout there: the sandbox's own
+            # project, by its id, its origin kept.
+            git_id = wait(lambda: next((p['id'] for p in control.call('list_projects')['projects']
+                                        if p['name'] == 'gitdemo'), None), 'the sandbox project\'s record',
+                          timeout=60)
+            assert git_id.startswith('local:gitdemo:'), git_id
 
             def record_of(id):
                 return next((p for p in control.call('list_projects')['projects'] if p['id'] == id), None)
