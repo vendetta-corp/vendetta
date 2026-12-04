@@ -27,11 +27,11 @@ use vendetta_protocol::{
     FinalReference, MAX_CURSOR_BYTES, MAX_MESSAGE_ID_BYTES, MAX_PROGRESS_TEXT_BYTES,
     ProgressContent, THINKING, trim_progress,
 };
-const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
-const MAX_MESSAGES: usize = 64;
-const MAX_TEXT_BYTES: usize = 256 * 1024;
+pub const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_MESSAGES: usize = 64;
+pub const MAX_TEXT_BYTES: usize = 256 * 1024;
 // A full ten-image record must fit, but 64 records must not accumulate 5 GiB.
-const MAX_BATCH_IMAGE_BYTES: usize = MAX_IMAGE_BASE64_BYTES * MAX_IMAGES;
+pub const MAX_BATCH_IMAGE_BYTES: usize = MAX_IMAGE_BASE64_BYTES * MAX_IMAGES;
 const NOFOLLOW: i32 = libc::O_NOFOLLOW;
 const NONBLOCK: i32 = libc::O_NONBLOCK;
 
@@ -68,9 +68,9 @@ struct Cursor {
     claude_final: Option<(String, u64)>,
 }
 
-const MAX_FINAL_TEXT_BYTES: usize = 1024 * 1024;
+pub const MAX_FINAL_TEXT_BYTES: usize = 1024 * 1024;
 
-fn record_digest(reference: &FinalReference, line: &[u8]) -> String {
+pub fn record_digest(reference: &FinalReference, line: &[u8]) -> String {
     let mut digest = Sha256::new();
     for part in [
         reference.provider.as_bytes(),
