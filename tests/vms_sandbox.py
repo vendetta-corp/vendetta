@@ -241,9 +241,17 @@ listen = "{relay_socket}"
                 'sh', '-c', 'for p in $(tmux -L vendetta list-panes -a -F "#{pane_id}"); do '
                 'echo "== $p"; tmux -L vendetta capture-pane -p -t "$p" | tail -30; done']}, check=False)
             print(f'the VM\'s tmux: {panes}')
-            journal = vms.call('exec', {'name': container, 'user': 'root', 'workdir': None, 'command': [
-                'journalctl', '-u', 'vendetta-sandbox', '--no-pager', '-n', '60']}, check=False)
-            print('the VM\'s sandbox service:\n' + ((journal or {}).get('stdout') or str(journal)))
+            for user, script in (
+                    ('root', 'systemctl list-units --no-legend "vendetta*"; journalctl --no-pager -n 40 -u "vendetta*"'),
+                    (None, 'date +%s%3N; env | grep -E "^(XDG|HOME|VENDETTA)" | grep -v TOKEN; '
+                           'find "${XDG_STATE_HOME:-$HOME/.local/state}/vendetta" -maxdepth 3 -name "*native*" '
+                           '-exec ls -la {} \\; -exec cat {} \\; ; '
+                           'ps -eo pid,ppid,lstart,args | grep -E "claude|harness" | grep -v grep; '
+                           'for p in $(pgrep -f vendetta-harness-claude); do readlink /proc/$p/exe; done')):
+                seen = vms.call('exec', {'name': container, 'user': user, 'workdir': None,
+                                         'command': ['sh', '-c', script]}, check=False)
+                print(f'in the VM as {user or "agent"}:\n' + ((seen or {}).get('stdout', '') + (seen or {}).get('stderr', '')
+                                                            if seen else str(seen)))
     finally:
         if vms.exists(container):
             print(f'teardown: a VM left behind: {container}')
