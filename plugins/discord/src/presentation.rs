@@ -10,13 +10,7 @@ const AGENTS_PER_PAGE: usize = 6;
 const PROJECTS_PER_PAGE: usize = 25;
 const MAX_PAGE: usize = 4095;
 
-fn snowflake(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 20
-        && !value.starts_with('0')
-        && value.bytes().all(|byte| byte.is_ascii_digit())
-        && value.parse::<u64>().is_ok_and(|number| number > 0)
-}
+use crate::discord::snowflake;
 
 fn valid_filter(filter: &str) -> bool {
     matches!(

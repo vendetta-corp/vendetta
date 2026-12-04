@@ -23,7 +23,6 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    thread,
     time::{Duration, Instant},
 };
 
@@ -282,7 +281,8 @@ fn check_stop(stop: &AtomicBool) -> Result<()> {
     Ok(())
 }
 
-fn snowflake(value: &str) -> bool {
+/// A Discord ID: a positive 64-bit number, no leading zero.
+pub(crate) fn snowflake(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 20
         && !value.starts_with('0')

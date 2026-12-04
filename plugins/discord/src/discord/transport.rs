@@ -152,16 +152,8 @@ impl Discord {
                 {
                     return Err(error);
                 }
-                let until = Instant::now() + *delay;
-                while Instant::now() < until {
-                    if self.stop.load(Ordering::Relaxed) {
-                        return Err(error);
-                    }
-                    thread::sleep(
-                        until
-                            .saturating_duration_since(Instant::now())
-                            .min(Duration::from_millis(25)),
-                    );
+                if !vendetta_chat_router::sleep_until(Instant::now() + *delay, &self.stop) {
+                    return Err(error);
                 }
                 *retried = Some(*delay);
                 Ok(None)
