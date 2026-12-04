@@ -35,7 +35,8 @@ import coordinator as base  # noqa: E402
 import owned_worker  # noqa: E402
 from fixtures import build, waiting  # noqa: E402
 from sandboxes import RELAY, Owner, proxy_fixture, run, wait  # noqa: E402
-from vms_sandbox import Vms, install, preflight, runtime_folder, systemctl_stand_in  # noqa: E402
+from vms_sandbox import (Vms, end_session, install, left_in, libvirt_session, preflight, runtime_folder,  # noqa: E402
+                         systemctl_stand_in)
 
 HOST = 'box'
 
@@ -65,6 +66,7 @@ def main():
     vms = Vms(kind, scratch / 'vms', binary)
     failed = None
     with contextlib.ExitStack() as stack:
+        stack.callback(end_session, libvirt_session(kind))
         try:
             environ = {k: v for k, v in os.environ.items()
                        if k not in ('TMUX', 'TMUX_PANE', 'VENDETTA_CONTROL_SOCKET', 'VENDETTA_CONFIG')}
@@ -212,6 +214,7 @@ listen = "{relay_socket}"
     if failed:
         raise failed
     assert not kept, f'the VM folder kept: {kept}'
+    assert not (left := left_in(short, scratch)), f'left running: {left}'
     print('PASS the VM folder ends empty')
 
 
