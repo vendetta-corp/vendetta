@@ -602,6 +602,9 @@ def main():
                           '[tui.profiles.chats]\nexit_on_jump = false\npreview.show = "chat"\n'
                           'keys.preview_enter = ["Alt+e"]\n')
         env['VENDETTA_CONFIG'] = str(config)
+        # Said in the worker's log, for a slow live step to show where its time went.
+        env['VENDETTA_TRANSCRIPT_TRACE'] = '1'
+        env['VENDETTA_ROUTER_TRACE'] = '300'
         tmux = ['tmux', '-S', str(sock)]
         home = temp / 'home'
         home.mkdir()
@@ -617,6 +620,12 @@ def main():
 
         def worker_log():
             return log.read_text(errors='replace')[-4000:]
+
+        def traced():
+            """The worker log's transcript and slow router lines, newest last."""
+            lines = [line for line in log.read_text(errors='replace').splitlines()
+                     if line.startswith(('transcript ', 'router tick'))]
+            return '\n'.join(lines[-60:])
 
         # Two omp stand-ins: one in the garden project, one in Chats.
         garden = owned_worker.git_repo(temp / 'garden')
@@ -732,7 +741,8 @@ def main():
                       'Working stayed after the turn ended')
         for name, (drawn, total) in (('Working', working), ('the reply', replied), ('the turn end', ended)):
             assert drawn <= LIVE_MS, f'{name} drew {drawn} ms after the app plugin sent it (limit {LIVE_MS} ms)'
-            assert total <= EVENT_MS, f'{name} drew {total} ms after the agent wrote it (limit {EVENT_MS} ms)'
+            assert total <= EVENT_MS, (f'{name} drew {total} ms after the agent wrote it (limit {EVENT_MS} ms)\n'
+                                       + traced())
         observer.client.close()
         # Read as it arrived, while the owner was in the message box of the open chat.
         pane.until(lambda text: any(re.match(r'^\s*\d \S Planner\b', line[:LIST_WIDTH])
