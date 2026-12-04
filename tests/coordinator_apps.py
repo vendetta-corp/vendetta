@@ -293,7 +293,8 @@ def main():
             try:
                 look.send({'type': 'hello', 'token': token})
                 return look.until(lambda f: f['type'] in ('snapshot', 'welcome'), 'a snapshot')
-            except (AssertionError, OSError):
+            # An app still starting may close a connection: not yet.
+            except (AssertionError, OSError, EOFError):
                 return None
             finally:
                 look.close()
