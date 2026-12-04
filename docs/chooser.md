@@ -150,13 +150,13 @@ not be told; the footer says why.
 | s | Schedules: a new one for the selection, or the selected schedule |
 | p / C | Personal tasks / their week calendar |
 | U | People; `a` on a row: its actions, as the app's People and Sharing |
-| Ctrl+g | [Chats](#chats): the chats as the apps show them; Ctrl+g again comes back |
+| Ctrl+g | [Chats](#chats): the chats as the apps show them; Ctrl+g again comes back, the open chat's agent selected |
 | o | The selected agent's chat, in Chats |
 | w, Alt+w | [Overview](overview.md#overview) |
 | , | Settings |
 | Alt+r / Alt+Shift+R | Mark the selected agent's chat / every chat as read |
 | v | Toggle the preview |
-| Shift+Enter, Alt+q | Type into the previewed terminal or write in the previewed chat / back to navigation |
+| Shift+Enter, Alt+q | Type into the previewed terminal or write in the previewed chat / back to navigation (in the chat's message box they start a new line and queue; Esc leaves it) |
 | Alt+v | The selected agent's chat or its terminal, in the preview |
 | Alt+arrows, V | Scroll the preview / follow its cursor again |
 | +, = / - / Space | Expand all / collapse all / toggle branch; Space on a manager folds or unfolds its team |
@@ -177,7 +177,7 @@ not be told; the footer says why.
 | b | Open the terminal's own chooser |
 | Alt+Shift+A | Select the Master agent |
 | ? | Help |
-| q, Ctrl+c | Quit |
+| q, Ctrl+c | Quit; Ctrl+c in a chat's message box with text clears it first |
 
 Hints count from the selected row (`relative_jumps`) and, by default, only select;
 press Enter to open (`confirm_jumps`). Hint letters skip command keys, so a hint
@@ -196,19 +196,24 @@ coordinator's app. If the app plugin is off or the worker is restarting, Chats
 says so and tries again every few seconds; Ctrl+r tries at once.
 
 Tab opens the next chat that needs you: a question or an approval first, then
-unread replies; Shift+Tab goes back. Type a number or Enter to open a chat, Enter again to write, Enter to send,
+unread replies; Shift+Tab goes back. Backspace or Alt+← opens the chat you had open
+before, so you can flip between two. After you press a key in the list, its order holds
+for a moment, so a number opens the chat it showed. Type a number or Enter to open a chat, Enter again to write, Enter to send,
 Ctrl+Enter to queue for after the turn; Q opens the chat's queue to edit, reorder,
 remove, or clear what waits, resume a stopped queue, and queue again what a restart
-dropped. `@` names another agent or an open task, as in the apps: the agent gets where to
+dropped. In an open chat a number picks a question card's option; Other / custom
+puts your answer in the message box under the question, and sending it gives the
+card's next step the keys. `@` names another agent or an open task, as in the apps: the agent gets where to
 find it. `@Photo 2` names the message's second attachment, a photo; removing one renumbers
 the rest. In a shared chat, `@` also offers its people: naming one makes the message a note
 that only they see, never the agent, with no attachments or reply. A draft stays with its chat, with its
 reply and what it names, across restarts too, and its row says "Draft:". Up in an empty message box brings back
-what you sent in that chat; Ctrl+z undoes, Ctrl+u at a line's start joins it to the
+what you sent in that chat; Esc drops a reply you started, then leaves the box; Ctrl+c clears
+the box, and Ctrl+c again with it empty quits; Ctrl+z undoes, Ctrl+u at a line's start joins it to the
 line above, Alt+e gives a long message the chat's full height, and Alt+Shift+E opens it in
 `$VISUAL` or `$EDITOR` (else `vi`), the chooser coming back once the editor quits. Agents in the switcher show their chat's unread replies beside their titles once Chats has connected. Ctrl+x interrupts a running turn or
 stops an idle agent, F2 renames, Delete deletes, Ctrl+o opens the agent's
-terminal pane (another worker's or a sandbox's agent: its screen, read-only, in the switcher), Alt+. lists the open chat's actions as the apps' menu does (pin, mute, keep, picture, managers, usage and context, team model and effort, restart, a plugin's items). Usage & context shows the agent's model, how full its context is, the session's tokens, and the plan's limits, read again every 10 seconds; `m` and `e` switch a running Claude or omp agent's model and effort, `r` reads it again, and `?` lists every key. Each plugin page beside the Overview has a letter, as in the web client's sidebar, unless a Chats key already uses it; `?` lists them, and names the key that holds a page's web letter. On the Overview, `g` then the letter opens it. `n` starts a new agent in the
+terminal pane (another worker's or a sandbox's agent: its screen, read-only, in the switcher), Alt+. lists the open chat's actions as the apps' menu does (pin, mute, keep, picture, managers, usage and context, team model and effort, restart, a plugin's items). Usage & context shows the agent's model, how full its context is, the session's tokens, and the plan's limits, read again every 10 seconds; `m` and `e` switch a running Claude or omp agent's model and effort, `r` reads it again, and `?` lists every key. Each plugin page beside the Overview has the letter the web client's sidebar gives it: `g` then that letter opens it, in Chats, the preview's chat, and on the Overview; `?` lists them. `n` starts a new agent in the
 selected project. `vendetta tui --chats`, or `start = "chats"` under `[tui]`,
 opens the chooser on Chats.
 
@@ -287,7 +292,8 @@ the screen its worker reads, once a second, labelled read-only. An agent in no
 terminal pane shows its chat, with a line saying why.
 
 **Alt+v** shows the selected agent's chat in the preview instead: its transcript and
-message box, as Chats draws them. Shift+Enter writes in it, Enter sends, Esc leaves
+message box, as Chats draws them. Shift+Enter writes in it, Enter sends, and in it
+Shift+Enter starts a new line and Alt+q queues, as in Chats. Esc leaves
 the message box and then the chat, Alt+arrows scroll it, and a digit answers a
 question's or approval's button while you are in it. Alt+v again shows the terminal.
 Its title row names the agent, its state, and where it runs; its keys show dim under
