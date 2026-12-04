@@ -172,8 +172,13 @@ listen = "{relay_socket}"
                   'and links as the parent\'s')
 
             # An agent on box: Claude through the coordinator's proxy, over box's link.
-            started = control.call('create_agent', {'provider': 'claude', 'place': HOST, 'cwd': '/home/agent'},
-                                   timeout=240)
+            # A worker that just linked may not have its terminal yet (#137).
+            def created():
+                frame = control.receive(control.send('create_agent', {
+                    'provider': 'claude', 'place': HOST, 'cwd': '/home/agent'}), 240)
+                assert 'tmux terminal is not running' in (frame.get('error') or '') or frame.get('error') is None, frame
+                return frame.get('result')
+            started = wait(created, 'box\'s terminal to take create_agent', timeout=90)
             agent = wait(lambda: next((a for a in control.call('list_agents')['agents']
                                        if (a.get('worker') or {}).get('name') == HOST and a['state'] == 'idle'),
                                       None), 'the agent on box to idle', timeout=240)
@@ -210,7 +215,9 @@ listen = "{relay_socket}"
             if vms.dir.exists():
                 print('inside the host:\n' + inside_host(vms, (
                     'systemctl list-units --no-legend "vendetta*"; ip -4 route; '
-                    'journalctl --no-pager -n 60 -u vendetta-enroll -u vendetta-worker -u vendetta-seed')))
+                    'journalctl --no-pager -n 30 -u vendetta-enroll -u vendetta-seed; '
+                    'journalctl --no-pager -n 80 _SYSTEMD_USER_UNIT=vendetta-worker.service | grep -v "is not installed"; '
+                    'ps -eo pid,user,args | grep -E "vendetta|tmux" | grep -v grep')))
             for name in ('coordinator', 'parent'):
                 log = scratch / f'{name}.log'
                 if log.exists():
