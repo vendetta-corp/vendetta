@@ -13,7 +13,7 @@ fn album_member(sequence: i64, destination: Destination) -> Incoming {
 
 fn quiet_album(router: &mut Router) {
     for album in &mut router.albums {
-        album.last = Instant::now() - Duration::from_secs(3);
+        album.last = Instant::now() - crate::router::album::QUIET - Duration::from_secs(1);
     }
 }
 
@@ -51,7 +51,8 @@ fn album_collection_reports_specific_document_time_and_binding_causes() {
             router.collect_album(&member).unwrap();
         }
         if boundary == "deadline" {
-            router.albums[0].first = Instant::now() - Duration::from_secs(11);
+            router.albums[0].first =
+                Instant::now() - crate::router::album::DEADLINE - Duration::from_secs(1);
         } else {
             quiet_album(&mut router);
         }
@@ -515,7 +516,8 @@ fn album_rejection_keeps_the_first_known_cause() {
             member.album_invalid = sequence == if invalid_first { 2 } else { 12 };
             router.collect_album(&member).unwrap();
         }
-        router.albums[0].first = Instant::now() - Duration::from_secs(11);
+        router.albums[0].first =
+            Instant::now() - crate::router::album::DEADLINE - Duration::from_secs(1);
         router.finish_albums().unwrap();
         let cause = if invalid_first {
             "member is invalid or unsupported"
@@ -666,7 +668,8 @@ fn album_failures_never_submit_siblings() {
         }
         router.tick().unwrap();
         if boundary == "deadline" {
-            router.albums[0].first = Instant::now() - Duration::from_secs(11);
+            router.albums[0].first =
+                Instant::now() - crate::router::album::DEADLINE - Duration::from_secs(1);
         } else {
             quiet_album(&mut router);
         }

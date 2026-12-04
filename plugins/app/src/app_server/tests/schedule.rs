@@ -127,12 +127,15 @@ fn tasks_are_structured_with_hashes_and_edits_go_through_the_hub_mutation() {
             .unwrap()
             .contains("expected_hash")
     );
-    assert_eq!(
-        calls.lock().unwrap().last().unwrap(),
-        &(
-            "service_call".to_owned(),
-            json!({"service": "tasks", "method": "task_mutate", "args": change})
-        )
+    // The connection's own calls (its `subscribe`) may come in between.
+    let mutate = (
+        "service_call".to_owned(),
+        json!({"service": "tasks", "method": "task_mutate", "args": change}),
+    );
+    assert!(
+        calls.lock().unwrap().contains(&mutate),
+        "{:?}",
+        calls.lock().unwrap()
     );
 
     complete.store(false, Ordering::Release);
