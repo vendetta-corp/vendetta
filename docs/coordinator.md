@@ -14,7 +14,8 @@ its own. Apps pair with the coordinator itself ([below](#pair-the-apps-with-it))
 
 Each worker is a [place](projects.md#where-agents-run) for your projects. To run
 sandboxes on another host without a Vendetta of its own there, use an
-[SSH host](sandboxes.md#on-another-host) instead.
+[SSH host](sandboxes.md#on-another-host) instead. A joined worker can also make
+[hosts](hosts.md) as VMs, each a worker that joins by itself.
 
 ## Set up a coordinator
 
@@ -141,6 +142,9 @@ A worker that joins again, after `leave` or `remove`, is the same worker: the co
 knows it by its identity key and gives it back its id and name, so the apps' chats of its
 agents are its own again, never doubled. While it is gone, its chats are not listed.
 
+A worker a [host](hosts.md) runs is marked as made by its parent worker: that worker
+alone can invite it and remove it, and `vendetta host destroy` does both.
+
 A worker's link reads `linked`, `linking`, `unreachable`, or `off` (no coordinator) in
 `vendetta coordinator status` on that worker (`--json` for the whole
 `coordinator_status`), with its URL and id, the Master's worker, and the jobs it holds. A worker that stops answering for 30 seconds reads `unreachable`
@@ -254,6 +258,9 @@ worker that has your login refreshes it, and every other worker takes the new to
 it: no worker's proxy needs a login of its own. Without this, each worker's Claude proxy
 uses only that worker's login.
 
+A worker a [host](hosts.md) runs is never given a synced credential: an approval for it is
+refused (`provisioned_host`). It uses the coordinator's proxies instead.
+
 On each worker a synced credential is `synced://synced/NAME`, read like any password
 manager's item: agents and sandboxes take it with `vendetta secret exec`, under the same
 grants and approvals, never as a file.
@@ -338,7 +345,7 @@ Telegram, Discord, forges, and the Personal Hub run on one worker at a time, the
 holding the job's lease ([Plugins](plugins.md#leases)). The Master's worker
 (`master_worker`, else the first enrolled) gets each job first; on the others the plugin
 reads `standby`. `vendetta coordinator workers --json` and `coordinator_status` show who
-holds what.
+holds what. A worker a [host](hosts.md) runs never holds one.
 
 - A worker that stops answering keeps its jobs for a minute; then another worker that
   runs the plugin takes them.

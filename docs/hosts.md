@@ -1,0 +1,49 @@
+# Hosts
+
+A worker joined to a [coordinator](coordinator.md) can make more hosts as VMs on its own
+machine. Each runs a Vendetta worker that joins the same coordinator by itself, so its
+agents show in the chooser, `vendetta agent`, and the apps like any worker's.
+
+| Kind | What it is |
+|---|---|
+| `vm` | A full VM (QEMU in your libvirt session). Runs agents and container sandboxes. |
+| `microvm` | A micro VM (Cloud Hypervisor) that starts in seconds. Runs agents only. |
+
+Both are rootless and need a writable `/dev/kvm` and `passt`. `vendetta host options`
+says which kinds this worker can make, and why one cannot.
+
+## Make one
+
+```sh
+vendetta host create lab --kind vm --cpus 4 --memory 8g --disk 40G --tag gpu
+```
+
+It prints each step: `image` (this install's host image, from CI as `-host` beside the
+sandbox image, or built with `vendetta sandbox image build --local`), `disks`, `boot`,
+`enroll`, and `linked`. The worker asks the coordinator for a single-use code for the new
+host and hands it to the VM inside its seed disk, never on a command line or in a log.
+The VM joins with it as `lab`, tagged `gpu`, and the create ends once it links (within 3
+minutes). Sizes default to `[vms]`'s ([sandboxes](sandboxes.md#in-a-vm)). One host is
+made at a time per worker.
+
+A made host takes Claude and git from the coordinator's [proxies](coordinator.md#claude-and-git-from-the-coordinator)
+over its link: nothing of your logins is copied into it. The coordinator never syncs a
+[credential](coordinator.md#synced-credentials) to it, never gives it a job that runs once,
+and refuses it making hosts of its own.
+
+## Manage them
+
+| Command | Does |
+|---|---|
+| `vendetta host list [--json]` | Hosts made here (kind, state, sizes, disk used, linked) and your `[hosts]` SSH hosts. |
+| `vendetta host start NAME` / `stop NAME` | A start waits until its worker links again. |
+| `vendetta host update NAME` | A new OS disk on this install's host image; its home disk (`/home`, the worker's state, its Podman store) stays. A running host is stopped and started again. Vendetta inside updates with the [fleet](coordinator.md#update-every-host). |
+| `vendetta host shell NAME [-- COMMAND]` | A root shell inside, through its guest agent. |
+| `vendetta host destroy NAME [--yes]` | Its worker leaves the coordinator, and its VM and every disk of it go. Refused while its agents run, naming them. |
+| `vendetta host options [--json]` | The kinds this worker can make, their default sizes, and the VM folder's budget. |
+| `vendetta vm prune` | Removes VM base images nothing uses, and says what the VM folder holds. |
+
+The apps make and manage hosts from the fleet list. Every host counts against
+`[vms] budget` and `min_free`.
+
+A micro VM host runs no sandboxes: its config says `[sandboxes] runtime = "none"`.

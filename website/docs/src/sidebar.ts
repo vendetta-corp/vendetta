@@ -76,6 +76,7 @@ export const groups: Group[] = [
       ["people", "People"],
       ["sandboxes", "Sandboxes"],
       ["coordinator", "Several hosts: coordinator"],
+      ["hosts", "Hosts as VMs"],
       ["project-file", "Project file"],
       ["configuration", "Configuration reference"],
       ["commands", "Command reference"],
