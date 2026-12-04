@@ -92,6 +92,18 @@ struct Prompt {
     typing: Typing,
 }
 
+/// A worker's refusal without its leading reason code (`sharing_unknown: `).
+fn sentence(message: &str) -> &str {
+    match message.split_once(": ") {
+        Some((code, rest))
+            if !code.is_empty() && code.chars().all(|c| c.is_ascii_lowercase() || c == '_') =>
+        {
+            rest
+        }
+        _ => message,
+    }
+}
+
 /// What a call's reply does.
 #[derive(Clone, Debug, PartialEq)]
 enum After {
@@ -111,6 +123,10 @@ enum After {
     Reread {
         to: String,
         kind: &'static str,
+        what: String,
+    },
+    /// A Sharing switch: refused, it flips back.
+    Switched {
         what: String,
     },
     /// A sandbox move refused as no git repository offers to make one.
@@ -342,11 +358,24 @@ impl Acting {
                     });
                     return;
                 }
-                self.notice = Some((message, true));
+                if let After::Switched { what } = &after
+                    && let Some((_, menu)) = &mut self.sharing
+                    && let Some(item) = menu
+                        .items
+                        .iter_mut()
+                        .find(|i| matches!(&i.value, Switch::Set(w, _) if w == what))
+                {
+                    item.checked = !item.checked;
+                    if let Switch::Set(_, on) = &mut item.value {
+                        *on = !*on;
+                    }
+                }
+                self.notice = Some((sentence(&message).to_owned(), true));
                 return;
             }
         };
         match after {
+            After::Switched { .. } => {}
             After::Done(text) => {
                 if !text.is_empty() {
                     self.notice = Some((text, false));
@@ -778,7 +807,7 @@ impl Acting {
             Switch::Set(what, on) => self.call(
                 "sharing_set",
                 json!({"to": to, "what": what, "on": on}),
-                After::Done(String::new()),
+                After::Switched { what },
             ),
             Switch::Locked(from) => {
                 self.notice = Some((format!("{from}: change it there."), true));
@@ -940,6 +969,10 @@ impl Acting {
                         let at = menu.selected;
                         if let Some(item) = menu.items.iter_mut().find(|i| i.value == switch) {
                             item.checked = !item.checked;
+                            // Pressed again, it sends the other way.
+                            if let Switch::Set(_, on) = &mut item.value {
+                                *on = !*on;
+                            }
                         }
                         menu.selected = at;
                     }
@@ -1496,6 +1529,35 @@ mod tests {
             (
                 "sharing_set".into(),
                 json!({"to": "person:ana", "what": "claude@own", "on": false})
+            )
+        );
+        // Pressed again, it turns back on.
+        t.press(KeyCode::Char('c'), &ana);
+        assert_eq!(
+            t.last(),
+            (
+                "sharing_set".into(),
+                json!({"to": "person:ana", "what": "claude@own", "on": true})
+            )
+        );
+        // Refused, it flips back and says why without the code: pressed
+        // again, it asks for on again.
+        t.acting.answer(
+            After::Switched {
+                what: "claude@own".into(),
+            },
+            Err("sharing_unknown: Claude is not yours to share now".into()),
+        );
+        assert_eq!(
+            t.acting.notice,
+            Some(("Claude is not yours to share now".into(), true))
+        );
+        t.press(KeyCode::Char('c'), &ana);
+        assert_eq!(
+            t.last(),
+            (
+                "sharing_set".into(),
+                json!({"to": "person:ana", "what": "claude@own", "on": true})
             )
         );
         // Claude's login from the coordinator.

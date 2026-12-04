@@ -18,7 +18,8 @@ and reaches the agent as its private copy, shows as its 📄 line, and Enter ope
 `VENDETTA_TUI_OPENER`, a 0600 copy fetched from the app. `/` filters the list by name and Esc
 clears it; F2 on the selected row renames the chat through the worker; Delete asks, is
 refused while the agent works, and once it is idle removes the chat and stops its agent.
-`?` shows the shortcuts and Ctrl+g goes back to the switcher. Beside the list with no chat
+Alt+. then Usage & context shows the agent's model, context, and tokens read
+through the worker, and m switches its model. `?` shows the shortcuts and Ctrl+g goes back to the switcher. Beside the list with no chat
 open, and in an empty chat, Chats says what to do.
 
 A second chooser with `--profile chats` (`preview.show = "chat"`, `exit_on_jump =
@@ -128,11 +129,15 @@ def append(record):
                 file.write(json.dumps(dict(type="session", version=3, id=session, timestamp=now(),
                                            cwd=os.getcwd())) + "\\n")
         with open(transcript, "a") as file:
-            file.write(json.dumps(record) + "\\n")
+            # Compact, as omp writes it: readers match `"role":"assistant"`.
+            file.write(json.dumps(record, separators=(",", ":")) + "\\n")
 def reply(text):
     turns[0] += 1
     append(dict(type="message", id=f"a{{turns[0]}}", timestamp=now(),
-                message=dict(role="assistant", content=[dict(type="text", text=text)], stopReason="stop")))
+                message=dict(role="assistant", content=[dict(type="text", text=text)], stopReason="stop",
+                             model="fixture-model", provider="anthropic",
+                             usage=dict(input=1200, output=3400, cacheRead=500, cacheWrite=0,
+                                        contextTokens=12345))))
 def says():
     trigger = temp / ("say-" + str(pid))
     while True:
@@ -784,6 +789,41 @@ def main():
         pane.shows('Answered: line one', description='The reply to the mention did not draw')
         print('PASS ↑ recalls the last message, Shift+Enter and Alt+Enter start a line under xterm-format keys, '
               'and @ names a chat whose reference reaches the agent')
+
+        # Usage & context, from the chat menu: what the agent's own records say,
+        # read through the worker (`agents info`), and a model switch sent to it.
+        pane.keys('Escape')
+        pane.until(lambda text: 'Esc close' in text, 'Esc did not leave the message box')
+        pane.keys('M-.')
+        menu = pane.shows('Usage & context…', description='Alt+. did not list Usage & context')
+        digit = next(re.search(r'\b(\d)\b', line).group(1) for line in menu.splitlines()
+                     if 'Usage & context…' in line)
+        pane.keys(digit)
+        usage = pane.until(lambda text: 'Usage & context' in text and '12.3k tokens in context' in text,
+                           'Usage did not show the context the agent recorded')
+        assert 'fixture-model' in usage and 'Claude' in usage and 'r refresh' in usage, usage
+        assert re.search(r'Responses\s+[1-9]', usage), usage
+        # omp changes its model live: m lists the suggested models and Other…, which types one.
+        assert 'm switch model' in usage, usage
+        pane.keys('m')
+        pane.shows('Other…', description='m did not list the models')
+        for _ in range(9):
+            pane.keys('Down')
+        pane.until(lambda text: '› Other…' in text, 'Down did not reach Other…')
+        pane.keys('Enter')
+        pane.shows('Switch model to', description='Other… did not ask for a model')
+        pane.type('fixture-two')
+        pane.keys('Enter')
+        # The worker's answer: what it runs on now, or once its turn ends.
+        pane.until(lambda text: 'Switch model to' not in text
+                   and re.search(r'Now on fixture-two|Switches to fixture-two', text),
+                   'The model switch got no answer')
+        pane.keys('Escape')
+        pane.until(lambda text: 'Usage & context' not in text, 'Esc did not close Usage')
+        pane.keys('Enter')
+        pane.until(lambda text: 'Enter to write' not in text, 'Enter did not return to the message box')
+        print('PASS Alt+. Usage & context reads the agent\'s model, context, and tokens through the worker, '
+              'and m sends a model switch it answers')
 
         # An unsent draft is kept: its row says so, it is in tui-drafts.json (0600), and it comes back.
         pane.type('half a thought')

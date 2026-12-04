@@ -126,7 +126,7 @@ note = "Add `--socket` for an owned-session animation check on the live server a
 run = "python3 tests/tmux_chats.py"
 paths = ["apps/tui/src/chat/**", "apps/tui/src/ui/chats.rs", "apps/tui/src/ui/chat_panel.rs", "apps/tui/src/config.rs", "apps/tui/src/keys.rs", "apps/tui/src/ui/event_loop.rs", "third_party/crossterm/**", "crates/kit/src/keymap.rs", "crates/chat-router/src/service.rs", "plugins/app/src/app_server/handle.rs", "plugins/app/src/app_server/agents.rs", "plugins/app/src/app_server/notes.rs", "plugins/app/src/app/queue.rs", "tests/tmux_chats.py"]
 before = ["itest"]
-note = "The chooser's Chats in an owned tmux server: pairs through the worker's service_call, lists, opens, sends, follows Working, a reply mid-turn, and the turn end within VENDETTA_TEST_TMUX_CHATS_LIVE_MS of the app frame and VENDETTA_TEST_TMUX_CHATS_EVENT_MS of the agent writing it, with the working clock counting up, queues while working, edits the queue (Q), recalls the last message, starts a new line with Shift+Enter and Alt+Enter under xterm-format keys, names a chat with @, keeps an unsent draft 0600, scrolls half a page on bound Ctrl+U and Ctrl+D, searches, renames, and deletes (refused while working); behind the real app plugin a stand-in worker's question, a multi-select card's ticks, approval, interrupt (Stopping until answered), a waiting message's Send now and Cancel, a send failed offline with Send again and Discard, a note to one person of a shared chat (add_person_note naming only them, no send_message), and a 300-message chat opened within VENDETTA_TEST_TMUX_CHATS_OPEN_MS and paged back with older; a `--profile` chooser with the agent's chat in the preview, Alt+v to its terminal, and exit_on_jump = false."
+note = "The chooser's Chats in an owned tmux server: pairs through the worker's service_call, lists, opens, sends, follows Working, a reply mid-turn, and the turn end within VENDETTA_TEST_TMUX_CHATS_LIVE_MS of the app frame and VENDETTA_TEST_TMUX_CHATS_EVENT_MS of the agent writing it, with the working clock counting up, queues while working, edits the queue (Q), recalls the last message, reads Usage & context and switches the model through it, starts a new line with Shift+Enter and Alt+Enter under xterm-format keys, names a chat with @, keeps an unsent draft 0600, scrolls half a page on bound Ctrl+U and Ctrl+D, searches, renames, and deletes (refused while working); behind the real app plugin a stand-in worker's question, a multi-select card's ticks, approval, interrupt (Stopping until answered), a waiting message's Send now and Cancel, a send failed offline with Send again and Discard, a note to one person of a shared chat (add_person_note naming only them, no send_message), and a 300-message chat opened within VENDETTA_TEST_TMUX_CHATS_OPEN_MS and paged back with older; a `--profile` chooser with the agent's chat in the preview, Alt+v to its terminal, and exit_on_jump = false."
 
 [[test]]
 run = "python3 tests/tmux_chats_fleet.py"
@@ -1077,6 +1077,12 @@ run = "python3 tests/sharing.py"
 paths = ["src/people/peers/**", "src/people/sharing/**", "src/people/connections.rs", "src/people/remote.rs", "src/claude_proxy.rs", "src/git_proxy.rs", "plugins/git-proxy/**"]
 before = ["itest", "sandbox"]
 needs = "Docker or Podman"
+
+[[test]]
+run = "python3 tests/tmux_people_actions.py"
+paths = ["apps/tui/src/people_ui.rs", "apps/tui/src/people_ui/**", "src/people/admin/**", "tests/tmux_people_actions.py"]
+before = ["itest"]
+note = "The chooser's People actions on an owned worker: adds a person through a real people add with stand-in systemctl and tailscale, renames them, turns Git sharing off, flips a refused switch back with its sentence, shows Connect's code, and removes them after refusing a wrong name."
 
 [[test]]
 run = "python3 tests/tmux_sharing.py"
