@@ -65,6 +65,18 @@ def runtime_folder(path):
     return path
 
 
+def systemctl_stand_in(folder):
+    """The variables that give provision-vm a stand-in `systemctl --user` for its boot unit:
+    the test's config folder is not the user manager's, and the real one stays untouched.
+    Each call is a line in `systemctl.log`."""
+    script = folder / 'systemctl'
+    script.write_text('#!/bin/sh\n'
+                      f'echo "$*" >> {folder / "systemctl.log"}\n'
+                      'case "$*" in *is-enabled*) echo disabled ;; esac\n')
+    script.chmod(0o755)
+    return {'VENDETTA_TEST_SYSTEMCTL': str(script)}
+
+
 def install(folder):
     """An install as install.sh lays it out, with the VM images' binaries built on the
     image's Debian (tests/vms_image.py): its `vendetta`."""
@@ -119,6 +131,7 @@ def main():
     env = dict(os.environ)
     for variable in ('TMUX', 'TMUX_PANE', 'VENDETTA_CONTROL_SOCKET', 'VENDETTA_CONFIG'):
         env.pop(variable, None)
+    env.update(systemctl_stand_in(scratch))
     env.update(XDG_STATE_HOME=str(scratch / 'state'), XDG_CONFIG_HOME=str(scratch / 'config'),
                XDG_RUNTIME_DIR=str(runtime_dir))
     tmux_socket = runtime_dir / 'tmux.sock'
@@ -170,6 +183,8 @@ listen = "{relay_socket}"
         clone = str(scratch / 'state/vendetta/sandboxes' / name / name)
         assert not Path(clone).exists(), 'the clone was made on this host'
         assert vms.inside(container, 'git', '-C', clone, 'log', '--format=%s').strip() == 'init'
+        if kind == 'vm':
+            assert 'enable vendetta-vms.service' in (scratch / 'systemctl.log').read_text()
         print(f'PASS project add --runtime {kind} makes the sandbox in a VM: the guest image built here, '
               'the clone made inside, nothing of this host mounted')
 
