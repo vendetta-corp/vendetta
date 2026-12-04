@@ -701,6 +701,21 @@ fn refresh(shared: &Shared, fetch: &HashSet<String>, all: bool) {
     }
 }
 
+/// `ui_keys`: the worker gives pages' letters clear of the letters a web
+/// client's keys bind; the contributions it then announces carry them.
+pub(crate) fn keys(shared: &Arc<Shared>, connection: u64, frame: wire::UiKeys) -> Result<()> {
+    ensure!(frame.taken.len() <= 64, "Too many keys");
+    spawn_reply(shared, connection, move |shared| {
+        let taken = json!({"taken": frame.taken});
+        if let Err(error) =
+            client(shared).and_then(|c| c.call_timeout("ui_page_keys", taken, READ_TIMEOUT))
+        {
+            eprintln!("The web's keys could not reach the worker: {error:#}");
+        }
+        Value::Null
+    })
+}
+
 /// Reads the contributions; announces them when they changed.
 fn contributions(shared: &Shared) -> Result<()> {
     let mut listed = client(shared)?.call_timeout("ui_contributions", json!({}), READ_TIMEOUT)?;

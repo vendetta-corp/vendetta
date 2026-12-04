@@ -2,7 +2,7 @@
 import { Keyboard, RotateCcw, Search } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import * as chat from "../kit/chatState";
-import { ACTIONS, type BindingId, FIXED, type Group, MAC, type NavEntry, type NavId, type Overrides, boundLetters, clash, conflicts, fromEvent, hint, label, match, navLetters, refusal, resolve, rowIndex, rowKey, warning } from "../kit/keymap";
+import { ACTIONS, type BindingId, FIXED, type Group, MAC, type NavEntry, type NavId, type Overrides, clash, conflicts, fromEvent, hint, label, match, refusal, resolve, rowIndex, rowKey, warning } from "../kit/keymap";
 import { stateLabel, type Topic } from "../kit/models";
 import { chatNextWaiting } from "../kit/rust";
 import { groupTitle } from "../kit/sharing";
@@ -10,7 +10,6 @@ import { arrange } from "../kit/support";
 import { type SwitcherEntry, chatVisit, projectVisit, rankSwitcher } from "../kit/switcher";
 import { above, foldTeams } from "../kit/teams";
 import { homeOf, slotted } from "../kit/ui";
-import { readLocal, writeLocal } from "../model/storage";
 import { store, useApp } from "../model/store";
 import { mediaOpen } from "../model/viewer";
 import { Button, ChatMark, Dialog, ProjectTile, ProviderIcon, SectionLabel, StateDot, Switch, cx, providerName } from "./common";
@@ -50,7 +49,7 @@ export function navEntries(): NavEntry[] {
   const home = homeOf(list, store.simple);
   return slotted(list, "nav", store.simple)
     .filter((c) => c !== home)
-    .map((c) => ({ id: navId(c.plugin, c.id), title: c.label, ...(c.key ? { key: c.key } : {}) }));
+    .map((c) => ({ id: navId(c.plugin, c.id), title: c.label, ...(c.letter ? { letter: c.letter } : {}) }));
 }
 
 export function navId(plugin: string, id: string): NavId {
@@ -62,12 +61,10 @@ let resolved: { overrides: Overrides; navs: string; keys: Map<BindingId, string[
 /** Each action's keys now, the plugins' screens' too: the owner's, else the defaults. */
 export function currentKeys(): Map<BindingId, string[]> {
   const navs = navEntries();
-  const signature = navs.map((n) => `${n.id}\u0000${n.title}\u0000${n.key ?? ""}`).join("\u0001");
+  const signature = navs.map((n) => `${n.id}\u0000${n.title}\u0000${n.letter ?? ""}`).join("\u0001");
   if (resolved && resolved.overrides === store.shortcuts && resolved.navs === signature) return resolved.keys;
-  // A plugin screen's letter is decided once on this device, and kept as more arrive.
-  const kept = readLocal<Record<string, string>>("navLetters", {});
-  const letters = navLetters(navs, boundLetters(store.shortcuts, MAC), kept);
-  if (Object.entries(letters).some(([id, l]) => kept[id] !== l)) writeLocal("navLetters", { ...kept, ...letters });
+  // A plugin screen's letter is the worker's, the same in every client.
+  const letters = Object.fromEntries(navs.flatMap((n) => (n.letter ? [[n.id, n.letter]] : [])));
   resolved = { overrides: store.shortcuts, navs: signature, keys: resolve(store.shortcuts, MAC, navs, letters) };
   return resolved.keys;
 }

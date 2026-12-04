@@ -1545,8 +1545,8 @@ fn g_then_a_plugin_pages_letter_opens_it_on_the_overview_as_in_chats() {
             contributions: Some(json!({"version": 1, "contributions": [
                 {"plugin": "dashboard", "id": "overview", "slot": "nav", "label": "Overview",
                     "home": true, "on": {"page": "overview"}},
-                {"plugin": "diff", "id": "diff", "slot": "nav", "label": "Diff", "on": {"page": "changes"}},
-                {"plugin": "resources", "id": "res", "slot": "nav", "label": "Resources", "key": "F",
+                {"plugin": "diff", "id": "diff", "slot": "nav", "label": "Diff", "letter": "g", "on": {"page": "changes"}},
+                {"plugin": "resources", "id": "res", "slot": "nav", "label": "Resources", "key": "F", "letter": "f",
                     "on": {"page": "resources"}},
             ]})),
             ..Read::default()
@@ -1556,7 +1556,7 @@ fn g_then_a_plugin_pages_letter_opens_it_on_the_overview_as_in_chats() {
     let letters = screen.nav_letters();
     assert_eq!(letters.len(), 2, "{letters:?}");
     let resources = letters.iter().find(|n| n.plugin == "resources").unwrap();
-    // The web's letter.
+    // The worker's letter.
     assert_eq!(resources.letter, 'f');
     press(&mut screen, KeyCode::Char('g'));
     press(&mut screen, KeyCode::Char(resources.letter));

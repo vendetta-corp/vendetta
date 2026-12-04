@@ -4,7 +4,8 @@ the real messaging and apps plugins over the repository's marketplace, a paired
 device over the app transport, and real OMP with an isolated configuration and
 an owned loopback model, whose bash tool runs `vendetta apps` as the agent.
 
-Checks: the `ui` frame lists the Apps nav entry, and the Apps page arrives with
+Checks: the `ui` frame lists the Apps nav entry with its letter, given again once
+the device's `ui_keys` take it, and the Apps page arrives with
 nothing in use and every official app; the agent's `vendetta apps use` adds the
 In use row by patch, its Open chat and its page_view carrying the chat's topic;
 the device opens the instance's page by name, fetches it, follows it, and hears
@@ -158,6 +159,17 @@ def main():
                                   timeout=30)
                 entry = next(c for c in ui['contributions'] if c['plugin'] == 'apps')
                 assert entry['slot'] == 'nav' and entry['label'] == 'Apps' and entry['on'] == {'page': 'apps'}, entry
+                # The worker's letter, the web's default; once a device's keys take it, the page gets another.
+                assert entry['letter'] == 'j', entry
+                device.send({'type': 'ui_keys', 'taken': ['j', 'm', 'n']})
+                moved = device.until(lambda f: seen.append(f) or f['type'] == 'ui' and any(
+                    c['plugin'] == 'apps' and c.get('letter') not in (None, 'j') for c in f['contributions']),
+                    'the Apps page given another letter', timeout=30)
+                letter = next(c for c in moved['contributions'] if c['plugin'] == 'apps')['letter']
+                assert letter not in ('j', 'm', 'n'), letter
+                assert json.loads((Path(env['XDG_STATE_HOME']) / 'vendetta/page-letters.json').read_text())[
+                    'letters']['nav:apps/apps'] == letter
+                print(f'PASS the Apps page has the worker\'s letter J, and {letter.upper()} once a device\'s keys take J')
 
                 device.send({'type': 'ui_open', 'request': 'open-apps', 'plugin': 'apps', 'page': 'apps'})
                 opened = device.until(lambda f: seen.append(f) or f['type'] == 'ui_page'

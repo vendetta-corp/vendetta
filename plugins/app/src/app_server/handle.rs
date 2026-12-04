@@ -705,6 +705,10 @@ pub(super) fn handle(
                 )?;
                 Ok(None)
             }
+            "ui_keys" => {
+                ui::keys(shared, connection, read_frame(value, "Invalid keys")?)?;
+                Ok(None)
+            }
             "ui_action" => {
                 ui::action(shared, connection, read_frame(value, "Invalid action")?)?;
                 Ok(None)

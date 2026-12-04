@@ -1028,10 +1028,23 @@ fn serve_connection(
                     }
                     Ok(serde_json::to_value(vendetta_protocol::rpc::ui::Done {})?)
                 })(),
+                "ui_page_keys" => (|| -> Result<Value> {
+                    ui_plugin("ui_page_keys")?;
+                    let args: vendetta_protocol::rpc::ui::UiPageKeys =
+                        serde_json::from_value(params)?;
+                    if crate::plugins::page_letters::set_taken(args.taken.into_iter().collect())? {
+                        hub.lock().unwrap().publish(&Event::Ui {
+                            plugin: vendetta_plugins::ui::WORKER.to_owned(),
+                        });
+                    }
+                    Ok(serde_json::to_value(vendetta_protocol::rpc::ui::Done {})?)
+                })(),
                 "ui_contributions" => (|| -> Result<Value> {
                     let _: vendetta_protocol::rpc::ui::UiContributions =
                         serde_json::from_value(params)?;
-                    Ok(serde_json::to_value(vendetta_plugins::ui::contributions())?)
+                    let mut list = vendetta_plugins::ui::contributions();
+                    crate::plugins::page_letters::give(&mut list);
+                    Ok(serde_json::to_value(list)?)
                 })(),
                 // A refusal answers the call; the connection keeps serving.
                 "ui_page" => (|| -> Result<Value> {

@@ -90,6 +90,22 @@ test.describe("on a computer", () => {
     await expect(page).toHaveURL(/#\/topic\/master$/);
   });
 
+  test("the letters the keys bind reach the worker, which gives pages theirs", async ({ page }) => {
+    const sent = sentFrames(page, ["ui_keys"]);
+    await open(page, "#/settings");
+    const taken = () => (sent.at(-1)?.taken ?? []) as string[];
+    // M is the Master's; F is the Resources page's letter, the worker's to give.
+    await expect.poll(taken).toContain("m");
+    expect(taken()).not.toContain("f");
+    const master = page.getByRole("region", { name: "Shortcuts" }).locator('[data-action="master"]');
+    await master.getByRole("button", { name: "Change Master" }).click();
+    await page.keyboard.press("Alt+m");
+    await expect(master).toContainText("Alt M");
+    await expect.poll(taken).not.toContain("m");
+    await master.getByRole("button", { name: "Reset Master" }).click();
+    await expect.poll(taken).toContain("m");
+  });
+
   test("a shortcut rebound in Settings works at once, keeps after a reload, and refuses clashes", async ({ page }) => {
     await open(page, "#/settings");
     const panel = page.getByRole("region", { name: "Shortcuts" });

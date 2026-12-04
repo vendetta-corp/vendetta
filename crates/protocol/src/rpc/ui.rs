@@ -14,6 +14,7 @@ pub(crate) fn schemas() -> Vec<Typed> {
         typed::<UiSetPage>(),
         typed::<UiRemovePage>(),
         typed::<UiContributions>(),
+        typed::<UiPageKeys>(),
         typed::<UiPage>(),
         typed::<UiCall>(),
         typed::<UiTake>(),
@@ -111,6 +112,10 @@ pub struct Contribution {
     /// A nav contribution's key: one lowercase letter.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
+    /// A page's letter in every client, the worker's to give (its plugin's
+    /// `key` when free): one lowercase letter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub letter: Option<String>,
     /// A nav contribution the apps open first.
     #[serde(default, skip_serializing_if = "off")]
     pub home: bool,
@@ -185,6 +190,16 @@ request!(UiRemovePage = "ui_remove_page" => Done);
 pub struct UiContributions {}
 
 request!(UiContributions = "ui_contributions" => ContributionList);
+
+/// The bare letters the owner's keys bind in a client that rebinds them (the
+/// web's), which pages' letters keep clear of; a plugin's call.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UiPageKeys {
+    pub taken: Vec<String>,
+}
+
+request!(UiPageKeys = "ui_page_keys" => Done);
 
 /// What [`UiContributions`] answers: by slot, order, plugin, and id.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]

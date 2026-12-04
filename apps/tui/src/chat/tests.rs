@@ -1629,11 +1629,11 @@ fn g_then_a_plugin_pages_letter_opens_it_and_help_lists_it() {
     let mut view = view(&fixture("sync.json")[..1]);
     view.model.apply(Incoming::Frame(json!({"type": "ui", "version": 1, "contributions": [
         {"plugin": "dashboard", "id": "board", "slot": "nav", "label": "Board", "home": true, "on": {"page": "board"}},
-        {"plugin": "resources", "id": "res", "slot": "nav", "label": "Resources", "key": "F", "on": {"page": "resources"}},
+        {"plugin": "resources", "id": "res", "slot": "nav", "label": "Resources", "key": "F", "letter": "f", "on": {"page": "resources"}},
     ]})));
     let navs = view.nav_letters();
     assert_eq!(navs.len(), 1, "{navs:?}");
-    // The web's letter, though `f` alone finds in the chat here.
+    // The worker's letter, though `f` alone finds in the chat here.
     assert_eq!(navs[0].letter, 'f');
     assert!(matches!(
         press(&mut view, KeyCode::Char('g')),

@@ -54,11 +54,9 @@ read-only screen and chat).
   Usage & context (`usage.rs`) reads `agents info` at once and every 10 s while it shows
   (`Model::infos`, a read never a toast), and offers `set_choice` where the harness has
   `changes_model_live` and the chat is neither ended, shared, nor a sandbox's.
-- A plugin page's letter (`nav.rs`) is the web's: the kit's `nav_letters` over the web's
-  default keys (`bound_letters`), so every client gives a page the same letter (owner,
-  2026-12-04). `g` then the letter opens it, in Chats (`goToPage`), the preview's chat,
-  and the Overview (`go_to_page`). Kept in the chooser's remembered choices
-  (`page_letters`); detached tests never write it.
+- A plugin page's letter (`nav.rs`) is the `letter` the worker gives its contribution
+  (`docs/dev/plugin-ui.md`), the same on every client. `g` then the letter opens it, in
+  Chats (`goToPage`), the preview's chat, and the Overview (`go_to_page`).
 - The list holds its rows' order for `HOLD` after a key in it (`relist`), so a digit
   opens the chat it showed; added or removed chats list at once. Back opens the chat
   open before (`previous_chat`). Ctrl+g hands the switcher the open chat's agent to

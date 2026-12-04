@@ -4,6 +4,7 @@
 //! repository (`install`).
 
 pub(crate) mod install;
+pub(crate) mod page_letters;
 pub(crate) mod tailnet;
 
 use crate::config::Config;
