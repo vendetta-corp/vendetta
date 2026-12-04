@@ -138,6 +138,10 @@ Rust with tests, never into `apps/tui`; only drawing and keys are the chooser's 
   needing the owner by `waiting::next`, over every chat of the layout whatever the search
   shows: a question or approval, then an unread finished turn, then any unread; never a
   muted chat's unread. With none, "Nothing else needs you."
+- Alt+. (the kit's `chatActions`, `chat_actions.rs`) lists the open chat's actions in
+  `vendetta_kit::chat_menu` order, then the plugins' `chat_menu` items (`ui` frames, read
+  before the chat engine, which drops them); voice, pictures, pins, and the managers picker
+  are left out. Team model & effort opens the switcher's dialog for a pane agent here.
 - Ctrl+o opens an agent in one of this machine's terminals; one in a sandbox, shared, or
   on another worker shows in the switcher, selected, its screen read-only in the preview;
   one in no pane anywhere says where it runs.

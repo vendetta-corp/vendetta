@@ -44,6 +44,8 @@ pub(crate) enum ChatAction {
     MarkRead,
     SendDraft,
     CloseChat,
+    /// The open chat's actions menu.
+    ChatActions,
     CheatSheet,
     // The terminal's own.
     /// Flip between the switcher and Chats.
@@ -134,6 +136,7 @@ const KIT: &[(ActionId, ChatAction)] = &[
     (ActionId::MarkRead, MarkRead),
     (ActionId::SendDraft, SendDraft),
     (ActionId::CloseChat, CloseChat),
+    (ActionId::ChatActions, ChatActions),
     (ActionId::CheatSheet, CheatSheet),
 ];
 

@@ -316,6 +316,16 @@ impl ChatView {
         if let Some(menu) = &self.menu {
             actions::draw(frame, area, menu);
         }
+        if let Some(menu) = &self.chat_menu {
+            let labels: Vec<&str> = menu.entries.iter().map(|e| e.label.as_str()).collect();
+            actions::draw_list(
+                frame,
+                area,
+                "This chat · 1–9 or ↑↓ Enter · Esc closes",
+                &labels,
+                menu.at,
+            );
+        }
     }
 
     pub(super) fn draw_reader(&mut self, frame: &mut Frame, area: Rect) {

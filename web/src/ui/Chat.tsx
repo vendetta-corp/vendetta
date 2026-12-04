@@ -11,6 +11,8 @@ import { groupPlaces } from "../kit/approval";
 import { canShare, shareText } from "./share";
 import { store, useApp, type Outgoing } from "../model/store";
 import { ApprovalBanner, ConnectionBanner, Dots, FindBar, ListenBar, QueueBar, WorkingBar } from "./Bars";
+import { belowButton } from "../kit/press";
+import { useShortcut } from "./shortcuts";
 import { Button, ChatMark, Chip, LimitedWords, StateGlyph, type Confirmation, type MenuItem, ConfirmDialog, DeclaredMark, DeletesIn, Dialog, Empty, SandboxMark, Menu, ProviderIcon, reloadWords, Spinner, StaleFor, UnreadBadge, TeamTags, WorkerMark, cx, separator, useMenu } from "./common";
 import { Composer, ComposerModes, prepareFiles } from "./Composer";
 import { Markdown, StyledText, ToolLine } from "./Markdown";
@@ -254,6 +256,17 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
   // Until then, a size change is a row the reader opened or closed.
   const held = useRef(0);
   const menu = useMenu();
+  // Alt+.: this chat's actions, under its More button, ↑↓ and Enter to pick.
+  useShortcut(
+    "chatActions",
+    () => {
+      if (menu.open) return menu.close();
+      const more = document.querySelector<HTMLElement>(".chat__head button[aria-label='More']");
+      if (!more) return false;
+      menu.openAt(belowButton(more.getBoundingClientRect()));
+    },
+    !!topic,
+  );
   /** What a reference asked this chat to show, and the reply it showed, highlighted a moment. */
   const focus = useApp((s) => (topic && s.focus?.topic === topic ? s.focus : undefined));
   const focused = useRef(0);

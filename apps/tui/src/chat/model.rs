@@ -67,6 +67,10 @@ pub(crate) enum Pending {
     People(String),
     /// A note to a shared chat's people.
     Note(String),
+    /// One of the chat menu's agent actions; the toast once done.
+    Agent(String, String),
+    /// A plugin's item in the chat menu: the chat, the plugin.
+    Plugin(String, String),
 }
 
 struct Request {
@@ -95,6 +99,10 @@ pub(crate) struct Model {
     pub chats: HashMap<String, ChatUi>,
     /// The open tasks the @ menu offers: ID, title, project.
     pub tasks: Vec<(String, String, String)>,
+    /// The plugins' contributions, as the last `ui` frame listed them.
+    pub contributions: Vec<Value>,
+    /// A plugin page an action's result asked to open: plugin, page.
+    pub follow: Option<(String, String)>,
     tasks_asked: bool,
     /// Each chat's slash commands, as `agents commands` listed them.
     pub commands: HashMap<String, Vec<(String, String)>>,
@@ -165,6 +173,8 @@ impl Model {
             people: HashMap::new(),
             notes_sent: Vec::new(),
             tasks: Vec::new(),
+            contributions: Vec::new(),
+            follow: None,
             tasks_asked: false,
             outbox: Vec::new(),
             toast: None,
@@ -353,6 +363,11 @@ impl Model {
     }
 
     fn frame(&mut self, frame: &Value) -> Changed {
+        // The plugins' contributions and their actions' replies are the
+        // app's, not the chat engine's.
+        if matches!(frame["type"].as_str(), Some("ui" | "ui_action_result")) {
+            return self.passed(frame);
+        }
         let effects = self.chat.apply(frame);
         let mut changed = self.changes();
         let events: Vec<&Value> = if frame["type"] == "events" {
@@ -369,6 +384,11 @@ impl Model {
         // Not every event reaches the engine's effects: the lost sends and
         // upload statuses come as they are.
         for event in &events {
+            if frame["type"] == "events"
+                && matches!(event["type"].as_str(), Some("ui" | "ui_action_result"))
+            {
+                changed.merge(self.passed(event));
+            }
             if event["type"] == "lost" {
                 self.send_lost(event);
                 changed.open = true;
@@ -478,6 +498,23 @@ impl Model {
     /// A frame the engine leaves to the app: results, toasts, refusals.
     fn passed(&mut self, frame: &Value) -> Changed {
         match frame["type"].as_str().unwrap_or_default() {
+            "ui" => {
+                self.contributions = frame["contributions"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
+            }
+            "ui_action_result" => {
+                let Some(id) = frame["request"].as_str().map(str::to_owned) else {
+                    return Changed::default();
+                };
+                let outcome = if frame["ok"] == false {
+                    Err(failure(frame))
+                } else {
+                    Ok(frame.clone())
+                };
+                return self.settle(&id, outcome);
+            }
             "toast" => {
                 if let Some(text) = frame["text"].as_str() {
                     self.toast = Some((text.to_owned(), frame["warning"] == true));
@@ -614,6 +651,20 @@ impl Model {
                 self.people.insert(topic.clone(), Vec::new());
             }
             (Pending::Note(topic), Ok(_)) => self.notes_sent.push(topic.clone()),
+            (Pending::Agent(_, done), Ok(_)) => {
+                if !done.is_empty() {
+                    self.toast = Some((done.clone(), false));
+                }
+            }
+            (Pending::Plugin(_, plugin), Ok(result)) => {
+                if let Some(notice) = result["notice"].as_str().filter(|n| !n.is_empty()) {
+                    self.toast = Some((notice.to_owned(), false));
+                }
+                // A page it asks to show opens on the Overview.
+                if let Some(page) = result["on"]["page"].as_str() {
+                    self.follow = Some((plugin.clone(), page.to_owned()));
+                }
+            }
             (_, Err(message)) => self.toast = Some((message, true)),
         }
         let topic = topic_of(&request.kind);
@@ -755,6 +806,25 @@ impl Model {
             Pending::Interrupt(topic.to_owned()),
             json!({"type": "agents", "action": "interrupt", "args": {"topic": topic}}),
             true,
+        );
+    }
+
+    /// One of the chat menu's agent actions, as the apps send it: `done` is
+    /// the toast once it is.
+    pub(crate) fn agent_action(&mut self, topic: &str, action: &str, args: Value, done: &str) {
+        self.request(
+            Pending::Agent(topic.to_owned(), done.to_owned()),
+            json!({"type": "agents", "action": action, "args": args}),
+            false,
+        );
+    }
+
+    /// A plugin's `chat_menu` item, for this chat.
+    pub(crate) fn plugin_action(&mut self, topic: &str, plugin: &str, node: &str) {
+        self.request(
+            Pending::Plugin(topic.to_owned(), plugin.to_owned()),
+            json!({"type": "ui_action", "plugin": plugin, "node": node, "context": {"topic": topic}}),
+            false,
         );
     }
 
@@ -952,7 +1022,9 @@ fn topic_of(kind: &Pending) -> String {
         | Pending::Interrupt(t)
         | Pending::Queue(t)
         | Pending::People(t)
-        | Pending::Note(t) => t.clone(),
+        | Pending::Note(t)
+        | Pending::Agent(t, _)
+        | Pending::Plugin(t, _) => t.clone(),
     }
 }
 

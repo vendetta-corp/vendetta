@@ -350,6 +350,10 @@ pub fn run(
             app.poll_screens();
             if let Some(chats) = app.chats.as_mut() {
                 chats.poll();
+                // A plugin's chat menu item asked to show its page.
+                if let Some((plugin, page)) = chats.take_follow() {
+                    app.open_plugin_page(&plugin, &page, &terminals);
+                }
             }
             if let Some(ranges) = icons_checked.as_ref().and_then(|r| r.try_recv().ok())
                 && ranges != app.icons.ranges()
