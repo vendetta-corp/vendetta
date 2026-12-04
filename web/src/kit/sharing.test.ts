@@ -162,7 +162,7 @@ describe("events", () => {
     expect(effects).toEqual([{ type: "result", result: { request: "r1", ok: false, value: null, message: "Only sandbox projects can be shared", uncertain: false, reason: "not_sandbox" } }]);
     const [, done] = chat.apply(chat.emptyState(), { type: "people_result", request: "r2", action: "list", ok: true, value: { people: [] } });
     expect(done[0]).toMatchObject({ type: "result", result: { ok: true, value: { people: [] } } });
-    for (const type of ["projects_result"]) expect(chat.apply(chat.emptyState(), { type, request: "r", ok: true, value: {} })[1]).toHaveLength(1);
+    for (const type of ["projects_result", "hosts_result"]) expect(chat.apply(chat.emptyState(), { type, request: "r", ok: true, value: {} })[1]).toHaveLength(1);
   });
 });
 

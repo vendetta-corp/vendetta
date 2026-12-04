@@ -549,6 +549,7 @@ impl Chat {
             | "people_result"
             | "sharing_result"
             | "projects_result"
+            | "hosts_result"
             | "shares_result"
             | "notes_result"
             | "jobs_result"

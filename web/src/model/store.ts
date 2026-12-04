@@ -45,12 +45,14 @@ import { BlobCache, base64ToBlob, blobToBase64, credentials, draftAttachments, d
 import { Subtitles } from "./subtitles";
 import { UploadFailed, UploadStopped, VideoUploads, uploads as uploaded } from "./upload";
 import { type KeptVoice, boundKept } from "../kit/voice";
-import { repeatsEnded, type SandboxHost, type SandboxProject } from "../kit/sharing";
+import { repeatsEnded, type Job, type SandboxHost, type SandboxProject } from "../kit/sharing";
 import { BUSY_RETRY_MS, isRead } from "../kit/retry";
 import { AgentsSlice } from "./slices/agents";
 import { PagesSlice } from "./slices/pages";
 import { SchedulesSlice } from "./slices/schedules";
 import { SharingSlice } from "./slices/sharing";
+import { HostsSlice } from "./slices/hosts";
+import type { SandboxRuntimes, WorkerHosts } from "../kit/hosts";
 import type { Overview } from "../kit/people";
 import { type UiHeld, UiSlice } from "./slices/ui";
 import { draftAfter } from "../kit/forward";
@@ -72,6 +74,8 @@ export type Route =
   | { kind: "history" }
   | { kind: "settings"; section?: "connections" | "shortcuts" }
   | { kind: "people"; person?: string; project?: string; owner?: string }
+  /** Hosts made as VMs; one by its worker's name (`""`: the one the app is relayed through) and its name. */
+  | { kind: "hosts"; worker?: string; host?: string }
   | { kind: "items"; plugin: string; page: string }
   /** A pages-folder page by name in the viewer with its chat; `preview`: sending and saving off, no chat. */
   | { kind: "page_view"; page: string; preview?: boolean; topic?: string }
@@ -103,6 +107,9 @@ export function routePath(route: Route): string {
       return route.project ? `schedules/${encodeURIComponent(route.project)}/${encodeURIComponent(route.id)}` : `schedule/${encodeURIComponent(route.id)}`;
     case "settings":
       return route.section ?? "settings";
+    case "hosts":
+      // `hosts`, `hosts/_/NAME` (the relayed-through worker's), `hosts/WORKER/NAME`.
+      return route.host ? `hosts/${route.worker ? encodeURIComponent(route.worker) : "_"}/${encodeURIComponent(route.host)}` : "hosts";
     case "items":
       return `items/${encodeURIComponent(route.plugin)}/${encodeURIComponent(route.page)}`;
     case "plugin":
@@ -120,7 +127,7 @@ export function routePath(route: Route): string {
 }
 
 /** Routes an app link names: `vendetta://<route>` as iOS takes them, the voice links, and items. */
-const LINK_ROUTES = new Set(["topic", "root", "project", "tasks", "task", "schedules", "schedule", "settings", "people", "connections", "items", "overview", "voice", "shortcuts"]);
+const LINK_ROUTES = new Set(["topic", "root", "project", "tasks", "task", "schedules", "schedule", "settings", "people", "hosts", "connections", "items", "overview", "voice", "shortcuts"]);
 
 /** This client's own address for a `vendetta://` link to one of its screens; nothing for any other link. */
 export function appLink(href: string): string | undefined {
@@ -172,6 +179,10 @@ export function parseRoute(hash: string): Route {
     }
     case "settings":
       return { kind: "settings" };
+    case "hosts": {
+      const [worker, host] = rest.map(decodeURIComponent);
+      return host ? { kind: "hosts", worker: worker === "_" ? "" : worker, host } : { kind: "hosts" };
+    }
     case "connections":
     case "shortcuts":
       return { kind: "settings", section: head };
@@ -523,6 +534,15 @@ export class AppStore {
   /** The hosts a new sandbox project can run on, by person as `sandboxes` ("" for one's own); none for a person. */
   sandboxHosts: Readonly<Record<string, SandboxHost[]>> = {};
   sandboxesError?: string;
+  /** What a new sandbox project can run on here, as last read. */
+  runtimes?: SandboxRuntimes;
+  /** The coordinator's workers, as its last `workers` named them; none without one. */
+  workerList: readonly WorkerAddress[] = [];
+  /** Each worker's options and made hosts, the relayed-through one first. */
+  hostWorkers: readonly WorkerHosts[] = [];
+  hostsLoading = false;
+  /** Jobs on other workers, by id, as `jobs list {at}` last read them. */
+  remoteJobs: Readonly<Record<string, Job>> = {};
   /** Sharing and people requests waiting on Vendetta, by a key naming what they act on. */
   sharingBusy: ReadonlySet<string> = new Set();
   /** Plugin actions waiting on their plugin, by `uiBusyKey`. */
@@ -1014,7 +1034,10 @@ export class AppStore {
         this.changed();
       },
       // A worker linked or dropped off: its chats' rows and screens read it.
-      onWorkers: () => this.changed(),
+      onWorkers: (workers) => {
+        this.workerList = workers;
+        this.changed();
+      },
       credentials: creds,
       resume: () => ({ epoch: this.state.epoch, seq: this.state.seq }),
       known: () => chat.knownKeys(this.state),
@@ -2704,8 +2727,8 @@ export class AppStore {
 }
 
 // Each domain's actions live in a slice file; the store is one object with all of them.
-export interface AppStore extends AgentsSlice, PagesSlice, SchedulesSlice, SharingSlice, UiSlice {}
-for (const slice of [AgentsSlice, PagesSlice, SchedulesSlice, SharingSlice, UiSlice]) {
+export interface AppStore extends AgentsSlice, PagesSlice, SchedulesSlice, SharingSlice, HostsSlice, UiSlice {}
+for (const slice of [AgentsSlice, PagesSlice, SchedulesSlice, SharingSlice, HostsSlice, UiSlice]) {
   for (const name of Object.getOwnPropertyNames(slice.prototype)) {
     if (name !== "constructor") Object.defineProperty(AppStore.prototype, name, Object.getOwnPropertyDescriptor(slice.prototype, name)!);
   }

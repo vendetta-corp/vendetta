@@ -18,6 +18,7 @@ import { PageScreen } from "./ui/PageScreen";
 import { PinScreen } from "./ui/HomePins";
 import { Pairing, Settings } from "./ui/Settings";
 import { PeopleScreen } from "./ui/People";
+import { HostsScreen } from "./ui/Hosts";
 import { ProviderItems } from "./ui/Connections";
 import { Sidebar } from "./ui/Sidebar";
 import { Tasks } from "./ui/Tasks";
@@ -154,6 +155,10 @@ export function App() {
         ? { href: "#/people", label: "Sharing" }
         : backToSharing
           ? { href: "#/people", label: "Sharing" }
+        : route.kind === "hosts"
+          ? route.host
+            ? { href: "#/hosts", label: "Hosts" }
+            : { href: "#/settings", label: "Settings" }
         : backToSettings
           ? { href: "#/settings", label: "Settings" }
           : route.kind === "page_view" && pageViewFrom
@@ -201,6 +206,9 @@ export function App() {
       break;
     case "settings":
       screen = <Settings key={route.section ?? ""} section={route.section} />;
+      break;
+    case "hosts":
+      screen = <HostsScreen worker={route.worker} host={route.host} />;
       break;
     case "people":
       screen = <PeopleScreen view={route.project ? { project: route.project, owner: route.owner } : { person: route.person }} />;

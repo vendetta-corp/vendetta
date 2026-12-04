@@ -401,3 +401,81 @@
   margin-right: 5px;
   vertical-align: -1px;
 }
+
+/* MARK: Stepper (iOS's Stepper): the label, the figure in mono, − and + */
+
+.stepper {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-height: 40px;
+  border-bottom: var(--rule-hair) solid var(--q-rule);
+}
+.stepper__label {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--text-sm);
+}
+.stepper__value {
+  font: 400 var(--text-sm) / 1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  min-width: 5ch;
+  text-align: right;
+}
+.stepper__buttons {
+  display: inline-flex;
+  padding: 2px;
+  gap: var(--space-3xs);
+  border-radius: var(--radius-control);
+  background: var(--color-paper-2);
+  box-shadow: inset 0 0 0 var(--rule-hair) var(--color-rule);
+}
+.stepper__button {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  width: 32px;
+  height: 26px;
+  border-radius: calc(var(--radius-control) - 2px);
+  font-size: var(--text-lg);
+  line-height: 1;
+}
+.stepper__button:hover:not(:disabled) {
+  background: var(--color-paper);
+}
+.stepper__button:disabled {
+  opacity: 0.35;
+}
+
+/* MARK: Hosts (Settings → Fleet → Hosts) */
+
+.host-page {
+  padding: var(--space-md) var(--q-gutter) var(--space-xl);
+  max-width: 720px;
+}
+.hosts-section + .hosts-section {
+  margin-top: var(--space-lg);
+}
+.hosts-note {
+  padding: var(--space-xs) 0;
+  font-size: var(--text-sm);
+  color: var(--q-muted);
+}
+.host-sizes {
+  font: 400 var(--text-xs) / 1.3 var(--font-mono);
+  color: var(--q-muted);
+}
+.host-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  margin-top: var(--space-md);
+}
+.host-busy__agents {
+  margin: var(--space-xs) 0;
+  padding-left: var(--space-lg);
+}
+.vm-footer {
+  display: grid;
+  gap: var(--space-3xs);
+}
