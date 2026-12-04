@@ -614,3 +614,79 @@ fn a_run_without_network_has_no_nic_and_binds_are_refused() {
     .unwrap_err();
     assert!(error.to_string().starts_with("not_supported"), "{error}");
 }
+
+/// A stand-in image runtime: records each argv in `images.calls`, and
+/// answers `image inspect` with the id `sha256:abc`.
+fn stand_in_images(folder: &Path) -> PathBuf {
+    let script = folder.join("podman");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> {dir}/images.calls\n\
+             case \"$*\" in\n\
+             'image inspect'*) echo sha256:abc ;;\n\
+             esac\n",
+            dir = folder.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    script
+}
+
+#[test]
+fn volumes_and_images_a_vm_uses_are_kept() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().join("vms");
+    let layout = Layout::new(&root);
+    machine(&root, "vendetta-groceries", Kind::Sandbox)
+        .write(&layout, "vendetta-groceries")
+        .unwrap();
+    let provisioner = CloudHypervisor {
+        tools: Some(tools(folder.path())),
+    };
+    let images = stand_in_images(folder.path());
+    let settings =
+        json!({"dir": root.display().to_string(), "images": images.display().to_string()});
+    let call = |request| {
+        provisioner.call(Call {
+            request,
+            program: None,
+            settings: Some(settings.clone()),
+            deadline_ms: 5_000,
+        })
+    };
+    let error = call(Request::VolumeRemove {
+        name: "vendetta-groceries-claude".into(),
+    })
+    .unwrap_err()
+    .to_string();
+    assert_eq!(
+        error,
+        "Volume vendetta-groceries-claude is in use by vendetta-groceries"
+    );
+    let error = call(Request::ImageRemove {
+        reference: "vendetta-sandbox:latest".into(),
+    })
+    .unwrap_err()
+    .to_string();
+    assert_eq!(
+        error,
+        "vendetta-sandbox:latest is in use by vendetta-groceries"
+    );
+    let removed = |calls: &str| calls.lines().any(|line| line.starts_with("image rm"));
+    let calls = std::fs::read_to_string(folder.path().join("images.calls")).unwrap();
+    assert!(!removed(&calls), "{calls}");
+
+    call(Request::VolumeRemove {
+        name: "vendetta-other-claude".into(),
+    })
+    .unwrap();
+    std::fs::remove_file(layout.disks("vendetta-groceries").join(machine::RECORD)).unwrap();
+    call(Request::ImageRemove {
+        reference: "vendetta-sandbox:latest".into(),
+    })
+    .unwrap();
+    let calls = std::fs::read_to_string(folder.path().join("images.calls")).unwrap();
+    assert!(removed(&calls), "{calls}");
+}
