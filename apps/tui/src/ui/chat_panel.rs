@@ -127,7 +127,9 @@ impl App {
             crossterm::event::KeyModifiers::CONTROL | crossterm::event::KeyModifiers::ALT,
         );
         match action {
-            Some(Action::PreviewExit | Action::PreviewEnter) => {
+            // In the message box they are Chats' keys (a new line, queue);
+            // Esc leaves it.
+            Some(Action::PreviewExit | Action::PreviewEnter) if !chats.typing() => {
                 self.chat_typing = false;
                 return Ok(None);
             }
@@ -135,6 +137,7 @@ impl App {
                 self.toggle_chat_panel();
                 return Ok(None);
             }
+            Some(Action::Abort) if chats.clear_box() => return Ok(None),
             Some(Action::Abort) if chord || !chats.typing() => return Ok(Some(Flow::Exit(None))),
             Some(Action::Chats) if chord || !chats.typing() => {
                 self.chat_typing = false;
@@ -171,7 +174,7 @@ impl App {
                 }
             }
             Outcome::Stay => {}
-            Outcome::Hide => self.chat_typing = false,
+            Outcome::Hide { .. } => self.chat_typing = false,
             // Every other key acts as it does in Chats.
             outcome => {
                 self.chat_typing = false;

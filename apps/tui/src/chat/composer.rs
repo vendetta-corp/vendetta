@@ -53,6 +53,8 @@ const MENU_ROWS: usize = 6;
 pub(crate) struct Composer {
     /// The message replied to: its ID and the quote shown above the box.
     pub reply_to: Option<(String, String)>,
+    /// The reply answers a question card in the owner's words.
+    pub answering: bool,
     text: String,
     /// A byte offset in `text`, on a character's boundary.
     cursor: usize,
@@ -291,6 +293,20 @@ impl Composer {
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
         self.checkpoint(None);
         self.insert(&text);
+    }
+
+    /// Empties the box, as a shell's first Ctrl+C clears its line; Ctrl+Z
+    /// brings the text back. False when there was none.
+    pub(crate) fn clear(&mut self) -> bool {
+        if self.text.is_empty() {
+            return false;
+        }
+        self.checkpoint(None);
+        self.text.clear();
+        self.cursor = 0;
+        self.active = None;
+        self.mention_active = 0;
+        true
     }
 
     /// Keeps the text as it is for Ctrl+Z, unless this change joins the last.
@@ -795,11 +811,19 @@ impl Composer {
         lines.extend(chips);
         if let Some((_, quote)) = &self.reply_to {
             let lead = "↩ Replying to ";
-            let room = width.saturating_sub(lead.width() + 1);
+            let cancel = " · Esc cancels";
             let first = quote.lines().next().unwrap_or("");
+            let room = width.saturating_sub(lead.width() + 1);
+            // The way out shows while the quote leaves it room.
+            let (quote, cancel) = if first.width() + cancel.width() <= room {
+                (first.to_owned(), cancel)
+            } else {
+                (clip(first, room), "")
+            };
             lines.push(Line::from(vec![
                 Span::styled(lead, Style::default().fg(BLUE)),
-                Span::styled(clip(first, room), dim()),
+                Span::styled(quote, dim()),
+                Span::styled(cancel, dim()),
             ]));
         }
         self.drawn_width.set(Some(inner));
@@ -815,7 +839,9 @@ impl Composer {
         let first = (cursor_row + 1).saturating_sub(room);
         let head = lines.len();
         if self.text.is_empty() {
-            let hint = if self.attachments.is_empty() {
+            let hint = if self.answering && self.reply_to.is_some() {
+                "Your answer"
+            } else if self.attachments.is_empty() {
                 "Message · / for commands"
             } else {
                 "Add a message, or Enter to send"

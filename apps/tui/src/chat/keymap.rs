@@ -85,6 +85,8 @@ pub(crate) enum ChatAction {
     CopyMessage,
     /// Find words in the open chat.
     FindInChat,
+    /// `g`: the next letter opens that plugin page.
+    GoToPage,
 }
 
 use ChatAction::*;
@@ -213,6 +215,12 @@ const TERMINAL: &[(&str, ChatAction, &str, &[&str])] = &[
     ),
     ("copyMessage", CopyMessage, "Copy the message", &["C"]),
     ("findInChat", FindInChat, "Find in this chat", &["f"]),
+    (
+        "goToPage",
+        GoToPage,
+        "A plugin page: then its letter",
+        &["g"],
+    ),
 ];
 
 /// A key as pressed: a typed letter's case is its Shift.
@@ -585,25 +593,6 @@ impl ChatKeys {
             // Moving through the transcript is for outside the box, whose
             // keys (Ctrl+U, Ctrl+D) keep their editing meaning there.
             .filter(|action| !(in_composer && action.moves()))
-    }
-
-    /// The plain letters a key here takes, lower case, so no plugin page's
-    /// letter shadows one: the bindings', the list's page letters', and the
-    /// list's own j and k.
-    pub(crate) fn taken_letters(&self) -> std::collections::BTreeSet<String> {
-        let bound = self
-            .bindings
-            .iter()
-            .flat_map(|(_, keys)| keys)
-            .filter_map(|key| match key.code {
-                KeyCode::Char(c) if !key.chord() && c.is_ascii_lowercase() => Some(c),
-                _ => None,
-            });
-        bound
-            .chain(self.pages.iter().copied())
-            .chain(['j', 'k'])
-            .map(|c| c.to_ascii_lowercase().to_string())
-            .collect()
     }
 
     /// The keys of `up` and `down` as the footer shows them: `↑↓`, `PgUp/PgDn`;

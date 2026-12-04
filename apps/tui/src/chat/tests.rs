@@ -456,7 +456,17 @@ fn chords_act_from_the_message_box_and_plain_keys_type() {
     assert_eq!(view.composer.text(), "t1");
     assert_eq!(
         view.key(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL)),
-        Outcome::Hide
+        Outcome::Hide {
+            chat: {
+                let topic = view.open().unwrap();
+                topic
+                    .conversation
+                    .iter()
+                    .chain(topic.fleet_key.iter())
+                    .cloned()
+                    .collect()
+            }
+        }
     );
     assert!(matches!(
         view.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL)),
@@ -1615,7 +1625,7 @@ fn the_masters_and_a_running_managers_menus_differ_as_the_apps() {
 }
 
 #[test]
-fn a_plugin_pages_letter_opens_it_and_help_lists_it() {
+fn g_then_a_plugin_pages_letter_opens_it_and_help_lists_it() {
     let mut view = view(&fixture("sync.json")[..1]);
     view.model.apply(Incoming::Frame(json!({"type": "ui", "version": 1, "contributions": [
         {"plugin": "dashboard", "id": "board", "slot": "nav", "label": "Board", "home": true, "on": {"page": "board"}},
@@ -1623,22 +1633,39 @@ fn a_plugin_pages_letter_opens_it_and_help_lists_it() {
     ]})));
     let navs = view.nav_letters();
     assert_eq!(navs.len(), 1, "{navs:?}");
-    let letter = navs[0].letter;
-    // `f` finds in the chat here, so Resources takes another letter.
-    assert_ne!(letter, 'f');
-    assert!(!view.keys.taken_letters().contains(&letter.to_string()));
-    match press(&mut view, KeyCode::Char(letter)) {
+    // The web's letter, though `f` alone finds in the chat here.
+    assert_eq!(navs[0].letter, 'f');
+    assert!(matches!(
+        press(&mut view, KeyCode::Char('g')),
+        Outcome::Stay
+    ));
+    match press(&mut view, KeyCode::Char('f')) {
         Outcome::Page { plugin, page } => {
             assert_eq!((plugin.as_str(), page.as_str()), ("resources", "resources"))
         }
         other => panic!("{other:?}"),
     }
+    // Alone, `f` still finds in the chat; after `g`, a letter no page has says so.
+    assert!(matches!(
+        press(&mut view, KeyCode::Char('g')),
+        Outcome::Stay
+    ));
+    assert!(matches!(
+        press(&mut view, KeyCode::Char('x')),
+        Outcome::Stay
+    ));
+    assert!(
+        view.model
+            .toast
+            .as_ref()
+            .is_some_and(|(text, _)| text == "No plugin page has x."),
+        "{:?}",
+        view.model.toast
+    );
     view.help = true;
     let screen = drawn(&mut view, 200, 120).join("\n");
-    // Where the web's letter differs, help says which key here holds it.
     assert!(
-        screen.contains("PLUGIN PAGES")
-            && screen.contains("Resources (web: f, which “Find in this chat”"),
+        screen.contains("PLUGIN PAGES") && screen.contains("g f") && screen.contains("Resources"),
         "{screen}"
     );
 }
@@ -1840,4 +1867,104 @@ fn usage_reads_the_agent_and_switches_its_model_and_effort_as_the_apps() {
     assert_eq!(sent["args"], json!({"topic": "t2", "effort": "low"}));
     press(&mut view, KeyCode::Esc);
     assert!(view.dialog.is_none());
+}
+
+#[test]
+fn back_flips_between_the_last_two_chats() {
+    let mut view = view(&fixture("sync.json")[..1]);
+    view.open_chat("t1");
+    view.open_chat("t2");
+    press(&mut view, KeyCode::Backspace);
+    assert_eq!(view.model.open.as_deref(), Some("t1"));
+    view.key(KeyEvent::new(KeyCode::Left, KeyModifiers::ALT));
+    assert_eq!(view.model.open.as_deref(), Some("t2"));
+    // Closed, a chat is the one Back opens again.
+    view.close_chat();
+    press(&mut view, KeyCode::Backspace);
+    assert_eq!(view.model.open.as_deref(), Some("t2"));
+}
+
+#[test]
+fn the_lists_order_holds_still_just_after_a_key_in_it() {
+    let mut view = view(&fixture("sync.json")[..1]);
+    view.focus = Focus::List;
+    let listed = view.rows.clone();
+    assert!(listed.len() > 1, "{listed:?}");
+    // As if a send moved the chats while the owner was choosing a digit.
+    let mut shown = listed.clone();
+    shown.reverse();
+    view.rows = shown.clone();
+    press(&mut view, KeyCode::Char('j'));
+    view.relist();
+    assert_eq!(view.rows, shown);
+    assert!(view.held);
+    // After the pause, the next poll lists them as they are.
+    view.list_key_at = Some(std::time::Instant::now() - HOLD);
+    assert!(view.poll());
+    assert_eq!(view.rows, listed);
+    assert!(!view.held);
+}
+
+#[test]
+fn esc_drops_a_reply_first_then_leaves_the_box() {
+    let mut view = view(&fixture("sync.json")[..1]);
+    view.open_chat("t1");
+    press(&mut view, KeyCode::Enter);
+    assert_eq!(view.focus, Focus::Composer);
+    typed(&mut view, "sure");
+    view.composer.reply_to = Some(("m1".into(), "The plan has three parts".into()));
+    let screen = drawn(&mut view, 120, 30).join("\n");
+    // The quote shows once, with its way out.
+    assert_eq!(
+        screen.matches("The plan has three parts").count(),
+        1,
+        "{screen}"
+    );
+    assert!(
+        screen.contains("↩ Replying to The plan has three parts · Esc cancels"),
+        "{screen}"
+    );
+    press(&mut view, KeyCode::Esc);
+    assert_eq!(view.composer.reply_to, None);
+    assert_eq!(view.focus, Focus::Composer);
+    assert_eq!(view.composer.text(), "sure");
+    press(&mut view, KeyCode::Esc);
+    assert_eq!(view.focus, Focus::Chat);
+}
+
+#[test]
+fn a_cards_answer_in_words_quotes_the_question_and_gives_the_card_back_the_keys() {
+    let mut view = view(&fixture("question.json")[..3]);
+    press(&mut view, KeyCode::Char('1'));
+    assert_eq!(view.model.open.as_deref(), Some("t1"));
+    drawn(&mut view, 100, 30);
+    // Other / custom is the card's third button.
+    press(&mut view, KeyCode::Char('3'));
+    assert_eq!(view.focus, Focus::Composer);
+    assert_eq!(
+        view.composer.reply_to,
+        Some(("201".to_owned(), "Who hears about it?".to_owned()))
+    );
+    let screen = drawn(&mut view, 100, 30).join("\n");
+    assert!(screen.contains("› Your answer"), "{screen}");
+    typed(&mut view, "Only me");
+    press(&mut view, KeyCode::Enter);
+    // The card's next step takes digits again.
+    assert_eq!(view.focus, Focus::Chat);
+    assert!(!view.composer.answering);
+}
+
+#[test]
+fn ctrl_c_with_text_in_the_box_clears_it_first() {
+    let mut view = view(&fixture("sync.json")[..1]);
+    view.open_chat("t1");
+    press(&mut view, KeyCode::Enter);
+    typed(&mut view, "half a thought");
+    assert!(view.clear_box());
+    assert_eq!(view.composer.text(), "");
+    // Ctrl+Z brings it back; with the box empty, Ctrl+C is the chooser's quit.
+    view.key(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::CONTROL));
+    assert_eq!(view.composer.text(), "half a thought");
+    view.composer.set_text("");
+    assert!(!view.clear_box());
 }

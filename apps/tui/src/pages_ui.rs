@@ -1545,7 +1545,7 @@ impl Screen {
             if let KeyCode::Char(c) = key.code
                 && crate::keys::plain(&key)
             {
-                match self.nav_letters(keys).into_iter().find(|n| n.letter == c) {
+                match self.nav_letters().into_iter().find(|n| n.letter == c) {
                     Some(nav) => self.open_page(&nav.plugin, &nav.page),
                     None => self.status = Some((format!("No plugin page has {c}."), true)),
                 }
@@ -1651,14 +1651,14 @@ impl Screen {
 
     /// The plugins' pages by letter, the same as in Chats, and kept once
     /// given.
-    pub(crate) fn nav_letters(&self, keys: &Keys) -> Vec<crate::chat::nav::NavLetter> {
+    pub(crate) fn nav_letters(&self) -> Vec<crate::chat::nav::NavLetter> {
         use crate::chat::nav;
         let kept = if self.remembers {
             nav::remembered()
         } else {
             Default::default()
         };
-        let (letters, keep) = nav::letters(&self.contributions, &keys.chat.taken_letters(), &kept);
+        let (letters, keep) = nav::letters(&self.contributions, &kept);
         if self.remembers && keep != kept {
             nav::remember(&keep);
         }
@@ -3096,14 +3096,8 @@ impl Screen {
             plugin_page::draw_ask(frame, keys, &asking.ask, asking.selected, asking.typing);
         }
         if self.help {
-            let go = keys.label(Action::GoToPage);
-            let pages: Vec<(String, String)> = crate::chat::nav::help_rows(
-                &self.nav_letters(keys),
-                &crate::chat::nav::holders(&keys.chat),
-            )
-            .into_iter()
-            .map(|(letter, title)| (format!("{go} {letter}"), title))
-            .collect();
+            let pages =
+                crate::chat::nav::help_rows(&self.nav_letters(), &keys.label(Action::GoToPage));
             draw_help(frame, keys, &pages);
         }
     }

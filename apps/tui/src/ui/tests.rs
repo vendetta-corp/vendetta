@@ -5558,7 +5558,7 @@ fn a_chats_team_choices_open_by_its_conversation_with_no_pane_needed() {
 }
 
 #[test]
-fn a_plugin_pages_letter_opens_it_from_the_previews_chat_as_in_chats() {
+fn g_then_a_plugin_pages_letter_opens_it_from_the_previews_chat_as_in_chats() {
     let terminals = &crate::terminal::tests::terminals("/unused".into());
     let mut app = chat_panel_fixture(crate::config::PreviewShow::Chat);
     app.follow_chat_panel();
@@ -5572,7 +5572,7 @@ fn a_plugin_pages_letter_opens_it_from_the_previews_chat_as_in_chats() {
         ]})));
     let letter = chats.nav_letters()[0].letter;
     let key = |code| Event::Key(crossterm::event::KeyEvent::new(code, KeyModifiers::empty()));
-    // Writing in it, Esc leaves the message box; the letter then opens the page.
+    // Writing in it, Esc leaves the message box; `g` and the letter then open the page.
     keys::event(
         &mut app,
         Event::Key(crossterm::event::KeyEvent::new(
@@ -5586,10 +5586,40 @@ fn a_plugin_pages_letter_opens_it_from_the_previews_chat_as_in_chats() {
     assert!(app.chat_typing);
     app.chat_panel_event(key(KeyCode::Esc), terminals, &None)
         .unwrap();
+    app.chat_panel_event(key(KeyCode::Char('g')), terminals, &None)
+        .unwrap();
     app.chat_panel_event(key(KeyCode::Char(letter)), terminals, &None)
         .unwrap();
     assert_eq!(
         app.overview.as_ref().and_then(|o| o.shown_plugin()),
         Some("resources")
     );
+}
+
+#[test]
+fn ctrl_g_from_an_open_chat_selects_its_agent() {
+    let mut app = team_fixture();
+    app.selected = row_of(&app, "Lead");
+    let key = live_key("omp", 202, "s-202");
+    let chat = crate::chat::conversation_hashes(&key, None);
+    app.chats_shown = true;
+    let terminals = &crate::terminal::tests::terminals("/unused".into());
+    app.chat_outcome(crate::chat::Outcome::Hide { chat }, terminals, &None)
+        .unwrap();
+    assert!(!app.chats_shown);
+    // Its pane's row, wherever its team also shows it.
+    assert!(
+        app.rows[app.selected].label.contains("Fix B"),
+        "{:?}",
+        app.rows[app.selected].label
+    );
+    // With no chat open, the selection stays.
+    app.selected = row_of(&app, "Lead");
+    app.chat_outcome(
+        crate::chat::Outcome::Hide { chat: Vec::new() },
+        terminals,
+        &None,
+    )
+    .unwrap();
+    assert_eq!(app.selected, row_of(&app, "Lead"));
 }
