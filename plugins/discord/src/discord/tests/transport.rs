@@ -319,7 +319,7 @@ fn confirmed_rate_limit_retries_once_within_deadline_for_json_and_multipart() {
             if posts % 2 == 1 {
                 return Reply {
                     status: 429,
-                    extra_headers: "Retry-After: 0.01\r\n".into(),
+                    headers: "Retry-After: 0.01\r\n".into(),
                     ..Reply::json(json!({"retry_after": 0.005, "global": true}))
                 };
             }

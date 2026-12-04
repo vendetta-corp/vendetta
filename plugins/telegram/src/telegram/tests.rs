@@ -1,11 +1,6 @@
 use super::*;
 use base64::Engine;
-use std::{
-    collections::VecDeque,
-    io::{ErrorKind, Write},
-    net::{TcpListener, TcpStream},
-    sync::mpsc,
-};
+use std::{collections::VecDeque, sync::mpsc};
 use vendetta_chat_router::testing::*;
 
 #[test]
@@ -16,7 +11,7 @@ fn input_acknowledgement_targets_exact_user_message_over_native_http() {
     ] {
         let server = Server::new(vec![
             identity(),
-            Reply::json(200, json!({"ok": true, "result": true})),
+            reply(200, json!({"ok": true, "result": true})),
         ]);
         let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
         let incoming =
@@ -53,26 +48,26 @@ fn input_acknowledgement_targets_exact_user_message_over_native_http() {
 fn input_acknowledgement_rejects_failures_without_retry() {
     for outcome in [InputOutcome::Accepted, InputOutcome::Rejected] {
         for reply in [
-            Reply::json(200, json!({"ok": true, "result": false})),
-            Reply::json(200, json!({"ok": true, "result": {}})),
-            Reply::json(400, json!({"ok": false, "error_code": 400})),
-            Reply::json(200, json!({"ok": false, "error_code": 400})),
-            Reply::json(
+            reply(200, json!({"ok": true, "result": false})),
+            reply(200, json!({"ok": true, "result": {}})),
+            reply(400, json!({"ok": false, "error_code": 400})),
+            reply(200, json!({"ok": false, "error_code": 400})),
+            reply(
                 429,
                 json!({"ok": false, "error_code": 429, "parameters": {"retry_after": 0}}),
             ),
-            Reply::json(
+            reply(
                 200,
                 json!({"ok": false, "error_code": 429, "parameters": {"retry_after": 0}}),
             ),
-            Reply::bytes(b"invalid json".to_vec()),
+            octets(b"invalid json".to_vec()),
             Reply {
                 disconnect: true,
-                ..Reply::bytes(Vec::new())
+                ..octets(Vec::new())
             },
             Reply {
                 delay: Duration::from_secs(1),
-                ..Reply::json(200, json!({"ok": true, "result": true}))
+                ..reply(200, json!({"ok": true, "result": true}))
             },
         ] {
             let server = Server::new(vec![identity(), reply]);
@@ -147,119 +142,50 @@ fn incoming_message_id_excludes_untrusted_updates_and_callback_prompts() {
     assert_eq!(incoming.message_id.as_deref(), Some("8"));
 }
 
-struct Reply {
-    status: u16,
-    body: Vec<u8>,
-    disconnect: bool,
-    delay: Duration,
-    stop: Option<Arc<AtomicBool>>,
-    headers: String,
-    chunked: bool,
-}
+use vendetta_chat_router::testing::http::{self, Reply};
 
-impl Reply {
-    fn json(status: u16, body: Value) -> Self {
-        Self {
-            status,
-            body: serde_json::to_vec(&body).unwrap(),
-            disconnect: false,
-            delay: Duration::ZERO,
-            stop: None,
-            headers: String::new(),
-            chunked: false,
-        }
-    }
-
-    fn bytes(body: Vec<u8>) -> Self {
-        Self {
-            body,
-            ..Self::json(200, json!({}))
-        }
+/// `status` with `body`, as the loopback Bot API answers.
+fn reply(status: u16, body: Value) -> Reply {
+    Reply {
+        status,
+        ..octets(serde_json::to_vec(&body).unwrap())
     }
 }
 
+fn octets(body: Vec<u8>) -> Reply {
+    Reply::bytes(body, "application/octet-stream")
+}
+
+/// The loopback Bot API: `replies` in turn, then 500s.
 struct Server {
     endpoint: String,
     requests: mpsc::Receiver<(String, Value)>,
     raw_requests: mpsc::Receiver<(String, String, Vec<u8>)>,
-    stop: Arc<AtomicBool>,
-    worker: Option<thread::JoinHandle<()>>,
+    _http: http::Server,
 }
 
 impl Server {
     fn new(replies: Vec<Reply>) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.set_nonblocking(true).unwrap();
-        let endpoint = format!("http://{}", listener.local_addr().unwrap());
         let (captured, requests) = mpsc::channel();
         let (raw_captured, raw_requests) = mpsc::channel();
-        let stop = Arc::new(AtomicBool::new(false));
-        let stopping = stop.clone();
-        let worker = thread::spawn(move || {
-            let mut replies: VecDeque<_> = replies.into();
-            while !stopping.load(Ordering::Relaxed) {
-                let (mut stream, _) = match listener.accept() {
-                    Ok(connection) => connection,
-                    Err(error) if error.kind() == ErrorKind::WouldBlock => {
-                        thread::sleep(Duration::from_millis(2));
-                        continue;
-                    }
-                    Err(_) => return,
-                };
-                // macOS hands on the listener's nonblocking mode.
-                stream.set_nonblocking(false).unwrap();
-                stream
-                    .set_read_timeout(Some(Duration::from_secs(2)))
-                    .unwrap();
-                stream
-                    .set_write_timeout(Some(Duration::from_secs(2)))
-                    .unwrap();
-                if let Some((path, headers, body)) = read_request(&mut stream) {
-                    let method = path.rsplit('/').next().unwrap().to_owned();
-                    let payload = serde_json::from_slice(&body).unwrap_or(Value::Null);
-                    let _ = captured.send((method, payload));
-                    let _ = raw_captured.send((path, headers, body));
-                } else {
-                    continue;
-                }
-                let reply = replies
-                    .pop_front()
-                    .unwrap_or_else(|| Reply::json(500, json!({"ok": false})));
-                if let Some(stop) = &reply.stop {
-                    stop.store(true, Ordering::Relaxed);
-                }
-                if reply.disconnect {
-                    continue;
-                }
-                let _ = wait_until(Instant::now() + reply.delay, &stopping);
-                if stopping.load(Ordering::Relaxed) {
-                    return;
-                }
-                let length = if reply.chunked {
-                    String::from("Transfer-Encoding: chunked\r\n")
-                } else {
-                    format!("Content-Length: {}\r\n", reply.body.len())
-                };
-                let header = format!(
-                    "HTTP/1.1 {} Test\r\nContent-Type: application/octet-stream\r\n{length}{}Connection: close\r\n\r\n",
-                    reply.status, reply.headers
-                );
-                let _ = stream.write_all(header.as_bytes());
-                if reply.chunked {
-                    let _ = write!(stream, "{:x}\r\n", reply.body.len());
-                    let _ = stream.write_all(&reply.body);
-                    let _ = stream.write_all(b"\r\n0\r\n\r\n");
-                } else {
-                    let _ = stream.write_all(&reply.body);
-                }
-            }
+        let mut replies: VecDeque<_> = replies.into();
+        let http = http::Server::new(move |request| {
+            let method = request.path.rsplit('/').next().unwrap().to_owned();
+            let _ = captured.send((method, request.json()));
+            let _ = raw_captured.send((
+                request.path.clone(),
+                request.headers.clone(),
+                request.body.clone(),
+            ));
+            replies
+                .pop_front()
+                .unwrap_or_else(|| reply(500, json!({"ok": false})))
         });
         Self {
-            endpoint,
+            endpoint: http.endpoint.clone(),
             requests,
-            stop,
             raw_requests,
-            worker: Some(worker),
+            _http: http,
         }
     }
 
@@ -270,47 +196,6 @@ impl Server {
     fn requests(&self) -> Vec<(String, Value)> {
         self.requests.try_iter().collect()
     }
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-        self.worker.take().unwrap().join().unwrap();
-    }
-}
-
-fn read_request(stream: &mut TcpStream) -> Option<(String, String, Vec<u8>)> {
-    let mut bytes = Vec::new();
-    while !bytes.ends_with(b"\r\n\r\n") {
-        let mut byte = [0];
-        stream.read_exact(&mut byte).ok()?;
-        bytes.push(byte[0]);
-        if bytes.len() > 16 * 1024 {
-            return None;
-        }
-    }
-    let headers = String::from_utf8(bytes).ok()?;
-    let path = headers
-        .lines()
-        .next()?
-        .split_whitespace()
-        .nth(1)?
-        .to_owned();
-    let length = headers
-        .lines()
-        .find_map(|line| {
-            let (name, value) = line.split_once(':')?;
-            name.eq_ignore_ascii_case("content-length")
-                .then(|| value.trim().parse::<usize>().ok())
-                .flatten()
-        })
-        .unwrap_or(0);
-    if length > MAX_IMAGE_BYTES + 16 * 1024 {
-        return None;
-    }
-    let mut body = vec![0; length];
-    stream.read_exact(&mut body).ok()?;
-    Some((path, headers, body))
 }
 
 fn settings() -> TelegramSettings {
@@ -327,14 +212,14 @@ fn test_token() -> String {
 }
 
 fn identity() -> Reply {
-    Reply::json(
+    reply(
         200,
         json!({"ok": true, "result": {"id": 123, "is_bot": true, "has_topics_enabled": true}}),
     )
 }
 
 fn sent() -> Reply {
-    Reply::json(
+    reply(
         200,
         json!({"ok": true, "result": {"message_id": 8, "chat": {"id": 42}, "message_thread_id": 7}}),
     )
@@ -354,7 +239,7 @@ fn message() -> Value {
 
 #[test]
 fn core_events_cut_a_long_poll_short_and_its_reply_is_used_once() {
-    let mut slow = Reply::json(
+    let mut slow = reply(
         200,
         json!({"ok": true, "result": [{"update_id": 10, "message": message()}]}),
     );
@@ -414,8 +299,8 @@ fn polling_keeps_sequences_but_only_accepts_owner_text() {
     );
     let server = Server::new(vec![
         identity(),
-        Reply::json(200, json!({"ok": true, "result": updates})),
-        Reply::json(200, json!({"ok": true, "result": []})),
+        reply(200, json!({"ok": true, "result": updates})),
+        reply(200, json!({"ok": true, "result": []})),
     ]);
     let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
     let updates = bot.poll(None, &[], &[]).unwrap();
@@ -457,7 +342,7 @@ fn lost_rename_receipt_is_uncertain_and_cannot_be_confirmed_or_replayed() {
         identity(),
         Reply {
             disconnect: true,
-            ..Reply::json(200, json!({"ok": true, "result": true}))
+            ..reply(200, json!({"ok": true, "result": true}))
         },
     ]);
     let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
@@ -480,10 +365,10 @@ fn lost_rename_receipt_is_uncertain_and_cannot_be_confirmed_or_replayed() {
 fn lifecycle_and_send_cannot_escape_owner_or_topic() {
     let server = Server::new(vec![
         identity(),
-        Reply::json(200, json!({"ok": true, "result": {"message_thread_id": 7}})),
-        Reply::json(200, json!({"ok": true, "result": true})),
+        reply(200, json!({"ok": true, "result": {"message_thread_id": 7}})),
+        reply(200, json!({"ok": true, "result": true})),
         sent(),
-        Reply::json(200, json!({"ok": true, "result": true})),
+        reply(200, json!({"ok": true, "result": true})),
     ]);
     let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
     let topic = bot.create("work", None).unwrap();
@@ -547,21 +432,21 @@ fn lifecycle_and_send_cannot_escape_owner_or_topic() {
 
 #[test]
 fn topic_deletion_never_retries_a_failed_request() {
-    for reply in [
-        Reply::json(
+    for failure in [
+        reply(
             429,
             json!({"ok":false,"error_code":429,"parameters":{"retry_after":1}}),
         ),
         Reply {
             disconnect: true,
-            ..Reply::json(200, json!({"ok":true,"result":true}))
+            ..reply(200, json!({"ok":true,"result":true}))
         },
-        Reply::json(200, json!({"ok":true,"result":false})),
+        reply(200, json!({"ok":true,"result":false})),
     ] {
         let server = Server::new(vec![
             identity(),
-            reply,
-            Reply::json(200, json!({"ok":true,"result":true})),
+            failure,
+            reply(200, json!({"ok":true,"result":true})),
         ]);
         let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
         assert!(bot.delete_topic(&destination()).is_err());
@@ -582,7 +467,7 @@ fn clears_only_tracked_keyboard_and_accepts_already_cleared_receipt() {
         identity(),
         sent(),
         sent(),
-        Reply::json(
+        reply(
             400,
             json!({"ok":false,"error_code":400,"description":"Bad Request: message is not modified"}),
         ),
@@ -776,7 +661,7 @@ fn tracked_sends_reject_malformed_or_misdirected_receipts() {
     ] {
         let server = Server::new(vec![
             identity(),
-            Reply::json(200, json!({"ok": true, "result": result})),
+            reply(200, json!({"ok": true, "result": result})),
         ]);
         let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
         let progress = bot.render_progress("working").unwrap();
@@ -797,7 +682,7 @@ fn edits_reject_wrong_message_chat_topic_and_nonmessage_receipts() {
     ] {
         let server = Server::new(vec![
             identity(),
-            Reply::json(200, json!({"ok": true, "result": result})),
+            reply(200, json!({"ok": true, "result": result})),
         ]);
         let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
         let progress = bot.render_progress("working").unwrap();
@@ -852,7 +737,7 @@ fn only_exact_not_modified_edit_responses_are_idempotent_success() {
     ] {
         let server = Server::new(vec![
             identity(),
-            Reply::json(
+            reply(
                 400,
                 json!({"ok": false, "error_code": 400, "description": description}),
             ),
@@ -875,7 +760,7 @@ fn only_exact_not_modified_edit_responses_are_idempotent_success() {
     ] {
         let server = Server::new(vec![
             identity(),
-            Reply::json(
+            reply(
                 status,
                 json!({"ok": false, "error_code": code, "description": description}),
             ),
@@ -887,7 +772,7 @@ fn only_exact_not_modified_edit_responses_are_idempotent_success() {
     }
     let server = Server::new(vec![
         identity(),
-        Reply::json(
+        reply(
             400,
             json!({"ok": false, "error_code": 400, "description": "Bad Request: message is not modified"}),
         ),
@@ -909,7 +794,7 @@ fn edit_refusals_say_whether_the_message_is_gone_or_nothing_was_sent() {
     ] {
         let server = Server::new(vec![
             identity(),
-            Reply::json(
+            reply(
                 status,
                 json!({"ok": false, "error_code": status, "description": description}),
             ),
@@ -932,7 +817,7 @@ fn edit_refusals_say_whether_the_message_is_gone_or_nothing_was_sent() {
     // A send is never told its message is gone: nothing was sent.
     let server = Server::new(vec![
         identity(),
-        Reply::json(
+        reply(
             400,
             json!({"ok": false, "error_code": 400, "description": "Bad Request: message to edit not found"}),
         ),
@@ -958,8 +843,8 @@ fn uncertain_edits_are_redacted_and_never_replayed_or_sent_as_new() {
     for reply in [
         disconnected,
         malformed,
-        Reply::json(500, json!({"ok": false, "description": marker})),
-        Reply::json(200, json!({"ok": true, "result": null})),
+        reply(500, json!({"ok": false, "description": marker})),
+        reply(200, json!({"ok": true, "result": null})),
     ] {
         let server = Server::new(vec![identity(), reply]);
         let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
@@ -981,19 +866,19 @@ fn uncertain_edits_are_redacted_and_never_replayed_or_sent_as_new() {
 #[test]
 fn uncertain_sends_never_retry_and_never_expose_response_data() {
     let marker = "untrusted-response-and-private-prompt";
-    let mut disconnected = Reply::json(200, json!({}));
+    let mut disconnected = reply(200, json!({}));
     disconnected.disconnect = true;
     let malformed = Reply {
         body: format!("<html>{marker}</html>").into_bytes(),
-        ..Reply::json(200, json!({}))
+        ..reply(200, json!({}))
     };
     let oversized = Reply {
         body: vec![b'x'; MAX_RESPONSE as usize + 1],
-        ..Reply::json(200, json!({}))
+        ..reply(200, json!({}))
     };
     for reply in [
-        Reply::json(500, json!({"ok": false, "description": marker})),
-        Reply::json(200, json!({"ok": true, "result": {}})),
+        reply(500, json!({"ok": false, "description": marker})),
+        reply(200, json!({"ok": true, "result": {}})),
         malformed,
         disconnected,
         oversized,
@@ -1012,8 +897,8 @@ fn uncertain_sends_never_retry_and_never_expose_response_data() {
 #[test]
 fn uncertain_topic_creation_does_not_duplicate_topics() {
     for reply in [
-        Reply::json(500, json!({"ok": false})),
-        Reply::json(200, json!({"ok": true, "result": {}})),
+        reply(500, json!({"ok": false})),
+        reply(200, json!({"ok": true, "result": {}})),
     ] {
         let server = Server::new(vec![identity(), reply]);
         let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
@@ -1032,7 +917,7 @@ fn uncertain_topic_creation_does_not_duplicate_topics() {
 #[test]
 fn explicit_rate_limit_retries_once_and_shutdown_prevents_retry() {
     let limited = || {
-        Reply::json(
+        reply(
             429,
             json!({"ok": false, "error_code": 429, "parameters": {"retry_after": 0}}),
         )
@@ -1057,7 +942,7 @@ fn explicit_rate_limit_retries_once_and_shutdown_prevents_retry() {
 #[test]
 fn repeated_or_long_rate_limits_do_not_loop_or_sleep_unboundedly() {
     let limited = |delay| {
-        Reply::json(
+        reply(
             429,
             json!({"ok": false, "error_code": 429, "parameters": {"retry_after": delay}}),
         )
@@ -1084,15 +969,15 @@ fn explicit_refusals_are_distinguished_from_uncertain_outcomes() {
     };
     let server = Server::new(vec![
         identity(),
-        Reply::json(
+        reply(
             429,
             json!({"ok": false, "error_code": 429, "parameters": {"retry_after": 60}}),
         ),
-        Reply::json(
+        reply(
             400,
             json!({"ok": false, "error_code": 400, "description": "Bad Request: IMAGE_PROCESS_FAILED\n"}),
         ),
-        Reply::json(502, json!({"ok": false, "error_code": 502})),
+        reply(502, json!({"ok": false, "error_code": 502})),
     ]);
     let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
     let rendered = bot.render("message", Format::Plain).unwrap().remove(0);
@@ -1125,7 +1010,7 @@ fn stalled_http_response_obeys_total_deadline() {
 
 #[test]
 fn mismatched_bot_identity_and_negative_offsets_fail_closed() {
-    let server = Server::new(vec![Reply::json(
+    let server = Server::new(vec![reply(
         200,
         json!({"ok": true, "result": {"id": 999, "is_bot": true, "has_topics_enabled": true}}),
     )]);
@@ -1174,7 +1059,7 @@ fn file_info(path: &str) -> Value {
 }
 
 fn file_reply(info: Value) -> Reply {
-    Reply::json(200, json!({"ok": true, "result": info}))
+    reply(200, json!({"ok": true, "result": info}))
 }
 
 fn photo() -> RemotePhoto {
@@ -1373,11 +1258,7 @@ fn document_downloads_preserve_original_bytes_empty_files_and_exact_limit() {
         info.as_object_mut().unwrap().remove("file_size");
         // Telegram may rotate file_id; stable unique identity must still match.
         info["file_id"] = json!("rotated-file");
-        let server = Server::new(vec![
-            identity(),
-            file_reply(info),
-            Reply::bytes(bytes.clone()),
-        ]);
+        let server = Server::new(vec![identity(), file_reply(info), octets(bytes.clone())]);
         let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
         let document = remote_document(&document_message()["document"]).unwrap();
         assert_eq!(bot.download_document(&document).unwrap(), bytes);
@@ -1415,7 +1296,7 @@ fn document_download_rejects_mismatch_declared_and_actual_oversize() {
             file_reply(info),
             Reply {
                 chunked,
-                ..Reply::bytes(vec![0; MAX_DOCUMENT_BYTES + 1])
+                ..octets(vec![0; MAX_DOCUMENT_BYTES + 1])
             },
         ]);
         let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
@@ -1812,7 +1693,7 @@ fn polling_accepts_native_owner_voice_without_interpreting_content() {
     root.as_object_mut().unwrap().remove("message_thread_id");
     let server = Server::new(vec![
         identity(),
-        Reply::json(
+        reply(
             200,
             json!({"ok": true, "result": [
                 {"update_id": 10, "message": voice_message()},
@@ -1938,9 +1819,9 @@ fn voice_downloads_pin_unique_identity_and_reject_non_audio() {
     let server = Server::new(vec![
         identity(),
         file_reply(voice_file_info()),
-        Reply::bytes(wav()),
+        octets(wav()),
         file_reply(voice_file_info()),
-        Reply::bytes(b"/approve".to_vec()),
+        octets(b"/approve".to_vec()),
     ]);
     let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
     bot.download_voice(&voice()).unwrap();
@@ -1995,7 +1876,7 @@ fn voice_download_enforces_reference_and_stream_bounds() {
             file_reply(voice_file_info()),
             Reply {
                 chunked,
-                ..Reply::bytes(vec![0; MAX_VOICE_DOWNLOAD + 1])
+                ..octets(vec![0; MAX_VOICE_DOWNLOAD + 1])
             },
         ]);
         let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
@@ -2011,7 +1892,7 @@ fn a_voice_note_telegram_finds_too_big_is_told_as_oversized() {
     let mut large = voice_file_info();
     large["file_size"] = json!(MAX_VOICE_DOWNLOAD + 1);
     for reply in [
-        Reply::json(
+        reply(
             400,
             json!({"ok": false, "error_code": 400, "description": "Bad Request: file is too big"}),
         ),
@@ -2033,7 +1914,7 @@ fn a_voice_note_telegram_finds_too_big_is_told_as_oversized() {
             file_reply(sizeless.clone()),
             Reply {
                 chunked,
-                ..Reply::bytes(vec![0; MAX_VOICE_DOWNLOAD + 1])
+                ..octets(vec![0; MAX_VOICE_DOWNLOAD + 1])
             },
         ]);
         let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
@@ -2043,7 +1924,7 @@ fn a_voice_note_telegram_finds_too_big_is_told_as_oversized() {
     // Another refusal is not mistaken for size.
     let server = Server::new(vec![
         identity(),
-        Reply::json(
+        reply(
             400,
             json!({"ok": false, "error_code": 400, "description": "Bad Request: wrong file_id"}),
         ),
@@ -2058,7 +1939,7 @@ fn a_voice_note_telegram_finds_too_big_is_told_as_oversized() {
 fn voice_download_never_retries_or_exposes_private_errors() {
     let server = Server::new(vec![
         identity(),
-        Reply::json(
+        reply(
             429,
             json!({"ok": false, "error_code": 429, "parameters": {"retry_after": 0}}),
         ),
@@ -2071,19 +1952,19 @@ fn voice_download_never_retries_or_exposes_private_errors() {
         Reply {
             status: 302,
             headers: "Location: http://127.0.0.1:1/stolen\r\n".to_owned(),
-            ..Reply::bytes(marker.as_bytes().to_vec())
+            ..octets(marker.as_bytes().to_vec())
         },
         Reply {
             status: 500,
-            ..Reply::bytes(marker.as_bytes().to_vec())
+            ..octets(marker.as_bytes().to_vec())
         },
         Reply {
             disconnect: true,
-            ..Reply::bytes(Vec::new())
+            ..octets(Vec::new())
         },
         Reply {
             delay: Duration::from_secs(30),
-            ..Reply::bytes(wav())
+            ..octets(wav())
         },
     ] {
         let server = Server::new(vec![identity(), file_reply(voice_file_info()), reply]);
@@ -2151,7 +2032,7 @@ fn polling_decodes_one_largest_photo_or_image_document_with_optional_caption() {
         .collect();
     let server = Server::new(vec![
         identity(),
-        Reply::json(200, json!({"ok": true, "result": updates})),
+        reply(200, json!({"ok": true, "result": updates})),
     ]);
     let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
     let updates = bot.poll(None, &[], &[]).unwrap();
@@ -2201,7 +2082,7 @@ fn callbacks_require_owner_and_this_bots_accessible_private_message() {
         .push(json!({"update_id": 15, "message": message(), "callback_query": callback_query()}));
     let server = Server::new(vec![
         identity(),
-        Reply::json(200, json!({"ok": true, "result": updates})),
+        reply(200, json!({"ok": true, "result": updates})),
     ]);
     let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
     let updates = bot.poll(None, &[], &[]).unwrap();
@@ -2248,7 +2129,7 @@ fn question_replies_cannot_fall_through_across_topics_or_chats() {
         .collect();
     let server = Server::new(vec![
         identity(),
-        Reply::json(200, json!({"ok":true,"result":updates})),
+        reply(200, json!({"ok":true,"result":updates})),
     ]);
     let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
     let updates = bot.poll(None, &[], &[]).unwrap();
@@ -2306,9 +2187,9 @@ fn downloads_pin_unique_identity_and_validate_actual_image_bytes() {
     let server = Server::new(vec![
         identity(),
         file_reply(file_info("photos/image.png")),
-        Reply::bytes(png()),
+        octets(png()),
         file_reply(file_info("photos/image.png")),
-        Reply::bytes(b"not an image".to_vec()),
+        octets(b"not an image".to_vec()),
     ]);
     let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
     let image = bot.download(&photo()).unwrap();
@@ -2375,7 +2256,7 @@ fn image_download_enforces_declared_and_streamed_byte_limits() {
             file_reply(file_info("photos/image.png")),
             Reply {
                 chunked,
-                ..Reply::bytes(vec![0; MAX_IMAGE_BYTES + 1])
+                ..octets(vec![0; MAX_IMAGE_BYTES + 1])
             },
         ]);
         let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
@@ -2386,11 +2267,7 @@ fn image_download_enforces_declared_and_streamed_byte_limits() {
     at_limit.resize(MAX_IMAGE_BYTES, 0);
     let mut info = file_info("photos/image.png");
     info["file_size"] = json!(MAX_IMAGE_BYTES);
-    let server = Server::new(vec![
-        identity(),
-        file_reply(info),
-        Reply::bytes(at_limit.clone()),
-    ]);
+    let server = Server::new(vec![identity(), file_reply(info), octets(at_limit.clone())]);
     let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
     let image = bot.download(&photo()).unwrap();
     assert_eq!(image.bytes(), at_limit);
@@ -2403,19 +2280,19 @@ fn download_redirects_errors_and_deadlines_never_leak_credentials() {
         Reply {
             status: 302,
             headers: "Location: http://127.0.0.1:1/stolen\r\n".to_owned(),
-            ..Reply::bytes(marker.as_bytes().to_vec())
+            ..octets(marker.as_bytes().to_vec())
         },
         Reply {
             status: 500,
-            ..Reply::bytes(marker.as_bytes().to_vec())
+            ..octets(marker.as_bytes().to_vec())
         },
         Reply {
             disconnect: true,
-            ..Reply::bytes(Vec::new())
+            ..octets(Vec::new())
         },
         Reply {
             delay: Duration::from_secs(30),
-            ..Reply::bytes(png())
+            ..octets(png())
         },
     ] {
         let server = Server::new(vec![
@@ -2577,7 +2454,7 @@ fn image_uploads_use_binary_multipart_and_trusted_owner_topic_filename() {
 fn image_mutations_retry_only_explicit_rate_limits_and_enforce_success_destination() {
     let image = Image::from_bytes(png()).unwrap();
     let limited = || {
-        Reply::json(
+        reply(
             429,
             json!({"ok": false, "error_code": 429, "parameters": {"retry_after": 0}}),
         )
@@ -2591,13 +2468,13 @@ fn image_mutations_retry_only_explicit_rate_limits_and_enforce_success_destinati
     assert_eq!(raw[1].2, raw[2].2);
 
     for reply in [
-        Reply::json(500, json!({"ok": false, "description": test_token()})),
-        Reply::json(429, json!({"ok": false, "error_code": 500})),
-        Reply::json(
+        reply(500, json!({"ok": false, "description": test_token()})),
+        reply(429, json!({"ok": false, "error_code": 500})),
+        reply(
             200,
             json!({"ok": true, "result": {"message_id": 8, "chat": {"id": 43}, "message_thread_id": 7}}),
         ),
-        Reply::json(
+        reply(
             200,
             json!({"ok": true, "result": {"message_id": 8, "chat": {"id": 42}, "message_thread_id": 9}}),
         ),
@@ -2605,7 +2482,7 @@ fn image_mutations_retry_only_explicit_rate_limits_and_enforce_success_destinati
             disconnect: true,
             ..sent()
         },
-        Reply::bytes(b"private image response".to_vec()),
+        octets(b"private image response".to_vec()),
         Reply {
             status: 307,
             headers: "Location: http://127.0.0.1:1/stolen\r\n".to_owned(),
@@ -2656,8 +2533,8 @@ fn image_and_callback_outbound_validation_prevents_http_requests() {
 
     let server = Server::new(vec![
         identity(),
-        Reply::json(200, json!({"ok": true, "result": true})),
-        Reply::json(200, json!({"ok": true, "result": false})),
+        reply(200, json!({"ok": true, "result": true})),
+        reply(200, json!({"ok": true, "result": false})),
     ]);
     let mut bot = server.connect(Arc::new(AtomicBool::new(false)));
     bot.answer_callback("query", "Choice accepted").unwrap();

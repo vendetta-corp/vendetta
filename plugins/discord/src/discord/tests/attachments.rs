@@ -118,7 +118,7 @@ fn download_enforces_size_type_redirect_deadline_and_memory_identity() {
                     "mime" => Reply::bytes(png(), "text/html"),
                     "redirect" => Reply {
                         status: 302,
-                        extra_headers: "Location: https://evil.example/private\r\n".into(),
+                        headers: "Location: https://evil.example/private\r\n".into(),
                         ..Reply::bytes(png(), "image/png")
                     },
                     _ => Reply {

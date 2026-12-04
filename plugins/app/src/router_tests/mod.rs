@@ -1,39 +1,6 @@
 //! The router over the app's own transport, with the router crate's harness.
 
-#[allow(unused_imports)]
-use anyhow::{Context, Result, bail, ensure};
-#[allow(unused_imports)]
-use base64::{Engine as _, engine::general_purpose::STANDARD};
-use parking_lot::Mutex;
-#[allow(unused_imports)]
-use serde_json::{Value, json};
-use std::os::unix::fs::PermissionsExt;
-#[allow(unused_imports)]
-use std::{
-    collections::{BTreeMap, HashMap, HashSet},
-    fs::{self, File, OpenOptions},
-    io::{Read, Write},
-    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
-    path::{Path, PathBuf},
-    sync::{
-        Arc,
-        atomic::{AtomicBool, AtomicU64, Ordering},
-    },
-    time::{Duration, Instant},
-};
-use tempfile::TempDir;
-use vendetta_chat_router::router::harness::*;
-use vendetta_chat_router::router::*;
-use vendetta_chat_router::testing::*;
-#[allow(unused_imports)]
-use vendetta_chat_router::{
-    Destination, Format, HistoryCursor, Incoming, InputOutcome, RenameOutcome, Transport,
-    backend::Backend,
-};
-#[allow(unused_imports)]
-use vendetta_media::Image;
-#[allow(unused_imports)]
-use vendetta_protocol::{Deletion, DeletionState};
+use vendetta_chat_router::testing::{prelude::*, *};
 
 mod app_chats;
 mod app_progress;

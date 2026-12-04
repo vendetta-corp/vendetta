@@ -12,7 +12,7 @@ fn status_creation_distinguishes_preflight_deferral_and_uncertain_dispatch() {
                 return match case {
                     "rate" => Reply {
                         status: 429,
-                        extra_headers: "Retry-After: 7200\r\n".into(),
+                        headers: "Retry-After: 7200\r\n".into(),
                         ..Reply::json(json!({"retry_after": 3600, "global": false}))
                     },
                     "disconnect" => Reply {
@@ -373,8 +373,7 @@ fn exhausted_read_bucket_does_not_starve_status_edits_or_repeat_unchanged_edits(
         Server::new(
             move |request| match (request.method.as_str(), request.path.as_str()) {
                 ("GET", "/channels/300/messages/400") => Reply {
-                    extra_headers: "X-RateLimit-Remaining: 0\r\nX-RateLimit-Reset-After: 3600\r\n"
-                        .into(),
+                    headers: "X-RateLimit-Remaining: 0\r\nX-RateLimit-Reset-After: 3600\r\n".into(),
                     ..Reply::json(current.clone())
                 },
                 ("PATCH", "/channels/300/messages/400") => {
@@ -432,7 +431,7 @@ fn status_long_rate_limits_defer_ticks_without_blocking_core_delivery() {
         if request.path == "/channels/300/messages/400" && request.method == "GET" {
             return Reply {
                 status: 429,
-                extra_headers: "Retry-After: 7200\r\n".into(),
+                headers: "Retry-After: 7200\r\n".into(),
                 ..Reply::json(json!({"retry_after": 3600, "global": false}))
             };
         }
