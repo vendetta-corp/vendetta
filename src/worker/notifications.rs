@@ -693,8 +693,9 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
                     // A turn told its managers while background work runs holds back
                     // nothing: the owner hears of it once that work ends.
                     let early = happened.background > 0;
+                    let at_ms = happened.updated_ms;
                     if router.route(happened, &mut awaiting) && !early {
-                        transitions.alerted(Some(chat_link(&key)), Instant::now());
+                        transitions.alerted(Some(chat_link(&key)), Instant::now(), at_ms);
                     }
                 },
             )?;
@@ -1074,8 +1075,9 @@ struct Transitions {
     /// Agents whose process ended since the last call to `exits`.
     exited: Vec<Observed>,
     pending: Vec<(Instant, Observed)>,
-    /// The latest alert by app link hash.
-    recent: HashMap<String, Instant>,
+    /// The latest alert by app link hash: when it was processed, and when
+    /// its event happened (0 when unknown).
+    recent: HashMap<String, (Instant, i64)>,
 }
 
 #[derive(Clone)]
@@ -1311,16 +1313,16 @@ impl Transitions {
         std::mem::take(&mut self.exited)
     }
 
-    fn alerted(&mut self, chat: Option<String>, now: Instant) {
+    fn alerted(&mut self, chat: Option<String>, now: Instant, at_ms: i64) {
         if let Some(chat) = chat {
-            self.recent.insert(chat, now);
+            self.recent.insert(chat, (now, at_ms));
         }
     }
 
     fn due(&mut self, now: Instant) -> Vec<Observed> {
         let repeat = crate::worker::timer("ALERT_REPEAT", REPEAT);
         self.recent
-            .retain(|_, at| now.saturating_duration_since(*at) < repeat);
+            .retain(|_, (at, _)| now.saturating_duration_since(*at) < repeat);
         let (due, held): (Vec<_>, Vec<_>) = std::mem::take(&mut self.pending)
             .into_iter()
             .partition(|(at, _)| *at <= now);
@@ -1337,14 +1339,20 @@ impl Transitions {
                 .states
                 .as_ref()
                 .and_then(|states| states.get(&observed.process));
-            if self.recent.contains_key(&chat)
-                || current.is_none_or(|(state, _)| state == "running")
-            {
+            // One alert per conversation within the window, by when each
+            // happened where both say: a notifier behind under load takes
+            // two questions seconds apart at once, and both are news.
+            let repeated = self.recent.get(&chat).is_some_and(|(_, at_ms)| {
+                *at_ms == 0
+                    || observed.updated_ms == 0
+                    || observed.updated_ms.abs_diff(*at_ms) < repeat.as_millis() as u64
+            });
+            if repeated || current.is_none_or(|(state, _)| state == "running") {
                 continue;
             }
             // Its managers' early word holds back nobody's alert once the work ends.
             if observed.background == 0 {
-                self.recent.insert(chat, now);
+                self.recent.insert(chat, (now, observed.updated_ms));
             }
             alerts.push(observed);
         }
