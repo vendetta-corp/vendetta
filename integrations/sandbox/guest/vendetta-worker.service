@@ -4,6 +4,8 @@ Description=Vendetta worker
 [Service]
 Type=exec
 Environment=PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8
+# The Claude Mod, refreshed on every start as a sandbox's entrypoint does; a failure only logs.
+ExecStartPre=-/usr/local/bin/vendetta install claude
 ExecStart=/usr/local/bin/vendetta notify run
 ExecStop=/usr/local/bin/vendetta notify stop
 Restart=always
