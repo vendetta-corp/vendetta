@@ -247,7 +247,10 @@ listen = "{relay_socket}"
                            'find "${XDG_STATE_HOME:-$HOME/.local/state}/vendetta" -maxdepth 3 -name "*native*" '
                            '-exec ls -la {} \\; -exec cat {} \\; ; '
                            'ps -eo pid,ppid,lstart,args | grep -E "claude|harness" | grep -v grep; '
-                           'for p in $(pgrep -f vendetta-harness-claude); do readlink /proc/$p/exe; done')):
+                           'for p in $(pgrep -f vendetta-harness-claude); do readlink /proc/$p/exe; done; '
+                           'ls -la "$XDG_STATE_HOME/vendetta/interactive" /run/vendetta-claude /run/vendetta-claude/shared/plugin; '
+                           'cat "$XDG_STATE_HOME/vendetta/native-failures.log"; '
+                           'ls -la "$CLAUDE_CONFIG_DIR" "$CLAUDE_CONFIG_DIR/debug" 2>&1 | tail -30')):
                 seen = vms.call('exec', {'name': container, 'user': user, 'workdir': None,
                                          'command': ['sh', '-c', script]}, check=False)
                 print(f'in the VM as {user or "agent"}:\n' + ((seen or {}).get('stdout', '') + (seen or {}).get('stderr', '')
