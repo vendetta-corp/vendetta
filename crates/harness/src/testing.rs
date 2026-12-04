@@ -3,6 +3,10 @@
 //! a loopback socket as a plugin's are ([`over_socket`]), in the shapes the
 //! worker reads them in. [`both_ways!`] runs each test both ways.
 
+pub use crate::served::transcripts::{
+    MAX_BATCH_IMAGE_BYTES, MAX_FINAL_TEXT_BYTES, MAX_LINE_BYTES, MAX_MESSAGES, MAX_TEXT_BYTES,
+    record_digest,
+};
 use crate::{
     Harness, Plugin,
     rpc::Remote,
@@ -12,7 +16,7 @@ use crate::{
         SessionRef, ToolCall, Usage,
     },
 };
-use anyhow::Result;
+pub use anyhow::Result;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use std::{
     cell::Cell,
@@ -190,6 +194,25 @@ pub fn history_of(
     })
 }
 
+/// A read with no cursor from `since_ms`, as the worker makes one for an
+/// agent from its process's start: its cursor.
+pub fn read_since(
+    harness: &dyn Harness,
+    session_id: &str,
+    conversation: &str,
+    hint: Option<&Path>,
+    since_ms: i64,
+) -> String {
+    let read = harness
+        .messages(&MessagesRead {
+            since_ms: Some(since_ms),
+            ..messages_read(session_id, conversation, hint, None)
+        })
+        .unwrap();
+    assert!(read.messages.is_empty() && !read.has_more && read.path.is_none());
+    read.cursor.0
+}
+
 /// A cursor at the transcript's end, taken before a prompt is sent.
 pub fn prepare_input(
     harness: &dyn Harness,
@@ -213,6 +236,7 @@ pub fn usage(harness: &dyn Harness, session_id: &str, hint: Option<&Path>) -> Re
 /// What a messages or progress cursor holds that tests look at.
 #[derive(serde::Deserialize)]
 pub struct CursorFields {
+    #[serde(default)]
     pub offset: u64,
     #[serde(default)]
     pub awaiting_user_since_ms: Option<i64>,
@@ -224,4 +248,129 @@ pub struct CursorFields {
 
 pub fn decode_cursor(cursor: &str) -> Result<CursorFields> {
     Ok(serde_json::from_slice(&URL_SAFE_NO_PAD.decode(cursor)?)?)
+}
+
+/// A harness's test support, in its tests' `support` module: `harness()`,
+/// [`both_ways!`] as `both!`, and the worker's reads of the harness, each
+/// asserting it is asked of `$provider`, the only harness the tests reach.
+#[macro_export]
+macro_rules! support {
+    ($plugin:expr, $provider:literal) => {
+        #[allow(unused_imports)]
+        pub(super) use $crate::both_ways as both;
+        #[allow(unused_imports)]
+        pub(super) use $crate::testing::{CursorFields, ProgressResult, ReadResult, decode_cursor};
+
+        pub(super) fn harness() -> &'static dyn $crate::Harness {
+            $crate::testing::harness(&$plugin)
+        }
+
+        #[allow(dead_code)]
+        pub(super) fn tempdir() -> ::tempfile::TempDir {
+            ::tempfile::tempdir().unwrap()
+        }
+
+        fn provider_is(provider: &str) {
+            assert_eq!(
+                provider, $provider,
+                "these tests read {} transcripts",
+                $provider
+            );
+        }
+
+        #[allow(dead_code)]
+        pub(super) fn read(
+            provider: &str,
+            session_id: &str,
+            conversation: &str,
+            hint: Option<&::std::path::Path>,
+            cursor: Option<&str>,
+        ) -> $crate::testing::Result<ReadResult> {
+            provider_is(provider);
+            $crate::testing::read(harness(), session_id, conversation, hint, cursor)
+        }
+
+        #[allow(dead_code)]
+        pub(super) fn read_since(
+            session_id: &str,
+            conversation: &str,
+            hint: Option<&::std::path::Path>,
+            since_ms: i64,
+        ) -> String {
+            $crate::testing::read_since(harness(), session_id, conversation, hint, since_ms)
+        }
+
+        #[allow(dead_code, clippy::too_many_arguments)]
+        pub(super) fn read_progress(
+            provider: &str,
+            session_id: &str,
+            conversation: &str,
+            hint: Option<&::std::path::Path>,
+            cursor: Option<&str>,
+            from_turn_start: bool,
+            content: ::vendetta_protocol::ProgressContent,
+        ) -> $crate::testing::Result<ProgressResult> {
+            provider_is(provider);
+            $crate::testing::read_progress(
+                harness(),
+                session_id,
+                conversation,
+                hint,
+                cursor,
+                from_turn_start,
+                content,
+            )
+        }
+
+        #[allow(dead_code)]
+        pub(super) fn history_of(
+            provider: &str,
+            session_id: &str,
+            hint: Option<&::std::path::Path>,
+            limit: usize,
+            content: $crate::wire::HistoryContent,
+        ) -> $crate::testing::Result<Option<Vec<$crate::wire::HistoryEntry>>> {
+            provider_is(provider);
+            $crate::testing::history_of(harness(), session_id, hint, limit, content)
+        }
+
+        #[allow(dead_code)]
+        pub(super) fn history(
+            provider: &str,
+            session_id: &str,
+            hint: Option<&::std::path::Path>,
+            limit: usize,
+            responses: bool,
+        ) -> $crate::testing::Result<Option<Vec<$crate::wire::HistoryEntry>>> {
+            history_of(
+                provider,
+                session_id,
+                hint,
+                limit,
+                $crate::wire::HistoryContent {
+                    responses,
+                    reasoning: false,
+                },
+            )
+        }
+
+        #[allow(dead_code)]
+        pub(super) fn prepare_input(
+            provider: &str,
+            session_id: &str,
+            conversation: &str,
+            hint: Option<&::std::path::Path>,
+        ) -> $crate::testing::Result<String> {
+            provider_is(provider);
+            $crate::testing::prepare_input(harness(), session_id, conversation, hint)
+        }
+
+        #[allow(dead_code)]
+        pub(super) fn read_final(
+            reference: &::vendetta_protocol::FinalReference,
+        ) -> $crate::testing::Result<String> {
+            provider_is(&reference.provider);
+            $crate::testing::read_final(harness(), reference)
+        }
+    };
 }

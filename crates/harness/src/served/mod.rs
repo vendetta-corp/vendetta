@@ -6,7 +6,7 @@ mod calls;
 mod fates;
 mod sessions;
 mod titles;
-mod transcripts;
+pub(crate) mod transcripts;
 mod usage;
 mod watch;
 

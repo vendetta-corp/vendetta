@@ -19,41 +19,13 @@ use vendetta_protocol::{
     FinalReference, MAX_CURSOR_BYTES, MAX_MESSAGE_ID_BYTES, MessageImage, ProgressContent,
 };
 
-// The bounds the served reader keeps, as these tests reach them.
-const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
-
-const MAX_MESSAGES: usize = 64;
-
-const MAX_TEXT_BYTES: usize = 256 * 1024;
-
-const MAX_FINAL_TEXT_BYTES: usize = 1024 * 1024;
-
-const MAX_BATCH_IMAGE_BYTES: usize = vendetta_harness::MAX_IMAGE_BASE64_BYTES * MAX_IMAGES;
-
-fn decode_cursor(cursor: &str) -> anyhow::Result<CursorFields> {
-    Ok(serde_json::from_slice(&URL_SAFE_NO_PAD.decode(cursor)?)?)
-}
+use vendetta_harness::testing::{
+    MAX_BATCH_IMAGE_BYTES, MAX_FINAL_TEXT_BYTES, MAX_LINE_BYTES, MAX_MESSAGES, MAX_TEXT_BYTES,
+    record_digest,
+};
 
 fn decode_progress_cursor(cursor: &str) -> anyhow::Result<CursorFields> {
     decode_cursor(cursor)
-}
-
-/// A final reference's digest over its identity and record line.
-fn record_digest(reference: &FinalReference, line: &[u8]) -> String {
-    use std::os::unix::ffi::OsStrExt;
-    let mut digest = Sha256::new();
-    for part in [
-        reference.provider.as_bytes(),
-        reference.session_id.as_bytes(),
-        reference.conversation.as_bytes(),
-        reference.path.as_os_str().as_bytes(),
-        reference.record_id.as_bytes(),
-    ] {
-        digest.update((part.len() as u64).to_le_bytes());
-        digest.update(part);
-    }
-    digest.update(line);
-    format!("{:x}", digest.finalize())
 }
 
 fn omp_header(id: &str, cwd: &Path) -> String {
