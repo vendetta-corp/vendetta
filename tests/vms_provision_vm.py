@@ -1,18 +1,23 @@
 #!/usr/bin/env python3
 """`vendetta-provision-vm`, both contracts by direct calls, on libvirt's session and KVM.
 
-In its own `[vms] dir` with a 12 GiB budget and its own image tag: a 2 GiB budget refused
-before anything is made; a sandbox created from the test guest image, a command run in it
-as its user and as root, binary-safe stdio through `exec_command`'s argv, `containers` and
-`stats`, a terminal's size and variables, `run_once` on its volume in a throwaway VM and
-then in it while it runs, a file on its volume kept across stop and start, removal refused
-while it runs;
-then a host created with a stand-in enrollment whose code reaches only its seed disk,
+In its own `[vms] dir` with a 12 GiB budget and its own image tags: a 2 GiB budget refused,
+nothing left; `run_once` on a volume in a throwaway VM; a sandbox created from the guest
+image, a command run in it as its user and as root, binary-safe stdio through
+`exec_command`'s argv, a terminal's size and variables, `run_once` on its volume run in it
+while it runs, `containers` and `stats`, a file on its volume kept across stop and start,
+removal refused while it runs; then a host created with a stand-in enrollment whose code reaches only its seed disk,
 `hosts`, a root command, and `destroy`. Teardown removes every domain of its prefix, the
-image, and the bases, and asserts the folder holds nothing but its lock.
+images, and their bases (removing an image prunes its base), and asserts the folder holds
+nothing but its lock.
 
-Skipped, with the reason, without a writable /dev/kvm, qemu, virsh, passt, Podman, or a
-libvirt session.
+The images are the Dockerfile's `guest` stage, through `build_command`, and its `host` stage,
+on the sandbox image's binaries (`[before] sandbox`) and vendetta-guest and
+vendetta-provision-podman built on its Debian the same way. VENDETTA_TEST_VM_IMAGE and
+VENDETTA_TEST_VM_HOST_IMAGE name prebuilt images instead, which it keeps.
+
+Skipped, with the reason, without a writable /dev/kvm, qemu, virsh, passt, Podman, a
+libvirt session, the guest and host stages, or the sandbox image's binaries.
 """
 import fcntl
 import json
@@ -27,11 +32,13 @@ import tempfile
 import termios
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from fixtures import build  # noqa: E402
+from fixtures import build, sandbox_build  # noqa: E402
 
 PROVISIONER = build.BIN / 'vendetta-provision-vm'
 URI = 'qemu:///session'
-PREFIX = f'vendetta-test-{os.getpid()}-vm'
+PREFIX = f'vt-vm-{os.getpid()}'
+# The VM stages' own binaries, beside the sandbox's (`[before] sandbox`).
+VM_BINARIES = {'vendetta-guest': 'vendetta-vm', 'vendetta-provision-podman': 'vendetta-provision-podman'}
 CALL_MS = int(os.environ.get('VENDETTA_TEST_VM_CALL_MS', '300000'))
 
 
@@ -93,9 +100,77 @@ def preflight():
         skip(f'{PROVISIONER} is not built')
 
 
-def guest_image(tag):
-    """The test guest image, built from this tree's `guest` stage."""
-    raise NotImplementedError
+def vm_binaries():
+    """vendetta-guest and vendetta-provision-podman, built on the image's Debian as the
+    sandbox's binaries are (tests/fixtures/sandbox_build.py)."""
+    target = sandbox_build.TARGET
+    cargo_home = target / 'cargo-home'
+    cargo_home.mkdir(parents=True, exist_ok=True)
+    packages = [arg for name, package in VM_BINARIES.items() for arg in ('-p', package, '--bin', name)]
+    subprocess.run([
+        'podman', 'run', '--rm',
+        '-v', f'{build.ROOT}:/src:ro', '-v', f'{target}:/target', '-v', f'{cargo_home}:/cargo',
+        '-e', 'CARGO_TARGET_DIR=/target', '-e', 'CARGO_HOME=/cargo',
+        '-e', 'PATH=/usr/local/cargo/bin:/usr/bin:/bin',
+        '-w', '/src', sandbox_build.base(),
+        'cargo', 'build', '--profile', 'itest', '--locked', *packages,
+    ], check=True)
+    return {name: target / 'itest' / name for name in VM_BINARIES}
+
+
+def context(scratch):
+    """The build context the core's `image build --local` gives, with the VM stages' binaries."""
+    missing = [name for name in sandbox_build.IMAGE_BINARIES
+               if not (sandbox_build.SANDBOX_BIN / name).is_file()]
+    if missing:
+        skip(f'{", ".join(missing)} not built for the image: python3 tests/fixtures/sandbox_build.py')
+    dockerfile = (build.ROOT / 'integrations/sandbox/Dockerfile').read_text()
+    if ' AS guest' not in dockerfile or ' AS host' not in dockerfile:
+        skip('integrations/sandbox/Dockerfile has no guest and host stages')
+    folder = scratch / 'context'
+    (folder / 'integrations/sandbox').mkdir(parents=True)
+    shutil.copy(build.ROOT / 'integrations/sandbox/Dockerfile', folder / 'Dockerfile')
+    shutil.copy(build.ROOT / 'integrations/sandbox/entrypoint.sh', folder / 'integrations/sandbox/entrypoint.sh')
+    for name in sandbox_build.IMAGE_BINARIES:
+        shutil.copy(sandbox_build.SANDBOX_BIN / name, folder / name)
+    for name, path in vm_binaries().items():
+        shutil.copy(path, folder / name)
+    return folder
+
+
+class Images:
+    """The guest image, from the provisioner's `build_command`, and the host image from
+    the same context; VENDETTA_TEST_VM_IMAGE and VENDETTA_TEST_VM_HOST_IMAGE name prebuilt
+    ones instead, which are kept."""
+
+    def __init__(self, provisioner, scratch):
+        self.provisioner, self.scratch, self.made, self.argv = provisioner, scratch, [], None
+
+    def guest(self):
+        named = os.environ.get('VENDETTA_TEST_VM_IMAGE')
+        if named:
+            return named
+        tag = f'localhost/{PREFIX}-guest:test'
+        argv = self.provisioner.call('build_command', {'tag': tag, 'context': str(context(self.scratch)),
+                                                       'args': [['BINARIES', 'context']]})['argv']
+        assert argv[argv.index('build') + 1:argv.index('build') + 3] == ['--target', 'guest'], argv
+        self.made.append(tag)
+        subprocess.run(argv, check=True, timeout=1800)
+        self.argv = argv
+        return tag
+
+    def host(self):
+        named = os.environ.get('VENDETTA_TEST_VM_HOST_IMAGE')
+        if named:
+            return named
+        assert self.argv, 'the guest image is built first'
+        tag = f'localhost/{PREFIX}-host:test'
+        argv = list(self.argv)
+        argv[argv.index('guest')] = 'host'
+        argv[argv.index(self.made[0])] = tag
+        self.made.append(tag)
+        subprocess.run(argv, check=True, timeout=1800)
+        return tag
 
 
 def autostarted():
@@ -109,34 +184,41 @@ def leftovers(root):
 
 def main():
     preflight()
-    scratch = Path(tempfile.mkdtemp(prefix=f'{PREFIX}-'))
+    scratch = Path(tempfile.mkdtemp(prefix=f'{PREFIX}-', dir='/tmp'))
     vms = scratch / 'vms'
-    tag = f'localhost/{PREFIX}-guest:test'
     provisioner = Provisioner({'dir': str(vms), 'budget': '12G', 'min_free': '1G'})
+    images = Images(provisioner, scratch)
     try:
-        tight = Provisioner({'dir': str(scratch / 'tight'), 'budget': '2G', 'min_free': '1G'})
-        guest_image(tag)
-        image_id = provisioner.call('image', {'reference': tag})['id']
+        guest = images.guest()
+        image_id = provisioner.call('image', {'reference': guest})['id']
 
-        error = tight.refused('call', 'create', {'spec': spec(f'{PREFIX}-tight', tag)})
-        assert error.startswith('vm_disk_budget'), error
+        tight = Provisioner({'dir': str(scratch / 'tight'), 'budget': '2G', 'min_free': '1G'})
+        error = tight.refused('call', 'create', {'spec': spec(f'{PREFIX}-tight', guest)})
+        assert error.startswith('vm_disk_budget') and '2 GiB' in error, error
         assert 'vendetta vm prune' in error, error
         assert not leftovers(scratch / 'tight'), leftovers(scratch / 'tight')
-        print('PASS a 2 GiB budget is refused before anything is made')
+        print('PASS a 2 GiB budget is refused, nothing left')
 
-        sandbox(provisioner, tag, image_id, vms)
-        host(provisioner, tag, image_id, vms)
+        sandbox(provisioner, guest, image_id, vms)
+        host_image = images.host()
+        host(provisioner, host_image, provisioner.call('image', {'reference': host_image})['id'], vms)
 
-        provisioner.call('image_remove', {'reference': tag})
-        tag = None
+        # Removing an image this run made prunes its base; one named from outside is kept.
+        made, images.made = images.made, []
+        for tag in made:
+            provisioner.call('image_remove', {'reference': tag})
+        if len(made) == 2:
+            assert not any((vms / 'bases').iterdir()), list((vms / 'bases').iterdir())
+        shutil.rmtree(vms / 'bases', ignore_errors=True)  # a prebuilt image's
         assert not leftovers(vms), leftovers(vms)
-        print('PASS removing the image prunes its base: the folder is empty')
+        print('PASS the folder holds nothing but its lock')
     finally:
         for name in virsh('list', '--all', '--name', check=False).stdout.split():
             if name.startswith(PREFIX):
+                print(f'teardown: a VM left behind: {name}')
                 virsh('destroy', name, check=False)
                 virsh('undefine', name, check=False)
-        if tag:
+        for tag in images.made:
             run(['podman', 'image', 'rm', '--force', tag], check=False)
         shutil.rmtree(scratch, ignore_errors=True)
     left = [n for n in virsh('list', '--all', '--name', check=False).stdout.split() if n.startswith(PREFIX)]
@@ -303,14 +385,16 @@ def host(provisioner, tag, image_id, vms):
                 pass
     print('PASS host create: listed, sized, not yet enrolled; the code only on its seed')
 
-    argv = provisioner.host('exec_command', {'name': name, 'command': ['id', '-u'], 'terminal': None})['argv']
-    assert subprocess.run(argv, capture_output=True, text=True, timeout=60).stdout.strip() == '0'
+    argv = provisioner.host('exec_command', {'name': name, 'terminal': None, 'command': [
+        'sh', '-c', 'id -u; hostname; mountpoint -q /home && echo home']})['argv']
+    shown = subprocess.run(argv, capture_output=True, text=True, timeout=60)
+    assert shown.stdout.split() == ['0', name, 'home'], (shown.stdout, shown.stderr)
     provisioner.host('stop', {'name': name})
     assert provisioner.host('hosts')[name]['status'] == 'stopped'
     provisioner.host('destroy', {'name': name})
     assert provisioner.host('hosts') == {}
     assert not folder.exists()
-    print('PASS host: a root shell, stop, destroy')
+    print('PASS host: a root shell, its home disk at /home, stop, destroy')
 
 
 if __name__ == '__main__':
