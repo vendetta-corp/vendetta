@@ -934,38 +934,93 @@ fn interactive(context: &Sandboxes, sandbox: &Sandbox, command: &[&str]) -> Resu
     std::process::exit(status.code().unwrap_or(1));
 }
 
-/// The build context's files.
-fn context_files() -> Result<[(&'static str, Vec<u8>); 7]> {
+/// Which of the Dockerfile's targets a build makes: a host VM's `host`, a
+/// VM sandbox's `guest`, else the container sandbox.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Target {
+    Sandbox,
+    Guest,
+    Host,
+}
+
+impl Target {
+    /// The binaries its context holds beside `vendetta`, from the install's bin folder.
+    fn binaries(self) -> &'static [&'static str] {
+        const SANDBOX: &[&str] = &[
+            "vendetta-terminal-tmux",
+            "vendetta-diff",
+            "vendetta-apps",
+            "vendetta-harness-claude",
+        ];
+        const GUEST: &[&str] = &[
+            "vendetta-terminal-tmux",
+            "vendetta-diff",
+            "vendetta-apps",
+            "vendetta-harness-claude",
+            "vendetta-guest",
+        ];
+        const HOST: &[&str] = &[
+            "vendetta-terminal-tmux",
+            "vendetta-diff",
+            "vendetta-apps",
+            "vendetta-harness-claude",
+            "vendetta-guest",
+            "vendetta-provision-podman",
+        ];
+        match self {
+            Self::Sandbox => SANDBOX,
+            Self::Guest => GUEST,
+            Self::Host => HOST,
+        }
+    }
+
+    fn index(self) -> usize {
+        self as usize
+    }
+}
+
+impl Sandboxes {
+    /// The target this context's image is.
+    pub(super) fn target(&self) -> Target {
+        if self.runtime.host_image {
+            Target::Host
+        } else if super::is_vm(&self.runtime.driver.name) {
+            Target::Guest
+        } else {
+            Target::Sandbox
+        }
+    }
+}
+
+/// The build context's files for `target`: a VM's adds the guest agent, a
+/// host's also its Podman provisioner.
+fn context_files(target: Target) -> Result<Vec<(&'static str, Vec<u8>)>> {
     let executable = installed_exe()?;
+    context_files_of(&executable, target)
+}
+
+/// [`context_files`] of the install whose `vendetta` is `executable`.
+fn context_files_of(executable: &Path, target: Target) -> Result<Vec<(&'static str, Vec<u8>)>> {
     let bin = executable.parent().context("No install directory")?;
-    Ok([
+    let mut files = vec![
         ("Dockerfile", DOCKERFILE.as_bytes().to_vec()),
         (
             "integrations/sandbox/entrypoint.sh",
             ENTRYPOINT.as_bytes().to_vec(),
         ),
-        ("vendetta", std::fs::read(&executable)?),
-        (
-            "vendetta-terminal-tmux",
-            std::fs::read(bin.join("vendetta-terminal-tmux"))
-                .context("vendetta-terminal-tmux is not installed beside vendetta")?,
-        ),
-        (
-            "vendetta-diff",
-            std::fs::read(bin.join("vendetta-diff"))
-                .context("vendetta-diff is not installed beside vendetta")?,
-        ),
-        (
-            "vendetta-apps",
-            std::fs::read(bin.join("vendetta-apps"))
-                .context("vendetta-apps is not installed beside vendetta")?,
-        ),
-        (
-            "vendetta-harness-claude",
-            std::fs::read(bin.join("vendetta-harness-claude"))
-                .context("vendetta-harness-claude is not installed beside vendetta")?,
-        ),
-    ])
+        ("vendetta", std::fs::read(executable)?),
+    ];
+    for name in target.binaries() {
+        files.push((
+            name,
+            std::fs::read(bin.join(name)).with_context(|| {
+                format!(
+                    "{name} is not installed beside vendetta: install Vendetta again (install.sh)"
+                )
+            })?,
+        ));
+    }
+    Ok(files)
 }
 
 fn context_hash(files: &[(&str, Vec<u8>)]) -> String {
@@ -1006,42 +1061,36 @@ fn installed_exe() -> Result<PathBuf> {
     )
 }
 
-/// The hash of this install's build context, read again only when its
-/// binaries change: a worker asks on every listing.
-fn install_hash() -> Result<String> {
+/// The hash of this install's build context for `target`, read again only
+/// when its binaries change: a worker asks on every listing.
+fn install_hash(target: Target) -> Result<String> {
     use std::os::unix::fs::MetadataExt;
     /// Each binary's size and modification time, and the hash they made.
     type Cached = Option<(Vec<(u64, i64, i64)>, String)>;
-    static CACHE: std::sync::Mutex<Cached> = std::sync::Mutex::new(None);
+    static CACHE: std::sync::Mutex<[Cached; 3]> = std::sync::Mutex::new([None, None, None]);
     let executable = installed_exe()?;
     let bin = executable.parent().context("No install directory")?;
-    let key = [
-        executable.clone(),
-        bin.join("vendetta-terminal-tmux"),
-        bin.join("vendetta-diff"),
-        bin.join("vendetta-apps"),
-        bin.join("vendetta-harness-claude"),
-    ]
-    .iter()
-    .map(|path| std::fs::metadata(path).map(|m| (m.len(), m.mtime(), m.mtime_nsec())))
-    .collect::<std::io::Result<Vec<_>>>()?;
+    let key = std::iter::once(executable.clone())
+        .chain(target.binaries().iter().map(|name| bin.join(name)))
+        .map(|path| std::fs::metadata(path).map(|m| (m.len(), m.mtime(), m.mtime_nsec())))
+        .collect::<std::io::Result<Vec<_>>>()?;
     let mut cache = CACHE
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some((cached, hash)) = cache.as_ref()
+    if let Some((cached, hash)) = cache[target.index()].as_ref()
         && *cached == key
     {
         return Ok(hash.clone());
     }
-    let hash = context_hash(&context_files()?);
-    *cache = Some((key, hash.clone()));
+    let hash = context_hash(&context_files(target)?);
+    cache[target.index()] = Some((key, hash.clone()));
     Ok(hash)
 }
 
 /// Whether the image last built is this install's, as `image build` would
 /// make it now, whether or not the runtime still has it.
 pub fn built_is_current(context: &Sandboxes, built: &Built) -> Result<bool> {
-    built_matches(context, built, &install_hash()?, SOURCES)
+    built_matches(context, built, &install_hash(context.target())?, SOURCES)
 }
 
 /// A pulled image is current when its sources are this install's and this
@@ -1247,9 +1296,9 @@ fn pull(context: &Sandboxes) -> Result<()> {
 }
 
 /// Writes the build context's files for `target`, and returns a tag naming
-/// them: the install's, whichever target is built.
-fn build_context(directory: &Path) -> Result<String> {
-    let files = context_files()?;
+/// them: the install's for that target.
+fn build_context(directory: &Path, target: Target) -> Result<String> {
+    let files = context_files(target)?;
     private_directory(directory)?;
     for (name, bytes) in &files {
         let path = directory.join(name);
@@ -1273,7 +1322,7 @@ pub fn build(context: &Sandboxes, claude: Option<&str>) -> Result<()> {
         .state
         .join(format!("sandboxes/.build-{}", std::process::id()));
     let result = (|| {
-        let hash = build_context(&directory)?;
+        let hash = build_context(&directory, context.target())?;
         let mode = context.settings.claude_proxy;
         let tag = format!(
             "{}{}{}",
@@ -2277,6 +2326,69 @@ fn status_print(entries: &[serde_json::Value]) {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_vm_images_context_adds_the_guest_agent_and_a_hosts_its_podman() {
+        use super::*;
+        let install = tempfile::tempdir().unwrap();
+        let executable = install.path().join("vendetta");
+        let sandbox_binaries = [
+            "vendetta-terminal-tmux",
+            "vendetta-diff",
+            "vendetta-apps",
+            "vendetta-harness-claude",
+        ];
+        for name in std::iter::once("vendetta").chain(sandbox_binaries) {
+            std::fs::write(install.path().join(name), name).unwrap();
+        }
+        let names = |target| -> Vec<&str> {
+            context_files_of(&executable, target)
+                .unwrap()
+                .into_iter()
+                .map(|(name, _)| name)
+                .collect()
+        };
+        // The sandbox's context as it always was, so its tags stay.
+        let sandbox = names(Target::Sandbox);
+        assert_eq!(
+            sandbox,
+            [
+                "Dockerfile",
+                "integrations/sandbox/entrypoint.sh",
+                "vendetta",
+                "vendetta-terminal-tmux",
+                "vendetta-diff",
+                "vendetta-apps",
+                "vendetta-harness-claude",
+            ]
+        );
+        // A VM image without the agent installed says what to do.
+        let error = context_files_of(&executable, Target::Guest)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("vendetta-guest is not installed beside vendetta"),
+            "{error}"
+        );
+        std::fs::write(install.path().join("vendetta-guest"), "guest").unwrap();
+        assert_eq!(
+            names(Target::Guest),
+            [&sandbox[..], &["vendetta-guest"]].concat()
+        );
+        assert!(context_files_of(&executable, Target::Host).is_err());
+        std::fs::write(install.path().join("vendetta-provision-podman"), "podman").unwrap();
+        assert_eq!(
+            names(Target::Host),
+            [
+                &sandbox[..],
+                &["vendetta-guest", "vendetta-provision-podman"]
+            ]
+            .concat()
+        );
+        let hash = |target| context_hash(&context_files_of(&executable, target).unwrap());
+        assert_ne!(hash(Target::Sandbox), hash(Target::Guest));
+        assert_ne!(hash(Target::Guest), hash(Target::Host));
+    }
 
     #[test]
     fn a_projects_size_changes_and_goes_back_to_the_default() {

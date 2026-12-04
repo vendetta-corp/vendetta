@@ -1,6 +1,8 @@
 """The VM guest image end to end (docs/dev/plans/vms.md, track A).
 
-Builds the test sandbox image's `guest` target, makes its base with crates/vm (the
+Builds the `guest` image as `vendetta sandbox image build --local` does for a VM
+runtime, from an install's own binaries (vendetta-guest among them), and the `host` target
+from a context of the same binaries, makes their bases with crates/vm (the
 `vm-tool` example), and boots it twice, under bare QEMU (kernel vsock) and under Cloud
 Hypervisor (hybrid vsock, the OS disk's raw backing file): the guest agent answers `id` as
 root and as `agent`, the seed's hostname, volume, and sandbox start took, and `systemctl
@@ -11,7 +13,7 @@ disks, the base, the image; its own [vms] folder ends empty but for its lock.
 
 Run after `[before] itest` and `sandbox`; needs rootless Podman (`dirs = "real"`), and is
 skipped, saying why, without a writable /dev/kvm, /dev/vhost-vsock, qemu-system-x86_64,
-cloud-hypervisor-static, or mke2fs 1.47.1+. VENDETTA_TEST_VMS_BOOT_MS bounds each boot.
+cloud-hypervisor-static, mke2fs 1.47.1+, or a libvirt session. VENDETTA_TEST_VMS_BOOT_MS bounds each boot.
 """
 
 import json
@@ -39,13 +41,16 @@ def skip_reason():
     for device in ('/dev/kvm', '/dev/vhost-vsock'):
         if not os.access(device, os.R_OK | os.W_OK):
             return f'no writable {device}'
-    for program in ('qemu-system-x86_64', 'cloud-hypervisor-static', 'podman', 'mke2fs', 'qemu-img', 'debugfs'):
+    for program in ('qemu-system-x86_64', 'cloud-hypervisor-static', 'podman', 'mke2fs', 'qemu-img', 'debugfs',
+                    'virsh'):
         if not shutil.which(program):
             return f'no {program}'
     version = subprocess.run(['mke2fs', '-V'], capture_output=True, text=True).stderr
     found = re.search(r'mke2fs (\d+)\.(\d+)\.(\d+)', version)
     if not found or tuple(map(int, found.groups())) < (1, 47, 1):
         return 'mke2fs older than 1.47.1 (no tar input)'
+    if subprocess.run(['virsh', '-c', 'qemu:///session', 'version'], capture_output=True).returncode != 0:
+        return 'no libvirt session (the core checks a built VM image in one)'
     return None
 
 
@@ -71,6 +76,56 @@ def vm_tool():
     subprocess.run(['cargo', 'build', '--profile', 'itest', '--locked', '-p', 'vendetta-vm',
                     '--example', 'vm-tool'], cwd=ROOT, check=True)
     return build.ROOT / 'target/itest/examples/vm-tool'
+
+
+def install_folder(folder, binaries):
+    """An install as install.sh lays it out: vendetta itself (a copy, so the core finds its
+    install folder here), the VM images' binaries, links to every other test binary."""
+    install = folder / 'install'
+    install.mkdir()
+    for path in sandbox_build.SANDBOX_BIN.iterdir():
+        if path.name == 'vendetta':
+            shutil.copy2(path, install / path.name)
+        else:
+            (install / path.name).symlink_to(path.resolve())
+    for binary in binaries:
+        target = install / binary.name
+        if target.is_symlink():
+            target.unlink()
+        shutil.copy2(binary, target)
+    return install
+
+
+def local_guest_image(folder, install):
+    """The guest image as a user without CI's images gets it: `vendetta sandbox image build
+    --local` for a VM runtime, through its provisioner's build of the `guest` target. Its tag."""
+    prefix = f'vendetta-test-vms-local-{os.getpid()}-'
+    config = folder / 'config.toml'
+    config.write_text(f'''
+[sandboxes]
+runtime = "vm"
+image = "{prefix}sandbox"
+registry = ""
+prefix = "{prefix}"
+
+[vms]
+dir = "{folder / 'vms-local'}"
+budget = "12G"
+min_free = "0"
+''')
+    env = dict(os.environ, XDG_STATE_HOME=str(folder / 'state'), PATH=f'{install}:{os.environ["PATH"]}')
+    done = subprocess.run([str(install / 'vendetta'), '--config', str(config), 'sandbox', 'image', 'build',
+                           '--local'], env=env, capture_output=True, text=True, timeout=1800)
+    assert done.returncode == 0, f'image build --local: {done.stdout[-2000:]}\n{done.stderr[-3000:]}'
+    listed = subprocess.run(['podman', 'images', '--format', '{{.Repository}}:{{.Tag}}',
+                             '--filter', f'reference={prefix}sandbox-guest'],
+                            capture_output=True, text=True, check=True).stdout.split()
+    assert len(listed) == 1, listed
+    tag = listed[0]
+    kind = subprocess.run(['podman', 'run', '--rm', '--entrypoint', 'cat', tag, '/etc/vendetta-guest/kind'],
+                          capture_output=True, text=True, check=True).stdout.strip()
+    assert kind == 'sandbox', kind
+    return tag
 
 
 def build_image(tag, target, binaries):
@@ -255,7 +310,9 @@ def main():
     built = []
     try:
         binaries = guest_binaries()
-        build_image(tags['guest'], 'guest', binaries[:1])
+        # The guest image from an install's own binaries, as `image build --local` makes it.
+        install = install_folder(folder, binaries)
+        tags['guest'] = local_guest_image(folder, install)
         built.append(tags['guest'])
         build_image(tags['host'], 'host', binaries)
         built.append(tags['host'])
@@ -299,6 +356,13 @@ def main():
         assert freed > 0
         left = sorted(str(p.relative_to(world.vms)) for p in world.vms.rglob('*') if p.is_file())
         assert left == ['vms.lock'], left
+        # What the core's image check left in its own [vms] folder.
+        local = folder / 'vms-local'
+        if local.exists():
+            subprocess.run([str(tool), 'prune'], env=dict(world.env, VENDETTA_VMS_DIR=str(local)),
+                           check=True, capture_output=True)
+            left = sorted(str(p.relative_to(local)) for p in local.rglob('*') if p.is_file())
+            assert left in ([], ['vms.lock']), left
         print('vms_image: ok')
     finally:
         world.stop_all()

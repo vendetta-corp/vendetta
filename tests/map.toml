@@ -1515,9 +1515,9 @@ note = "vendetta-provision-vm by direct calls in its own [vms] dir (12 GiB budge
 
 [[test]]
 run = "python3 tests/vms_image.py"
-paths = ["crates/vm/**", "integrations/sandbox/Dockerfile", "integrations/sandbox/guest/**", "tests/vms_image.py"]
+paths = ["crates/vm/**", "integrations/sandbox/Dockerfile", "integrations/sandbox/guest/**", "src/people/sandboxes/cli.rs", "integrations/binaries.txt", "tests/vms_image.py"]
 before = ["itest", "sandbox"]
-needs = "rootless Podman, a writable /dev/kvm and /dev/vhost-vsock, qemu-system-x86_64, cloud-hypervisor-static, mke2fs 1.47.1+ (skipped without them); the network for the guest stage's packages once"
+needs = "rootless Podman, a writable /dev/kvm and /dev/vhost-vsock, qemu-system-x86_64, cloud-hypervisor-static, mke2fs 1.47.1+, a libvirt session (skipped without them); the network for the guest stage's packages once"
 exclusive = "kvm"  # two VMs, one after the other
 dirs = "real"  # builds the guest image with rootless Podman
 

@@ -25,7 +25,9 @@ Read with people.md, which points here. File notes for sandboxes (`src/people/sa
   `hosts/image.json` (`host`), each with its own tags and registry suffix, built
   from the whole Dockerfile: a container runtime builds its default stage (`sandbox`), a VM
   provisioner's `build_command` the `guest` stage, and a host image goes through the host
-  contract's `build_command` (`Runtime::host_image`), its other image calls the sandbox ones. `runtimes.rs`: `sandbox_runtimes`.
+  contract's `build_command` (`Runtime::host_image`), its other image calls the sandbox ones. A local build's context and install hash follow its `cli::Target`: `guest` adds the
+  installed `vendetta-guest`, `host` also `vendetta-provision-podman`; the sandbox's files are
+  unchanged, so are its tags. `runtimes.rs`: `sandbox_runtimes`.
 - `src/people/sandboxes/ssh_hosts.rs`: sandboxes on an SSH host (`[hosts]`, a project's `host`):
   nothing of this host is mounted there; before each container is made, its volumes are
   given back to the image's user as root in a throwaway run (an earlier one may have written

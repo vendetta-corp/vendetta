@@ -27,6 +27,8 @@ bin vendetta-provision-podman
 bin vendetta-provision-ssh
 bin vendetta-provision-vm
 bin vendetta-provision-microvm
+# The VM guest agent: never run here; `sandbox image build --local` puts it in the VM images.
+bin vendetta-guest
 bin vendetta-shortcuts
 bin vendetta-dictation
 bin vendetta-webhooks
