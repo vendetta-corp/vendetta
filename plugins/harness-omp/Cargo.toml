@@ -18,6 +18,7 @@ serde_json.workspace = true
 sha2.workspace = true
 vendetta-protocol = { path = "../../crates/protocol" }
 vendetta-harness = { path = "../../crates/harness" }
+vendetta-omp-records = { path = "../../crates/omp-records" }
 
 [dev-dependencies]
 vendetta-protocol = { path = "../../crates/protocol", features = ["isolated-dirs"] }

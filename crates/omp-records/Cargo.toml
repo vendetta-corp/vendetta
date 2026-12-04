@@ -1,0 +1,10 @@
+[package]
+name = "vendetta-omp-records"
+version = "0.1.0"
+edition = "2024"
+description = "What omp's session records say: turns, tool calls, and progress, for the omp harness and the worker's fixture harness"
+license = "AGPL-3.0-only"
+
+[dependencies]
+serde_json.workspace = true
+vendetta-harness = { path = "../harness" }
