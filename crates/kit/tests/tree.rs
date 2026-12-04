@@ -1,13 +1,13 @@
 //! Replays `fixtures/kit/tree.json`: the chat list, project pages, pins,
 //! searches, and Simple mode's lists as the iOS kit built them.
+mod common;
+
 use serde_json::{Value, json};
-use std::path::Path;
 use vendetta_kit::models::AgentState;
 use vendetta_kit::tree::{self, KitTreeRow, Query, TreeTopic};
 
 fn fixture() -> Value {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/kit/tree.json");
-    serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap()
+    common::kit("tree")
 }
 
 /// Each row `{id, depth}`, with `managedBy` (the manager's ID) and `elsewhere` when set.

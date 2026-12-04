@@ -1,15 +1,12 @@
 //! Replays `fixtures/kit`: each case is what the iOS kit did before it
 //! called this crate (search: what Foundation finds), so both apps and the
 //! server keep that behaviour.
+mod common;
+
 use serde_json::Value;
-use std::path::Path;
 use vendetta_kit::{commands, fold, keymap, markdown, mentions, speakable};
 
-fn fixture(name: &str) -> Value {
-    let path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../fixtures/kit/{name}.json"));
-    serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap()
-}
+use common::kit as fixture;
 
 fn str_of(value: &Value) -> &str {
     value.as_str().unwrap()

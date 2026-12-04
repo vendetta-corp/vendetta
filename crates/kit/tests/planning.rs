@@ -1,8 +1,9 @@
 //! Replays `fixtures/kit/files.json` and `schedules.json`: project files,
 //! schedules, their runs, tasks, instants, and names as the iOS kit read and
 //! worded them.
+mod common;
+
 use serde_json::{Value, json};
-use std::path::Path;
 use vendetta_app_wire::{Harness, ProjectFile};
 use vendetta_kit::{clock, files, schedules, tasks, words};
 
@@ -10,11 +11,7 @@ fn harnesses(fixture: &Value) -> Vec<Harness> {
     serde_json::from_value(fixture["harnesses"].clone()).unwrap()
 }
 
-fn fixture(name: &str) -> Value {
-    let path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../fixtures/kit/{name}.json"));
-    serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap()
-}
+use common::kit as fixture;
 
 #[test]
 fn project_files_read_as_on_ios() {

@@ -1,14 +1,14 @@
 //! Replays `fixtures/kit/subtitles.json`: tracks read, length hints, cue
 //! marks, and their checks as the iOS kit made them.
+mod common;
+
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use std::path::Path;
 use vendetta_app_wire::{BlobRef, CueEdit, Mark, SubtitleRole};
 use vendetta_kit::subtitles::{self, KitCue};
 
 fn fixture() -> Value {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/kit/subtitles.json");
-    serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap()
+    common::kit("subtitles")
 }
 
 fn read<T: serde::de::DeserializeOwned>(value: &Value) -> T {

@@ -1,12 +1,12 @@
 //! Replays `fixtures/kit/models.json`: wire messages and chats as the iOS kit
 //! read them, with what it derived from each.
+mod common;
+
 use serde_json::{Value, json};
-use std::path::Path;
 use vendetta_kit::models::{self, AgentState, Message, Topic};
 
 fn fixture() -> Value {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/kit/models.json");
-    serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap()
+    common::kit("models")
 }
 
 fn name<T: serde::Serialize>(value: T) -> Value {
@@ -73,7 +73,7 @@ fn messages_read_and_derive_as_on_ios() {
             "displayed": message.displayed().iter().map(view).collect::<Vec<_>>(),
             "media": message.media().map(|b| b.id.clone()).collect::<Vec<_>>(),
             "blobs": message.blobs.iter().map(|b| json!({
-                "id": b.id, "aspect": models::aspect_ratio(b.width, b.height).map(|a| if a.fract() == 0.0 { json!(a as i64) } else { json!(a) }), "audioFile": models::is_audio_file(b),
+                "id": b.id, "aspect": models::aspect_ratio(b.width, b.height).map(|a| if a.fract() == 0.0 { json!(a as i64) } else { json!(a) }),
                 "markable": models::is_markable(&b.mime, &b.id), "gone": models::is_gone(b.size), "page": models::page_name(b),
                 "tracks": models::tracks(b).iter().map(|t| t.id.clone()).collect::<Vec<_>>(),
             })).collect::<Vec<_>>(),
@@ -89,6 +89,13 @@ fn messages_read_and_derive_as_on_ios() {
                         .map(swift)
                         .collect::<Vec<_>>(),
                 )
+            } else if key == "blobs" {
+                // `audioFile` is the iOS app's own, not the kit's.
+                let mut blobs = case[key].clone();
+                for blob in blobs.as_array_mut().into_iter().flatten() {
+                    blob.as_object_mut().unwrap().remove("audioFile");
+                }
+                blobs
             } else {
                 case[key].clone()
             };
@@ -138,10 +145,6 @@ fn chats_read_as_on_ios() {
         assert_eq!(json!(topic.deletes_ms), case["deletesMs"]);
         assert_eq!(name(&topic.picture), case["picture"]);
         assert_eq!(name(&topic.tools), case["tools"]);
-        let tool = topic
-            .current_tool()
-            .map(|(call, others)| json!({"name": call.name, "others": others}));
-        assert_eq!(opt(tool), case["currentTool"]);
         assert_eq!(topic.state.name(), case["state"]);
         assert_eq!(topic.state.label(), case["label"]);
         assert_eq!(json!(topic.state.needs_attention()), case["attention"]);

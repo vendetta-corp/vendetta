@@ -1417,14 +1417,9 @@ impl Chat {
         }
     }
 
-    /// Sends still waiting to hear whether Vendetta took them become failed.
-    /// Returns their client IDs.
-    pub fn fail_unconfirmed(&mut self) -> Vec<String> {
-        self.fail_unconfirmed_except(&[])
-    }
-
-    /// As `fail_unconfirmed`, but for the sends `keep` names: the web's
-    /// uploads go on across a new connection and send once they end.
+    /// Sends still waiting to hear whether Vendetta took them, but for those
+    /// `keep` names, become failed: the web's uploads go on across a new
+    /// connection and send once they end. Returns their client IDs.
     pub fn fail_unconfirmed_except(&mut self, keep: &[String]) -> Vec<String> {
         let mut failed = Vec::new();
         for (k, list) in self.state.messages.iter_mut() {
