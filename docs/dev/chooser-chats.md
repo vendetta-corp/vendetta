@@ -99,12 +99,11 @@ Rust with tests, never into `apps/tui`; only drawing and keys are the chooser's 
 - `@` in the message box offers the apps' mentions: the Master, each chat with its
   project, then open tasks (a `tasks` request, once a connection, after the first @);
   Tab or Enter names one, and the send or queue carries `mentions` for the ones the
-  text still names (`mentions::references`). The message's own photos come before
-  them (`@Photo N` by place, `mentions::photo_references`; removing a chip runs
-  `photo_removed`), and before those a shared chat's people, a `notes people` request
-  once per open after the first @ (`Model::people`, cleared on reconnect). Naming a person
-  (`mentions::people_named`) shows `NOTE_WARNING` above the box and Enter sends `notes add`
-  instead: text only, no reply, never queued; the box empties on its `notes_result`.
+  text still names (`mentions::references`). Before them: a shared chat's people
+  (`notes people`, once per open after the first @; `Model::people`), then the message's
+  photos (`@Photo N` by place; removing a chip runs `photo_removed`). Naming a person
+  (`people_named`) shows `NOTE_WARNING` and Enter sends `notes add`: text only, no reply,
+  never queued; the box empties on its `notes_result`.
 - A toast on the bottom line goes after 4 s, a warning after 9 s, as the apps'.
 - The transcript marks each day it crosses (`day_divider`) and names a run of one
   sender's messages once (the kit's `rows::same_run`). Web links carry their target
@@ -122,9 +121,8 @@ Rust with tests, never into `apps/tui`; only drawing and keys are the chooser's 
   its reply, files, and mentions: the newest `SENDS_KEPT` sends keep their files (clipboard
   copies too) and mentions in memory (`resendable`); a refused one from before a restart
   names what the kit read from its references block (`Message::mentions`), files not
-  held offering only Discard. Discard on a failed one. An open menu follows its message:
-  each change from the link rebuilds its entries (`refresh_menu`, the highlighted one
-  kept), and it closes once the message is gone.
+  held offering only Discard. Discard on a failed one. An open menu follows its message
+  (`refresh_menu`): rebuilt on each change, closed once the message is gone.
 - With nothing to connect to (the app plugin off, the worker down or starting, a
   refused pairing), Chats reads where to connect again every 5 s and on Ctrl+r,
   in the owner's words, never a refusal's codes.
