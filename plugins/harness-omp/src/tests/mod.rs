@@ -4,7 +4,6 @@
 mod sessions;
 mod support;
 mod titles;
-mod transcripts;
 mod usage;
 
 use super::*;
