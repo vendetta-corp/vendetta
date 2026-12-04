@@ -201,7 +201,7 @@ listen = "{relay_socket}"
             wait(lambda: entry().get('state') == 'running', lambda: f'the VM sandbox to link: {entry()}', timeout=120)
             assert entry()['runtime'] == kind and entry()['image_current'], entry()
 
-            # The link is up before the sandbox's own terminal is: until then, create_agent is refused.
+            # The link is up before the sandbox's own terminal is: until then, create_agent is refused (#137).
             def created():
                 frame = control.receive(control.send('create_agent', {
                     'project': name, 'provider': 'claude', 'cwd': str(repo)}), 240)
