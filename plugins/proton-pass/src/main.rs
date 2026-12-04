@@ -9,7 +9,6 @@ mod run;
 mod session;
 
 use anyhow::{Context, Result, ensure};
-use clap::Parser;
 use serde::Deserialize;
 use serde_json::json;
 use std::{
@@ -27,25 +26,13 @@ use vendetta_protocol::{
     Topic,
     secrets::{DESCRIBE, ErrorCode, REVEAL, SAVE, SEARCH, STATUS, URLS, service_for},
 };
-use vendetta_ui_common::plugin::{control_socket, plugin_table, terminating};
+use vendetta_ui_common::plugin::{control_socket, plugin_table};
 
 /// How long the worker waits for each method, and the longest a call is worked on.
 const DEADLINE: Duration = Duration::from_secs(60);
 /// A save's values, JSON-escaped at worst, with room.
 const SAVE_ARGS: usize = 1024 * 1024;
 const LOCK_POLL: Duration = Duration::from_millis(20);
-
-#[derive(Parser)]
-#[command(
-    name = "vendetta-proton-pass",
-    version,
-    about = "Proton Pass for Vendetta's secrets; started by the notification worker"
-)]
-struct Cli {
-    /// Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path.
-    #[arg(long)]
-    config: Option<PathBuf>,
-}
 
 /// `[plugins.proton-pass]`.
 #[derive(Default, Deserialize)]
@@ -252,9 +239,13 @@ fn main() {
 }
 
 fn run() -> Result<()> {
-    let cli = Cli::parse();
+    let explicit = vendetta_ui_common::plugin::config_flag(
+        "vendetta-proton-pass",
+        env!("CARGO_PKG_VERSION"),
+        "Proton Pass for Vendetta's secrets; started by the notification worker",
+    );
     vendetta_protocol::supervise()?;
-    let config = plugin_table::<Settings>(cli.config.as_deref(), "proton-pass")?;
+    let config = plugin_table::<Settings>(explicit.as_deref(), "proton-pass")?;
     let provider = Arc::new(Mutex::new(build(config.settings.unwrap_or_default())?));
     let client = Arc::new(Client::connect(&control_socket()?, "proton-pass")?);
     let service = service_for(pass::SCHEME);
@@ -267,9 +258,7 @@ fn run() -> Result<()> {
     client.call("report_health", json!({"state": "running"}))?;
     let stops: Stops = Arc::default();
     let heartbeat = Heartbeat::new("Proton Pass", Duration::from_secs(120));
-    while !terminating() {
-        heartbeat.beat();
-        ensure!(!client.closed(), "Control connection closed");
+    while heartbeat.running(&client)? {
         // Short, so the worker's SIGTERM ends it within a quarter second.
         match client.next_event(Duration::from_millis(250))? {
             Some(Event::ServiceCall {

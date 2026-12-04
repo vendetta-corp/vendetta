@@ -4243,7 +4243,6 @@ name = "vendetta-dashboard"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "clap",
  "serde",
  "serde_json",
  "vendetta-app-wire",
@@ -4257,7 +4256,6 @@ name = "vendetta-desktop-alerts"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "clap",
  "libc",
  "serde",
  "serde_json",
@@ -4330,7 +4328,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
- "clap",
  "parking_lot",
  "png",
  "pulldown-cmark",
@@ -4360,7 +4357,6 @@ name = "vendetta-forges"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "clap",
  "libc",
  "percent-encoding",
  "serde",
@@ -4412,7 +4408,6 @@ name = "vendetta-github"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "clap",
  "libc",
  "serde",
  "serde_json",
@@ -4602,7 +4597,6 @@ name = "vendetta-ntfy"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "clap",
  "serde",
  "serde_json",
  "ureq",
@@ -4664,7 +4658,6 @@ name = "vendetta-proton-pass"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "clap",
  "libc",
  "serde",
  "serde_json",
@@ -4750,7 +4743,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "chrono",
- "clap",
  "libc",
  "serde",
  "serde_json",
@@ -4794,7 +4786,6 @@ name = "vendetta-scopes"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "clap",
  "libc",
  "serde",
  "serde_json",
@@ -4837,7 +4828,6 @@ name = "vendetta-shortcuts"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "clap",
  "serde",
  "serde_json",
  "tempfile",
@@ -4852,7 +4842,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
- "clap",
  "serde",
  "serde_json",
  "toml 0.9.12+spec-1.1.0",
@@ -4868,7 +4857,6 @@ name = "vendetta-tailscale"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "clap",
  "serde",
  "serde_json",
  "vendetta-protocol",
@@ -4882,7 +4870,6 @@ dependencies = [
  "anyhow",
  "base64 0.23.1",
  "chrono",
- "clap",
  "image-webp",
  "parking_lot",
  "png",
@@ -5036,6 +5023,7 @@ dependencies = [
  "anyhow",
  "chrono",
  "chrono-tz",
+ "clap",
  "libc",
  "serde",
  "serde_json",

@@ -2,10 +2,37 @@
 //! signals from the worker, and a feed of agent changes from the control socket.
 use anyhow::{Context, Result};
 use serde::de::{DeserializeOwned, DeserializeSeed, Deserializer, IgnoredAny, MapAccess, Visitor};
-use std::{fmt, marker::PhantomData, path::Path, time::Duration};
+use std::{
+    fmt,
+    marker::PhantomData,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 use vendetta_protocol::{AgentInfo, Client, Event, Topic, config_path};
 
 pub use vendetta_protocol::{control_socket, terminating, watch_termination};
+
+/// The command line of a plugin that takes only `--config`: the config file
+/// it names, if any. `name` and `about` are what its help shows, `version`
+/// its package's (`env!("CARGO_PKG_VERSION")`).
+pub fn config_flag(
+    name: &'static str,
+    version: &'static str,
+    about: &'static str,
+) -> Option<PathBuf> {
+    clap::Command::new(name)
+        .version(version)
+        .about(about)
+        .arg(
+            clap::Arg::new("config")
+                .long("config")
+                .value_name("CONFIG")
+                .value_parser(clap::value_parser!(PathBuf))
+                .help("Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path"),
+        )
+        .get_matches()
+        .remove_one("config")
+}
 
 /// Parse the shared config file. A missing default file reads as empty.
 pub fn load_config<T: DeserializeOwned>(explicit: Option<&Path>) -> Result<T> {

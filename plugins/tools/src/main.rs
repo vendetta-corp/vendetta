@@ -18,7 +18,7 @@ use vendetta_tools::{
     listen::{Spot, raise_open_files},
     share::{self, Picked, Sharing},
 };
-use vendetta_ui_common::plugin::{plugin_table, terminating};
+use vendetta_ui_common::plugin::plugin_table;
 
 /// Targets are read again on the worker's events, and this often besides.
 const RESYNC: Duration = Duration::from_secs(10);
@@ -222,9 +222,7 @@ fn run() -> Result<()> {
     let mut reported = String::new();
     let report_every = vendetta_tools::timer("TOOLS_REPORT", REPORT);
     let mut report_at = Instant::now() - report_every;
-    while !terminating() {
-        heartbeat.beat();
-        anyhow::ensure!(!client.closed(), "Control connection closed");
+    while heartbeat.running(&client)? {
         let event = client.next_event(Duration::from_millis(500))?;
         if let Some(Event::UiCall { .. } | Event::UiWanted { .. }) = &event {
             continue;

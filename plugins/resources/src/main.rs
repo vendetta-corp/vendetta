@@ -3,18 +3,16 @@
 //! linked worker's host through the coordinator. Samples every 2 s and
 //! publishes the page, its nav entry, and the `resources` service: `snapshot`
 //! (this host, for the fleet) and `summary` (every host, for the Overview).
-use anyhow::{Context, Result, ensure};
-use clap::Parser;
+use anyhow::{Context, Result};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
-    path::PathBuf,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 use vendetta_protocol::{Client, Event, Heartbeat, ServiceCall, Topic};
-use vendetta_ui_common::plugin::{plugin_table, terminating};
+use vendetta_ui_common::plugin::plugin_table;
 
 mod format;
 mod host;
@@ -38,18 +36,6 @@ fn slow_pass() -> Duration {
 /// A sandbox's disk, which the runtime is slow to size.
 const SANDBOX_DISK: Duration = Duration::from_secs(600);
 const CALL_TIME: Duration = Duration::from_secs(8);
-
-#[derive(Parser)]
-#[command(
-    name = "vendetta-resources",
-    version,
-    about = "The Vendetta apps' Resources page; started by the notification worker"
-)]
-struct Cli {
-    /// Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path.
-    #[arg(long)]
-    config: Option<PathBuf>,
-}
 
 /// `[plugins.resources]`: nothing of its own yet.
 #[derive(Default, Deserialize)]
@@ -303,9 +289,13 @@ fn serve(client: &Client, call: u64, this: &Snapshot, remote: &Mutex<Remote>) {
 }
 
 fn run() -> Result<()> {
-    let cli = Cli::parse();
+    let explicit = vendetta_ui_common::plugin::config_flag(
+        "vendetta-resources",
+        env!("CARGO_PKG_VERSION"),
+        "The Vendetta apps' Resources page; started by the notification worker",
+    );
     vendetta_protocol::supervise()?;
-    let config = plugin_table::<Settings>(cli.config.as_deref(), "resources")?;
+    let config = plugin_table::<Settings>(explicit.as_deref(), "resources")?;
     config.settings.context("Configure [plugins.resources]")?;
     let client = Client::from_env("resources")?;
     client.subscribe(&[Topic::ServiceCalls, Topic::Resync])?;
@@ -326,9 +316,7 @@ fn run() -> Result<()> {
     client.call("report_health", json!({"state": "running"}))?;
     let heartbeat = Heartbeat::new("resources", Duration::from_secs(120));
     let (mut sampled, mut slow) = (Instant::now(), Instant::now());
-    while !terminating() {
-        heartbeat.beat();
-        ensure!(!client.closed(), "Control connection closed");
+    while heartbeat.running(&client)? {
         if let Some(Event::ServiceCall { call, .. }) =
             client.next_event(Duration::from_millis(250))?
         {

@@ -279,11 +279,11 @@ vendetta-ui-common = { path = "../vendetta/crates/ui-common" }
 The same plugin in outline, with one method and the page:
 
 ```rust
-use anyhow::{Result, ensure};
+use anyhow::Result;
 use serde_json::{Value, json};
 use std::time::Duration;
 use vendetta_protocol::{Client, Event, Heartbeat, Topic, exit_on_panic};
-use vendetta_ui_common::plugin::{terminating, watch_termination};
+use vendetta_ui_common::plugin::watch_termination;
 
 const NAME: &str = "notes";
 
@@ -322,9 +322,8 @@ fn main() -> Result<()> {
     client.call("report_health", json!({"state": "running"}))?;
     // Exits the process if the loop stops beating, so the worker restarts it.
     let heartbeat = Heartbeat::new(NAME, Duration::from_secs(120));
-    while !terminating() {
-        heartbeat.beat();
-        ensure!(!client.closed(), "The worker closed the connection");
+    // Each turn beats; it ends on the worker's SIGTERM and fails once the connection closes.
+    while heartbeat.running(&client)? {
         let Some(event) = client.next_event(Duration::from_millis(250))? else {
             continue;
         };
@@ -352,7 +351,7 @@ What the crates add over the raw socket:
 | `Client::call`, `call_timeout` | One request and its response; events that arrive meanwhile are kept for `next_event` |
 | `uncertain(&error)` | Says when a failed request may still have happened and must not be repeated |
 | `exit_on_panic` | Exits on a panic in any thread, so the worker restarts the plugin |
-| `Heartbeat` | Exits when the main loop stops beating |
+| `Heartbeat` | Exits when the main loop stops beating; `running(&client)` beats, ends the loop on SIGTERM, and fails once the connection closes |
 | `watch_termination`, `terminating` | A flag set on the worker's SIGTERM or when stdin closes |
 | `plugin::Feed` | Connects, subscribes to agent changes, reports `running`, and rereads agents when they change |
 | `plugin::load_config` | Parses the config file the worker named |

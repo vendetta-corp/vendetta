@@ -28,7 +28,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_protocol::{Client, Event, Heartbeat, Topic};
-use vendetta_ui_common::plugin::{plugin_table, terminating};
+use vendetta_ui_common::plugin::plugin_table;
 
 const CLAUDE_LIMITS: Limits = Limits {
     per_target: 32,
@@ -420,9 +420,7 @@ fn run() -> Result<()> {
     let mut report_at = Instant::now() - report_every;
     let sync_every = vendetta_claude_proxy::timer("CLAUDE_SYNC", SYNC);
     let mut sync_at = Instant::now() - sync_every;
-    while !terminating() {
-        heartbeat.beat();
-        anyhow::ensure!(!client.closed(), "Control connection closed");
+    while heartbeat.running(&client)? {
         let event = client.next_event(Duration::from_millis(500))?;
         if let Some(Event::UiCall { .. } | Event::UiWanted { .. }) = &event {
             continue;

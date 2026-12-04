@@ -3,14 +3,12 @@
 //! read by a fetch thread on `vendetta_forge::poll`'s schedule, kept in
 //! memory and a cache on disk (`cache`), and published as page `forges` beside the Overview, with a page
 //! per item built on request.
-use anyhow::{Context, Result, ensure};
-use clap::Parser;
+use anyhow::{Context, Result};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::atomic::AtomicBool;
 use std::{
     collections::{BTreeMap, VecDeque},
-    path::PathBuf,
     sync::{Arc, Mutex},
     thread,
     time::{Duration, Instant},
@@ -21,7 +19,7 @@ use vendetta_forge::{
     parse_remote, poll, web_link,
 };
 use vendetta_protocol::{Client, Event, Heartbeat, Topic};
-use vendetta_ui_common::plugin::{plugin_table, terminating};
+use vendetta_ui_common::plugin::plugin_table;
 
 mod cache;
 mod forgejo;
@@ -47,17 +45,6 @@ const ACCOUNT_RETRY_MS: u64 = 60 * 1000;
 const DETAIL_FRESH_MS: u64 = 2 * 60 * 1000;
 /// After a failed read, this long.
 const DETAIL_RETRY_MS: u64 = 15 * 1000;
-
-#[derive(Parser)]
-#[command(
-    name = "vendetta-forges",
-    version,
-    about = "Issues and pull requests from your forges; started by the notification worker"
-)]
-struct Cli {
-    #[arg(long)]
-    config: Option<PathBuf>,
-}
 
 /// `[plugins.forges]`.
 #[derive(Default, Deserialize)]
@@ -562,9 +549,13 @@ fn main() {
 }
 
 fn run() -> Result<()> {
-    let cli = Cli::parse();
+    let explicit = vendetta_ui_common::plugin::config_flag(
+        "vendetta-forges",
+        env!("CARGO_PKG_VERSION"),
+        "Issues and pull requests from your forges; started by the notification worker",
+    );
     vendetta_protocol::supervise()?;
-    let config = plugin_table::<Settings>(cli.config.as_deref(), "forges")?;
+    let config = plugin_table::<Settings>(explicit.as_deref(), "forges")?;
     let settings = config.settings.context("Configure [plugins.forges]")?;
     let client = Arc::new(Client::from_env(ID)?);
     client.subscribe(&[Topic::UiCalls, Topic::Resync])?;
@@ -652,9 +643,7 @@ fn run() -> Result<()> {
     client.call("report_health", json!({"state": "running"}))?;
     let heartbeat = Heartbeat::new("forges", Duration::from_secs(120));
     let mut badge = None;
-    while !terminating() {
-        heartbeat.beat();
-        ensure!(!client.closed(), "Control connection closed");
+    while heartbeat.running(&client)? {
         let empty = state.lock().unwrap().projects.is_empty();
         let mut remap_now = last_remap.elapsed() >= if empty { REMAP_EMPTY } else { REMAP };
         let built = {

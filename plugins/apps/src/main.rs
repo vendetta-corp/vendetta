@@ -6,7 +6,6 @@
 //! are its `apps` service.
 
 use anyhow::{Context, Result, bail, ensure};
-use clap::Parser;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -15,7 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_protocol::{Client, Event, Heartbeat, Topic};
-use vendetta_ui_common::plugin::{plugin_table, terminating};
+use vendetta_ui_common::plugin::plugin_table;
 
 mod assemble;
 mod cli;
@@ -41,18 +40,6 @@ const REBUILD: Duration = Duration::from_secs(10);
 /// How old an added source's index may get before it is fetched again.
 const STALE_MS: i64 = 6 * 60 * 60 * 1000;
 const SETTLE: Duration = Duration::from_millis(500);
-
-#[derive(Parser)]
-#[command(
-    name = "vendetta-apps",
-    version,
-    about = "Apps and the marketplace in the Vendetta apps; started by the notification worker"
-)]
-struct Cli {
-    /// Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path.
-    #[arg(long)]
-    config: Option<PathBuf>,
-}
 
 /// `[plugins.apps]`.
 #[derive(Default, Deserialize)]
@@ -748,9 +735,13 @@ fn services() -> Value {
 }
 
 fn run() -> Result<()> {
-    let cli = Cli::parse();
+    let explicit = vendetta_ui_common::plugin::config_flag(
+        "vendetta-apps",
+        env!("CARGO_PKG_VERSION"),
+        "Apps and the marketplace in the Vendetta apps; started by the notification worker",
+    );
     vendetta_protocol::supervise()?;
-    let config = plugin_table::<Settings>(cli.config.as_deref(), "apps")?;
+    let config = plugin_table::<Settings>(explicit.as_deref(), "apps")?;
     let settings = config.settings.context("Configure [plugins.apps]")?;
     let client = Client::from_env(PLUGIN)?;
     client.subscribe(&[
@@ -788,9 +779,7 @@ fn run() -> Result<()> {
     let mut fetched: Option<Instant> = None;
     let mut who_dirty = false;
     let mut dirty = false;
-    while !terminating() {
-        heartbeat.beat();
-        ensure!(!plugin.client.closed(), "Control connection closed");
+    while heartbeat.running(&plugin.client)? {
         if fetched.is_none_or(|at| at.elapsed() >= Duration::from_secs(600)) {
             fetched = Some(Instant::now());
             plugin.store.refresh_stale(STALE_MS);

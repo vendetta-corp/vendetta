@@ -34,7 +34,7 @@ use vendetta_dictation::{
 };
 use vendetta_protocol::{Action, Client};
 use vendetta_transcription::{Transcriber, Worker};
-use vendetta_ui_common::plugin::{control_socket, terminating};
+use vendetta_ui_common::plugin::control_socket;
 
 const TICK: Duration = Duration::from_millis(50);
 /// A display's report never holds up the session for longer.
@@ -186,9 +186,7 @@ pub fn serve(explicit: Option<&Path>) -> Result<()> {
     let heartbeat = vendetta_protocol::Heartbeat::new("Dictation", Duration::from_secs(120));
     let mut scanned = Instant::now();
     let result = (|| -> Result<()> {
-        while !terminating() {
-            heartbeat.beat();
-            ensure!(!client.closed(), "Control connection closed");
+        while heartbeat.running(&client)? {
             if scanned.elapsed() >= RESCAN {
                 shared.rescan();
                 scanned = Instant::now();

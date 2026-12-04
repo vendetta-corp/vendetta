@@ -15,32 +15,16 @@ mod serve;
 mod wording;
 
 use anyhow::{Context, Result};
-use clap::Parser;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{
-    path::PathBuf,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 use vendetta_protocol::{Client, Heartbeat, Topic};
-use vendetta_ui_common::plugin::{plugin_table, terminating};
+use vendetta_ui_common::plugin::plugin_table;
 
 /// A pass runs on the worker's events and this often besides.
 const PASS: Duration = Duration::from_secs(30);
 /// An unchanged report goes again this often, so the worker retries a switch.
 const REPEAT: Duration = Duration::from_secs(300);
-
-#[derive(Parser)]
-#[command(
-    name = "vendetta-tailscale",
-    version,
-    about = "App endpoints on the tailnet, by port and at their own names; started by the notification worker"
-)]
-struct Cli {
-    /// Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path.
-    #[arg(long)]
-    config: Option<PathBuf>,
-}
 
 /// `[plugins.tailscale]`.
 #[derive(Deserialize)]
@@ -86,9 +70,13 @@ fn main() {
 }
 
 fn run() -> Result<()> {
-    let cli = Cli::parse();
+    let explicit = vendetta_ui_common::plugin::config_flag(
+        "vendetta-tailscale",
+        env!("CARGO_PKG_VERSION"),
+        "App endpoints on the tailnet, by port and at their own names; started by the notification worker",
+    );
     vendetta_protocol::supervise()?;
-    let config = plugin_table::<Settings>(cli.config.as_deref(), "tailscale")?;
+    let config = plugin_table::<Settings>(explicit.as_deref(), "tailscale")?;
     let settings = config.settings.unwrap_or_default();
     anyhow::ensure!(
         !settings.tailscale.is_empty(),
@@ -110,9 +98,7 @@ fn run() -> Result<()> {
     client.call("report_health", json!({"state": "running"}))?;
     let mut passed = Instant::now() - PASS;
     let mut reported = (String::new(), Instant::now());
-    while !terminating() {
-        heartbeat.beat();
-        anyhow::ensure!(!client.closed(), "Control connection closed");
+    while heartbeat.running(&client)? {
         let event = client.next_event(Duration::from_millis(500))?;
         if event.is_none() && passed.elapsed() < PASS {
             continue;

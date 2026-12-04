@@ -6,32 +6,18 @@
 //! only a transcription upload's transient failures are retried.
 mod speech;
 
-use anyhow::{Context, Result, ensure};
-use clap::Parser;
+use anyhow::{Context, Result};
 use serde::Deserialize;
 use serde_json::json;
 use std::{
     collections::HashMap,
-    path::PathBuf,
     sync::{Arc, Mutex, atomic::AtomicBool, atomic::Ordering},
     thread,
     time::Duration,
 };
 use vendetta_credentials::TokenSource;
 use vendetta_protocol::{Client, Event, Heartbeat, ServiceCall, Topic, services::SPEECH};
-use vendetta_ui_common::plugin::{control_socket, plugin_table, terminating};
-
-#[derive(Parser)]
-#[command(
-    name = "vendetta-speech",
-    version,
-    about = "Transcription and narration for Vendetta's plugins; started by the notification worker"
-)]
-struct Cli {
-    /// Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path.
-    #[arg(long)]
-    config: Option<PathBuf>,
-}
+use vendetta_ui_common::plugin::{control_socket, plugin_table};
 
 /// `[plugins.speech]`.
 #[derive(Default, Deserialize)]
@@ -136,9 +122,13 @@ fn main() {
 }
 
 fn run() -> Result<()> {
-    let cli = Cli::parse();
+    let explicit = vendetta_ui_common::plugin::config_flag(
+        "vendetta-speech",
+        env!("CARGO_PKG_VERSION"),
+        "Transcription and narration for Vendetta's plugins; started by the notification worker",
+    );
     vendetta_protocol::supervise()?;
-    let config = plugin_table::<Settings>(cli.config.as_deref(), "speech")?;
+    let config = plugin_table::<Settings>(explicit.as_deref(), "speech")?;
     let speech = Arc::new(build(config.settings.unwrap_or_default())?);
     let client = Arc::new(Client::connect(&control_socket()?, "speech")?);
     // Subscribed before declaring, so no call is missed.
@@ -150,9 +140,7 @@ fn run() -> Result<()> {
     client.call("report_health", json!({"state": "running"}))?;
     let stops: Stops = Arc::default();
     let heartbeat = Heartbeat::new("Speech", Duration::from_secs(120));
-    while !terminating() {
-        heartbeat.beat();
-        ensure!(!client.closed(), "Control connection closed");
+    while heartbeat.running(&client)? {
         // Short, so the worker's SIGTERM ends it within a quarter second.
         match client.next_event(Duration::from_millis(250))? {
             Some(Event::ServiceCall { call, service }) if service == SPEECH => {
