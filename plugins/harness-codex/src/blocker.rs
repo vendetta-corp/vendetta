@@ -1,24 +1,28 @@
 //! What holds Codex's terminal instead of its composer, read off its screen:
-//! typed text and Enter there would go to the picker or dialog instead.
+//! typed text and Enter there would go to the picker or list instead. Only a
+//! view Codex is known to draw counts; a screen merely without the composer
+//! holds nothing.
 use vendetta_harness::native::{Blocker, DialogOption};
 
 /// The lines a bottom-pane view or dialog spans at most.
 const VIEW_LINES: usize = 30;
 /// The most a screen's text says in a chat, in characters.
 const MAX_TEXT: usize = 1800;
+/// The footer every one of Codex's numbered pickers and dialogs draws.
+const PICKER_HINT: &str = "Press enter to";
+/// The title of Codex's session list (`/resume`), which takes typed text.
+const RESUME_TITLE: &str = "Resume a previous session";
 
 /// What holds Codex's terminal on `screen` (plain text, as its host captures
-/// it); `None` when its composer shows: a `›` line near the bottom that is
-/// no numbered option.
+/// it): a numbered picker under its "Press enter to" footer, or its session
+/// list; `None` for anything else, and whenever its composer shows (a `›`
+/// line near the bottom that is no numbered option).
 pub(crate) fn blocker(screen: &str) -> Option<Blocker> {
     let lines: Vec<&str> = screen
         .lines()
         .map(str::trim_end)
         .filter(|line| !line.trim().is_empty())
         .collect();
-    if lines.is_empty() {
-        return None;
-    }
     let bottom = &lines[lines.len().saturating_sub(4)..];
     if bottom
         .iter()
@@ -27,10 +31,14 @@ pub(crate) fn blocker(screen: &str) -> Option<Blocker> {
         return None;
     }
     let view = &lines[lines.len().saturating_sub(VIEW_LINES)..];
-    choice(view).or_else(|| {
-        Some(Blocker::Unknown {
-            text: text(&view[view.len().saturating_sub(20)..]),
-        })
+    if let Some(choice) = choice(view) {
+        return Some(choice);
+    }
+    let list = view
+        .iter()
+        .rposition(|line| line.trim_start().starts_with(RESUME_TITLE))?;
+    Some(Blocker::Unknown {
+        text: text(&view[list..]),
     })
 }
 
@@ -60,12 +68,18 @@ fn option(line: &str) -> Option<(usize, DialogOption)> {
     ))
 }
 
-/// Options numbered from 1, the lines just above the first its question:
-/// up to four, never the transcript's boxes or notices.
+/// Options numbered from 1 above the picker's footer, the lines just above
+/// the first its question: up to four, never the transcript's boxes or notices.
 fn choice(view: &[&str]) -> Option<Blocker> {
     let first = view
         .iter()
         .rposition(|line| option(line).is_some_and(|(n, _)| n == 1))?;
+    if !view[first..]
+        .iter()
+        .any(|line| line.trim_start().starts_with(PICKER_HINT))
+    {
+        return None;
+    }
     let mut options = Vec::new();
     for line in &view[first..] {
         if let Some((number, option)) = option(line)
@@ -166,12 +180,24 @@ mod tests {
     }
 
     #[test]
-    fn anything_else_is_its_text() {
+    fn the_session_list_is_its_text() {
         let resume = " Resume a previous session\n Type to search    Filter: [Cwd] All\n  Loading sessions…\n──── 0 / 0 ─\n enter resume   esc exit\n";
         let Some(Blocker::Unknown { text }) = blocker(resume) else {
             panic!("not unknown");
         };
         assert!(text.starts_with("Resume a previous session"), "{text}");
         assert_eq!(blocker(""), None);
+    }
+
+    #[test]
+    fn an_unknown_screen_holds_nothing() {
+        // A fixture, a shell, or a view Vendetta does not know: never a blocker.
+        assert_eq!(blocker("RAW FIXTURE READY\n$ \n"), None);
+        let numbered = "Steps:\n1. Build it\n2. Ship it\n";
+        assert_eq!(blocker(numbered), None);
+        assert_eq!(
+            blocker(&format!("{HEAD}\n  Working (3s • esc to interrupt)\n")),
+            None
+        );
     }
 }
