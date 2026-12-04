@@ -377,6 +377,20 @@ fn a_refused_create_opens_no_chat_and_a_restart_fails_a_running_start() {
             .opened_for(&agent("proc-x", "proc-x", "%5")),
         crate::Opened::Hold
     );
+    // One the worker lists in another project, before its keys came back, too;
+    // never an agent started by hand there.
+    let mut elsewhere = agent("proc-y", "proc-y", "%6");
+    elsewhere.project = "Chats".into();
+    elsewhere.project_id = vendetta_protocol::rpc::projects::CHATS_ID.into();
+    assert_eq!(
+        fixture.hub.lock().opened_for(&elsewhere),
+        crate::Opened::Hold
+    );
+    elsewhere.managed = false;
+    assert_eq!(
+        fixture.hub.lock().opened_for(&elsewhere),
+        crate::Opened::None
+    );
     // The plugin restarts: the start is failed with Retry, and holds nothing.
     let hub = crate::app::Hub::open(fixture.directory.clone()).unwrap();
     let state = hub.lock();
