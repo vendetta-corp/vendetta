@@ -172,6 +172,73 @@ fn sends_a_restart_lost_go_again_under_their_ids() {
 }
 
 #[test]
+fn a_lost_send_goes_again_with_the_files_and_mentions_this_run_holds() {
+    use crate::chat::attach::Attachment;
+    let mut model = online(&fixture("sync.json")[..1]);
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("notes.txt");
+    std::fs::write(&path, "kale").unwrap();
+    let file = Attachment::from_path(&path).unwrap();
+    let named = [("agent", "t2".to_owned())];
+    let client = model
+        .send(
+            "t1",
+            "see attached",
+            None,
+            std::slice::from_ref(&file),
+            &named,
+        )
+        .unwrap();
+    sent(&mut model);
+    model.apply(Incoming::Frame(
+        json!({"type": "sent", "client_id": client, "id": "700"}),
+    ));
+    model.apply(Incoming::Frame(json!({"type": "message", "seq": 40, "message": {
+        "id": "700", "topic": "t1", "from": "owner", "ts": 2, "kind": "document", "format": "markdown",
+        "text": "see attached", "client_id": client,
+        "blobs": [{"id": "b700", "mime": "text/plain", "size": 4, "file_name": "notes.txt"}]}})));
+    sent(&mut model);
+    model.apply(Incoming::Frame(
+        json!({"type": "lost", "seq": 41, "sends": [
+        {"client_id": client, "id": "700", "topic": "t1"}]}),
+    ));
+    let out = sent(&mut model);
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert_eq!(out[0]["client_id"], json!(client));
+    assert_eq!(out[0]["text"], "see attached");
+    assert_eq!(out[0]["attachments"][0]["file_name"], "notes.txt");
+    assert_eq!(out[0]["mentions"], json!([{"kind": "agent", "id": "t2"}]));
+    // The stale copy went; the send shows once, going again.
+    let copies: Vec<_> = model
+        .chat
+        .list("t1")
+        .iter()
+        .filter(|m| m.client_id.as_deref() == Some(client.as_str()))
+        .collect();
+    assert_eq!(copies.len(), 1, "{copies:?}");
+    assert!(copies[0].id != "700");
+
+    // One whose files this run no longer holds stays unsent and says so.
+    let mut fresh = online(&fixture("sync.json")[..1]);
+    fresh.apply(Incoming::Frame(json!({"type": "message", "seq": 40, "message": {
+        "id": "701", "topic": "t1", "from": "owner", "ts": 2, "kind": "document", "format": "markdown",
+        "text": "old file", "client_id": "c-file",
+        "blobs": [{"id": "b701", "mime": "text/plain", "size": 4, "file_name": "old.txt"}]}})));
+    sent(&mut fresh);
+    fresh.apply(Incoming::Frame(
+        json!({"type": "lost", "seq": 41, "sends": [
+        {"client_id": "c-file", "id": "701", "topic": "t1"}]}),
+    ));
+    assert!(sent(&mut fresh).is_empty());
+    assert!(
+        fresh
+            .toast
+            .as_ref()
+            .is_some_and(|(words, _)| words.contains("attachments are not here"))
+    );
+}
+
+#[test]
 fn stop_and_interrupt_go_again_once_and_other_requests_settle_uncertain() {
     let mut model = online(&fixture("sync.json")[..1]);
     model.interrupt("t1");

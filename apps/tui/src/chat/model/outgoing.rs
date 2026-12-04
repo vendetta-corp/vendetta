@@ -167,6 +167,50 @@ impl Model {
         }
     }
 
+    /// A send Vendetta lost in a restart, again under its client ID, as the
+    /// apps send it: its words and reply, and the files and mentions it went
+    /// with while this run holds them, else what its references block named.
+    /// False, sending nothing, when it had files this run no longer holds.
+    pub(super) fn send_lost_again(&mut self, client_id: &str, copy: &models::Message) -> bool {
+        let kept = self
+            .resendable
+            .iter()
+            .find(|(id, _)| id == client_id)
+            .map(|(_, kept)| kept.clone());
+        let attachments = kept
+            .as_ref()
+            .map(|kept| kept.attachments.clone())
+            .unwrap_or_default();
+        if attachments.len() != copy.blobs.len() {
+            return false;
+        }
+        let Some(topic) = copy.topic.clone() else {
+            return true;
+        };
+        let named = match &kept {
+            Some(kept) => kept.mentions.clone(),
+            None => self.named_in(copy, false),
+        };
+        let mentions: Vec<(&str, String)> = named
+            .iter()
+            .filter_map(|(kind, id)| {
+                Some((crate::chat::composer::Mention::kind_of(kind)?, id.clone()))
+            })
+            .collect();
+        // The stale copy goes; the send shows as going again, as a new one.
+        self.chat
+            .remove(Some(&topic), std::slice::from_ref(&copy.id));
+        self.send_as(
+            Some(client_id.to_owned()),
+            &topic,
+            &shown_text(copy),
+            copy.reply_to.as_deref(),
+            &attachments,
+            &mentions,
+        );
+        true
+    }
+
     /// What a message's references block named, as a send names it: an
     /// agent by its chat here, a task by its ID, a photo only `with_files`.
     fn named_in(&self, message: &models::Message, with_files: bool) -> Vec<(String, String)> {
