@@ -70,6 +70,7 @@ fn world() -> World {
     let inspect = |id: &str| {
         serde_json::json!([{
             "Id": id,
+            "Size": 3u64 << 20,
             "Labels": {"dev.vendetta.sources": "src-hash", "org.opencontainers.image.revision": "c0ffee"},
         }])
         .to_string()
@@ -244,6 +245,9 @@ fn a_base_past_the_budget_is_refused_and_leaves_nothing() {
         .to_string();
     assert!(error.contains("vm_disk_budget: "), "{error}");
     assert!(error.contains("of 0 MiB used"), "{error}");
+    // Refused on the image's size, before anything is exported.
+    assert!(error.contains("for 6 MiB more"), "{error}");
+    assert_eq!(world.calls("create"), 0);
     assert!(error.contains("vendetta vm prune"), "{error}");
     let bases = world.layout.root().join("bases");
     assert!(!bases.exists() || std::fs::read_dir(bases).unwrap().next().is_none());
