@@ -1568,16 +1568,16 @@ note = "As vms_sandbox.py --kind microvm, in a full VM of the libvirt session."
 run = "python3 tests/vms_host.py --kind microvm"
 paths = ["src/hosts/**", "src/coordinator/**", "src/control/methods/hosts.rs", "plugins/provision-microvm/**", "crates/vm/**", "crates/provision/**", "integrations/sandbox/Dockerfile", "integrations/sandbox/guest/**", "tests/vms_host.py"]
 before = ["itest", "sandbox"]
-needs = "/dev/kvm, cloud-hypervisor-static, ch-remote-static, passt, rootless Podman, a systemd user manager, a non-loopback address (skipped without them); builds the host image once"
+needs = "/dev/kvm, cloud-hypervisor-static, ch-remote-static, passt, rootless Podman, a systemd user manager, a default route (skipped without them); builds the host image once"
 exclusive = "kvm"
 dirs = "real"  # rootless Podman
-note = "A host made as a micro VM on an owned coordinator listening on this host's own address for the test only: refused unjoined, the parent joined with its code on stdin, host create's steps through linked, the host the parent's, an agent there answering through the coordinator's Claude proxy with no login inside, destroy refused while it runs, then destroy removing worker, VM, and record; the folder empty after vm prune."
+note = "A host made as a micro VM on an owned coordinator on loopback, reached from the VM through its gateway: refused unjoined, the parent joined with its code on stdin, host create's steps through linked, the host the parent's, an agent there answering through the coordinator's Claude proxy with no login inside, destroy refused while it runs, then destroy removing worker, VM, and record; the folder empty after vm prune."
 
 [[test]]
 run = "python3 tests/vms_host.py --kind vm"
 paths = ["src/hosts/**", "src/coordinator/**", "src/control/methods/hosts.rs", "plugins/provision-vm/**", "crates/vm/**", "crates/provision/**", "integrations/sandbox/Dockerfile", "integrations/sandbox/guest/**", "tests/vms_host.py"]
 before = ["itest", "sandbox"]
-needs = "/dev/kvm, qemu, virsh with a libvirt session, passt, rootless Podman, a non-loopback address (skipped without them); builds the host image once"
+needs = "/dev/kvm, qemu, virsh with a libvirt session, passt, rootless Podman, a default route (skipped without them); builds the host image once"
 exclusive = "kvm"
 dirs = "real"  # rootless Podman and the libvirt session
 note = "As vms_host.py --kind microvm, as a full VM of the libvirt session."
