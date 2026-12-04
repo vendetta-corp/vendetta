@@ -575,8 +575,15 @@ impl Link {
             // The host's records keep its checkouts, as this sandbox's place: filed
             // on each read, since the host's sweep may have dropped them meanwhile;
             // written only when they differ.
-            if let Err(error) = crate::projects::registry::merge_place(&self.sandbox.name, &records)
-            {
+            // The folder here it was made from is its own project's too.
+            let repo = (!self.sandbox.attached)
+                .then(|| self.sandbox.repo.canonicalize().ok())
+                .flatten();
+            if let Err(error) = crate::projects::registry::merge_place(
+                &self.sandbox.name,
+                &records,
+                repo.as_deref().and_then(std::path::Path::to_str),
+            ) {
                 eprintln!("Sandbox {}: its projects: {error:#}", self.sandbox.name);
             }
         }

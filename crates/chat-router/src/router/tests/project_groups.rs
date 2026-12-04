@@ -755,6 +755,62 @@ fn a_shared_sandboxs_chats_follow_its_own_projects_name() {
     assert_eq!(harness.lock().moved_chats.len(), moves);
 }
 
+/// A project run in a sandbox of its own (#161) is a new record under the
+/// old one's name: the old record's group, ended chats too, goes with its
+/// live chats into the new one's.
+#[test]
+fn a_project_moved_into_its_sandbox_takes_its_groups_chats() {
+    let (_directory, harness, mut router) = grouped_fixture();
+    let api = "git:https://git.example.dev/a/api";
+    let own = "local:api:00ff";
+    harness.lock().agents = vec![
+        named_agent(api, "api", "api", "ended"),
+        named_agent(api, "api", "api", "live"),
+    ];
+    router.tick().unwrap();
+    let before = groups_of(&router);
+    assert_eq!(before[0], before[1]);
+    harness.lock().agents = vec![named_agent(own, "api", "api", "live")];
+    router.tick().unwrap();
+    let groups = groups_of(&router);
+    assert_eq!(groups[0], groups[1]);
+    assert_ne!(groups[0], before[0]);
+    assert!(
+        router
+            .state
+            .projects
+            .iter()
+            .all(|group| group.id != before[0])
+    );
+    // A record's group whose record a live agent still reports stays, though
+    // another's chat leaving it reports its name, as a name read late.
+    let web = "git:https://git.example.dev/a/web";
+    harness.lock().agents = vec![
+        named_agent(web, "web", "web", "w-stays"),
+        named_agent(web, "web", "web", "w-leaves"),
+    ];
+    router.tick().unwrap();
+    let start = groups_of(&router).len() - 2;
+    harness.lock().agents = vec![
+        named_agent(web, "web", "web", "w-stays"),
+        named_agent(own, "web", "web", "w-leaves"),
+    ];
+    router.tick().unwrap();
+    let groups = groups_of(&router);
+    assert_ne!(groups[start], groups[start + 1]);
+    // Another project's group of another name keeps its ended chats.
+    let site = "git:https://git.example.dev/a/site";
+    harness.lock().agents = vec![
+        named_agent(site, "site", "site", "s-ended"),
+        named_agent(site, "site", "site", "s-live"),
+    ];
+    router.tick().unwrap();
+    harness.lock().agents = vec![named_agent(own, "site", "api", "s-live")];
+    router.tick().unwrap();
+    let groups = groups_of(&router);
+    assert_ne!(groups[groups.len() - 2], groups[groups.len() - 1]);
+}
+
 /// A session's group holding agents of two records moves only their live
 /// chats, each to its record's group; an agent with no record stays.
 #[test]

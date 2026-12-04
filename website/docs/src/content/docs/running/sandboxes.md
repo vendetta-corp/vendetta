@@ -42,7 +42,8 @@ vendetta sandbox project add --existing ~/projects/groceries  # or --new NAME, -
 `project add` gets the [image](#the-image) when it is missing or older than this install, clones the
 project into the sandbox's folder, creates its volumes and container, and starts it. The
 apps do the same from a project's settings ("Run in a Sandbox") and "New Sandbox
-Project". Then start agents in `groceries` as usual. Each one runs inside the sandbox.
+Project". A project run in a sandbox from its only checkout here keeps its name, colour, and chats,
+as the sandbox's project. Then start agents in `groceries` as usual. Each one runs inside the sandbox.
 The project's `Agents` window gets one pane attached to the sandbox's own tmux, and
 selecting an agent shows it there.
 

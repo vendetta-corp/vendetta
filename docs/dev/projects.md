@@ -77,7 +77,10 @@ These rules are the owner's (2026-11-28): change them only when asked.
   sandbox's repository folder here is that project too (`places::own_id_of_repository`). Its
   record keeps the clone's remote (`origin`): it outlives its sandbox, a launch on its place
   makes the sandbox again (#40's relaunch), and it never runs on `host`. Another
-  repository cloned inside a sandbox keeps its own id. A person's Chats sandbox and an
+  repository cloned inside a sandbox keeps its own id. A sandbox made from a project's
+  checkout here ("Run in a Sandbox") takes it over (`registry::take_over`, #161): a record
+  that folder leaves with no checkout goes, the sandbox's project taking its name and colour,
+  and messaging moves the group named so, ended chats too (router `regroup.rs`). A person's Chats sandbox and an
   attached sandbox have none.
 - An agent joins by its cwd. A repository's worktrees are checkouts of its one project,
   and surfaces group a project's agents by checkout. A pane's tmux session never names
