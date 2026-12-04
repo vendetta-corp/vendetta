@@ -79,7 +79,8 @@ def main():
     vms = Vms(kind, scratch / 'vms', binary)
     failed = None
     with contextlib.ExitStack() as stack:
-        stack.callback(end_session, libvirt_session(kind))
+        # Held for a micro VM too: host options asks libvirt whether a full VM could be made.
+        stack.callback(end_session, libvirt_session('vm'))
         try:
             environ = {k: v for k, v in os.environ.items()
                        if k not in ('TMUX', 'TMUX_PANE', 'VENDETTA_CONTROL_SOCKET', 'VENDETTA_CONFIG')}
