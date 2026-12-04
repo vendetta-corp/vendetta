@@ -790,10 +790,15 @@ fn without_table(raw: &str) -> String {
 }
 
 fn one_exchange(url: &str, own: Own) -> Result<Own> {
-    let mut socket = dial(url, Duration::from_secs(15))?;
+    exchange_within(url, own, Duration::from_secs(15))
+}
+
+/// One line to the coordinator and its answer, each step within `wait`.
+fn exchange_within(url: &str, own: Own, wait: Duration) -> Result<Own> {
+    let mut socket = dial(url, wait)?;
     serve::send(&mut socket, &Line::Other(own))?;
     tick(&socket, Duration::from_millis(500))?;
-    let answer = answer(&mut socket, Duration::from_secs(15));
+    let answer = answer(&mut socket, wait);
     let _ = socket.close(None);
     let _ = socket.flush();
     answer
@@ -842,7 +847,7 @@ pub fn join(
         identity_pub,
         seal_pub,
     };
-    let Joined { worker_id, token } = match one_exchange(url, Own::Join(join))? {
+    let Joined { worker_id, token } = match join_answer(url, &join)? {
         Own::Joined(joined) => joined,
         Own::Refused { error } => bail!("The coordinator refused: {error}"),
         other => bail!("Unexpected answer: {other:?}"),
@@ -864,6 +869,31 @@ pub fn join(
     std::fs::write(&path, updated).with_context(|| format!("Write {}", path.display()))?;
     println!("Joined {url} as worker {worker_id}; the worker links within a few seconds.");
     Ok(())
+}
+
+/// How long `join` keeps asking a coordinator that does not answer.
+const JOIN_BUDGET: Duration = Duration::from_secs(45);
+
+/// The coordinator's answer to `join`, asked again while it does not answer
+/// within [`JOIN_BUDGET`]: it takes the same worker's join again with the
+/// code it redeemed, so an answer lost on a loaded host costs no new code.
+fn join_answer(url: &str, join: &Join) -> Result<Own> {
+    let deadline = Instant::now() + JOIN_BUDGET;
+    loop {
+        // Dialing and answering each take at most what is left.
+        let left = deadline.saturating_duration_since(Instant::now()) / 2;
+        match exchange_within(
+            url,
+            Own::Join(join.clone()),
+            left.min(Duration::from_secs(15)),
+        ) {
+            Err(error) if Instant::now() + Duration::from_secs(2) < deadline => {
+                eprintln!("The coordinator: {error:#}; asking again");
+                thread::sleep(Duration::from_secs(1));
+            }
+            answer => return answer,
+        }
+    }
 }
 
 /// `vendetta coordinator leave`.
