@@ -178,8 +178,15 @@ def main():
         print('PASS with arch stopped its tool stays listed, a call says it is offline, its skill is kept')
 
         start('arch')
-        wait(lambda: session.call('tools/call', {'name': 'ping', 'arguments': {}})['result']['content'][0]
-             ['text'] == f'STAND-RESULT-ping-{MARKS["arch"]}', 'arch never answered again', timeout=60)
+        answers = []
+
+        # A call in flight while the gateway's server changes fails once and
+        # is not sent again: an error answer here means not yet.
+        def answered():
+            answers.append(session.call('tools/call', {'name': 'ping', 'arguments': {}}))
+            content = (answers[-1].get('result') or {}).get('content') or [{}]
+            return content[0].get('text') == f'STAND-RESULT-ping-{MARKS["arch"]}'
+        wait(answered, lambda: f'arch never answered again: {answers[-3:]}\n{log()}', timeout=60)
         print('PASS arch back, its tool answers again')
         box.close()
     finally:
