@@ -108,7 +108,9 @@ const answer = (port: MessagePort, id: unknown, outcome: RequestOutcome) =>
 export function PageFrame({ html, page, topic, full, mode, preview, onSent }: { html: string; page: PageRef; topic?: string | null; full?: boolean; mode: "light" | "dark"; preview?: boolean; onSent?: (clientId: string) => void }) {
   const ref = useRef<HTMLIFrameElement>(null);
   const token = useMemo(() => crypto.randomUUID(), []);
-  // Hidden until the page says how tall it is, so it never jumps once shown.
+  // Unseen until the page says how tall it is, so it never jumps once shown. Not
+  // `visibility: hidden`: Chrome stops laying out a hidden cross-origin frame, so
+  // the page could not measure itself and every card waited for the fallback.
   const [height, setHeight] = useState<number>();
   const srcDoc = useMemo(() => pageDocument(html, token), [html, token]);
   const title = useMemo(() => pageTitle(html, page.fileName), [html, page.fileName]);
@@ -185,7 +187,7 @@ export function PageFrame({ html, page, topic, full, mode, preview, onSent }: { 
         sandbox="allow-scripts allow-modals allow-popups allow-popups-to-escape-sandbox"
         referrerPolicy="no-referrer"
         srcDoc={srcDoc}
-        style={{ height: full ? undefined : Math.min(height ?? 360, 520), visibility: height === undefined ? "hidden" : undefined, colorScheme: mode }}
+        style={{ height: full ? undefined : Math.min(height ?? 360, 520), ...(height === undefined && { opacity: 0, pointerEvents: "none" }), colorScheme: mode }}
       />
       {height === undefined && (
         <div className="page-frame__loading">
