@@ -197,22 +197,9 @@ fn remove_observers(settings: &mut Value) -> Result<bool> {
         .as_object_mut()
         .context("Claude hooks must be an object")?;
     let mut changed = false;
-    for groups in hooks.values_mut() {
-        let Some(groups) = groups.as_array_mut() else {
-            continue;
-        };
-        groups.retain_mut(|group| {
-            let Some(handlers) = group.get_mut("hooks").and_then(Value::as_array_mut) else {
-                return true;
-            };
-            let previous = handlers.len();
-            handlers.retain(|handler| {
-                !(handler["type"] == "command"
-                    && handler["command"].as_str().is_some_and(owned_observer))
-            });
-            let removed = previous != handlers.len();
-            changed |= removed;
-            !removed || !handlers.is_empty()
+    for groups in hooks.values_mut().filter_map(Value::as_array_mut) {
+        changed |= vendetta_harness::install::remove_handlers(groups, |handler| {
+            handler["type"] == "command" && handler["command"].as_str().is_some_and(owned_observer)
         });
     }
     Ok(changed)
