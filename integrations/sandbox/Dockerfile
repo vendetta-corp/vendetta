@@ -130,7 +130,8 @@ COPY --from=guest-binaries --chown=root:root --chmod=0755 /vendetta-guest /usr/l
 RUN /usr/local/sbin/vendetta-guest install guest
 
 # A host VM: the guest with rootless Podman, its worker and scheduler as agent's
-# units, and a first boot that joins the coordinator.
+# units, and a first boot that joins the coordinator. agent's subordinate IDs are
+# useradd's: a second line for the same range makes newuidmap refuse every container.
 FROM scratch AS host-binaries-context
 COPY vendetta-provision-podman /
 
@@ -145,8 +146,7 @@ RUN apt-get update \
       dbus-user-session catatonit \
  && rm -rf /var/lib/apt/lists/* \
  && find / -xdev -perm /6000 -type f ! -name newuidmap ! -name newgidmap -exec chmod ug-s {} + \
- && echo agent:100000:65536 >> /etc/subuid \
- && echo agent:100000:65536 >> /etc/subgid
+ && grep -qx 'agent:100000:65536' /etc/subuid && grep -qx 'agent:100000:65536' /etc/subgid
 COPY --from=host-binaries --chown=root:root --chmod=0755 /vendetta-provision-podman /usr/local/bin/
 RUN /usr/local/sbin/vendetta-guest install host
 
