@@ -25,6 +25,8 @@ pub const HOME_SERIAL: &str = "home";
 pub enum Kind {
     Sandbox,
     Host,
+    /// A throwaway VM for one `run_once`, removed after it.
+    Once,
 }
 
 /// A disk after the OS disk: the seed, volumes, a host's home.
@@ -69,6 +71,13 @@ pub struct Machine {
     pub hypervisor: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub passt: Option<PathBuf>,
+    /// It has a network: passt beside it.
+    #[serde(default = "yes")]
+    pub network: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl Machine {
@@ -183,9 +192,13 @@ impl Machine {
             "--disk".into(),
         ];
         args.extend(disks);
+        if self.network {
+            args.extend([
+                "--net".into(),
+                format!("vhost_user=true,socket={}", self.passt_socket().display()),
+            ]);
+        }
         args.extend([
-            "--net".into(),
-            format!("vhost_user=true,socket={}", self.passt_socket().display()),
             "--vsock".into(),
             format!("cid={CID},socket={}", self.vsock().display()),
             "--api-socket".into(),

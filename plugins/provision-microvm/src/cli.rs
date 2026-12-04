@@ -186,26 +186,36 @@ fn run_boot(dir: &Path, name: &str) -> Result<i32> {
     let machine = Machine::read(&layout, machine::valid_name(name)?)?;
     let (hypervisor, passt) = programs(&machine);
     machine::prepare_runtime(&machine)?;
-    let mut passt = Command::new(&passt)
-        .args(["--vhost-user", "--foreground", "--quiet", "--socket"])
-        .arg(machine.passt_socket())
-        .spawn()
-        .context("Start passt")?;
-    let ready = Instant::now() + PASST_READY;
-    while !machine.passt_socket().exists() {
-        if let Some(status) = passt.try_wait()? {
-            bail!("passt exited before it was ready ({status})");
+    let mut passt = if machine.network {
+        Some(
+            Command::new(&passt)
+                .args(["--vhost-user", "--foreground", "--quiet", "--socket"])
+                .arg(machine.passt_socket())
+                .spawn()
+                .context("Start passt")?,
+        )
+    } else {
+        None
+    };
+    if let Some(passt) = passt.as_mut() {
+        let ready = Instant::now() + PASST_READY;
+        while !machine.passt_socket().exists() {
+            if let Some(status) = passt.try_wait()? {
+                bail!("passt exited before it was ready ({status})");
+            }
+            if Instant::now() > ready {
+                stop(passt);
+                bail!("passt was not ready within {PASST_READY:?}");
+            }
+            std::thread::sleep(Duration::from_millis(20));
         }
-        if Instant::now() > ready {
-            stop(&mut passt);
-            bail!("passt was not ready within {PASST_READY:?}");
-        }
-        std::thread::sleep(Duration::from_millis(20));
     }
     let hypervisor = Command::new(&hypervisor)
         .args(machine.hypervisor_args())
         .status();
-    stop(&mut passt);
+    if let Some(passt) = passt.as_mut() {
+        stop(passt);
+    }
     let status = hypervisor.context("Run cloud-hypervisor")?;
     Ok(status.code().unwrap_or_else(|| {
         use std::os::unix::process::ExitStatusExt;
