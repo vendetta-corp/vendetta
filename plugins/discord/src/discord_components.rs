@@ -80,29 +80,50 @@ fn children(value: &Value) -> Result<&Vec<Value>> {
         .ok_or_else(|| anyhow::anyhow!("missing component children"))
 }
 
-fn visible<'a>(
-    value: &'a Value,
-    depth: usize,
-    budget: &mut Budget,
-    blocks: &mut Vec<&'a str>,
-) -> Result<()> {
-    let kind = budget.visit(value, depth)?;
-    if kind == 10 {
-        blocks.push(value["content"].as_str().unwrap());
-    }
-    if matches!(kind, 1 | 9 | 17) {
-        for child in children(value)? {
-            visible(child, depth + 1, budget, blocks)?;
+/// The parent `nodes` gives a section's accessory.
+pub(crate) const ACCESSORY: u64 = u64::MAX;
+
+/// Each node of `message`'s components, depth first, a section's accessory (a
+/// button or thumbnail) after its children: at most 40. `admit` sees each with
+/// its type, its parent's (0 at the top, [`ACCESSORY`]), and its depth, before
+/// its children are read; none when it refuses one.
+pub(crate) fn nodes<'a>(
+    message: &'a Value,
+    mut admit: impl FnMut(&'a Value, u64, u64, usize) -> bool,
+) -> Option<Vec<&'a Value>> {
+    type Admit<'a, 'f> = &'f mut dyn FnMut(&'a Value, u64, u64, usize) -> bool;
+    fn walk<'a>(
+        node: &'a Value,
+        parent: u64,
+        depth: usize,
+        admit: Admit<'a, '_>,
+        out: &mut Vec<&'a Value>,
+    ) -> Option<()> {
+        let kind = node["type"].as_u64()?;
+        if out.len() >= 40 || !admit(node, kind, parent, depth) {
+            return None;
         }
+        out.push(node);
+        if matches!(kind, 1 | 9 | 17) {
+            for child in node["components"].as_array()? {
+                walk(child, kind, depth + 1, admit, out)?;
+            }
+        }
+        if kind == 9
+            && let Some(accessory) = node.get("accessory")
+        {
+            if !matches!(accessory["type"].as_u64(), Some(2 | 11)) {
+                return None;
+            }
+            walk(accessory, ACCESSORY, depth + 1, admit, out)?;
+        }
+        Some(())
     }
-    if let Some(accessory) = value.get("accessory") {
-        ensure!(
-            matches!(accessory["type"].as_u64(), Some(2 | 11)),
-            "invalid section accessory"
-        );
-        visible(accessory, depth + 1, budget, blocks)?;
+    let mut out = Vec::new();
+    for node in message["components"].as_array()? {
+        walk(node, 0, 0, &mut admit, &mut out)?;
     }
-    Ok(())
+    Some(out)
 }
 
 pub(crate) fn text_content(message: &Value) -> Option<String> {
@@ -113,15 +134,14 @@ pub(crate) fn text_content(message: &Value) -> Option<String> {
             .map(str::to_owned);
     }
     let mut budget = Budget::default();
-    let mut blocks = Vec::new();
-    for value in message["components"].as_array()? {
-        visible(value, 0, &mut budget, &mut blocks).ok()?;
-    }
-    if blocks.is_empty() {
-        None
-    } else {
-        Some(blocks.join("\n"))
-    }
+    let blocks: Vec<&str> = nodes(message, |node, _, _, depth| {
+        budget.visit(node, depth).is_ok()
+    })?
+    .into_iter()
+    .filter(|node| node["type"] == 10)
+    .map(|node| node["content"].as_str().unwrap())
+    .collect();
+    (!blocks.is_empty()).then(|| blocks.join("\n"))
 }
 
 fn strip(value: &Value, depth: usize, budget: &mut Budget) -> Result<Vec<Value>> {

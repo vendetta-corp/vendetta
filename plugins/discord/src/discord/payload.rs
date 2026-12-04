@@ -352,52 +352,31 @@ impl ComponentBudget<'_> {
     }
 }
 
+/// Vendetta's own layouts: a container of rows, sections, text, galleries,
+/// files, and separators; a section of one to three texts and a button or
+/// thumbnail; a row of up to five buttons or one select.
 pub(super) fn component_nodes(message: &Value) -> Option<Vec<&Value>> {
-    fn walk<'a>(node: &'a Value, parent: u64, out: &mut Vec<&'a Value>) -> Option<()> {
-        if out.len() >= 40 {
-            return None;
-        }
-        let typ = node["type"].as_u64()?;
-        let allowed = match parent {
-            0 => matches!(typ, 1 | 9 | 10 | 12 | 13 | 14 | 17),
-            17 => matches!(typ, 1 | 9 | 10 | 12 | 13 | 14),
-            9 => typ == 10,
-            1 => matches!(typ, 2 | 3),
-            99 => matches!(typ, 2 | 11),
+    components::nodes(message, |node, kind, parent, _| {
+        let children = node["components"].as_array().map_or(&[][..], Vec::as_slice);
+        let placed = match parent {
+            0 => matches!(kind, 1 | 9 | 10 | 12 | 13 | 14 | 17),
+            17 => matches!(kind, 1 | 9 | 10 | 12 | 13 | 14),
+            9 => kind == 10,
+            1 => matches!(kind, 2 | 3),
+            components::ACCESSORY => true,
             _ => false,
         };
-        if !allowed {
-            return None;
-        }
-        out.push(node);
-        if matches!(typ, 1 | 9 | 17) {
-            let children = node["components"].as_array()?;
-            if children.is_empty() || children.len() > 40 {
-                return None;
+        placed
+            && match kind {
+                1 => {
+                    (1..=5).contains(&children.len()) && children.iter().all(|n| n["type"] == 2)
+                        || children.len() == 1 && children[0]["type"] == 3
+                }
+                9 => (1..=3).contains(&children.len()) && node.get("accessory").is_some(),
+                17 => !children.is_empty(),
+                _ => true,
             }
-            if typ == 1
-                && !((children.len() <= 5 && children.iter().all(|n| n["type"] == 2))
-                    || (children.len() == 1 && children[0]["type"] == 3))
-            {
-                return None;
-            }
-            if typ == 9 && children.len() > 3 {
-                return None;
-            }
-            for child in children {
-                walk(child, typ, out)?;
-            }
-            if typ == 9 {
-                walk(node.get("accessory")?, 99, out)?;
-            }
-        }
-        Some(())
-    }
-    let mut nodes = Vec::new();
-    for node in message["components"].as_array()? {
-        walk(node, 0, &mut nodes)?;
-    }
-    Some(nodes)
+    })
 }
 
 pub(super) fn has_control(message: &Value, custom_id: &str, selected: &str) -> bool {
