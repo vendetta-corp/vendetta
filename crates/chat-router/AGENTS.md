@@ -8,7 +8,7 @@ Rules for `crates/chat-router`: routing agents to one chat platform, its checkpo
 - `src/run.rs`: each platform's router thread.
 - `src/router.rs`: the router's state and loop; owner input runs `src/input.rs`'s stages in order, guards before submission; areas in `#[path]` files beside it: `targets.rs` (discovery, Master, exact agent), `asking.rs` (todos, questions, approvals), `running.rs` (progress, replies), `progress.rs` (Progress), `status.rs` (status cards, dashboard), `voice.rs` (voice notes, marked sends), `topics.rs` (adopting, renaming, archiving, history), `reset.rs` (/new, /delete, /stop, deletions).
 - `src/effects.rs`: when saves reach disk; read it before adding an effect.
-- `src/router/harness.rs`: scripted worker (`Harness`) and fake transport, also for plugins' `src/router_tests/` (`testing`; internals via `src/testing.rs`, its `prelude` for their imports, and `testing::http`, the loopback HTTP server Telegram's and Discord's tests answer from). Tests: `src/router/tests/`.
+- `src/router/harness.rs`: scripted worker (`Harness`) and fake transport, also for plugins' `src/router_tests/` (`testing`; internals via `src/testing.rs`). Tests: `src/router/tests/`.
 
 ## Behavior to preserve
 
