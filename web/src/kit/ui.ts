@@ -210,6 +210,7 @@ export function parseContributions(value: unknown): UiContribution[] {
       ...(typeof c.badge === "number" && c.badge > 0 ? { badge: c.badge } : {}),
       ...statusOf(c.status),
       ...(typeof c.key === "string" && /^[a-z]$/.test(c.key) ? { key: c.key } : {}),
+      ...(typeof c.letter === "string" && /^[a-z]$/.test(c.letter) ? { letter: c.letter } : {}),
       ...(c.home === true ? { home: true } : {}),
       ...(c.inline === true ? { inline: true } : {}),
       ...(Array.isArray(c.modes) ? { modes: strings(c.modes) } : {}),
