@@ -4,8 +4,8 @@ use vendetta_protocol::{AgentInfo, Harnesses, IconRef, State};
 use vendetta_ui_common::{
     icons::{Icon, IconSet, Icons},
     process::process_start,
-    rank::{Ranked, ranked},
-    team::{self, Roster},
+    rank::ranked,
+    team,
 };
 
 /// The chooser's manager color, and its quieter member tag.
@@ -61,27 +61,10 @@ pub fn icon_name(mode: Icons) -> &'static str {
     }
 }
 
-/// An agent's name as the panel shows it: its title, else its tab's name.
-fn shown_title<'a>(item: &'a Ranked<'_>) -> &'a str {
-    if item.agent.title.is_empty() {
-        &item.placement.window_name
-    } else {
-        &item.agent.title
-    }
-}
-
 /// The panel rows: running agents first, then most recent. The panel lists
 /// every agent on its own, so a member names its manager.
 pub fn rows(agents: &[AgentInfo], harnesses: &Harnesses, count: usize) -> Vec<Row> {
-    let mut teams = Roster::default();
-    for item in ranked(agents, usize::MAX) {
-        teams.add(
-            &item.agent.conversation_key,
-            item.agent.manager,
-            &item.agent.managers,
-            shown_title(&item),
-        );
-    }
+    let teams = vendetta_ui_common::rank::roster(agents);
     ranked(agents, count)
         .iter()
         .map(|item| {
@@ -99,7 +82,7 @@ pub fn rows(agents: &[AgentInfo], harnesses: &Harnesses, count: usize) -> Vec<Ro
                     .map(|harness| harness.icon.clone()),
                 state: item.agent.state,
                 name_at: place.len(),
-                label: format!("{place}{}", clipped(shown_title(item), 256)),
+                label: format!("{place}{}", clipped(item.shown_title(), 256)),
                 manager: tags.manager,
                 member: tags.member,
             }
