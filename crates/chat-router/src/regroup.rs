@@ -106,7 +106,22 @@ impl Router {
                         || following.contains(&index)
                         || leaving.iter().any(|&(moving, _)| moving == index)
                 });
-                if named && leaving.len() == chats.len() || only_these {
+                // A record's group named as the project its chats leave for, its
+                // record gone from every live agent: that project took the
+                // record's place, as one run in a sandbox of its own (#161),
+                // and the group goes with them.
+                let replaced = self.state.projects.iter().any(|group| {
+                    group.id.as_deref() == Some(from.as_str())
+                        && !group.name.is_empty()
+                        && crate::split_shared_project(&group.project).is_none()
+                        && !first.project_name.is_empty()
+                        && group.name == first.project_name
+                        && !agents.iter().any(|agent| {
+                            agent.project_id == group.project
+                                || crate::project_key(agent) == group.project
+                        })
+                });
+                if named && leaving.len() == chats.len() || only_these || replaced {
                     let Some(into) = self.project_group(first)? else {
                         continue;
                     };

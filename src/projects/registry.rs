@@ -250,6 +250,13 @@ fn file(
     now: i64,
 ) -> (bool, bool) {
     let mut changed = false;
+    if let Some((place, _)) = id
+        .strip_prefix("local:")
+        .and_then(|rest| rest.split_once(':'))
+        .filter(|(place, _)| sandbox_own(id, place))
+    {
+        changed |= take_over(saved, id, top, place, now);
+    }
     let index = match saved.projects.iter().position(|record| record.id == id) {
         Some(index) => index,
         None => {
@@ -305,6 +312,62 @@ fn file(
         }
     }
     (changed || stale, changed)
+}
+
+/// Whether `id` is sandbox `place`'s own project (`sandboxes::places::own_id`).
+fn sandbox_own(id: &str, place: &str) -> bool {
+    place != HOST
+        && id
+            .strip_prefix("local:")
+            .and_then(|rest| rest.strip_prefix(place))
+            .is_some_and(|rest| rest.starts_with(':'))
+}
+
+/// A sandbox made from folder `path` here, a project's checkout, is that
+/// project moved into it ("Run in a Sandbox", #161): the folder is its own
+/// project `id`'s now, on sandbox `place`, and a record it leaves with no
+/// checkout anywhere goes, `id` taking its name and colour. Whether anything
+/// changed.
+fn take_over(saved: &mut Saved, id: &str, path: &str, place: &str, now: i64) -> bool {
+    let mut changed = false;
+    let mut left: Option<(String, u32)> = None;
+    for record in saved
+        .projects
+        .iter_mut()
+        .filter(|record| record.id != id && !record.chats)
+    {
+        let before = record.checkouts.len();
+        record
+            .checkouts
+            .retain(|checkout| !(checkout.own_host() && checkout.path == path));
+        if record.checkouts.len() != before {
+            changed = true;
+            if record.checkouts.is_empty() {
+                left = Some((record.name.clone(), record.color));
+            }
+        }
+    }
+    let Some((name, color)) = left else {
+        return changed;
+    };
+    saved
+        .projects
+        .retain(|record| record.chats || record.id == id || record.name != name);
+    match saved.projects.iter_mut().find(|record| record.id == id) {
+        Some(record) => {
+            record.name = name;
+            record.color = color;
+        }
+        None => saved.projects.push(ProjectRecord {
+            id: id.into(),
+            name,
+            color,
+            default_place: place.into(),
+            created_ms: now,
+            ..ProjectRecord::default()
+        }),
+    }
+    true
 }
 
 /// A name no other record has: `base`, else the remote's `owner/repo`, else
@@ -582,11 +645,16 @@ pub(crate) fn change_in(
 /// `place`, a record made for a project new here (by default on `place`),
 /// and every other checkout on `place` forgotten, since the sandbox says
 /// what it has.
-pub(crate) fn merge_place(place: &str, reported: &[ProjectRecord]) -> Result<()> {
-    if merge_in(
+pub(crate) fn merge_place(
+    place: &str,
+    reported: &[ProjectRecord],
+    repo: Option<&str>,
+) -> Result<()> {
+    if merge_from(
         &vendetta_protocol::state_directory(),
         place,
         reported,
+        repo,
         now_ms(),
     )? {
         forget_cached();
@@ -595,10 +663,30 @@ pub(crate) fn merge_place(place: &str, reported: &[ProjectRecord]) -> Result<()>
     Ok(())
 }
 
+#[cfg(test)]
 fn merge_in(dir: &Path, place: &str, reported: &[ProjectRecord], now: i64) -> Result<bool> {
+    merge_from(dir, place, reported, None, now)
+}
+
+/// [`merge_place`]: `repo`, the folder here the sandbox was made from, is
+/// its own project's, which takes over the record that held it.
+fn merge_from(
+    dir: &Path,
+    place: &str,
+    reported: &[ProjectRecord],
+    repo: Option<&str>,
+    now: i64,
+) -> Result<bool> {
     ensure!(place != HOST, "A sandbox's checkouts are on its own place");
     let mut changed = false;
     update_in(dir, |saved| {
+        if let Some(repo) = repo
+            && let Some(own) = reported
+                .iter()
+                .find(|record| sandbox_own(&record.id, place))
+        {
+            changed |= take_over(saved, &own.id, repo, place, now);
+        }
         for record in reported.iter().filter(|record| !record.chats) {
             let checkouts: Vec<Checkout> = record
                 .checkouts
@@ -1346,6 +1434,96 @@ mod tests {
                 .all(|r| r.checkouts.iter().all(|c| c.place == HOST))
         );
         assert!(merge_in(&state, HOST, &reports, 11).is_err());
+    }
+
+    /// "Run in a Sandbox" on a project's checkout moves the project into a
+    /// sandbox of its own (#161): the sandbox's own project takes the name
+    /// and colour of the record it emptied, which goes, whether the sandbox
+    /// reports first or the folder is seen here first. A record that keeps
+    /// another checkout stays, and so does its name.
+    #[test]
+    fn a_project_run_in_a_sandbox_keeps_its_name() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = temp.path().join("state");
+        let api = |checkouts: &[&str]| ProjectRecord {
+            id: "git:h.dev/o/api".into(),
+            name: "api".into(),
+            color: 5,
+            checkouts: checkouts
+                .iter()
+                .map(|path| Checkout {
+                    place: HOST.into(),
+                    path: (*path).into(),
+                    seen_ms: 1,
+                    state: CheckoutState::Present,
+                    ..Checkout::default()
+                })
+                .collect(),
+            ..ProjectRecord::default()
+        };
+        let own = ProjectRecord {
+            id: "local:api:00ff".into(),
+            name: "api".into(),
+            checkouts: vec![Checkout {
+                place: "api".into(),
+                path: "/s/api/api".into(),
+                seen_ms: 2,
+                state: CheckoutState::Present,
+                ..Checkout::default()
+            }],
+            ..ProjectRecord::default()
+        };
+        let named = |state: &Path| -> Vec<(String, String, u32)> {
+            records_in(state, 3, None, false, None, no_temp())
+                .unwrap()
+                .into_iter()
+                .filter(|record| !record.chats)
+                .map(|record| (record.id, record.name, record.color))
+                .collect()
+        };
+        // The sandbox reports first.
+        update_in(&state, |saved| {
+            saved.projects = vec![api(&["/h/api"])];
+            true
+        })
+        .unwrap();
+        assert!(merge_from(&state, "api", std::slice::from_ref(&own), Some("/h/api"), 2).unwrap());
+        assert_eq!(named(&state), [("local:api:00ff".into(), "api".into(), 5)]);
+        let records = records_in(&state, 3, None, false, None, no_temp()).unwrap();
+        let moved = records.iter().find(|r| r.id == "local:api:00ff").unwrap();
+        assert_eq!(moved.default_place, "api");
+        // The folder is seen here first.
+        let state = temp.path().join("seen");
+        update_in(&state, |saved| {
+            saved.projects = vec![api(&["/h/api"])];
+            true
+        })
+        .unwrap();
+        update_in(&state, |saved| {
+            file(saved, "local:api:00ff", "api", "/h/api", false, 2).0
+        })
+        .unwrap();
+        merge_from(&state, "api", std::slice::from_ref(&own), Some("/h/api"), 2).unwrap();
+        assert_eq!(named(&state), [("local:api:00ff".into(), "api".into(), 5)]);
+        // A record with another checkout here keeps it and its name.
+        let state = temp.path().join("kept");
+        update_in(&state, |saved| {
+            saved.projects = vec![api(&["/h/api", "/h/api-2"])];
+            true
+        })
+        .unwrap();
+        merge_from(&state, "api", &[own], Some("/h/api"), 2).unwrap();
+        let names: Vec<(String, String)> = named(&state)
+            .into_iter()
+            .map(|(id, name, _)| (id, name))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("git:h.dev/o/api".into(), "api".into()),
+                ("local:api:00ff".into(), "api-2".into())
+            ]
+        );
     }
 
     #[test]
