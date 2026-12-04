@@ -680,7 +680,7 @@ impl Vms {
                 let runtime = self.images()?;
                 let mut arguments = runtime.build_arguments(&tag, &context, &args);
                 // The guest stage: the sandbox image with a kernel, systemd, and the agent.
-                arguments.insert(1, "--target=guest".into());
+                arguments.splice(1..1, ["--target".to_owned(), "guest".to_owned()]);
                 json!(Argv {
                     argv: runtime.argv(arguments, false)
                 })

@@ -437,3 +437,19 @@ fn the_restart_unit_connects_to_the_session_at_login() {
     assert!(text.contains("ExecStart=/usr/bin/virsh -c qemu:///session list --autostart"));
     assert!(text.contains("WantedBy=default.target"));
 }
+
+#[test]
+fn builds_are_the_guest_stage() {
+    let dir = tempfile::tempdir().unwrap();
+    let Ok(answer) = vms(dir.path()).call(Request::BuildCommand {
+        tag: "t".into(),
+        context: "/ctx".into(),
+        args: vec![],
+    }) else {
+        return; // no Podman here
+    };
+    let argv: Argv = serde_json::from_value(answer).unwrap();
+    let build = argv.argv.iter().position(|a| a == "build").unwrap();
+    assert_eq!(argv.argv[build + 1..build + 3], ["--target", "guest"]);
+    assert_eq!(argv.argv.last().unwrap(), "/ctx");
+}
