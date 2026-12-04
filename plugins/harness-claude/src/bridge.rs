@@ -578,6 +578,28 @@ fn lifetime_gone(pid: u32, start: &str) -> Result<bool> {
     Ok(actual != start || vendetta_protocol::process::zombie(pid))
 }
 
+/// How long a helper waits for the one it replaces to exit.
+const RETIRE_TIME: Duration = Duration::from_secs(2);
+
+/// Ends helper `pid`, started at `start`, another direct child of this root:
+/// pinned first, so the signal reaches that exact process or none.
+fn retire(pid: u32, start: &str, root: u32) -> Result<()> {
+    ensure!(pid != std::process::id(), "Socket owned by this helper");
+    let pinned = vendetta_protocol::process::Pinned::pin(pid)?;
+    ensure!(
+        vendetta_protocol::process::process_start(pid) == start
+            && parent(pid)? == root
+            && vendetta_protocol::process::owner(pid) == Some(uid()),
+        "Socket owner is not this root's helper"
+    );
+    pinned.terminate()?;
+    ensure!(
+        pinned.wait(RETIRE_TIME)?,
+        "The replaced helper did not exit"
+    );
+    Ok(())
+}
+
 fn reclaim_socket(path: &Path, root: u32, root_start: &str) -> Result<()> {
     reclaim_owned_socket(path, root, root_start, None)
 }
@@ -629,6 +651,12 @@ fn reclaim_owned_socket(
         helper.is_none_or(|(pid, start)| owner.helper == pid && owner.helper_start == start),
         "Companion socket helper mismatch"
     );
+    // Only the Mod Claude runs now starts a helper: a live one before it is a
+    // reloaded Mod's, whose reports have stopped. It goes, so the session's
+    // state keeps coming without waiting for Claude to drop the old Mod.
+    if helper.is_none() && !lifetime_gone(owner.helper, &owner.helper_start)? {
+        retire(owner.helper, &owner.helper_start, root)?;
+    }
     ensure!(
         lifetime_gone(owner.helper, &owner.helper_start)?,
         "Socket owner is not provably stale"

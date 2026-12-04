@@ -1171,6 +1171,53 @@ fn recovery_rejects_live_helpers_and_replaced_inodes() {
     assert!(replacement.path.exists());
 }
 #[test]
+fn a_new_helper_retires_the_live_one_a_reloaded_mod_left() {
+    // This test process stands for the Claude root; its child for the helper
+    // the Mod before the reload started, still running.
+    let root = std::process::id();
+    let root_start = vendetta_protocol::process::process_start(root);
+    let mut earlier = std::process::Command::new("sleep")
+        .arg("30")
+        .spawn()
+        .unwrap();
+    let mut fixture = SocketFixture::new();
+    fixture.owner.root = root;
+    fixture.owner.root_start = root_start.clone();
+    fixture.owner.helper = earlier.id();
+    fixture.owner.helper_start = vendetta_protocol::process::process_start(earlier.id());
+    fixture.provenance();
+    fixture.listener.take();
+    let reclaimed = reclaim_socket(&fixture.path, root, &root_start);
+    let status = earlier.wait().unwrap();
+    reclaimed.unwrap();
+    assert_eq!(
+        std::os::unix::process::ExitStatusExt::signal(&status),
+        Some(libc::SIGTERM)
+    );
+    assert!(!fixture.path.exists());
+    assert!(!fixture.path.with_extension("owner").exists());
+}
+#[test]
+fn a_live_owner_that_is_not_the_roots_child_is_left_running() {
+    let mut other = std::process::Command::new("sleep")
+        .arg("30")
+        .spawn()
+        .unwrap();
+    let mut fixture = SocketFixture::new();
+    // Root 42 is not this test's child's parent.
+    fixture.owner.helper = other.id();
+    fixture.owner.helper_start = vendetta_protocol::process::process_start(other.id());
+    fixture.provenance();
+    fixture.listener.take();
+    let reclaimed = reclaim_socket(&fixture.path, 42, "77");
+    let running = other.try_wait().unwrap().is_none();
+    other.kill().unwrap();
+    other.wait().unwrap();
+    assert!(reclaimed.is_err());
+    assert!(running);
+    assert!(fixture.path.exists());
+}
+#[test]
 fn recovery_rejects_wrong_root_unknown_owner_and_symlinks() {
     let mut fixture = SocketFixture::new();
     fixture.listener.take();
