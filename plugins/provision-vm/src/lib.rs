@@ -538,7 +538,12 @@ impl Vms {
         };
         let ran = self.make(&name, record, &seed, &[]).and_then(|()| {
             let args = self.exec_args(&name, Some(&user), None, None, &command);
-            self.exec_captured(&args, self.left())
+            let ran = self.exec_captured(&args, self.left())?;
+            // What it wrote reaches the volume's file before the VM is turned off.
+            let sync = self.exec_args(&name, Some("root"), None, None, &["sync".into()]);
+            self.exec_captured(&sync, self.left())?
+                .checked("Syncing the volumes")?;
+            Ok(ran)
         });
         let removed = self.remove(&virsh, &name);
         let ran = ran?;
