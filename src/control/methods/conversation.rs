@@ -400,19 +400,9 @@ fn read_agent_dialog(control: &mut Control, _name: &str, arguments: Value) -> Re
         .clone();
     // A harness with no Mod tells of none: its screen alone shows one.
     let bridged = crate::agents::harness::capabilities(agent.provider.as_str()).has_mod;
-    // A permission prompt stays the terminal's, as it was. A harness whose
-    // messages go natively (omp) is held only by what typed input meets.
-    let typed = args.screen
-        || !crate::agents::interactive::inspect(&agent, &start)
-            .ok()
-            .flatten()
-            .is_some_and(|inspection| inspection.text_supported);
-    let open = if bridged {
-        agent.state == State::Input
-    } else {
-        agent.state != State::Approval && typed
-    };
-    let dialog = if open && !agent.question_pending {
+    // A permission prompt stays the terminal's, as it was.
+    let screen = !bridged && agent.state != State::Approval;
+    let dialog = if (agent.state == State::Input || screen) && !agent.question_pending {
         crate::agents::dialogs::open_dialog(&agent, &start, pane.as_ref(), &*control.terminals)?
             .map(|dialog| {
                 crate::agents::dialogs::shown(dialog, &agent, pane.as_ref(), &*control.terminals)

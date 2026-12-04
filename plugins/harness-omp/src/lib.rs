@@ -1,7 +1,6 @@
 //! omp (oh-my-pi) as a Vendetta provider: its sessions and transcripts,
 //! resume and launch arguments, efforts, process identity, and slash commands.
 
-mod blocker;
 mod commands;
 mod records;
 mod usage;
@@ -31,10 +30,6 @@ pub struct Omp;
 impl Plugin for Omp {
     fn id(&self) -> &'static str {
         "omp"
-    }
-
-    fn blocker(&self, screen: &str) -> Option<vendetta_harness::native::Blocker> {
-        blocker::blocker(screen)
     }
 
     fn declaration(&self) -> Declaration {
