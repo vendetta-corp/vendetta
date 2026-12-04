@@ -2688,6 +2688,7 @@ fn write_events(events: &Receiver<Event>, writer: &Writer, overflowed: &AtomicBo
 /// What the publisher last observed for one agent's transcript.
 struct Transcript {
     session_id: String,
+    provider: String,
     path: Option<PathBuf>,
     resolved: Instant,
     /// The agent's state at the last lookup: a turn starting may have made
@@ -3037,6 +3038,7 @@ fn scan(control: &mut Control, host: &Terminals, observed: &mut Observed) -> Vec
         scan_agents(control, host, observed, &mut events);
         control.reuse_process_table(None);
     }
+    resolve_pending(observed);
     events.extend(transcript_events(observed));
     // Hundreds of journals: listed again only after a change in the folder.
     if (observed
@@ -3147,6 +3149,7 @@ fn scan_agents(
             .entry(key.to_owned())
             .or_insert_with(|| Transcript {
                 session_id: String::new(),
+                provider: provider.to_owned(),
                 path: None,
                 resolved: Instant::now(),
                 state: String::new(),
@@ -3163,6 +3166,23 @@ fn scan_agents(
         }
         if transcript.path.is_none() {
             transcript.path = located(key, session_id);
+        }
+    }
+}
+
+/// Transcripts no lookup found yet, between agent scans: a harness's answer
+/// is taken as soon as it came, and a miss is looked up again on its own
+/// schedule rather than at the next agent scan, so a reply written meanwhile
+/// is seen as it is written.
+fn resolve_pending(observed: &mut Observed) {
+    for (key, transcript) in &mut observed.transcripts {
+        if transcript.path.is_some() || transcript.session_id.is_empty() {
+            continue;
+        }
+        transcript.path = located(key, &transcript.session_id);
+        if transcript.path.is_none() && resolve_again(transcript, &transcript.state) {
+            transcript.resolved = Instant::now();
+            transcript.path = transcript_path(key, &transcript.provider, &transcript.session_id);
         }
     }
 }
