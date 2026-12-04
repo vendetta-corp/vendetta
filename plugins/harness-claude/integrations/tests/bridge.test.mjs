@@ -32,8 +32,23 @@ test('question validation preserves native fields and rejects ambiguous mappings
   assert.equal(nativeAnswer(e, wire, answer({ question_id: 'stale' })), null);
   assert.equal(nativeAnswer(e, wire, answer({ answers: [{ id: '0', selected_options: ['A', 'B'] }] })), null);
   assert.equal(nativeAnswer(e, wire, answer({ answers: [{ id: '0', selected_options: ['A'], custom_input: 'custom' }] })), null);
-  assert.equal(nativeAnswer(e, wire, answer({ answers: [{ id: '0', selected_options: ['A'], note: 'undeclared annotation shape' }] })), null);
+  // A note is Claude's own annotation of that question; others stay.
+  const noted = nativeAnswer(e, wire, answer({ answers: [{ id: '0', selected_options: ['A'], note: 'Why A' }] }));
+  assert.equal(noted.answers['Which?'], 'A');
+  assert.deepEqual(noted.annotations, { 'Which?': { existing: 'untouched', notes: 'Why A' } });
+  assert.deepEqual(e.annotations, { 'Which?': { existing: 'untouched' } });
+  assert.equal(nativeAnswer(e, wire, answer({ answers: [{ id: '0', selected_options: ['A'], note: 7 }] })), null);
+  assert.equal(nativeAnswer(e, wire, answer({ answers: [{ id: '0', selected_options: ['A'], note: 'x'.repeat(16385) }] })), null);
   e.questions.push(e.questions[0]); assert.equal(describeQuestion(e, id), null);
+});
+
+test('a multi-select answer takes picks and own words together', () => {
+  const e = input();
+  e.questions[0].multiSelect = true;
+  const wire = describeQuestion(e, id);
+  const result = nativeAnswer(e, wire, answer({ answers: [{ id: '0', selected_options: ['A', 'B'], custom_input: 'C' }] }));
+  assert.equal(result.answers['Which?'], 'A, B, C');
+  assert.equal('annotations' in result, false);
 });
 
 test('number/text questions validate constraints rather than discard them', () => {

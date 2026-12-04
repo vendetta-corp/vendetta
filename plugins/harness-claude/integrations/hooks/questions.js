@@ -37,19 +37,20 @@ export function describeQuestion(input, id) {
 export function nativeAnswer(input, wire, command) {
   if (command.cancel || command.question_id !== wire.id || !Array.isArray(command.answers) || command.answers.length !== wire.questions.length) return null;
   const answers = { ...(input.answers ?? {}) };
+  let annotations;
   const seen = new Set();
   for (const answer of command.answers) {
     if (!answer || typeof answer !== 'object') return null;
     const i = wire.questions.findIndex(q => q.id === answer.id);
     if (i < 0 || seen.has(i) || !Array.isArray(answer.selected_options) || new Set(answer.selected_options).size !== answer.selected_options.length) return null;
     seen.add(i);
-    if (answer.note !== undefined && answer.note !== '') return null;
+    if (answer.note !== undefined && (typeof answer.note !== 'string' || new TextEncoder().encode(answer.note).length > 16384)) return null;
     if (answer.custom_input !== undefined && (typeof answer.custom_input !== 'string' || new TextEncoder().encode(answer.custom_input).length > 16384)) return null;
     const q = input.questions[i];
     const selected = answer.selected_options;
     const custom = answer.custom_input ?? '';
     if (selected.some(s => typeof s !== 'string' || !wire.questions[i].options.some(o => o.label === s))) return null;
-    if ((selected.length && custom) || (!selected.length && !custom) || (!q.multiSelect && selected.length > 1)) return null;
+    if ((selected.length && custom && !q.multiSelect) || (!selected.length && !custom) || (!q.multiSelect && selected.length > 1)) return null;
     if ((q.kind ?? 'choice') !== 'choice' && selected.length) return null;
     if (q.kind === 'number') {
       if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(custom)) return null;
@@ -60,9 +61,16 @@ export function nativeAnswer(input, wire, command) {
         if (Math.abs(steps - Math.round(steps)) > 1e-9) return null;
       }
     }
-    Object.defineProperty(answers, q.question, { value: selected.length ? selected.join(', ') : custom, enumerable: true, configurable: true, writable: true });
+    // A multi-select's own words follow its picks, joined as Claude joins labels.
+    Object.defineProperty(answers, q.question, { value: [...selected, ...(custom ? [custom] : [])].join(', '), enumerable: true, configurable: true, writable: true });
+    // A note is Claude's own per-question annotation, which the model reads.
+    if (answer.note) {
+      annotations ??= { ...(input.annotations ?? {}) };
+      Object.defineProperty(annotations, q.question, { value: { ...(annotations[q.question] ?? {}), notes: answer.note }, enumerable: true, configurable: true, writable: true });
+    }
   }
-  return { questions: input.questions, answers, ...(input.annotations === undefined ? {} : { annotations: input.annotations }) };
+  annotations ??= input.annotations;
+  return { questions: input.questions, answers, ...(annotations === undefined ? {} : { annotations }) };
 }
 
 export function sameNativeAnswer(result, expected) {
