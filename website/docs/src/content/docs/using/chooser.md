@@ -90,8 +90,13 @@ are dimmed and refuse input. Sharing and leaving a share are in the apps and
 
 **U** shows [People](/running/people/): Everyone, each person with a status dot and what they
 have, their projects, and your sandbox projects. Select one for its Sharing list, with
-where each item comes from, and a person's address and what fixing it takes. Nothing
-there changes anything; change sharing in the apps.
+where each item comes from, and a person's address and what fixing it takes. `a` lists
+the row's actions, as the apps' People and Sharing have them. Add person follows the
+setup to its Connect card: the address, a code, a QR code, and the invite; `c` copies
+the address and `i` the invite. Fix their address opens or copies each step. With the
+MCP gateway, MCP tools opens its page; Secrets opens the Secrets page. Moving a project
+into a sandbox asks which host runs it, when you have hosts. Single passwords are found
+as you type.
 
 In the overview, a shared conversation's prompts are labeled with who sent them.
 
