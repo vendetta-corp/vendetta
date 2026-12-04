@@ -238,13 +238,8 @@ listen = "{relay_socket}"
             wait(lambda: entry().get('state') == 'running', lambda: f'the VM sandbox to link: {entry()}', timeout=120)
             assert entry()['runtime'] == kind and entry()['image_current'], entry()
 
-            # The link is up before the sandbox's own terminal is: until then, create_agent is refused (#137).
-            def created():
-                frame = control.receive(control.send('create_agent', {
-                    'project': name, 'provider': 'claude', 'cwd': str(repo)}), 240)
-                assert 'tmux terminal is not running' in (frame.get('error') or '') or frame.get('error') is None, frame
-                return frame.get('error') is None
-            wait(created, 'the sandbox\'s terminal to take create_agent', timeout=60)
+            # At once: the sandbox's worker waits for its terminal while it starts (#137).
+            control.call('create_agent', {'project': name, 'provider': 'claude', 'cwd': str(repo)}, timeout=240)
             agent = wait(lambda: next((a for a in sandbox_agents(control) if a['state'] == 'idle'), None),
                          lambda: f'the VM sandbox\'s agent to idle: {control.call("list_agents")["agents"]}',
                          timeout=180)

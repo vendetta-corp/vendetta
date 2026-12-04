@@ -26,6 +26,27 @@ pub(crate) fn configure(settings: &Settings) {
     CONFIGURATION.set(settings.clone());
 }
 
+/// The kinds of terminal whose plugin the config runs: `terminal-KIND`.
+static PLUGINS: crate::config::Live<Vec<String>> = crate::config::Live::new();
+
+/// Set at startup, and again when the worker reloads its config.
+pub(crate) fn configure_plugins<V>(plugins: &std::collections::BTreeMap<String, V>) {
+    PLUGINS.set(
+        plugins
+            .keys()
+            .filter_map(|name| name.strip_prefix("terminal-"))
+            .map(str::to_owned)
+            .collect(),
+    );
+}
+
+/// Whether the config runs a terminal of `kind`, so a launch waits while it starts.
+pub(crate) fn expected(kind: &str) -> bool {
+    PLUGINS
+        .get()
+        .is_some_and(|kinds| kinds.iter().any(|known| known == kind))
+}
+
 fn settings() -> &'static Settings {
     CONFIGURATION.get().unwrap_or(&DEFAULTS)
 }

@@ -21,6 +21,8 @@ pub(crate) fn terminals(socket: PathBuf) -> Terminals {
                 let _ = crate::ui::focus_window(pid);
             }),
             discover: !cfg!(test),
+            // The chooser launches through the worker; it never waits for one.
+            expected: Box::new(|_| false),
             local: Vec::new(),
         },
     )
@@ -76,6 +78,7 @@ pub(crate) mod tests {
                 default_kind: Box::new(|| vendetta_terminal::TMUX.to_owned()),
                 raise: Box::new(|_| {}),
                 discover: false,
+                expected: Box::new(|_| false),
                 local: vec![std::sync::Arc::new(vendetta_tmux::Tmux { socket })],
             },
         )

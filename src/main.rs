@@ -652,6 +652,7 @@ fn main() -> Result<()> {
     )?;
     agents::harnesses::configure(&config.harnesses);
     agents::terminal::configure(&config.launch);
+    agents::terminal::configure_plugins(&config.plugins);
     claude_proxy::configure(&config.claude);
     agents::relay::configure(&config.teams);
     if let Some(Action::Pair { json }) = cli.command {
