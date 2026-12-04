@@ -1,7 +1,7 @@
 //! The shortcuts of `[plugins.terminal-kitty.keys]`, kept in Kitty: a file Vendetta
 //! writes, which kitty.conf includes and every running Kitty reloads whenever the
 //! table changes.
-use crate::{Config, kitty::Kitty, load, rc, write_kitten};
+use crate::{Settings, kitty::Kitty, load, rc, write_kitten};
 use anyhow::{Context, Result};
 use serde_json::json;
 use std::{
@@ -187,10 +187,9 @@ fn reload(kitty: &Kitty) {
 }
 
 /// The kitty.conf lines for every key of the table, each running `program`.
-pub fn keys(config: &Config, program: &[String]) -> Result<String> {
+pub fn keys(settings: &Settings, program: &[String]) -> Result<String> {
     let kitten = write_kitten()?;
     let kitten = kitten.to_str().context("Non-UTF8 state directory")?;
-    let settings = &config.plugins.kitty;
     let style = settings.popup.as_str();
     let mut lines = String::from(
         "# Vendetta's shortcuts, kept by vendetta-terminal-kitty from [plugins.terminal-kitty.keys].\n\
@@ -269,7 +268,7 @@ mod tests {
 
     #[test]
     fn a_remapped_key_changes_its_line() {
-        let config: Config = toml::from_str(
+        let config = crate::tests::parse(
             "[plugins.terminal-kitty]\npopup = 'overlay'\n[plugins.terminal-kitty.keys]\nchooser = 'alt+x'\nhistory = 'alt+d'\nmaster = 'alt+shift+a'\nagents = ''\n",
         )
         .unwrap();
@@ -288,6 +287,6 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains(" agents "), "{text}");
-        assert!(toml::from_str::<Config>("[plugins.terminal-kitty.keys]\nchoser = 'x'\n").is_err());
+        assert!(crate::tests::parse("[plugins.terminal-kitty.keys]\nchoser = 'x'\n").is_err());
     }
 }
