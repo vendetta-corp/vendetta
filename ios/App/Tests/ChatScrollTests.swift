@@ -12,7 +12,7 @@ import XCTest
 final class ChatScrollTests: XCTestCase {
     /// Like UIKit on a 3x phone, an offset lands on a whole pixel. It reports
     /// each set itself: isim's UIKit reports none made through an override.
-    final class PixelScrollView: UIScrollView {
+    class PixelScrollView: UIScrollView {
         override var contentOffset: CGPoint {
             get { super.contentOffset }
             set {
@@ -40,15 +40,41 @@ final class ChatScrollTests: XCTestCase {
         override var isDragging: Bool { touching }
     }
 
+    /// As a phone's UIKit did in CI run 995: unless dragged, it sets the offset
+    /// again as it sets the content's size, its observers reading the new size
+    /// before the size's observers hear of it. isim's UIKit never does. It
+    /// reports the size itself, as isim's UIKit reports none set through an override.
+    final class OffsetFirstScrollView: PixelScrollView {
+        private var pendingSize: CGSize?
+        override class func automaticallyNotifiesObservers(forKey key: String) -> Bool {
+            key == "contentSize" ? false : super.automaticallyNotifiesObservers(forKey: key)
+        }
+        override var contentSize: CGSize {
+            get { pendingSize ?? super.contentSize }
+            set {
+                if !isDragging {
+                    pendingSize = newValue
+                    contentOffset = contentOffset
+                    pendingSize = nil
+                }
+                willChangeValue(for: \.contentSize)
+                super.contentSize = newValue
+                didChangeValue(for: \.contentSize)
+            }
+        }
+    }
+
     /// A chat's rows as SwiftUI lays them out, top to bottom, reported to the
     /// tracker as its rows report themselves; heights land between pixels.
     @MainActor final class Chat {
-        let scroll = PixelScrollView(frame: CGRect(x: 0, y: 0, width: 390, height: 700))
+        let scroll: PixelScrollView
         let tracker = PullTracker()
         var rows: [(id: String, height: CGFloat)]
         var reported: [String: CGRect] = [:]
 
-        init(rows count: Int) {
+        init(rows count: Int, offsetFirst: Bool = false) {
+            let frame = CGRect(x: 0, y: 0, width: 390, height: 700)
+            scroll = offsetFirst ? OffsetFirstScrollView(frame: frame) : PixelScrollView(frame: frame)
             rows = (0..<count).map { ("m\($0)", 90.4 + CGFloat($0 % 5) * 20.25) }
             tracker.attach(scroll)
             layOut()
@@ -225,9 +251,9 @@ final class ChatScrollTests: XCTestCase {
     /// Scrolled up to the top, older messages Vendetta sends lay out above, with
     /// the reader's finger still on the chat or not, and what shows stays put.
     func testOlderMessagesLoadedAtTheTopLeaveWhatShowsInPlace() {
-        for touching in [false, true] {
+        for (touching, offsetFirst) in [(false, false), (true, false), (false, true), (true, true)] {
             for sizeFirst in [true, false] {
-                let chat = Chat(rows: 20)
+                let chat = Chat(rows: 20, offsetFirst: offsetFirst)
                 XCTAssertFalse(chat.tracker.nearTop, "a chat following its end is not near its top")
                 chat.scrollUp(to: 120.4)
                 XCTAssertTrue(chat.tracker.nearTop)
@@ -238,7 +264,8 @@ final class ChatScrollTests: XCTestCase {
                 chat.layOut(sizeFirst: sizeFirst)
                 chat.scroll.touching = false
                 chat.tracker.growingAbove = false
-                XCTAssertEqual(chat.onScreen(id), before, accuracy: 1, "touching: \(touching), size first: \(sizeFirst)")
+                XCTAssertEqual(
+                    chat.onScreen(id), before, accuracy: 1, "touching: \(touching), size first: \(sizeFirst), offset first: \(offsetFirst)")
                 XCTAssertFalse(chat.tracker.nearTop, "touching: \(touching), size first: \(sizeFirst)")
                 XCTAssertFalse(chat.tracker.following)
             }
