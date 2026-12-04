@@ -1187,13 +1187,15 @@ no hosts answers `{"error":"not_supported: …"}`.
 | `update` | `name`, `image` | `null`: a new OS disk from `image`, the host's home disk kept |
 | `destroy` | `name` | `null`: the VM and all its disks |
 | `exec_command` | `name`, `user`, `command`, `terminal` | `{argv}`: a command inside, `root` unless `user` names another |
+| `build_command` | `tag`, `context`, `args` | `{argv}`: builds the image a host boots, as the sandbox call's `build_command` builds a sandbox's |
 
 A `spec` is `name` (also the hostname), `image`, `cpus`, `memory`, `disk`, `config` (the
 worker's `config.toml`, written inside before its first start), and `enroll`: `url`,
 `code`, `worker_name`, and `tags`, which the host's first boot passes to `vendetta
 coordinator join` and then deletes. The code is single use; it goes on a disk only the VM
 reads, never in an argv, an environment, or a log. Each call carries `[vms]` as
-`settings`.
+`settings`. A host's image is otherwise handled through the same program's sandbox calls
+(`image`, `image_tag`, `pull_command`, `image_remove`): only its build differs.
 
 Rust provisioners implement `Provisioner::host` beside `call`; [crates/provision](https://github.com/vendetta-sh/vendetta/blob/main/crates/provision/src/host.rs)
 holds the wire types.
