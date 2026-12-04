@@ -2,7 +2,7 @@
 title: "Telegram and Discord"
 description: "Messaging gives each conversation its own Telegram topic or Discord channel."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/messaging.md"
-lastUpdated: 2026-12-03
+lastUpdated: 2026-12-04
 lead: false
 ---
 
