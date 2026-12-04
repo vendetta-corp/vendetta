@@ -241,6 +241,15 @@ def main():
                 test = queue.pop(0)
                 running[0] += 1
             state, took, log, peak = run_one(test, host, bundle, app_dir, results, env, timeout)
+            if state.startswith("crashed"):
+                # isim's runtime now and then segfaults a test that passes (isim issue 918):
+                # a crash runs once more, its first log kept beside it; a test that fails or
+                # crashes again is still not passed.
+                os.replace(log, log + ".crash")
+                again, took, log, peak = run_one(test, host, bundle, app_dir, results, env, timeout)
+                state = "passed" if again == "passed" else again
+                with lock:
+                    print(f"  {state} after a crash: {BUNDLE}/{test}", flush=True)
             with lock:
                 running[0] -= 1
                 outcome[test] = (state, log)

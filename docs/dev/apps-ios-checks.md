@@ -12,7 +12,8 @@ links the app, the extensions, and the test bundle; `--isim` then runs VendettaT
 (`scripts/isim-tests.py`): built once, then one test per process under `systemd-run --user --scope
 -p MemoryMax=8G`, since isim keeps each AppModel's memory until its process ends, six at a time
 (`ISIM_TEST_JOBS`), the longest by their last run first; `--isim VendettaTests/Class/testName`
-runs only that. Both builds are incremental: the arm64 one keeps an object a source under
+runs only that. A test that crashes runs once more, its first log kept as `.log.crash`: isim's
+runtime now and then segfaults one that passes. Both builds are incremental: the arm64 one keeps an object a source under
 `target/ios-linux/obj`, and isim's runs through `scripts/isim-incremental.py`, which gives isim's
 build swiftc's incremental driver. `tests/run.py --changed` runs only the VendettaTests that ran
 what changed, or the build alone: isim's build of the app counts what runs
