@@ -63,3 +63,10 @@ read-only screen and chat).
 - `fixtures/kit/chat_menu.json` (written by `web/scripts/chat-menu-fixture.ts` from web's
   `chatMenu`) is what the kit's `chat_menu` tests and web's both check, so the menus
   can't drift; regenerate it after changing web's.
+
+## People's actions
+
+- `people_ui/actions.rs` calls the worker's `people_*`, `share`, `unshare`, `leave_share`,
+  `sandbox_project_create`, and `sharing_*` methods off the UI thread, as the app server
+  maps the apps' requests; the overview's reader shows what changed. Menu letters never
+  take a key menus move or close with (`h j k l q`; a test checks).

@@ -219,4 +219,4 @@ People see each other's names only. You also see each person's projects and thei
 and can start, stop, fetch, recreate, and remove them, and make new ones in their folder:
 their Vendetta does it. You never see their chats unless they share one.
 
-The chooser lists people and what they have, read-only; **?** lists its keys.
+The chooser's People (`U`) lists people and what they have; **a** on a row lists what you can do there, as the app: add a person, connect a device, update, their own Master, rename, remove, share a project or stop sharing it, leave one shared with you, and Sharing's switches, Claude login, skills, MCP servers, and passwords. **?** lists its keys.
