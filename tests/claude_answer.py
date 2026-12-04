@@ -135,7 +135,7 @@ def main():
         wait(lambda: ANSWERED in screen(), lambda: f'The answered turn did not end:\n{screen()}', timeout=60)
         assert len(results) == 1, results
         said = text_of(results[0])
-        assert '"Which owned option?"="Second (note: Owned note)"' in said and \
+        assert '"Which owned option?"="Second" notes: Owned note' in said and \
             '"Which owned extras?"="Alpha, Gamma, Delta"' in said, said
         print('PASS an answer with a note and words beside multi-select picks reaches the model once')
 

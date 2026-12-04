@@ -85,6 +85,17 @@ test('remote result remains unacknowledged until outer native tool settles', asy
   assert.equal(calls.filter(c => c.body.status === 'accepted').length, 1);
 });
 
+test('an answer the open question cannot take is invalid, and the question stays open', async () => {
+  const { bridge, $, calls } = fixture(); const e = input(); bridge.tools.set(e.tool_use_id, {});
+  globalThis.crypto ??= webcrypto;
+  const entry = bridge.openQuestion(e); entry.wire.id = id; entry.visible = true;
+  await bridge.dispatch($, answer({ answers: [{ id: '0', selected_options: ['A', 'B'] }] }), bridge.socket);
+  assert.equal(calls.at(-1).body.status, 'invalid');
+  assert.equal(bridge.question(), entry.wire);
+  await bridge.dispatch($, answer(), bridge.socket);
+  assert.deepEqual((await entry.race.remote).result.answers, { 'Which?': 'A' });
+});
+
 test('native result error after remote claim is uncertain, never accepted', async () => {
   const { bridge, $, calls } = fixture(); const e = input(); bridge.tools.set(e.tool_use_id, {});
   const entry = bridge.openQuestion(e); entry.wire.id = id; entry.visible = true;

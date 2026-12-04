@@ -924,6 +924,36 @@ fn settlement_requires_dispatch_and_never_replays() {
     );
 }
 #[test]
+fn an_answer_the_mod_refuses_is_invalid_and_rejected() {
+    use std::io::BufRead;
+    let mut host = host();
+    let (stream, client) = UnixStream::pair().unwrap();
+    host.pending = Some(Pending {
+        id: "0123456789abcdef0123456789abcdef".into(),
+        session_id: "session".into(),
+        command: None,
+        stream,
+        deadline: Instant::now() + COMMAND_TIME,
+        dispatched: true,
+        queued: None,
+        submit: false,
+    });
+    host.control(
+        "/settle",
+        br#"{"v":1,"id":"0123456789abcdef0123456789abcdef","session_id":"session","status":"invalid"}"#,
+    )
+    .unwrap();
+    let mut line = String::new();
+    std::io::BufReader::new(client)
+        .read_line(&mut line)
+        .unwrap();
+    let receipt: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(
+        (&receipt["ok"], &receipt["error"], &receipt["rejected"]),
+        (&json!(false), &json!("invalid_answer"), &json!(true))
+    );
+}
+#[test]
 fn an_accepted_prompt_names_its_fate_which_the_mod_reports_later() {
     use std::io::BufRead;
     let id = "0123456789abcdef0123456789abcdef";
