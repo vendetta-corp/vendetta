@@ -247,17 +247,11 @@ pub fn merge(value: &mut Value, executable: &str, settings: &HookSettings) -> Re
             .or_insert_with(|| json!([]))
             .as_array_mut()
             .context("Hook groups must be arrays")?;
-        for group in groups.iter_mut() {
-            if let Some(handlers) = group["hooks"].as_array_mut() {
-                let before = handlers.len();
-                handlers.retain(|handler| {
-                    handler["command"]
-                        .as_str()
-                        .is_none_or(|other| other == command || !vendetta_hook(other))
-                });
-                changed |= handlers.len() != before;
-            }
-        }
+        changed |= remove_handlers(groups, |handler| {
+            handler["command"]
+                .as_str()
+                .is_some_and(|other| other != command && vendetta_hook(other))
+        });
         // A group left with no handler was one only Vendetta wrote.
         groups.retain(|group| {
             group["hooks"]
@@ -277,6 +271,23 @@ pub fn merge(value: &mut Value, executable: &str, settings: &HookSettings) -> Re
         changed = true;
     }
     Ok(changed)
+}
+
+/// Drops each handler `owned` names from `groups`, and each group it leaves
+/// empty. Whether any went.
+pub fn remove_handlers(groups: &mut Vec<Value>, owned: impl Fn(&Value) -> bool) -> bool {
+    let mut changed = false;
+    groups.retain_mut(|group| {
+        let Some(handlers) = group.get_mut("hooks").and_then(Value::as_array_mut) else {
+            return true;
+        };
+        let before = handlers.len();
+        handlers.retain(|handler| !owned(handler));
+        let removed = before != handlers.len();
+        changed |= removed;
+        !removed || !handlers.is_empty()
+    });
+    changed
 }
 
 /// A hook command an install of Vendetta wrote: a quoted Vendetta executable
