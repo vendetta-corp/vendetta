@@ -173,6 +173,8 @@ export interface NavEntry {
   title: string;
   /** The letter its plugin asks for (a contribution's `key`), taken ahead of the title's when free. */
   key?: string;
+  /** Its letter, as the worker gave it. */
+  letter?: string;
 }
 
 /**

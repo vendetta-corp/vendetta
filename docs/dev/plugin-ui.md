@@ -34,8 +34,9 @@ A contribution: `{id, slot, label, icon?, badge?, status?, key?, home?, modes?, 
 - `status` (`nav`): `{text, tone?}`, at most 12 characters, drawn where a count goes, as
   a figure (mono, tabular), in its tone; `ask` or `alarm` adds a dot of that tone before it.
   With both, `status` is drawn and `badge` left out of the count total.
-- `key` (`nav`): one lowercase letter the web's keyboard binds the entry to when no other
-  binding has it, ahead of the letters it picks from the label.
+- `key` (`nav`): the letter asked for. The worker sets `letter` on each page's entry,
+  the home page aside: `key` when free, else one of the label's, never one the web's
+  keys bind (`ui_page_keys`); kept in `page-letters.json` (`src/plugins/page_letters.rs`).
 - `on`, what a click does: a page, an app page (`navigate`), an action, a filter, a web
   link, or the clipboard: [Plugin UI: what a click does](plugin-ui-on.md).
 

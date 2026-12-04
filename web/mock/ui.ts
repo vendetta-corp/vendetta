@@ -31,12 +31,15 @@ export const uiWorld = { dashboard: true, extra: undefined as undefined | { requ
 export const uiActions: J[] = [];
 /** Every page a device asked for (`ui_open`), as `plugin/page`, in order. */
 export const uiOpened: string[] = [];
+/** Each `ui_keys` a device sent: the letters its keys bind. */
+export const uiKeys: string[][] = [];
 
 export function resetUi() {
   uiWorld.dashboard = true;
   uiWorld.extra = undefined;
   uiActions.length = 0;
   uiOpened.length = 0;
+  uiKeys.length = 0;
   held.clear();
   resetDiff();
   resetForges();
@@ -227,7 +230,14 @@ export function dashboardPage(o: J): { title: string; root: string; nodes: Recor
 }
 
 /** Every contribution, each with its plugin. */
+/** The letters the worker gives these pages with the web's default keys (src/plugins/page_letters.rs). */
+const LETTERS: Record<string, string> = { "apps/apps": "j", "diff/changes": "g", "forges/forges": "i", "resources/resources": "f" };
+
 export function contributions(): J[] {
+  return listed().map((c) => (LETTERS[`${c.plugin}/${c.id}`] && c.slot === "nav" ? { ...c, letter: LETTERS[`${c.plugin}/${c.id}`] } : c));
+}
+
+function listed(): J[] {
   const o = overview();
   return [
     ...(uiWorld.dashboard ? [{ plugin: "dashboard", id: "overview", slot: "nav", label: "Overview", icon: { symbol: "grid" }, home: true, modes: ["advanced"], order: 0, badge: o.attention.length, on: { page: "overview" } }] : []),
@@ -344,6 +354,9 @@ export function handleUi(ws: any, frame: J): boolean {
     case "ui_close":
       openOn(ws).delete(`${frame.plugin}/${frame.page}`);
       return true;
+    case "ui_keys":
+      uiKeys.push(frame.taken);
+      return true;
     case "ui_action": {
       uiActions.push({ plugin: frame.plugin, page: frame.page, node: frame.node, ...(frame.item !== undefined ? { item: frame.item } : {}), ...(frame.choice !== undefined ? { choice: frame.choice } : {}), context: frame.context });
       if (frame.plugin === "diff") {
@@ -403,6 +416,7 @@ export function handleUi(ws: any, frame: J): boolean {
 export function uiRoute(url: URL): Response | undefined {
   if (url.pathname === "/ui-actions") return Response.json(uiActions);
   if (url.pathname === "/ui-opened") return Response.json(uiOpened);
+  if (url.pathname === "/ui-keys") return Response.json(uiKeys);
   const tools = toolsRoute(url);
   if (tools) return tools;
   const secrets = secretsRoute(url);

@@ -598,6 +598,13 @@ pub struct UiClose {
     pub page: Option<String>,
 }
 
+/// `ui_keys`: the bare letters the owner's web keys bind now, so no plugin
+/// page's letter takes one.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub struct UiKeys {
+    pub taken: Vec<String>,
+}
+
 /// `ui_page`: the reply to `ui_open`, a page whole, or `gone`.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
 pub struct UiPage {

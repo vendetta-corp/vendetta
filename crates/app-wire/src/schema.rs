@@ -91,6 +91,7 @@ pub const REQUESTS: &[&str] = &[
     "transcribe",
     "ui_action",
     "ui_close",
+    "ui_keys",
     "ui_open",
     "upload_cancel",
     "upload_chunk",
@@ -128,6 +129,7 @@ fn request(name: &str) -> Option<fn(&mut SchemaGenerator) -> Value> {
         "page" => of::<PageRequest>(),
         "ui_open" => of::<UiOpen>(),
         "ui_close" => of::<UiClose>(),
+        "ui_keys" => of::<UiKeys>(),
         "ui_action" => of::<UiAction>(),
         "notes" => of::<NotesRequest>(),
         "agents" | "schedule" | "task" | "people" | "sharing" | "projects" | "hosts" | "shares"

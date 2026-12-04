@@ -19,8 +19,10 @@ export interface UiContribution {
   badge?: number;
   /** `nav`: a short figure drawn where the count goes, in its tone; the badge is then left out. */
   status?: UiStatus;
-  /** `nav`: the letter the web's keyboard binds it to when no other binding has it. */
+  /** `nav`: the letter its plugin asks for. */
   key?: string;
+  /** `nav`: a page's letter, the worker's, the same in every client. */
+  letter?: string;
   home?: boolean;
   modes?: string[];
   order?: number;

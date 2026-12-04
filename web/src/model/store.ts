@@ -40,7 +40,7 @@ import { commandFrame, earcon, markdownOf, withoutAgentLines } from "./command";
 import { CommandLine } from "./commandLine";
 import { testMs } from "./words";
 import { VadListener } from "./vadListener";
-import { type BindingId, MAC, type Overrides, readOverrides, rebind } from "../kit/keymap";
+import { type BindingId, MAC, type Overrides, boundLetters, readOverrides, rebind } from "../kit/keymap";
 import { BlobCache, base64ToBlob, blobToBase64, credentials, draftAttachments, draftAttachmentsLabel, keptVoice, persistStorage, persistence, readLocal, writeLocal } from "./storage";
 import { Subtitles } from "./subtitles";
 import { UploadFailed, UploadStopped, VideoUploads, uploads as uploaded } from "./upload";
@@ -1191,6 +1191,7 @@ export class AppStore {
       // A dropped connection took this device out of command mode.
       if (this.command) this.sendFrame(commandFrame(true, this.command.lookingAt?.hash));
       this.sendPresence();
+      this.sendKeys();
       if (this.pageLink) void this.openPageLink(this.pageLink);
       // The old connection's follows ended with it: follow again, and hear what changed meanwhile.
       this.rewatchPages();
@@ -1938,6 +1939,7 @@ export class AppStore {
   setShortcut(id: BindingId, keys: string[] | undefined) {
     this.shortcuts = rebind(this.shortcuts, id, keys, MAC);
     writeLocal("shortcuts", Object.keys(this.shortcuts).length ? this.shortcuts : null);
+    this.sendKeys();
     this.changed();
   }
 
@@ -1945,6 +1947,7 @@ export class AppStore {
   resetShortcuts() {
     this.shortcuts = {};
     writeLocal("shortcuts", null);
+    this.sendKeys();
     this.changed();
   }
 
@@ -2288,6 +2291,11 @@ export class AppStore {
   }
 
   /** Only a focused, visible tab counts as looking: a background tab must not silence the phone. */
+  /** The letters this device's keys bind, which the worker keeps plugin pages' letters clear of. */
+  sendKeys() {
+    this.sendFrame({ type: "ui_keys", taken: [...boundLetters(this.shortcuts, MAC)].sort() });
+  }
+
   sendPresence() {
     const frame: Record<string, unknown> = { type: "presence", foreground: this.foreground };
     const topic = this.presenceTopic();

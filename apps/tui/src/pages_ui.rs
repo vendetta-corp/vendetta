@@ -1649,20 +1649,9 @@ impl Screen {
         Outcome::Stay
     }
 
-    /// The plugins' pages by letter, the same as in Chats, and kept once
-    /// given.
+    /// The plugins' pages by letter, the same as in Chats.
     pub(crate) fn nav_letters(&self) -> Vec<crate::chat::nav::NavLetter> {
-        use crate::chat::nav;
-        let kept = if self.remembers {
-            nav::remembered()
-        } else {
-            Default::default()
-        };
-        let (letters, keep) = nav::letters(&self.contributions, &kept);
-        if self.remembers && keep != kept {
-            nav::remember(&keep);
-        }
-        letters
+        crate::chat::nav::letters(&self.contributions)
     }
 
     fn search_key(&mut self, key: KeyEvent, action: Option<Action>) {

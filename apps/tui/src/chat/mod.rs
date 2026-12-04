@@ -250,7 +250,6 @@ pub(crate) struct ChatView {
     chat_menu: Option<chat_actions::Menu>,
     /// The plugin pages' letters given so far, kept as the chooser's choice;
     /// read when first wanted.
-    nav_kept: Option<std::collections::BTreeMap<String, String>>,
     reader: Option<reader::Reader>,
     find: Option<find::Find>,
     /// A message to scroll to and select once the transcript is drawn.
@@ -397,7 +396,6 @@ impl ChatView {
             help_scroll: 0,
             menu: None,
             chat_menu: None,
-            nav_kept: None,
             reader: None,
             find: None,
             reveal: None,
@@ -1021,24 +1019,9 @@ impl ChatView {
         matches!(self.start, Start::Live(_))
     }
 
-    /// The plugins' pages by letter, as the web gives them; letters once
-    /// given stay their pages', kept across restarts.
-    pub(crate) fn nav_letters(&mut self) -> Vec<nav::NavLetter> {
-        let live = matches!(self.start, Start::Live(_));
-        let kept = self.nav_kept.get_or_insert_with(|| {
-            if !live {
-                return Default::default();
-            }
-            nav::remembered()
-        });
-        let (letters, keep) = nav::letters(&self.model.contributions, kept);
-        if keep != *kept {
-            if live {
-                nav::remember(&keep);
-            }
-            *kept = keep;
-        }
-        letters
+    /// The plugins' pages by letter, as the worker gives them.
+    pub(crate) fn nav_letters(&self) -> Vec<nav::NavLetter> {
+        nav::letters(&self.model.contributions)
     }
 
     /// The chat Rename and Delete act on: in the list, its selected row;

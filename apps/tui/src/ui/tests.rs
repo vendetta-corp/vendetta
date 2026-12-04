@@ -5567,7 +5567,7 @@ fn g_then_a_plugin_pages_letter_opens_it_from_the_previews_chat_as_in_chats() {
         .model
         .apply(crate::chat::session::Incoming::Frame(serde_json::json!({
         "type": "ui", "version": 1, "contributions": [
-            {"plugin": "resources", "id": "res", "slot": "nav", "label": "Resources", "key": "F",
+            {"plugin": "resources", "id": "res", "slot": "nav", "label": "Resources", "key": "F", "letter": "f",
                 "on": {"page": "resources"}},
         ]})));
     let letter = chats.nav_letters()[0].letter;
