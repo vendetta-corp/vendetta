@@ -87,18 +87,6 @@ impl Router {
     }
 
     pub(super) fn question_state(&mut self, agent: &Agent) -> Result<QuestionState> {
-        // A harness with no native questions: only a dialog its screen shows,
-        // once its terminal held a message.
-        if !self.has(agent.provider.as_str(), Capability::NativeInteraction)
-            && self.screen_held.contains(&agent.conversation_key)
-        {
-            let question = self.dialog_question(agent)?;
-            return Ok(QuestionState {
-                id: agent.id.clone(),
-                question,
-                images_supported: false,
-            });
-        }
         if !self.has(agent.provider.as_str(), Capability::NativeInteraction)
             || !matches!(
                 agent.state,
@@ -131,16 +119,12 @@ impl Router {
     /// owner chose to leave open.
     fn dialog_question(&mut self, agent: &Agent) -> Result<Option<vendetta_protocol::Question>> {
         let key = &agent.conversation_key;
-        let screen = self.screen_held.contains(key);
-        if (agent.state != AgentState::Input && !screen) || agent.question_pending {
+        if agent.state != AgentState::Input || agent.question_pending {
             self.dialogs.remove(key);
             return Ok(None);
         }
         let read = self.call("read_agent_dialog", json!({"id": agent.id}))?;
         ensure!(read["id"] == agent.id, "Dialog target changed");
-        if read["dialog"].is_null() {
-            self.screen_held.remove(key);
-        }
         let Some(dialog) =
             serde_json::from_value::<Option<vendetta_protocol::Dialog>>(read["dialog"].clone())
                 .ok()
@@ -287,7 +271,6 @@ impl Router {
     ) -> Result<bool> {
         let key = agent.conversation_key.clone();
         self.left_dialogs.remove(&key);
-        self.screen_held.insert(key.clone());
         // The agent as its bridge reads it now, waiting on the dialog.
         let Some(agent) = self
             .discover()?

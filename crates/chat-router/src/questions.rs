@@ -54,15 +54,11 @@ pub struct Draft {
 impl Draft {
     /// `harness` is the asking agent's.
     pub(crate) fn new(question: Question, harness: Option<&HarnessInfo>) -> Result<Self> {
+        question.validate()?;
         ensure!(
             harness.is_some_and(|harness| harness.has(Capability::NativeInteraction)),
             "Provider has no native question UI"
         );
-        Self::built(question, harness)
-    }
-
-    fn built(question: Question, harness: Option<&HarnessInfo>) -> Result<Self> {
-        question.validate()?;
         let selections = question
             .questions
             .iter()
@@ -84,8 +80,7 @@ impl Draft {
 
     /// A dialog the agent's terminal shows that its bridge did not raise, as
     /// one question: answered with one of its options, or the text its field
-    /// takes, never cancelled. Any harness: one with no native questions
-    /// shows it too (Codex's pickers).
+    /// takes, never cancelled.
     pub(crate) fn dialog(question: Question, harness: Option<&HarnessInfo>) -> Result<Self> {
         ensure!(
             question.questions.len() == 1 && !question.questions[0].multi,
@@ -94,7 +89,7 @@ impl Draft {
         Ok(Self {
             notes: false,
             cancellable: false,
-            ..Self::built(question, harness)?
+            ..Self::new(question, harness)?
         })
     }
 

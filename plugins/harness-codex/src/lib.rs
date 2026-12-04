@@ -1,7 +1,6 @@
 //! Codex: session roots and headers, resume arguments, transcript records,
 //! progress, models, and slash commands.
 
-mod blocker;
 mod commands;
 mod hooks;
 mod models;
@@ -38,10 +37,6 @@ impl Plugin for Codex {
 
     fn hook_settings(&self) -> Option<HookSettings> {
         Some(hooks::SETTINGS)
-    }
-
-    fn blocker(&self, screen: &str) -> Option<vendetta_harness::native::Blocker> {
-        blocker::blocker(screen)
     }
 
     fn hook_status(&self, event: &str, value: &Value) -> Option<HookStatus> {
