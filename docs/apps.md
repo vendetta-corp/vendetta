@@ -394,7 +394,8 @@ Sharing (E), Settings (S), Master (M), Chats (L), History (H), the Tree (U) and 
 layouts, New agent (N), Select agents (X), Talk to Master (V), Command (K), and Mark all as
 read (Shift+R). A plugin's screen takes the letter its plugin asks for when it is free
 (Resources: F), else the first free letter of its name, or else the last free letter, and
-keeps it as more plugins arrive. Every list numbers its rows the same way:
+keeps it as more plugins arrive; the server gives it, so it is the same letter in the
+chooser. Rebinding a key to a plugin screen's letter gives that screen another. Every list numbers its rows the same way:
 1–9 open the first nine, then A and a digit the next nine (A1–A9), then B, Q, W, Y, and Z.
 Those six letters belong to no screen. A letter waits a moment for its digit. Backspace or
 Alt+Left goes back: out of a project in the list, then off the screen. `/` goes to the search.

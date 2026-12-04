@@ -1261,8 +1261,10 @@ Buttons and pages plugins add ([Plugin UI](/building/plugin-ui/) has the slots, 
 kinds, and how to draw them). Nothing here is replayed after a reconnect: open pages again.
 
 - `ui {version, contributions}` follows each `snapshot` or `welcome`, and comes again
-  on change: each contribution `{plugin, id, slot, label, icon?, badge?, home?, modes?,
-  order?, when?, on}`.
+  on change: each contribution `{plugin, id, slot, label, icon?, badge?, key?, letter?,
+  home?, modes?, order?, when?, on}`. `letter` is a page's key in every client.
+- `ui_keys {taken}`: the bare letters a client's own keys bind now, which pages'
+  letters keep clear of; a `ui` with new letters follows a change.
 - `ui_open {request, plugin, page}` replies `ui_page {request, plugin, page, rev, title,
   root, nodes}`, or `{request, plugin, page, gone: true}`; then `ui_patch {plugin, page,
   rev, set, root?, title?}` while it is open, each `rev` one past the last (`set` maps a
