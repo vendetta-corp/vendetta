@@ -1325,6 +1325,13 @@ impl Router {
                 receipt["reason"].clone(),
             )
             .unwrap_or(vendetta_protocol::InputBlockReason::Unavailable);
+            // A dialog holds its terminal: its card, the message behind it.
+            if reason == vendetta_protocol::InputBlockReason::TerminalPrompt
+                && images.is_empty()
+                && self.held_by_dialog(index, &current, update)?
+            {
+                return Ok(());
+            }
             self.refuse_input(update, Refusal::Worker(reason))?;
             // A command that only opens in the terminal: the bridge's own line names it.
             let message = match receipt["message"].as_str() {
@@ -1364,6 +1371,13 @@ impl Router {
         }
         self.state.topics[index].pending = None;
         self.accept_input(update)?;
+        // A panel held its terminal and was closed so this could go.
+        if let Some(panel) = receipt["closed_panel"].as_str() {
+            self.notice(
+                &update.destination,
+                &vendetta_protocol::Blocker::closed_line(panel),
+            )?;
+        }
         // A command the agent's bridge answered itself: the answer is its reply.
         if let Some(output) = receipt["output"]
             .as_str()

@@ -269,6 +269,10 @@ impl Harness for Served {
         Ok(self.kit.composer(screen))
     }
 
+    fn blocker(&self, screen: &str) -> Result<Option<crate::native::Blocker>> {
+        Ok(self.kit.blocker(screen))
+    }
+
     fn launch(&self, launch: &LaunchRequest) -> Result<Arguments> {
         calls::launch(&self.kit, launch)
     }

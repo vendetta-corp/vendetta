@@ -1027,6 +1027,19 @@ export class NativeBridge {
     // A command Vendetta ran still runs (/compact compacting): prompts and
     // commands wait held, in order, and go once it has run.
     if (this.commandRun) return this.hold(api, command, socket, false);
+    // A panel or dialog someone opened in Claude's terminal holds its keys,
+    // and Claude would keep the prompt queued behind it: told as a dialog,
+    // the prompt refused, so the worker can close a panel or the owner answer.
+    if (this.currentTurn === null) {
+      this.pending = command;
+      const covered = await this.covered(api);
+      if (this.pending === command) this.pending = null;
+      if (command.session_id !== this.session || this.suspended || socket !== this.socket || !this.canSubmit()) return this.settle(api, command, 'rejected', socket);
+      if (covered) {
+        this.openDialog(api, `covered:${command.id}`, { options: [] });
+        return this.settle(api, command, 'terminal', socket);
+      }
+    }
     const slash = slashCommand(command.text);
     if (slash) return this.runCommand(api, command, socket, slash.name, slash.args);
     // A manager's brief or team update never names it; the owner's request
@@ -1248,6 +1261,15 @@ export class NativeBridge {
       try { if (start !== null) now = await api.clock.now(); } catch { /* Unknown: keep looking. */ }
       if (typeof now === 'number' && typeof start === 'number' && now - start >= COMMAND_RUNNING_MS) return 'running';
     }
+  }
+  // Whether a dialog holds Claude's keys: an empty append at the caret
+  // changes nothing, and Claude refuses it under one. Unknown is none.
+  async covered(api) {
+    try {
+      const box = await api.prompt.read();
+      const probe = await api.prompt.fill({ text: '', mode: 'append', cursor: box.cursor });
+      return probe?.refusal === 'dialog';
+    } catch { return false; }
   }
   // A dialog Claude opened that the Mod did not raise, keyed by what raised
   // it, told once: one closed is never opened again.

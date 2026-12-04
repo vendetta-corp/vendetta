@@ -58,9 +58,10 @@ pub use client::{Client, Uncertain, uncertain};
 pub use config::{CONFIG_ENV, Icons, config_path};
 pub use dictation::Dictation;
 pub use harness::{
-    Capability, Declaration, Detect, Dialog, DialogAnswer, DialogChoice, DialogKey, DialogOption,
-    HarnessIcon, HarnessInfo, Harnesses, IconRef, Logo, LogoFormat, LogoRef, MAX_DIALOG_TEXT,
-    PaneTitle, ProviderId, Refusals, Runtime, Script, Services, TitleStep,
+    Blocker, Capability, DIALOG_CANCEL, DIALOG_ESCAPE, DIALOG_LEAVE, Declaration, Detect, Dialog,
+    DialogAnswer, DialogChoice, DialogKey, DialogOption, HarnessIcon, HarnessInfo, Harnesses,
+    IconRef, Logo, LogoFormat, LogoRef, MAX_DIALOG_TEXT, PaneTitle, ProviderId, Refusals, Runtime,
+    Script, Services, TitleStep,
 };
 pub use keys::{
     conversation_identity, conversation_key, key_provider, peer_identity, peer_key,

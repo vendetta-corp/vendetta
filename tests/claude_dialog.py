@@ -21,7 +21,7 @@ CLAUDE_CONFIG_DIR, a synthetic loopback model, and a stand-in MCP server
 - MCP elicitations: a form of one choice field is answered by pressing a value,
   one of one text field by a reply to its card, and one of one unticked checkbox by
   Accept, which ticks it; the MCP server gets each. A form of one number field,
-  which only the terminal takes, comes as a message saying to answer it there.
+  which no key answers, comes as its screen with Dismiss (Esc) and Leave it.
 """
 import json
 import os
@@ -350,12 +350,11 @@ def main():
         agent = wait(lambda: claude('idle'), lambda: f'Claude did not settle idle: {claude()}\n{screen()}')
         mark = len(device.frames)
         assert rpc.call('send_message', {'id': agent['id'], 'text': NUMBER_PROMPT}).get('submitted') is True
-        told = device.wait(lambda f: f['type'] == 'message' and f['message'].get('topic') == chat
-                           and 'is asking in its terminal: The fixture asks through ask_number'
-                           in f['message'].get('text', ''),
-                           'a form only the terminal takes was not told in the chat', since=mark)
-        assert 'Answer it there' in told['message']['text'], told
-        assert not told['message'].get('question'), told
+        # Read off the terminal's screen: its text, Dismiss (Esc), and Leave it.
+        card = device.wait(lambda f: f['type'] == 'message' and f['message'].get('topic') == chat
+                           and 'ask_number' in (f['message'].get('question') or {}).get('prompt', ''),
+                           'a form only the terminal takes came with no card', since=mark)['message']
+        assert [o['label'] for o in card['question']['options']] == ['Dismiss (Esc)', 'Leave it'], card
         # The Mod tells the form at Claude's Elicitation hook, before it is drawn.
         drawn(lambda: 'ask_number' in screen() and 'requests your input' in screen(), 'The number form')
         tmux('send-keys', '-t', 'dialog', 'Down')
@@ -367,7 +366,7 @@ def main():
         wait(lambda: len(elicited.read_text().splitlines()) == 4,
              lambda: f'The number form was not declined in the terminal:\n{screen()}')
         assert json.loads(elicited.read_text().splitlines()[-1]) == {'action': 'decline'}
-        print('PASS a form only the terminal takes is told in the chat as a message to answer there')
+        print('PASS a form only the terminal takes comes as its screen with Dismiss and Leave it')
     finally:
         if device is not None:
             device.client.close()

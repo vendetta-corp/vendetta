@@ -197,6 +197,28 @@ fn usage_and_its_aliases_answer_in_the_chat_and_never_reach_the_agent() {
 }
 
 #[test]
+fn a_panel_closed_so_a_message_could_go_is_one_line_in_the_chat() {
+    let (_directory, harness, mut router) = fixture("idle");
+    harness.lock().input_receipt = Some(json!({"id":"live-a","submitted":true,"completed":false,
+        "closed_panel":"/mcp"}));
+    router.tick().unwrap();
+    update(&mut router, &harness, 1, "hello", false);
+    router.tick().unwrap();
+    let texts: Vec<String> = harness
+        .lock()
+        .sent
+        .iter()
+        .filter_map(|payload| payload["text"].as_str().map(str::to_owned))
+        .collect();
+    assert!(
+        texts
+            .iter()
+            .any(|text| text == "Closed /mcp's panel in the terminal."),
+        "{texts:?}"
+    );
+}
+
+#[test]
 fn a_command_the_bridge_answered_or_refused_shows_its_words_in_the_chat() {
     let texts = |harness: &Arc<Mutex<Harness>>| -> Vec<String> {
         harness

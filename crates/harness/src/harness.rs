@@ -76,6 +76,11 @@ pub trait Harness: Send + Sync {
     fn composer(&self, _screen: &str) -> Result<Option<bool>> {
         unsupported("composer")
     }
+    /// What holds the agent's terminal instead of its prompt, read off
+    /// `screen` (plain text); `None` when its prompt shows or it cannot tell.
+    fn blocker(&self, _screen: &str) -> Result<Option<crate::native::Blocker>> {
+        unsupported("blocker")
+    }
     /// The whole set of live agents whose status the harness derives from
     /// their transcripts. A newly watched path's status comes from its tail.
     fn watch(&self, _agents: &[Watched]) -> Result<()> {

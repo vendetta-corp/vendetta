@@ -226,6 +226,12 @@ pub trait Plugin: Send + Sync {
         None
     }
 
+    /// What holds the terminal instead of the prompt, read off `screen`
+    /// (plain text); `None` when the prompt shows or it cannot tell.
+    fn blocker(&self, _screen: &str) -> Option<crate::native::Blocker> {
+        None
+    }
+
     /// How a launch runs without approval prompts, as a sandbox's agents do.
     fn unattended(&self) -> Unattended {
         Unattended::default()

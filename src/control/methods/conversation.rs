@@ -399,8 +399,9 @@ fn read_agent_dialog(control: &mut Control, _name: &str, arguments: Value) -> Re
         .start
         .clone();
     let dialog = if agent.state == State::Input && !agent.question_pending {
-        crate::agents::interactive::read_dialog(&agent, &start)?
-            .map(|dialog| crate::agents::dialogs::shown(dialog, pane.as_ref()))
+        crate::agents::interactive::read_dialog(&agent, &start)?.map(|dialog| {
+            crate::agents::dialogs::shown(dialog, &agent, pane.as_ref(), &*control.terminals)
+        })
     } else {
         None
     };
@@ -456,6 +457,7 @@ fn answer_agent_dialog(control: &mut Control, name: &str, arguments: Value) -> R
         Outcome::Answered => answered(true, false, None),
         Outcome::Refused(reason) => refused(reason),
         Outcome::NotClosed => answered(false, false, Some("not_closed")),
+        Outcome::Left => answered(false, false, Some("left")),
     }
 }
 
@@ -538,7 +540,39 @@ fn answer_agent_question(control: &mut Control, _name: &str, arguments: Value) -
     }
 }
 
-fn send_message(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+/// `send_message`: from the owner (their terminal, the app, Telegram,
+/// Discord), a read-only panel holding a Mod-bridged agent's terminal is
+/// closed with Esc and the message sent then, its receipt naming the panel.
+fn send_message(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
+    let sent = send_once(control, name, arguments.clone())?;
+    let held = sent["reason"] == serde_json::json!(InputBlockReason::TerminalPrompt);
+    if !held || control.require_owner_decision(name).is_err() {
+        return Ok(sent);
+    }
+    let Some(id) = arguments["id"].as_str() else {
+        return Ok(sent);
+    };
+    let Ok((pane, agent)) = control.controllable(id) else {
+        return Ok(sent);
+    };
+    let Some(start) = control
+        .agents
+        .get(id)
+        .map(|identity| identity.start.clone())
+    else {
+        return Ok(sent);
+    };
+    let Some(panel) =
+        crate::agents::dialogs::close_panel(&agent, &start, pane.as_ref(), &*control.terminals)?
+    else {
+        return Ok(sent);
+    };
+    let mut sent = send_once(control, name, arguments)?;
+    sent["closed_panel"] = serde_json::json!(panel);
+    Ok(sent)
+}
+
+fn send_once(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let args: SendMessage = serde_json::from_value(arguments)?;
     if let Some(origin) = &args.origin
         && !control.relays_decided_origins()

@@ -113,15 +113,13 @@ impl Router {
     }
 
     /// A dialog the agent's terminal shows that its bridge did not raise
-    /// (its harness's own confirmation, an MCP server's form), as the question
-    /// the owner answers here: only where the owner may answer it, on the
-    /// app's devices, and only one its terminal takes an answer to.
+    /// (its harness's own confirmation, an MCP server's form, a panel or
+    /// dialog someone opened there), as the question the owner answers here,
+    /// in every chat: only one its terminal takes an answer to, and none the
+    /// owner chose to leave open.
     fn dialog_question(&mut self, agent: &Agent) -> Result<Option<vendetta_protocol::Question>> {
         let key = &agent.conversation_key;
-        if !self.transport.capabilities().approval_buttons
-            || agent.state != AgentState::Input
-            || agent.question_pending
-        {
+        if agent.state != AgentState::Input || agent.question_pending {
             self.dialogs.remove(key);
             return Ok(None);
         }
@@ -132,6 +130,9 @@ impl Router {
                 .ok()
                 .flatten()
                 .filter(|dialog| dialog.validate().is_ok() && dialog.answer.is_some())
+                .filter(|dialog| {
+                    self.left_dialogs.get(key) != Some(&dialog.id) && !dialog.is_panel()
+                })
         else {
             self.dialogs.remove(key);
             return Ok(None);
@@ -249,10 +250,53 @@ impl Router {
         self.show_question(key, destination)
     }
 
+    /// Whether this chat holds `update` behind an open question: a plain
+    /// message, on a transport that shows it waiting.
+    pub(super) fn holds_behind_question(&self, update: &Incoming) -> bool {
+        self.transport.capabilities().holds_input_behind_questions
+            && update.callback.is_none()
+            && update.reply_to.is_none()
+            && update.voice.is_none()
+            && update.reply_voice.is_none()
+    }
+
+    /// The agent's terminal held the owner's message: a dialog its bridge has
+    /// just found. Its card, a left one's again; the message waits behind it
+    /// where the chat holds input, else it is refused. False when no card can
+    /// show, for the plain refusal.
+    pub(super) fn held_by_dialog(
+        &mut self,
+        index: usize,
+        agent: &Agent,
+        update: &Incoming,
+    ) -> Result<bool> {
+        let key = agent.conversation_key.clone();
+        self.left_dialogs.remove(&key);
+        // The agent as its bridge reads it now, waiting on the dialog.
+        let Some(agent) = self
+            .discover()?
+            .into_iter()
+            .find(|fresh| fresh.conversation_key == key && fresh.process_key == agent.process_key)
+        else {
+            return Ok(false);
+        };
+        let agent = &agent;
+        if !self.sync_question(index, agent, false)? || !self.questions.contains_key(&key) {
+            return Ok(false);
+        }
+        if self.holds_behind_question(update) {
+            self.hold_behind_question(update, agent)?;
+        } else {
+            self.refuse_input(update, Refusal::QuestionOpen)?;
+        }
+        self.show_question(&key, &update.destination)?;
+        Ok(true)
+    }
+
     /// Holds owner input sent while the agent waits on a question, shown
     /// waiting, until the question ends; `retry_held_prompts` sends it then,
     /// through every normal guard. Held only in memory, like a resume's.
-    fn hold_behind_question(&mut self, update: &Incoming, agent: &Agent) -> Result<()> {
+    pub(super) fn hold_behind_question(&mut self, update: &Incoming, agent: &Agent) -> Result<()> {
         let key = agent.conversation_key.clone();
         self.hold_question_input(update, &key, &agent.process_key)?;
         if let Some(message) = update.message_id.as_deref() {
@@ -524,8 +568,9 @@ impl Router {
             }
             return Ok(());
         };
-        // One the owner answers here is its question card instead.
-        if self.transport.capabilities().approval_buttons && open.answer.is_some() {
+        // One the owner answers here is its question card instead; one they
+        // left open is told of by their next message.
+        if open.answer.is_some() {
             return Ok(());
         }
         let notice = DialogNotice {
@@ -669,12 +714,7 @@ impl Router {
         let pending = self.sync_question(index, agent, false);
         let pending = self.input_preflight(update, pending)?;
         let key = &agent.conversation_key;
-        let holds = self.transport.capabilities().holds_input_behind_questions
-            && update.callback.is_none()
-            && update.reply_to.is_none()
-            && update.voice.is_none()
-            && update.reply_voice.is_none();
-        if holds && pending {
+        if self.holds_behind_question(update) && pending {
             self.hold_behind_question(update, agent)?;
             return Ok(true);
         }
@@ -933,6 +973,33 @@ impl Router {
         answers: &[vendetta_protocol::Answer],
     ) -> Result<bool> {
         let key = agent.conversation_key.clone();
+        // Left open: the card goes, nothing typed, until the owner's next
+        // message finds the terminal still held.
+        if let [answer] = answers
+            && let ([label], None) = (answer.selected_options.as_slice(), &answer.custom_input)
+            && let Some(index_of) = dialog
+                .options
+                .iter()
+                .position(|option| &option.label == label)
+            && dialog.leaves(&vendetta_protocol::DialogChoice::Option(index_of))
+        {
+            self.left_dialogs.insert(key.clone(), dialog.id.clone());
+            self.state.topics[index].pending = None;
+            self.state.topics[index].question_id = None;
+            self.state.topics[index].question_pending = false;
+            self.questions.remove(&key);
+            self.dialogs.remove(&key);
+            self.answered.insert(key);
+            self.accept_input(update)?;
+            self.clear_question_menus(index)?;
+            let name = self.harnesses().name(agent.provider.as_str());
+            return self
+                .notice(
+                    &update.destination,
+                    &format!("Left it open in {name}'s terminal; your next message brings its buttons back."),
+                )
+                .map(|()| true);
+        }
         let mut arguments = json!({"id": agent.id, "dialog_id": dialog.id});
         match answers {
             [answer] => match (answer.selected_options.as_slice(), &answer.custom_input) {

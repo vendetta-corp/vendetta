@@ -1139,6 +1139,82 @@ fn the_app_answers_a_dialog_from_its_one_live_card_and_sends_held_messages_after
     assert_eq!(dialog_calls(&harness).len(), 1);
 }
 
+/// A dialog read off the terminal's screen: its numbered options, Esc, and
+/// leaving it.
+fn screen_dialog(id: &str) -> Value {
+    json!({"id": id, "question": "Select model",
+           "options": [{"label": "Opus"}, {"label": "Haiku"}, {"label": "Cancel (Esc)"}, {"label": "Leave it"}],
+           "answer": {"kind": "screen", "picks": 2}})
+}
+
+#[test]
+fn a_message_a_dialog_held_waits_behind_its_card_and_leaving_it_brings_the_card_back_on_the_next() {
+    let (_directory, harness, mut router) = fixture("idle");
+    {
+        let mut h = harness.lock();
+        h.question_cards = true;
+        h.holds_behind_questions = true;
+        h.dialog_on_input = Some(screen_dialog(&"e".repeat(32)));
+    }
+    router.tick().unwrap();
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    let mut message = rich_update(1, destination.clone());
+    message.text = Some("sent while the model picker is open".into());
+    harness.lock().rich_updates.push(message);
+    router.tick().unwrap();
+    // Refused by the terminal, then held behind the card the dialog became.
+    assert_eq!(sent_prompts(&harness).len(), 1);
+    let shown = cards(&harness);
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    let labels: Vec<_> = shown[0]["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| o["label"].clone())
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            json!("Opus"),
+            json!("Haiku"),
+            json!("Cancel (Esc)"),
+            json!("Leave it")
+        ]
+    );
+    assert!(!harness.lock().sent.iter().any(|sent| {
+        sent["text"]
+            .as_str()
+            .is_some_and(|text| text.starts_with("Nothing was submitted"))
+    }));
+    // Left open: nothing typed, the card gone.
+    click(&harness, 2, destination.clone(), &button(&harness, "4"));
+    router.tick().unwrap();
+    assert!(dialog_calls(&harness).is_empty());
+    let sent = harness.lock().sent.clone();
+    let refused = harness.lock().callbacks.clone();
+    assert!(
+        sent.iter().any(|sent| {
+            sent["text"]
+                .as_str()
+                .is_some_and(|text| text.starts_with("Left it open in "))
+        }),
+        "{sent:#?} {refused:?}"
+    );
+    router.tick().unwrap();
+    assert_eq!(cards(&harness).len(), 1, "no card while left");
+    // The held message is refused again by the terminal: the card is back.
+    harness.lock().dialog_on_input = Some(screen_dialog(&"e".repeat(32)));
+    harness.lock().agents[0]["state"] = json!("idle");
+    let held = harness.lock().dialog.take();
+    router.tick().unwrap();
+    harness.lock().dialog = held;
+    let mut again = rich_update(3, destination);
+    again.text = Some("and again".into());
+    harness.lock().rich_updates.push(again);
+    router.tick().unwrap();
+    assert_eq!(cards(&harness).len(), 2, "its buttons back");
+}
+
 #[test]
 fn a_reply_to_a_dialogs_card_picks_the_option_it_names_or_is_the_text_its_field_takes() {
     let (_directory, harness, mut router, destination) = dialog_chat(mods_dialog(&"d".repeat(32)));
@@ -1247,24 +1323,25 @@ fn a_dialog_answered_in_the_terminal_closes_its_card_and_one_that_stays_open_is_
 }
 
 #[test]
-fn a_chat_service_only_tells_of_a_dialog_the_app_could_answer() {
+fn a_chat_service_shows_a_dialog_with_its_buttons_too() {
     let (_directory, harness, mut router) = super::super::harness::platform_fixture("input", true);
     harness.lock().dialog = Some(mods_dialog(&"d".repeat(32)));
     router.tick().unwrap();
-    assert!(cards(&harness).is_empty());
-    assert!(harness.lock().sent.iter().any(|sent| {
-        sent["text"].as_str().is_some_and(|text| {
-            text.contains("is asking in its terminal") && text.contains("• Not now")
-        })
-    }));
+    let sent = harness.lock().sent.clone();
     assert!(
-        !harness
-            .lock()
-            .sent
-            .iter()
-            .any(|sent| sent["reply_markup"]["inline_keyboard"].is_array())
+        sent.iter().any(|sent| {
+            sent["reply_markup"]["inline_keyboard"].is_array()
+                && sent["text"]
+                    .as_str()
+                    .is_some_and(|text| text.contains("3. Not now"))
+        }),
+        "{sent:#?}"
     );
-    assert!(dialog_calls(&harness).is_empty());
+    assert!(!sent.iter().any(|sent| {
+        sent["text"]
+            .as_str()
+            .is_some_and(|text| text.contains("is asking in its terminal"))
+    }));
 }
 
 #[test]

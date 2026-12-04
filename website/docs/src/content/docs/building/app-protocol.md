@@ -632,12 +632,17 @@ shows as a `document` message; its URL always answers as a download
 private local file the prompt names with its quoted metadata, kept 24 hours, as inline
 documents; a [sandbox](/running/sandboxes/) agent cannot take one yet.
 
-A dialog a Claude Code session waits on in its terminal that Vendetta cannot answer
-(Claude's own prompts, such as its model switch after a flagged message or its
-usage-credit consent, and MCP servers' requests) comes once as a plain message: `Claude
-is asking in its terminal: QUESTION`, then each choice on a line of its own; without
-a question, `Claude is asking something in its terminal.` Sends are refused meanwhile,
-`terminal_prompt`.
+A dialog a Claude Code session waits on in its terminal (Claude's own prompts, an MCP
+server's request, or a picker or view someone opened there) comes as the chat's
+question card when Vendetta can type its answer, and a message sent meanwhile waits
+behind it. One read off the terminal's screen offers its numbered options, then
+`Cancel (Esc)`, or its screen text with `Dismiss (Esc)`, then `Leave it`, which
+drops the card until the next message finds the terminal still held. A view that
+only shows (`/mcp`, settings) is closed for the next message instead, which is
+followed by `Closed /mcp's panel in the terminal.` Any other comes once as a plain
+message: `Claude is asking in its terminal: QUESTION`, then each choice on a line of
+its own; without a question, `Claude is asking something in its terminal.` Sends are
+refused meanwhile, `terminal_prompt`.
 
 A Claude Code session's main-loop permission dialog comes as a message naming the
 call in its text, `Approval needed`, with `Allow once` and `Deny` buttons bound to that

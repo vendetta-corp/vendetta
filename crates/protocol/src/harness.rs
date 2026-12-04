@@ -768,6 +768,15 @@ pub enum DialogAnswer {
     /// An MCP server's form of one checkbox: Accept, which ticks it first
     /// unless it shows `ticked`, then Decline.
     Check { ticked: bool },
+    /// Read off the terminal's screen, the bridge having told only that a
+    /// dialog holds the keys: its `picks` numbered options, each its digit,
+    /// then Esc, then leaving it open, which types nothing. `panel`: a view
+    /// that only shows, which the owner's next message closes with Esc.
+    Screen {
+        picks: usize,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        panel: bool,
+    },
 }
 
 /// One key typed into a dialog's terminal.
@@ -781,6 +790,7 @@ pub enum DialogKey {
     Space,
     /// Text typed into a field, one line.
     Text(String),
+    Escape,
 }
 
 /// What the owner answered: an option by its index, or the text a field takes.
@@ -834,6 +844,7 @@ impl Dialog {
                 Some(DialogAnswer::Choice { values }) =>
                     (1..=7).contains(&values) && options == values + 1,
                 Some(DialogAnswer::Text) => options == 1,
+                Some(DialogAnswer::Screen { picks, .. }) => picks <= 6 && options == picks + 2,
             },
             "Invalid dialog answer"
         );
@@ -844,7 +855,8 @@ impl Dialog {
         self.answer == Some(DialogAnswer::Text)
     }
     /// The keys that give `choice` as this dialog's answer in its terminal,
-    /// as Claude Code draws it; an error for one it does not take.
+    /// as Claude Code draws it; an error for one it does not take. None for
+    /// a screen's last option, leaving it open.
     pub fn keys(&self, choice: &DialogChoice) -> Result<Vec<DialogKey>> {
         use DialogKey::*;
         let answer = self
@@ -872,6 +884,19 @@ impl Dialog {
                 tick.into_iter().chain([Enter, Enter]).collect()
             }
             (DialogAnswer::Check { .. }, DialogChoice::Option(1)) => decline,
+            (DialogAnswer::Screen { picks, .. }, DialogChoice::Option(index)) if *index < picks => {
+                vec![Char(char::from(b'1' + *index as u8))]
+            }
+            (DialogAnswer::Screen { picks, .. }, DialogChoice::Option(index))
+                if *index == picks =>
+            {
+                vec![Escape]
+            }
+            (DialogAnswer::Screen { picks, .. }, DialogChoice::Option(index))
+                if *index == picks + 1 =>
+            {
+                Vec::new()
+            }
             (DialogAnswer::Text, DialogChoice::Text(text)) => {
                 ensure!(
                     !text.trim().is_empty()
@@ -901,6 +926,99 @@ impl Dialog {
         }
         text.push_str("\nAnswer it there; the chat takes messages again once it is answered.");
         text
+    }
+    /// Whether it is a view that only shows, which the owner's next message
+    /// closes: no card, no notice.
+    pub fn is_panel(&self) -> bool {
+        matches!(self.answer, Some(DialogAnswer::Screen { panel: true, .. }))
+    }
+    /// Whether `choice` leaves the dialog open, typing nothing.
+    pub fn leaves(&self, choice: &DialogChoice) -> bool {
+        matches!((self.answer, choice), (Some(DialogAnswer::Screen { picks, .. }), DialogChoice::Option(index)) if *index == picks + 1)
+    }
+}
+
+/// The labels of a dialog read off the screen after its numbered options.
+pub const DIALOG_ESCAPE: &str = "Dismiss (Esc)";
+pub const DIALOG_CANCEL: &str = "Cancel (Esc)";
+pub const DIALOG_LEAVE: &str = "Leave it";
+
+/// What holds a harness's terminal instead of its prompt, read off its
+/// screen: the bridge can tell only that something does.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Blocker {
+    /// A view that only shows (MCP servers, settings, help): Esc closes it,
+    /// changing nothing. `name` is the command that opens it (`/mcp`), or
+    /// its title.
+    Panel { name: String },
+    /// A dialog of numbered options, each picked by its digit.
+    Choice {
+        #[serde(default)]
+        question: Option<String>,
+        options: Vec<DialogOption>,
+    },
+    /// Anything else: the text the screen shows.
+    Unknown { text: String },
+}
+
+/// A panel as a sentence names it: `/mcp's panel`, `the Settings panel`.
+fn panel(name: &str) -> String {
+    if name.starts_with('/') {
+        format!("{name}'s panel")
+    } else {
+        format!("the {name} panel")
+    }
+}
+
+impl Blocker {
+    /// The one line a chat reads once the panel is closed for its message.
+    pub fn closed_line(name: &str) -> String {
+        format!("Closed {} in the terminal.", panel(name))
+    }
+    /// The dialog `dialog` as the owner answers it from a chat, filled in from
+    /// what the screen shows: its numbered options, then Esc and leaving it.
+    pub fn fill(&self, mut dialog: Dialog) -> Dialog {
+        let clip = |text: &str, limit: usize| -> String {
+            let chars: Vec<char> = text.chars().collect();
+            if chars.len() <= limit {
+                text.to_owned()
+            } else {
+                chars[..limit - 1].iter().collect::<String>() + "\u{2026}"
+            }
+        };
+        let (question, mut options, escape) = match self {
+            Blocker::Choice { question, options } if (1..=6).contains(&options.len()) => (
+                question.clone().or(dialog.question.take()),
+                options.clone(),
+                DIALOG_CANCEL,
+            ),
+            Blocker::Choice { .. } => return dialog,
+            Blocker::Panel { name } => (
+                Some(format!("Its terminal shows {}.", panel(name))),
+                Vec::new(),
+                DIALOG_ESCAPE,
+            ),
+            Blocker::Unknown { text } => (
+                Some(format!("Its terminal shows:\n{text}")),
+                Vec::new(),
+                DIALOG_ESCAPE,
+            ),
+        };
+        let picks = options.len();
+        for label in [escape, DIALOG_LEAVE] {
+            options.push(DialogOption {
+                label: label.into(),
+                description: None,
+            });
+        }
+        dialog.question = question.map(|question| clip(&question, 2000));
+        dialog.options = options;
+        dialog.answer = Some(DialogAnswer::Screen {
+            picks,
+            panel: matches!(self, Blocker::Panel { .. }),
+        });
+        dialog
     }
 }
 
@@ -1001,6 +1119,55 @@ mod dialog_tests {
         );
         assert!(pick.keys(&DialogChoice::Option(3)).is_err());
         assert!(pick.keys(&DialogChoice::Text("Not now".into())).is_err());
+
+        let screen = Blocker::Choice {
+            question: Some("Select model".into()),
+            options: ["Opus", "Haiku"]
+                .map(|label| DialogOption {
+                    label: label.into(),
+                    description: None,
+                })
+                .into(),
+        }
+        .fill(form(DialogAnswer::Pick, &["x"]));
+        screen.validate().unwrap();
+        let labels: Vec<_> = screen.options.iter().map(|o| o.label.as_str()).collect();
+        assert_eq!(labels, ["Opus", "Haiku", DIALOG_CANCEL, DIALOG_LEAVE]);
+        assert_eq!(screen.question.as_deref(), Some("Select model"));
+        assert_eq!(
+            screen.keys(&DialogChoice::Option(1)).unwrap(),
+            vec![Char('2')]
+        );
+        assert_eq!(screen.keys(&DialogChoice::Option(2)).unwrap(), vec![Escape]);
+        assert!(screen.keys(&DialogChoice::Option(3)).unwrap().is_empty());
+        assert!(
+            screen.leaves(&DialogChoice::Option(3)) && !screen.leaves(&DialogChoice::Option(2))
+        );
+        assert!(screen.keys(&DialogChoice::Option(4)).is_err());
+        let shown = Blocker::Unknown {
+            text: "Resume session".into(),
+        }
+        .fill(form(DialogAnswer::Pick, &["x"]));
+        shown.validate().unwrap();
+        assert_eq!(
+            shown.question.as_deref(),
+            Some("Its terminal shows:\nResume session")
+        );
+        assert_eq!(shown.keys(&DialogChoice::Option(0)).unwrap(), vec![Escape]);
+        assert_eq!(shown.options[0].label, DIALOG_ESCAPE);
+        let panel = Blocker::Panel {
+            name: "/mcp".into(),
+        }
+        .fill(form(DialogAnswer::Pick, &["x"]));
+        assert_eq!(
+            panel.question.as_deref(),
+            Some("Its terminal shows /mcp's panel.")
+        );
+        assert!(panel.is_panel() && !shown.is_panel() && !screen.is_panel());
+        assert_eq!(
+            Blocker::closed_line("Settings"),
+            "Closed the Settings panel in the terminal."
+        );
 
         let confirm = form(DialogAnswer::Confirm, &["Accept", "Decline"]);
         confirm.validate().unwrap();
