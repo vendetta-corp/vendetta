@@ -91,8 +91,8 @@ def main():
             coordinator = subprocess.Popen([str(binary), 'coordinator', 'run'], env=coordinator_env,
                                            stdout=log, stderr=log)
             stack.callback(lambda: (coordinator.terminate(), coordinator.wait(timeout=30)))
-            waiting.wait(lambda: 'Coordinator running' in (scratch / 'coordinator.log').read_text(),
-                         'the coordinator did not start', 30)
+            coordinated = base.Coordinator(coordinator_env, 'vms-host')
+            assert coordinated.call('list_workers') == {'workers': []}
 
             # The parent worker.
             env = environment('parent')
@@ -143,7 +143,6 @@ listen = "{relay_socket}"
             listed = control.call('host_list')['hosts']
             assert [(h['name'], h['kind'], h['state'], h['linked']) for h in listed] == \
                 [(HOST, kind, 'running', True)], listed
-            coordinated = base.Coordinator(coordinator_env, 'vms-host')
             box = next(worker for worker in coordinated.call('list_workers')['workers'] if worker['name'] == HOST)
             # With no registry, the host image was built here: the Dockerfile's `host` target,
             # through the kind's provisioner, recorded beside the hosts.
@@ -195,6 +194,11 @@ listen = "{relay_socket}"
             print('PASS destroy removes the host\'s worker from the coordinator, its VM, and its record')
         except BaseException as error:  # noqa: BLE001: reported after teardown
             failed = error
+            for name in ('coordinator', 'parent'):
+                log = scratch / f'{name}.log'
+                if log.exists():
+                    lines = [line for line in log.read_text(errors='replace').splitlines() if 'tap refused' not in line]
+                    print(f'{name}.log, its end:\n' + '\n'.join(lines[-40:]))
         finally:
             if vms.dir.exists():
                 subprocess.run([str(vms.program), 'host', '-'], input=json.dumps({
