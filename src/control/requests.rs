@@ -5,7 +5,7 @@
 //! Each is saved, `Running`, before it runs; a refusal is forgotten, as it
 //! ran nothing; a `Running` left by a restart answers uncertain. IDs and
 //! results only: never a prompt's text. Kept a day, at most 1024.
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -157,7 +157,7 @@ impl Ledger {
             requests: Mutex::new(requests),
             ended: Condvar::new(),
         };
-        ledger.save(&ledger.lock())?;
+        ledger.save(&ledger.lock(), true)?;
         Ok(ledger)
     }
 
@@ -167,11 +167,23 @@ impl Ledger {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    fn save(&self, requests: &[Request]) -> Result<()> {
+    /// A command's start is synced before it runs. Its end is written unsynced: a
+    /// crash of the machine that loses it leaves the start, which answers uncertain.
+    fn save(&self, requests: &[Request], sync: bool) -> Result<()> {
         let Some(path) = &self.path else {
             return Ok(());
         };
-        vendetta_protocol::write_private(path, &serde_json::to_vec(requests)?)
+        let raw = serde_json::to_vec(requests)?;
+        if sync {
+            return vendetta_protocol::write_private(path, &raw);
+        }
+        vendetta_protocol::write_atomic(
+            &path.with_extension("tmp"),
+            path,
+            &raw,
+            vendetta_protocol::Atomic::UNSYNCED,
+        )
+        .with_context(|| format!("Write {}", path.display()))
     }
 
     pub(crate) fn begin(self: &Arc<Self>, method: &str, id: &str) -> Result<Begin> {
@@ -215,7 +227,7 @@ impl Ledger {
         });
         let excess = requests.len().saturating_sub(MAX_REQUESTS);
         requests.drain(..excess);
-        if let Err(error) = self.save(&requests) {
+        if let Err(error) = self.save(&requests, true) {
             *requests = before;
             return Err(error.context(format!("{method} could not be recorded, so it did not run")));
         }
@@ -241,7 +253,7 @@ impl Ledger {
             None => requests.retain(|request| !(request.method == method && request.id == id)),
         }
         // Best effort: its effect is done either way.
-        if let Err(error) = self.save(&requests) {
+        if let Err(error) = self.save(&requests, false) {
             eprintln!("A retried command's result was not saved: {error:#}");
         }
         drop(requests);
