@@ -8,8 +8,11 @@ a code made for box, and boots the VM, whose worker joins with it, the code hand
 stdin (#113), and links: `host list` reads it running and linked, the coordinator marks it
 the parent's. An agent started on box's place answers through the coordinator's Claude
 proxy over box's link, with no login inside. `host destroy` is refused while it runs,
-naming it; closed, the host goes: its worker removed from the coordinator, its VM and
-disks gone, the folder empty after `vendetta vm prune`.
+naming it. On a full VM, a container sandbox runs there too (#145): the parent's sandbox
+image copied in with `podman save` and `load`, as a local build matches no registry's, the
+sandbox made with the host's own `vendetta sandbox project add`, and its agent answers;
+destroy is refused while it runs. Closed and removed, the host goes: its worker removed
+from the coordinator, its VM and disks gone, the folder empty after `vendetta vm prune`.
 
 The coordinator listens on loopback, as every coordinator does: host create gives the guest
 its URL at its gateway, which passt takes to this host's loopback.
@@ -47,8 +50,9 @@ def default_gateway():
     return any(line.split()[1:2] == ['00000000'] for line in Path('/proc/net/route').read_text().splitlines()[1:])
 
 
-def inside_host(vms, script, user='root'):
-    """`script`'s output as `user` inside the host, through its provisioner's exec_command."""
+def inside_host(vms, script, user='root', stdin=None, timeout=60, check=False):
+    """`script`'s output as `user` inside the host, through its provisioner's exec_command;
+    `stdin`, a file it reads; `check`, its exit asserted."""
     asked = subprocess.run([str(vms.program), 'host', '-'], input=json.dumps({
         'method': 'exec_command', 'deadline_ms': 30000, 'settings': vms.settings,
         'params': {'name': HOST, 'user': user, 'terminal': None, 'command': ['sh', '-c', script]}}),
@@ -56,9 +60,58 @@ def inside_host(vms, script, user='root'):
     try:
         argv = json.loads(asked.stdout)['ok']['argv']
     except (ValueError, KeyError, TypeError):
+        assert not check, f'no exec_command: {asked.stdout[-500:]} {asked.stderr[-500:]}'
         return f'no exec_command: {asked.stdout[-500:]} {asked.stderr[-500:]}'
-    ran = subprocess.run(argv, capture_output=True, text=True, timeout=60)
-    return ran.stdout + ran.stderr
+    ran = subprocess.run(argv, stdin=stdin, capture_output=True, timeout=timeout)
+    output = (ran.stdout + ran.stderr).decode(errors='replace')
+    assert not check or ran.returncode == 0, f'{script} exited {ran.returncode}: {output[-2000:]}'
+    return output
+
+
+AS_AGENT = 'export XDG_RUNTIME_DIR=/run/user/$(id -u); '
+
+
+def sandbox_on_host(vms, cli, env, control, prefix):
+    """A container sandbox inside a full VM host (#145): the parent's sandbox image copied
+    in, as no registry publishes one a local build matches, and a project's sandbox made
+    there through the host's own CLI. The agent started in it, idle."""
+    run([*cli, 'sandbox', 'image', 'build'], env=env, timeout=1800)
+    parent = json.loads((Path(env['XDG_STATE_HOME']) / 'vendetta/sandboxes/image.json').read_text())
+    assert parent['tag'].startswith(f'{prefix}sandbox:'), parent
+    # The host's install is this one: its image is named `vendetta-sandbox`, with this tag.
+    tag = 'vendetta-sandbox:' + parent['tag'].split(':', 1)[1]
+    with subprocess.Popen(['podman', 'save', parent['tag']], stdout=subprocess.PIPE) as saved:
+        inside_host(vms, 'podman load', user='agent', stdin=saved.stdout, timeout=900, check=True)
+    assert saved.returncode == 0, 'podman save'
+    image_id = inside_host(vms, f'podman tag {parent["tag"]} {tag} && podman image inspect --format "{{{{.Id}}}}" {tag}',
+                           user='agent', check=True).strip()
+    record = json.dumps({'tag': tag, 'id': image_id})
+    inside_host(vms, f"mkdir -p ~/.local/state/vendetta/sandboxes && printf '%s' '{record}' "
+                     '> ~/.local/state/vendetta/sandboxes/image.json', user='agent', check=True)
+    made = inside_host(vms, AS_AGENT + (
+        'git init -q -b main ~/shop && git -C ~/shop -c user.name=o -c user.email=o@x commit -q --allow-empty -m init '
+        '&& vendetta sandbox project add --existing ~/shop'), user='agent', timeout=900, check=True)
+    assert '== shop: image' in made and 'runs in a container' in made, made
+    place = f'{HOST}/shop'
+    project = wait(lambda: next((p for p in control.call('list_projects')['projects']
+                                 if any(entry['place'] == place for entry in p['places'])), None),
+                   'the sandbox\'s project to be listed on its place', timeout=120)
+    control.call('create_agent', {'provider': 'claude', 'project_id': project['id'], 'place': place},
+                 timeout=240)
+    # The host's own agent is closed: box's only agent is the sandbox's.
+    def on_box():
+        return [a for a in control.call('list_agents')['agents'] if (a.get('worker') or {}).get('name') == HOST]
+    agent = wait(lambda: next((a for a in on_box() if a['state'] == 'idle'), None),
+                 lambda: f'the agent in box\'s sandbox to idle: {[(a["state"], a.get("checkout"), a.get("sandbox"), a.get("cwd")) for a in on_box()]}',
+                 timeout=300)
+    cursor = control.call('read_agent_messages', {'id': agent['id']})['cursor']
+    control.call('send_message', {'id': agent['id'], 'text': 'hello sandbox'})
+    wait(lambda: any('SYNTHETIC REPLY' in m.get('text', '') for m in control.call(
+        'read_agent_messages', {'id': agent['id'], 'cursor': cursor})['messages']),
+        'the agent in box\'s sandbox to answer', timeout=180)
+    print('PASS a container sandbox inside the vm host, its image copied in: its agent answers '
+          'through the coordinator\'s Claude proxy')
+    return agent
 
 
 def main():
@@ -202,6 +255,17 @@ listen = "{relay_socket}"
                                  for a in control.call('list_agents')['agents']), 'the agent on box to close')
             print('PASS destroy is refused while an agent runs on the host, naming it')
 
+            if kind == 'vm':
+                agent = sandbox_on_host(vms, cli, env, control, prefix)
+                busy = control.call('host_destroy', {'name': HOST}, error=True)
+                assert busy.startswith('host_busy') and HOST in busy, busy
+                control.call('close_agent', {'id': agent['id']}, timeout=60)
+                wait(lambda: not any((a.get('worker') or {}).get('name') == HOST
+                                     for a in control.call('list_agents')['agents']), 'the sandbox\'s agent to close')
+                inside_host(vms, AS_AGENT + 'vendetta sandbox remove shop --purge --force', user='agent',
+                            timeout=300, check=True)
+                print('PASS destroy is refused while the sandbox\'s agent runs; the sandbox is removed')
+
             run([*cli, 'host', 'destroy', HOST, '--yes'], env=env, timeout=600)
             assert control.call('host_list')['hosts'] == []
             workers = coordinated.call('list_workers')['workers']
@@ -220,6 +284,14 @@ listen = "{relay_socket}"
                     'for p in $(tmux list-panes -a -F "#{pane_id}"); do tmux display -p -t "$p" "== #{pane_id} dead=#{pane_dead} '
                     'status=#{pane_dead_status} #{pane_current_command} #{pane_start_command}"; tmux capture-pane -p -t "$p" | tail -25; done; '
                     'cat ~/.local/state/vendetta/native-failures.log; ls -la ~/.claude ~/.local/state/vendetta | head -40'), user='agent'))
+                if kind == 'vm':
+                    print('the host\'s sandboxes:\n' + inside_host(vms, AS_AGENT + (
+                        'cat /etc/subuid /etc/subgid; podman --version; '
+                        'podman ps -a --format "{{.Names}} {{.Status}}"; '
+                        'for c in $(podman ps -aq); do podman inspect -f "{{.Name}} userns={{.HostConfig.UsernsMode}} '
+                        '{{json .HostConfig.IDMappings}} {{json .Mounts}}" $c; done; '
+                        'for v in $(podman volume ls -q); do echo "== $v"; '
+                        'podman unshare ls -lan "$(podman volume inspect -f "{{.Mountpoint}}" $v)"; done'), user='agent'))
             for name in ('coordinator', 'parent'):
                 log = scratch / f'{name}.log'
                 if log.exists():

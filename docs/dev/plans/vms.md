@@ -532,9 +532,9 @@ tracks that call it.
     the link's reporter in a VM is the guest agent's child (`report::is_reporter`); a VM
     clone volume's empty `lost+found`; a host's worker had no tmux terminal and no Claude
     Mod; a loopback `[coordinator] url` given to a host as its gateway, which passt maps to
-    loopback; `host create`'s steps shorter than a poll. Left: a container sandbox inside
-    a `vm` host (#145). `create_agent` right after a sandbox or host links waits for its
-    terminal (#137).
+    loopback; `host create`'s steps shorter than a poll. `create_agent` right after a sandbox or host
+    links waits for its terminal (#137). On a `vm` host, a container sandbox, its image
+    copied in from the parent with `podman save` and `load` (#145).
 
 ### E. Apps (after D's methods merge)
 
