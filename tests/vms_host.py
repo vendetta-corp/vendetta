@@ -15,7 +15,8 @@ The coordinator listens on this host's own address (not loopback), which the gue
 reaches through passt, for the test's lifetime only.
 
 Skipped, with the reason, without a writable /dev/kvm, the KIND's VMM, passt, rootless
-Podman, the Dockerfile's host stage, or the sandbox image's binaries.
+Podman, the Dockerfile's host stage, or the sandbox image's binaries. With no registry, the
+host image is built here, from the Dockerfile's `host` target, as `host create`'s image step.
 
 Usage: tests/vms_host.py [--kind vm|microvm]
 """
@@ -142,6 +143,12 @@ listen = "{relay_socket}"
                 [(HOST, kind, 'running', True)], listed
             coordinated = base.Coordinator(coordinator_env, 'vms-host')
             box = next(worker for worker in coordinated.call('list_workers')['workers'] if worker['name'] == HOST)
+            # With no registry, the host image was built here: the Dockerfile's `host` target,
+            # through the kind's provisioner, recorded beside the hosts.
+            image = json.loads((scratch / 'parent/state/vendetta/hosts/image.json').read_text())
+            assert f'{prefix}sandbox-host' in image['tag'] and 'revision' not in image, image
+            built = run(['podman', 'image', 'inspect', '--format', '{{.Id}}', image['tag']]).stdout.strip()
+            assert built.startswith(image['id'].removeprefix('sha256:')[:12]), (image, built)
             record = json.loads((scratch / 'parent/state/vendetta/hosts/made.json').read_text())[HOST]
             assert record['worker_id'] == box['id'], (record, box)
             for path in (scratch / 'parent/state').rglob('*'):

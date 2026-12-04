@@ -370,12 +370,9 @@ pub(super) const GUEST_BUILT: &str = "image-guest.json";
 /// `host` target, `vendetta-sandbox-host`.
 pub const HOST_SUFFIX: &str = "-host";
 
-/// The image a host VM is made from, got as this install's sandbox images
-/// are (pulled from CI when it is this install's, else built here) through
-/// `[vms] images`, recorded in `hosts/image.json`: its tag.
 /// The image hosts of `kind` boot, got as the sandbox image is: built by
 /// that kind's provisioner through the host contract, pulled and kept
-/// through its sandbox calls.
+/// through its sandbox calls, recorded in `hosts/image.json`: its tag.
 pub fn host_image(config: &crate::config::Config, kind: &str) -> Result<String> {
     ensure!(
         !crate::people::person::is_person(),
