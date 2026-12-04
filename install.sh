@@ -274,8 +274,6 @@ main() {
     install_units integrations/binaries.txt "$HOME/.local/bin/vendetta"
     # The terminal plugins' former names.
     rm -f -- "$HOME/.local/bin/vendetta-host-tmux" "$HOME/.local/bin/vendetta-host-kitty"
-    # Configs and state onto this install's names, before anything reads them.
-    "$HOME/.local/bin/vendetta" migrate
     if [[ "$(uname -s)" == Darwin ]]; then
         # The macOS HUD draws through the Vendetta app; this is its core.
         cargo build --release --locked -p vendetta-hud

@@ -365,7 +365,7 @@ fn stale_tags(
         .collect()
 }
 
-/// The image's name before sandboxes (`vendetta migrate`).
+/// The image's name before sandboxes.
 const RENAMED: &str = "vendetta-machine";
 
 /// The tags of images of the old name, local or pulled, which nothing

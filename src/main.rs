@@ -11,7 +11,6 @@ mod coordinator;
 mod git_proxy;
 mod hosts;
 mod listing;
-mod migrate;
 mod migrate_project_groups;
 mod people;
 mod plugins;
@@ -70,17 +69,6 @@ enum ToolsCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Move this install onto the tools plugin: [plugins.tools] in each config
-    /// that ran the Claude proxy (yours, each person's), the share table moved,
-    /// old bridge sockets removed. Runs once at the worker's start; again changes nothing.
-    Migrate {
-        /// Print what it would change, and change nothing.
-        #[arg(long)]
-        dry_run: bool,
-        /// The coordinator's: coordinator.toml and its old shared folders.
-        #[arg(long)]
-        coordinator: bool,
-    },
 }
 
 /// `vendetta api`.
@@ -104,16 +92,6 @@ enum ApiCommand {
 enum Action {
     /// Print a live snapshot as JSON.
     Snapshot,
-    /// Move configs and stored state onto this install's names. Every other
-    /// command runs it first; a second run changes nothing.
-    Migrate {
-        /// Print what would change, and change nothing.
-        #[arg(long)]
-        dry_run: bool,
-        /// Migrate this host's coordinator (`coordinator.toml` and its state).
-        #[arg(long)]
-        coordinator: bool,
-    },
     /// Re-key messaging's project groups saved by name to their records' ids, once.
     #[command(hide = true)]
     MigrateProjectGroups(migrate_project_groups::Args),
@@ -446,17 +424,6 @@ fn plugin_commands(config: Option<PathBuf>) -> Result<vendetta_plugins::commands
 fn main() -> Result<()> {
     vendetta_protocol::few_arenas();
     let (config_path, words) = command_words(std::env::args().skip(1));
-    // Old names move before anything reads a config, except for `migrate`
-    // itself, whose dry run changes nothing.
-    let migrate = match words.as_slice() {
-        [first, ..] if first == "migrate" => true,
-        [first, second, ..] => first == "tools" && second == "migrate",
-        _ => false,
-    };
-    if !migrate {
-        let coordinator = words.first().is_some_and(|word| word == "coordinator");
-        migrate::before_config(config_path.as_deref(), coordinator);
-    }
     // Plugin commands under their own heading; an unreadable config lists none.
     let listing = plugin_listing(words.first().map(String::as_str));
     let listed = listing.then(|| plugin_commands(config_path).ok()).flatten();
@@ -511,13 +478,6 @@ fn main() -> Result<()> {
     }
     if let Some(Action::PluginInstall { command }) = cli.command {
         return plugins::install::cli::run(command, cli.config);
-    }
-    if let Some(Action::Migrate {
-        dry_run,
-        coordinator,
-    }) = &cli.command
-    {
-        return migrate::command(cli.config.as_deref(), *dry_run, *coordinator);
     }
     if let Some(Action::MigrateProjectGroups(args)) = cli.command {
         return migrate_project_groups::command(args);
@@ -595,15 +555,6 @@ fn main() -> Result<()> {
     }
     if let Some(Action::ClaudeForward { listen, socket }) = &cli.command {
         return claude_proxy::forward(listen, socket);
-    }
-    if let Some(Action::Tools {
-        command: ToolsCommand::Migrate {
-            dry_run,
-            coordinator,
-        },
-    }) = &cli.command
-    {
-        return tools::migrate::command(cli.config.as_deref(), *dry_run, *coordinator);
     }
     if let Some(Action::Tools {
         command: ToolsCommand::Status { json },
@@ -773,10 +724,10 @@ mod cli_tests {
     fn command_words_skip_global_options() {
         let words = |line: &str| super::command_words(line.split(' ').map(str::to_owned));
         assert_eq!(
-            words("--socket /s --config /c.toml tools migrate --dry-run"),
+            words("--socket /s --config /c.toml tools status --json"),
             (
                 Some("/c.toml".into()),
-                vec!["tools".into(), "migrate".into()]
+                vec!["tools".into(), "status".into()]
             )
         );
         assert_eq!(
