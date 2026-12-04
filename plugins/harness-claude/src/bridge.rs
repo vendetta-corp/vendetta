@@ -262,6 +262,8 @@ enum Settlement {
     Uncertain,
     /// Run, and a dialog it opened waits for an answer in Claude's terminal.
     Terminal,
+    /// Unsent: Claude's question cannot take this answer; another can answer it.
+    Invalid,
 }
 #[derive(Deserialize)]
 struct Settle {
@@ -943,10 +945,12 @@ impl Host {
             } else {
                 response["error"] = json!(match status {
                     Settlement::Rejected => "unavailable",
+                    Settlement::Invalid => "invalid_answer",
                     Settlement::Terminal => "terminal_prompt",
                     _ => "uncertain",
                 });
-                response["rejected"] = json!(status == Settlement::Rejected);
+                response["rejected"] =
+                    json!(matches!(status, Settlement::Rejected | Settlement::Invalid));
             }
             respond_external(&mut pending.stream, &response);
             self.settled = Some((pending.id, pending.session_id, status));

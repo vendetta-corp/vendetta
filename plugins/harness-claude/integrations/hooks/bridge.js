@@ -1004,8 +1004,11 @@ export class NativeBridge {
         this.cancelQuestion(api, command, entry, socket);
         return;
       }
-      const result = entry && nativeAnswer(entry.input, wire, command);
-      if (!result || !entry.race.claim('remote', { result })) return this.settle(api, command, 'rejected', socket);
+      if (!entry) return this.settle(api, command, 'rejected', socket);
+      const result = nativeAnswer(entry.input, wire, command);
+      // The question stays open for another answer.
+      if (!result) return this.settle(api, command, 'invalid', socket);
+      if (!entry.race.claim('remote', { result })) return this.settle(api, command, 'rejected', socket);
       entry.remote = { command, result, socket };
       this.pending = command;
       void this.publish(api);

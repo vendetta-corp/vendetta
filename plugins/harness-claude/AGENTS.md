@@ -84,7 +84,10 @@ These rules are the owner's: change them only when asked, and add new ones here,
   ignoring fields it does not know and leaving out a part it cannot read, so a
   running session stays linked through a deploy.
   Commands expire without replay; reloads, session changes, and process replacement
-  invalidate pending work. Question cancellation requires confirmed native abort
+  invalidate pending work. An answer to AskUserQuestion gives a note as Claude's
+  own `annotations[question].notes` and a multi-select's own words after its
+  picks; one the open question cannot take settles `invalid` (`invalid_answer`),
+  the question still open. Question cancellation requires confirmed native abort
   and tool settlement. Persist only lifetime/ownership metadata, never question,
   task, or prompt contents. Task snapshots require successful complete native
   results; unknown is not empty. Installation never changes authentication,
