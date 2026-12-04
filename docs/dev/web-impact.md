@@ -10,6 +10,7 @@ as a module loads, and a rule no class narrows; and a spec the map has not recor
 current text.
 - Specs take `test` from `./helpers`, never `@playwright/test`, or nothing records them
   (`run.py --check` says so).
-- `E2E_IMPACT=1 bun run e2e [SPEC...]` (the map's command; `bun run e2e:impact` for all)
-  records and updates the entries of the specs that passed: commit the map when it changes.
+- `E2E_IMPACT=1 bun run e2e [SPEC...]` (`tests/run.py … --record-impact`; `bun run e2e:impact`
+  for all) records and updates the entries of the specs that passed: commit the map when it
+  changes. A plain run, `run.py`'s included, writes no tracked file.
   It merges by union (`.gitattributes`): duplicate lines for a spec both count. Writing the map folds them into one line per spec text, at the newest commit with files that differ from the others' commits as dirty, so a fold can only select more.
