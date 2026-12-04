@@ -213,7 +213,9 @@ class Pane:
                 found.append(text)
                 return True
             return False
-        wait(check, lambda: f'{description}\n--- screen ---\n{self.screen()}', timeout_ms)
+        def said():
+            return description() if callable(description) else description
+        wait(check, lambda: f'{said()}\n--- screen ---\n{self.screen()}', timeout_ms)
         return found[0]
 
     def settled(self, predicate, description, timeout_ms=SCREEN_MS):
@@ -929,7 +931,8 @@ def main():
         assert 'notes.txt · TXT' not in sent, f'The chip stayed after the send:\n{sent}'
 
         def open_message(pane, name, count):
-            """Selects the message naming `name` and opens its files with Enter."""
+            """Selects the message whose file line `name` is (its kind's icon and file name:
+            the agent's echo of the message names the file too) and opens its files with Enter."""
             def selected(text):
                 return any('▌' in line and name in line for line in text.splitlines())
             pane.keys('Escape')
@@ -950,7 +953,7 @@ def main():
             path = Path(opener_log.read_text().splitlines()[-1])
             assert stat.S_IMODE(path.stat().st_mode) == 0o600, oct(path.stat().st_mode)
             return path
-        assert open_message(pane, 'notes.txt', 1).read_bytes() == notes.read_bytes()
+        assert open_message(pane, '📄 notes.txt', 1).read_bytes() == notes.read_bytes()
         # A short reply after it, as the next checks read the newest lines.
         (fixtures / f'say-{planner["pid"]}').write_text('Beds noted.')
         pane.shows('Beds noted.', description='The reply after the file was not drawn')
@@ -1239,7 +1242,7 @@ def main():
             assert Path(json.loads(named.group(1))).read_bytes() == photo.read_bytes()
             assert prompts[0]['text'].startswith('the trays'), prompts[0]['text']
             asker.shows('🖼 shot.png', description='The sent photo did not show as its line')
-            assert open_message(asker, 'shot.png', 2).read_bytes() == photo.read_bytes()
+            assert open_message(asker, '🖼 shot.png', 2).read_bytes() == photo.read_bytes()
             print('PASS a pasted photo reaches the agent once, shows as its line, and Enter opens it')
 
             # Stop: Ctrl+X interrupts the running turn once; Stopping until the worker answers.
