@@ -159,11 +159,11 @@ listen = "{relay_socket}"
             box = next(worker for worker in coordinated.call('list_workers')['workers'] if worker['name'] == HOST)
             # With no registry, the host image was built here: the Dockerfile's `host` target,
             # through the kind's provisioner, recorded beside the hosts.
-            image = json.loads((scratch / 'parent/state/vendetta/hosts/image.json').read_text())
+            image = json.loads((short / 'parent-s/vendetta/hosts/image.json').read_text())
             assert f'{prefix}sandbox-host' in image['tag'] and 'revision' not in image, image
             built = run(['podman', 'image', 'inspect', '--format', '{{.Id}}', image['tag']]).stdout.strip()
             assert built.startswith(image['id'].removeprefix('sha256:')[:12]), (image, built)
-            record = json.loads((scratch / 'parent/state/vendetta/hosts/made.json').read_text())[HOST]
+            record = json.loads((short / 'parent-s/vendetta/hosts/made.json').read_text())[HOST]
             assert record['worker_id'] == box['id'], (record, box)
             for path in (short / 'parent-s').rglob('*'):
                 if path.is_file():
