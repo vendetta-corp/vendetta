@@ -1,6 +1,7 @@
-# Chooser: the preview's chat and profiles
+# Chooser: the preview's chat, Chats' menus, and profiles
 
-The preview's two views of the selected agent, and `[tui.profiles]`. The rest of the
+The preview's two views of the selected agent, Chats' chat menu and page letters, and
+`[tui.profiles]`. The rest of the
 chooser: [chooser.md](chooser.md); Chats: [chooser-chats.md](chooser-chats.md).
 
 ## Files
@@ -40,3 +41,13 @@ chooser: [chooser.md](chooser.md); Chats: [chooser-chats.md](chooser-chats.md).
 `python3 tests/tmux_chats.py` (a `--profile` chooser: the preview's chat, Alt+v, and
 `exit_on_jump = false`); `python3 tests/tmux_chats_fleet.py` (another worker's agent's
 read-only screen and chat).
+
+## Chats' chat menu and page letters
+
+- Alt+. (the kit's `chatActions`, `chat_actions.rs`) lists the open chat's actions in
+  `vendetta_kit::chat_menu` order, then the plugins' `chat_menu` items (`ui` frames, read
+  before the chat engine, which drops them); voice, pictures, pins, and the managers picker
+  are left out. Team model & effort opens the switcher's dialog for a pane agent here.
+- A plugin page's letter (`nav.rs`, the kit's `nav_letters`) skips every plain letter a
+  Chats key takes (`ChatKeys::taken_letters`), opens the page on the Overview, and is kept
+  in the chooser's remembered choices (`nav_letters`); detached tests never write it.
