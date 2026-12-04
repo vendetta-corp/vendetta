@@ -97,3 +97,110 @@ fn a_hosts_sizes_default_to_vms_and_are_checked() {
     };
     assert!(sizes(&vms, &small).is_err());
 }
+
+/// A stand-in host provisioner: keeps each call's argv and request in
+/// `calls`, and answers `create` from the file `create` (ok when absent).
+fn stand_in(root: &std::path::Path) -> vendetta_provision::Driver {
+    use std::os::unix::fs::PermissionsExt;
+    let program = root.join("vendetta-provision-stand");
+    std::fs::write(
+        &program,
+        format!(
+            "#!/bin/sh\nroot={root}\nread -r line\nprintf '%s | %s\\n' \"$*\" \"$line\" >> $root/calls\n\
+             case \"$line\" in\n\
+             *'\"method\":\"create\"'*) if [ -f $root/create ]; then cat $root/create; else echo '{{\"ok\":null}}'; fi;;\n\
+             *'\"method\":\"hosts\"'*) echo '{{\"ok\":{{}}}}';;\n\
+             *) echo '{{\"error\":\"unexpected\"}}';;\nesac\n",
+            root = root.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    vendetta_provision::Driver {
+        name: "stand".into(),
+        path: program,
+        program: None,
+        env: Vec::new(),
+        settings: None,
+    }
+}
+
+fn made_vm() -> made::Made {
+    made::Made {
+        kind: "vm".into(),
+        cpus: 2,
+        memory: "2g".into(),
+        disk: "20G".into(),
+        tags: vec!["gpu".into()],
+        worker_id: None,
+        created_ms: 0,
+    }
+}
+
+fn enroll(code: &str) -> Enroll {
+    Enroll {
+        url: "https://coordinator.example".into(),
+        code: code.into(),
+        worker_name: "lab".into(),
+        tags: vec!["gpu".into()],
+    }
+}
+
+#[test]
+fn the_enrollment_code_reaches_the_create_call_alone() {
+    let root = tempfile::tempdir().unwrap();
+    let state = root.path().join("state");
+    let driver = stand_in(root.path());
+    create_vm(
+        &driver,
+        &state,
+        "lab",
+        &made_vm(),
+        "img".into(),
+        enroll("CODE-1234"),
+    )
+    .unwrap();
+    let calls = std::fs::read_to_string(root.path().join("calls")).unwrap();
+    let (argv, request) = calls.trim().split_once(" | ").unwrap();
+    assert_eq!(argv, "host -", "never an argument");
+    assert!(request.contains("\"method\":\"create\""), "{request}");
+    assert!(request.contains("CODE-1234"), "{request}");
+    let record = std::fs::read_to_string(state.join("hosts/made.json")).unwrap();
+    assert!(!record.contains("CODE-1234"), "{record}");
+    assert!(made::read(&state).unwrap().contains_key("lab"));
+}
+
+#[test]
+fn a_failed_create_keeps_no_record_and_no_code_in_its_error() {
+    let root = tempfile::tempdir().unwrap();
+    let state = root.path().join("state");
+    std::fs::write(root.path().join("create"), "{\"error\":\"no room\"}\n").unwrap();
+    let driver = stand_in(root.path());
+    let error = create_vm(
+        &driver,
+        &state,
+        "lab",
+        &made_vm(),
+        "img".into(),
+        enroll("CODE-1234"),
+    )
+    .unwrap_err();
+    let text = format!("{error:#}");
+    assert!(text.contains("no room"), "{text}");
+    assert!(!text.contains("CODE-1234"), "{text}");
+    assert!(made::read(&state).unwrap().is_empty());
+    let calls = std::fs::read_to_string(root.path().join("calls")).unwrap();
+    assert_eq!(calls.matches("CODE-1234").count(), 1, "{calls}");
+}
+
+#[test]
+fn destroy_is_refused_naming_the_running_agents() {
+    let refused = refuse_busy_with("lab", &["fix the build".into(), "claude".into()])
+        .unwrap_err()
+        .to_string();
+    assert_eq!(
+        refused,
+        "host_busy: agents run on lab: fix the build, claude. Stop them first"
+    );
+    refuse_busy_with("lab", &[]).unwrap();
+}

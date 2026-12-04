@@ -135,6 +135,19 @@ impl Leases {
 
     /// `worker` asks for `job`'s lease: the grant, its own or the holder's.
     /// A grant with an empty `holder` means no worker holds it yet.
+    /// Who holds `job` now, granting nothing: what a worker that may hold
+    /// none (a made host's) is answered, so it stays on standby.
+    pub fn holder(&self, job: &str) -> Result<Lease> {
+        ensure!(lease_expiry(job).is_some(), "No lease job {job:?}");
+        let state = self.state.lock().unwrap();
+        Ok(state.grants.get(job).cloned().unwrap_or_else(|| Lease {
+            job: job.to_owned(),
+            holder: String::new(),
+            epoch: state.epochs.get(job).copied().unwrap_or(0),
+            expires_ms: 0,
+        }))
+    }
+
     pub fn acquire(&self, worker: &str, job: &str, fleet: &Fleet, now: i64) -> Result<Lease> {
         ensure!(lease_expiry(job).is_some(), "No lease job {job:?}");
         let mut state = self.state.lock().unwrap();
@@ -318,9 +331,10 @@ pub fn serve(
     Ok(match method {
         "lease_acquire" => {
             let LeaseAcquire { job } = serde_json::from_value(params)?;
-            coordinator
-                .registry
-                .refuse_provisioned(id, "holds no lease")?;
+            if coordinator.registry.provisioned(id) {
+                // A made host's worker holds no lease: it reads standby.
+                return Ok(serde_json::to_value(leases.holder(&job)?)?);
+            }
             let master = coordinator.master.resolve(&coordinator.registry);
             let fleet = coordinator
                 .registry
@@ -400,6 +414,19 @@ mod tests {
         let again = open(dir.path(), later);
         let c = again.acquire(A, "forges", &both, later + TTL).unwrap();
         assert_eq!(c.epoch, 3);
+    }
+
+    #[test]
+    fn a_worker_that_holds_none_reads_the_holder_and_is_granted_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let leases = open(dir.path(), 0);
+        assert_eq!(leases.holder("forges").unwrap().holder, "");
+        let a = leases
+            .acquire(A, "forges", &fleet(&[A], None), TTL)
+            .unwrap();
+        assert_eq!(leases.holder("forges").unwrap(), a);
+        assert!(leases.holder("nothing").is_err());
+        assert!(leases.held_by(B).is_empty());
     }
 
     #[test]

@@ -384,7 +384,42 @@ fn make(
         )
         .context("The coordinator's invite")?,
     )?;
+    create_vm(
+        &driver,
+        &context.state,
+        name,
+        &made,
+        image,
+        Enroll {
+            url,
+            code: invitation.code,
+            worker_name: name.to_owned(),
+            tags: made.tags.clone(),
+        },
+    )?;
+    step("boot");
+    step("enroll");
+    let worker = linked(name, step)?;
     made::update(&context.state, |records| {
+        if let Some(record) = records.get_mut(name) {
+            record.worker_id = Some(worker);
+        }
+        Ok(())
+    })?;
+    Ok(())
+}
+
+/// Records host `name` and has the provisioner make its VM, the enrollment
+/// in the create call alone; a record of one never made is removed.
+fn create_vm(
+    driver: &vendetta_provision::Driver,
+    state: &std::path::Path,
+    name: &str,
+    made: &made::Made,
+    image: String,
+    enroll: Enroll,
+) -> Result<()> {
+    made::update(state, |records| {
         records.insert(name.to_owned(), made.clone());
         Ok(())
     })?;
@@ -395,12 +430,7 @@ fn make(
         memory: made.memory.clone(),
         disk: made.disk.clone(),
         config: guest_config(&made.kind, &made.tags),
-        enroll: Enroll {
-            url,
-            code: invitation.code,
-            worker_name: name.to_owned(),
-            tags: made.tags.clone(),
-        },
+        enroll,
     };
     let created = driver.host::<Value>(HostRequest::Create { spec }, CREATE_DEADLINE);
     if let Err(error) = created {
@@ -409,22 +439,13 @@ fn make(
             .host::<vendetta_provision::host::Hosts>(HostRequest::Hosts, vms::QUICK)
             .is_ok_and(|hosts| hosts.contains_key(name));
         if !exists {
-            let _ = made::update(&context.state, |records| {
+            let _ = made::update(state, |records| {
                 records.remove(name);
                 Ok(())
             });
         }
         return Err(error.context("Making the VM"));
     }
-    step("boot");
-    step("enroll");
-    let worker = linked(name, step)?;
-    made::update(&context.state, |records| {
-        if let Some(record) = records.get_mut(name) {
-            record.worker_id = Some(worker);
-        }
-        Ok(())
-    })?;
     Ok(())
 }
 
@@ -552,7 +573,10 @@ fn refuse_running_agents(name: &str, made: &made::Made) -> Result<()> {
     let Some(id) = &made.worker_id else {
         return Ok(());
     };
-    let running = agents_on(id)?;
+    refuse_busy_with(name, &agents_on(id)?)
+}
+
+fn refuse_busy_with(name: &str, running: &[String]) -> Result<()> {
     ensure!(
         running.is_empty(),
         "{HOST_BUSY}: agents run on {name}: {}. Stop them first",
