@@ -24,7 +24,7 @@ use vendetta_git_proxy::{
     },
 };
 use vendetta_protocol::{Client, Event, Heartbeat, Topic};
-use vendetta_ui_common::plugin::{plugin_table, terminating};
+use vendetta_ui_common::plugin::plugin_table;
 
 const LIMITS: Limits = Limits {
     per_target: 8,
@@ -247,9 +247,7 @@ fn run() -> Result<()> {
     let mut reported = String::new();
     // The first report goes at once, and again whenever the targets change.
     let mut report_at = Instant::now() - Duration::from_secs(2);
-    while !terminating() {
-        heartbeat.beat();
-        anyhow::ensure!(!client.closed(), "Control connection closed");
+    while heartbeat.running(&client)? {
         let event = client.next_event(Duration::from_millis(500))?;
         if matches!(event, Some(Event::UiCall { .. } | Event::UiWanted { .. })) {
             continue;

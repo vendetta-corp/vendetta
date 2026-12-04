@@ -10,12 +10,11 @@ mod hyprland;
 mod macos;
 
 use anyhow::{Context, Result, ensure};
-use clap::Parser;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::{Path, PathBuf},
+    path::Path,
     time::Duration,
 };
 use vendetta_protocol::{
@@ -30,18 +29,6 @@ use vendetta_ui_common::plugin::{plugin_table, terminating};
 const KEEP: Duration = Duration::from_millis(400);
 /// How soon a key the Mac app says was pressed runs its action.
 const PRESS: Duration = Duration::from_millis(30);
-
-#[derive(Parser)]
-#[command(
-    name = "vendetta-shortcuts",
-    version,
-    about = "Desktop-wide keys for Vendetta; started by the notification worker"
-)]
-struct Cli {
-    /// Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path.
-    #[arg(long)]
-    config: Option<PathBuf>,
-}
 
 /// `[plugins.shortcuts]`.
 #[derive(Default, Deserialize)]
@@ -214,9 +201,13 @@ fn main() {
 }
 
 fn run() -> Result<()> {
-    let cli = Cli::parse();
-    let (path, _) = vendetta_protocol::config_path(cli.config.clone());
-    let config = plugin_table::<Settings>(cli.config.as_deref(), "shortcuts")?;
+    let explicit = vendetta_ui_common::plugin::config_flag(
+        "vendetta-shortcuts",
+        env!("CARGO_PKG_VERSION"),
+        "Desktop-wide keys for Vendetta; started by the notification worker",
+    );
+    let (path, _) = vendetta_protocol::config_path(explicit.clone());
+    let config = plugin_table::<Settings>(explicit.as_deref(), "shortcuts")?;
     let platform = config
         .settings
         .unwrap_or_default()
@@ -277,7 +268,7 @@ fn run() -> Result<()> {
             let outcome = applied.refresh(
                 again,
                 || {
-                    let binds = render(cli.config.as_deref(), &offered, &mut absent)?;
+                    let binds = render(explicit.as_deref(), &offered, &mut absent)?;
                     platform.encode(&binds)
                 },
                 |_, text| desktop.load(text),

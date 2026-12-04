@@ -3,17 +3,15 @@
 //! teams change, at most every 300 ms and at least each minute, and
 //! publishes the page and its nav entry. The apps draw and filter it; this
 //! plugin holds no state of its own.
-use anyhow::{Context, Result, ensure};
-use clap::Parser;
+use anyhow::{Context, Result};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
-    path::PathBuf,
     time::{Duration, Instant},
 };
 use vendetta_protocol::{Client, Heartbeat, Topic};
-use vendetta_ui_common::plugin::{plugin_table, terminating};
+use vendetta_ui_common::plugin::plugin_table;
 
 mod page;
 mod resources;
@@ -25,18 +23,6 @@ const RECHECK: Duration = Duration::from_secs(60);
 const CALL_TIME: Duration = Duration::from_secs(30);
 /// How often the Resources card's figures are read, while that plugin runs.
 const RESOURCES: Duration = Duration::from_secs(10);
-
-#[derive(Parser)]
-#[command(
-    name = "vendetta-dashboard",
-    version,
-    about = "The Vendetta apps' Overview; started by the notification worker"
-)]
-struct Cli {
-    /// Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path.
-    #[arg(long)]
-    config: Option<PathBuf>,
-}
 
 /// `[plugins.dashboard]`: nothing of its own yet.
 #[derive(Default, Deserialize)]
@@ -90,9 +76,13 @@ fn publish(client: &Client, badge: &mut Option<usize>, resources: &Value) -> Res
 }
 
 fn run() -> Result<()> {
-    let cli = Cli::parse();
+    let explicit = vendetta_ui_common::plugin::config_flag(
+        "vendetta-dashboard",
+        env!("CARGO_PKG_VERSION"),
+        "The Vendetta apps' Overview; started by the notification worker",
+    );
     vendetta_protocol::supervise()?;
-    let config = plugin_table::<Settings>(cli.config.as_deref(), "dashboard")?;
+    let config = plugin_table::<Settings>(explicit.as_deref(), "dashboard")?;
     config.settings.context("Configure [plugins.dashboard]")?;
     let client = Client::from_env("dashboard")?;
     client.subscribe(&[
@@ -111,9 +101,7 @@ fn run() -> Result<()> {
     let heartbeat = Heartbeat::new("dashboard", Duration::from_secs(120));
     let mut read = Instant::now();
     let mut dirty = false;
-    while !terminating() {
-        heartbeat.beat();
-        ensure!(!client.closed(), "Control connection closed");
+    while heartbeat.running(&client)? {
         if client.next_event(Duration::from_millis(250))?.is_some() {
             client.drain_events()?;
             dirty = true;

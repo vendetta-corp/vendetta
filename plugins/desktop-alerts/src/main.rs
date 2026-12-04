@@ -5,7 +5,6 @@
 //! Alerts are never replayed: one that expires, or that came while this plugin
 //! was down, is not shown.
 use anyhow::{Context, Result, ensure};
-use clap::Parser;
 use serde::Deserialize;
 use serde_json::json;
 use std::{
@@ -35,18 +34,6 @@ const ATTEMPT_LIMIT: Duration = Duration::from_secs(3);
 const NOTIFIER: &str = "notify-send";
 #[cfg(target_os = "macos")]
 const NOTIFIER: &str = "osascript";
-
-#[derive(Parser)]
-#[command(
-    name = "vendetta-desktop-alerts",
-    version,
-    about = "Vendetta alerts shown as desktop notifications; started by the notification worker"
-)]
-struct Cli {
-    /// Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path.
-    #[arg(long)]
-    config: Option<PathBuf>,
-}
 
 /// `[plugins.desktop-alerts]`: nothing of its own yet.
 #[derive(Deserialize)]
@@ -231,9 +218,13 @@ fn main() {
 }
 
 fn run() -> Result<()> {
-    let cli = Cli::parse();
+    let explicit = vendetta_ui_common::plugin::config_flag(
+        "vendetta-desktop-alerts",
+        env!("CARGO_PKG_VERSION"),
+        "Vendetta alerts shown as desktop notifications; started by the notification worker",
+    );
     vendetta_protocol::supervise()?;
-    plugin_table::<Settings>(cli.config.as_deref(), "desktop-alerts")?;
+    plugin_table::<Settings>(explicit.as_deref(), "desktop-alerts")?;
     let notifier = executable(NOTIFIER)?;
     let client = Arc::new(Client::from_env("desktop-alerts")?);
     client.subscribe(&[Topic::Notifications, Topic::Resync])?;
@@ -258,9 +249,7 @@ fn run() -> Result<()> {
     let heartbeat = Heartbeat::new("desktop alerts", Duration::from_secs(120));
     let mut warned = false;
     let mut dirty = true;
-    while !terminating() {
-        heartbeat.beat();
-        ensure!(!client.closed(), "Control connection closed");
+    while heartbeat.running(&client)? {
         // Short, so the worker's SIGTERM ends it within a quarter second.
         if client.next_event(Duration::from_millis(250))?.is_some() {
             client.drain_events()?;

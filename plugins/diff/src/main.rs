@@ -4,7 +4,6 @@
 //! publishes the Changes page, each agent's and team's, and each change at
 //! each revision, built when a device opens it.
 use anyhow::{Context, Result, bail, ensure};
-use clap::Parser;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -14,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_protocol::{Client, Event, Heartbeat, Topic};
-use vendetta_ui_common::plugin::{plugin_table, terminating};
+use vendetta_ui_common::plugin::plugin_table;
 
 mod build;
 mod cache;
@@ -48,18 +47,6 @@ const HISTORY: usize = 60;
 /// How often an open change's pull request is looked up again.
 const PULLS: Duration = Duration::from_secs(600);
 const PLUGIN: &str = "diff";
-
-#[derive(Parser)]
-#[command(
-    name = "vendetta-diff",
-    version,
-    about = "Agents' committed changes in the Vendetta apps; started by the notification worker"
-)]
-struct Cli {
-    /// Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path.
-    #[arg(long)]
-    config: Option<PathBuf>,
-}
 
 /// `[plugins.diff]`.
 #[derive(Default, Deserialize)]
@@ -1299,9 +1286,13 @@ fn change_link(id: &str) -> String {
 }
 
 fn run() -> Result<()> {
-    let cli = Cli::parse();
+    let explicit = vendetta_ui_common::plugin::config_flag(
+        "vendetta-diff",
+        env!("CARGO_PKG_VERSION"),
+        "Agents' committed changes in the Vendetta apps; started by the notification worker",
+    );
     vendetta_protocol::supervise()?;
-    let config = plugin_table::<Settings>(cli.config.as_deref(), "diff")?;
+    let config = plugin_table::<Settings>(explicit.as_deref(), "diff")?;
     config.settings.context("Configure [plugins.diff]")?;
     let client = Client::from_env(PLUGIN)?;
     client.subscribe(&[
@@ -1363,9 +1354,7 @@ fn run() -> Result<()> {
     let mut read = Instant::now();
     let mut context_dirty = false;
     let mut dirty = false;
-    while !terminating() {
-        heartbeat.beat();
-        ensure!(!plugin.client.closed(), "Control connection closed");
+    while heartbeat.running(&plugin.client)? {
         let mut events = Vec::new();
         // Idle, nothing wakes the loop but events and moved refs.
         let wait = if !plugin.watch.works() {

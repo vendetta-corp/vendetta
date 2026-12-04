@@ -4,13 +4,11 @@
 //! fails when ntfy does. Alerts are never replayed: one that expires, or that
 //! came while this plugin was down, is not sent.
 use anyhow::{Context, Result, ensure};
-use clap::Parser;
 use serde::Deserialize;
 use serde_json::json;
 use std::{
     collections::HashSet,
     net::{Ipv4Addr, Ipv6Addr},
-    path::PathBuf,
     sync::{
         Arc,
         atomic::AtomicBool,
@@ -36,18 +34,6 @@ const MAX_BODY: usize = 4096;
 const TOKEN_RETRY: Duration = Duration::from_secs(60);
 /// Plain HTTP to a loopback server, for isolated tests only.
 const LOCAL_HTTP_ENV: &str = "VENDETTA_NTFY_ALLOW_LOCAL_HTTP";
-
-#[derive(Parser)]
-#[command(
-    name = "vendetta-ntfy",
-    version,
-    about = "Vendetta alerts pushed to an ntfy topic; started by the notification worker"
-)]
-struct Cli {
-    /// Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path.
-    #[arg(long)]
-    config: Option<PathBuf>,
-}
 
 /// `[plugins.ntfy]`.
 #[derive(Deserialize)]
@@ -384,9 +370,13 @@ fn main() {
 }
 
 fn run() -> Result<()> {
-    let cli = Cli::parse();
+    let explicit = vendetta_ui_common::plugin::config_flag(
+        "vendetta-ntfy",
+        env!("CARGO_PKG_VERSION"),
+        "Vendetta alerts pushed to an ntfy topic; started by the notification worker",
+    );
     vendetta_protocol::supervise()?;
-    let config = plugin_table::<Settings>(cli.config.as_deref(), "ntfy")?;
+    let config = plugin_table::<Settings>(explicit.as_deref(), "ntfy")?;
     let settings = config.settings.context("Configure [plugins.ntfy] url")?;
     validate(
         &settings,

@@ -4,7 +4,7 @@
 
 use crate::{IdleTimeoutSettings, VoiceSettings, router::recovery, run::Runtime, service};
 use anyhow::{Context, Result, ensure};
-use clap::Subcommand;
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use serde::de::DeserializeOwned;
 use std::{
     path::{Path, PathBuf},
@@ -53,6 +53,56 @@ pub fn parse<T: DeserializeOwned>(raw: &str, plugin: &str) -> Result<Loaded<T>> 
         None => None,
     };
     Ok(Loaded { master, settings })
+}
+
+#[derive(Parser)]
+struct Cli {
+    /// Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path.
+    #[arg(long, global = true)]
+    config: Option<PathBuf>,
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    Recovery {
+        #[command(subcommand)]
+        command: RecoveryCommand,
+    },
+}
+
+/// A chat plugin's `main`: [`run`] under the worker, or `recovery`. `title`
+/// names its platform ("Telegram"), `version` is its package's.
+pub fn main<T: DeserializeOwned>(
+    plugin: &'static str,
+    title: &str,
+    version: &'static str,
+    validate: fn(&T, &Master) -> Result<()>,
+    start: fn(T, Master, &Serving) -> Result<Runtime>,
+) {
+    vendetta_protocol::few_arenas();
+    let leak = |text: String| -> &'static str { Box::leak(text.into_boxed_str()) };
+    let command = Cli::command()
+        .name(leak(format!("vendetta-{plugin}")))
+        .bin_name(leak(format!("vendetta {plugin}")))
+        .version(version)
+        .about(leak(format!(
+            "{title} for Vendetta agents; started by the notification worker"
+        )))
+        .mut_subcommand("recovery", |recovery| {
+            recovery.about(leak(format!(
+                "Inspect or retire exact {title} fences offline, without replay"
+            )))
+        });
+    vendetta_protocol::run_main("Error", || {
+        let cli =
+            Cli::from_arg_matches(&command.get_matches()).unwrap_or_else(|error| error.exit());
+        match cli.command {
+            Some(Command::Recovery { command }) => recover(plugin, command),
+            None => run(plugin, cli.config, validate, |_| None, start),
+        }
+    });
 }
 
 /// What a chat plugin's binary runs without a command: its table, required

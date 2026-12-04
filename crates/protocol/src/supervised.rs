@@ -20,6 +20,20 @@ pub fn terminating() -> bool {
     TERMINATE.load(Ordering::Acquire)
 }
 
+impl Heartbeat {
+    /// A turn of a supervised main loop: false once the worker asks the
+    /// process to end; otherwise beats, and fails once the control
+    /// connection closed, so the supervisor restarts it.
+    pub fn running(&self, client: &Client) -> Result<bool> {
+        if terminating() {
+            return Ok(false);
+        }
+        self.beat();
+        anyhow::ensure!(!client.closed(), "Control connection closed");
+        Ok(true)
+    }
+}
+
 /// Watch for the worker's SIGTERM and for its stdin pipe reaching end of file.
 pub fn watch_termination() -> Result<()> {
     // SAFETY: the handler only stores to an atomic flag.

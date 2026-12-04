@@ -8,7 +8,6 @@
 mod api;
 
 use anyhow::{Context, Result, anyhow, bail};
-use clap::Parser;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -31,7 +30,7 @@ use vendetta_git_proxy::{
     },
 };
 use vendetta_protocol::{Client, Event, Heartbeat, Topic};
-use vendetta_ui_common::plugin::{plugin_table, terminating};
+use vendetta_ui_common::plugin::plugin_table;
 
 const ID: &str = "github";
 /// The service the forges plugin takes the token from.
@@ -46,17 +45,6 @@ const GIT_LIMITS: Limits = Limits {
     per_person: 24,
     in_all: 64,
 };
-
-#[derive(Parser)]
-#[command(
-    name = "vendetta-github",
-    version,
-    about = "Your own GitHub as a provider; started by the notification worker"
-)]
-struct Cli {
-    #[arg(long)]
-    config: Option<PathBuf>,
-}
 
 /// `[plugins.github]`.
 #[derive(Default, Deserialize)]
@@ -624,9 +612,13 @@ fn main() {
 }
 
 fn run() -> Result<()> {
-    let cli = Cli::parse();
+    let explicit = vendetta_ui_common::plugin::config_flag(
+        "vendetta-github",
+        env!("CARGO_PKG_VERSION"),
+        "Your own GitHub as a provider; started by the notification worker",
+    );
     vendetta_protocol::supervise()?;
-    let config = plugin_table::<Settings>(cli.config.as_deref(), "github")?;
+    let config = plugin_table::<Settings>(explicit.as_deref(), "github")?;
     let settings = config.settings.unwrap_or_default();
     let site = Site::new(&settings)?;
     let api = match &settings.client_id {
@@ -682,9 +674,7 @@ fn run() -> Result<()> {
     };
     let mut synced = Instant::now() - RESYNC;
     let mut declared = String::new();
-    while !terminating() {
-        heartbeat.beat();
-        anyhow::ensure!(!client.closed(), "Control connection closed");
+    while heartbeat.running(&client)? {
         if shared.changed.swap(false, Ordering::AcqRel) {
             let provider = shared.declaration();
             let text = provider.to_string();

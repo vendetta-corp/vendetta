@@ -7,7 +7,6 @@
 //! worker's never touch the owner's. Without systemd's user manager (macOS, or
 //! none running) it says so once and does nothing.
 use anyhow::{Result, ensure};
-use clap::Parser;
 use serde::Deserialize;
 use serde_json::json;
 use std::{
@@ -18,7 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_protocol::{AgentLifecycle, Client, Event, Heartbeat, Topic, process};
-use vendetta_ui_common::plugin::{plugin_table, terminating};
+use vendetta_ui_common::plugin::plugin_table;
 
 /// The longest one call to systemd may take.
 const CALL_LIMIT: Duration = Duration::from_secs(5);
@@ -27,18 +26,6 @@ const CALL_LIMIT: Duration = Duration::from_secs(5);
 const SWEEP: Duration = Duration::from_secs(60);
 /// The slice a scope goes in when its agent's own cannot be read.
 const SLICE: &str = "app.slice";
-
-#[derive(Parser)]
-#[command(
-    name = "vendetta-scopes",
-    version,
-    about = "Each agent in its own systemd user scope with limits; started by the notification worker"
-)]
-struct Cli {
-    /// Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path.
-    #[arg(long)]
-    config: Option<std::path::PathBuf>,
-}
 
 /// `[plugins.scopes]`: each agent scope's limits.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -416,9 +403,13 @@ fn main() {
 }
 
 fn run() -> Result<()> {
-    let cli = Cli::parse();
+    let explicit = vendetta_ui_common::plugin::config_flag(
+        "vendetta-scopes",
+        env!("CARGO_PKG_VERSION"),
+        "Each agent in its own systemd user scope with limits; started by the notification worker",
+    );
     vendetta_protocol::supervise()?;
-    let settings = plugin_table::<Settings>(cli.config.as_deref(), "scopes")?
+    let settings = plugin_table::<Settings>(explicit.as_deref(), "scopes")?
         .settings
         .unwrap_or_default();
     let limits = settings.limits(total_memory())?;
@@ -429,9 +420,7 @@ fn run() -> Result<()> {
             "vendetta-scopes: systemd's user manager does not answer here; agents run without scopes"
         );
         client.call("report_health", json!({"state": "unavailable"}))?;
-        while !terminating() {
-            heartbeat.beat();
-            ensure!(!client.closed(), "Control connection closed");
+        while heartbeat.running(&client)? {
             thread::sleep(Duration::from_millis(250));
         }
         return Ok(());
@@ -444,9 +433,7 @@ fn run() -> Result<()> {
     client.call("report_health", json!({"state": "running"}))?;
     scopes.sweep();
     let mut swept = Instant::now();
-    while !terminating() {
-        heartbeat.beat();
-        ensure!(!client.closed(), "Control connection closed");
+    while heartbeat.running(&client)? {
         // Short, so the worker's SIGTERM ends it within a quarter second.
         match client.next_event(Duration::from_millis(250))? {
             Some(Event::AgentStarted(agent)) => scopes.start(&agent),

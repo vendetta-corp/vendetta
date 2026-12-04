@@ -473,9 +473,7 @@ fn run() -> Result<()> {
     );
     let active = Arc::new(AtomicUsize::new(0));
     let heartbeat = Heartbeat::new("Webhooks", Duration::from_secs(120));
-    while !terminating() {
-        heartbeat.beat();
-        ensure!(!client.closed(), "Control connection closed");
+    while heartbeat.running(&client)? {
         match listener.accept() {
             Ok((mut stream, _)) => {
                 if active.fetch_add(1, Ordering::AcqRel) >= MAX_CONNECTIONS {
