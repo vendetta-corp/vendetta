@@ -562,7 +562,7 @@ impl Router {
         self.transport.unrecorded().set_quiet(true);
         let mut last = None;
         for part in &rendered {
-            match self.effect().ok()?.send_tracked(&destination, part) {
+            match self.delivery().ok()?.send_tracked(&destination, part) {
                 Ok(id) => last = Some(id),
                 Err(error) => {
                     eprintln!(

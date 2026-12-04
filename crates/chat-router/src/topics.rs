@@ -834,7 +834,7 @@ impl Router {
             Some(now.saturating_add(RENAME_RECHECK.as_millis() as i64));
         self.save()?;
         self.active()?;
-        match self.effect()?.rename(&destination, &name) {
+        match self.delivery()?.rename(&destination, &name) {
             Ok(RenameOutcome::Applied) => {
                 self.state.topics[index].name = name;
                 self.state.topics[index].rename = None;

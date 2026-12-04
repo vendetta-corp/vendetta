@@ -411,7 +411,7 @@ impl Router {
         if self.personal_destination(&destination) {
             self.notice_parts(&destination, &[])?;
         }
-        let message_id = self.effect()?.send_tracked(&destination, &parts[0])?;
+        let message_id = self.delivery()?.send_tracked(&destination, &parts[0])?;
         self.delete_confirmations.insert(
             key.clone(),
             DeleteConfirmation {

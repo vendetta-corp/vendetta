@@ -6,7 +6,11 @@
 //! crash between that write and the effect leaves an intent that is never
 //! replayed, and the saves between two effects cost one write.
 //!
-//! Reach an effect through `Router::effect`, which commits first. Where that
+//! A send or a rename goes through `Router::delivery`, which also writes its
+//! result as soon as it is saved: a crash leaves no more of them uncertain
+//! than writing after each did, at one write more for each.
+//!
+//! Reach any other effect through `Router::effect`, which commits first. Where that
 //! borrow does not fit, `commit()` and then `unrecorded()`, with no save
 //! between them. `unrecorded()` alone is only for this process's own
 //! bookkeeping and live views the next tick redraws (tools, subagents, the

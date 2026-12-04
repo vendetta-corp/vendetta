@@ -751,7 +751,7 @@ impl Router {
             });
             self.save()?;
             self.active()?;
-            self.effect()?
+            self.delivery()?
                 .send_image(&update.destination, &image, None)
                 .map_err(|_| anyhow::anyhow!("Requested photo delivery outcome is uncertain"))?;
             self.state.notices.pop();
