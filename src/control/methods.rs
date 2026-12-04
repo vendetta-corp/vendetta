@@ -4347,6 +4347,7 @@ mod coordinator;
 mod credentials;
 mod deletions;
 mod desktop;
+mod hosts;
 mod launch;
 mod links;
 mod overview;
@@ -4367,6 +4368,7 @@ const METHODS: &[&[Method]] = &[
     credentials::METHODS,
     deletions::METHODS,
     desktop::METHODS,
+    hosts::METHODS,
     launch::METHODS,
     links::METHODS,
     overview::METHODS,

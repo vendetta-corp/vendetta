@@ -627,12 +627,30 @@ fn list_sandboxes(links: &Links) -> Result<wire::SandboxList> {
         instance: String::new(),
         built: super::cli::built_file(&vendetta_protocol::state_directory()),
     };
-    // An image built by an earlier install is not current, whatever runs it.
-    let built = context
-        .built()
-        .ok()
-        .flatten()
-        .filter(|built| super::cli::built_is_current(&context, built).unwrap_or(false));
+    // An image built by an earlier install is not current, whatever runs
+    // it: each runtime's image, read once.
+    let mut images: std::collections::HashMap<String, Option<super::cli::Built>> =
+        std::collections::HashMap::new();
+    let mut built_for = |sandbox: &super::Sandbox| -> Option<super::cli::Built> {
+        let runtime = super::cli::image_runtime(&context.settings, sandbox);
+        images
+            .entry(runtime.clone())
+            .or_insert_with(|| {
+                // A record's currency needs no provisioner installed.
+                let images = super::cli::Sandboxes {
+                    built: super::cli::built_file_for(&context.state, &runtime),
+                    runtime: super::provisioner::Runtime::named(&context.settings, &runtime)
+                        .unwrap_or_else(|_| super::provisioner::Runtime::absent_named(&runtime)),
+                    ..context.clone()
+                };
+                images
+                    .built()
+                    .ok()
+                    .flatten()
+                    .filter(|built| super::cli::built_is_current(&images, built).unwrap_or(false))
+            })
+            .clone()
+    };
     let sandboxes: Vec<wire::SandboxEntry> = links
         .all()
         .iter()
@@ -648,14 +666,14 @@ fn list_sandboxes(links: &Links) -> Result<wire::SandboxList> {
             };
             // An attached sandbox's image is its host's business.
             let current = link.sandbox.attached
-                || built
-                    .as_ref()
-                    .is_some_and(|built| match &link.sandbox.on_host {
+                || built_for(&link.sandbox).as_ref().is_some_and(|built| {
+                    match &link.sandbox.on_host {
                         // A host names its copy its own way.
                         Some((on, _)) => super::ssh_hosts::recorded(&context.state, on, &built.tag)
                             .is_some_and(|id| super::ssh_hosts::same_image(&id, &known.image)),
                         None => built.id == known.image,
-                    });
+                    }
+                });
             let made = matches!(
                 known.state,
                 Some(SandboxState::Running | SandboxState::Stopped | SandboxState::Unreachable)
@@ -674,6 +692,10 @@ fn list_sandboxes(links: &Links) -> Result<wire::SandboxList> {
                 outdated: made && !current,
                 on_host: link.sandbox.on_host.as_ref().map(|(on, _)| on.clone()),
                 attached: link.sandbox.attached,
+                runtime: match &link.sandbox.on_host {
+                    Some((_, on_host)) => on_host.runtime.clone(),
+                    None => link.sandbox.runtime.clone(),
+                },
                 // Every sandbox image is Linux; its runtime says, once asked.
                 os: link
                     .platform()

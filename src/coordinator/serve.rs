@@ -415,14 +415,7 @@ fn control_connection(
                 "coordinator_remove" => {
                     owner(&gate, &method)?;
                     let remove: CoordinatorRemove = serde_json::from_value(params)?;
-                    ensure!(
-                        coordinator.registry.remove(&remove.id)?,
-                        "No worker {} is enrolled",
-                        remove.id
-                    );
-                    coordinator.leases.drop_worker(&remove.id)?;
-                    coordinator.projects.drop_worker(&remove.id)?;
-                    coordinator.credentials.drop_worker(&remove.id)?;
+                    remove_worker(coordinator, &remove.id)?;
                     Ok(serde_json::to_value(
                         vendetta_protocol::rpc::control::Done {},
                     )?)
@@ -809,6 +802,9 @@ fn worker_call(coordinator: &Coordinator, id: &str, method: &str, params: Value)
         }
         return Ok(answer);
     }
+    if let Some(answer) = hosts_call(coordinator, id, method, &params)? {
+        return Ok(answer);
+    }
     match method {
         // Asked once per link; a worker whose coordinator predates it hears
         // "Unknown method" and knows of no app.
@@ -839,6 +835,67 @@ fn worker_call(coordinator: &Coordinator, id: &str, method: &str, params: Value)
         coordinator.registry.changed();
     }
     result
+}
+
+/// A worker's calls about the hosts it makes: an invite for one, the
+/// workers it made, and removing one of those. Its own only; the worker
+/// asks them for its owner alone (`src/hosts/`).
+fn hosts_call(
+    coordinator: &Coordinator,
+    id: &str,
+    method: &str,
+    params: &Value,
+) -> Result<Option<Value>> {
+    use vendetta_protocol::rpc::hosts::{
+        CoordinatorInviteFor, CoordinatorProvisioned, CoordinatorRemoveProvisioned,
+        ProvisionedWorkers,
+    };
+    let answer = match method {
+        "coordinator_invite_for" => {
+            let asked: CoordinatorInviteFor = serde_json::from_value(params.clone())?;
+            ensure!(
+                asked.provisioned_by == id,
+                "A worker asks an invite for its own host only"
+            );
+            // A worker on a made host makes none itself.
+            coordinator
+                .registry
+                .refuse_provisioned(id, "makes no hosts")?;
+            serde_json::to_value(coordinator.invites.invite_for(asked.name, id)?)?
+        }
+        "coordinator_provisioned" => {
+            let _: CoordinatorProvisioned = serde_json::from_value(params.clone())?;
+            serde_json::to_value(ProvisionedWorkers {
+                workers: coordinator.registry.provisioned_by(id),
+            })?
+        }
+        "coordinator_remove_provisioned" => {
+            let remove: CoordinatorRemoveProvisioned = serde_json::from_value(params.clone())?;
+            let made = coordinator
+                .registry
+                .provisioned_by(id)
+                .iter()
+                .any(|worker| worker.id == remove.id);
+            ensure!(made, "Worker {} is not one this worker made", remove.id);
+            remove_worker(coordinator, &remove.id)?;
+            json!({})
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(answer))
+}
+
+/// Removes an enrolled worker: its token refused, its leases, projects'
+/// places, and sealed keys gone.
+fn remove_worker(coordinator: &Coordinator, id: &str) -> Result<()> {
+    ensure!(
+        coordinator.registry.remove(id)?,
+        "No worker {id} is enrolled"
+    );
+    coordinator.leases.drop_worker(id)?;
+    coordinator.projects.drop_worker(id)?;
+    coordinator.credentials.drop_worker(id)?;
+    Ok(())
 }
 
 fn session_loop(

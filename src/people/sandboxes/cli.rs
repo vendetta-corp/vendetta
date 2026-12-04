@@ -202,6 +202,16 @@ pub enum ProjectCommand {
         /// Run it on this SSH host of [hosts], not this host.
         #[arg(long = "host", value_name = "HOST")]
         on_host: Option<String>,
+        /// Its runtime, kept for good: docker, podman, vm (a full VM), or
+        /// microvm; [sandboxes] runtime by default.
+        #[arg(long, value_name = "RUNTIME")]
+        runtime: Option<String>,
+        /// A VM's vCPUs ([vms] cpus by default).
+        #[arg(long)]
+        cpus: Option<u32>,
+        /// A VM's OS disk, thin, as 40G ([vms] disk by default).
+        #[arg(long)]
+        disk: Option<String>,
         /// In this person's Vendetta (the admin only), done there by their worker.
         #[arg(long, value_name = "PERSON")]
         person: Option<String>,
@@ -261,7 +271,7 @@ pub enum ImageCommand {
 }
 
 /// What `image build` made or pulled last: the tag new and recreated sandboxes run.
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Built {
     pub tag: String,
     pub id: String,
@@ -291,6 +301,122 @@ pub fn built_file(state: &Path) -> PathBuf {
     }
 }
 
+/// Where the image of `runtime`'s sandboxes is recorded: a VM runtime's,
+/// the `guest` target, in `sandboxes/image-guest.json`; a container
+/// runtime's as [`built_file`].
+pub fn built_file_for(state: &Path, runtime: &str) -> PathBuf {
+    if super::is_vm(runtime) && !crate::people::person::is_person() {
+        return state.join("sandboxes").join(GUEST_BUILT);
+    }
+    built_file(state)
+}
+
+/// A VM runtime's image record, beside the container one.
+pub(super) const GUEST_BUILT: &str = "image-guest.json";
+
+/// What a host VM's image adds to `[sandboxes] image` and `registry`: the
+/// `host` target, `vendetta-sandbox-host`.
+pub const HOST_SUFFIX: &str = "-host";
+
+/// The image a host VM is made from, got as this install's sandbox images
+/// are (pulled from CI when it is this install's, else built here) through
+/// `[vms] images`, recorded in `hosts/image.json`: its tag.
+pub fn host_image(config: &crate::config::Config) -> Result<String> {
+    ensure!(
+        !crate::people::person::is_person(),
+        "image_unavailable: only the admin makes hosts"
+    );
+    let state = vendetta_protocol::state_directory();
+    let mut settings = config.sandboxes.clone();
+    settings.image = format!("{}{HOST_SUFFIX}", settings.image);
+    if !settings.registry.is_empty() {
+        settings.registry = format!("{}{HOST_SUFFIX}", settings.registry);
+    }
+    settings.projects.clear();
+    let context = Sandboxes {
+        runtime: Runtime::named(&settings, &settings.vms.images)?,
+        instance: super::instance(&state),
+        built: crate::hosts::made::directory(&state)?.join("image.json"),
+        settings,
+        state,
+    };
+    if !image_current(&context)? {
+        obtain(&context, None)?;
+    }
+    Ok(context.image()?.tag)
+}
+
+/// Which of the Dockerfile's targets an image is: its stages up to that
+/// one are what a build is given, so the runtime builds it as the last.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Target {
+    Sandbox,
+    Guest,
+    Host,
+}
+
+impl Target {
+    fn of(image: &str) -> Self {
+        if image.ends_with(HOST_SUFFIX) {
+            Self::Host
+        } else if image.ends_with(GUEST_SUFFIX) {
+            Self::Guest
+        } else {
+            Self::Sandbox
+        }
+    }
+
+    /// The stage after this target's, where its Dockerfile is cut.
+    fn next(self) -> Option<&'static str> {
+        match self {
+            Self::Sandbox => Some("guest"),
+            Self::Guest => Some("host"),
+            Self::Host => None,
+        }
+    }
+}
+
+/// `dockerfile` up to the stage after `target`'s (`FROM … AS guest`), so its
+/// last stage is the target; whole when it has no such stage.
+fn dockerfile_for(dockerfile: &str, target: Target) -> String {
+    let Some(next) = target.next() else {
+        return dockerfile.to_owned();
+    };
+    let mut kept = Vec::new();
+    for line in dockerfile.lines() {
+        let words: Vec<String> = line
+            .split_whitespace()
+            .map(str::to_ascii_lowercase)
+            .collect();
+        if words.first().is_some_and(|word| word == "from")
+            && words.len() >= 4
+            && words[words.len() - 2] == "as"
+            && words[words.len() - 1] == next
+        {
+            break;
+        }
+        kept.push(line);
+    }
+    let mut cut = kept.join("\n");
+    cut.push('\n');
+    cut
+}
+
+/// What a VM image's name and registry add to `[sandboxes] image` and
+/// `registry`: CI publishes the `guest` target as `vendetta-sandbox-guest`.
+pub const GUEST_SUFFIX: &str = "-guest";
+
+/// The container runtime of this host's own sandboxes' images: `[sandboxes]
+/// runtime` unless that is a VM's, then `[vms] images`.
+pub fn container_runtime(settings: &Settings) -> String {
+    if super::is_vm(&settings.runtime) || settings.runtime == super::NO_RUNTIME {
+        settings.vms.images.clone()
+    } else {
+        settings.runtime.clone()
+    }
+}
+
+#[derive(Clone)]
 pub struct Sandboxes {
     pub settings: Settings,
     pub runtime: Runtime,
@@ -308,9 +434,50 @@ impl Sandboxes {
         Ok(Self {
             runtime: Runtime::new(&settings)?,
             instance: super::instance(&state),
-            built: built_file(&state),
+            built: built_file_for(&state, &settings.runtime),
             settings,
             state,
+        })
+    }
+
+    /// The image's name: `[sandboxes] image`, with [`GUEST_SUFFIX`] for a
+    /// VM runtime's.
+    pub fn image_name(&self) -> String {
+        format!("{}{}", self.settings.image, self.suffix())
+    }
+
+    /// Where CI publishes this runtime's image; empty to build it here.
+    pub fn registry(&self) -> String {
+        if self.settings.registry.is_empty() {
+            return String::new();
+        }
+        format!("{}{}", self.settings.registry, self.suffix())
+    }
+
+    fn suffix(&self) -> &'static str {
+        if super::is_vm(&self.runtime.driver.name) {
+            GUEST_SUFFIX
+        } else {
+            ""
+        }
+    }
+
+    /// The context of `sandbox`'s image: a VM's is the `guest` target,
+    /// through its runtime, with its own record; an SSH host's is this
+    /// host's container image, copied there.
+    pub fn images_for(&self, sandbox: &Sandbox) -> Result<Self> {
+        self.for_runtime(&image_runtime(&self.settings, sandbox))
+    }
+
+    /// This context on provisioner `runtime`, with its image and record.
+    pub fn for_runtime(&self, runtime: &str) -> Result<Self> {
+        if runtime == self.runtime.driver.name {
+            return Ok(self.clone());
+        }
+        Ok(Self {
+            runtime: Runtime::named(&self.settings, runtime)?,
+            built: built_file_for(&self.state, runtime),
+            ..self.clone()
         })
     }
 
@@ -367,9 +534,9 @@ impl Sandboxes {
         Ok(Some(container))
     }
 
-    /// The runtime `sandbox` runs on: its host's, or this host's.
+    /// The runtime `sandbox` runs on: its host's, or its project's here.
     pub fn on(&self, sandbox: &Sandbox) -> Result<Runtime> {
-        if sandbox.remote() {
+        if sandbox.remote() || sandbox.runtime != self.runtime.driver.name {
             Runtime::for_sandbox(&self.settings, sandbox)
         } else {
             Ok(self.runtime.clone())
@@ -413,21 +580,25 @@ impl Sandboxes {
     /// Makes and starts its container. Returns whether its Claude is its
     /// own login: as the admin's resolver says when it is made.
     fn run(&self, sandbox: &Sandbox) -> Result<bool> {
-        let built = self.image()?;
+        let images = self.images_for(sandbox)?;
+        let built = images.image()?;
         let mut sandbox = sandbox.clone();
         sandbox.own_claude = proxies_ready(&sandbox)?;
         sandbox.write_instructions(&self.settings.instructions)?;
         let runtime = self.on(&sandbox)?;
         if sandbox.remote() {
-            super::ssh_hosts::ensure_image(&self.runtime, &runtime, &sandbox, &built.tag)?;
+            super::ssh_hosts::ensure_image(&images.runtime, &runtime, &sandbox, &built.tag)?;
             super::ssh_hosts::own_volumes(&runtime, &sandbox, &built.tag)?;
         }
-        runtime.create(super::provisioner::spec(
-            &sandbox,
-            &built.tag,
-            &self.instance,
-        ))?;
-        if sandbox.remote() {
+        // A VM's OS disk is its project's size.
+        runtime
+            .with_disk(sandbox.disk.as_deref())
+            .create(super::provisioner::spec(
+                &sandbox,
+                &built.tag,
+                &self.instance,
+            ))?;
+        if !sandbox.mounts() {
             finish_box(self, &sandbox)?;
         }
         Ok(sandbox.own_claude)
@@ -568,6 +739,9 @@ fn project(config: Option<PathBuf>, command: ProjectCommand) -> Result<()> {
             memory,
             remote,
             on_host,
+            runtime,
+            cpus,
+            disk,
             ..
         } => {
             let source = match (existing, new, clone) {
@@ -581,8 +755,14 @@ fn project(config: Option<PathBuf>, command: ProjectCommand) -> Result<()> {
                 },
                 _ => bail!("Say where the project comes from: --existing, --new, or --clone"),
             };
-            let plan =
-                container::resolve(config.clone(), source, make_git, memory, remote, on_host)?;
+            let placement = container::Placement {
+                memory,
+                on_host,
+                runtime,
+                cpus,
+                disk,
+            };
+            let plan = container::resolve(config.clone(), source, make_git, remote, placement)?;
             if let Some(name) = &name {
                 ensure!(
                     vendetta_protocol::sandbox_name(name).as_deref() == Some(plan.name.as_str()),
@@ -777,7 +957,7 @@ fn context_hash(files: &[(&str, Vec<u8>)]) -> String {
 fn tag_prefix(context: &Sandboxes, hash: &str) -> String {
     format!(
         "{}:{}-{hash}",
-        context.settings.image,
+        context.image_name(),
         env!("CARGO_PKG_VERSION")
     )
 }
@@ -890,17 +1070,13 @@ fn refresh(context: &Sandboxes) -> Result<()> {
         println!("No sandboxes");
         return Ok(());
     }
-    // A person's sandboxes move onto the admin's image; only the admin gets it.
-    if !crate::people::person::is_person() && !image_current(context)? {
-        let pinned = context
-            .built()?
-            .and_then(|built| pinned_claude(&built.tag).map(str::to_owned));
-        obtain(context, pinned.as_deref())?;
-    }
-    let built = context.image()?;
+    let images = current_images(context)?;
     let mut failed = Vec::new();
     for name in context.settings.projects.keys() {
         let sandbox = context.sandbox(name)?;
+        let Some((_, built)) = images.get(&image_runtime(&context.settings, &sandbox)) else {
+            continue;
+        };
         let container = match context.owned(&sandbox) {
             Ok(Some(container)) => container,
             Ok(None) => continue,
@@ -910,7 +1086,7 @@ fn refresh(context: &Sandboxes) -> Result<()> {
                 continue;
             }
         };
-        if context.runs_built(&sandbox, &container, &built) {
+        if context.runs_built(&sandbox, &container, built) {
             continue;
         }
         match container.status {
@@ -931,10 +1107,50 @@ fn refresh(context: &Sandboxes) -> Result<()> {
     Ok(())
 }
 
+/// The runtime whose image `sandbox` runs: its own here, or this host's
+/// container runtime for an SSH host's, which gets a copy.
+pub fn image_runtime(settings: &Settings, sandbox: &Sandbox) -> String {
+    if sandbox.remote() {
+        container_runtime(settings)
+    } else {
+        sandbox.runtime.clone()
+    }
+}
+
+/// Each image the sandbox projects run, by the runtime that holds it, got
+/// again when it is not this install's (keeping a pinned Claude): a VM
+/// runtime's `guest` image beside the container one. A person's sandboxes
+/// run the admin's image, which only the admin gets.
+pub fn current_images(
+    context: &Sandboxes,
+) -> Result<std::collections::BTreeMap<String, (Sandboxes, Built)>> {
+    let mut images = std::collections::BTreeMap::new();
+    for name in context.settings.projects.keys() {
+        let sandbox = context.sandbox(name)?;
+        if sandbox.attached {
+            continue;
+        }
+        let runtime = image_runtime(&context.settings, &sandbox);
+        if images.contains_key(&runtime) {
+            continue;
+        }
+        let family = context.for_runtime(&runtime)?;
+        if !crate::people::person::is_person() && !image_current(&family)? {
+            let pinned = family
+                .built()?
+                .and_then(|built| pinned_claude(&built.tag).map(str::to_owned));
+            obtain(&family, pinned.as_deref())?;
+        }
+        let built = family.image()?;
+        images.insert(runtime, (family, built));
+    }
+    Ok(images)
+}
+
 /// Whether this install's image comes from CI's registry: CI builds it for
 /// socket mode, the image's user 1000, and the default Claude.
 fn pulls(context: &Sandboxes, claude: Option<&str>) -> bool {
-    !context.settings.registry.is_empty()
+    !context.registry().is_empty()
         && claude.is_none()
         && context.settings.claude_proxy == super::ProxyMode::Socket
         && context
@@ -967,7 +1183,7 @@ fn pull(context: &Sandboxes) -> Result<()> {
              so CI has no image of it: build it here with {local}"
         );
     };
-    let latest = format!("{}:latest", context.settings.registry);
+    let latest = format!("{}:latest", context.registry());
     let status = context.runtime.pull_command(&latest)?.status()?;
     ensure!(
         status.success(),
@@ -993,7 +1209,7 @@ fn pull(context: &Sandboxes) -> Result<()> {
         },
         short(revision)
     );
-    let tag = format!("{}:{}", context.settings.image, short(sources));
+    let tag = format!("{}:{}", context.image_name(), short(sources));
     context.runtime.image_tag(&latest, &tag)?;
     verify(context, &tag, None)?;
     record(context, &tag, Some((found.clone(), sources.to_owned())))?;
@@ -1001,14 +1217,20 @@ fn pull(context: &Sandboxes) -> Result<()> {
     Ok(())
 }
 
-/// Writes the build context's files, and returns a tag naming them.
-fn build_context(directory: &Path) -> Result<String> {
+/// Writes the build context's files for `target`, and returns a tag naming
+/// them: the install's, whichever target is built.
+fn build_context(directory: &Path, target: Target) -> Result<String> {
     let files = context_files()?;
     private_directory(directory)?;
     for (name, bytes) in &files {
         let path = directory.join(name);
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
+        }
+        if *name == "Dockerfile" {
+            let dockerfile = String::from_utf8_lossy(bytes);
+            std::fs::write(&path, dockerfile_for(&dockerfile, target))?;
+            continue;
         }
         std::fs::write(&path, bytes)?;
         if *name != "Dockerfile" {
@@ -1027,7 +1249,7 @@ pub fn build(context: &Sandboxes, claude: Option<&str>) -> Result<()> {
         .state
         .join(format!("sandboxes/.build-{}", std::process::id()));
     let result = (|| {
-        let hash = build_context(&directory)?;
+        let hash = build_context(&directory, Target::of(&context.image_name()))?;
         let mode = context.settings.claude_proxy;
         let tag = format!(
             "{}{}{}",
@@ -1199,7 +1421,7 @@ fn create_volume(context: &Sandboxes, sandbox: &Sandbox, volume: &str) -> Result
 /// Whether the sandbox's clone was made: a create cut off after the
 /// container leaves none, and the same `project add` again finishes it.
 pub fn finished(context: &Sandboxes, sandbox: &Sandbox) -> bool {
-    if !sandbox.remote() {
+    if sandbox.mounts() {
         return sandbox.clone.join(".git").exists();
     }
     let git = format!("{}/.git", sandbox.clone.display());
@@ -1230,12 +1452,12 @@ fn create(context: &Sandboxes, sandbox: &Sandbox) -> Result<()> {
         );
     }
     ensure!(
-        sandbox.remote() || !sandbox.clone.exists(),
+        !sandbox.mounts() || !sandbox.clone.exists(),
         "{} already exists",
         sandbox.clone.display()
     );
     ensure!(
-        context.built()?.is_some(),
+        context.images_for(sandbox)?.built()?.is_some(),
         "No sandbox image yet: run vendetta sandbox image build"
     );
     super::projects::directory(&context.state)?;
@@ -1243,7 +1465,7 @@ fn create(context: &Sandboxes, sandbox: &Sandbox) -> Result<()> {
     private_directory(&sandbox.inbox)?;
     // Its target first: the clone's origin comes from the target's gitconfig.
     proxies_ready(sandbox)?;
-    if !sandbox.remote() {
+    if sandbox.mounts() {
         clone(sandbox)?;
     }
     for volume in sandbox.volumes() {
@@ -1544,7 +1766,7 @@ pub fn ensure_created(context: &Sandboxes, sandbox: &Sandbox) -> Result<()> {
             proxies_ready(sandbox)?;
             runtime.start(&sandbox.container)?;
         }
-        if sandbox.remote() {
+        if !sandbox.mounts() {
             finish_box(context, sandbox)?;
         }
         return Ok(());
@@ -1554,11 +1776,11 @@ pub fn ensure_created(context: &Sandboxes, sandbox: &Sandbox) -> Result<()> {
         "{} already exists and is not this Vendetta's",
         sandbox.container
     );
-    context.image()?;
+    context.images_for(sandbox)?.image()?;
     super::projects::directory(&context.state)?;
     private_directory(&sandbox.directory)?;
     private_directory(&sandbox.inbox)?;
-    if !sandbox.remote() && !sandbox.clone.join(".git").exists() {
+    if sandbox.mounts() && !sandbox.clone.join(".git").exists() {
         ensure!(
             !sandbox.clone.exists(),
             "{} exists and is not a clone",
@@ -1607,7 +1829,7 @@ pub fn start(context: &Sandboxes, sandbox: &Sandbox) -> Result<()> {
     if container.status != Status::Running {
         proxies_ready(sandbox)?;
         context.on(sandbox)?.start(&sandbox.container)?;
-        if sandbox.remote() {
+        if !sandbox.mounts() {
             finish_box(context, sandbox)?;
         }
     }
@@ -1658,7 +1880,7 @@ impl Drop for Updating {
 pub(super) fn recreate(context: &Sandboxes, sandbox: &Sandbox, stop: bool) -> Result<()> {
     let container = context.owned(sandbox)?.context("No such sandbox")?;
     // Before anything goes: a missing image would leave no container at all.
-    context.image()?;
+    context.images_for(sandbox)?.image()?;
     let _updating = Updating::begin(sandbox)?;
     if container.status == Status::Running {
         ensure!(stop, "{} runs: stop it first, or pass --stop", sandbox.name);
@@ -1674,7 +1896,7 @@ pub(super) fn recreate(context: &Sandboxes, sandbox: &Sandbox, stop: bool) -> Re
 /// work that removing the clone would lose.
 /// On a host nothing is read here: see `unfetched_in`.
 pub fn unfetched(sandbox: &Sandbox) -> Result<Vec<String>> {
-    if sandbox.remote() || !sandbox.clone.exists() {
+    if !sandbox.mounts() || !sandbox.clone.exists() {
         return Ok(Vec::new());
     }
     let clone = format!("file://{}", sandbox.clone.display());
@@ -1697,12 +1919,36 @@ pub fn unfetched_in(
     sandbox: &Sandbox,
     container: Option<&super::provisioner::Container>,
 ) -> Result<Vec<String>> {
-    if !sandbox.remote() {
+    if sandbox.mounts() {
         return unfetched(sandbox);
     }
     let Some(container) = container.filter(|_| !sandbox.attached) else {
         return Ok(Vec::new());
     };
+    // A VM's volumes are its own disks: read in the running sandbox, and
+    // not at all while it is stopped.
+    if !sandbox.remote() {
+        if container.status != Status::Running {
+            return Ok(Vec::new());
+        }
+        let clone = sandbox.clone.display().to_string();
+        let heads = context
+            .on(sandbox)?
+            .exec(
+                &sandbox.container,
+                None,
+                &[
+                    super::provisioner::GIT,
+                    "-C",
+                    &clone,
+                    "for-each-ref",
+                    "--format=%(objectname)%09%(refname)",
+                    "refs/heads/",
+                ],
+            )?
+            .checked("Listing the sandbox's branches")?;
+        return unknown_heads(sandbox, &heads);
+    }
     let heads = super::ssh_hosts::heads(&context.on(sandbox)?, sandbox, &container.image)?;
     unknown_heads(sandbox, &heads)
 }
@@ -1736,7 +1982,7 @@ fn unknown_heads(sandbox: &Sandbox, heads: &str) -> Result<Vec<String>> {
 /// fetches from the bundle, which git reads as safely.
 pub fn fetch(context: &Sandboxes, sandbox: &Sandbox) -> Result<usize> {
     let bundle = sandbox.directory.join(".fetch.bundle");
-    let clone = if sandbox.remote() {
+    let clone = if !sandbox.mounts() {
         running(context, &sandbox.name)?;
         private_directory(&sandbox.directory)?;
         let any = super::ssh_hosts::bundle_out(&context.on(sandbox)?, sandbox, &bundle);
@@ -1817,7 +2063,7 @@ fn update(context: &Sandboxes, sandbox: &Sandbox, reference: Option<&str>) -> Re
     let bundle_path = bundle.display().to_string();
     let clone = sandbox.clone.display().to_string();
     let refspec = format!("+refs/heads/{branch}:refs/remotes/owner/{branch}");
-    if sandbox.remote() {
+    if !sandbox.mounts() {
         let result = super::ssh_hosts::bundle_in(&context.on(sandbox)?, sandbox, &bundle, &refspec);
         let _ = std::fs::remove_file(&bundle);
         result?;
@@ -1917,9 +2163,15 @@ fn status(context: &Sandboxes, name: Option<&str>, json_output: bool) -> Result<
 
 fn status_entries(context: &Sandboxes, name: Option<&str>) -> Result<Vec<serde_json::Value>> {
     // An image built by an earlier install is not current, whatever runs it.
-    let built = context
-        .built()?
-        .filter(|built| built_is_current(context, built).unwrap_or(false));
+    let current_built = |sandbox: &Sandbox| {
+        context.images_for(sandbox).ok().and_then(|images| {
+            images
+                .built()
+                .ok()
+                .flatten()
+                .filter(|built| built_is_current(&images, built).unwrap_or(false))
+        })
+    };
     let names: Vec<String> = match name {
         Some(name) => vec![name.to_owned()],
         None => context.settings.projects.keys().cloned().collect(),
@@ -1936,9 +2188,8 @@ fn status_entries(context: &Sandboxes, name: Option<&str>) -> Result<Vec<serde_j
                     Status::Stopped => "stopped",
                     Status::Busy => "busy",
                 },
-                built
-                    .as_ref()
-                    .is_some_and(|built| context.runs_built(&sandbox, &container, built)),
+                current_built(&sandbox)
+                    .is_some_and(|built| context.runs_built(&sandbox, &container, &built)),
                 None,
             ),
             Err(error) => ("unavailable", false, Some(format!("{error:#}"))),
@@ -1963,7 +2214,7 @@ fn status_entries(context: &Sandboxes, name: Option<&str>) -> Result<Vec<serde_j
         let unfetched = unfetched_in(context, &sandbox, container.as_ref()).unwrap_or_default();
         entries.push(json!({
             "name": name, "state": state, "image_current": current,
-            "memory": sandbox.memory, "repo": sandbox.repo, "clone": sandbox.clone,
+            "memory": sandbox.memory, "runtime": sandbox.runtime, "repo": sandbox.repo, "clone": sandbox.clone,
             "unfetched": unfetched, "error": error,
         }));
     }
@@ -2024,6 +2275,77 @@ fn status_print(entries: &[serde_json::Value]) {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_vm_sandbox_keeps_this_hosts_image_of_its_own_target() {
+        use super::*;
+        let state = Path::new("/state");
+        assert_eq!(
+            built_file_for(state, "vm"),
+            state.join("sandboxes/image-guest.json")
+        );
+        assert_eq!(
+            built_file_for(state, "podman"),
+            state.join("sandboxes/image.json")
+        );
+        let context = Sandboxes {
+            settings: Settings::default(),
+            runtime: Runtime::stand_in("microvm", (1000, 1000)),
+            state: state.into(),
+            instance: String::new(),
+            built: built_file_for(state, "microvm"),
+        };
+        assert_eq!(context.image_name(), "vendetta-sandbox-guest");
+        assert_eq!(
+            context.registry(),
+            "git.example.com/gngeorgiev/vendetta-sandbox-guest"
+        );
+        assert!(tag_prefix(&context, "abc").starts_with("vendetta-sandbox-guest:"));
+        let container = Sandboxes {
+            runtime: Runtime::stand_in("podman", (1000, 1000)),
+            ..context.clone()
+        };
+        assert_eq!(container.image_name(), "vendetta-sandbox");
+        // A VM's runtime holds its image; an SSH host's is this host's container one.
+        let mut settings = Settings {
+            runtime: "vm".into(),
+            ..Settings::default()
+        };
+        settings.projects.insert(
+            "g".into(),
+            super::super::Project {
+                repo: "/r".into(),
+                runtime: Some("microvm".into()),
+                ..Default::default()
+            },
+        );
+        let sandbox = Sandbox::new(&settings, "g", state).unwrap();
+        assert_eq!(image_runtime(&settings, &sandbox), "microvm");
+        assert_eq!(container_runtime(&settings), "podman");
+    }
+
+    #[test]
+    fn each_target_is_built_as_its_dockerfiles_last_stage() {
+        use super::{DOCKERFILE, Target, dockerfile_for};
+        let file = "FROM debian AS sandbox\nRUN a\nFROM sandbox AS guest\nRUN b\nFROM guest as HOST\nRUN c\n";
+        assert_eq!(
+            dockerfile_for(file, Target::Sandbox),
+            "FROM debian AS sandbox\nRUN a\n"
+        );
+        assert_eq!(
+            dockerfile_for(file, Target::Guest),
+            "FROM debian AS sandbox\nRUN a\nFROM sandbox AS guest\nRUN b\n"
+        );
+        assert_eq!(dockerfile_for(file, Target::Host), file);
+        // Today's, with no VM stages, is built whole.
+        assert_eq!(
+            dockerfile_for(DOCKERFILE, Target::Sandbox).trim_end(),
+            DOCKERFILE.trim_end()
+        );
+        assert_eq!(Target::of("vendetta-sandbox-guest"), Target::Guest);
+        assert_eq!(Target::of("vendetta-sandbox-host"), Target::Host);
+        assert_eq!(Target::of("vendetta-sandbox"), Target::Sandbox);
+    }
 
     #[test]
     fn proxied_prefixes_are_the_gitconfigs_rewritten_remotes() {

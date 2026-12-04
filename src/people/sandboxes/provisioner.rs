@@ -76,18 +76,84 @@ type EngineSockets = HashMap<String, (Option<PathBuf>, Instant)>;
 static ENGINE_SOCKETS: Mutex<Option<EngineSockets>> = Mutex::new(None);
 const ENGINE_SOCKET_FOR: Duration = Duration::from_secs(60);
 
+/// Whether each provisioner's sandboxes mount nothing of this host's, as
+/// its `describe` said, asked once per process.
+static NO_BINDS: Mutex<Option<HashMap<String, bool>>> = Mutex::new(None);
+
+/// Whether provisioner `runtime`'s sandboxes mount nothing of this host's
+/// (`describe`'s `no_binds`); false for one that cannot say, whose sandboxes
+/// then fail to be made rather than mount what they must not.
+pub fn no_binds(settings: &super::Settings, runtime: &str) -> bool {
+    if let Some(known) = NO_BINDS
+        .lock()
+        .unwrap()
+        .as_ref()
+        .and_then(|known| known.get(runtime))
+    {
+        return *known;
+    }
+    let said = Runtime::named(settings, runtime)
+        .and_then(|runtime| runtime.describe())
+        .map(|description| description.no_binds);
+    let no_binds = match said {
+        Ok(no_binds) => no_binds,
+        // Asked again next time: it may be installed by then.
+        Err(_) => return false,
+    };
+    NO_BINDS
+        .lock()
+        .unwrap()
+        .get_or_insert_default()
+        .insert(runtime.to_owned(), no_binds);
+    no_binds
+}
+
+/// What a test says `runtime`'s `describe` answers about binds.
+#[cfg(test)]
+pub fn set_no_binds(runtime: &str, no_binds: bool) {
+    NO_BINDS
+        .lock()
+        .unwrap()
+        .get_or_insert_default()
+        .insert(runtime.to_owned(), no_binds);
+}
+
 impl Runtime {
     pub fn new(settings: &super::Settings) -> Result<Self> {
+        Self::named(settings, &settings.runtime)
+    }
+
+    /// Provisioner `name` on this host: `[sandboxes] runtime_path` for the
+    /// configured one, and `[vms]` as a VM runtime's settings.
+    pub fn named(settings: &super::Settings, name: &str) -> Result<Self> {
+        anyhow::ensure!(
+            name != super::NO_RUNTIME,
+            "sandbox_unsupported: this worker runs no sandboxes ([sandboxes] runtime = \"none\")"
+        );
         let beside = std::env::current_exe()
             .ok()
             .and_then(|path| path.parent().map(Path::to_path_buf));
-        let mut driver = Driver::find(
-            &settings.runtime,
-            beside.as_deref(),
-            settings.runtime_path.clone(),
-        )?;
+        let program = (name == settings.runtime)
+            .then(|| settings.runtime_path.clone())
+            .flatten();
+        let mut driver = Driver::find(name, beside.as_deref(), program)?;
         driver.env = environment();
+        if super::is_vm(name) {
+            driver.settings = Some(serde_json::to_value(&settings.vms)?);
+        }
         Ok(Self { driver })
+    }
+
+    /// This runtime with `[vms] disk` as `disk`: what one VM sandbox's
+    /// `create` is given, its OS disk being its project's.
+    pub fn with_disk(&self, disk: Option<&str>) -> Self {
+        let mut runtime = self.clone();
+        if let (Some(disk), Some(serde_json::Value::Object(settings))) =
+            (disk, runtime.driver.settings.as_mut())
+        {
+            settings.insert("disk".into(), disk.into());
+        }
+        runtime
     }
 
     /// A runtime whose provisioner is not installed: every call fails.
@@ -104,11 +170,24 @@ impl Runtime {
         }
     }
 
-    /// The runtime `sandbox` runs on: a host's `ssh` provisioner, or this
-    /// host's.
+    /// A runtime named `name` whose provisioner is not installed.
+    pub fn absent_named(name: &str) -> Self {
+        Self {
+            driver: Driver {
+                name: name.to_owned(),
+                path: PathBuf::from("/nonexistent").join(vendetta_provision::program_name(name)),
+                program: None,
+                env: Vec::new(),
+                settings: None,
+            },
+        }
+    }
+
+    /// The runtime `sandbox` runs on: a host's `ssh` provisioner, or its
+    /// project's on this host.
     pub fn for_sandbox(settings: &super::Settings, sandbox: &Sandbox) -> Result<Self> {
         let Some((_, on_host)) = &sandbox.on_host else {
-            return Self::new(settings);
+            return Self::named(settings, &sandbox.runtime);
         };
         let beside = std::env::current_exe()
             .ok()
@@ -639,9 +718,9 @@ pub fn spec(sandbox: &Sandbox, image: &str, instance: &str) -> Spec {
             env.push(("VENDETTA_CLAUDE_PROXY".into(), "own".into()));
         }
     }
-    // A host's sandbox has nothing of this host's: its clone is a volume
-    // there, and what would be mounted is copied in (`hosts`).
-    if sandbox.remote() {
+    // A host's sandbox, or a VM's, has nothing of this host's: its clone is
+    // a volume there, and what would be mounted is copied in (`ssh_hosts`).
+    if !sandbox.mounts() {
         let mut volumes = volumes;
         volumes.push(Volume {
             volume: sandbox.clone_volume.clone(),
@@ -739,6 +818,7 @@ mod tests {
                 on_host: None,
                 tags: Vec::new(),
                 attached: None,
+                ..Default::default()
             },
         );
         Sandbox::new(&settings, "groceries", Path::new("/state")).unwrap()
@@ -892,6 +972,91 @@ mod tests {
         assert_eq!(clone.path, "/state/sandboxes/groceries/groceries");
         assert_eq!(spec.workdir, sandbox.clone);
         assert_eq!(sandbox.volumes().len(), 4);
+    }
+
+    fn vm_settings(runtime: &str) -> super::super::Settings {
+        let mut settings = super::super::Settings::default();
+        settings.projects.insert(
+            "groceries".into(),
+            super::super::Project {
+                repo: "/r/groceries".into(),
+                runtime: Some(runtime.into()),
+                cpus: Some(4),
+                disk: Some("40G".into()),
+                ..Default::default()
+            },
+        );
+        settings
+    }
+
+    #[test]
+    fn a_no_binds_sandbox_mounts_nothing_and_takes_the_vms_sizes() {
+        set_no_binds("vm", true);
+        let settings = vm_settings("vm");
+        super::super::validate(&settings).unwrap();
+        let mut sandbox = Sandbox::new(&settings, "groceries", Path::new("/state")).unwrap();
+        sandbox.claude_dir = Some(PathBuf::from("/state/sandboxes/groceries/claude"));
+        sandbox.git_dir = Some(PathBuf::from("/state/sandboxes/groceries/git"));
+        assert_eq!(sandbox.runtime, "vm");
+        assert!(!sandbox.remote() && !sandbox.mounts());
+        assert_eq!(sandbox.cpus, Some(4.0));
+        assert_eq!(sandbox.memory, settings.vms.memory);
+        assert_eq!(sandbox.disk.as_deref(), Some("40G"));
+        // The clone is a volume made inside, as on an SSH host.
+        let spec = spec(&sandbox, "img:1", "abc");
+        assert!(spec.binds.is_empty());
+        assert_eq!(
+            spec.volumes.last().unwrap().volume,
+            "vendetta-groceries-clone"
+        );
+        assert_eq!(sandbox.volumes().len(), 4);
+        // A VM's create gets its own OS disk; the rest of [vms] stays.
+        let runtime = Runtime::stand_in("vm", (1000, 1000));
+        let mut with_vms = runtime.clone();
+        with_vms.driver.settings = Some(serde_json::to_value(&settings.vms).unwrap());
+        let sized = with_vms.with_disk(sandbox.disk.as_deref());
+        let sized = sized.driver.settings.unwrap();
+        assert_eq!(sized["disk"], "40G");
+        assert_eq!(sized["budget"], "40G");
+        assert!(runtime.with_disk(Some("40G")).driver.settings.is_none());
+    }
+
+    #[test]
+    fn a_projects_runtime_picks_its_provisioner_and_sizes_are_a_vms() {
+        set_no_binds("podman", false);
+        let mut settings = vm_settings("podman");
+        assert!(
+            super::super::validate(&settings).is_err(),
+            "cpus on a container"
+        );
+        let project = settings.projects.get_mut("groceries").unwrap();
+        project.cpus = None;
+        project.disk = None;
+        super::super::validate(&settings).unwrap();
+        let sandbox = Sandbox::new(&settings, "groceries", Path::new("/state")).unwrap();
+        assert_eq!(sandbox.runtime, "podman");
+        assert!(sandbox.mounts());
+        assert_eq!(sandbox.disk, None);
+        // A project without one takes [sandboxes] runtime.
+        settings.projects.get_mut("groceries").unwrap().runtime = None;
+        let sandbox = Sandbox::new(&settings, "groceries", Path::new("/state")).unwrap();
+        assert_eq!(sandbox.runtime, settings.runtime);
+        // A VM runs on this host only, and "none" is no project's runtime.
+        for bad in ["none", "Bad Name"] {
+            settings.projects.get_mut("groceries").unwrap().runtime = Some(bad.into());
+            assert!(super::super::validate(&settings).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn no_runtime_runs_no_sandboxes() {
+        let settings = super::super::Settings {
+            runtime: super::super::NO_RUNTIME.into(),
+            ..Default::default()
+        };
+        super::super::validate(&settings).unwrap();
+        let refused = Runtime::new(&settings).unwrap_err().to_string();
+        assert!(refused.starts_with("sandbox_unsupported:"), "{refused}");
     }
 
     #[test]

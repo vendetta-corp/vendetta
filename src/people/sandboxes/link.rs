@@ -741,7 +741,7 @@ impl Link {
     /// A host's sandbox's copied folders, again when they changed.
     fn copy_in(&self, runtime: &Runtime) {
         // An attached sandbox's host copies in its own.
-        if !self.sandbox.remote() || self.sandbox.attached {
+        if self.sandbox.mounts() || self.sandbox.attached {
             return;
         }
         let now = super::ssh_hosts::fingerprint(&self.sandbox);
@@ -1326,7 +1326,7 @@ impl Links {
             let state = vendetta_protocol::state_directory();
             let context = super::cli::Sandboxes {
                 instance: super::instance(&state),
-                built: super::cli::built_file(&state),
+                built: super::cli::built_file_for(&state, &settings.runtime),
                 state,
                 runtime: runtime.clone(),
                 settings: settings.clone(),
@@ -1557,6 +1557,9 @@ mod tests {
             pids: None,
             on_host: None,
             attached: false,
+            runtime: "podman".into(),
+            no_binds: false,
+            disk: None,
         }
     }
 

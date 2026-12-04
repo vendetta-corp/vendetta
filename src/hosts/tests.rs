@@ -1,0 +1,99 @@
+use super::*;
+
+#[test]
+fn host_names_are_hostnames() {
+    for good in ["lab", "lab-2", "a"] {
+        assert!(valid_name(good), "{good}");
+    }
+    for bad in ["", "Lab", "2lab", "lab-", "lab_2", "lab.x", &"a".repeat(64)] {
+        assert!(!valid_name(bad), "{bad}");
+    }
+}
+
+#[test]
+fn a_host_is_refused_without_a_linked_coordinator() {
+    let none = parent(None, false).unwrap_err().to_string();
+    assert!(none.starts_with("host_needs_coordinator:"), "{none}");
+    let down = parent(Some("abc".into()), false).unwrap_err().to_string();
+    assert!(down.starts_with("host_needs_coordinator:"), "{down}");
+    assert_eq!(parent(Some("abc".into()), true).unwrap(), "abc");
+}
+
+#[test]
+fn a_hosts_worker_takes_claude_from_the_coordinator_and_a_micro_vm_runs_no_sandboxes() {
+    let vm = guest_config("vm", &["gpu".into()]);
+    let parsed: toml::Table = toml::from_str(&vm).unwrap();
+    assert_eq!(parsed["claude"]["login"].as_str(), Some("coordinator"));
+    assert_eq!(parsed["worker"]["tags"][0].as_str(), Some("gpu"));
+    assert!(parsed.get("sandboxes").is_none());
+    let micro: toml::Table = toml::from_str(&guest_config("microvm", &[])).unwrap();
+    assert_eq!(micro["sandboxes"]["runtime"].as_str(), Some("none"));
+    assert!(micro.get("worker").is_none());
+    // Both read as a worker's config.
+    for text in [vm, guest_config("microvm", &[])] {
+        crate::config::Config::parse(&text, std::path::Path::new("guest.toml")).unwrap();
+    }
+}
+
+#[test]
+fn destroy_names_the_agents_of_the_hosts_worker_only() {
+    let answer = json!({"workers": [
+        {"id": "w1", "name": "lab", "result": {"agents": [
+            {"title": "Fix the build", "provider": "claude"},
+            {"title": " ", "provider": "codex"}]}},
+        {"id": "w2", "name": "mac", "result": {"agents": [{"title": "Other"}]}},
+        {"id": "w3", "name": "down", "error": "timed out"},
+    ]});
+    assert_eq!(agent_titles(&answer, "w1"), ["Fix the build", "codex"]);
+    assert!(agent_titles(&answer, "w3").is_empty());
+    assert!(agent_titles(&answer, "w9").is_empty());
+}
+
+#[test]
+fn a_host_lists_its_provisioners_state_and_its_workers_link() {
+    let made = made::Made {
+        kind: "microvm".into(),
+        cpus: 2,
+        memory: "2g".into(),
+        disk: "20G".into(),
+        tags: Vec::new(),
+        worker_id: Some("w1".into()),
+        created_ms: 1,
+    };
+    let info = HostInfo {
+        status: Status::Running,
+        cpus: 2,
+        memory: 2 << 30,
+        disk: 20 << 30,
+        disk_used: 5 << 20,
+        image: "sha256:x".into(),
+        enrolled: true,
+    };
+    let workers = vec![ProvisionedWorker {
+        id: "w1".into(),
+        name: "lab".into(),
+        linked: true,
+    }];
+    let listed = entry("lab", &made, Some(&info), &workers, false);
+    assert_eq!((listed.state.as_str(), listed.linked), ("running", true));
+    assert_eq!(listed.disk_used, 5 << 20);
+    let gone = entry("lab", &made, None, &[], false);
+    assert_eq!((gone.state.as_str(), gone.linked), ("missing", false));
+    assert_eq!(gone.memory, 2 << 30);
+    assert_eq!(
+        entry("lab", &made, Some(&info), &workers, true).state,
+        "busy"
+    );
+}
+
+#[test]
+fn a_hosts_sizes_default_to_vms_and_are_checked() {
+    let vms = VmSettings::default();
+    let none = vendetta_protocol::rpc::hosts::VmSize::default();
+    assert_eq!(sizes(&vms, &none).unwrap(), (2, "2g".into(), "20G".into()));
+    let small = vendetta_protocol::rpc::hosts::VmSize {
+        disk: Some("1G".into()),
+        ..Default::default()
+    };
+    assert!(sizes(&vms, &small).is_err());
+}

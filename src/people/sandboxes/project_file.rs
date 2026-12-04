@@ -31,7 +31,7 @@ pub(crate) fn sandbox_in(links: &Links, folder: &str) -> Option<Arc<Link>> {
 /// A sandbox's clone as agents' folders name it: canonical here, or as it
 /// is for a host's, whose clone is there only.
 fn root(sandbox: &super::Sandbox) -> Option<std::path::PathBuf> {
-    if sandbox.remote() {
+    if !sandbox.mounts() {
         return Some(sandbox.clone.clone());
     }
     std::fs::canonicalize(&sandbox.clone).ok()

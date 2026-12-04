@@ -1,10 +1,25 @@
 //! Hosts a worker makes as VMs, and the VM sandbox runtimes (Forgejo #59-#62,
-//! docs/dev/plans/vms.md). Track D registers each in its group's `schemas()`
-//! and docs/protocol.md once the worker serves it; until then these are the
-//! shapes the tracks code against.
+//! docs/hosts.md). `coordinator_invite_for`, `coordinator_provisioned`, and
+//! `coordinator_remove_provisioned` are a worker's calls on its coordinator
+//! link, never control methods.
 
 use super::{people::JobStarted, request};
+use crate::schema::{Typed, typed};
 use serde::{Deserialize, Serialize};
+
+/// This group's typed methods, as `crate::schema::typed::<T>()`.
+pub(crate) fn schemas() -> Vec<Typed> {
+    vec![
+        typed::<SandboxRuntimes>(),
+        typed::<HostOptions>(),
+        typed::<HostList>(),
+        typed::<HostCreate>(),
+        typed::<HostStart>(),
+        typed::<HostStop>(),
+        typed::<HostUpdate>(),
+        typed::<HostDestroy>(),
+    ]
+}
 
 /// A host made while agents of its worker run.
 pub const HOST_BUSY: &str = "host_busy";
@@ -25,6 +40,12 @@ pub struct VmSize {
     /// The OS disk's most, thin: `"40G"`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disk: Option<String>,
+}
+
+impl VmSize {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// The VM folder's bytes: allocated, the budget, and what is left for new
@@ -184,3 +205,33 @@ pub struct CoordinatorInviteFor {
 }
 
 request!(CoordinatorInviteFor = "coordinator_invite_for" => super::coordinator::Invitation);
+
+/// The workers this one made, as the coordinator knows them: asked over the
+/// link, answered for the asking worker's own only.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CoordinatorProvisioned {}
+
+request!(CoordinatorProvisioned = "coordinator_provisioned" => ProvisionedWorkers);
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ProvisionedWorkers {
+    pub workers: Vec<ProvisionedWorker>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ProvisionedWorker {
+    pub id: String,
+    pub name: String,
+    pub linked: bool,
+}
+
+/// Removes a worker the asking worker made, as `coordinator remove` does:
+/// refused for any other.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CoordinatorRemoveProvisioned {
+    pub id: String,
+}
+
+request!(CoordinatorRemoveProvisioned = "coordinator_remove_provisioned" => super::control::Done);

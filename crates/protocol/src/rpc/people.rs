@@ -113,6 +113,12 @@ pub enum JobKind {
     ProjectRemove,
     SandboxRecreate,
     SandboxesUpdate,
+    /// A host made, started, stopped, updated, or destroyed (`host_*`).
+    HostCreate,
+    HostStart,
+    HostStop,
+    HostUpdate,
+    HostDestroy,
 }
 
 #[derive(
@@ -306,6 +312,9 @@ pub struct SandboxProject {
     /// The host it runs on; none for this host.
     #[serde(rename = "host")]
     pub on_host: Option<String>,
+    /// Its provisioner: `docker`, `podman`, `vm`, or `microvm`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub runtime: String,
     /// Its branches not yet fetched into `repo`.
     pub unfetched: Vec<String>,
     pub shares: Vec<ProjectShare>,
@@ -401,6 +410,14 @@ pub struct SandboxProjectCreate {
     /// A clone's name, when `from` names none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// Its provisioner, as `sandbox_runtimes` lists them (`podman`, `vm`,
+    /// `microvm`); `[sandboxes] runtime` when omitted. Kept for good.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<String>,
+    /// A VM runtime's sizes; each left out takes `[vms]`'s. Its `memory`
+    /// wins over `memory`.
+    #[serde(default, skip_serializing_if = "super::hosts::VmSize::is_empty")]
+    pub size: super::hosts::VmSize,
 }
 
 request!(SandboxProjectCreate = "sandbox_project_create" => JobStarted);
@@ -1280,6 +1297,9 @@ pub struct SandboxEntry {
     pub on_host: Option<String>,
     /// A sandbox of a host's own Vendetta, whose image reads current.
     pub attached: bool,
+    /// Its provisioner on its host: `docker`, `podman`, `vm`, or `microvm`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub runtime: String,
     /// `linux` for every sandbox.
     pub os: String,
     /// The owner's tags, which project files select places by.

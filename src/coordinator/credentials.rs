@@ -186,6 +186,13 @@ pub fn serve(
                 .into_iter()
                 .map(|worker| worker.id)
                 .collect();
+            // A worker on a host another made is never sealed one: an
+            // approval re-wrapping its key is refused.
+            for holder in put.credential.keys.keys() {
+                coordinator
+                    .registry
+                    .refuse_provisioned(holder, "gets no synced credential")?;
+            }
             let job = format!("refresh:{name}");
             let version = credentials.put(from, put.credential, &enrolled, || {
                 match &put.lease {

@@ -64,6 +64,7 @@ libc.workspace = true
 vendetta-harness = { path = "crates/harness" }
 vendetta-terminal = { path = "crates/terminal" }
 vendetta-provision = { path = "crates/provision" }
+vendetta-vm = { path = "crates/vm" }
 vendetta-media = { path = "crates/media" }
 vendetta-kit = { path = "crates/kit" }
 vendetta-link = { path = "crates/link" }

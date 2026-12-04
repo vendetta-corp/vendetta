@@ -31,6 +31,20 @@ pub enum Source {
     Clone { url: String, name: Option<String> },
 }
 
+/// Where a project's sandbox runs and its sizes; each left out takes the
+/// configuration's.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Placement {
+    pub memory: Option<String>,
+    /// The SSH host it runs on, else this host.
+    pub on_host: Option<String>,
+    /// Its provisioner: `docker`, `podman`, `vm`, `microvm`.
+    pub runtime: Option<String>,
+    /// A VM's vCPUs and OS disk.
+    pub cpus: Option<u32>,
+    pub disk: Option<String>,
+}
+
 /// A request, checked and resolved: the name and repository it makes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Plan {
@@ -43,6 +57,10 @@ pub struct Plan {
     pub memory: Option<String>,
     /// The host it runs on, else this host.
     pub on_host: Option<String>,
+    /// Its provisioner, as recorded: `[sandboxes] runtime` when none was given.
+    pub runtime: Option<String>,
+    pub cpus: Option<u32>,
+    pub disk: Option<String>,
 }
 
 /// This person's home: a person's own folder under the admin's, else `HOME`.
@@ -148,10 +166,16 @@ pub fn resolve(
     config: Option<PathBuf>,
     source: Source,
     make_git: bool,
-    memory: Option<String>,
     remote: bool,
-    on_host: Option<String>,
+    placement: Placement,
 ) -> Result<Plan> {
+    let Placement {
+        memory,
+        on_host,
+        runtime,
+        cpus,
+        disk,
+    } = placement;
     ensure!(
         std::env::var_os(super::INSIDE_ENV).is_none(),
         "sandbox_unsupported: a sandbox has no sandbox projects of its own"
@@ -251,6 +275,30 @@ pub fn resolve(
         );
     }
     let mut settings = config_loaded.sandboxes.clone();
+    // A new project keeps the runtime it was made on, whatever the default
+    // becomes; a person's always run in the admin's Podman.
+    let runtime = match runtime {
+        Some(runtime) => Some(runtime),
+        None if config_loaded.person.is_none() && on_host.is_none() => {
+            Some(settings.runtime.clone())
+        }
+        None => None,
+    };
+    ensure!(
+        runtime.as_deref() != Some(super::NO_RUNTIME),
+        "sandbox_unsupported: this worker runs no sandboxes ([sandboxes] runtime = \"none\")"
+    );
+    let vm = runtime.as_deref().is_some_and(super::is_vm);
+    ensure!(
+        vm || (cpus.is_none() && disk.is_none()),
+        "--cpus and --disk size a VM sandbox: add it with --runtime vm or microvm"
+    );
+    super::validate_size(
+        &name,
+        cpus,
+        memory.as_deref().filter(|_| vm),
+        disk.as_deref(),
+    )?;
     settings.projects.insert(
         name.clone(),
         super::Project {
@@ -259,9 +307,15 @@ pub fn resolve(
             on_host: on_host.clone(),
             tags: Vec::new(),
             attached: None,
+            runtime: runtime.clone(),
+            cpus,
+            disk: disk.clone(),
         },
     );
     super::validate(&settings)?;
+    if let Some(runtime) = runtime.as_deref().filter(|_| vm) {
+        runs_here(&settings, runtime)?;
+    }
     let state = vendetta_protocol::state_directory();
     let taken = || {
         if typed == name {
@@ -298,7 +352,26 @@ pub fn resolve(
         make_git,
         memory,
         on_host,
+        runtime,
+        cpus,
+        disk,
     })
+}
+
+/// Refuses a VM runtime that cannot run VMs here, saying why.
+fn runs_here(settings: &super::Settings, runtime: &str) -> Result<()> {
+    let description = super::provisioner::Runtime::named(settings, runtime)
+        .and_then(|runtime| runtime.describe())
+        .map_err(|error| anyhow::anyhow!("sandbox_unavailable: {error:#}"))?;
+    if let Some(support) = description.vm.filter(|support| !support.available) {
+        bail!(
+            "sandbox_unavailable: {runtime} sandboxes cannot run here: {}",
+            support
+                .reason
+                .unwrap_or_else(|| "its provisioner says no".into())
+        );
+    }
+    Ok(())
 }
 
 fn step(name: &str, step: &str) {
@@ -442,6 +515,9 @@ pub fn create(config: Option<PathBuf>, plan: &Plan) -> Result<()> {
                         on_host: plan.on_host.clone(),
                         tags: Vec::new(),
                         clone: None,
+                        runtime: plan.runtime.clone(),
+                        cpus: plan.cpus,
+                        disk: plan.disk.clone(),
                     },
                 );
             }
@@ -460,7 +536,7 @@ pub fn create(config: Option<PathBuf>, plan: &Plan) -> Result<()> {
 }
 
 /// What a recorded project's create would be made again from, to finish it.
-pub fn recorded_source(name: &str) -> Result<(Source, Option<String>, Option<String>)> {
+pub fn recorded_source(name: &str) -> Result<(Source, Placement)> {
     let state = vendetta_protocol::state_directory();
     let entry = projects::read(&state)?
         .get(name)
@@ -481,7 +557,16 @@ pub fn recorded_source(name: &str) -> Result<(Source, Option<String>, Option<Str
             bail!("{name} is a host's own sandbox, attached here: its host makes it")
         }
     };
-    Ok((source, entry.memory, entry.on_host))
+    Ok((
+        source,
+        Placement {
+            memory: entry.memory,
+            on_host: entry.on_host,
+            runtime: entry.runtime,
+            cpus: entry.cpus,
+            disk: entry.disk,
+        },
+    ))
 }
 
 /// Recorded projects whose create was cut off, with no sandbox yet.
@@ -517,22 +602,28 @@ fn create_steps(config: Option<PathBuf>, plan: &Plan) -> Result<()> {
     let name = &plan.name;
     let context = Sandboxes::load(config)?;
     step(name, "image");
-    if !cli::image_current(&context)? {
-        cli::obtain(&context, None)?;
+    let sandbox = context.sandbox(name)?;
+    // A VM's is the `guest` image, through its runtime.
+    let images = context.images_for(&sandbox)?;
+    if !cli::image_current(&images)? {
+        cli::obtain(&images, None)?;
     }
     step(name, "clone");
     prepare(plan)?;
     // The Claude proxy's target for this sandbox: its folder, asked of the
     // admin over the link in an instance, and its socket waited for.
     step(name, "claude");
-    let sandbox = context.sandbox(name)?;
     cli::proxies_ready(&sandbox)?;
     step(name, "create");
     cli::ensure_created(&context, &sandbox)?;
     step(name, "restart");
     context.on(&sandbox)?.setup()?;
     step(name, "ready");
-    println!("{name} runs in a container: start agents in it as usual");
+    if super::is_vm(&sandbox.runtime) {
+        println!("{name} runs in a VM: start agents in it as usual");
+    } else {
+        println!("{name} runs in a container: start agents in it as usual");
+    }
     Ok(())
 }
 
@@ -617,6 +708,10 @@ pub fn removal(config: Option<PathBuf>, name: &str, delete_folder: bool) -> Resu
     match &sandbox.on_host {
         Some((on, _)) => lines.push(format!(
             "Its clone, the volume {} on the host {on}",
+            sandbox.clone_volume
+        )),
+        None if !sandbox.mounts() => lines.push(format!(
+            "Its clone, the volume {} in its VM",
             sandbox.clone_volume
         )),
         None => lines.push(format!("Its clone, {}", sandbox.clone.display())),
@@ -914,6 +1009,11 @@ pub fn listing(
                 agents: sandbox.map_or(0, |m| m.agents),
                 error: sandbox.and_then(|m| m.error.clone()),
                 on_host: entry.on_host.clone(),
+                runtime: sandbox
+                    .map(|m| m.runtime.clone())
+                    .filter(|runtime| !runtime.is_empty())
+                    .or_else(|| entry.runtime.clone())
+                    .unwrap_or_else(|| settings.runtime.clone()),
                 unfetched: super::Sandbox::new(&settings, &name, &state)
                     .ok()
                     .and_then(|sandbox| cli::unfetched(&sandbox).ok())
@@ -967,6 +1067,7 @@ mod tests {
                 on_host: None,
                 tags: Vec::new(),
                 attached: None,
+                ..Default::default()
             },
         );
         let sandbox = super::super::Sandbox::new(&settings, "groceries", &state).unwrap();

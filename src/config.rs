@@ -44,6 +44,9 @@ pub struct Config {
     /// SSH hosts sandboxes run on (`[hosts.NAME]`), given to `sandboxes`
     /// once parsed.
     pub(crate) hosts: std::collections::BTreeMap<String, crate::people::sandboxes::HostSettings>,
+    /// Both VM kinds, sandboxes and hosts (`[vms]`): given to `sandboxes`
+    /// once parsed, and to each VM provisioner call as its settings.
+    pub vms: vendetta_vm::settings::VmSettings,
     /// The people on this host: the admin's own display name.
     pub instances: Instances,
     /// This worker's person, when it is a person's: written by the admin.
@@ -115,6 +118,7 @@ impl Default for Config {
             launch: crate::agents::terminal::Settings::default(),
             sandboxes: crate::people::sandboxes::Settings::default(),
             hosts: std::collections::BTreeMap::new(),
+            vms: vendetta_vm::settings::VmSettings::default(),
             instances: Instances::default(),
             person: None,
             people: crate::people::person::Limits::default(),
@@ -176,6 +180,8 @@ impl Config {
         let mut config: Self =
             toml::from_str(raw).with_context(|| format!("Parse {}", path.display()))?;
         config.sandboxes.hosts = config.hosts.clone();
+        crate::people::sandboxes::validate_vms(&config.vms)?;
+        config.sandboxes.vms = config.vms.clone();
         ensure!(
             config.schedules.keep_finished <= 1000,
             "schedules.keep_finished must be 0..1000"
