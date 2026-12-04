@@ -151,7 +151,12 @@ def credentials(path, token, expires_ms):
 def plugin_pid(worker_pid):
     """The supervised proxy among the worker's children."""
     for task in Path(f'/proc/{worker_pid}/task').iterdir():
-        for child in (task / 'children').read_text().split():
+        # A thread may end while its siblings are read.
+        try:
+            listed = (task / 'children').read_text().split()
+        except FileNotFoundError:
+            continue
+        for child in listed:
             try:
                 if Path(f'/proc/{child}/exe').resolve() == PLUGIN.resolve():
                     return int(child)

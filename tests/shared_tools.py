@@ -196,7 +196,12 @@ def children(pid):
     """The names of `pid`'s child processes."""
     names = []
     for task in Path(f'/proc/{pid}/task').iterdir():
-        for child in (task / 'children').read_text().split():
+        # A thread may end while its siblings are read.
+        try:
+            listed = (task / 'children').read_text().split()
+        except FileNotFoundError:
+            continue
+        for child in listed:
             with contextlib.suppress(OSError):
                 names.append(Path(f'/proc/{child}/comm').read_text().strip())
     return names
