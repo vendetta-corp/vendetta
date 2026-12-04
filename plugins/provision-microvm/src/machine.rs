@@ -63,6 +63,12 @@ pub struct Machine {
     /// Its worker joined the coordinator (a host's).
     #[serde(default)]
     pub enrolled: bool,
+    /// The VMM and passt `boot` runs: what `[vms]` named, or `PATH` gave, at
+    /// the last start; `PATH`'s when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hypervisor: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub passt: Option<PathBuf>,
 }
 
 impl Machine {

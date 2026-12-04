@@ -191,6 +191,9 @@ systemd user unit `vendetta-microvm@NAME.service` with its passt). Both:
   # memory = "2g"
   # disk = "20G"            # each VM's OS disk, thin
   # libvirt = "qemu:///session"
+  # cloud_hypervisor = "/opt/ch/cloud-hypervisor"  # micro VMs' programs when not on PATH
+  # ch_remote = "/opt/ch/ch-remote"
+  # passt = "/usr/bin/passt"
   ```
 
   The provisioner gets `[vms]` as `settings` on every call. Per project: `--cpus`,
@@ -472,7 +475,8 @@ tracks that call it.
     (`ssh_hosts::heads`), with no VM case (#115).
   - A host's seed is rewritten without its enrollment once `hosts` sees
     `/var/lib/vendetta/enrolled`; the record never holds the code.
-  - The VMM and passt are found on `PATH` only; naming them in `[vms]` is #111.
+  - `[vms] cloud_hypervisor`, `ch_remote`, and `passt` name the programs when they are
+    not on `PATH` (#111); a VM's record keeps what its last start used, which `boot` runs.
 
 ### D. Core
 

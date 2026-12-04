@@ -197,6 +197,8 @@ impl Vms<'_> {
                 runtime: self.tools.runtime.join(&name),
                 seed,
                 enrolled: false,
+                hypervisor: None,
+                passt: None,
             }
             .write(&self.layout, &name)
         })();

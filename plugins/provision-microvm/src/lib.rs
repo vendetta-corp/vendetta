@@ -35,7 +35,7 @@ use vendetta_vm::{
     image::{self, Base, Images},
     layout::Layout,
     seed::{self, Seed, SeedVolume},
-    settings::{VmSettings, bytes},
+    settings::{VmSettings, bytes, program},
     support, volume,
 };
 
@@ -71,21 +71,23 @@ pub struct Tools {
 }
 
 impl Tools {
-    pub fn find() -> Self {
-        let first = |names: &[&str]| {
-            names
-                .iter()
-                .find_map(|name| find_on_path(name))
-                .unwrap_or_else(|| PathBuf::from(names[0]))
-        };
+    /// The programs `[vms]` names, else those on `PATH`.
+    pub fn find(settings: &VmSettings) -> Self {
+        let first = |names: &[&str]| program(None, names);
         let runtime = std::env::var_os("XDG_RUNTIME_DIR")
             .map(PathBuf::from)
             // SAFETY: getuid has no failure mode.
             .unwrap_or_else(|| PathBuf::from(format!("/run/user/{}", unsafe { libc::getuid() })));
         Self {
-            hypervisor: first(&["cloud-hypervisor-static", "cloud-hypervisor"]),
-            ch_remote: first(&["ch-remote-static", "ch-remote"]),
-            passt: first(&["passt"]),
+            hypervisor: program(
+                settings.cloud_hypervisor.as_deref(),
+                &["cloud-hypervisor-static", "cloud-hypervisor"],
+            ),
+            ch_remote: program(
+                settings.ch_remote.as_deref(),
+                &["ch-remote-static", "ch-remote"],
+            ),
+            passt: program(settings.passt.as_deref(), &["passt"]),
             systemctl: first(&["systemctl"]),
             this: std::env::current_exe()
                 .unwrap_or_else(|_| PathBuf::from("vendetta-provision-microvm")),
@@ -127,27 +129,43 @@ impl Tools {
     }
 }
 
+/// The provisioner; `tools` are each call's `[vms]` and `PATH`'s unless set.
+#[derive(Default)]
 pub struct CloudHypervisor {
-    pub tools: Tools,
+    pub tools: Option<Tools>,
 }
 
-impl Default for CloudHypervisor {
-    fn default() -> Self {
-        Self {
-            tools: Tools::find(),
-        }
+impl CloudHypervisor {
+    fn with<T>(
+        &self,
+        settings: Option<&Value>,
+        deadline: Duration,
+        then: impl FnOnce(&Vms) -> Result<T>,
+    ) -> Result<T> {
+        let settings = VmSettings::from_call(settings)?;
+        let found;
+        let tools = match &self.tools {
+            Some(tools) => tools,
+            None => {
+                found = Tools::find(&settings);
+                &found
+            }
+        };
+        then(&Vms::new(tools, settings, deadline)?)
     }
 }
 
 impl Provisioner for CloudHypervisor {
     fn call(&self, call: Call) -> Result<Value> {
-        let vms = Vms::new(&self.tools, call.settings.as_ref(), call.deadline())?;
-        vms.call(call.request)
+        self.with(call.settings.as_ref(), call.deadline(), |vms| {
+            vms.call(call.request)
+        })
     }
 
     fn host(&self, call: HostCall) -> Result<Value> {
-        let vms = Vms::new(&self.tools, call.settings.as_ref(), call.deadline())?;
-        vms.host(call.request)
+        self.with(call.settings.as_ref(), call.deadline(), |vms| {
+            vms.host(call.request)
+        })
     }
 }
 
@@ -162,8 +180,7 @@ pub struct Vms<'a> {
 }
 
 impl<'a> Vms<'a> {
-    pub fn new(tools: &'a Tools, settings: Option<&Value>, deadline: Duration) -> Result<Self> {
-        let settings = VmSettings::from_call(settings)?;
+    pub fn new(tools: &'a Tools, settings: VmSettings, deadline: Duration) -> Result<Self> {
         let dir = settings.dir()?;
         Ok(Self {
             tools,
@@ -455,6 +472,8 @@ impl<'a> Vms<'a> {
                 runtime: self.tools.runtime.join(&name),
                 seed,
                 enrolled: false,
+                hypervisor: None,
+                passt: None,
             }
             .write(&self.layout, &name)
         })();
@@ -559,7 +578,16 @@ impl<'a> Vms<'a> {
     /// Writes the unit, starts it, and waits for the guest agent.
     pub fn start(&self, name: &str) -> Result<()> {
         let name = machine::valid_name(name)?;
-        let machine = Machine::read(&self.layout, name)?;
+        let mut machine = Machine::read(&self.layout, name)?;
+        // `boot` runs what this call's `[vms]` names.
+        let programs = (
+            Some(self.tools.hypervisor.clone()),
+            Some(self.tools.passt.clone()),
+        );
+        if (machine.hypervisor.clone(), machine.passt.clone()) != programs {
+            (machine.hypervisor, machine.passt) = programs;
+            machine.write(&self.layout, name)?;
+        }
         {
             let lock = self.budget.lock(&self.layout)?;
             self.budget.check(&lock, &self.layout, 0)?;

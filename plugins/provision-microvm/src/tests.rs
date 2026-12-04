@@ -92,6 +92,8 @@ fn machine(root: &Path, name: &str, kind: Kind) -> Machine {
             enroll: None,
         },
         enrolled: false,
+        hypervisor: None,
+        passt: None,
     }
 }
 
@@ -273,7 +275,7 @@ fn names_are_unit_instances_and_hostnames() {
 fn describe_says_no_binds_and_why_vms_cannot_run() {
     let folder = tempfile::tempdir().unwrap();
     let provisioner = CloudHypervisor {
-        tools: tools(folder.path()),
+        tools: Some(tools(folder.path())),
     };
     let described = call(&provisioner, folder.path(), Request::Describe).unwrap();
     assert_eq!(described["no_binds"], true);
@@ -286,7 +288,7 @@ fn describe_says_no_binds_and_why_vms_cannot_run() {
 fn images_never_move_and_binds_are_refused() {
     let folder = tempfile::tempdir().unwrap();
     let provisioner = CloudHypervisor {
-        tools: tools(folder.path()),
+        tools: Some(tools(folder.path())),
     };
     for request in [
         Request::SaveCommand {
@@ -331,7 +333,7 @@ fn exec_commands_run_this_program_as_the_image_user_or_root_on_a_host() {
         .mode();
     assert_eq!(mode & 0o777, 0o600);
     let provisioner = CloudHypervisor {
-        tools: tools(folder.path()),
+        tools: Some(tools(folder.path())),
     };
     let argv = call(
         &provisioner,
@@ -408,7 +410,7 @@ fn a_stopped_vm_is_disabled_and_its_sockets_removed() {
     )
     .unwrap();
     let provisioner = CloudHypervisor {
-        tools: tools(folder.path()),
+        tools: Some(tools(folder.path())),
     };
     call(
         &provisioner,
@@ -438,7 +440,7 @@ fn a_stopped_vm_is_disabled_and_its_sockets_removed() {
 fn sandbox_images_are_built_from_the_guest_stage() {
     let folder = tempfile::tempdir().unwrap();
     let provisioner = CloudHypervisor {
-        tools: tools(folder.path()),
+        tools: Some(tools(folder.path())),
     };
     let request = Request::BuildCommand {
         tag: "vendetta-sandbox:x".into(),
@@ -465,7 +467,7 @@ fn sandbox_images_are_built_from_the_guest_stage() {
 fn host_images_are_built_from_the_host_stage() {
     let folder = tempfile::tempdir().unwrap();
     let provisioner = CloudHypervisor {
-        tools: tools(folder.path()),
+        tools: Some(tools(folder.path())),
     };
     let settings = json!({"dir": folder.path().display().to_string(), "images": "/usr/bin/podman"});
     let argv = provisioner
@@ -483,4 +485,42 @@ fn host_images_are_built_from_the_host_stage() {
     let build = argv.iter().position(|arg| arg == "build").unwrap();
     assert_eq!(argv[build + 1..build + 3], ["--target", "host"]);
     assert_eq!(argv.last().unwrap(), "/ctx");
+}
+
+#[test]
+fn vms_names_the_vmm_and_passt_and_boot_runs_what_the_last_start_named() {
+    let settings = vendetta_vm::settings::VmSettings::from_call(Some(&json!({
+        "cloud_hypervisor": "/opt/ch/cloud-hypervisor",
+        "ch_remote": "/opt/ch/ch-remote",
+        "passt": "/opt/passt/passt",
+    })))
+    .unwrap();
+    let found = Tools::find(&settings);
+    assert_eq!(found.hypervisor, PathBuf::from("/opt/ch/cloud-hypervisor"));
+    assert_eq!(found.ch_remote, PathBuf::from("/opt/ch/ch-remote"));
+    assert_eq!(found.passt, PathBuf::from("/opt/passt/passt"));
+    // A named program that is missing is what describe reports.
+    let reason = found.support().reason.unwrap_or_default();
+    assert!(
+        reason.contains("/opt/ch/cloud-hypervisor") || reason.contains("kvm"),
+        "{reason}"
+    );
+    let mut record = machine(Path::new("/vms"), "sand", Kind::Sandbox);
+    record.hypervisor = Some("/opt/ch/cloud-hypervisor".into());
+    record.passt = Some("/opt/passt/passt".into());
+    assert_eq!(
+        crate::cli::programs(&record),
+        (
+            PathBuf::from("/opt/ch/cloud-hypervisor"),
+            PathBuf::from("/opt/passt/passt")
+        )
+    );
+    let text = serde_json::to_string(&record).unwrap();
+    record.hypervisor = None;
+    assert!(
+        !serde_json::to_string(&record)
+            .unwrap()
+            .contains("hypervisor\"")
+    );
+    assert!(text.contains("/opt/passt/passt"));
 }

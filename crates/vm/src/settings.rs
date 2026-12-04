@@ -21,6 +21,14 @@ pub struct VmSettings {
     /// Each VM's OS disk's most, thin.
     pub disk: String,
     pub libvirt: String,
+    /// Programs a micro VM runs, when not found on `PATH`: their paths, `~`
+    /// the home folder.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cloud_hypervisor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ch_remote: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub passt: Option<String>,
 }
 
 impl Default for VmSettings {
@@ -34,6 +42,9 @@ impl Default for VmSettings {
             memory: "2g".into(),
             disk: "20G".into(),
             libvirt: "qemu:///session".into(),
+            cloud_hypervisor: None,
+            ch_remote: None,
+            passt: None,
         }
     }
 }
@@ -48,13 +59,32 @@ impl VmSettings {
     }
 
     pub fn dir(&self) -> Result<PathBuf> {
-        match self.dir.strip_prefix("~/") {
-            Some(rest) => {
-                let home = std::env::var_os("HOME").context("No HOME")?;
-                Ok(PathBuf::from(home).join(rest))
-            }
-            None => Ok(PathBuf::from(&self.dir)),
+        expand(&self.dir)
+    }
+}
+
+/// A program: the path `named` when set, else the first of `names` on
+/// `PATH`, else the first name, for a probe to report missing.
+pub fn program(named: Option<&str>, names: &[&str]) -> PathBuf {
+    if let Some(named) = named.filter(|named| !named.trim().is_empty())
+        && let Ok(path) = expand(named.trim())
+    {
+        return path;
+    }
+    names
+        .iter()
+        .find_map(|name| vendetta_provision::find_on_path(name))
+        .unwrap_or_else(|| PathBuf::from(names.first().copied().unwrap_or_default()))
+}
+
+/// `~/` as the home folder.
+fn expand(path: &str) -> Result<PathBuf> {
+    match path.strip_prefix("~/") {
+        Some(rest) => {
+            let home = std::env::var_os("HOME").context("No HOME")?;
+            Ok(PathBuf::from(home).join(rest))
         }
+        None => Ok(PathBuf::from(path)),
     }
 }
 
@@ -102,6 +132,16 @@ mod tests {
         assert_eq!(VmSettings::from_call(None).unwrap(), VmSettings::default());
         let some = serde_json::json!({"budget": "12G"});
         assert_eq!(VmSettings::from_call(Some(&some)).unwrap().budget, "12G");
+        let named = serde_json::json!({"passt": "/opt/passt/passt"});
+        let named = VmSettings::from_call(Some(&named)).unwrap();
+        assert_eq!(
+            program(named.passt.as_deref(), &["passt"]),
+            PathBuf::from("/opt/passt/passt")
+        );
+        assert_eq!(
+            program(None, &["vendetta-no-such-program"]),
+            PathBuf::from("vendetta-no-such-program")
+        );
         let typo = serde_json::json!({"budjet": "12G"});
         assert!(VmSettings::from_call(Some(&typo)).is_err());
     }
