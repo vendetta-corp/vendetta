@@ -402,7 +402,7 @@ fn observed_turns_alert_once_after_the_hold_unless_a_hook_did() {
         &listing(&[("a", "idle", false, ""), ("b", "idle", false, "")]),
         start + HOLD / 2,
     );
-    transitions.alerted(Some(chat_link("conversation-a")), start + HOLD / 2);
+    transitions.alerted(Some(chat_link("conversation-a")), start + HOLD / 2, 0);
     assert_eq!(
         kinds(transitions.due(start + HOLD)),
         [("b".to_owned(), Activity::Completed as u8)]
@@ -411,6 +411,39 @@ fn observed_turns_alert_once_after_the_hold_unless_a_hook_did() {
         transitions.due(start + HOLD * 2).is_empty(),
         "a's hook alert won"
     );
+}
+
+/// The repeat window counts when events happened: a notifier behind takes
+/// two questions asked seconds apart in one go, and both alert; the same
+/// question its hook already told does not.
+#[test]
+fn questions_apart_in_time_alert_though_seen_together() {
+    let start = Instant::now();
+    let mut transitions = Transitions::default();
+    let asking = |state: &str, question: bool, at_ms: i64| {
+        let mut agents = listing(&[("a", state, question, "")]);
+        agents[0]["updated_ms"] = at_ms.into();
+        agents
+    };
+    let repeat = REPEAT.as_millis() as i64;
+    transitions.observe(&asking("idle", false, 1_000), start);
+    // Behind: the first question, the idle after it, and a second one long
+    // after, all seen at once.
+    transitions.observe(&asking("input", true, 2_000), start);
+    transitions.observe(&asking("idle", false, 3_000), start);
+    transitions.observe(&asking("input", true, 2_000 + repeat + 1), start);
+    assert_eq!(
+        kinds(transitions.due(start + HOLD)),
+        [
+            ("a".to_owned(), Activity::Input as u8),
+            ("a".to_owned(), Activity::Input as u8)
+        ]
+    );
+    // Its hook told this one already: no second alert.
+    transitions.alerted(Some(chat_link("conversation-a")), start + HOLD, 9_000);
+    transitions.observe(&asking("idle", false, 9_010), start + HOLD);
+    transitions.observe(&asking("input", true, 9_020), start + HOLD);
+    assert!(transitions.due(start + HOLD * 2).is_empty());
 }
 
 #[test]
