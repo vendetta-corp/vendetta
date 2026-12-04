@@ -1606,7 +1606,10 @@ pub fn open_with(
                 ensure!(!harness.fail_input, "paste receipt lost");
                 if let Some(dialog) = harness.dialog_on_input.take() {
                     harness.dialog = Some(dialog);
-                    harness.agents[0]["state"] = json!("input");
+                    // A Mod tells of it, reading `input`; Codex's state never knows.
+                    if harness.agents[0]["provider"] != "codex" {
+                        harness.agents[0]["state"] = json!("input");
+                    }
                     return Ok(
                         json!({"id":args["id"],"submitted":false,"rejected":true,"reason":"terminal_prompt"}),
                     );
