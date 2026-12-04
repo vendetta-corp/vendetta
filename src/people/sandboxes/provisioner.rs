@@ -55,6 +55,11 @@ impl From<vendetta_provision::Container> for Container {
 /// worker's heartbeat limit, except image builds, which the CLI runs.
 pub const DEADLINE: Duration = Duration::from_secs(30);
 
+/// How long stopping a container may take: the runtime's own grace of
+/// 10 s before it kills, and on a loaded host a runtime whose lock other
+/// calls hold. Only the CLI and its jobs stop one.
+const STOP_DEADLINE: Duration = Duration::from_secs(90);
+
 /// How long making a container may take: only the CLI makes one, and a
 /// rootless runtime's first container of an image maps all its files first
 /// (about 35 s for the sandbox image on a small host).
@@ -341,9 +346,14 @@ impl Runtime {
     }
 
     pub fn stop(&self, container: &str) -> Result<()> {
-        self.unit(Request::Stop {
-            name: container.into(),
-        })
+        self.driver
+            .call::<serde_json::Value>(
+                Request::Stop {
+                    name: container.into(),
+                },
+                STOP_DEADLINE,
+            )
+            .map(drop)
     }
 
     pub fn remove(&self, container: &str, force: bool) -> Result<()> {
