@@ -30,8 +30,8 @@ docs/dev/sandboxes.md and docs/dev/coordinator.md. The design is docs/dev/plans/
   shows the host linked, within `LINK_WAIT` (`VENDETTA_TEST_HOST_LINK_MS`); a timeout
   leaves the VM up.
 - A provisioned worker is contained: `seal_keys` leaves it out, `credential_put` refuses
-  a holder key of its, `lease_acquire` and `coordinator_invite_for` refuse it
-  (`provisioned_host`). Only its parent invites, lists, and removes it.
+  a holder key of its, `coordinator_invite_for` refuses it (`provisioned_host`), and
+  `lease_acquire` answers it the holder, granting nothing, so its plugins read standby. Only its parent invites, lists, and removes it.
 - Destroy is refused while any agent of its worker runs (`host_busy`, naming them, read
   through the fleet), then removes it from the coordinator, the VM, and the record.
 - A host's seeded config: `[claude] login = "coordinator"`, its tags, and for `microvm`
