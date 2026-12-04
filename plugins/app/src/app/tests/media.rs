@@ -465,8 +465,7 @@ fn a_video_that_cannot_play_is_converted_and_follows_its_reply() {
     )
     .unwrap();
     fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    *super::super::convert::TEST_CONVERTER.lock().unwrap() =
-        Some(Box::leak(script.into_boxed_path()));
+    super::super::convert::TEST_CONVERTER.set(Some(Box::leak(script.into_boxed_path())));
     let clip = files.path().join("clip.webm");
     let bad = files.path().join("bad.mkv");
     fs::write(&clip, b"webm bytes").unwrap();

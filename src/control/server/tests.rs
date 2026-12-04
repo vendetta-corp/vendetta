@@ -703,13 +703,17 @@ fn alerts_are_listed_as_they_are_set_fire_and_are_cancelled() {
         json!({"id": timer["id"]})
     );
     assert_eq!(event(), Some(Event::Alerts));
+    // The most recently changed first. "Back to work" fires 3 s after it
+    // was set, which on a slow machine is before or after "Watcher" ends.
+    let mut ended = listed();
+    assert_eq!(ended.remove(0), ("Rest over".into(), "cancelled".into()));
+    ended.sort();
     assert_eq!(
-        listed(),
+        ended,
         [
-            ("Rest over".into(), "cancelled".into()),
             ("Back to work".into(), "fired".into()),
-            ("Watcher".into(), "cancelled".into()),
             ("Next set".into(), "fired".into()),
+            ("Watcher".into(), "cancelled".into()),
         ]
     );
     for (id, refusal) in [

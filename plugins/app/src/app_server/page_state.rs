@@ -21,10 +21,13 @@ struct Followed {
     connections: HashSet<u64>,
     /// The value followers last got, or read when the first followed it.
     last: Value,
-    /// Its file's modification time when last read, where inotify is not.
-    #[cfg_attr(target_os = "linux", allow(dead_code))]
-    stamp: Option<std::time::SystemTime>,
+    /// Its file's stamp when last seen, where inotify is not.
+    stamp: Option<Stamp>,
 }
+
+/// A state file's modification time, inode, and size: an agent's rename
+/// changes the inode even within the clock's granularity.
+type Stamp = (std::time::SystemTime, u64, u64);
 
 #[derive(Default)]
 pub(super) struct Following {
@@ -62,10 +65,42 @@ fn send(shared: &Shared, connections: impl IntoIterator<Item = u64>, page: &str,
     }
 }
 
-fn stamp(directory: &Path, page: &str) -> Option<std::time::SystemTime> {
-    std::fs::symlink_metadata(directory.join(format!("{page}.state.json")))
-        .and_then(|m| m.modified())
-        .ok()
+fn stamp(directory: &Path, page: &str) -> Option<Stamp> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = std::fs::symlink_metadata(directory.join(format!("{page}.state.json"))).ok()?;
+    Some((metadata.modified().ok()?, metadata.ino(), metadata.len()))
+}
+
+/// Marks each followed page whose file's stamp changed dirty, the stamp
+/// taken now: the next look compares with it, so a change settles once.
+fn poll(shared: &Shared, directory: &Path, now: Instant) {
+    let mut following = shared.page_state.lock();
+    let Following { pages, dirty } = &mut *following;
+    for (page, followed) in pages.iter_mut() {
+        let stamp = stamp(directory, page);
+        if stamp != followed.stamp {
+            followed.stamp = stamp;
+            dirty.insert(page.clone(), now);
+        }
+    }
+}
+
+#[cfg(test)]
+pub(super) static POLLED: Mutex<Vec<std::path::PathBuf>> = Mutex::new(Vec::new());
+
+/// The folder's watch; none where tests read its files' times instead, as
+/// where inotify is not.
+fn watcher(directory: &Path) -> Option<sys::Watcher> {
+    #[cfg(test)]
+    if POLLED
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|polled| polled == directory)
+    {
+        return None;
+    }
+    sys::Watcher::new(directory)
 }
 
 /// `watch {blob}`: follows the page on `connection`; its name and value.
@@ -230,7 +265,7 @@ pub(super) fn start(shared: Arc<Shared>) -> Result<()> {
                 }
                 let directory = shared.hub.lock().pages.clone();
                 if watcher.as_ref().is_none_or(|w| !w.watches(&directory)) {
-                    watcher = sys::Watcher::new(&directory);
+                    watcher = self::watcher(&directory);
                 }
                 let wait = if shared.page_state.lock().dirty.is_empty() {
                     TICK
@@ -246,18 +281,7 @@ pub(super) fn start(shared: Arc<Shared>) -> Result<()> {
                     None => {
                         // No watch: the followed files' times, once a tick.
                         thread::sleep(wait);
-                        let pages: Vec<(String, Option<std::time::SystemTime>)> = shared
-                            .page_state
-                            .lock()
-                            .pages
-                            .iter()
-                            .map(|(page, f)| (page.clone(), f.stamp))
-                            .collect();
-                        for (page, before) in pages {
-                            if stamp(&directory, &page) != before {
-                                changed(&shared, &format!("{page}.state.json"), Instant::now());
-                            }
-                        }
+                        poll(&shared, &directory, Instant::now());
                     }
                 }
                 settle(&shared, &directory, Instant::now());

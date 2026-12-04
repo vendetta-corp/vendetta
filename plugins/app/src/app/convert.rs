@@ -28,6 +28,8 @@ struct Job {
     anchor: String,
     path: PathBuf,
     quiet: bool,
+    /// The ffmpeg found when it was put in line.
+    ffmpeg: &'static Path,
 }
 
 static QUEUE: OnceLock<StdMutex<Option<SyncSender<Job>>>> = OnceLock::new();
@@ -45,14 +47,15 @@ pub(super) fn enqueue(
     if size > MAX_INPUT_BYTES {
         return Err(Refusal::TooLarge);
     }
-    if converter().is_none() {
+    let Some(ffmpeg) = converter() else {
         return Err(Refusal::NoConverter);
-    }
+    };
     let job = Job {
         topic: topic.map(str::to_owned),
         anchor: anchor.to_owned(),
         path: path.to_owned(),
         quiet,
+        ffmpeg,
     };
     let mut queue = QUEUE
         .get_or_init(|| StdMutex::new(None))
@@ -105,13 +108,17 @@ fn start(hub: Arc<Hub>) -> SyncSender<Job> {
     sender
 }
 
-/// The converter tests run in its place; none by default.
 #[cfg(test)]
-pub(crate) static TEST_CONVERTER: StdMutex<Option<&'static Path>> = StdMutex::new(None);
+thread_local! {
+    /// The converter a test runs in its place, its thread's alone, since
+    /// `cargo test` runs tests side by side in one process; none by default.
+    pub(crate) static TEST_CONVERTER: std::cell::Cell<Option<&'static Path>> =
+        const { std::cell::Cell::new(None) };
+}
 
 #[cfg(test)]
 fn converter() -> Option<&'static Path> {
-    *TEST_CONVERTER.lock().unwrap()
+    TEST_CONVERTER.get()
 }
 
 /// The ffmpeg on PATH, looked up once.
@@ -160,7 +167,7 @@ fn run(hub: &Arc<Hub>, job: &Job) {
 
 /// Converts and keeps the video, recorded as the reply's: its blob.
 fn convert(hub: &Arc<Hub>, job: &Job) -> std::result::Result<wire::BlobRef, String> {
-    let ffmpeg = converter().ok_or("ffmpeg is not installed")?;
+    let ffmpeg = job.ffmpeg;
     let metadata = fs::symlink_metadata(&job.path).map_err(|_| "the file is gone".to_owned())?;
     if !metadata.is_file() || metadata.len() > MAX_INPUT_BYTES {
         return Err("it is not a regular file of at most 2 GiB".into());
