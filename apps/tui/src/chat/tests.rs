@@ -1110,6 +1110,68 @@ fn naming_a_person_of_a_shared_chat_writes_a_note_for_its_people() {
 }
 
 #[test]
+fn an_open_message_menu_follows_its_message_and_closes_once_it_is_gone() {
+    use vendetta_app_wire::Receipt;
+    use vendetta_kit::models::Delivery;
+    let mut view = view(&fixture("sync.json")[..1]);
+    view.open_chat("t1");
+    view.model.apply(Incoming::Link(Link::Waiting(5.0)));
+    press(&mut view, KeyCode::Enter);
+    typed(&mut view, "plant the beans");
+    press(&mut view, KeyCode::Enter);
+    let failed = view.model.chat.list("t1").last().unwrap().clone();
+    assert_eq!(failed.delivery, Some(Delivery::Failed));
+    view.menu = Some(actions::Menu {
+        message: failed.id.clone(),
+        entries: Vec::new(),
+        at: 0,
+    });
+    view.refresh_menu();
+    let labels = |view: &ChatView| -> Vec<String> {
+        view.menu
+            .as_ref()
+            .unwrap()
+            .entries
+            .iter()
+            .map(|e| e.label.clone())
+            .collect()
+    };
+    assert!(labels(&view).ends_with(&["Send again".to_owned(), "Discard".to_owned()]));
+    view.menu.as_mut().unwrap().at = labels(&view).len() - 1;
+    // What arrives changes the message: the menu offers what it offers now.
+    let held = view
+        .model
+        .chat
+        .state
+        .messages
+        .get_mut("t1")
+        .unwrap()
+        .last_mut()
+        .unwrap();
+    held.delivery = Some(Delivery::Accepted);
+    held.receipt = Some(Receipt::Waiting);
+    held.cancellable = true;
+    view.settle(Changed {
+        open: true,
+        ..Changed::default()
+    });
+    let now = labels(&view);
+    assert!(
+        now.ends_with(&["Cancel · it is never sent".to_owned()]),
+        "{now:?}"
+    );
+    assert!(!now.contains(&"Send again".to_owned()));
+    assert_eq!(view.menu.as_ref().unwrap().at, 0);
+    // Gone, as a discarded one: the menu closes rather than act on nothing.
+    view.model.chat.state.messages.get_mut("t1").unwrap().pop();
+    view.settle(Changed {
+        open: true,
+        ..Changed::default()
+    });
+    assert!(view.menu.is_none());
+}
+
+#[test]
 fn own_messages_offer_send_now_cancel_send_again_and_discard() {
     use vendetta_kit::models::{Delivery, Message};
     let own = |delivery: Delivery, extra: serde_json::Value| {

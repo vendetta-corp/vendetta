@@ -412,6 +412,9 @@ impl ChatView {
     /// with what changed; true when something changed to draw.
     fn settle(&mut self, changed: Changed) -> bool {
         self.flush();
+        if changed.any() {
+            self.refresh_menu();
+        }
         // A note arrives as a message: its draft goes, wherever it was typed.
         for topic in std::mem::take(&mut self.model.notes_sent) {
             if self.composer_topic.as_deref() == Some(topic.as_str()) {

@@ -122,7 +122,9 @@ Rust with tests, never into `apps/tui`; only drawing and keys are the chooser's 
   its reply, files, and mentions: the newest `SENDS_KEPT` sends keep their files (clipboard
   copies too) and mentions in memory (`resendable`); a refused one from before a restart
   names what the kit read from its references block (`Message::mentions`), files not
-  held offering only Discard. Discard on a failed one.
+  held offering only Discard. Discard on a failed one. An open menu follows its message:
+  each change from the link rebuilds its entries (`refresh_menu`, the highlighted one
+  kept), and it closes once the message is gone.
 - With nothing to connect to (the app plugin off, the worker down or starting, a
   refused pairing), Chats reads where to connect again every 5 s and on Ctrl+r,
   in the owner's words, never a refusal's codes.
