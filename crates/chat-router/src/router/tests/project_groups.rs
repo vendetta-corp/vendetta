@@ -609,6 +609,91 @@ fn a_sessions_group_merges_into_its_records() {
     assert_eq!(harness.lock().moved_chats.len(), 1);
 }
 
+/// A sandbox is its own project (owner, 2026-12-04). Its agents' chats that
+/// sat with a checkout of the same repository, once both carried that
+/// repository's id, move to the sandbox project's group once: the live ones,
+/// and the sandbox's ended ones with them. The host checkout's own chats stay,
+/// and its group's name-keyed one, from before records, merges whole.
+#[test]
+fn a_sandbox_projects_chats_leave_a_checkout_of_its_repository() {
+    let (_directory, harness, mut router) = grouped_fixture();
+    let sandboxed = |identity: &str, id: &str, name: &str| {
+        let mut agent = named_agent(id, "company", name, identity);
+        let inner = vendetta_protocol::conversation_key("", "claude", 0, "", identity);
+        agent["conversation_key"] =
+            json!(vendetta_protocol::sandbox_key("company", &inner).unwrap());
+        agent["sandbox"] = json!({"name": "company", "state": "running", "pid": 7,
+            "pane": "%1", "window": "@1", "session": "$0", "host_pane": null});
+        agent
+    };
+    let repo = "git:https://git.example.dev/a/company";
+    let own = "local:company:00ff";
+    // Before: a name-keyed group from before records, then the sandbox's
+    // agents and the host checkout's sharing the repository's group.
+    harness.lock().agents = vec![project_agent("company", "old")];
+    router.tick().unwrap();
+    harness.lock().agents = vec![
+        project_agent("company", "old"),
+        named_agent(repo, "web", "web", "host"),
+        sandboxed("ended", repo, "web"),
+        sandboxed("live", repo, "web"),
+    ];
+    router.tick().unwrap();
+    assert_eq!(
+        groups_of(&router),
+        [
+            Some("group-1".into()),
+            Some("group-2".into()),
+            Some("group-2".into()),
+            Some("group-2".into())
+        ]
+    );
+    // The sandbox's agents now carry its own project; one of them ended.
+    harness.lock().agents = vec![
+        sandboxed("old", own, "company"),
+        named_agent(repo, "web", "web", "host"),
+        sandboxed("live", own, "company"),
+    ];
+    // The old one's chat is a sandbox's too, as the host wrapped it.
+    router.state.topics[0].conversation_key = harness.lock().agents[0]["conversation_key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    router.tick().unwrap();
+    let groups = groups_of(&router);
+    let company = groups[0].clone();
+    assert_ne!(company, Some("group-1".into()));
+    assert_ne!(company, Some("group-2".into()));
+    assert_eq!(
+        groups,
+        [
+            company.clone(),
+            Some("group-2".into()),
+            company.clone(),
+            company.clone()
+        ]
+    );
+    assert!(
+        router
+            .state
+            .projects
+            .iter()
+            .all(|group| group.id.as_deref() != Some("group-1"))
+    );
+    assert!(
+        router
+            .state
+            .projects
+            .iter()
+            .any(|group| group.project == own && group.id == company)
+    );
+    // Settled: nothing moves again.
+    let moves = harness.lock().moved_chats.len();
+    router.tick().unwrap();
+    router.tick().unwrap();
+    assert_eq!(harness.lock().moved_chats.len(), moves);
+}
+
 /// A session's group holding agents of two records moves only their live
 /// chats, each to its record's group; an agent with no record stays.
 #[test]

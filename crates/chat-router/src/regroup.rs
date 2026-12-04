@@ -12,8 +12,11 @@ impl Router {
     /// session's name) whose live agents all belong to one other project
     /// merges into that project's group, its ended chats too, and goes; so
     /// does any group whose every chat is one moving to one other project;
-    /// otherwise only the live chats move. Chats, shared projects, sandboxes'
-    /// agents, and agents of a worker that keeps no records stay where they are.
+    /// otherwise only the live chats move, and a sandbox's ended chats there
+    /// follow its live ones leaving for one group: a sandbox is its own
+    /// project, whose chats once sat with a checkout of the same repository.
+    /// Chats, shared projects, and agents of a worker that keeps no records
+    /// stay where they are.
     pub(super) fn regroup_chats(&mut self, agents: &[Agent]) -> Result<()> {
         if !self.transport.capabilities().groups_projects {
             return Ok(());
@@ -35,7 +38,6 @@ impl Router {
                 continue;
             };
             let movable = agent.shared.is_none()
-                && agent.sandbox.is_none()
                 && !agent.project_id.is_empty()
                 && crate::project_key(agent) != vendetta_protocol::CHATS;
             let away = movable
@@ -80,16 +82,52 @@ impl Router {
                 self.move_chats(&from, &into, None)?;
                 continue;
             }
+            // Each group the live chats leave for, with theirs; a sandbox's
+            // ended chats here go where its live ones do, when all go to one.
+            let mut moving: BTreeMap<String, (BTreeSet<usize>, BTreeSet<&str>)> = BTreeMap::new();
+            let mut sandboxes: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
             for (index, agent) in leaving {
                 let Some(into) = self.project_group(agent)? else {
                     continue;
                 };
-                let thread = self.state.topics[index]
-                    .destination
-                    .as_ref()
-                    .and_then(|destination| destination.thread.clone());
-                if let Some(thread) = thread {
-                    self.move_chats(&from, &into, Some(&BTreeSet::from([thread])))?;
+                if let Some((sandbox, _)) =
+                    vendetta_protocol::sandbox_identity(&agent.conversation_key)
+                {
+                    sandboxes.entry(sandbox).or_default().insert(into.clone());
+                }
+                moving.entry(into).or_default().0.insert(index);
+            }
+            for (sandbox, into) in sandboxes {
+                if let [into] = Vec::from_iter(into).as_slice() {
+                    moving.entry(into.clone()).or_default().1.insert(sandbox);
+                }
+            }
+            let live: BTreeSet<&str> = agents
+                .iter()
+                .map(|agent| agent.conversation_key.as_str())
+                .collect();
+            for (into, (indexes, sandboxes)) in moving {
+                let threads: BTreeSet<String> = self
+                    .state
+                    .topics
+                    .iter()
+                    .enumerate()
+                    .filter(|(index, topic)| {
+                        indexes.contains(index)
+                            || !topic.deleted
+                                && !live.contains(topic.conversation_key.as_str())
+                                && vendetta_protocol::sandbox_identity(&topic.conversation_key)
+                                    .is_some_and(|(sandbox, _)| sandboxes.contains(sandbox))
+                    })
+                    .filter_map(|(_, topic)| {
+                        let destination = topic.destination.as_ref()?;
+                        (destination.group.as_deref() == Some(from.as_str()))
+                            .then(|| destination.thread.clone())
+                            .flatten()
+                    })
+                    .collect();
+                if !threads.is_empty() {
+                    self.move_chats(&from, &into, Some(&threads))?;
                 }
             }
         }

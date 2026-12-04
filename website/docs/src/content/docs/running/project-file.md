@@ -2,7 +2,7 @@
 title: "Project file"
 description: "A vendetta.toml at a project's root declares agents that always run, or run on demand, and schedules for that project."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/project-file.md"
-lastUpdated: 2026-12-03
+lastUpdated: 2026-12-04
 lead: false
 ---
 
@@ -178,8 +178,8 @@ again.
 
 ## Placement
 
-An agent runs on one place its project has a checkout on: this host, or a
-[sandbox](/running/sandboxes/) whose clone is of the same repository. With no `on`, that is the
+An agent runs on one place its project has a checkout on: this host, or, for a
+[sandbox](/running/sandboxes/) project, its sandbox. With no `on`, that is the
 project's default place (its sandbox for a sandbox project, else this host). `on`
 picks a place by `os` (`linux` or `macos`), `tag` (one of the place's
 [tags](/using/projects/#places)), or `place` (a name, `host` for this host); every key

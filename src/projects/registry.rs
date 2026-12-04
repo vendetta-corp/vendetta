@@ -191,7 +191,9 @@ fn observe_in(dir: &Path, cwd: &str, now: i64) -> Result<(Located, bool)> {
     let Some(root) = identity::root(path) else {
         return Ok((Located::chats(), false));
     };
-    let id = identity::id(&root, HOST);
+    // A sandbox's repository here is its sandbox's own project.
+    let id = crate::people::sandboxes::places::own_id_of_repository(&root.main_top())
+        .unwrap_or_else(|| identity::id(&root, HOST));
     let top = root.top.to_string_lossy().into_owned();
     let base = root
         .main_top()
@@ -441,9 +443,13 @@ fn named_elsewhere(id: &str) -> bool {
 }
 
 /// A record nothing points at: a `local:` project with no checkout left
-/// anywhere, which no place can clone (a `git:` one can, so it stays).
+/// anywhere, which no place can clone (a `git:` one, or a sandbox project
+/// with its origin, can, so it stays).
 fn unused(record: &ProjectRecord) -> bool {
-    !record.chats && record.id.starts_with("local:") && record.checkouts.is_empty()
+    !record.chats
+        && record.id.starts_with("local:")
+        && record.origin.is_none()
+        && record.checkouts.is_empty()
 }
 
 fn records_in(
@@ -615,6 +621,7 @@ fn merge_in(dir: &Path, place: &str, reported: &[ProjectRecord], now: i64) -> Re
                     name,
                     default_place: place.into(),
                     created_ms: now,
+                    origin: record.origin.clone(),
                     ..ProjectRecord::default()
                 });
                 make_room(saved);
@@ -627,6 +634,10 @@ fn merge_in(dir: &Path, place: &str, reported: &[ProjectRecord], now: i64) -> Re
             else {
                 continue;
             };
+            if record.origin.is_some() && known.origin != record.origin {
+                known.origin.clone_from(&record.origin);
+                changed = true;
+            }
             // A sandbox holds only its own project's clone: once it first
             // reports one, the project is a sandbox project, which runs
             // on its sandbox unless the owner picked another place since.
@@ -661,7 +672,14 @@ fn merge_in(dir: &Path, place: &str, reported: &[ProjectRecord], now: i64) -> Re
             known
                 .checkouts
                 .retain(|checkout| checkout.place != place || !checkout.worker.is_empty());
-            changed |= known.checkouts.len() != before;
+            if known.checkouts.len() != before {
+                changed = true;
+                // A sandbox runs only its own project: one it no longer
+                // holds runs here again.
+                if known.default_place == place {
+                    known.default_place = HOST.into();
+                }
+            }
         }
         changed
     })?;
@@ -1318,6 +1336,8 @@ mod tests {
             .find(|r| r.id == "git:https://other.dev/o/api")
             .unwrap();
         assert!(other.checkouts.is_empty());
+        // A sandbox runs only its own project: one it no longer holds runs here.
+        assert_eq!(other.default_place, HOST);
         // A sandbox no longer configured keeps nothing.
         let records = records_in(&state, 12, Some(&[]), false, None, no_temp()).unwrap();
         assert!(
@@ -1326,6 +1346,72 @@ mod tests {
                 .all(|r| r.checkouts.iter().all(|c| c.place == HOST))
         );
         assert!(merge_in(&state, HOST, &reports, 11).is_err());
+    }
+
+    #[test]
+    fn a_sandbox_of_a_repository_checked_out_here_is_its_own_project() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = temp.path().canonicalize().unwrap().join("state");
+        let repo = temp.path().canonicalize().unwrap().join("company");
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "-q"]);
+        git(
+            &repo,
+            &[
+                "remote",
+                "add",
+                "origin",
+                "https://git.example.dev/o/company.git",
+            ],
+        );
+        let (host, _) = observe_in(&state, repo.to_str().unwrap(), 1).unwrap();
+        let on_lab = |path: &str| Checkout {
+            place: "lab".into(),
+            path: path.into(),
+            seen_ms: 5,
+            state: CheckoutState::Present,
+            ..Checkout::default()
+        };
+        // As before: the sandbox's clone filed under the repository's record.
+        let before = ProjectRecord {
+            id: host.id.clone(),
+            name: "company".into(),
+            checkouts: vec![on_lab("/s/lab/lab")],
+            ..ProjectRecord::default()
+        };
+        merge_in(&state, "lab", &[before], 2).unwrap();
+        let records = records_in(&state, 3, None, false, None, no_temp()).unwrap();
+        let company = records.iter().find(|r| r.id == host.id).unwrap();
+        assert_eq!(company.default_place, "lab");
+        // Now it reports its own project: the two list apart.
+        let own = ProjectRecord {
+            id: "local:lab:00ff".into(),
+            name: "lab".into(),
+            checkouts: vec![on_lab("/s/lab/lab")],
+            origin: Some("https://git.example.dev/o/company".into()),
+            ..ProjectRecord::default()
+        };
+        assert!(merge_in(&state, "lab", &[own], 4).unwrap());
+        let records = records_in(&state, 5, None, false, None, no_temp()).unwrap();
+        let company = records.iter().find(|r| r.id == host.id).unwrap();
+        let places: Vec<&str> = company.checkouts.iter().map(|c| c.place.as_str()).collect();
+        assert_eq!(places, [HOST]);
+        assert_eq!(company.default_place, HOST);
+        let lab = records.iter().find(|r| r.id == "local:lab:00ff").unwrap();
+        assert_eq!(
+            (lab.name.as_str(), lab.default_place.as_str()),
+            ("lab", "lab")
+        );
+        let places: Vec<&str> = lab.checkouts.iter().map(|c| c.place.as_str()).collect();
+        assert_eq!(places, ["lab"]);
+        // Its sandbox gone, it stays by its origin, which can make it again.
+        let records = records_in(&state, 6, Some(&[]), false, None, no_temp()).unwrap();
+        let lab = records.iter().find(|r| r.id == "local:lab:00ff").unwrap();
+        assert!(lab.checkouts.is_empty());
+        assert_eq!(
+            lab.origin.as_deref(),
+            Some("https://git.example.dev/o/company")
+        );
     }
 
     #[test]

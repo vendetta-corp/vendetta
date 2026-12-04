@@ -49,6 +49,8 @@ pub(crate) struct Known {
     sandboxes: Vec<String>,
     worker_tags: Vec<String>,
     links: Vec<std::sync::Arc<crate::people::sandboxes::link::Link>>,
+    /// Each linked sandbox's clone, by its name.
+    clones: std::collections::HashMap<String, String>,
     served: std::cell::OnceCell<Vec<String>>,
     urls: std::cell::RefCell<std::collections::HashMap<String, Option<String>>>,
 }
@@ -59,6 +61,9 @@ impl Known {
             crate::agents::master_start::config_path().map(ToOwned::to_owned),
         )
         .map_err(|error| format!("{error:#}"));
+        let links = crate::people::sandboxes::link::links()
+            .map(|links| links.all())
+            .unwrap_or_default();
         Self {
             // Those configured now, as the records' sweep reads them,
             // whether or not linked yet.
@@ -70,9 +75,14 @@ impl Known {
             worker_tags: crate::config::load_current()
                 .map(|config| config.worker.tags)
                 .unwrap_or_default(),
-            links: crate::people::sandboxes::link::links()
-                .map(|links| links.all())
-                .unwrap_or_default(),
+            links: links.clone(),
+            clones: links
+                .iter()
+                .filter_map(|link| {
+                    let clone = link.sandbox.clone.to_str()?.to_owned();
+                    Some((link.sandbox.name.clone(), clone))
+                })
+                .collect(),
             served: std::cell::OnceCell::new(),
             urls: std::cell::RefCell::default(),
         }
@@ -86,6 +96,7 @@ impl Known {
             sandboxes: sandboxes.iter().map(|name| (*name).to_owned()).collect(),
             worker_tags: Vec::new(),
             links: Vec::new(),
+            clones: std::collections::HashMap::new(),
             served: std::cell::OnceCell::from(Vec::new()),
             urls: std::cell::RefCell::default(),
         }
@@ -149,7 +160,10 @@ fn present<'a>(record: &'a ProjectRecord, place: &str) -> Option<&'a str> {
 /// The URL a clone of the project comes from: a host checkout's origin as it
 /// is written, else the id's, over https.
 pub(crate) fn clone_url(record: &ProjectRecord) -> Option<String> {
-    let normalized = record.id.strip_prefix("git:")?;
+    let Some(normalized) = record.id.strip_prefix("git:") else {
+        // A sandbox project's, which its sandbox is made from.
+        return record.origin.clone();
+    };
     let written = record
         .checkouts
         .iter()
@@ -216,6 +230,18 @@ pub(crate) fn decide(record: &ProjectRecord, place: &str, known: &Known) -> Resu
             format!("no place is named {place}"),
         ));
     }
+    // Its own container, made from it, is a project of its own (owner,
+    // 2026-12-04): a launch there starts in its clone, in that project.
+    if sandbox
+        && own
+        && let Some(clone) = known.clones.get(place)
+    {
+        return Ok(Decision::Run {
+            place: place.into(),
+            label: place.into(),
+            path: clone.clone(),
+        });
+    }
     let Some(url) = known.clone_url(record) else {
         return Err(refused(
             refusals::NO_CHECKOUT,
@@ -226,6 +252,16 @@ pub(crate) fn decide(record: &ProjectRecord, place: &str, known: &Known) -> Resu
         ));
     };
     if place == HOST {
+        // A sandbox project runs in its sandbox, made again from its origin.
+        if !record.id.starts_with("git:") {
+            return Err(refused(
+                refusals::NO_CHECKOUT,
+                format!(
+                    "{} is a sandbox project: it runs in its sandbox",
+                    record.name
+                ),
+            ));
+        }
         let checkouts = known
             .settings
             .as_ref()
@@ -278,7 +314,7 @@ pub(crate) fn places(record: &ProjectRecord, known: &Known) -> Vec<PlaceChoice> 
     );
     if !record.chats
         && let Some(own) = own_container(record).filter(|own| !names.contains(own))
-        && record.id.starts_with("git:")
+        && (record.id.starts_with("git:") || record.origin.is_some())
     {
         names.push(own);
     }
@@ -676,6 +712,46 @@ mod tests {
                 ("api".to_owned(), PlaceKind::Sandbox),
             ]
         );
+    }
+
+    #[test]
+    fn its_own_container_made_runs_in_its_clone_though_a_project_of_its_own() {
+        let mut known = Known::of(&["api", "lab"]);
+        known.clones.insert("api".into(), "/s/api/api".into());
+        known.clones.insert("lab".into(), "/s/lab/lab".into());
+        let api = record("git:h.dev/o/api", &[("host", "/h/api")]);
+        assert_eq!(
+            decide(&api, "api", &known).unwrap(),
+            Decision::Run {
+                place: "api".into(),
+                label: "api".into(),
+                path: "/s/api/api".into()
+            }
+        );
+        // Another project's sandbox never takes it.
+        let error = decide(&api, "lab", &known).unwrap_err().to_string();
+        assert!(error.starts_with(refusals::NO_CHECKOUT), "{error}");
+    }
+
+    #[test]
+    fn a_sandbox_project_gone_is_made_again_from_its_origin_never_on_the_host() {
+        let mut lab = record("local:lab:00ff", &[]);
+        lab.name = "lab".into();
+        lab.default_place = "lab".into();
+        lab.origin = Some("https://h.dev/o/lab".into());
+        let mut known = Known::of(&[]);
+        known.served = std::cell::OnceCell::from(vec!["h.dev".to_owned()]);
+        assert_eq!(
+            decide(&lab, "lab", &known).unwrap(),
+            Decision::CreateContainer {
+                url: "https://h.dev/o/lab".into(),
+                name: "lab".into()
+            }
+        );
+        let error = decide(&lab, HOST, &known).unwrap_err().to_string();
+        assert!(error.starts_with(refusals::NO_CHECKOUT), "{error}");
+        let listed: Vec<String> = places(&lab, &known).into_iter().map(|c| c.place).collect();
+        assert_eq!(listed, [HOST, "lab"]);
     }
 
     #[test]

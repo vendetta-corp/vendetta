@@ -37,50 +37,73 @@ fn path_ok(path: &str) -> bool {
     path.starts_with('/') && path.len() <= MAX_PATH && !path.chars().any(char::is_control)
 }
 
-/// A sandbox as its reports are read: its name, its clone, and the id of the
-/// repository it is a clone of, as this host reads it. The clone is that
-/// repository's checkout, whatever its own origin says (a clone made from the
-/// repository's folder names that folder, which reads as a `local:` id there).
+/// A sandbox as its reports are read: its name, its clone, and the id of
+/// the project its clone is. A sandbox is its own project (owner,
+/// 2026-12-04): its clone's id is the sandbox's, whatever its origin, so a
+/// checkout of the same repository here stays another project.
 pub struct Own {
     pub name: String,
     pub clone: PathBuf,
-    pub repo_id: Option<String>,
+    pub own_id: Option<String>,
+}
+
+/// The id of sandbox `sandbox`'s project: `local:NAME:DIGEST`, by its
+/// clone's folder, which stays on its sandbox and is never cloned elsewhere.
+/// An attached sandbox's ids are its host's own, and a person's Chats
+/// sandbox lists as Chats: neither has one.
+pub fn own_id(sandbox: &super::Sandbox) -> Option<String> {
+    if sandbox.attached || super::is_chats(&sandbox.name) {
+        return None;
+    }
+    let clone = sandbox
+        .clone
+        .canonicalize()
+        .unwrap_or(sandbox.clone.clone());
+    Some(crate::projects::identity::local(
+        &clone.join(".git"),
+        &sandbox.name,
+    ))
+}
+
+/// The own project of the sandbox whose repository here, the folder it was
+/// made from, is the repository at `main` (its main checkout): that folder
+/// and its worktrees are the sandbox project's, not a checkout apart.
+pub fn own_id_of_repository(main: &Path) -> Option<String> {
+    let main = main.canonicalize().unwrap_or(main.to_path_buf());
+    // The worker's links; elsewhere, as a scan's process, the configured ones.
+    let sandboxes: Vec<super::Sandbox> = match super::link::links() {
+        Some(links) => links
+            .all()
+            .into_iter()
+            .map(|link| link.sandbox.clone())
+            .collect(),
+        None => super::settings(crate::agents::master_start::config_path().map(ToOwned::to_owned))
+            .map(|settings| super::configured(&settings, &vendetta_protocol::state_directory()))
+            .unwrap_or_default(),
+    };
+    sandboxes
+        .iter()
+        .find(|sandbox| sandbox.repo.canonicalize().is_ok_and(|repo| repo == main))
+        .and_then(own_id)
 }
 
 impl Own {
     pub fn of(sandbox: &super::Sandbox) -> Self {
-        // An attached sandbox's repository is its host's: its own worker's ids stand.
-        if sandbox.attached {
-            return Self {
-                name: sandbox.name.clone(),
-                clone: sandbox.clone.clone(),
-                repo_id: None,
-            };
-        }
-        // Its repository's here; with that folder no repository any more,
-        // the id it had as one, never one named after the sandbox.
-        let repo_id = Some(match crate::projects::identity::root(&sandbox.repo) {
-            Some(root) => crate::projects::identity::id(&root, HOST),
-            None => {
-                let repo = sandbox.repo.canonicalize().unwrap_or(sandbox.repo.clone());
-                crate::projects::identity::local(&repo.join(".git"), HOST)
-            }
-        });
         Self {
             name: sandbox.name.clone(),
             clone: sandbox.clone.clone(),
-            repo_id,
+            own_id: own_id(sandbox),
         }
     }
 
     /// The id the host keys `id` by, for something in checkout `path`.
     fn id(&self, id: &str, path: Option<&str>) -> Option<String> {
         let id = project_id(&self.name, id)?;
-        match (&self.repo_id, path) {
-            (Some(repo), Some(path))
+        match (&self.own_id, path) {
+            (Some(own), Some(path))
                 if id != CHATS_ID && Path::new(path).starts_with(&self.clone) =>
             {
-                Some(repo.clone())
+                Some(own.clone())
             }
             _ => Some(id),
         }
@@ -110,6 +133,17 @@ pub fn records(own: &Own, listed: &Value) -> Vec<ProjectRecord> {
         let Some(id) = own.id(&record.id, clone.as_deref()) else {
             continue;
         };
+        // Its own project goes by the sandbox's name, and keeps its origin,
+        // from which a launch makes the sandbox again once it is gone.
+        if own.own_id.as_deref() == Some(id.as_str()) {
+            record.name = sandbox.to_owned();
+            record.origin = record
+                .id
+                .strip_prefix("git:")
+                .map(|normalized| format!("https://{normalized}"));
+        } else {
+            record.origin = None;
+        }
         record.id = id;
         record.checkouts.truncate(MAX_CHECKOUTS);
         for checkout in &mut record.checkouts {
@@ -178,27 +212,35 @@ mod tests {
     use serde_json::json;
     use vendetta_protocol::rpc::projects::Checkout;
 
-    fn lab(repo_id: Option<&str>) -> Own {
+    fn lab(own_id: Option<&str>) -> Own {
         Own {
             name: "lab".into(),
             clone: "/s/m/lab".into(),
-            repo_id: repo_id.map(str::to_owned),
+            own_id: own_id.map(str::to_owned),
         }
     }
 
     #[test]
-    fn a_sandboxes_clone_is_its_repositorys_checkout_whatever_its_origin_says() {
+    fn a_sandboxes_clone_is_its_own_project_whatever_its_origin_says() {
         let listed = json!({"projects": [
-            {"id": "local:host:ab", "name": "lab", "checkouts": [{"place": "host", "path": "/s/m/lab"}]},
+            {"id": "git:h.dev/o/lab", "name": "lab-repo", "checkouts": [{"place": "host", "path": "/s/m/lab"}]},
             {"id": "local:host:cd", "name": "other", "checkouts": [{"place": "host", "path": "/s/m/x"}]}]});
-        let repo = "git:h.dev/o/lab";
-        let records = records(&lab(Some(repo)), &listed);
-        assert_eq!(records[0].id, repo);
+        let own = "local:lab:00ff";
+        let records = records(&lab(Some(own)), &listed);
+        assert_eq!(records[0].id, own);
+        assert_eq!(records[0].name, "lab");
+        assert_eq!(records[0].origin.as_deref(), Some("https://h.dev/o/lab"));
+        // Another repository the sandbox holds stays its own project.
         assert_eq!(records[1].id, "local:lab:cd");
-        let mut entry = json!({"project_id": "local:host:ab",
-                               "checkout": {"place": "host", "path": "/s/m/lab"}});
-        place_entry(&lab(Some(repo)), &mut entry);
-        assert_eq!(entry["project_id"], repo);
+        assert_eq!(records[1].name, "other");
+        let mut entry = json!({"project_id": "git:h.dev/o/lab",
+                               "checkout": {"place": "host", "path": "/s/m/lab/sub"}});
+        place_entry(&lab(Some(own)), &mut entry);
+        assert_eq!(entry["project_id"], own);
+        let mut elsewhere = json!({"project_id": "git:h.dev/o/api",
+                                   "checkout": {"place": "host", "path": "/s/m/api"}});
+        place_entry(&lab(Some(own)), &mut elsewhere);
+        assert_eq!(elsewhere["project_id"], "git:h.dev/o/api");
     }
 
     #[test]

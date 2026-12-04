@@ -93,7 +93,7 @@ pub struct FileRef {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ProjectRecord {
     /// `git:` and its origin's normalized URL, `local:PLACE:DIGEST` for a
-    /// repository with no remote, or [`CHATS_ID`].
+    /// repository with no remote or a sandbox's clone, or [`CHATS_ID`].
     pub id: String,
     /// Unique among this worker's projects.
     pub name: String,
@@ -112,6 +112,10 @@ pub struct ProjectRecord {
     /// The built-in Chats project.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub chats: bool,
+    /// A sandbox project's origin, by which a launch makes its sandbox again
+    /// once it is gone: its id is the sandbox's own, never its remote's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
 }
 
 fn host() -> String {

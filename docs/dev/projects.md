@@ -30,8 +30,8 @@ what joins agents, checkouts, and the project file to a record.
   (`projects-trust.json`) and one root per project: its main checkout, or a container
   project's clone, whose file is read from its repository here.
 - `src/projects/placement.rs`: an agent's `on` (`Selector`), the places a project has a
-  checkout on (`Candidate`, built in `reconcile.rs`'s `places_for`: this host, each
-  configured sandbox of the same repository, and with a coordinator each other worker's
+  checkout on (`Candidate`, built in `reconcile.rs`'s `places_for`: this host, the
+  sandbox whose own project it is, and with a coordinator each other worker's
   checkout, `WORKER` or `WORKER/SANDBOX`, started and resumed through it), and `decide`: keep a placement while its
   place is there and the selector still matches, else the default or a random match. The
   binding keeps it (`Declared.place`); launches run in its root, and an agent no place
@@ -53,8 +53,9 @@ docs/protocol.md, "Projects". Read with `agents.md` and, for sandboxes, `people.
   project's own container, named after it), or a refusal, with nothing run: `list_projects`
   offers its places from it (`kind` host or sandbox; a sandbox running another project never), and `Control::call_local` turns a `create_agent` by
   `project_id` or `place` into a launch in the checkout before routing. Clones are jobs; the
-  launch is asked again once one is done. A sandbox's clone is always its repository's
-  checkout (`places::Own`), whatever the clone's own origin says.
+  launch is asked again once one is done. A sandbox's clone is always its sandbox's own
+  project (`places::own_id`), whatever the clone's own origin says; a launch on a project's
+  own container, once made, runs in that clone.
 - `list_sandboxes`' `os` is the provisioner's `describe`, asked once per sandbox; `tags` are
   its SSH host's and its project's (`sandbox project set --tags`), `host`'s `[worker] tags`.
 
@@ -69,6 +70,15 @@ These rules are the owner's (2026-11-28): change them only when asked.
   A repository with no remote is `local:PLACE:DIGEST`: it stays on its place and is never
   cloned elsewhere. Never a folder's name: two repositories of one name are two projects,
   named apart.
+- A sandbox is its own project (owner, 2026-12-04): its clone is `local:SANDBOX:DIGEST`
+  (`places::own_id`, by its clone's folder), named after the sandbox, whatever its remote,
+  so a checkout here of the same repository is another project. The listing, groups,
+  settings, trust (`file::project_key`), schedules, and places key it by that id. The
+  sandbox's repository folder here is that project too (`places::own_id_of_repository`). Its
+  record keeps the clone's remote (`origin`): it outlives its sandbox, a launch on its place
+  makes the sandbox again (#40's relaunch), and it never runs on `host`. Another
+  repository cloned inside a sandbox keeps its own id. A person's Chats sandbox and an
+  attached sandbox have none.
 - An agent joins by its cwd. A repository's worktrees are checkouts of its one project,
   and surfaces group a project's agents by checkout. A pane's tmux session never names
   its project. A cwd in no repository is in Chats (`chats.md`).
@@ -83,11 +93,14 @@ These rules are the owner's (2026-11-28): change them only when asked.
   `regroup.rs`, `Transport::move_chats`). A group keyed by a name, as a terminal session
   named them before records, whose live agents all belong to one record merges into its
   group whole, ended chats too, and goes (the app's `group_removed`); a mixed one moves only
-  its live chats. Chats, shared projects, and sandboxes' agents stay. Discord moves none.
+  its live chats, and a sandbox's ended chats there follow its live ones when they all leave
+  for one group, which moved chats left with a checkout of the sandbox's repository before
+  sandboxes were their own projects. Chats and shared projects stay. Discord moves none.
 - A launch with no place runs on the project's `default_place`, `host` unless set. When a
   sandbox's clone of a project is first filed (here, or by its worker at the coordinator), a
   default still on that worker's `host` moves to the sandbox: it is a sandbox project now.
-  A place the owner sets after stays.
+  A place the owner sets after stays. A default on a sandbox that stops holding the project
+  goes back to `host`.
 - The project file is read from the pushed `origin/<default branch>` through git objects,
   fetched periodically, never the working tree: a branch or uncommitted edit changes no
   declared agent. Trust is per project id; a new id waits for the owner.

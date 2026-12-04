@@ -170,8 +170,8 @@ again.
 
 ## Placement
 
-An agent runs on one place its project has a checkout on: this host, or a
-[sandbox](sandboxes.md) whose clone is of the same repository. With no `on`, that is the
+An agent runs on one place its project has a checkout on: this host, or, for a
+[sandbox](sandboxes.md) project, its sandbox. With no `on`, that is the
 project's default place (its sandbox for a sandbox project, else this host). `on`
 picks a place by `os` (`linux` or `macos`), `tag` (one of the place's
 [tags](projects.md#places)), or `place` (a name, `host` for this host); every key

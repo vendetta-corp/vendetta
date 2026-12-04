@@ -631,7 +631,8 @@ type Keys = HashMap<String, (Option<String>, std::time::Duration)>;
 static KEYS: Mutex<Option<Keys>> = Mutex::new(None);
 
 /// The project id a root's trust is kept by: its repository's
-/// (`identity.rs`); `None` outside any repository.
+/// (`identity.rs`), a sandbox's clone its sandbox's own; `None` outside any
+/// repository.
 pub(super) fn project_key(folder: &str) -> Option<String> {
     let mut keys = KEYS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let keys = keys.get_or_insert_with(HashMap::new);
@@ -643,8 +644,17 @@ pub(super) fn project_key(folder: &str) -> Option<String> {
     {
         return key.clone();
     }
-    let key = super::identity::root(&repository_of(folder))
-        .map(|root| super::identity::id(&root, vendetta_protocol::rpc::projects::HOST));
+    // A sandbox's clone is its own project, apart from a checkout of the
+    // same repository here (`sandboxes::places::own_id`).
+    let own = crate::people::sandboxes::project_file::sandbox_of(folder)
+        .and_then(|link| crate::people::sandboxes::places::own_id(&link.sandbox));
+    let key = own.or_else(|| {
+        super::identity::root(&repository_of(folder)).map(|root| {
+            crate::people::sandboxes::places::own_id_of_repository(&root.main_top()).unwrap_or_else(
+                || super::identity::id(&root, vendetta_protocol::rpc::projects::HOST),
+            )
+        })
+    });
     if keys.len() > 4096 {
         keys.clear();
     }
