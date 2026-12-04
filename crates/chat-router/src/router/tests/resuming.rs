@@ -929,10 +929,27 @@ fn router_resume_owned_control_smoke() {
         if finished {
             break;
         }
-        assert!(
-            Instant::now() < deadline,
-            "Final reasoning edit and separate answer were not both delivered"
-        );
+        if Instant::now() >= deadline {
+            let h = harness.lock();
+            let texts = |messages: Vec<&Value>| -> Vec<String> {
+                messages
+                    .iter()
+                    .map(|message| message["text"].as_str().unwrap_or_default().to_owned())
+                    .collect()
+            };
+            panic!(
+                "Final reasoning edit and separate answer were not both delivered; sent {:?}; the receipt's edits {:?}",
+                texts(h.sent.iter().rev().take(4).collect()),
+                texts(
+                    h.edits
+                        .iter()
+                        .filter(|(target, id, _)| target == &steered_receipt.0
+                            && id == &steered_receipt.1)
+                        .map(|(_, _, message)| message)
+                        .collect()
+                ),
+            );
+        }
         std::thread::sleep(Duration::from_millis(100));
     }
     assert_eq!(harness.lock().tracked.len(), tracked_before + 2);
