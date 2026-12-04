@@ -26,6 +26,8 @@
 // Notes between people ("Notes between people"): a shared chat's people are its sharer
 // and whoever else it is shared with; `notes add` writes a note, which arrives as a message.
 import { createPeople } from "./people";
+import { createHosts } from "./hosts";
+import { fleetWorker, relayWorker } from "./fleet";
 
 type J = any;
 
@@ -88,11 +90,20 @@ export function createSharing(d: SharingDeps) {
   let received: J[] = [];
   let projects: Record<string, J[]> = {};
   let jobs: J[] = [];
+  /** Jobs on other fleet workers, by name: read with `jobs list {at}`, never announced here. */
+  let remoteJobs: Record<string, J[]> = {};
   let failStep: string | undefined;
   let refuseShare = false;
   let nextJob = 1;
   let nextShare = 1;
   let generation = 0;
+
+  /** Hosts made as VMs and the runtimes a new project can take. */
+  const hostsWorld = createHosts({
+    startJob: (kind, target, steps, done, at) => startJob(kind, undefined, target, steps, done, undefined, at),
+    worker: (name) => fleetWorker(name),
+    relay: () => relayWorker(),
+  });
 
   /** People and what is shared with them: the shared fixture's world. */
   const peopleWorld = createPeople({
@@ -136,6 +147,8 @@ export function createSharing(d: SharingDeps) {
       boris: [],
     };
     jobs = [];
+    remoteJobs = {};
+    hostsWorld.reset();
     failStep = undefined;
     refuseShare = false;
     peopleWorld.reset();
@@ -279,6 +292,7 @@ export function createSharing(d: SharingDeps) {
   const announceShares = () => d.emit({ type: "shares", ...sharesValue() });
   const announcePeople = () => d.emit({ type: "people", people: people.map((p) => ({ ...p })) });
   const announceJobs = () => d.emit({ type: "jobs", jobs: jobs.map(labelled) });
+  const announceLocal = announceJobs;
   const toastAll = (text: string) => {
     for (const ws of d.sockets) if (ws.data.authed) d.out(ws, JSON.stringify({ type: "toast", text }));
   };
@@ -323,12 +337,17 @@ export function createSharing(d: SharingDeps) {
    * Starts a job whose steps each take STEP_MS; `/sharing/job-fail` fails the next at a step.
    * As the worker's: no `person` on the admin's own sandbox, no `step` before the first.
    */
-  function startJob(kind: string, instance: string | undefined, target: string, steps: string[], done?: (job: J) => void, title?: string): J {
+  function startJob(kind: string, instance: string | undefined, target: string, steps: string[], done?: (job: J) => void, title?: string, at?: string): J {
     const job: J = { id: `job-${nextJob++}`, kind, ...(title ? { title } : {}), ...(instance && instance !== ME.name ? { person: instance } : {}), target, steps, state: "running", started_ms: Date.now() };
     const failAt = failStep;
     failStep = undefined;
-    jobs.unshift(job);
-    jobs = jobs.slice(0, 32);
+    // Another worker's job: only `jobs list {at}` reads it.
+    const announceJobs = at ? () => {} : announceLocal;
+    if (at) (remoteJobs[at] ??= []).unshift(job);
+    else {
+      jobs.unshift(job);
+      jobs = jobs.slice(0, 32);
+    }
     announceJobs();
     const run = generation;
     const advance = (i: number) => {
@@ -355,7 +374,7 @@ export function createSharing(d: SharingDeps) {
 
   /** Answers `people`, `projects`, `shares`, `jobs`, and `notes`; false for any other frame. */
   function handle(ws: any, frame: J): boolean {
-    if (!["people", "projects", "shares", "jobs", "notes", "sharing"].includes(frame.type)) return false;
+    if (!["people", "projects", "hosts", "shares", "jobs", "notes", "sharing"].includes(frame.type)) return false;
     const args: J = frame.args ?? {};
     const reply = (body: J) => setTimeout(() => d.out(ws, JSON.stringify({ type: `${frame.type}_result`, request: frame.request, ...(frame.action ? { action: frame.action } : {}), ...body })), 300);
     const ok = (value: J = {}) => reply({ ok: true, value });
@@ -373,6 +392,7 @@ export function createSharing(d: SharingDeps) {
     const personOf = (name: string) => people.find((p) => p.name === name && !p.me);
     switch (frame.type) {
       case "jobs":
+        if (frame.action === "list" && args.at && args.at !== relayWorker()) return ok({ jobs: (remoteJobs[args.at] ?? []).map(labelled) }), true;
         if (frame.action === "list") return ok({ jobs: jobs.map(labelled) }), true;
         return fail("invalid", "Unsupported jobs action"), true;
       case "sharing":
@@ -382,7 +402,13 @@ export function createSharing(d: SharingDeps) {
         if (!answer) return fail("invalid", "Unknown people action."), true;
         return answer.ok ? ok(answer.value) : fail(answer.reason, answer.message), true;
       }
+      case "hosts": {
+        if (!admin) return fail("admin_only", "Only the admin's devices can do this."), true;
+        const answer = hostsWorld.handle(frame.action, args);
+        return answer.ok ? ok(answer.value) : fail(answer.reason, answer.message), true;
+      }
       case "projects": {
+        if (frame.action === "runtimes") return ok(hostsWorld.runtimes()), true;
         const owner = args.person ? String(args.person) : ME.name;
         if (args.person && !admin) return fail("admin_only", "Only the admin's devices can do this."), true;
         if (args.person && !personOf(owner)) return fail("unknown", "No such person."), true;
@@ -437,7 +463,10 @@ export function createSharing(d: SharingDeps) {
             // As the worker: only a configured host, and only for one's own project.
             const host = args.host === undefined ? undefined : String(args.host);
             if (host !== undefined && (owner !== ME.name || !HOSTS.some((b) => b.name === host))) return fail("invalid", `There is no host ${host} in [hosts]`), true;
-            const entry: J = earlier ?? { name, state: "absent", repo: `/home/${owner}/projects/${name}`, origin, image_current: true, memory: "4g", agents: 0, ...(host ? { host } : {}) };
+            // As the worker: a runtime that cannot run here is refused, nothing made.
+            const runtime = args.runtime === undefined ? undefined : hostsWorld.runtimes().runtimes.find((r) => r.runtime === args.runtime);
+            if (args.runtime !== undefined && !runtime?.available) return fail("invalid", `${args.runtime} can't run sandboxes here${runtime?.reason ? `: ${runtime.reason}` : ""}`), true;
+            const entry: J = earlier ?? { name, state: "absent", repo: `/home/${owner}/projects/${name}`, origin, image_current: true, memory: args.size?.memory ?? "4g", agents: 0, ...(host ? { host } : {}), ...(runtime ? { runtime: runtime.runtime, ...(args.size ? { size: args.size } : {}) } : {}) };
             if (!earlier) list.push(entry);
             const steps = PROJECT_STEPS.filter((s) => s !== "clone" || origin === "clone");
             const job = startJob("project_create", owner, name, steps, () => {
@@ -719,6 +748,9 @@ function stepTitle(step: string, kind: string): string {
     sandbox: "Remove the sandbox",
     volumes: "Delete the volumes",
     forget: kind === "project_remove" ? "Forget the project" : "Forget them",
+    ...(kind.startsWith("host_")
+      ? { image: "Get the host image", disks: "Make its disks", boot: "Start the VM", enroll: "Join the fleet", linked: "Wait for its worker to link", start: "Start the VM", stop: "Stop the VM", update: "Make a new OS disk", leave: "Leave the fleet", destroy: "Delete the VM and its disks", forget: "Forget it" }
+      : {}),
   };
   const words = step.replace(/_/g, " ");
   return titles[step] ?? words.charAt(0).toUpperCase() + words.slice(1);

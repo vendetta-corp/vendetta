@@ -221,6 +221,8 @@ const REFUSALS: Wire.Refusal[] = [
   "not_git",
   "admin_only",
   "starting",
+  "host_busy",
+  "host_needs_coordinator",
 ];
 
 /** A refusal's reason, when a failure carries one this client knows. */

@@ -32,6 +32,8 @@ import { type RequestOutcome, store, useApp } from "../model/store";
 import { Button, type Confirmation, ConfirmDialog, Dialog, type MenuItem, Segmented, SkeletonRows, Spinner, Switch, cx } from "./common";
 import { finePointer } from "./viewport";
 import { SourcePicker } from "./Connections";
+import { SizeSteppers } from "./VmSizes";
+import { KIND_WORDS, type Sizes, budgetLine, cannotRun, changedSize, startSizes } from "../kit/hosts";
 import { UiIcon } from "./plugin/icons";
 import { useSlot } from "./plugin/slots";
 import { ShareProject } from "./People";
@@ -495,6 +497,18 @@ export function SandboxDialog({ existing, folder, onClose }: { existing?: string
     if (!instance && !store.sandboxHosts[""]) void store.refreshSandboxes();
   }, [instance]);
   const onHost = instance || !hosts.some((b) => b.name === host) ? "" : host;
+  // Its runtime: one's own project on this host only, outside Simple mode.
+  const runtimes = useApp((s) => s.runtimes);
+  useEffect(() => {
+    if (!simple && !instance) void store.refreshRuntimes();
+  }, [simple, instance]);
+  const runtimeShown = !simple && !instance && !onHost && !!runtimes && runtimes.runtimes.length > 1;
+  const runnable = runtimes?.runtimes.filter((r) => r.available) ?? [];
+  const [runtime, setRuntime] = useState<string>();
+  const chosenRuntime = runnable.find((r) => r.runtime === runtime) ?? runnable.find((r) => r.default) ?? runnable[0];
+  const [sizes, setSizes] = useState<Sizes>(() => startSizes(undefined));
+  useEffect(() => setSizes(startSizes(chosenRuntime?.defaults)), [chosenRuntime?.runtime, !!chosenRuntime?.defaults]);
+  const vm = runtimeShown && chosenRuntime && chosenRuntime.kind !== "container" ? chosenRuntime : undefined;
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
   // A `new_project` source being picked from (`plugin/id`), and the item picked: made as a clone of its URL.
@@ -524,7 +538,7 @@ export function SandboxDialog({ existing, folder, onClose }: { existing?: string
   const job = useJob(id);
   const busy = useApp((s) => s.sharingBusy.has("create"));
   // Changing what to make clears an earlier refusal.
-  useEffect(() => setRefused(undefined), [from, path, name, url, instance, source, host]);
+  useEffect(() => setRefused(undefined), [from, path, name, url, instance, source, host, runtime, sizes]);
   useEffect(() => {
     if (admin && !overviewPeople) void store.refreshOverview();
   }, [admin]);
@@ -541,6 +555,9 @@ export function SandboxDialog({ existing, folder, onClose }: { existing?: string
     from: from === "existing" ? { existing: path.trim() } : from === "new" ? { new: name.trim() } : { clone: url.trim(), ...(name.trim() ? { name: name.trim() } : {}) },
     ...(makeGit ? { make_git: true } : {}),
     ...(onHost ? { host: onHost } : {}),
+    // The default runtime goes unnamed, as `[sandboxes] runtime` takes it anyway.
+    ...(runtimeShown && chosenRuntime && !chosenRuntime.default ? { runtime: chosenRuntime.runtime } : {}),
+    ...(vm && Object.keys(changedSize(sizes, vm.defaults)).length ? { size: changedSize(sizes, vm.defaults) } : {}),
   });
   const create = async (makeGit = false) => {
     setAskGit(undefined);
@@ -701,6 +718,30 @@ export function SandboxDialog({ existing, folder, onClose }: { existing?: string
               </select>
               <span className="field__help">{onHost ? `Its sandbox runs on the host ${onHost}, over SSH.` : "Its sandbox runs on this host."}</span>
             </label>
+          )}
+          {runtimeShown && runtimes && (
+            <div className="field">
+              <span className="field__label">Runtime</span>
+              {runnable.length > 1 && (
+                <select className="setting__select" id="sandbox-runtime" value={chosenRuntime?.runtime ?? ""} onChange={(e) => setRuntime(e.target.value)} aria-label="Runtime">
+                  {runnable.map((r) => (
+                    <option key={r.runtime} value={r.runtime}>
+                      {KIND_WORDS[r.kind]}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {vm && <SizeSteppers sizes={sizes} onChange={setSizes} prefix="sandbox" />}
+              <span className="field__help vm-footer">
+                {vm && <span>{vm.kind === "vm" ? "VM: a full VM on this host." : "Micro VM: starts in seconds."}</span>}
+                {vm && <span>{budgetLine(runtimes.budget)}</span>}
+                {runtimes.runtimes
+                  .filter((r) => !r.available)
+                  .map((r) => (
+                    <span key={r.runtime}>{cannotRun(r)}</span>
+                  ))}
+              </span>
+            </div>
           )}
           {refused && (
             <p className="field__help is-error sandbox-refused" role="alert">

@@ -1067,6 +1067,11 @@ describe("a project record changing", () => {
 describe("routes", () => {
   it("opens iOS's screens by their paths", () => {
     expect(parseRoute("#/people")).toEqual({ kind: "people" });
+    expect(parseRoute("#/hosts")).toEqual({ kind: "hosts" });
+    expect(parseRoute("#/hosts/_/lab")).toEqual({ kind: "hosts", worker: "", host: "lab" });
+    expect(parseRoute("#/hosts/vm/box")).toEqual({ kind: "hosts", worker: "vm", host: "box" });
+    expect(routePath({ kind: "hosts", worker: "", host: "lab" })).toBe("hosts/_/lab");
+    expect(routePath({ kind: "hosts", worker: "vm", host: "box" })).toBe("hosts/vm/box");
     expect(parseRoute("#/people/ana")).toEqual({ kind: "people", person: "ana" });
     expect(parseRoute("#/people/ana/pinebox")).toEqual({ kind: "people", project: "pinebox", owner: "ana" });
     expect(parseRoute("#/project/vendetta/sharing")).toEqual({ kind: "people", project: "vendetta" });

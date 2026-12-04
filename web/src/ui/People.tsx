@@ -33,7 +33,7 @@ function useOverview(): { overview?: Overview; error?: string } {
   return { overview, error };
 }
 
-function useNarrow(): boolean {
+export function useNarrow(): boolean {
   const [narrow, setNarrow] = useState(() => window.innerWidth < 900);
   useEffect(() => {
     const resize = () => setNarrow(window.innerWidth < 900);

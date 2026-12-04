@@ -52,7 +52,8 @@ and refuses it making hosts of its own.
 | `vendetta vm prune` | Removes VM base images nothing uses, and says what the VM folder holds. |
 
 Each command but `shell` takes `--at WORKER` to make or manage the hosts another worker of
-the fleet makes, through the coordinator. The apps make and manage hosts from the fleet list. Every host counts against
+the fleet makes, through the coordinator. The apps make and manage every worker's hosts in Settings → Fleet → Hosts, on the admin's
+devices. Every host counts against
 `[vms] budget` and `min_free`.
 
 A micro VM host runs no sandboxes: its config says `[sandboxes] runtime = "none"`.

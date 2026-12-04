@@ -17,7 +17,7 @@ export class SharingSlice {
    * names what it acts on, so its button waits.
    */
   /** `inline`: the caller shows a refusal where it was asked, so it is not toasted too. */
-  async sharing(this: AppStore, kind: "people" | "projects" | "shares" | "sharing", action: string, args: Record<string, unknown> | undefined, busy: string, success?: string, timeout = 45, inline = false): Promise<RequestOutcome> {
+  async sharing(this: AppStore, kind: "people" | "projects" | "hosts" | "shares" | "sharing", action: string, args: Record<string, unknown> | undefined, busy: string, success?: string, timeout = 45, inline = false): Promise<RequestOutcome> {
     this.sharingBusy = new Set(this.sharingBusy).add(busy);
     this.changed();
     const outcome = await this.call(kind, action, args, timeout);

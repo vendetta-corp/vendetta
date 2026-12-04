@@ -116,3 +116,14 @@ export function fleetRequest(url: URL, sockets: Set<Socket>): Response | undefin
     worker: open.filter((ws) => ws.data.worker).length,
   });
 }
+
+/** A fleet worker's link by name, while the coordinator names its workers; undefined for none. */
+export function fleetWorker(name: string): string | undefined {
+  if (!fleet.on) return undefined;
+  return workers().find((w) => w.name === name)?.state;
+}
+
+/** The worker the coordinator's app is relayed through, as `own_worker`; none without a fleet. */
+export function relayWorker(): string | undefined {
+  return fleet.on ? WORKER.name : undefined;
+}

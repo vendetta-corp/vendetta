@@ -32,11 +32,13 @@ type ButtonProps = {
   type?: "button" | "submit";
   pressed?: boolean;
   label?: string;
+  id?: string;
 };
 
-export function Button({ children, icon, variant = "secondary", size = "md", busy, disabled, onClick, title, className, type = "button", pressed, label }: ButtonProps) {
+export function Button({ children, icon, variant = "secondary", size = "md", busy, disabled, onClick, title, className, type = "button", pressed, label, id }: ButtonProps) {
   return (
     <button
+      id={id}
       type={type}
       className={cx("btn", `btn--${variant}`, `btn--${size}`, !children && "btn--icon", busy && "is-busy", className)}
       disabled={disabled || busy}
@@ -534,6 +536,27 @@ export function Segmented<T extends string>({ value, options, onChange, label, s
           {option.label}
         </button>
       ))}
+    </div>
+  );
+}
+
+/** A number set one step at a time, as iOS's Stepper: its label, the value in mono, − and +. */
+export function Stepper({ label, value, min, max, step = 1, unit, onChange, id }: { label: string; value: number; min: number; max: number; step?: number; unit?: string; onChange: (value: number) => void; id?: string }) {
+  const shown = unit ? `${value} ${unit}` : String(value);
+  return (
+    <div className="stepper" id={id} role="group" aria-label={label}>
+      <span className="stepper__label">{label}</span>
+      <span className="stepper__value" aria-live="polite">
+        {shown}
+      </span>
+      <span className="stepper__buttons">
+        <button type="button" className="stepper__button" aria-label={`Less ${label.toLowerCase()}`} disabled={value - step < min} onClick={() => onChange(Math.max(min, value - step))}>
+          −
+        </button>
+        <button type="button" className="stepper__button" aria-label={`More ${label.toLowerCase()}`} disabled={value + step > max} onClick={() => onChange(Math.min(max, value + step))}>
+          +
+        </button>
+      </span>
     </div>
   );
 }
