@@ -4,12 +4,15 @@
 // tiny, a stopped micro VM. With `/fleet?on`, the app is relayed through desk and
 // worker vm makes both kinds and made none; `at` names it. Jobs on vm are read
 // with `jobs list {at}`, never in `jobs` events. Part of the sharing world.
+//   /hosts?at=vm&add=NAME        worker vm made a stopped VM NAME
+//   /hosts?at=vm&name=NAME&act=start|stop|update|destroy[&step=MS]
+//                                another device acts on it: its job runs there, each step MS long
 
 type J = any;
 const G = 1024 ** 3;
 
 export interface HostsDeps {
-  startJob(kind: string, target: string, steps: string[], done?: (job: J) => void, at?: string): J;
+  startJob(kind: string, target: string, steps: string[], done?: (job: J) => void, at?: string, stepMs?: number): J;
   /** A fleet worker's link by name, undefined for none. */
   worker(name: string): string | undefined;
   /** The worker the app is relayed through; none without a fleet. */
@@ -24,6 +27,8 @@ const STEPS: Record<string, string[]> = { start: ["start", "linked"], stop: ["st
 export function createHosts(d: HostsDeps) {
   let made: Record<string, J[]> = {};
   const busy: Record<string, string[]> = {};
+  /** Each step's time of the next job started from `/hosts`. */
+  let stepMs: number | undefined;
 
   function reset() {
     made = {
@@ -74,7 +79,8 @@ export function createHosts(d: HostsDeps) {
       if (!host) return { ok: false as const, reason: "invalid", message: `No host ${args.name} made here` };
       if (["creating", "updating", "busy"].includes(host.state)) return { ok: false as const, reason: "host_busy", message: `${host.name} is being changed now` };
       host.state = during;
-      const started = d.startJob(kind, host.name, steps, () => after(host), at || undefined);
+      const started = d.startJob(kind, host.name, steps, () => after(host), at || undefined, stepMs);
+      stepMs = undefined;
       return { ok: true as const, value: { job: started } };
     };
     switch (action) {
@@ -114,5 +120,19 @@ export function createHosts(d: HostsDeps) {
     }
   }
 
-  return { reset, handle, runtimes };
+  /** `/hosts`: hosts made and acted on elsewhere, as another device or the CLI does. */
+  function route(url: URL): Response | undefined {
+    if (url.pathname !== "/hosts") return undefined;
+    const q = (name: string) => url.searchParams.get(name) ?? "";
+    const at = q("at") === d.relay() ? "" : q("at");
+    if (q("add")) (made[at] ??= []).push({ name: q("add"), kind: "vm", state: "stopped", cpus: 2, memory: 4 * G, disk: 30 * G, disk_used: 1.8 * G, worker_id: `w-${q("add")}`, linked: false });
+    if (q("act")) {
+      stepMs = Number(q("step")) || undefined;
+      const answer = handle(q("act"), { name: q("name"), ...(q("at") ? { at: q("at") } : {}) });
+      return Response.json(answer, { status: answer.ok ? 200 : 409 });
+    }
+    return Response.json({ hosts: made[at] ?? [] });
+  }
+
+  return { reset, handle, runtimes, route };
 }

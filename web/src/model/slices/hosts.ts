@@ -73,8 +73,24 @@ export class HostsSlice {
     return outcome;
   }
 
-  /** Reads another worker's jobs every 2 s until `id` ends there, for 10 minutes at most. */
+  /**
+   * The running `host_*` job of a host on another worker, whoever started it:
+   * read with `jobs list {at}` and followed as one started here.
+   */
+  async findHostJob(this: AppStore, at: string, name: string): Promise<void> {
+    const outcome = await this.call("jobs", "list", { at }, 20);
+    if (outcome.kind !== "done") return;
+    const job = parseJobs(outcome.value).find((j) => j.kind.startsWith("host_") && j.target === name && j.state === "running");
+    if (!job) return;
+    this.remoteJobs = { ...this.remoteJobs, [job.id]: job };
+    this.changed();
+    this.followRemoteJob(job.id, at);
+  }
+
+  /** Reads another worker's jobs every 2 s until `id` ends there, for 10 minutes at most; once per job. */
   followRemoteJob(this: AppStore, id: string, at: string) {
+    if (this.followedJobs.has(id)) return;
+    this.followedJobs.add(id);
     const until = Date.now() + 10 * 60_000;
     const tick = async () => {
       const outcome = await this.call("jobs", "list", { at }, 20);
@@ -85,7 +101,10 @@ export class HostsSlice {
         this.changed();
       }
       if ((!job || job.state === "running") && Date.now() < until) setTimeout(() => void tick(), REMOTE_JOB_POLL.ms);
-      else void this.refreshHosts();
+      else {
+        this.followedJobs.delete(id);
+        void this.refreshHosts();
+      }
     };
     setTimeout(() => void tick(), REMOTE_JOB_POLL.ms);
   }

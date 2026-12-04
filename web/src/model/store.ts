@@ -543,6 +543,8 @@ export class AppStore {
   hostsLoading = false;
   /** Jobs on other workers, by id, as `jobs list {at}` last read them. */
   remoteJobs: Readonly<Record<string, Job>> = {};
+  /** The ids of other workers' jobs being polled now. */
+  followedJobs = new Set<string>();
   /** Sharing and people requests waiting on Vendetta, by a key naming what they act on. */
   sharingBusy: ReadonlySet<string> = new Set();
   /** Plugin actions waiting on their plugin, by `uiBusyKey`. */
