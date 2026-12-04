@@ -289,6 +289,7 @@ def key(kind, *parts):
 
 QUESTION_ID = '0123456789abcdef0123456789abcdef'
 MULTI_ID = 'fedcba9876543210fedcba9876543210'
+CUSTOM_ID = '00112233445566778899aabbccddeeff'
 # The people of the stand-in's shared chat: Ana is this owner.
 ANA = {'name': 'ana', 'display_name': 'Ana'}
 BOB = {'name': 'bob', 'display_name': 'Bob'}
@@ -315,6 +316,8 @@ LEAD_REPLY = ('The chat view is installed on arch. Try `vendetta tui`: Alt+V swi
               'running while the iOS build waits on the Mac.')
 # The long chat's messages, oldest first: "Note 001" to "Note 300".
 NOTES = 300
+# How long the stand-in's chooser holds its list's order after a key in it.
+HOLD_MS = 5000
 
 
 class StandIn:
@@ -335,6 +338,7 @@ class StandIn:
         self.approving = True
         self.running = True
         self.multi = False
+        self.custom = False
         self.prompts = {}
         self.notes = []
         self.release = threading.Event()
@@ -355,7 +359,7 @@ class StandIn:
         # A new question rewrites the Asker's record, as a worker's listing shows by its time: a
         # router that lists only once both the answer and the next question landed still sees it.
         asker = dict(agent('asker-1', 'Asker', 4242, 'input' if self.asking else 'running', self.asking),
-                     updated_ms=1_700_000_000_000 + (1_000 if self.multi else 0))
+                     updated_ms=1_700_000_000_000 + (1_000 if self.multi else 2_000 if self.custom else 0))
         return [asker,
                 agent('approver-1', 'Approver', 4243, 'approval' if self.approving else 'idle'),
                 agent('runner-1', 'Runner', 4244, 'running' if self.running else 'idle'),
@@ -367,6 +371,10 @@ class StandIn:
         return next(a for a in self.agents() if a['id'] == 'garden-1')['conversation_key']
 
     def question(self):
+        if self.custom:
+            return {'id': CUSTOM_ID, 'questions': [{
+                'id': 'q3', 'question': 'Which path?', 'header': 'Paths',
+                'options': [{'label': 'Gravel'}, {'label': 'Bark'}], 'custom': True}]}
         if self.multi:
             return {'id': MULTI_ID, 'questions': [{
                 'id': 'q2', 'question': 'Which beds need mulch?', 'header': 'Mulch', 'multi': True,
@@ -475,9 +483,11 @@ class StandIn:
                 del self.prompts[params['prompt']]
             return {'cancelled': waiting}
         if method == 'answer_agent_question':
-            assert params['question_id'] == (MULTI_ID if self.multi else QUESTION_ID), params
+            assert params['question_id'] == (MULTI_ID if self.multi else CUSTOM_ID if self.custom
+                                             else QUESTION_ID), params
             self.asking = False
             self.multi = False
+            self.custom = False
             self.changed()
             return {'id': params['id'], 'submitted': True}
         if method == 'read_agent_approval':
@@ -1133,16 +1143,24 @@ def main():
         wait(lambda: b'from the preview' in inputs.read_bytes(),
              lambda: f'The preview\'s chat did not send: {worker_log()}')
         kept.shows('Answered: from the preview', description='The reply did not draw in the preview\'s chat')
+        # Out of its box, g then a page's letter opens the page, as in Chats.
         kept.keys('Escape')
+        kept.until(lambda text: 'Alt+e write' in text and 'Writing to Planner' in text,
+                   'Esc did not leave the preview chat\'s box, keeping its chat')
+        kept.keys('g')
+        kept.keys('f')
+        kept.until(lambda text: 'Resources' in text and '1 host' in text,
+                   'g f from the preview\'s chat did not open the Resources page')
         kept.keys('Escape')
-        kept.until(lambda text: 'Alt+e write' in text, 'Esc did not leave the preview\'s chat')
+        kept.until(lambda text: 'Alt+e write' in text and '1 host' not in text,
+                   'Esc did not come back from the page to the preview')
         kept.keys('M-v')
         kept.until(lambda text: 'Preview ·' in text and 'FIXTURE READY' in text,
                    'Alt+v did not show the Planner\'s terminal')
         kept.keys('M-v')
         kept.until(lambda text: 'Alt+e write' in text, 'Alt+v did not show the chat again')
         print('PASS a profile shows the selected agent\'s chat in the preview, sends from it, '
-              'and Alt+v switches to its terminal and back')
+              'g then a page\'s letter opens the page from it, and Alt+v switches to its terminal and back')
 
         # q leaves it open; Enter shows the Planner's pane and it stays; Ctrl+C closes it.
         kept.keys('q')
@@ -1199,6 +1217,7 @@ def main():
             second = subprocess.run(
                 [*tmux, 'new-window', '-P', '-F', '#{pane_id}', '-t', 'home:', '-n', 'asker',
                  '-e', f'VENDETTA_TUI_APP_URL=ws://127.0.0.1:{app_port}/v1', '-e', f'VENDETTA_TUI_APP_TOKEN={token}',
+                 '-e', f'VENDETTA_TEST_LIST_HOLD_MS={HOLD_MS}',
                  shlex.join([str(TUI), '--socket', str(sock), '--config', str(config), '--chats'])],
                 env=env, capture_output=True, text=True, check=True).stdout.strip()
             asker = Pane(tmux, second, client)
@@ -1265,6 +1284,25 @@ def main():
             asker.until(lambda text: 'Choose any, then Done.' not in text,
                         'The multi-select card did not resolve')
             print('PASS a multi-select card ticks each option a digit presses and Done answers with them')
+
+            # Other: the question is quoted over the box, which asks for the answer; sent, the
+            # answer is the owner's words, and the keys go back to the chat for the next step.
+            stand_in.custom = True
+            stand_in.asking = True
+            stand_in.changed()
+            card = asker.shows('Which path?', 'Gravel', '[Other / custom]', description='The card with Other did not show')
+            asker.keys(number(card, r'\[Other'))
+            asker.shows('Which path?', 'Your answer', description='Other did not quote the question over the box')
+            asker.type('wood chips')
+            asker.keys('Enter')
+            wait(lambda: len(stand_in.called('answer_agent_question')) == 3,
+                 lambda: f'No answer in words reached the worker: {stand_in.errors[-10:]}')
+            chosen = stand_in.called('answer_agent_question')[2]['answers']
+            assert [a.get('custom_input') for a in chosen] == ['wood chips'], chosen
+            asker.until(lambda text: 'Enter to write' in text and 'Your answer' not in text,
+                        'The keys did not go back to the chat after the answer in words')
+            print('PASS Other quotes the question over the box, sends the words as the answer, '
+                  'and gives the keys back to the chat')
 
             # An approval: the tool, its folded command, and the apps' choices; 1 allows it once.
             asker.keys('Escape')
@@ -1528,6 +1566,36 @@ def main():
             assert len(stand_in.called('send_message')) == sends, stand_in.called('send_message')[sends:]
             print('PASS in a shared chat @ offers its people; naming Bob sends a note to him alone, '
                   'never the agent, and it shows in the chat')
+
+            # Just after a key in the list its order holds, so a digit opens the chat it named: a
+            # send from another device that moves a chat up shows on its row, which moves after.
+            names = ('Approver', 'Asker', 'Runner', 'Garden', 'Archive', 'Lead')
+
+            def order(text):
+                lines = list_of(text).splitlines()
+                return [name for line in lines for name in names if re.search(rf'\b{name}\b', line)]
+            asker.keys('Escape')
+            asker.keys('Escape')
+            before = order(asker.until(lambda text: 'Archive' in list_of(text) and 'Enter to write' not in text,
+                                       'Esc did not go back to the list'))
+            assert before.index('Archive') > 0, before
+            other = wait(lambda: connect(app_port), 'The stand-in\'s app did not listen')
+            other.send({'type': 'hello', 'token': token})
+            snapshot = other.until(lambda f: f['type'] == 'snapshot', 'snapshot')
+            archive = next(t for t in snapshot['topics'] if t['title'].endswith('Archive'))
+            asker.keys('Down')
+            keyed = time.monotonic()
+            other.send({'type': 'send', 'client_id': 'hold-1', 'topic': archive['id'], 'text': 'Mulch delivered'})
+            shown = asker.until(lambda text: 'Mulch delivered' in list_of(text),
+                                'The send from another device did not show on Archive\'s row')
+            assert (time.monotonic() - keyed) * 1000 < HOLD_MS - 500, \
+                'The send showed too late to see the hold; raise HOLD_MS'
+            assert order(shown) == before, f'The list moved while it held:\n{shown}'
+            moved = asker.until(lambda text: order(text) != before,
+                                'The list never took the new order after the hold', HOLD_MS + SCREEN_MS)
+            assert order(moved).index('Archive') < before.index('Archive'), order(moved)
+            other.close()
+            print('PASS just after a key the list holds its order while a send moves a chat, which moves after')
             asker.keys('q')
         except BaseException:
             app_log.flush()
