@@ -18,6 +18,7 @@ pub(crate) mod keymap;
 pub(crate) mod list;
 pub(crate) mod markdown;
 pub(crate) mod model;
+pub(crate) mod nav;
 mod queue;
 pub(crate) mod reader;
 mod reading;
@@ -222,6 +223,9 @@ pub(crate) struct ChatView {
     menu: Option<actions::Menu>,
     /// The open chat's actions, Alt+.
     chat_menu: Option<chat_actions::Menu>,
+    /// The plugin pages' letters given so far, kept as the chooser's choice;
+    /// read when first wanted.
+    nav_kept: Option<std::collections::BTreeMap<String, String>>,
     reader: Option<reader::Reader>,
     find: Option<find::Find>,
     /// A message to scroll to and select once the transcript is drawn.
@@ -350,6 +354,7 @@ impl ChatView {
             help_scroll: 0,
             menu: None,
             chat_menu: None,
+            nav_kept: None,
             reader: None,
             find: None,
             reveal: None,
@@ -851,10 +856,41 @@ impl ChatView {
             }
             Some(action) => self.act(action),
             None => {
+                // A plugin page's letter opens it on the Overview.
+                if key.modifiers.is_empty()
+                    && let KeyCode::Char(c) = key.code
+                    && let Some(nav) = self.nav_letters().into_iter().find(|n| n.letter == c)
+                {
+                    return Outcome::Page {
+                        plugin: nav.plugin,
+                        page: nav.page,
+                    };
+                }
                 self.navigate(key);
                 Outcome::Stay
             }
         }
+    }
+
+    /// The plugins' pages by letter, never one a key here takes; letters
+    /// once given stay their pages', kept across restarts.
+    pub(crate) fn nav_letters(&mut self) -> Vec<nav::NavLetter> {
+        let live = matches!(self.start, Start::Live(_));
+        let kept = self.nav_kept.get_or_insert_with(|| {
+            if !live {
+                return Default::default();
+            }
+            serde_json::from_value(crate::ui::remembered_value("nav_letters")).unwrap_or_default()
+        });
+        let (letters, keep) =
+            nav::letters(&self.model.contributions, &self.keys.taken_letters(), kept);
+        if keep != *kept {
+            if live {
+                crate::ui::remember_value("nav_letters", serde_json::json!(keep));
+            }
+            *kept = keep;
+        }
+        letters
     }
 
     /// The chat Rename and Delete act on: in the list, its selected row;
@@ -2012,7 +2048,12 @@ impl ChatView {
             self.draw_dialog(frame, dialog);
         }
         if self.help {
-            help::draw_help(frame, area, &self.keys, &mut self.help_scroll);
+            let pages: Vec<(String, String)> = self
+                .nav_letters()
+                .into_iter()
+                .map(|nav| (nav.letter.to_string(), nav.title))
+                .collect();
+            help::draw_help(frame, area, &self.keys, &pages, &mut self.help_scroll);
         }
         self.draw_reader(frame, area);
     }

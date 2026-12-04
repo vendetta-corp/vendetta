@@ -587,6 +587,25 @@ impl ChatKeys {
             .filter(|action| !(in_composer && action.moves()))
     }
 
+    /// The plain letters a key here takes, lower case, so no plugin page's
+    /// letter shadows one: the bindings', the list's page letters', and the
+    /// list's own j and k.
+    pub(crate) fn taken_letters(&self) -> std::collections::BTreeSet<String> {
+        let bound = self
+            .bindings
+            .iter()
+            .flat_map(|(_, keys)| keys)
+            .filter_map(|key| match key.code {
+                KeyCode::Char(c) if !key.chord() && c.is_ascii_lowercase() => Some(c),
+                _ => None,
+            });
+        bound
+            .chain(self.pages.iter().copied())
+            .chain(['j', 'k'])
+            .map(|c| c.to_ascii_lowercase().to_string())
+            .collect()
+    }
+
     /// The keys of `up` and `down` as the footer shows them: `↑↓`, `PgUp/PgDn`;
     /// none while either is unbound.
     pub(crate) fn pair(&self, up: ChatAction, down: ChatAction) -> Option<String> {
