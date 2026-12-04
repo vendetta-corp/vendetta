@@ -231,6 +231,14 @@ listen = "{relay_socket}"
         print('PASS remove --purge --force takes the VM and its volumes')
     except BaseException as error:  # noqa: BLE001: reported after teardown
         failed = error
+        log = scratch / 'worker.log'
+        if log.exists():
+            print('worker.log, its end:\n' + '\n'.join(log.read_text(errors='replace').splitlines()[-80:]))
+        if vms.exists(container):
+            panes = vms.call('exec', {'name': container, 'user': None, 'workdir': None, 'command': [
+                'sh', '-c', 'for p in $(tmux -L vendetta list-panes -a -F "#{pane_id}"); do '
+                'echo "== $p"; tmux -L vendetta capture-pane -p -t "$p" | tail -30; done']}, check=False)
+            print(f'the VM\'s tmux: {panes}')
     finally:
         if vms.exists(container):
             print(f'teardown: a VM left behind: {container}')
