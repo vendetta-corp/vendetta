@@ -290,8 +290,18 @@ pub(crate) struct ChatView {
 /// How long a toast stays; a warning, longer.
 const TOAST: std::time::Duration = std::time::Duration::from_secs(4);
 /// How long after a key in the list its rows keep their order, so a digit
-/// opens the chat it named a moment ago.
-const HOLD: std::time::Duration = std::time::Duration::from_millis(1500);
+/// opens the chat it named a moment ago; tests set `VENDETTA_TEST_LIST_HOLD_MS`.
+fn hold() -> std::time::Duration {
+    static HOLD: std::sync::OnceLock<std::time::Duration> = std::sync::OnceLock::new();
+    *HOLD.get_or_init(|| {
+        std::time::Duration::from_millis(
+            std::env::var("VENDETTA_TEST_LIST_HOLD_MS")
+                .ok()
+                .and_then(|ms| ms.parse().ok())
+                .unwrap_or(1500),
+        )
+    })
+}
 const WARNING: std::time::Duration = std::time::Duration::from_secs(9);
 
 /// Makes the web links shown OSC 8 hyperlinks, a cell at a time so any
@@ -541,9 +551,9 @@ impl ChatView {
     }
 
     /// Whether the list's rows keep their order: a key went to it within
-    /// [`HOLD`].
+    /// [`hold`].
     fn holding(&self) -> bool {
-        self.focus == Focus::List && self.list_key_at.is_some_and(|at| at.elapsed() < HOLD)
+        self.focus == Focus::List && self.list_key_at.is_some_and(|at| at.elapsed() < hold())
     }
 
     /// The rows again after a frame: while the list holds its order, the
@@ -602,6 +612,21 @@ impl ChatView {
 
     pub(crate) fn open(&self) -> Option<&Topic> {
         self.model.topic(self.model.open.as_deref()?)
+    }
+
+    /// The open chat's conversation hashes, by its key and its fleet key:
+    /// none with no chat open.
+    pub(crate) fn open_hashes(&self) -> Vec<String> {
+        self.open()
+            .map(|topic| {
+                topic
+                    .conversation
+                    .iter()
+                    .chain(topic.fleet_key.iter())
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     /// The message to write in the owner's editor, once Alt+Shift+E asked.
@@ -1242,18 +1267,9 @@ impl ChatView {
                 }
             }
             ChatAction::ToggleView => {
-                let chat = self
-                    .open()
-                    .map(|topic| {
-                        topic
-                            .conversation
-                            .iter()
-                            .chain(topic.fleet_key.iter())
-                            .cloned()
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                return Outcome::Hide { chat };
+                return Outcome::Hide {
+                    chat: self.open_hashes(),
+                };
             }
             ChatAction::OpenPane => return self.terminal(),
             ChatAction::ChatActions => self.open_chat_menu(),

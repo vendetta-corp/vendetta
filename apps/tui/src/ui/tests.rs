@@ -5623,3 +5623,39 @@ fn ctrl_g_from_an_open_chat_selects_its_agent() {
     .unwrap();
     assert_eq!(app.selected, row_of(&app, "Lead"));
 }
+
+#[test]
+fn ctrl_g_from_an_open_chat_selects_its_agent_in_the_projects_view() {
+    let mut app = projects_fixture();
+    // Beta's agent, a conversation of its own.
+    let at = app
+        .panes
+        .iter()
+        .position(|pane| pane.session_name == "beta")
+        .unwrap();
+    app.panes[at].agents[0].session_id = "s-beta".into();
+    app.rebuild();
+    app.selected = 0;
+    let beta = app
+        .panes
+        .iter()
+        .find(|pane| pane.session_name == "beta")
+        .unwrap()
+        .agents[0]
+        .clone();
+    let key = live_key(beta.provider.as_str(), beta.pid, &beta.session_id);
+    let chat = crate::chat::conversation_hashes(&key, None);
+    app.chats_shown = true;
+    let terminals = &crate::terminal::tests::terminals("/unused".into());
+    app.chat_outcome(crate::chat::Outcome::Hide { chat }, terminals, &None)
+        .unwrap();
+    // Its project, and in it its agent.
+    assert_eq!(app.list_panel(), Panel::Agents);
+    assert!(
+        app.rows[app.selected].label.contains("Beta one"),
+        "{:?}",
+        app.rows[app.selected].label
+    );
+    let text = rendered(&mut app, 200, 50);
+    assert!(text.contains("beta · tabs / panes"), "{text}");
+}

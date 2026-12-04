@@ -373,8 +373,11 @@ impl App {
         );
         if chord || !chats.typing() {
             match self.config.keys.action(key) {
+                // Back to the switcher at the open chat's agent.
                 Some(Action::Chats) => {
-                    self.toggle_chats();
+                    let chat = chats.open_hashes();
+                    self.chats_shown = false;
+                    self.select_chat_agent(&chat);
                     return Ok(None);
                 }
                 // Text in the box goes first, as a shell clears its line.

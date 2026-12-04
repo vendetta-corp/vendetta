@@ -1899,7 +1899,7 @@ fn the_lists_order_holds_still_just_after_a_key_in_it() {
     assert_eq!(view.rows, shown);
     assert!(view.held);
     // After the pause, the next poll lists them as they are.
-    view.list_key_at = Some(std::time::Instant::now() - HOLD);
+    view.list_key_at = Some(std::time::Instant::now() - hold());
     assert!(view.poll());
     assert_eq!(view.rows, listed);
     assert!(!view.held);
