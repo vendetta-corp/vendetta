@@ -1,17 +1,13 @@
 //! Replays `fixtures/kit/providers.json`, `sharing.json`, and
 //! `fixtures/sandbox-names.json`: what the iOS kit (and the worker, for
 //! sandbox names) did before they called this crate.
+mod common;
+
 use serde_json::{Value, json};
-use std::path::Path;
 use vendetta_kit::names;
 use vendetta_kit::providers::{self, EntryIn, Flow, FlowIn};
 
-fn fixture(path: &str) -> Value {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fixtures")
-        .join(path);
-    serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap()
-}
+use common::fixture;
 
 fn strs(value: &Value) -> Vec<&str> {
     value

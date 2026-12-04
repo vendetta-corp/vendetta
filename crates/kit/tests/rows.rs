@@ -1,16 +1,13 @@
 //! Replays `fixtures/kit/rows.json` and `window.json`: what a chat draws of
 //! its messages, as iOS's chat drew it.
+mod common;
+
 use serde_json::{Value, json};
-use std::path::Path;
 use vendetta_kit::chat::{self, Chat};
 use vendetta_kit::models::Message;
 use vendetta_kit::rows::{self, RowsOptions};
 
-fn fixture(name: &str) -> Value {
-    let path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../fixtures/kit/{name}.json"));
-    serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap()
-}
+use common::kit as fixture;
 
 /// A chat's messages as the engine holds them after a snapshot.
 fn held(messages: &Value) -> Vec<Message> {

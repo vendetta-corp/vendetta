@@ -1,12 +1,12 @@
 //! Replays `fixtures/kit/live.json`: which live activity contents pass, and
 //! how updates merge.
+mod common;
+
 use serde_json::Value;
-use std::path::Path;
 use vendetta_kit::live::{self, Content, Update};
 
 fn fixture() -> Value {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/kit/live.json");
-    serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap()
+    common::kit("live")
 }
 
 #[test]

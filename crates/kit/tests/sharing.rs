@@ -1,12 +1,12 @@
 //! Replays `fixtures/kit/people.json`: jobs, people, sandboxes, shares, token
 //! counts, and times as the iOS kit worded them.
+mod common;
+
 use serde_json::{Value, json};
-use std::path::Path;
 use vendetta_kit::{sharing, words};
 
 fn fixture() -> Value {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/kit/people.json");
-    serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap()
+    common::kit("people")
 }
 
 fn s(value: &Value) -> &str {

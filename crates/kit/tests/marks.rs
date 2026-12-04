@@ -1,14 +1,11 @@
 //! Replays `fixtures/kit/marks.json`: what the iOS kit computed before it
 //! called this crate.
+mod common;
+
 use serde_json::Value;
-use std::path::Path;
 use vendetta_kit::marks::{self, KitPoint, KitRect, MarkTime, RegionKind};
 
-fn fixture(name: &str) -> Value {
-    let path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../fixtures/kit/{name}.json"));
-    serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap()
-}
+use common::kit as fixture;
 
 fn nums(value: &Value) -> Vec<f64> {
     value

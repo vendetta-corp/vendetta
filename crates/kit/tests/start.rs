@@ -1,15 +1,15 @@
 //! Replays `fixtures/kit/fast_create.json`: a new agent's chat from create's
 //! reply through its start, as the engine holds it, and what `start_view`
 //! shows of each start.
+mod common;
+
 use serde_json::{Value, json};
-use std::path::Path;
 use vendetta_app_wire as wire;
 use vendetta_kit::chat::Chat;
 use vendetta_kit::start::start_view;
 
 fn fixture() -> Value {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/kit/fast_create.json");
-    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    common::kit("fast_create")
 }
 
 #[test]

@@ -1,12 +1,12 @@
 //! Replays `fixtures/app/progress-plan.json`: a chat's Progress as the engine
 //! holds it, the card and updates in its messages, and an owner reply to an item.
+mod common;
+
 use serde_json::{Value, json};
-use std::path::Path;
 use vendetta_kit::chat::{self, Chat};
 
 fn fixture(part: &str) -> Value {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/app/progress-plan.json");
-    let fixture: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let fixture = common::fixture("app/progress-plan.json");
     match part {
         "plan" => fixture["plan"].clone(),
         _ => fixture,

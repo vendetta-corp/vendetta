@@ -278,22 +278,6 @@ impl Topic {
             fleet_key: topic.fleet_key,
         }
     }
-
-    /// The newest call in flight while the agent runs, and how many others
-    /// are; with none open, the turn's newest, done, alone.
-    pub fn current_tool(&self) -> Option<(&ToolCall, usize)> {
-        if self.state != AgentState::Running {
-            return None;
-        }
-        current_tool(&self.tools)
-    }
-}
-
-/// The newest open call and how many more are open; with none open, the newest, done.
-pub fn current_tool(tools: &[ToolCall]) -> Option<(&ToolCall, usize)> {
-    let open: Vec<&ToolCall> = tools.iter().filter(|tool| !tool.done).collect();
-    let call = open.last().copied().or(tools.last())?;
-    Some((call, open.len().saturating_sub(1)))
 }
 
 /// A blank summary is none: the line reads "AskUserQuestion, done", never " , done".
@@ -827,11 +811,6 @@ pub fn is_video(blob: &Blob) -> bool {
 /// A photo or video: what the viewer and gallery show.
 pub fn is_media(blob: &Blob) -> bool {
     is_image(blob) || is_video(blob)
-}
-
-/// An agent's audio file Vendetta keeps, not a voice note or spoken reply.
-pub fn is_audio_file(blob: &Blob) -> bool {
-    blob.mime.starts_with("audio/") && blob.id.starts_with("m-")
 }
 
 /// What marks can go on: a photo, a video, or an audio file, by its type and ID.
