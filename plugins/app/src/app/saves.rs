@@ -1,19 +1,17 @@
-//! The hub's saves of its chats' file, on a thread of their own: a save
-//! serializes under the hub's lock and returns, and the writer keeps only the
-//! newest, so no device, delivery, or state change waits on an fsync a busy
-//! disk holds for seconds. What a crash loses is the last moment's names,
-//! pins, and read marks, which the router and devices give again.
+//! The hub's saves of its chats' file. A save writes and renames the file at
+//! once, which only the page cache holds until synced, and a thread of its own
+//! syncs it: no device, delivery, or state change waits on an fsync a busy disk
+//! holds for seconds, and a killed or panicking plugin loses nothing. Only the
+//! system going down first loses the last moment's names, pins, and read
+//! marks; a planned stop syncs them before it exits.
 use anyhow::Result;
-use std::collections::HashMap;
+use std::fs::File;
 use std::path::PathBuf;
-use std::sync::{Arc, Condvar, Mutex, Weak};
-
-/// Each file's live writer, so a hub opening it reads what is queued.
-static WRITERS: Mutex<Option<HashMap<PathBuf, Weak<Shared>>>> = Mutex::new(None);
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
 pub(crate) struct Saves {
     shared: Arc<Shared>,
-    thread: std::sync::OnceLock<std::thread::JoinHandle<()>>,
+    thread: OnceLock<std::thread::JoinHandle<()>>,
 }
 
 struct Shared {
@@ -24,42 +22,37 @@ struct Shared {
 
 #[derive(Default)]
 struct Slot {
-    next: Option<Vec<u8>>,
-    writing: bool,
+    /// Written since the last sync began.
+    dirty: bool,
+    syncing: bool,
     closed: bool,
 }
 
 impl Saves {
     pub(crate) fn new(file: PathBuf) -> Self {
-        let shared = Arc::new(Shared {
-            file: file.clone(),
-            slot: Mutex::new(Slot::default()),
-            changed: Condvar::new(),
-        });
-        let mut writers = WRITERS.lock().unwrap();
-        let writers = writers.get_or_insert_with(HashMap::new);
-        writers.retain(|_, writer| writer.strong_count() > 0);
-        writers.insert(file, Arc::downgrade(&shared));
         Self {
-            shared,
-            thread: std::sync::OnceLock::new(),
+            shared: Arc::new(Shared {
+                file,
+                slot: Mutex::new(Slot::default()),
+                changed: Condvar::new(),
+            }),
+            thread: OnceLock::new(),
         }
     }
 
-    /// Waits for what a live writer of `file` has queued: before reading it.
-    pub(crate) fn settle(file: &std::path::Path) {
-        let writer = WRITERS
-            .lock()
-            .unwrap()
-            .as_ref()
-            .and_then(|writers| writers.get(file)?.upgrade());
-        if let Some(writer) = writer {
-            writer.flush();
-        }
-    }
-
-    /// Queues `raw` as the file's next contents, replacing any not yet written.
-    pub(crate) fn save(&self, raw: Vec<u8>) -> Result<()> {
+    /// Replaces the file with `raw` now; it is synced soon after.
+    pub(crate) fn save(&self, raw: &[u8]) -> Result<()> {
+        let folder = self
+            .shared
+            .file
+            .parent()
+            .ok_or_else(|| anyhow::anyhow!("The app's chats file has no folder"))?;
+        vendetta_protocol::write_atomic(
+            &folder.join(".app-topics.tmp"),
+            &self.shared.file,
+            raw,
+            vendetta_protocol::Atomic::UNSYNCED,
+        )?;
         if self.thread.get().is_none() {
             let shared = self.shared.clone();
             let thread = std::thread::Builder::new()
@@ -67,22 +60,36 @@ impl Saves {
                 .spawn(move || shared.run())?;
             let _ = self.thread.set(thread);
         }
-        self.shared.slot.lock().unwrap().next = Some(raw);
+        self.shared.slot.lock().unwrap().dirty = true;
         self.shared.changed.notify_all();
         Ok(())
     }
 
-    /// Waits for the saves queued so far.
+    /// Waits until what was saved so far is synced.
     #[cfg(test)]
     pub(crate) fn flush(&self) {
         self.shared.flush();
+    }
+
+    /// What waits for the syncs without holding the hub.
+    pub(crate) fn synced(&self) -> Synced {
+        Synced(self.shared.clone())
+    }
+}
+
+/// Waits for the hub's saves to be synced, the hub's lock not held.
+pub(crate) struct Synced(Arc<Shared>);
+
+impl Synced {
+    pub(crate) fn wait(&self) {
+        self.0.flush();
     }
 }
 
 impl Shared {
     fn flush(&self) {
         let mut slot = self.slot.lock().unwrap();
-        while slot.next.is_some() || slot.writing {
+        while slot.dirty || slot.syncing {
             slot = self.changed.wait(slot).unwrap();
         }
     }
@@ -90,41 +97,42 @@ impl Shared {
     fn run(&self) {
         let mut slot = self.slot.lock().unwrap();
         loop {
-            let Some(raw) = slot.next.take() else {
+            if !slot.dirty {
                 if slot.closed {
                     return;
                 }
                 slot = self.changed.wait(slot).unwrap();
                 continue;
-            };
-            slot.writing = true;
+            }
+            slot.dirty = false;
+            slot.syncing = true;
             drop(slot);
-            if let Err(error) = self.write(&raw) {
-                eprintln!("The app's chats could not be saved: {error:#}");
+            // A disk busy for seconds, in a test (`VENDETTA_TEST_SLOW_DISK_MS`).
+            std::thread::sleep(vendetta_chat_router::timer(
+                "SLOW_DISK",
+                std::time::Duration::ZERO,
+            ));
+            if let Err(error) = self.sync() {
+                eprintln!("The app's chats could not be synced: {error:#}");
             }
             slot = self.slot.lock().unwrap();
-            slot.writing = false;
+            slot.syncing = false;
             self.changed.notify_all();
         }
     }
 
-    fn write(&self, raw: &[u8]) -> Result<()> {
-        let folder = self
-            .file
-            .parent()
-            .ok_or_else(|| anyhow::anyhow!("The app's chats file has no folder"))?;
-        let temporary = folder.join(format!(".app-topics-{}.tmp", std::process::id()));
-        vendetta_protocol::write_atomic(
-            &temporary,
-            &self.file,
-            raw,
-            vendetta_protocol::Atomic::PRIVATE,
-        )
+    /// Syncs the file and the rename that put it there.
+    fn sync(&self) -> Result<()> {
+        File::open(&self.file)?.sync_all()?;
+        if let Some(folder) = self.file.parent() {
+            File::open(folder)?.sync_all()?;
+        }
+        Ok(())
     }
 }
 
 impl Drop for Saves {
-    /// What is queued reaches disk before the hub goes.
+    /// What was saved is synced before the hub goes.
     fn drop(&mut self) {
         let Some(thread) = self.thread.take() else {
             return;
@@ -132,5 +140,35 @@ impl Drop for Saves {
         self.shared.slot.lock().unwrap().closed = true;
         self.shared.changed.notify_all();
         let _ = thread.join();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_save_is_in_place_at_once_and_synced_after() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("app-topics.json");
+        let saves = Saves::new(file.clone());
+        // In place before it returns: a plugin killed now loses nothing.
+        saves.save(b"one").unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"one");
+        saves.save(b"two").unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"two");
+        saves.flush();
+        let slot = saves.shared.slot.lock().unwrap();
+        assert!(!slot.dirty && !slot.syncing);
+        drop(slot);
+        saves.save(b"three").unwrap();
+        drop(saves);
+        assert_eq!(std::fs::read(&file).unwrap(), b"three");
+        // No temporary is left beside it.
+        let names: Vec<_> = std::fs::read_dir(directory.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, vec![std::ffi::OsString::from("app-topics.json")]);
     }
 }

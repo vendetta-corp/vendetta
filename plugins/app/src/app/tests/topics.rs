@@ -21,7 +21,6 @@ fn topics_persist_metadata_but_not_messages() {
         &rendered(json!({"text":"secret reply","format":"markdown"})),
     )
     .unwrap();
-    hub.lock().flush();
     let raw = fs::read_to_string(directory.path().join(TOPICS_FILE)).unwrap();
     assert!(raw.contains("vendetta / tests") && !raw.contains("secret reply"));
     let reopened = Hub::open(directory.path().to_path_buf()).unwrap();

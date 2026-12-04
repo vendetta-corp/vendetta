@@ -140,7 +140,6 @@ fn pinned_pages_persist_follow_their_files_and_stop_at_ten() {
     assert!(hub.lock().pin_page("t1", &first).is_err());
 
     // Pins persist with the chat as page names.
-    hub.lock().flush();
     let raw = fs::read_to_string(directory.path().join(TOPICS_FILE)).unwrap();
     assert!(raw.contains("\"pins\":[\"2026-10-29-arms\"]"), "{raw}");
     let reopened = Arc::new(Hub::open(directory.path().to_path_buf()).unwrap());
@@ -198,7 +197,6 @@ fn pinned_pages_persist_follow_their_files_and_stop_at_ten() {
     hub.lock().unpin_page(&chat, "not-pinned").unwrap();
     let destination = hub.lock().destination(Some(&chat)).unwrap();
     app.delete_topic(&destination).unwrap();
-    hub.lock().flush();
     let raw = fs::read_to_string(directory.path().join(TOPICS_FILE)).unwrap();
     assert!(!raw.contains("page-1"), "{raw}");
     assert!(hub.lock().pin_page(&chat, &blobs[0]).is_err());
@@ -606,7 +604,6 @@ fn home_pins_persist_carry_app_icon_glance_and_chat_and_follow_their_files() {
     hub.lock().unpin_home("gym-log-1a2b3c").unwrap();
     assert_eq!(last_home(&hub)[0]["page"], "2026-12-01-plan");
     hub.lock().unpin_home("not-pinned").unwrap();
-    hub.lock().flush();
     let raw = fs::read_to_string(directory.path().join(TOPICS_FILE)).unwrap();
     assert!(raw.contains("\"home\":[\"2026-12-01-plan\"]"), "{raw}");
 

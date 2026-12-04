@@ -11,11 +11,13 @@
 //! than writing after each did, at one write more for each.
 //!
 //! Where what the transport shows lives in memory (the app's,
-//! `Capabilities::shows_from_memory`), those writes are queued, not waited
-//! on (`writes.rs`): a reply never waits on an fsync, and one repeated after
-//! a crash is shown again from memory. An effect on the worker (`Router::call`
-//! and the other worker calls that change something) commits durably, with
-//! every write queued before it, so a prompt or a deletion is never repeated.
+//! `Capabilities::shows_from_memory`), those writes are in place at once but
+//! synced on a thread of their own (`writes.rs`): a reply never waits on an
+//! fsync, a killed plugin loses nothing, and one repeated after the system
+//! went down is shown again from memory. An effect on the worker
+//! (`Router::call` and the other worker calls that change something) commits
+//! synced, after every sync before it, so a prompt or a deletion is never
+//! repeated.
 //!
 //! Reach any other effect through `Router::effect`, which commits first. Where that
 //! borrow does not fit, `commit()` and then `unrecorded()`, with no save

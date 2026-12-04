@@ -583,7 +583,6 @@ impl Hub {
 
 fn read_persisted(directory: &std::path::Path) -> Result<Persisted> {
     vendetta_protocol::private_state_directory(directory)?;
-    saves::Saves::settle(&directory.join(TOPICS_FILE));
     let file = match vendetta_protocol::open_state_file(directory, TOPICS_FILE, false) {
         Ok(file) => file,
         Err(error)
@@ -647,6 +646,15 @@ pub(crate) struct App {
     /// Each reply subtitle file decided in this process, by chat, reply, and
     /// file: kept, or the line saying why not.
     tracks: HashMap<(Option<String>, String, PathBuf), Option<String>>,
+}
+
+impl Drop for App {
+    /// A planned stop, or the router connecting afresh, leaves the chats'
+    /// file synced.
+    fn drop(&mut self) {
+        let synced = self.hub.lock().synced();
+        synced.wait();
+    }
 }
 
 mod avatars;

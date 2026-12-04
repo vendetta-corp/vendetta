@@ -25,7 +25,8 @@ pub use transport::*;
 
 /// A product timer, changed for an owned test by `VENDETTA_TEST_<NAME>_MS`, which only
 /// tests set; `real` otherwise.
-pub(crate) fn timer(name: &str, real: std::time::Duration) -> std::time::Duration {
+/// `VENDETTA_TEST_{name}_MS` in a test, else `real`.
+pub fn timer(name: &str, real: std::time::Duration) -> std::time::Duration {
     std::env::var(format!("VENDETTA_TEST_{name}_MS"))
         .ok()
         .and_then(|millis| millis.parse::<u64>().ok())
