@@ -11,7 +11,7 @@ use std::{
     fs, io,
     os::unix::{fs::MetadataExt, net::UnixStream},
     path::{Path, PathBuf},
-    time::Instant,
+    time::{Duration, Instant},
 };
 use vendetta_protocol::State;
 
@@ -87,6 +87,37 @@ pub struct NativeRecord {
     pub hook: HookRecord,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub known: Option<Known>,
+    /// Written by a helper an upgrade replaced, as it exits: the state its Mod
+    /// last reported stands for the next helper of its root until that one
+    /// reports ([`NativeRecord::handing_over`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub replaced: bool,
+}
+
+/// How long a replaced helper's last state stands from its last write: as
+/// long as a live helper's record stays fresh.
+pub const HANDOVER: Duration = Duration::from_secs(5);
+
+impl NativeRecord {
+    /// The record at `path`, a file of this user's no larger than any record.
+    pub fn read(path: &Path) -> Option<Self> {
+        let meta = fs::symlink_metadata(path).ok()?;
+        if !meta.is_file()
+            || meta.uid() != vendetta_protocol::process::uid()
+            || meta.len() > 64 * 1024
+        {
+            return None;
+        }
+        serde_json::from_slice(&fs::read(path).ok()?).ok()
+    }
+    /// A known state a replaced helper left at most [`HANDOVER`] before `now_ms`.
+    pub fn handing_over(&self, now_ms: i64) -> bool {
+        self.replaced
+            && self.hook.state != State::Unknown
+            && now_ms
+                .checked_sub(self.hook.heartbeat_ms)
+                .is_some_and(|age| (0..=HANDOVER.as_millis() as i64).contains(&age))
+    }
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -453,6 +484,37 @@ mod tests {
         assert_eq!(
             serde_json::from_value::<Naming>(serde_json::json!("none")).unwrap(),
             Naming::None
+        );
+    }
+
+    #[test]
+    fn only_a_replaced_helpers_recent_known_state_hands_over() {
+        let record = |state, replaced, heartbeat_ms| NativeRecord {
+            hook: serde_json::from_value(serde_json::json!({
+                "provider": "claude", "pid": 1, "process_start": "1", "session_id": "s",
+                "state": state, "detail": "claude-native-idle", "updated_ms": 1,
+                "heartbeat_ms": heartbeat_ms,
+            }))
+            .unwrap(),
+            known: None,
+            replaced,
+        };
+        let limit = HANDOVER.as_millis() as i64;
+        assert!(record("idle", true, 1_000).handing_over(1_000 + limit));
+        assert!(record("running", true, 1_000).handing_over(1_000));
+        assert!(!record("idle", true, 1_000).handing_over(1_001 + limit));
+        assert!(!record("idle", false, 1_000).handing_over(1_000));
+        assert!(!record("unknown", true, 1_000).handing_over(1_000));
+        // Written ahead of the reader's clock is no age.
+        assert!(!record("idle", true, 2_000).handing_over(1_000));
+        // Only a replaced record carries the mark.
+        let plain = serde_json::to_value(record("idle", false, 1)).unwrap();
+        assert!(plain.get("replaced").is_none());
+        let marked = serde_json::to_vec(&record("idle", true, 1)).unwrap();
+        assert!(
+            serde_json::from_slice::<NativeRecord>(&marked)
+                .unwrap()
+                .replaced
         );
     }
 }

@@ -5,7 +5,8 @@ Sessions idle, waiting on the model, and running a tool, each on a Mod from
 another release than the helper it will meet. A deploy, in install.sh's order,
 replaces the binary (each helper restarts on the new one), installs the Mod
 (Claude reloads it at once when idle, at the turn's end otherwise), and restarts
-the worker. Every session keeps reading its state; a turn that ends while the
+the worker. Every session keeps reading its state, never unknown while its
+helper is replaced; a turn that ends while the
 worker is down is told once it is back; a send while it is down fails cleanly,
 and each session takes prompts after.
 
@@ -178,8 +179,27 @@ def main():
         before = helpers()
         replace(harness)
         if old is None:
-            wait(lambda: len(helpers() - before) >= 3, 'Not every helper restarted on the new binary')
-            wait(reads(running), f'A session did not read its state on the new helper: {states()}', timeout=15)
+            # Read throughout: none reads unknown while its new helper takes over (#200).
+            unknown = []
+
+            def known(path):
+                try:
+                    return json.loads(path.read_text()).get('state') != 'unknown'
+                except FileNotFoundError:
+                    return True
+
+            def taken_over():
+                now = states()
+                if 'unknown' in now.values():
+                    unknown.append(now)
+                fresh = helpers() - before
+                # Until each new helper's own record holds what its Mod reported.
+                reported = len(fresh) >= 3 and all(known(path) for path in fresh)
+                return reported and now == running
+
+            wait(taken_over, lambda: f'A session did not read its state on the new helper: {states()}',
+                 timeout=30, every=.05)
+            assert not unknown, f'A session read unknown while its helper was replaced: {unknown}'
         before = helpers()
         subprocess.run([str(harness), 'install'], check=True, env=env, capture_output=True)
         wait(lambda: helpers() - before, 'The idle session did not reload its Mod')

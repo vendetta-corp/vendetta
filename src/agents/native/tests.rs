@@ -49,6 +49,7 @@ fn record(dir: &Path, helper: u32, state: State, known: Option<Known>, heartbeat
             background_since_ms: None,
         },
         known,
+        replaced: false,
     };
     fs::write(
         dir.join(format!("bridged-native-1-1-{helper}-1.json")),

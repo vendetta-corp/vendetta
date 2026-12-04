@@ -36,10 +36,7 @@ fn installation(link: &Path) -> &Path {
 /// its exact direct child, this user's, running that harness's helper
 /// program. Descendants and other installed copies are not trusted.
 pub(crate) fn verify_helper(id: &str, helper: u32, root: u32, start: &str) -> Result<()> {
-    native::verify_root(root, start, |name, args| {
-        detect::harness(name, args)
-            .is_some_and(|harness| harness.id().as_str() == id && harness.capabilities.has_mod)
-    })?;
+    verify_root(id, root, start)?;
     let helper_start = process_start(helper);
     ensure!(!helper_start.is_empty(), "Missing helper lifetime");
     native::verify_child(helper, root)?;
@@ -56,10 +53,19 @@ pub(crate) fn verify_helper(id: &str, helper: u32, root: u32, start: &str) -> Re
     Ok(())
 }
 
+/// Root `root`, started at `start`, runs harness `id` with its Mod.
+fn verify_root(id: &str, root: u32, start: &str) -> Result<()> {
+    native::verify_root(root, start, |name, args| {
+        detect::harness(name, args)
+            .is_some_and(|harness| harness.id().as_str() == id && harness.capabilities.has_mod)
+    })
+}
+
 /// Whether the native record at `path` is fresh: `None` for a path that is
 /// none, `Some(false)` for one whose helper is gone or stopped reporting.
 /// Native records remain after their helper ends, so an observer's Stop
-/// cannot bring back Idle.
+/// cannot bring back Idle; only the state a helper an upgrade replaced left
+/// stands, as fresh as ever, until its root's next helper reports.
 pub(crate) fn record_fresh(path: &Path, hook: &HookRecord) -> Option<bool> {
     let name = path.file_name()?.to_str()?;
     // Named for the harness whose helper keeps it.
@@ -76,15 +82,23 @@ pub(crate) fn record_fresh(path: &Path, hook: &HookRecord) -> Option<bool> {
             .context("Invalid native filename")?;
         let (helper, helper_start) = suffix.split_once('-').context("Missing helper lifetime")?;
         let helper: u32 = helper.parse()?;
-        ensure!(
-            !helper_start.is_empty() && process_start(helper) == helper_start,
-            "Stale helper lifetime"
-        );
-        verify_helper(id, helper, hook.pid, &hook.process_start)?;
-        ensure!(
-            process_start(helper) == helper_start,
-            "Helper lifetime changed"
-        );
+        ensure!(!helper_start.is_empty(), "Missing helper lifetime");
+        if process_start(helper) == helper_start {
+            verify_helper(id, helper, hook.pid, &hook.process_start)?;
+            ensure!(
+                process_start(helper) == helper_start,
+                "Helper lifetime changed"
+            );
+        } else {
+            let now = chrono::Utc::now().timestamp_millis();
+            ensure!(
+                NativeRecord::read(path).is_some_and(|record| {
+                    record.hook.heartbeat_ms == hook.heartbeat_ms && record.handing_over(now)
+                }),
+                "Stale helper lifetime"
+            );
+            verify_root(id, hook.pid, &hook.process_start)?;
+        }
         let meta = fs::symlink_metadata(path)?;
         ensure!(
             meta.is_file()
