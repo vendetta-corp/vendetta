@@ -37,11 +37,18 @@ docs/dev/sandboxes.md and docs/dev/coordinator.md. The design is docs/dev/plans/
   `lease_acquire` answers it the holder, granting nothing, so its plugins read standby. Only its parent invites, lists, and removes it.
 - Destroy is refused while any agent of its worker runs (`host_busy`, naming them, read
   through the fleet), then removes it from the coordinator, the VM, and the record.
-- A host's seeded config: `[claude] login = "coordinator"`, its tags, and for `microvm`
-  `[sandboxes] runtime = "none"` (`guest_config`).
+- A host's seeded config: `[plugins.terminal-tmux]`, `[claude] login = "coordinator"`, its
+  tags, and for `microvm` `[sandboxes] runtime = "none"` (`guest_config`). Its worker's unit
+  installs the Claude Mod before each start.
+- A loopback `[coordinator] url` reaches the VM as this host's default gateway, which passt
+  maps to this host's loopback (`guest_url`); other URLs as they are.
 
 ## Tests
 
 Unit tests in `src/hosts/tests.rs`, `made.rs`, and `src/coordinator/enroll.rs` (a host
 invited for a worker is marked its and contained); the provisioner's stdin in
-`crates/provision`. End to end: `tests/vms_host.py` (`exclusive = "kvm"`).
+`crates/provision`. End to end: `tests/vms_host.py --kind vm|microvm` (`exclusive =
+"kvm"`): an owned coordinator on loopback, the host image built here, an agent on the host
+answering through the coordinator's proxy. It holds libvirt's session open from the real
+folders, so the worker never starts one in the test's, and fails on any process left with
+the test's folders.

@@ -526,7 +526,14 @@ tracks that call it.
     `fleet_host` (#114).
   - A stopped VM sandbox's unfetched branches are read in a throwaway run on its clone
     volume, as an SSH host's (#115).
-  - Left: the end-to-end tests (#116).
+  - End to end (#116), each `--kind vm|microvm`: `tests/vms_sandbox.py` and
+    `tests/vms_host.py`, from a local install (the guest and host images built here). They
+    found and fixed: `/run/vendetta-link` made at a guest's boot (`/run` is a tmpfs there);
+    the link's reporter in a VM is the guest agent's child (`report::is_reporter`); a VM
+    clone volume's empty `lost+found`; a host's worker had no tmux terminal and no Claude
+    Mod; a loopback `[coordinator] url` given to a host as its gateway, which passt maps to
+    loopback; `host create`'s steps shorter than a poll. Left: a container sandbox inside
+    a `vm` host (#145); `create_agent` right after a sandbox or host links (#137).
 
 ### E. Apps (after D's methods merge)
 
