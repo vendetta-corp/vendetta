@@ -9,7 +9,9 @@
 //! Ids come from content (the origin's URL), so the union of what workers
 //! report is safe: a record new to one is the same record on another.
 
-use crate::projects::registry::{Change, change_in, chats_record, free_name_in, unused};
+use crate::projects::registry::{
+    Change, change_in, chats_record, free_name_in, taken_over, unused,
+};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -183,6 +185,7 @@ impl Projects {
                 };
                 file_sync(&mut file, &view, sync);
                 forget_unused(&mut file, scheduled);
+                forget_taken_over(&mut file, scheduled);
                 serde_json::to_value(reply(&file, &view))?
             }
             "projects_set" => {
@@ -369,6 +372,39 @@ fn forget_unused(file: &mut File, scheduled: &BTreeSet<String>) {
             || bindings.contains_key(&record.id)
             || scheduled.contains(&record.id)
     });
+}
+
+/// Files a take-over by a sandbox of its own (`registry::taken_over`): the
+/// record goes unless trust or a schedule names it, or it holds a declared
+/// agent the sandbox's project does not (one it holds too moved with it).
+fn forget_taken_over(file: &mut File, scheduled: &BTreeSet<String>) {
+    let File {
+        projects,
+        trust,
+        bindings,
+        ..
+    } = file;
+    // Each declared agent's id; `None` when one has none, which then keeps.
+    let agents = |id: &str| -> Option<BTreeSet<String>> {
+        bindings
+            .get(id)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .map(|binding| Some(binding.get("id")?.as_str()?.to_owned()))
+            .collect()
+    };
+    let gone = taken_over(projects, &|record, project| {
+        trust.contains_key(&record.id)
+            || scheduled.contains(&record.id)
+            || match (agents(&record.id), agents(&project.id)) {
+                (Some(held), Some(moved)) => !held.is_subset(&moved),
+                (held, _) => held.is_none_or(|held| !held.is_empty()),
+            }
+    });
+    for id in gone {
+        bindings.remove(&id);
+    }
 }
 
 fn reply(file: &File, view: &View) -> ProjectsSyncReply {
@@ -687,5 +723,82 @@ mod tests {
                 "local:host:trusted"
             ]
         );
+    }
+
+    #[test]
+    fn a_take_over_by_a_sandbox_of_its_own_reaches_the_coordinator() {
+        let workers = [worker("aaaa", "alpha")];
+        let git = |path: &str| {
+            json!({"id": "git:git.example.dev/o/home", "name": "home",
+            "checkouts": [{"place": "host", "path": path, "seen_ms": 1}]})
+        };
+        let own = json!({"id": "local:home:aaaa", "name": "home",
+            "checkouts": [{"place": "home", "path": "/s/home/home", "seen_ms": 1}]});
+        let places = json!([{"place": "host", "os": "linux", "tags": []},
+                            {"place": "home", "os": "linux", "tags": []}]);
+        let bind = |projects: &Projects, id: &str, agent: &str| {
+            projects
+                .serve(
+                    &workers,
+                    &BTreeSet::new(),
+                    "aaaa",
+                    "projects_bindings",
+                    json!({"id": id, "agents": [{"id": agent}]}),
+                )
+                .unwrap();
+        };
+        // `trusted` names the git record; `agent` is its declared agent,
+        // the sandbox's project declaring "shopping".
+        for (trusted, agent, kept) in [
+            (false, "shopping", false),
+            (true, "shopping", true),
+            (false, "other", true),
+        ] {
+            let temp = tempfile::tempdir().unwrap();
+            let projects = Projects::open(temp.path().join("projects.json")).unwrap();
+            let trust = if trusted {
+                json!({"git:git.example.dev/o/home": {"trusted_ms": 1}})
+            } else {
+                json!({})
+            };
+            projects
+                .serve(
+                    &workers,
+                    &BTreeSet::new(),
+                    "aaaa",
+                    "projects_sync",
+                    json!({"records": [git("/h/home"), own.clone()], "places": places,
+                           "trust": trust}),
+                )
+                .unwrap();
+            bind(&projects, "git:git.example.dev/o/home", agent);
+            bind(&projects, "local:home:aaaa", "shopping");
+            // The folder moved into the sandbox: the git record has no checkout.
+            let (_, changed) = projects
+                .serve(
+                    &workers,
+                    &BTreeSet::new(),
+                    "aaaa",
+                    "projects_sync",
+                    json!({"records": [own.clone()], "places": places}),
+                )
+                .unwrap();
+            assert!(changed);
+            let file = projects.file.lock().unwrap();
+            let name = |id: &str| {
+                file.projects
+                    .iter()
+                    .find(|r| r.id == id)
+                    .map(|r| r.name.clone())
+            };
+            if kept {
+                assert_eq!(name("git:git.example.dev/o/home").as_deref(), Some("home"));
+                assert_eq!(name("local:home:aaaa").as_deref(), Some("home-2"));
+            } else {
+                assert_eq!(name("git:git.example.dev/o/home"), None);
+                assert_eq!(name("local:home:aaaa").as_deref(), Some("home"));
+                assert!(!file.bindings.contains_key("git:git.example.dev/o/home"));
+            }
+        }
     }
 }

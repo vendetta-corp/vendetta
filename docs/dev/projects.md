@@ -78,7 +78,9 @@ These rules are the owner's (2026-11-28): change them only when asked.
   makes the sandbox again (#40's relaunch), and it never runs on `host`. Another
   repository cloned inside a sandbox keeps its own id. A sandbox made from a project's
   checkout here ("Run in a Sandbox") takes it over (`registry::take_over`, #161): a record
-  that folder leaves with no checkout goes, the sandbox's project taking its name and colour,
+  that folder leaves with no checkout goes, the sandbox's project taking its name and colour;
+  a record with no checkout anywhere whose own container has its own project goes so too
+  (`registry::taken_over`), unless something names it, which is how a coordinator files it,
   and messaging moves the group named so, ended chats too (router `regroup.rs`). A person's Chats sandbox and an
   attached sandbox have none.
 - An agent joins by its cwd. A repository's worktrees are checkouts of its one project,
