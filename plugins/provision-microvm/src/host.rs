@@ -199,6 +199,7 @@ impl Vms<'_> {
                 enrolled: false,
                 hypervisor: None,
                 passt: None,
+                network: true,
             }
             .write(&self.layout, &name)
         })();

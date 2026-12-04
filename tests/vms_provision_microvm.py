@@ -2,8 +2,9 @@
 """The micro VM provisioner on its own: `vendetta-provision-microvm call|host`, end to end
 on Cloud Hypervisor (docs/dev/plans/vms.md, track C).
 
-A sandbox: `build_command` (the Dockerfile's `guest` stage), a volume, `create` (its base
-made from the image), `exec` and an `exec_command` pipe in it, `containers` and `stats`,
+A sandbox: `build_command` (the Dockerfile's `guest` stage), a volume, `run_once` on it in a
+throwaway VM, `create` (its base made from the image), `run_once` again in the sandbox holding
+the volume (and refused at another path), `exec` and an `exec_command` pipe in it, `containers` and `stats`,
 `stop` and `start`, a running one's `remove` refused, then `remove` and `create` again on
 the kept base and volume, timed to a shell answering within VENDETTA_TEST_MICROVM_START_MS
 (10 s); the volume's file is still there. A host: `host create` from the `host` stage with a
@@ -190,7 +191,20 @@ def sandbox(provisioner, image):
     assert described['no_binds'] is True and described['vm']['available'], described
     provisioner.call('volume_create', {'name': volume, 'labels': [['vendetta.test', PREFIX]]})
     assert provisioner.call('volume', {'name': volume}) == {'labels': {'vendetta.test': PREFIX}}
+    # run_once with a volume: no VM has it, so a throwaway one, removed after.
+    mounted = [{'volume': volume, 'path': '/home/agent/.claude'}]
+    once = {'image': image, 'entrypoint': 'sh', 'binds': [], 'volumes': mounted, 'network': False,
+            'user': None}
+    ran = provisioner.call('run_once', {**once, 'args': ['-c', 'id -un; echo first > ~/.claude/once']})
+    assert ran['code'] == 0 and ran['stdout'].strip() == 'agent', ran
+    assert not units(), units()
+    assert not any((provisioner.dir / 'disks').iterdir()), list((provisioner.dir / 'disks').iterdir())
     provisioner.call('create', {'spec': spec})
+    # Now the running sandbox holds it: the run goes there and sees the first one's file.
+    ran = provisioner.call('run_once', {**once, 'args': ['-c', 'cat ~/.claude/once; hostname']})
+    assert ran['stdout'].split() == ['first', name], ran
+    elsewhere = {**once, 'volumes': [{'volume': volume, 'path': '/mnt'}], 'args': ['-c', 'true']}
+    assert 'mounted elsewhere' in provisioner.refused('call', 'run_once', elsewhere)
 
     ran = provisioner.call('exec', {'name': name, 'workdir': None, 'command': ['id', '-un']})
     assert ran['code'] == 0 and ran['stdout'].strip() == 'agent', ran

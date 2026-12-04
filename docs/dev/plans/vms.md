@@ -469,10 +469,11 @@ tracks that call it.
     through the agent (ACPI's power button when the agent is down), 20 s, then stops
     the unit. `build_command` adds `--target guest`, the host contract's `--target
     host`. `save_command` and `load_command` are refused `not_supported`. `run_once` with
-    volumes is refused too, which the contract does not allow (decided after B): every
-    VM provisioner runs it as B does, in the running VM holding the volumes, else a
-    transient VM, so the core reads a stopped VM sandbox's branches as a container's
-    (`ssh_hosts::heads`), with no VM case (#115).
+    volumes runs as B's does (decided after B): in the running sandbox holding them at the
+    same paths, else a throwaway VM (`vendetta-once-PID`, 1 GiB, a NIC only with `network`),
+    synced and removed after; one holding them elsewhere, or only some, refuses. So the
+    core reads a stopped VM sandbox's branches as a container's (`ssh_hosts::heads`), with
+    no VM case (#115).
   - A host's seed is rewritten without its enrollment once `hosts` sees
     `/var/lib/vendetta/enrolled`; the record never holds the code.
   - `[vms] cloud_hypervisor`, `ch_remote`, and `passt` name the programs when they are

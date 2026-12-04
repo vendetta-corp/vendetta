@@ -25,7 +25,7 @@ use std::{
 use systemd::Systemd;
 use vendetta_provision::{
     Argv, Call, Container, Description, Endpoint, ImageInfo, ImageUser, Provisioner, Request, Spec,
-    Stats, Status, VmSupport, VolumeInfo, arch_name, bounded, find_on_path,
+    Stats, Status, VmSupport, Volume, VolumeInfo, arch_name, bounded, find_on_path,
     host::{HostCall, NOT_SUPPORTED},
 };
 use vendetta_provision_docker::{Kind as OciKind, Runtime};
@@ -48,6 +48,8 @@ pub const GUEST_TARGET: &str = "guest";
 pub const HOST_TARGET: &str = "host";
 /// Its name: the guest stage runs as root, so its config names no user.
 pub const IMAGE_USER_NAME: &str = "agent";
+/// A throwaway run's RAM.
+const ONCE_MEMORY: u64 = 1 << 30;
 /// How long a guest powering off has before its VMM is stopped.
 const POWEROFF: Duration = Duration::from_secs(20);
 /// One probe of the guest agent.
@@ -284,8 +286,16 @@ impl<'a> Vms<'a> {
                 volume::remove(&self.layout, &name)?;
                 null()
             }
-            Request::RunOnce { ref volumes, .. } if !volumes.is_empty() => {
-                bail!("{NOT_SUPPORTED}: a micro VM's volumes are not read in a throwaway run")
+            Request::RunOnce {
+                image,
+                entrypoint,
+                args,
+                binds,
+                volumes,
+                network,
+                user,
+            } if !volumes.is_empty() => {
+                json!(self.run_once(&image, entrypoint, args, &binds, &volumes, network, user)?)
             }
             request @ (Request::Image { .. }
             | Request::ImageLabel { .. }
@@ -397,16 +407,10 @@ impl<'a> Vms<'a> {
     }
 
     fn create_sandbox(&self, spec: Spec) -> Result<()> {
-        let name = machine::valid_name(&spec.name)?.to_owned();
         ensure!(
             spec.binds.is_empty(),
             "A micro VM mounts nothing of this host's: its binds must be empty"
         );
-        ensure!(
-            !Machine::exists(&self.layout, &name),
-            "The micro VM {name} exists"
-        );
-        self.supported()?;
         let memory = match spec.memory.trim() {
             "" => bytes(&self.settings.memory)?,
             memory => bytes(memory)?,
@@ -415,13 +419,37 @@ impl<'a> Vms<'a> {
             .cpus
             .map(|cpus| cpus.ceil() as u32)
             .unwrap_or(self.settings.cpus);
-        let made = (|| {
-            let base = self.base(&spec.image)?;
+        self.make(Made {
+            name: &spec.name,
+            kind: Kind::Sandbox,
+            image: &spec.image,
+            memory,
+            cpus,
+            volumes: &spec.volumes,
+            env: spec.env.clone(),
+            workdir: Some(spec.workdir.display().to_string()),
+            pids: spec.pids,
+            labels: &spec.labels,
+            network: true,
+        })
+    }
+
+    /// Makes a sandbox's or a throwaway run's disks, seed, and record, and
+    /// starts it; nothing of it is left when that fails.
+    fn make(&self, made: Made) -> Result<()> {
+        let name = machine::valid_name(made.name)?.to_owned();
+        ensure!(
+            !Machine::exists(&self.layout, &name),
+            "The micro VM {name} exists"
+        );
+        self.supported()?;
+        let written = (|| {
+            let base = self.base(made.image)?;
             let disk_size = bytes(&self.settings.disk)?;
             let os = disk::os_disk(&self.layout, &self.budget, &name, &base, disk_size)?;
             let mut disks = Vec::new();
             let mut volumes = Vec::new();
-            for mount in &spec.volumes {
+            for mount in made.volumes {
                 let path = self.layout.volume(&mount.volume);
                 ensure!(path.is_file(), "No volume {}", mount.volume);
                 let serial = volume::serial(&mount.volume);
@@ -439,9 +467,9 @@ impl<'a> Vms<'a> {
                 name: name.clone(),
                 hostname: name.clone(),
                 token: seed::token()?,
-                env: spec.env.clone(),
-                workdir: Some(spec.workdir.display().to_string()),
-                pids: spec.pids,
+                env: made.env,
+                workdir: made.workdir,
+                pids: made.pids,
                 volumes,
                 config: None,
                 enroll: None,
@@ -456,11 +484,11 @@ impl<'a> Vms<'a> {
                     readonly: true,
                 },
             );
-            disk::write_labels(&self.layout, &name, &spec.labels)?;
+            disk::write_labels(&self.layout, &name, made.labels)?;
             Machine {
-                kind: Kind::Sandbox,
-                cpus: self.cpus(cpus),
-                memory,
+                kind: made.kind,
+                cpus: self.cpus(made.cpus),
+                memory: made.memory,
                 disk: disk_size,
                 image: base.meta.image_id.clone(),
                 user: IMAGE_USER_NAME.into(),
@@ -474,16 +502,122 @@ impl<'a> Vms<'a> {
                 enrolled: false,
                 hypervisor: None,
                 passt: None,
+                network: made.network,
             }
             .write(&self.layout, &name)
         })();
-        if let Err(error) = made {
+        if let Err(error) = written {
             let _ = disk::remove(&self.layout, &name);
             return Err(error);
         }
         self.start(&name).inspect_err(|_| {
             let _ = self.destroy(&name);
         })
+    }
+
+    /// `run_once` with volumes: in the running sandbox that has them at the
+    /// same paths, else in a throwaway VM, synced and removed after. An ext4
+    /// volume is never attached to two running VMs.
+    #[allow(clippy::too_many_arguments)]
+    fn run_once(
+        &self,
+        image: &str,
+        entrypoint: String,
+        args: Vec<String>,
+        binds: &[vendetta_provision::Bind],
+        volumes: &[Volume],
+        network: bool,
+        user: Option<String>,
+    ) -> Result<vendetta_provision::Ran> {
+        ensure!(
+            binds.is_empty(),
+            "{NOT_SUPPORTED}: a micro VM mounts nothing of this host's (binds)"
+        );
+        let mut command = vec![entrypoint];
+        command.extend(args);
+        let user = user.unwrap_or_else(|| IMAGE_USER_NAME.into());
+        let exec = |name: &str, user: &str, command: Vec<String>| Exec {
+            dir: self.dir.clone(),
+            name: name.to_owned(),
+            user: Some(user.to_owned()),
+            workdir: None,
+            env: Vec::new(),
+            tty: false,
+            command,
+        };
+        if let Some(name) = self.holder(volumes)? {
+            return self.run_exec(&exec(&name, &user, command), self.left());
+        }
+        let name = format!("vendetta-once-{}", std::process::id());
+        self.make(Made {
+            name: &name,
+            kind: Kind::Once,
+            image,
+            memory: ONCE_MEMORY,
+            cpus: 1,
+            volumes,
+            env: Vec::new(),
+            workdir: None,
+            pids: None,
+            labels: &[],
+            network,
+        })?;
+        let ran = self
+            .run_exec(&exec(&name, &user, command), self.left())
+            .and_then(|ran| {
+                // What it wrote reaches the volumes' files before the VM goes.
+                self.run_exec(&exec(&name, "root", vec!["sync".into()]), self.left())?
+                    .checked("Syncing the volumes")?;
+                Ok(ran)
+            });
+        let removed = self.destroy(&name);
+        let ran = ran?;
+        removed?;
+        Ok(ran)
+    }
+
+    /// The running VM that has all of `volumes` at their paths; none when
+    /// none has any. One with some of them, or one elsewhere, refuses.
+    fn holder(&self, volumes: &[Volume]) -> Result<Option<String>> {
+        let mut holders = Vec::new();
+        for kind in [Kind::Sandbox, Kind::Once] {
+            holders.extend(Machine::all(&self.layout, kind)?);
+        }
+        let names: Vec<String> = holders.iter().map(|(name, _)| name.clone()).collect();
+        let units = self.tools.systemd().units(&names)?;
+        for (name, machine) in holders {
+            if units.get(&name).map(|unit| unit.status) == Some(Status::Stopped)
+                || !units.contains_key(&name)
+            {
+                continue;
+            }
+            let held = |wanted: &Volume| {
+                let serial = volume::serial(&wanted.volume);
+                machine.disks.iter().any(|disk| disk.serial == serial)
+            };
+            let shared: Vec<&Volume> = volumes.iter().filter(|wanted| held(wanted)).collect();
+            if shared.is_empty() {
+                continue;
+            }
+            for wanted in &shared {
+                let serial = volume::serial(&wanted.volume);
+                ensure!(
+                    machine
+                        .seed
+                        .volumes
+                        .iter()
+                        .any(|mount| mount.serial == serial && mount.path == wanted.path),
+                    "{} is in use by {name}, mounted elsewhere: stop it first",
+                    wanted.volume
+                );
+            }
+            ensure!(
+                shared.len() == volumes.len(),
+                "{name} has some of these volumes: stop it first"
+            );
+            return Ok(Some(name));
+        }
+        Ok(None)
     }
 
     /// At least one, at most this host's.
@@ -693,6 +827,21 @@ impl<'a> Vms<'a> {
         }
         disk::remove(&self.layout, name)
     }
+}
+
+/// What `make` makes.
+struct Made<'a> {
+    name: &'a str,
+    kind: Kind,
+    image: &'a str,
+    memory: u64,
+    cpus: u32,
+    volumes: &'a [Volume],
+    env: Vec<(String, String)>,
+    workdir: Option<String>,
+    pids: Option<u32>,
+    labels: &'a [(String, String)],
+    network: bool,
 }
 
 /// Cores busy in each cgroup over `window`, from `cpu.stat`'s `usage_usec`.

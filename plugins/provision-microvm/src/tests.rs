@@ -94,6 +94,7 @@ fn machine(root: &Path, name: &str, kind: Kind) -> Machine {
         enrolled: false,
         hypervisor: None,
         passt: None,
+        network: true,
     }
 }
 
@@ -523,4 +524,93 @@ fn vms_names_the_vmm_and_passt_and_boot_runs_what_the_last_start_named() {
             .contains("hypervisor\"")
     );
     assert!(text.contains("/opt/passt/passt"));
+}
+
+#[test]
+fn a_run_with_volumes_goes_to_the_running_vm_holding_them_at_their_paths_or_none() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().join("vms");
+    let layout = Layout::new(&root);
+    let mut record = machine(&root, "sand", Kind::Sandbox);
+    record.seed.volumes = vec![vendetta_vm::seed::SeedVolume {
+        serial: vendetta_vm::volume::serial("vendetta-groceries-claude"),
+        path: "/home/agent/.claude".into(),
+    }];
+    record.write(&layout, "sand").unwrap();
+    std::fs::write(
+        folder.path().join("show.txt"),
+        "Id=vendetta-microvm@sand.service\nActiveState=active\nSubState=running\n",
+    )
+    .unwrap();
+    let tools = tools(folder.path());
+    let settings =
+        vendetta_vm::settings::VmSettings::from_call(Some(&settings(folder.path()))).unwrap();
+    let vms = crate::Vms::new(&tools, settings, std::time::Duration::from_secs(5)).unwrap();
+    let volume = |name: &str, path: &str| vendetta_provision::Volume {
+        volume: name.into(),
+        path: path.into(),
+    };
+    let claude = volume("vendetta-groceries-claude", "/home/agent/.claude");
+    assert_eq!(
+        vms.holder(std::slice::from_ref(&claude))
+            .unwrap()
+            .as_deref(),
+        Some("sand")
+    );
+    let elsewhere = volume("vendetta-groceries-claude", "/mnt");
+    assert!(
+        vms.holder(&[elsewhere])
+            .unwrap_err()
+            .to_string()
+            .contains("mounted elsewhere")
+    );
+    let other = volume("vendetta-groceries-state", "/state");
+    assert!(
+        vms.holder(&[claude, other.clone()])
+            .unwrap_err()
+            .to_string()
+            .contains("some of these volumes")
+    );
+    assert_eq!(vms.holder(&[other]).unwrap(), None);
+    // Stopped, it holds nothing: a throwaway VM may take the volume.
+    std::fs::write(
+        folder.path().join("show.txt"),
+        "Id=vendetta-microvm@sand.service\nActiveState=inactive\nSubState=dead\n",
+    )
+    .unwrap();
+    let claude = volume("vendetta-groceries-claude", "/home/agent/.claude");
+    assert_eq!(vms.holder(&[claude]).unwrap(), None);
+}
+
+#[test]
+fn a_run_without_network_has_no_nic_and_binds_are_refused() {
+    let mut record = machine(Path::new("/vms"), "once", Kind::Once);
+    record.network = false;
+    assert!(!record.hypervisor_args().iter().any(|arg| arg == "--net"));
+    let folder = tempfile::tempdir().unwrap();
+    let provisioner = CloudHypervisor {
+        tools: Some(tools(folder.path())),
+    };
+    let error = call(
+        &provisioner,
+        folder.path(),
+        Request::RunOnce {
+            image: "x".into(),
+            entrypoint: "true".into(),
+            args: vec![],
+            binds: vec![vendetta_provision::Bind {
+                source: "/etc".into(),
+                path: "/etc".into(),
+                read_only: true,
+            }],
+            volumes: vec![vendetta_provision::Volume {
+                volume: "v".into(),
+                path: "/v".into(),
+            }],
+            network: false,
+            user: None,
+        },
+    )
+    .unwrap_err();
+    assert!(error.to_string().starts_with("not_supported"), "{error}");
 }
