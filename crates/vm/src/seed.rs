@@ -113,20 +113,10 @@ pub fn read(path: &Path) -> Result<Seed> {
 
 /// A fresh token for the guest agent.
 pub fn token() -> Result<String> {
+    use std::io::Read;
     let mut bytes = [0u8; 32];
-    let mut filled = 0;
-    while filled < bytes.len() {
-        let read = unsafe {
-            libc::getrandom(bytes[filled..].as_mut_ptr().cast(), bytes.len() - filled, 0)
-        };
-        if read < 0 {
-            let error = std::io::Error::last_os_error();
-            if error.kind() == std::io::ErrorKind::Interrupted {
-                continue;
-            }
-            return Err(error).context("getrandom");
-        }
-        filled += read as usize;
-    }
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut random| random.read_exact(&mut bytes))
+        .context("Reading /dev/urandom")?;
     Ok(crate::util::hex(&bytes))
 }
