@@ -209,6 +209,7 @@ test("a strip appearing or going keeps what the reader sees in place when scroll
   await expect(strip).toBeVisible();
   // The card's page sizes its frame once it runs (360 px until then): below the
   // reader, that shrink can leave too little to scroll and move what shows.
+  await expect(card.locator("iframe")).toBeAttached();
   await expect(card.locator(".page-frame__loading")).toHaveCount(0);
   const scroller = page.locator(".chat__scroll");
   await scroller.evaluate((el) => (el.scrollTop = el.scrollHeight / 2));
@@ -287,11 +288,29 @@ test("a link in a message opens the page the reply carries, or the one Vendetta'
 test("a link tapped in a page, or window.open from a tap, opens in a new tab, and the page stays where it is", async ({ page, context }) => {
   await context.route("https://example.com/**", (route) => route.fulfill({ body: "<title>Example</title>", contentType: "text/html" }));
   await open(page, "#/topic/t4");
+  // The height each page frame first shows at, taken as its spinner goes.
+  await page.evaluate(() => {
+    const first = new WeakMap<Element, number>();
+    const watch = new MutationObserver(() => {
+      for (const frame of document.querySelectorAll("iframe.page-frame"))
+        if (!first.has(frame) && !frame.parentElement?.querySelector(".page-frame__loading")) first.set(frame, frame.getBoundingClientRect().height);
+    });
+    watch.observe(document.body, { subtree: true, childList: true, attributes: true });
+    // Held, or it may be collected before the card comes.
+    Object.assign(window, { firstShown: (frame: Element) => first.get(frame), watch });
+  });
   await postPage(`<!doctype html><html><head><title>Link test</title></head><body>
 <a id="blank" href="https://example.com/a" target="_blank" rel="noopener">New tab</a>
 <a id="self" href="https://example.com/b">Same tab</a> <button id="script" onclick="window.open('https://example.com/c')">Script</button> <a id="local" href="other.html">Local</a> <a id="hash" href="#x">Hash</a>
 <p id="x">here</p></body></html>`, "t4", "2026-10-31-link-test.html");
-  const frame = page.locator(".page-card", { hasText: "Link test" }).frameLocator("iframe");
+  const card = page.locator(".page-card", { hasText: "Link test" });
+  const frame = card.frameLocator("iframe");
+  // The card shows at the page's own height, never at the placeholder's first; a
+  // card that shrank under a tap moved the link out from under it.
+  await expect(card.locator("iframe")).toBeAttached();
+  await expect(card.locator(".page-frame__loading")).toHaveCount(0);
+  const shown = await card.locator("iframe").evaluate((f) => [(window as unknown as { firstShown: (f: Element) => number }).firstShown(f), f.getBoundingClientRect().height]);
+  expect(shown[0]).toBe(shown[1]);
   for (const [id, path] of [["blank", "/a"], ["self", "/b"], ["script", "/c"]]) {
     const opened = context.waitForEvent("page");
     await frame.locator(`#${id}`).click();
