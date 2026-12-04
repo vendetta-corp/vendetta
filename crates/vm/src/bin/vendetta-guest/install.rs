@@ -109,7 +109,7 @@ fn guest() -> Result<()> {
         0o644,
     )?;
     write(
-        "/etc/tmpfiles.d/vendetta-resolv.conf",
+        "/etc/tmpfiles.d/vendetta.conf",
         guest_file!("tmpfiles.conf"),
         0o644,
     )?;
