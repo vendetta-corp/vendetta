@@ -2524,12 +2524,26 @@ extension AppModelTests {
     func testSimpleProjectHeadersNameTheirWorkers() async throws {
         let model = await fleetModel()
         let section = try XCTUnwrap(model.state.tree().sections.first { model.workerNames($0.topics) == ["vm"] })
-        let host = UIHostingController(rootView: SimpleProjectHeader(section: section).environment(model))
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 120))
+        // The same header with no chats names no worker: the mark is what it adds.
+        var bare = section
+        bare.rows = []
+        let mark = Self.drawn(WorkerMark(names: ["vm"]).environment(model)).width
+        XCTAssertGreaterThan(mark, 10)
+        let named = Self.drawn(SimpleProjectHeader(section: section).environment(model)).width
+        let unnamed = Self.drawn(SimpleProjectHeader(section: bare).environment(model)).width
+        XCTAssertEqual(named - unnamed, mark + 6, accuracy: 1, "the header draws the worker mark")
+    }
+
+    /// The size a view draws at, as it would take it with all the room it wants.
+    /// (Real iOS builds no accessibility tree for a test's hosting view, so tests
+    /// read what drew from sizes, never identifiers.)
+    static func drawn(_ view: some View) -> CGSize {
+        let host = UIHostingController(rootView: view.fixedSize())
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 600))
         window.rootViewController = host
         window.makeKeyAndVisible()
         host.view.layoutIfNeeded()
-        XCTAssertTrue(Self.identifiers(in: host.view).contains("worker-mark-vm"), "\(Self.identifiers(in: host.view))")
+        return host.sizeThatFits(in: CGSize(width: 2000, height: 2000))
     }
 
     /// A chat's working subagents are its feed's own, apart from the chat and
@@ -2550,21 +2564,8 @@ extension AppModelTests {
         XCTAssertEqual(feed.topic?.subagents, [])
         XCTAssertEqual(model.listing.topics["t-thinking"]?.subagents, [])
         XCTAssertEqual(model.feed("t-running").subagents, [])
-        let host = UIHostingController(rootView: SubagentsBar(feed: feed).environment(model))
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 300))
-        window.rootViewController = host
-        window.makeKeyAndVisible()
-        host.view.layoutIfNeeded()
-        let shown = Self.identifiers(in: host.view)
-        XCTAssertTrue(shown.contains("subagents-header"), "\(shown)")
-    }
-
-    static func identifiers(in view: UIView) -> [String] {
-        var found = [view.accessibilityIdentifier].compactMap { $0 }.filter { !$0.isEmpty }
-        for element in view.accessibilityElements ?? [] {
-            if let id = (element as? UIAccessibilityIdentification)?.accessibilityIdentifier, !id.isEmpty { found.append(id) }
-        }
-        for subview in view.subviews { found += identifiers(in: subview) }
-        return found
+        // The strip draws its header and three rows; a chat with none draws nothing.
+        XCTAssertGreaterThan(Self.drawn(SubagentsBar(feed: feed).environment(model)).height, 100)
+        XCTAssertEqual(Self.drawn(SubagentsBar(feed: model.feed("t-running")).environment(model)).height, 0)
     }
 }

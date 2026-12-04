@@ -16,9 +16,15 @@ final class VendettaUITests: XCTestCase {
         return app
     }
 
-    /// A failure prints what the app showed, as CI's ui-trees.txt collects it.
+    /// A failure prints what the app showed, as CI's ui-trees.txt collects it, and keeps the
+    /// screen, which needs no element tree: a query that timed out reading one prints none.
     override func record(_ issue: XCTIssue) {
+        var issue = issue
         if let app = launched, app.state == .runningForeground {
+            let screen = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            screen.name = "failure-\(name)"
+            screen.lifetime = .keepAlways
+            issue.add(screen)
             print("== UI tree at failure: \(name)\n\(app.debugDescription)\n== end of UI tree")
         }
         super.record(issue)
@@ -53,12 +59,32 @@ final class VendettaUITests: XCTestCase {
         return found()
     }
 
+    /// Whether a member's rows show beneath `count` managers, scrolling the home list from its
+    /// top: each names the others, and its managers may be a screen or more apart.
+    func beneath(_ app: XCUIApplication, _ rows: XCUIElementQuery, count: Int) -> Bool {
+        let list = app.collectionViews.firstMatch
+        for _ in 0..<15 where !app.buttons["topic-master"].isHittable { list.swipeDown(velocity: .fast) }
+        var seen = Set<String>()
+        for _ in 0..<15 {
+            for row in rows.allElementsBoundByIndex where row.exists { seen.insert(row.label) }
+            if seen.count >= count { return true }
+            list.swipeUp(velocity: .slow)
+        }
+        return false
+    }
+
     /// A chat's row in the home list, scrolled to.
     func chat(_ app: XCUIApplication, _ id: String) -> XCUIElement {
         XCTAssertTrue(app.buttons["topic-master"].waitForExistence(timeout: 5))
         let row = app.buttons[id]
         XCTAssertTrue(scroll(app) { row.exists && row.isHittable }, "\(id) is in the list")
         return row
+    }
+
+    /// Opens a chat from the home list by its title line: a member's tag lower in the
+    /// row opens its manager instead.
+    func openChat(_ app: XCUIApplication, _ id: String) {
+        chat(app, id).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: 16)).tap()
     }
 
     /// The first element of `id`: a stack's identifier names each part of it too.
@@ -87,18 +113,20 @@ final class VendettaUITests: XCTestCase {
         let chats = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'topic-t-'"))
         XCTAssertTrue(chats.firstMatch.waitForExistence(timeout: 5))
         XCTAssertLessThan(master.frame.minY, chats.firstMatch.frame.minY)
+        // Projects follow in one order, below the Master and Chats.
         XCTAssertTrue(element(app, "project-peak-coach").exists)
+        XCTAssertTrue(element(app, "project-shop").exists)
+        XCTAssertLessThan(master.frame.minY, element(app, "project-shop").frame.minY)
         screenshot(app, "tree")
         // Attention first: the question sorts above the running agent.
         let question = app.buttons["topic-t-question"], running = app.buttons["topic-t-running"]
         XCTAssertTrue(scroll(app) { question.exists && running.exists })
         XCTAssertLessThan(question.frame.minY, running.frame.minY)
-        XCTAssertTrue(scroll(app) { self.element(app, "project-shop").exists })
     }
 
     func testSendingAMessageRoundTrips() {
         let app = launch()
-        chat(app, "topic-t-running").tap()
+        openChat(app, "topic-t-running")
         let composer = app.textViews["composer"].exists ? app.textViews["composer"] : app.textFields["composer"]
         XCTAssertTrue(composer.waitForExistence(timeout: 5))
         composer.tap()
@@ -111,7 +139,7 @@ final class VendettaUITests: XCTestCase {
 
     func testQuestionsAreAnsweredWithNativeChoices() {
         let app = launch()
-        chat(app, "topic-t-question").tap()
+        openChat(app, "topic-t-question")
         let option = app.buttons["option-1"]
         XCTAssertTrue(option.waitForExistence(timeout: 5))
         XCTAssertEqual(option.label, "SQLite")
@@ -131,7 +159,7 @@ final class VendettaUITests: XCTestCase {
 
     func testApprovalsShowABannerWithoutAnApproveControl() {
         let app = launch()
-        chat(app, "topic-t-approval").tap()
+        openChat(app, "topic-t-approval")
         XCTAssertTrue(app.otherElements["approval-banner"].waitForExistence(timeout: 5)
             || app.staticTexts["Approval required"].waitForExistence(timeout: 2))
         let approve = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'approve'"))
@@ -163,7 +191,7 @@ final class VendettaUITests: XCTestCase {
 
     func testTerminalOpensInASheetAndStaysOutOfTheChat() {
         let app = launch()
-        chat(app, "topic-t-running").tap()
+        openChat(app, "topic-t-running")
         app.buttons["chat-actions"].tap()
         app.buttons["View Terminal"].tap()
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'swift test'")).firstMatch.waitForExistence(timeout: 5))
@@ -174,7 +202,7 @@ final class VendettaUITests: XCTestCase {
 
     func testInterruptLeadsTheChatMenuAndEndsARunningTurn() {
         let app = launch()
-        chat(app, "topic-t-running").tap()
+        openChat(app, "topic-t-running")
         app.buttons["chat-actions"].tap()
         let interrupt = app.buttons["Interrupt"]
         XCTAssertTrue(interrupt.waitForExistence(timeout: 5))
@@ -227,7 +255,7 @@ final class VendettaUITests: XCTestCase {
         let app = launch()
         let rows = app.buttons.matching(identifier: "topic-t-checklist")
         XCTAssertTrue(app.buttons["topic-master"].waitForExistence(timeout: 5))
-        XCTAssertTrue(scroll(app) { rows.count == 2 }, "beneath each of its two managers")
+        XCTAssertTrue(beneath(app, rows, count: 2), "beneath each of its two managers")
         XCTAssertTrue(element(app, "team-tag-managers").exists, "marked with the other manager")
         screenshot(app, "two-managers")
         rows.firstMatch.press(forDuration: 1)
@@ -240,7 +268,7 @@ final class VendettaUITests: XCTestCase {
         refactor.tap()
         app.buttons["managers-save"].tap()
         XCTAssertTrue(app.staticTexts["3 managers"].waitForExistence(timeout: 5))
-        XCTAssertTrue(scroll(app) { rows.count == 3 }, "beneath each of its three managers")
+        XCTAssertTrue(beneath(app, rows, count: 3), "beneath each of its three managers")
     }
 
     func testANewManagerStartsWithItsRequest() {
@@ -267,13 +295,14 @@ final class VendettaUITests: XCTestCase {
 
     func testANewAgentInAProjectStartsThere() {
         let app = launch()
-        // A project's header has its own New agent button.
-        let here = app.buttons["project-new-peak-coach"]
+        // A project's header has its own New agent button: shop's, as peak-coach's
+        // default place cannot start one.
+        let here = app.buttons["project-new-shop"]
         XCTAssertTrue(here.waitForExistence(timeout: 5))
         here.tap()
         let project = app.buttons["new-chat-project"]
         XCTAssertTrue(project.waitForExistence(timeout: 5))
-        XCTAssertEqual(project.value as? String, "peak-coach")
+        XCTAssertEqual(project.value as? String, "shop")
         newChatText(app).typeText("Log today")
         screenshot(app, "new-agent-in-project")
         app.buttons["start-agent"].tap()
@@ -312,7 +341,7 @@ final class VendettaUITests: XCTestCase {
 
     func testAManagersTeamModelAndEffortChangeFromItsChat() {
         let app = launch()
-        chat(app, "topic-t-lead").tap()
+        openChat(app, "topic-t-lead")
         app.buttons["chat-actions"].tap()
         app.buttons["chat-team-choices"].tap()
         // Release lead runs Claude agents on opus; Codex has only its effort from the config.
@@ -430,7 +459,7 @@ final class VendettaUITests: XCTestCase {
         let app = launch("paired", ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"])
         XCTAssertTrue(app.buttons["topic-master"].waitForExistence(timeout: 5))
         screenshot(app, "large-text")
-        chat(app, "topic-t-question").tap()
+        openChat(app, "topic-t-question")
         XCTAssertTrue(app.buttons["option-1"].waitForExistence(timeout: 5))
         screenshot(app, "large-text-question")
     }
