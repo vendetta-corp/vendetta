@@ -34,7 +34,7 @@ import coordinator as base  # noqa: E402
 import owned_worker  # noqa: E402
 from fixtures import build, waiting  # noqa: E402
 from sandboxes import RELAY, Owner, proxy_fixture, run, wait  # noqa: E402
-from vms_sandbox import Vms, install, preflight  # noqa: E402
+from vms_sandbox import Vms, install, preflight, runtime_folder  # noqa: E402
 
 HOST = 'box'
 
@@ -70,7 +70,7 @@ def main():
 
             def environment(name):
                 runtime = short / name
-                runtime.mkdir(mode=0o700)
+                runtime_folder(runtime)
                 env = {**environ, 'XDG_STATE_HOME': str(scratch / name / 'state'),
                        'XDG_CONFIG_HOME': str(scratch / name / 'config'), 'XDG_RUNTIME_DIR': str(runtime)}
                 (scratch / name / 'config/vendetta').mkdir(parents=True)

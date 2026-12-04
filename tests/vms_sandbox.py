@@ -53,6 +53,16 @@ def preflight(kind):
         sys.exit(f'Build the test binaries first ({build.BUILD})')
 
 
+def runtime_folder(path):
+    """A runtime folder of the test's own, with the user manager's bus linked in: the micro
+    VM provisioner runs each VM as a systemd user service."""
+    path.mkdir(mode=0o700)
+    bus = Path(os.environ.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}') / 'bus'
+    if bus.exists():
+        (path / 'bus').symlink_to(bus)
+    return path
+
+
 def install(folder):
     """An install as install.sh lays it out, with the VM images' binaries built on the
     image's Debian (tests/vms_image.py): its `vendetta`."""
@@ -101,7 +111,7 @@ def main():
     short = Path(tempfile.mkdtemp(prefix='vtv-', dir='/tmp'))
     scratch = Path(tempfile.mkdtemp(prefix='vt-vms-', dir=os.environ.get('VENDETTA_TEST_TMP')))
     runtime_dir = short / 'run'
-    runtime_dir.mkdir(mode=0o700)
+    runtime_folder(runtime_dir)
     binary = install(scratch)
     vms = Vms(kind, scratch / 'vms', binary)
     env = dict(os.environ)
