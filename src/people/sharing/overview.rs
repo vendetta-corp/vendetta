@@ -536,22 +536,22 @@ fn overview(control: &mut Control) -> Result<wire::AdminOverview> {
             display_name: display.clone(),
             status,
             setup,
-            outdated,
-            master: instance.master,
-            master_off_confirm: MASTER_OFF_CONFIRM.into(),
-            address: wire::Address {
+            outdated: Some(outdated),
+            master: Some(instance.master),
+            master_off_confirm: Some(MASTER_OFF_CONFIRM.into()),
+            address: Some(wire::Address {
                 state: address_state(address.state),
                 url: address.url.clone(),
-            },
+            }),
             fix: address
                 .fix
                 .clone()
                 .and_then(|fix| serde_json::from_value(fix).ok()),
             account: account(&providers),
-            line: line(&sharing, theirs.len()),
+            line: Some(line(&sharing, theirs.len())),
             projects,
-            project_sharing,
-            sharing,
+            project_sharing: Some(project_sharing.into_iter().collect()),
+            sharing: Some(sharing),
         });
     }
     let everyone = list(&store, &To::Everyone, &[]);
@@ -714,7 +714,7 @@ fn person_view(control: &mut Control) -> Result<wire::PersonOverview> {
                     .filter(|share| share.person == person.name)
                     .map(|share| given_project(share, &states)),
             );
-            wire::PersonViewPerson {
+            wire::OverviewPerson {
                 name: person.name.clone(),
                 display_name: person.display_name.clone(),
                 status: if linked {
@@ -723,6 +723,7 @@ fn person_view(control: &mut Control) -> Result<wire::PersonOverview> {
                     wire::PersonStatus::Offline
                 },
                 projects: shared,
+                ..Default::default()
             }
         })
         .collect();

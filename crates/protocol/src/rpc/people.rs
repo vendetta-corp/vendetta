@@ -6,10 +6,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 pub use vendetta_app_wire::{
-    Address, AddressState, AdminSharing, Connect, EveryoneSharing, JobKind, JobState, LoginSource,
-    MyProject, OverviewMe, PersonProject, PersonSetup, PersonStatus, SandboxHost, SearchItem,
-    SharedWith, SharingAvailable, SharingEntry, SharingItem, SharingKind, SharingLogin,
-    SharingSource, SharingState, SourceItem, SourceState, SourcesPlugin,
+    Address, AddressFix, AddressState, AdminSharing, Connect, EveryoneSharing, JobKind, JobState,
+    LoginSource, MyProject, NotePerson, OverviewMe, OverviewPerson, PersonProject, PersonSetup,
+    PersonStatus, SandboxHost, SearchItem, SharedWith, SharingAvailable, SharingEntry, SharingItem,
+    SharingKind, SharingLogin, SharingSource, SharingState, SourceItem, SourceState, SourcesPlugin,
 };
 
 /// This group's typed methods, as `crate::schema::typed::<T>()`.
@@ -570,66 +570,13 @@ pub struct PersonOverview {
     pub me: OverviewMe,
     /// None while no admin is in their directory.
     pub admin: Option<AdminSharing>,
-    pub people: Vec<PersonViewPerson>,
+    pub people: Vec<OverviewPerson>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct SharingList {
     pub sharing: Vec<SharingItem>,
-}
-
-/// A person on the admin's People.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(default)]
-pub struct OverviewPerson {
-    pub name: String,
-    pub display_name: String,
-    pub status: PersonStatus,
-    /// While `setting_up`: their add job.
-    pub setup: Option<PersonSetup>,
-    /// Their Vendetta runs another build than the admin's.
-    pub outdated: bool,
-    /// Their own Master is on.
-    pub master: bool,
-    /// What to ask before turning their Master off.
-    pub master_off_confirm: String,
-    pub address: Address,
-    /// While `address.state` is `fix`: what to do.
-    pub fix: Option<AddressFix>,
-    /// Their connected accounts in one line ("GitHub ana-k").
-    pub account: Option<String>,
-    /// What People prints under the name.
-    pub line: String,
-    /// Theirs, then the admin's shared with them; never their Chats.
-    pub projects: Vec<PersonProject>,
-    /// Each of their projects' list.
-    pub project_sharing: BTreeMap<String, Vec<SharingItem>>,
-    /// Their list: Everyone's and theirs.
-    pub sharing: Vec<SharingItem>,
-}
-
-/// Another person on a person's own People.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(default)]
-pub struct PersonViewPerson {
-    pub name: String,
-    pub display_name: String,
-    /// `online` or `offline`.
-    pub status: PersonStatus,
-    pub projects: Vec<PersonProject>,
-}
-
-/// What makes a person's address live.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(default)]
-pub struct AddressFix {
-    pub title: String,
-    /// `{label, detail?, url?, copy?}` each: the exposing plugin's own steps,
-    /// else Vendetta's.
-    pub steps: Vec<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub note: Option<String>,
 }
 
 /// What the admin gives a person and each of their projects, as the
@@ -889,13 +836,6 @@ request!(ChatPeople = "chat_people" => ChatPeopleList);
 #[serde(default)]
 pub struct ChatPeopleList {
     pub people: Vec<NotePerson>,
-}
-
-#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(default)]
-pub struct NotePerson {
-    pub name: String,
-    pub display_name: String,
 }
 
 /// A shared chat's notes between people, oldest first.

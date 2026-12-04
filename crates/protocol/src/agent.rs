@@ -1,5 +1,6 @@
 use crate::ProviderId;
 use serde::{Deserialize, Serialize};
+pub use vendetta_app_wire::{SandboxState, StaleBuild};
 
 /// What a live agent is doing, as the status icons and ranking use it.
 #[derive(
@@ -83,19 +84,6 @@ pub struct AuthFailed {
     /// process of the same build would read it.
     #[serde(default)]
     pub login_renewed: bool,
-}
-
-/// An agent running another build of its harness than the one a launch
-/// starts now: what a restart moves it to. A version is shown where the
-/// build's file names one.
-#[derive(
-    Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema,
-)]
-pub struct StaleBuild {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub running: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub installed: Option<String>,
 }
 
 /// Background work that keeps an agent's ended turn reading running: how many
@@ -356,27 +344,6 @@ pub struct ShareGiven {
     pub person: String,
     /// Their display name.
     pub name: String,
-}
-
-/// Whether a project sandbox can be reached, as its agents' entries say.
-#[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum SandboxState {
-    /// Its container runs and its link answers.
-    #[default]
-    Running,
-    /// Its container is stopped: its agents are exited until resumed.
-    Stopped,
-    /// Its container runs but its link is down: the state shown is the last
-    /// one reported, and writes are refused.
-    Unreachable,
-    /// The container runtime cannot be used (missing, daemon gone, denied).
-    Unavailable,
-    /// Its container is being made again on a new image, its volumes kept:
-    /// its agents are exited, and nothing reaches it until it runs.
-    Updating,
 }
 
 /// Another worker's agent, as this worker lists it through the coordinator.
