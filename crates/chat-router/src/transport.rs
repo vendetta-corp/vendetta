@@ -865,6 +865,11 @@ pub struct Capabilities {
     pub progress_follows_input: bool,
     /// Whether the transport shows earlier conversation from transcripts, because it keeps none.
     pub wants_history: bool,
+    /// Whether what this transport shows lives in memory, so a delivery
+    /// repeated after a crash costs nothing kept: the router's commits before
+    /// its deliveries are queued rather than waited on (`writes.rs`). Never
+    /// for a platform that keeps messages, whose sends must not repeat.
+    pub shows_from_memory: bool,
 }
 
 impl Default for Capabilities {
@@ -890,6 +895,7 @@ impl Default for Capabilities {
             takes_media: false,
             progress_follows_input: false,
             wants_history: false,
+            shows_from_memory: false,
         }
     }
 }

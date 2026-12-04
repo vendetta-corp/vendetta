@@ -9,7 +9,7 @@ fn checkpoint(router: &Router, directory: &TempDir) -> PathBuf {
     let (mut store, _) = StateFile::open(path.clone()).unwrap();
     let mut state: State =
         serde_json::from_value(serde_json::to_value(&router.state).unwrap()).unwrap();
-    store.save(&mut state).unwrap();
+    store.save(&mut state, true).unwrap();
     path
 }
 
@@ -187,7 +187,7 @@ fn later_resume_retirement_appends_receipts_and_capacity_never_evicts() {
         sequence: 21,
         previous_process: state.topics[0].process_key.clone(),
     });
-    store.save(&mut state).unwrap();
+    store.save(&mut state, true).unwrap();
     let before = fs::read(&path).unwrap();
     let (revision, operation) = selected(&directory, "resume");
     assert!(
@@ -236,7 +236,7 @@ fn later_resume_retirement_appends_receipts_and_capacity_never_evicts() {
     });
     let (mut store, _) = StateFile::open(path.clone()).unwrap();
     store
-        .save(&mut serde_json::from_value(full).unwrap())
+        .save(&mut serde_json::from_value(full).unwrap(), true)
         .unwrap();
     let before = fs::read(&path).unwrap();
     let inspection = recovery::inspect(directory.path()).unwrap().remove(0);

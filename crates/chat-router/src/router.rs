@@ -64,6 +64,8 @@ mod chats;
 mod cursors;
 #[path = "live.rs"]
 mod live;
+#[path = "writes.rs"]
+mod writes;
 pub use alerts::{Origin, OriginKind, origin_name, shown_origin};
 pub use live::{Listed as LiveListed, ProjectCount, StatusAgent, StatusSource};
 #[path = "commands.rs"]
@@ -793,7 +795,7 @@ pub struct State {
     generation: u64,
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 struct Stamp {
     dev: u64,
     ino: u64,
@@ -820,7 +822,8 @@ impl From<&fs::Metadata> for Stamp {
 
 pub struct StateFile {
     path: PathBuf,
-    stamp: Option<Stamp>,
+    /// Its writes, durable or queued (`writes.rs`).
+    disk: writes::Disk,
     /// What the file on disk holds, so a save that moves only cursors writes
     /// the small cursors file alone (`cursors.rs`).
     written: cursors::Written,
@@ -866,8 +869,8 @@ impl StateFile {
             .context("Cannot create messaging state directory")?;
         private_directory(parent)?;
         let mut store = Self {
+            disk: writes::Disk::new(path.clone(), None),
             path,
-            stamp: None,
             written: cursors::Written::default(),
             broken: false,
             #[cfg(test)]
@@ -888,7 +891,7 @@ impl StateFile {
         let mut state: State = serde_json::from_slice(&raw).map_err(|_| {
             anyhow::anyhow!("Messaging state is corrupt or incompatible; it was not overwritten")
         })?;
-        store.stamp = Some(Stamp::from(&meta));
+        store.disk = writes::Disk::new(store.path.clone(), Some(Stamp::from(&meta)));
         store.written = cursors::Written::loaded(&raw, &state);
         let cursors = store.apply_cursors(&mut state)?;
         if let Some(revision) = revision {
@@ -904,21 +907,31 @@ impl StateFile {
         private_file(&self.path)
     }
 
-    pub(crate) fn save(&mut self, state: &mut State) -> Result<()> {
+    /// Writes `state`: on disk before it returns when `durable`, else queued.
+    pub(crate) fn save(&mut self, state: &mut State, durable: bool) -> Result<()> {
         ensure!(
             !self.broken,
             "Messaging state persistence is disabled after a write failure"
         );
-        let result = self.save_inner(state);
+        let result = self.save_inner(state, durable);
         if result.is_err() {
             self.broken = true;
         }
         result
     }
 
-    fn save_inner(&mut self, state: &mut State) -> Result<()> {
+    /// Waits for the writes queued so far.
+    pub(crate) fn flush(&mut self) -> Result<()> {
+        let result = self.disk.flush();
+        if result.is_err() {
+            self.broken = true;
+        }
+        result
+    }
+
+    fn save_inner(&mut self, state: &mut State, durable: bool) -> Result<()> {
         if let Some(cursors) = self.written.cursors_only(state)? {
-            return self.save_cursors(cursors);
+            return self.save_cursors(cursors, durable);
         }
         state.generation = self.written.generation + 1;
         let raw = serde_json::to_vec(&*state)?;
@@ -926,7 +939,7 @@ impl StateFile {
             raw.len() as u64 <= MAX_STATE_BYTES,
             "Messaging state exceeds size limit"
         );
-        self.write_checked(&self.path.clone(), &raw)?;
+        self.write(&self.path.clone(), &raw, durable)?;
         #[cfg(test)]
         {
             self.writes += 1;
@@ -936,60 +949,13 @@ impl StateFile {
     }
 
     /// Writes `raw` to `target` atomically, never over a state file that
-    /// changed since this router read or wrote it.
-    fn write_checked(&mut self, target: &Path, raw: &[u8]) -> Result<()> {
-        let parent = self
-            .path
-            .parent()
-            .context("Messaging state has no parent directory")?;
-        private_directory(parent)?;
-        let current = self
-            .existing()?
-            .map(|file| file.metadata().map(|meta| Stamp::from(&meta)))
-            .transpose()?;
-        ensure!(
-            current == self.stamp,
-            "Messaging state changed externally; it was not overwritten"
-        );
-        static NONCE: AtomicU64 = AtomicU64::new(0);
-        let temporary = parent.join(format!(
-            ".messaging-{}-{}-{}.tmp",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)?
-                .as_nanos(),
-            NONCE.fetch_add(1, Ordering::Relaxed)
-        ));
-        let main = target == self.path;
-        let result = (|| {
-            let mut file = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&temporary)?;
-            file.write_all(raw)?;
-            file.sync_all()?;
-            // A user repair arriving during serialization must also be preserved.
-            let current = self
-                .existing()?
-                .map(|file| file.metadata().map(|meta| Stamp::from(&meta)))
-                .transpose()?;
-            ensure!(
-                current == self.stamp,
-                "Messaging state changed externally; it was not overwritten"
-            );
-            fs::rename(&temporary, target)?;
-            File::open(parent)?.sync_all()?;
-            Ok(Stamp::from(&fs::symlink_metadata(&self.path)?))
-        })();
-        if result.is_err() {
-            let _ = fs::remove_file(&temporary);
+    /// changed since this router read or wrote it: now, or queued.
+    fn write(&mut self, target: &Path, raw: &[u8], durable: bool) -> Result<()> {
+        if durable {
+            self.disk.write_now(target, raw)
+        } else {
+            self.disk.write_later(target, raw.to_vec())
         }
-        let stamp = result?;
-        if main {
-            self.stamp = Some(stamp);
-        }
-        Ok(())
     }
 }
 
@@ -1983,7 +1949,7 @@ impl Router {
             return Ok(());
         }
         ensure!(current == "submitted", "Schedule run is not submitted");
-        self.commit()?;
+        self.commit_durable()?;
         self.control.call(
             "service_call",
             json!({"service": service, "method": "run_receipt",
@@ -2100,15 +2066,32 @@ impl Router {
         self.commit()
     }
 
-    /// Writes the state if it changed since it was last written.
+    /// Writes the state if it changed since it was last written: queued
+    /// where what the transport shows lives in memory (`writes.rs`), else on
+    /// disk before it returns.
     #[track_caller]
     pub(crate) fn commit(&mut self) -> Result<()> {
+        let durable = !self.transport.capabilities().shows_from_memory;
+        self.commit_as(durable, std::panic::Location::caller())
+    }
+
+    /// [`Router::commit`] on disk before it returns, with every write queued
+    /// before it: for an effect on the worker, which keeps what it is told.
+    #[track_caller]
+    pub(crate) fn commit_durable(&mut self) -> Result<()> {
+        self.commit_as(true, std::panic::Location::caller())
+    }
+
+    fn commit_as(
+        &mut self,
+        durable: bool,
+        at: &'static std::panic::Location<'static>,
+    ) -> Result<()> {
         if !self.unsaved {
-            return Ok(());
+            return if durable { self.store.flush() } else { Ok(()) };
         }
         // Shutdown stops new work, not durable acknowledgment of a completed mutation.
-        let at = std::panic::Location::caller();
-        crate::trace::timed_at("commit", at, || self.store.save(&mut self.state))?;
+        crate::trace::timed_at("commit", at, || self.store.save(&mut self.state, durable))?;
         self.unsaved = false;
         self.settle = false;
         Ok(())
@@ -2187,7 +2170,7 @@ impl Router {
         // A call that may change the worker is an effect: what led to it is
         // written first. Reads skip the write.
         if !is_observation(name) {
-            self.commit()?;
+            self.commit_durable()?;
         }
         match self.control.call(name, args) {
             Ok(value) => Ok(value),

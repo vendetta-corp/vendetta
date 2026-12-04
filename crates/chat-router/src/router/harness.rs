@@ -146,6 +146,8 @@ pub struct Harness {
     /// The controls a Discord transport routes, checked on every send.
     pub discord_callbacks: Option<fn(&str) -> bool>,
     pub silent_renames: bool,
+    /// Its messages kept in memory, as the app's are: commits before its deliveries are queued.
+    pub shows_from_memory: bool,
     pub started_agents: Option<Vec<Value>>,
     pub fail_master_start: bool,
     pub fail_list_sessions: bool,
@@ -440,6 +442,7 @@ impl Transport for FakeTransport {
             stop_guards_state: platform != "discord",
             retries_voice: matches!(platform, "telegram" | "discord"),
             silent_renames: state.silent_renames,
+            shows_from_memory: state.shows_from_memory,
             question_cards: state.question_cards,
             holds_input_behind_questions: state.holds_behind_questions,
             approval_buttons: state.approval_buttons,

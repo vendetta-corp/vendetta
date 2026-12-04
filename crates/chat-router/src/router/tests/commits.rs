@@ -98,7 +98,7 @@ fn a_crash_at_a_rename_redoes_none_before_it_and_only_confirms_its_own() {
             topic.rename_after_ms = Some(0);
         }
     }
-    store.save(&mut disk).unwrap();
+    store.save(&mut disk, true).unwrap();
     let restarted = Arc::new(Mutex::new(Harness {
         agents: harness.lock().agents.clone(),
         remote_name: Some(crashed.clone()),
@@ -180,7 +180,7 @@ fn a_crash_at_a_reply_chunk_sends_none_again() {
     let _ = fs::remove_file(StateFile::open(path.clone()).unwrap().0.cursors_path());
     let (mut store, _) = StateFile::open(path).unwrap();
     let mut disk = parse(&disk);
-    store.save(&mut disk).unwrap();
+    store.save(&mut disk, true).unwrap();
     harness.lock().effect_state = None;
     let sent = harness.lock().sent.len();
     let mut router = reopen(&directory, &harness);
@@ -215,4 +215,36 @@ fn a_sends_or_renames_result_is_written_at_once_and_other_saves_wait() {
     router.state.topics[0].pending = Some(Pending::Blocked);
     router.save().unwrap();
     assert_eq!(router.store.writes, writes + 2);
+}
+
+#[test]
+fn a_transport_showing_from_memory_queues_its_writes_and_a_worker_effect_waits_for_them() {
+    let (_directory, harness, mut router) = fixture("idle");
+    harness.lock().shows_from_memory = true;
+    router.tick().unwrap();
+    // A delivery's intent and result are queued, not waited on.
+    router.state.topics[0].pending = Some(Pending::Blocked);
+    router.save().unwrap();
+    router.delivery().unwrap();
+    router.state.topics[0].pending = None;
+    router.save().unwrap();
+    // An effect on the worker finds all of it on disk first.
+    router.state.topics[0].pending = Some(Pending::Blocked);
+    router.save().unwrap();
+    router
+        .call("send_message", json!({"id": "a", "text": "hi"}))
+        .ok();
+    let (_, disk) = StateFile::open(router.store.path.clone()).unwrap();
+    assert!(matches!(
+        disk.unwrap().topics[0].pending,
+        Some(Pending::Blocked)
+    ));
+    // And a write queued last reaches disk once the store goes.
+    router.state.topics[0].pending = None;
+    router.save().unwrap();
+    router.commit().unwrap();
+    let path = router.store.path.clone();
+    drop(router);
+    let (_, disk) = StateFile::open(path).unwrap();
+    assert!(disk.unwrap().topics[0].pending.is_none());
 }
