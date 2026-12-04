@@ -109,6 +109,7 @@ actions! {
     Switch: "Flip the page's switch: on the Overview, all agents or top level" => ["t"],
     Mark: "Mark the selected diff line or file for its agent; again on a line, write the note" => ["m"],
     SendMarks: "Send the page's marks to its agent, with a message" => ["M"],
+    GoToPage: "Then a plugin page's letter, as in Chats: open that page" => ["g"],
     NextFile: "The next file of a diff" => ["]"],
     PreviousFile: "The previous file of a diff" => ["["],
 }
@@ -127,6 +128,7 @@ const PAGE: &[Action] = &[
     Switch,
     Mark,
     SendMarks,
+    GoToPage,
     NextFile,
     PreviousFile,
 ];
@@ -429,6 +431,7 @@ impl<'de> Deserialize<'de> for Keys {
         for (action, key) in [
             (Action::Mark, "m"),
             (Action::SendMarks, "M"),
+            (Action::GoToPage, "g"),
             (Action::NextFile, "]"),
             (Action::PreviousFile, "["),
         ] {

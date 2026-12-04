@@ -768,6 +768,7 @@ filter = ["f"] # the page's filters
 switch = ["t"] # flip the page's switch: on the Overview, all agents or top level
 mark = ["m"] # mark the selected diff line or file for its agent; again on a line, write the note
 send_marks = ["M"] # send the page's marks to its agent, with a message
+go_to_page = ["g"] # then a plugin page's letter, as in Chats, opens it
 next_file = ["]"] # the next file of a diff
 previous_file = ["["] # the previous file of a diff
 

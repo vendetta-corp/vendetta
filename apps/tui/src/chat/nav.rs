@@ -1,11 +1,12 @@
-//! The plugins' pages by letter in Chats, as the apps' sidebar gives each
-//! its letter (the kit's `nav_letters`): the letter its plugin asks for when
-//! free, else one of its title's. A letter a Chats key takes is never given,
-//! so a page's letter can differ from the web's. Kept once given, in the
+//! The plugins' pages by letter, in Chats and the preview's chat, and on
+//! the Overview after `g`, as the apps' sidebar gives each its letter (the
+//! kit's `nav_letters`): the letter its plugin asks for when free, else one
+//! of its title's. A letter a Chats key takes is never given, so a page's
+//! letter can differ from the web's; help says so. Kept once given, in the
 //! chooser's remembered choices.
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
-use vendetta_kit::keymap::{NavEntry, nav_letters};
+use vendetta_kit::keymap::{NavEntry, Overrides, bound_letters, nav_letters};
 
 /// A plugin page and its letter.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -14,6 +15,8 @@ pub(crate) struct NavLetter {
     pub plugin: String,
     pub page: String,
     pub title: String,
+    /// The web client's letter for it, when a key here holds that one.
+    pub web: Option<char>,
 }
 
 /// The `nav` pages Advanced shows, by `order`, the home page aside: the
@@ -69,11 +72,23 @@ pub(crate) fn letters(
         })
         .collect();
     let given = nav_letters(&entries, taken, kept);
+    // The web's, from its default keys: its kept letters live in its
+    // browser, so none of the chooser's apply.
+    let web = nav_letters(
+        &entries,
+        &bound_letters(&Overrides::new(), false),
+        &BTreeMap::new(),
+    );
     let out = pages
         .iter()
         .filter_map(|c| {
             let letter = given.get(&id(c))?.chars().next()?.to_ascii_lowercase();
+            let web = web
+                .get(&id(c))
+                .and_then(|l| l.chars().next())
+                .filter(|l| *l != letter && taken.contains(&l.to_string()));
             Some(NavLetter {
+                web,
                 letter,
                 plugin: c["plugin"].as_str()?.to_owned(),
                 page: c["on"]["page"].as_str()?.to_owned(),
@@ -84,6 +99,50 @@ pub(crate) fn letters(
     let mut keep = kept.clone();
     keep.extend(given);
     (out, keep)
+}
+
+/// What each letter a Chats key takes does, for help to name.
+pub(crate) fn holders(keys: &super::keymap::ChatKeys) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    for (_, label, bound) in keys.help() {
+        for key in bound {
+            out.entry(key).or_insert_with(|| label.clone());
+        }
+    }
+    out
+}
+
+/// Help's rows for the pages: its letter, and its title, with the web's
+/// letter where a key here holds it and what that key does.
+pub(crate) fn help_rows(
+    letters: &[NavLetter],
+    holders: &BTreeMap<String, String>,
+) -> Vec<(String, String)> {
+    letters
+        .iter()
+        .map(|nav| {
+            let title = match nav.web {
+                Some(web) => {
+                    let holder = holders
+                        .get(&web.to_string())
+                        .map_or("another key".to_owned(), |h| format!("“{h}”"));
+                    format!("{} (web: {web}, which {holder} takes here)", nav.title)
+                }
+                None => nav.title.clone(),
+            };
+            (nav.letter.to_string(), title)
+        })
+        .collect()
+}
+
+/// The page letters given so far, as the chooser remembers them.
+pub(crate) fn remembered() -> BTreeMap<String, String> {
+    serde_json::from_value(crate::ui::remembered_value("nav_letters")).unwrap_or_default()
+}
+
+/// Keeps the page letters given so far.
+pub(crate) fn remember(keep: &BTreeMap<String, String>) {
+    crate::ui::remember_value("nav_letters", serde_json::json!(keep));
 }
 
 #[cfg(test)]

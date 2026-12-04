@@ -907,13 +907,13 @@ impl ChatView {
             if !live {
                 return Default::default();
             }
-            serde_json::from_value(crate::ui::remembered_value("nav_letters")).unwrap_or_default()
+            nav::remembered()
         });
         let (letters, keep) =
             nav::letters(&self.model.contributions, &self.keys.taken_letters(), kept);
         if keep != *kept {
             if live {
-                crate::ui::remember_value("nav_letters", serde_json::json!(keep));
+                nav::remember(&keep);
             }
             *kept = keep;
         }
@@ -2112,11 +2112,7 @@ impl ChatView {
             self.draw_dialog(frame, dialog);
         }
         if self.help {
-            let pages: Vec<(String, String)> = self
-                .nav_letters()
-                .into_iter()
-                .map(|nav| (nav.letter.to_string(), nav.title))
-                .collect();
+            let pages = nav::help_rows(&self.nav_letters(), &nav::holders(&self.keys));
             help::draw_help(frame, area, &self.keys, &pages, &mut self.help_scroll);
         }
         self.draw_reader(frame, area);

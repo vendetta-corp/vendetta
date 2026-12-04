@@ -656,6 +656,10 @@ pub(crate) struct Screen {
     /// Where the page was last drawn.
     page_area: Cell<Rect>,
     remembers: bool,
+    /// The plugins' contributions, for their pages' letters.
+    contributions: Vec<Value>,
+    /// `g` was pressed: the next letter opens its page.
+    going: bool,
 }
 
 impl Drop for Screen {
@@ -747,6 +751,8 @@ impl Screen {
             standalone,
             page_area: Cell::default(),
             remembers: false,
+            contributions: Vec::new(),
+            going: false,
         }
     }
 
@@ -758,6 +764,7 @@ impl Screen {
             self.error = read.error;
             if let Some(listed) = read.contributions {
                 self.plugin_navs = navs(&listed);
+                self.contributions = list(&listed["contributions"]).to_vec();
                 self.settings = settings(&listed);
                 self.renav();
                 self.chat_items = chat_items(&listed);
@@ -1074,6 +1081,12 @@ impl Screen {
         self.shown
             .as_ref()
             .is_some_and(|shown| shown.plugin == SETTINGS && shown.page == "requests")
+    }
+
+    /// The plugin whose page is shown.
+    #[cfg(test)]
+    pub(crate) fn shown_plugin(&self) -> Option<&str> {
+        self.shown.as_ref().map(|shown| shown.plugin.as_str())
     }
 
     /// Whether a page of the chooser's own shows.
@@ -1527,6 +1540,18 @@ impl Screen {
             self.search_key(key, action);
             return Outcome::Stay;
         }
+        // After `g`, a plugin page's letter, as in Chats, opens it.
+        if std::mem::take(&mut self.going) {
+            if let KeyCode::Char(c) = key.code
+                && crate::keys::plain(&key)
+            {
+                match self.nav_letters(keys).into_iter().find(|n| n.letter == c) {
+                    Some(nav) => self.open_page(&nav.plugin, &nav.page),
+                    None => self.status = Some((format!("No plugin page has {c}."), true)),
+                }
+            }
+            return Outcome::Stay;
+        }
         // A card's answers, by their number.
         if let KeyCode::Char(digit @ '1'..='9') = key.code
             && crate::keys::plain(&key)
@@ -1555,6 +1580,10 @@ impl Screen {
                     return Outcome::Stay;
                 }
                 return Outcome::Close;
+            }
+            Some(Action::GoToPage) => {
+                self.going = true;
+                self.status = Some(("A plugin page's letter…".into(), false));
             }
             Some(Action::Mark) => self.mark(),
             Some(Action::SendMarks) => self.open_sending(),
@@ -1618,6 +1647,22 @@ impl Screen {
             _ => {}
         }
         Outcome::Stay
+    }
+
+    /// The plugins' pages by letter, the same as in Chats, and kept once
+    /// given.
+    pub(crate) fn nav_letters(&self, keys: &Keys) -> Vec<crate::chat::nav::NavLetter> {
+        use crate::chat::nav;
+        let kept = if self.remembers {
+            nav::remembered()
+        } else {
+            Default::default()
+        };
+        let (letters, keep) = nav::letters(&self.contributions, &keys.chat.taken_letters(), &kept);
+        if self.remembers && keep != kept {
+            nav::remember(&keep);
+        }
+        letters
     }
 
     fn search_key(&mut self, key: KeyEvent, action: Option<Action>) {
@@ -3051,7 +3096,15 @@ impl Screen {
             plugin_page::draw_ask(frame, keys, &asking.ask, asking.selected, asking.typing);
         }
         if self.help {
-            draw_help(frame, keys);
+            let go = keys.label(Action::GoToPage);
+            let pages: Vec<(String, String)> = crate::chat::nav::help_rows(
+                &self.nav_letters(keys),
+                &crate::chat::nav::holders(&keys.chat),
+            )
+            .into_iter()
+            .map(|(letter, title)| (format!("{go} {letter}"), title))
+            .collect();
+            draw_help(frame, keys, &pages);
         }
     }
 
@@ -4255,7 +4308,7 @@ fn draw_picker(frame: &mut Frame, keys: &Keys, picker: &Picker) {
 }
 
 /// The page's keys, from the configuration.
-fn draw_help(frame: &mut Frame, keys: &Keys) {
+fn draw_help(frame: &mut Frame, keys: &Keys, pages: &[(String, String)]) {
     let mut rows: Vec<(String, &str)> = vec![
         (
             [Action::Up, Action::Down, Action::Collapse, Action::Expand]
@@ -4311,10 +4364,12 @@ fn draw_help(frame: &mut Frame, keys: &Keys) {
         (keys.label(Action::Help), "Keys / return"),
         (keys.label(Action::Cancel), "Leave the overview"),
     ]);
-    let rows: Vec<(String, String)> = rows
+    let mut rows: Vec<(String, String)> = rows
         .into_iter()
         .map(|(key, description)| (key, description.to_owned()))
         .collect();
+    // The plugins' pages by their letters.
+    rows.extend(pages.iter().cloned());
     dialog::keys_overlay(
         frame,
         "Overview keys",
