@@ -69,6 +69,9 @@ def main():
                    ANTHROPIC_BASE_URL=server.base_url,
                    XDG_STATE_HOME=str(root / 'state'), XDG_CONFIG_HOME=str(root / 'xdg'),
                    VENDETTA_CONFIG=str(root / 'config.toml'),
+                   # Under load Claude can take past the stop's 5 s to exit after
+                   # its SIGTERM; the test asks that the stop ends it, not how fast.
+                   VENDETTA_TEST_CLOSE_EXIT_MS='30000',
                    DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1')
         subprocess.run([str(BINARY.with_name('vendetta-harness-claude')), 'install'], check=True, env=env, capture_output=True)
 
