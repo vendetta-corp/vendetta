@@ -127,7 +127,8 @@ OMP/Codex/Claude progress edits the exact running-message receipt with the confi
 commentary and provider-recorded reasoning; both default on in
 `[messaging.progress]`. The app always receives readable reasoning, each block a
 response marked as thinking, live and in history, for each device to show or hide.
-Keep the newest 4,000 rendered UTF-16 units and throttle edits; the app instead
+Keep the newest 4,000 rendered UTF-16 units and throttle edits; an edit the throttle
+holds publishes before the turn's final reply. The app instead
 continues a turn past 8,000 units in a new message below, never dropping a
 response it showed.
 OMP/Claude thinking text and readable Codex reasoning summaries are eligible; never

@@ -22,6 +22,21 @@ impl Router {
         result
     }
 
+    /// Publishes progress an edit's pacing held back, before a final reply
+    /// ends the turn: the next read may start another turn and drop it.
+    fn flush_running(&mut self, index: usize, agent: &Agent) {
+        let key = agent.conversation_key.clone();
+        let Some(mut live) = self.live_text.remove(&key) else {
+            return;
+        };
+        if live.process_key == agent.process_key && live.text.len() > live.shown {
+            live.next_edit = None;
+            // Progress is optional; a failed edit waits out its backoff as any does.
+            let _ = self.update_running(index, agent, &mut live, false);
+        }
+        self.live_text.insert(key, live);
+    }
+
     /// A turn that outgrows its progress message continues in a new one below,
     /// starting with what the full one never showed; the full one keeps every
     /// response it showed. An uncertain receipt stays as it is.
@@ -539,6 +554,7 @@ impl Router {
             // A turn too short to be seen running still shows what started it.
             if !batch.messages.is_empty() {
                 self.show_prompts(&destination, agent);
+                self.flush_running(index, agent);
             }
             for message in &batch.messages {
                 let master = self.master_destination(&destination);

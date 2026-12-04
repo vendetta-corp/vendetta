@@ -177,6 +177,43 @@ fn commentary_edits_original_running_message_then_sends_final_separately() {
 }
 
 #[test]
+fn progress_held_back_by_pacing_shows_before_the_final_reply_ends_the_turn() {
+    let (_directory, harness, mut router) = fixture("idle");
+    router.tick().unwrap();
+    harness.lock().agents[0]["state"] = json!("running");
+    commentary(&harness, "turn-1", "");
+    router.tick().unwrap();
+    commentary(&harness, "turn-1", "Checking the configuration");
+    router.tick().unwrap();
+    let (_, running_id) = harness.lock().tracked[0].clone();
+    // Read as still running, its last reasoning waits for the next paced
+    // edit while its final reply is already written.
+    commentary(&harness, "turn-1", "Final reasoning");
+    harness.lock().batches.insert(
+        Some("baseline".into()),
+        batch("finished", &[("final", "Final answer")], false),
+    );
+    router.tick().unwrap();
+    // The next read is another turn's.
+    harness.lock().agents[0]["state"] = json!("input");
+    commentary(&harness, "turn-2", "");
+    router.tick().unwrap();
+    let harness = harness.lock();
+    assert!(
+        harness.edits.iter().any(|(_, id, value)| id == &running_id
+            && value["text"].as_str().unwrap().ends_with("Final reasoning")),
+        "{:?}",
+        harness.edits
+    );
+    assert!(
+        harness
+            .sent
+            .iter()
+            .any(|value| value["text"] == "Final answer" && value["markdown"] == true)
+    );
+}
+
+#[test]
 fn new_turn_resets_commentary_even_without_observed_idle_transition() {
     let (_directory, harness, mut router) = fixture("running");
     commentary(&harness, "turn-1", "");
