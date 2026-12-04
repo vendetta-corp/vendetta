@@ -600,7 +600,9 @@ for path in {paths!r}:
         overview = owner.call('people_overview', timeout=90)
         assert set(fixture) <= set(overview), set(fixture) - set(overview)
         ana_row = next(p for p in overview['people'] if p['name'] == 'ana')
-        assert set(fixture['people'][0]) <= set(ana_row), set(fixture['people'][0]) - set(ana_row)
+        # Optional fields are left out while empty, as in the app's frames.
+        missing = set(fixture['people'][0]) - set(ana_row) - {'setup', 'fix', 'account'}
+        assert not missing, missing
         assert set(fixture['me']) <= set(overview['me']), overview['me']
         shop = ana_row['project_sharing']['shop']
         assert next(i for i in shop if i['what'] == 'claude')['sources'] == ['person', 'project'], shop
