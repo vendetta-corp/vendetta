@@ -45,8 +45,6 @@ not a coordinator runs the login.
 - `src/tools/page.rs`: the MCP gateway page in Settings and the tool pickers, which the worker
   publishes and answers (`docs/dev/plugin-ui-tools.md`); `share/added.rs` serves the servers
   added there (`[plugins.tools.upstreams.NAME]`), their tokens read from the password manager.
-- `src/tools/migrate.rs`: `vendetta tools migrate`, the move onto this plugin, run once at a
-  worker's or coordinator's start on an earlier install, and by the deploy.
 
 ## Behavior to preserve
 
@@ -139,7 +137,5 @@ inside is refused and no header reaches the server.
 `python3 tests/tools_pages.py` has the real pages on an owned worker: listed, a switch sharing
 a tool, All, Add and Remove in the config, and a caller not the owner refused; the apps' checks
 are `docs/dev/plugin-ui-tools.md`'s.
-`python3 tests/tools_migrate.py` runs the migration on owned copies of a real install's
-configs: dry run, the run, a second run, the coordinator's, and a coordinator's start.
 The gateway's unit tests (`cargo nextest run -p vendetta-tools`) run it against
 `tests/stand_in_mcp.py`.

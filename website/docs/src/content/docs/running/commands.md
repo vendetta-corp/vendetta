@@ -24,7 +24,6 @@ Every command of the `vendetta` binary, for whoever runs it or scripts it. This 
 | Command | What it does |
 | --- | --- |
 | [`vendetta snapshot`](#vendetta-snapshot) | Print a live snapshot as JSON |
-| [`vendetta migrate`](#vendetta-migrate) | Move configs and stored state onto this install's names. Every other command runs it first; a second run changes nothing |
 | [`vendetta agent`](#vendetta-agent) | Control other agents through the Vendetta worker |
 | [`vendetta service`](#vendetta-service) | Services plugins serve: list them, or call one's method through the worker |
 | [`vendetta master-start`](#vendetta-master-start) | Start the configured Master through the shared guarded managed launcher |
@@ -68,20 +67,6 @@ Print a live snapshot as JSON
 
 ```text
 vendetta snapshot [OPTIONS]
-```
-
-## `vendetta migrate`
-
-Move configs and stored state onto this install's names. Every other command runs it first; a second run changes nothing
-
-```text
-vendetta migrate [OPTIONS]
-```
-
-```text
-Options:
-      --dry-run          Print what would change, and change nothing
-      --coordinator      Migrate this host's coordinator (`coordinator.toml` and its state)
 ```
 
 ## `vendetta agent`
@@ -1715,20 +1700,6 @@ vendetta tools status [OPTIONS]
 ```text
 Options:
       --json             
-```
-
-### `vendetta tools migrate`
-
-Move this install onto the tools plugin: [plugins.tools] in each config that ran the Claude proxy (yours, each person's), the share table moved, old bridge sockets removed. Runs once at the worker's start; again changes nothing
-
-```text
-vendetta tools migrate [OPTIONS]
-```
-
-```text
-Options:
-      --dry-run          Print what it would change, and change nothing
-      --coordinator      The coordinator's: coordinator.toml and its old shared folders
 ```
 
 ## `vendetta secret`
