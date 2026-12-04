@@ -67,7 +67,6 @@ vendetta-media = { path = "crates/media" }
 vendetta-kit = { path = "crates/kit" }
 vendetta-link = { path = "crates/link" }
 vendetta-plugins = { path = "crates/plugins" }
-vendetta-omp-records = { path = "crates/omp-records" }
 vendetta-protocol = { path = "crates/protocol" }
 vendetta-app-wire = { path = "crates/app-wire" }
 vendetta-scheduler = { path = "crates/scheduler" }
@@ -87,6 +86,7 @@ toml.workspace = true
 vt100.workspace = true
 
 [dev-dependencies]
+vendetta-omp-records = { path = "crates/omp-records" }
 vendetta-protocol = { path = "crates/protocol", features = ["isolated-dirs"] }
 vendetta-secrets = { path = "crates/secrets", features = ["samples"] }
 vendetta-harness = { path = "crates/harness", features = ["conformance"] }
