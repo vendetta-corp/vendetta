@@ -260,7 +260,7 @@ impl Router {
         expected: DeletionState,
         next: DeletionState,
     ) -> Result<()> {
-        self.commit()?;
+        self.commit_durable()?;
         self.control.call(
             "deletions_transition",
             json!({"id":id,"expected":expected,"next":next}),

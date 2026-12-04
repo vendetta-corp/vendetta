@@ -348,7 +348,7 @@ pub fn retire(
         self::revision(&serde_json::to_vec(&state)?),
         &state,
     )?;
-    store.save(&mut state)?;
+    store.save(&mut state, true)?;
     Ok(result)
 }
 

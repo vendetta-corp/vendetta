@@ -469,6 +469,8 @@ impl Transport for App {
             takes_media: true,
             progress_follows_input: true,
             wants_history: true,
+            // Messages live in the hub's memory; the apps read history from transcripts.
+            shows_from_memory: true,
             ..Capabilities::default()
         }
     }

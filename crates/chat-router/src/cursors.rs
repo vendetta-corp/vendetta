@@ -142,11 +142,11 @@ impl StateFile {
         Ok(Some(raw))
     }
 
-    pub(super) fn save_cursors(&mut self, raw: Vec<u8>) -> Result<()> {
+    pub(super) fn save_cursors(&mut self, raw: Vec<u8>, durable: bool) -> Result<()> {
         if self.written.cursors.as_ref() == Some(&raw) {
             return Ok(());
         }
-        self.write_checked(&self.cursors_path(), &raw)?;
+        self.write(&self.cursors_path(), &raw, durable)?;
         self.written.cursors = Some(raw);
         Ok(())
     }
