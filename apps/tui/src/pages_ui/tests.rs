@@ -1536,3 +1536,57 @@ fn a_nav_status_shows_in_its_tab_and_a_plugin_page_route_opens_that_tab() {
     assert!(screen.go_back());
     assert_eq!(screen.shown.as_ref().unwrap().page, "overview");
 }
+
+#[test]
+fn g_then_a_plugin_pages_letter_opens_it_on_the_overview_as_in_chats() {
+    let (mut screen, sender, _log) = screen();
+    sender
+        .send(Read {
+            contributions: Some(json!({"version": 1, "contributions": [
+                {"plugin": "dashboard", "id": "overview", "slot": "nav", "label": "Overview",
+                    "home": true, "on": {"page": "overview"}},
+                {"plugin": "diff", "id": "diff", "slot": "nav", "label": "Diff", "on": {"page": "changes"}},
+                {"plugin": "resources", "id": "res", "slot": "nav", "label": "Resources", "key": "F",
+                    "on": {"page": "resources"}},
+            ]})),
+            ..Read::default()
+        })
+        .unwrap();
+    until(&mut screen, |screen| screen.contributions.len() == 3);
+    let keys = Keys::default();
+    let letters = screen.nav_letters(&keys);
+    assert_eq!(letters.len(), 2, "{letters:?}");
+    let resources = letters.iter().find(|n| n.plugin == "resources").unwrap();
+    // The web gives it f, which finds in a chat in Chats.
+    assert_eq!(resources.web, Some('f'));
+    press(&mut screen, KeyCode::Char('g'));
+    press(&mut screen, KeyCode::Char(resources.letter));
+    assert_eq!(
+        *screen.wanted.lock().unwrap(),
+        Some(Shown {
+            plugin: "resources".into(),
+            page: "resources".into()
+        })
+    );
+    // A letter no page has says so, and does nothing else.
+    let free = ('a'..='z')
+        .find(|c| letters.iter().all(|n| n.letter != *c))
+        .unwrap();
+    press(&mut screen, KeyCode::Char('g'));
+    press(&mut screen, KeyCode::Char(free));
+    assert!(
+        screen
+            .status
+            .as_ref()
+            .is_some_and(|(text, _)| text.contains("No plugin page")),
+        "{:?}",
+        screen.status
+    );
+    press(&mut screen, KeyCode::Char('?'));
+    let shown = draw(&screen, 200, 60);
+    let help = format!("g {}", resources.letter);
+    assert!(
+        shown.contains(&help) && shown.contains("Resources (web: f, which “Find in this chat”"),
+        "{shown}"
+    );
+}

@@ -44,6 +44,7 @@ in a diff, line by line. Esc goes back through the pages opened from others.
 | m, M | Mark the selected diff line or file for its agent (on a line, move to take more, then m again for the note) / send the marks with a message ([Changes](changes.md)) |
 | c | Choose the card's project colour: arrows move between the 12, Enter applies it everywhere, Esc keeps the old one |
 | Tab / Shift+Tab | The next / previous plugin page |
+| g, then a letter | The plugin page with that letter, the same as in Chats; `?` lists them |
 | ? | The overview's keys |
 | Esc, q, w | Clear the search, then back to the page this one opened from, or close the popup |
 

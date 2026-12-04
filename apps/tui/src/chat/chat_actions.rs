@@ -496,7 +496,7 @@ impl Managers {
             .filter(|t| !Self::above(model, &t.id).contains(&self.topic))
             .filter(|t| query.is_empty() || t.title.to_lowercase().contains(&query))
             .collect();
-        others.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
+        others.sort_by_key(|a| a.title.to_lowercase());
         self.current
             .iter()
             .cloned()

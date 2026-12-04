@@ -5556,3 +5556,40 @@ fn a_chats_team_choices_open_by_its_conversation_with_no_pane_needed() {
     app.chat_team_choices(&hashes, "Fix A".into(), terminals);
     assert!(app.team_dialog.is_none() && app.error.contains("where it runs"));
 }
+
+#[test]
+fn a_plugin_pages_letter_opens_it_from_the_previews_chat_as_in_chats() {
+    let terminals = &crate::terminal::tests::terminals("/unused".into());
+    let mut app = chat_panel_fixture(crate::config::PreviewShow::Chat);
+    app.follow_chat_panel();
+    let chats = app.chats.as_mut().unwrap();
+    chats
+        .model
+        .apply(crate::chat::session::Incoming::Frame(serde_json::json!({
+        "type": "ui", "version": 1, "contributions": [
+            {"plugin": "resources", "id": "res", "slot": "nav", "label": "Resources", "key": "F",
+                "on": {"page": "resources"}},
+        ]})));
+    let letter = chats.nav_letters()[0].letter;
+    let key = |code| Event::Key(crossterm::event::KeyEvent::new(code, KeyModifiers::empty()));
+    // Writing in it, Esc leaves the message box; the letter then opens the page.
+    keys::event(
+        &mut app,
+        Event::Key(crossterm::event::KeyEvent::new(
+            KeyCode::Enter,
+            KeyModifiers::SHIFT,
+        )),
+        terminals,
+        &None,
+    )
+    .unwrap();
+    assert!(app.chat_typing);
+    app.chat_panel_event(key(KeyCode::Esc), terminals, &None)
+        .unwrap();
+    app.chat_panel_event(key(KeyCode::Char(letter)), terminals, &None)
+        .unwrap();
+    assert_eq!(
+        app.overview.as_ref().and_then(|o| o.shown_plugin()),
+        Some("resources")
+    );
+}

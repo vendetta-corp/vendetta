@@ -53,4 +53,10 @@ read-only screen and chat).
   apps keep theirs; a picture file goes as it is, refused past the server's limits.
 - A plugin page's letter (`nav.rs`, the kit's `nav_letters`) skips every plain letter a
   Chats key takes (`ChatKeys::taken_letters`), opens the page on the Overview, and is kept
-  in the chooser's remembered choices (`nav_letters`); detached tests never write it.
+  in the chooser's remembered choices (`nav_letters`); detached tests never write it. The
+  Overview takes it after `g` (`go_to_page`): its own keys and Chats' together leave about
+  one letter free. `?` gives the web's letter, from its default keys, where a Chats key
+  holds it (`NavLetter::web`).
+- `fixtures/kit/chat_menu.json` (written by `web/scripts/chat-menu-fixture.ts` from web's
+  `chatMenu`) is what the kit's `chat_menu` tests and web's both check, so the menus
+  can't drift; regenerate it after changing web's.

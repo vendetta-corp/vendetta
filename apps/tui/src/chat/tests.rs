@@ -1597,8 +1597,10 @@ fn a_plugin_pages_letter_opens_it_and_help_lists_it() {
     }
     view.help = true;
     let screen = drawn(&mut view, 200, 120).join("\n");
+    // Where the web's letter differs, help says which key here holds it.
     assert!(
-        screen.contains("PLUGIN PAGES") && screen.contains("Resources"),
+        screen.contains("PLUGIN PAGES")
+            && screen.contains("Resources (web: f, which “Find in this chat”"),
         "{screen}"
     );
 }
