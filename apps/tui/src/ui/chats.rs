@@ -122,28 +122,32 @@ impl App {
             .map(Pane::location)
     }
 
-    /// The team model and effort dialog for the manager whose chat `hashes`
-    /// names, over Chats; only one in this host's terminals has it here.
-    pub(super) fn chat_team_choices(&mut self, hashes: &[String], terminals: &Terminals) {
-        let found = self.panes.iter().position(|pane| {
-            pane.agents.iter().any(|agent| {
-                crate::chat::conversation_hashes(
-                    &live_key(agent.provider.as_str(), agent.pid, &agent.session_id),
-                    self.chats_own_worker(),
-                )
+    /// The team model and effort dialog for the manager a chat names by
+    /// `hashes`, over the screen showing, by its conversation as the worker
+    /// lists it: wherever it runs, in a pane or not.
+    pub(super) fn chat_team_choices(
+        &mut self,
+        hashes: &[String],
+        name: String,
+        terminals: &Terminals,
+    ) {
+        let own = self.chats_own_worker().map(str::to_owned);
+        let found = self.teams.managers.iter().find(|key| {
+            crate::chat::conversation_hashes(key, own.as_deref())
                 .iter()
                 .any(|hash| hashes.contains(hash))
-            })
         });
         match found {
-            Some(index) if self.reveal(index) => self.team_choice_dialog(terminals),
-            _ => {
+            Some(key) => {
+                self.team_dialog =
+                    Some(crate::launch_ui::TeamDialog::new(key.clone(), name).load(terminals));
+            }
+            None => {
                 self.error = "Its team model and effort are set where it runs: in that worker's chooser or the apps.".into()
             }
         }
     }
 
-    /// A plugin's page on the Overview, opening it over Chats if it is not.
     /// The Settings page, on a new Overview, even before the plugins are read.
     pub(super) fn open_settings(&mut self, terminals: &Terminals) {
         let mut screen = crate::pages_ui::Screen::new(terminals.clone(), false, self.wake.clone());
@@ -248,6 +252,7 @@ impl App {
         }
     }
 
+    /// A plugin's page on the Overview, opening it over Chats if it is not.
     pub(super) fn open_plugin_page(&mut self, plugin: &str, page: &str, terminals: &Terminals) {
         let screen = self.overview.get_or_insert_with(|| {
             crate::pages_ui::Screen::new(terminals.clone(), false, self.wake.clone())
@@ -389,9 +394,10 @@ impl App {
             Outcome::TeamChoices {
                 conversation,
                 fleet_key,
+                name,
             } => {
                 let hashes: Vec<String> = conversation.into_iter().chain(fleet_key).collect();
-                self.chat_team_choices(&hashes, terminals);
+                self.chat_team_choices(&hashes, name, terminals);
             }
             Outcome::Page { plugin, page } => self.open_plugin_page(&plugin, &page, terminals),
             Outcome::Overview => {

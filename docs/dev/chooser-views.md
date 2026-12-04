@@ -46,8 +46,11 @@ read-only screen and chat).
 
 - Alt+. (the kit's `chatActions`, `chat_actions.rs`) lists the open chat's actions in
   `vendetta_kit::chat_menu` order, then the plugins' `chat_menu` items (`ui` frames, read
-  before the chat engine, which drops them); voice, pictures, pins, and the managers picker
-  are left out. Team model & effort opens the switcher's dialog for a pane agent here.
+  before the chat engine, which drops them); voice and voice mode are left out. Team model &
+  effort opens the team dialog for the manager the worker lists under the chat's
+  conversation, wherever it runs. Restart asks first, and again with force when refused
+  as busy (`Model::force_restart`). Pins are per device (remembered `chat_pins`), as the
+  apps keep theirs; a picture file goes as it is, refused past the server's limits.
 - A plugin page's letter (`nav.rs`, the kit's `nav_letters`) skips every plain letter a
   Chats key takes (`ChatKeys::taken_letters`), opens the page on the Overview, and is kept
   in the chooser's remembered choices (`nav_letters`); detached tests never write it.

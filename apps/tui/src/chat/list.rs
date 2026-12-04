@@ -97,7 +97,8 @@ pub(crate) fn rows(model: &Model, filter: &Filter) -> Vec<Row> {
             project,
         },
     );
-    let built = tree::arrange(&built, &input, &[], &[]);
+    let pins: Vec<&str> = model.pins.iter().map(String::as_str).collect();
+    let built = tree::arrange(&built, &input, &[], &pins);
     let mut rows = Vec::new();
     if let Some(master) = built.master.filter(|_| project.is_none()) {
         rows.push(Row::Chat {

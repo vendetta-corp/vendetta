@@ -75,6 +75,13 @@ enum Dialog {
         topic: String,
     },
     Queue(queue::QueueDialog),
+    /// The chat's picture: an emoji or an image's path typed; empty removes it.
+    Picture {
+        topic: String,
+        input: String,
+    },
+    /// The chat's managers: those it has, checked, then the agents that could be.
+    Managers(chat_actions::Managers),
     /// A chat menu action that asks first: its words, then the request.
     Confirm {
         topic: String,
@@ -120,6 +127,8 @@ pub(crate) enum Outcome {
     TeamChoices {
         conversation: Option<String>,
         fleet_key: Option<String>,
+        /// The chat's name, the dialog's title.
+        name: String,
     },
     /// A plugin's page, on the Overview.
     Page {
@@ -410,6 +419,8 @@ impl ChatView {
                 self.own_worker.clone_from(&settings.own_worker);
                 let session = Session::start(settings, self.wake.clone());
                 self.model = Model::new(Some(session.resume.clone()));
+                self.model.pins = serde_json::from_value(crate::ui::remembered_value("chat_pins"))
+                    .unwrap_or_default();
                 self.start = Start::Live(session);
                 changed.link = true;
             }
@@ -446,6 +457,17 @@ impl ChatView {
         self.flush();
         if changed.any() {
             self.refresh_menu();
+        }
+        // A restart refused as busy asks before forcing it, as Ctrl+r does.
+        if let Some(topic) = self.model.force_restart.take() {
+            self.dialog = Some(Dialog::Confirm {
+                args: serde_json::json!({"topic": topic, "force": true}),
+                topic,
+                title: "Force restart?".into(),
+                body: vendetta_kit::restart::FORCE_RESTART_PROMPT.into(),
+                action: "restart",
+                done: "Restarted".into(),
+            });
         }
         // A note arrives as a message: its draft goes, wherever it was typed.
         for topic in std::mem::take(&mut self.model.notes_sent) {
@@ -870,6 +892,11 @@ impl ChatView {
                 Outcome::Stay
             }
         }
+    }
+
+    /// Whether Chats runs against a real worker, whose choices it keeps.
+    pub(crate) fn is_live(&self) -> bool {
+        matches!(self.start, Start::Live(_))
     }
 
     /// The plugins' pages by letter, never one a key here takes; letters
@@ -1779,6 +1806,43 @@ impl ChatView {
                 KeyCode::Char(c) if crate::keys::plain(&key) => name.push(c),
                 _ => {}
             },
+            Dialog::Picture { topic, input } => match key.code {
+                KeyCode::Enter => {
+                    let (topic, input) = (topic.clone(), input.clone());
+                    match chat_actions::picture_args(&topic, &input) {
+                        Ok(args) => {
+                            self.dialog = None;
+                            let done = if input.trim().is_empty() {
+                                "Picture removed"
+                            } else {
+                                "Picture changed"
+                            };
+                            self.model.agent_action(&topic, "avatar", args, done);
+                        }
+                        Err(error) => self.model.toast = Some((error, true)),
+                    }
+                }
+                KeyCode::Backspace => {
+                    input.pop();
+                }
+                KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    input.clear()
+                }
+                KeyCode::Char(c) if crate::keys::plain(&key) => input.push(c),
+                _ => {}
+            },
+            Dialog::Managers(managers) => {
+                if let Some(save) = managers.key(key, &self.model) {
+                    self.dialog = None;
+                    let (topic, picked, done) = save;
+                    self.model.agent_action(
+                        &topic,
+                        "managers",
+                        serde_json::json!({"topic": topic, "managers": picked}),
+                        &done,
+                    );
+                }
+            }
             Dialog::Delete { topics } if confirm || key.code == KeyCode::Char('y') => {
                 let topics = std::mem::take(topics);
                 self.dialog = None;
@@ -1808,12 +1872,12 @@ impl ChatView {
         }
     }
 
-    /// The open chat's terminal pane, for Ctrl+O.
     /// A plugin page an action's result asked to show, once.
     pub(crate) fn take_follow(&mut self) -> Option<(String, String)> {
         self.model.follow.take()
     }
 
+    /// The open chat's terminal pane, for Ctrl+O.
     pub(crate) fn terminal(&self) -> Outcome {
         let Some(topic) = self.open() else {
             return Outcome::Stay;
@@ -2631,6 +2695,17 @@ impl ChatView {
                         .wrap(Wrap { trim: false }),
                     inner,
                 );
+                return;
+            }
+            Dialog::Picture { input, .. } => (
+                "Change picture",
+                format!(
+                    "{input}▏\n\nAn emoji, or a JPEG, PNG, or WebP's path (square, at most 1024 px a side and 512 KiB). Empty removes the picture.\n\nEnter save · Esc cancel"
+                ),
+                false,
+            ),
+            Dialog::Managers(managers) => {
+                managers.draw(frame, &self.model);
                 return;
             }
             Dialog::Rename { name, .. } => (

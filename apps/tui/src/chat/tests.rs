@@ -1455,11 +1455,14 @@ fn alt_period_lists_the_chats_actions_and_each_acts_as_in_the_apps() {
         labels,
         [
             "Search in chat",
+            "Pin",
             "Mute",
             "Keep",
             "Make Ephemeral",
             "View terminal",
             "Rename",
+            "Change picture…",
+            "Managers…",
             "Pin to board",
             "Restart",
             "Stop agent",
@@ -1468,9 +1471,9 @@ fn alt_period_lists_the_chats_actions_and_each_acts_as_in_the_apps() {
     );
     let screen = drawn(&mut view, 120, 30).join("\n");
     assert!(screen.contains("This chat · 1–9 or ↑↓ Enter"), "{screen}");
-    // 2 mutes it as the apps do.
+    // 3 mutes it as the apps do.
     view.model.outbox.clear();
-    press(&mut view, KeyCode::Char('2'));
+    press(&mut view, KeyCode::Char('3'));
     assert!(view.chat_menu.is_none());
     let sent = view.model.outbox.clone();
     assert!(
@@ -1481,7 +1484,7 @@ fn alt_period_lists_the_chats_actions_and_each_acts_as_in_the_apps() {
     );
     // ↓ to the plugin's item and Enter: its ui_action, with this chat.
     view.key(alt_period);
-    for _ in 0..6 {
+    for _ in 0..9 {
         press(&mut view, KeyCode::Down);
     }
     press(&mut view, KeyCode::Enter);
@@ -1598,4 +1601,143 @@ fn a_plugin_pages_letter_opens_it_and_help_lists_it() {
         screen.contains("PLUGIN PAGES") && screen.contains("Resources"),
         "{screen}"
     );
+}
+
+/// The chat menu's entry `label` on chat `topic`, picked.
+fn pick_from_menu(view: &mut ChatView, topic: &str, label: &str) -> Outcome {
+    view.open_chat(topic);
+    view.key(KeyEvent::new(KeyCode::Char('.'), KeyModifiers::ALT));
+    let menu = view.chat_menu.as_mut().expect("the menu opens");
+    menu.at = menu
+        .entries
+        .iter()
+        .position(|e| e.label == label)
+        .unwrap_or_else(|| panic!("no {label} in {:?}", menu.entries));
+    press(view, KeyCode::Enter)
+}
+
+#[test]
+fn restart_asks_first_and_again_with_force_when_the_agent_is_busy() {
+    let mut view = view(&fixture("sync.json")[..1]);
+    pick_from_menu(&mut view, "t2", "Restart");
+    assert!(
+        matches!(&view.dialog, Some(Dialog::Confirm { title, .. }) if title.starts_with("Restart"))
+    );
+    assert!(
+        !view.model.outbox.iter().any(|f| f["action"] == "restart"),
+        "nothing goes before the confirmation: {:?}",
+        view.model.outbox
+    );
+    press(&mut view, KeyCode::Enter);
+    let sent = view.model.outbox.last().unwrap().clone();
+    assert_eq!(sent["action"], "restart");
+    assert_eq!(sent["args"], json!({"topic": "t2"}));
+    // Refused as busy: Force restart asks, and sends force.
+    let mut changed = model::Changed::default();
+    view.absorb(
+        Incoming::Frame(
+            json!({"type": "agents_result", "request": sent["request"], "action": "restart",
+            "ok": false, "message": "busy: It is in a turn"}),
+        ),
+        &mut changed,
+    );
+    view.settle(changed);
+    assert!(
+        matches!(&view.dialog, Some(Dialog::Confirm { title, .. }) if title == "Force restart?")
+    );
+    view.model.outbox.clear();
+    press(&mut view, KeyCode::Char('y'));
+    assert_eq!(
+        view.model.outbox[0]["args"],
+        json!({"topic": "t2", "force": true})
+    );
+}
+
+#[test]
+fn pin_puts_the_chat_first_and_picture_and_managers_send_as_the_apps() {
+    let mut view = view(&fixture("sync.json")[..1]);
+    let first_chat = |view: &ChatView| {
+        view.rows
+            .iter()
+            .filter_map(list::Row::topic)
+            .find(|t| *t != "t0")
+            .map(str::to_owned)
+    };
+    pick_from_menu(&mut view, "t3", "Pin");
+    assert_eq!(view.model.pins, ["t3"]);
+    assert_eq!(first_chat(&view).as_deref(), Some("t3"), "{:?}", view.rows);
+    pick_from_menu(&mut view, "t3", "Unpin");
+    assert!(view.model.pins.is_empty());
+    // An emoji sets the picture; an empty field removes it.
+    pick_from_menu(&mut view, "t2", "Change picture…");
+    assert!(matches!(view.dialog, Some(Dialog::Picture { .. })));
+    view.model.outbox.clear();
+    typed(&mut view, "🦊");
+    press(&mut view, KeyCode::Enter);
+    assert_eq!(view.model.outbox[0]["action"], "avatar");
+    assert_eq!(
+        view.model.outbox[0]["args"],
+        json!({"topic": "t2", "emoji": "🦊"})
+    );
+    pick_from_menu(&mut view, "t2", "Change picture…");
+    view.model.outbox.clear();
+    press(&mut view, KeyCode::Enter);
+    assert_eq!(view.model.outbox[0]["args"], json!({"topic": "t2"}));
+    // Managers: never the Master or itself; Space checks, Enter saves.
+    pick_from_menu(&mut view, "t2", "Managers…");
+    let Some(Dialog::Managers(managers)) = &view.dialog else {
+        panic!("{:?}", view.dialog)
+    };
+    let rows = managers.rows(&view.model);
+    assert!(
+        !rows.contains(&"t0".to_owned()) && !rows.contains(&"t2".to_owned()),
+        "{rows:?}"
+    );
+    typed(&mut view, "fix");
+    press(&mut view, KeyCode::Char(' '));
+    view.model.outbox.clear();
+    press(&mut view, KeyCode::Enter);
+    assert_eq!(view.model.outbox[0]["action"], "managers");
+    assert_eq!(
+        view.model.outbox[0]["args"],
+        json!({"topic": "t2", "managers": ["t1"]})
+    );
+    assert!(view.dialog.is_none());
+}
+
+#[test]
+fn a_picture_file_goes_as_it_is_within_the_servers_limits() {
+    let dir = std::env::temp_dir().join(format!("vt-picture-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let small = dir.join("small.png");
+    let mut png = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut png, 4, 4);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder
+            .write_header()
+            .unwrap()
+            .write_image_data(&[0; 48])
+            .unwrap();
+    }
+    std::fs::write(&small, &png).unwrap();
+    let args = chat_actions::picture_args("t2", small.to_str().unwrap()).unwrap();
+    assert_eq!(args["mime"], "image/png");
+    assert!(args["image"].as_str().is_some_and(|i| !i.is_empty()));
+    let big = dir.join("big.png");
+    let mut png = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut png, 2000, 1);
+        encoder.set_color(png::ColorType::Grayscale);
+        encoder
+            .write_header()
+            .unwrap()
+            .write_image_data(&[0; 2000])
+            .unwrap();
+    }
+    std::fs::write(&big, &png).unwrap();
+    let refused = chat_actions::picture_args("t2", big.to_str().unwrap()).unwrap_err();
+    assert!(refused.contains("2000×1"), "{refused}");
+    assert!(chat_actions::picture_args("t2", "no such thing").is_err());
+    std::fs::remove_dir_all(&dir).unwrap();
 }
