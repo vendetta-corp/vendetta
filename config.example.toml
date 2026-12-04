@@ -750,7 +750,7 @@ abort = ["Ctrl+c"]
 # 1-9 answer the selected card's question or approval.
 prompt = ["i"] # message the selected agent
 actions = ["a", "Menu", "Shift+F10"] # the selected card's actions menu; right-click a card for it too
-interrupt = [] # end the selected agent's running turn; also in its actions menu
+interrupt = ["Ctrl+x"] # end the selected agent's running turn; also in its actions menu
 project_color = ["c"] # the selected card's project color
 open_chat = ["o"] # the chat the selected row names, such as an app in use's agent
 filter = ["f"] # the page's filters

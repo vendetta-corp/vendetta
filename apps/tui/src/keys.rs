@@ -103,7 +103,7 @@ actions! {
     Prompt: "Send the selected agent a message" => ["i"],
     Actions: "The selected card's actions menu; right-click opens it too" => ["a", "Menu", "Shift+F10"],
     OpenChat: "Open the selected agent's chat, or the chat a page's row names" => ["o"],
-    Interrupt: "Interrupt the selected agent's running turn" => [],
+    Interrupt: "Interrupt the selected agent's running turn" => ["Ctrl+x"],
     ProjectColor: "Choose the selected card's project color" => ["c"],
     Filter: "Narrow the page by its filters" => ["f"],
     Switch: "Flip the page's switch: on the Overview, all agents or top level" => ["t"],

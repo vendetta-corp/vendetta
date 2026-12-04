@@ -60,12 +60,12 @@ How it works:
 overdue ones on top. **`C`** opens the week calendar directly, and **Tab**
 switches between the two. The calendar shows each day's whole-day tasks above an
 hourly timeline, with the current hour marked; narrow terminals show a day strip
-and one day. **Left/Right** move a day, **PageUp/PageDown** a week, and **Home**
-returns to today. Overdue tasks and passed starts show on today.
+and one day. **Left/Right** move a day, **PageUp/PageDown** a week, **Home**
+returns to today, and **End** goes to the day's last entry. Overdue tasks and passed starts show on today.
 
 **Enter** lists every action; the common ones have letters: **d** done (**o**
 reopens it), **e** edit, **s** snooze, **p** priority, **u** status, **c**
-cancel, **n** new task. Dates take `today`, `tomorrow`, `fri`, `+3d`, `+2w`,
+cancel, **n** new task; **?** lists the keys. Dates take `today`, `tomorrow`, `fri`, `+3d`, `+2w`,
 `2026-11-02`, or `11-02`, with an optional `14:30`, in the hub's time zone.
 
 Changes go through the same guarded edit as the app: each names the task's

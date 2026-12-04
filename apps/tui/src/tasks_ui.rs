@@ -262,6 +262,8 @@ pub(crate) struct Screen {
     sent: Option<(Act, Option<Task>)>,
     /// Completed here and kept visible so they can be reopened.
     finished: Vec<Task>,
+    /// `?`: the keys, over the screen.
+    help: bool,
 }
 
 fn mutation_id() -> String {
@@ -285,6 +287,7 @@ impl Screen {
             day: None,
             entry: 0,
             page: Page::Main,
+            help: false,
             message: String::new(),
             failed: false,
             pending: None,
@@ -573,10 +576,16 @@ impl Screen {
 
     /// Returns true when the screen closes.
     pub(crate) fn key(&mut self, key: KeyEvent, keys: &Keys, hub: &Hub) -> bool {
+        let action = keys.action(key);
+        if self.help {
+            if matches!(action, Some(Action::Help | Action::Cancel | Action::Quit)) {
+                self.help = false;
+            }
+            return false;
+        }
         if self.pending.is_some() {
             return false;
         }
-        let action = keys.action(key);
         let plain = crate::keys::plain(&key);
         let Some(list) = hub.list() else {
             return matches!(action, Some(Action::Cancel | Action::Quit));
@@ -659,6 +668,10 @@ impl Screen {
         let now = Utc::now();
         match (self.view, action) {
             (_, Some(Action::Cancel | Action::Quit)) => return true,
+            (_, Some(Action::Help)) => {
+                self.help = true;
+                return false;
+            }
             (_, Some(Action::NextProject | Action::PreviousProject)) => {
                 self.view = if self.view == View::List {
                     View::Week
@@ -721,6 +734,11 @@ impl Screen {
             }
             (View::Week, Some(Action::First)) => {
                 self.perform(Act::Today, list);
+                return false;
+            }
+            // The day's last entry, as Home is today's first.
+            (View::Week, Some(Action::Last)) => {
+                self.entry = list.agenda(self.day(list), now).len().saturating_sub(1);
                 return false;
             }
             _ => {}
@@ -1520,6 +1538,7 @@ impl Screen {
             hints.push((keys.pair(Action::Collapse, Action::Expand), "day"));
         }
         hints.extend(letters.iter().map(|(k, l)| (k.clone(), l.as_str())));
+        hints.push((keys.label(Action::Help), "keys"));
         hints.push((keys.label(Action::Cancel), "close"));
         frame.render_widget(Paragraph::new(dialog::hints(&hints)), regions[3]);
         match &self.page {
@@ -1527,6 +1546,66 @@ impl Screen {
             Page::Menu(menu) => menu.draw(frame, keys),
             Page::Edit(editor) => self.draw_editor(frame, keys, editor, list.zone),
         }
+        if self.help {
+            self.draw_help(frame, keys, list);
+        }
+    }
+
+    /// `?`: the keys of the view showing, and the selected task's letters.
+    fn draw_help(&self, frame: &mut Frame, keys: &Keys, list: &TaskList) {
+        let week = self.view == View::Week;
+        let mut rows: Vec<(String, String)> = if week {
+            vec![
+                (
+                    keys.pair(Action::Up, Action::Down),
+                    "The day's entries".into(),
+                ),
+                (
+                    keys.pair(Action::Collapse, Action::Expand),
+                    "The day before / after".into(),
+                ),
+                (
+                    keys.pair(Action::PageUp, Action::PageDown),
+                    "A week back / on".into(),
+                ),
+                (keys.label(Action::First), "Today".into()),
+                (keys.label(Action::Last), "The day's last entry".into()),
+            ]
+        } else {
+            vec![
+                (keys.pair(Action::Up, Action::Down), "Move".into()),
+                (
+                    keys.pair(Action::PageUp, Action::PageDown),
+                    "Move by ten".into(),
+                ),
+                (
+                    keys.pair(Action::First, Action::Last),
+                    "First / last task".into(),
+                ),
+            ]
+        };
+        rows.push((
+            keys.pair(Action::NextProject, Action::PreviousProject),
+            if week {
+                "The list"
+            } else {
+                "The week calendar"
+            }
+            .into(),
+        ));
+        rows.push((
+            keys.label(Action::Confirm),
+            "All of the task's actions".into(),
+        ));
+        let current = self.current(list);
+        rows.extend(
+            self.actions(current)
+                .iter()
+                .map(|item| (item.key.to_string(), item.label.clone())),
+        );
+        rows.push((keys.label(Action::Help), "Keys / return".into()));
+        rows.push((keys.label(Action::Cancel), "Close".into()));
+        dialog::keys_overlay(frame, "Task keys", &rows, "");
     }
 }
 
@@ -1806,6 +1885,55 @@ mod tests {
         screen.poll();
         assert!(!screen.busy() && screen.failed);
         assert!(screen.message.contains("may or may not have applied"));
+    }
+
+    #[test]
+    fn question_mark_lists_the_keys_and_end_reaches_the_days_last_entry() {
+        let hub = Hub::Ready(TaskList::parse(&snapshot()).unwrap());
+        let Hub::Ready(list) = &hub else {
+            unreachable!()
+        };
+        let mut screen = Screen::new(std::path::Path::new("/unused"), None);
+        let keys = Keys::default();
+        let key = |code| KeyEvent::new(code, KeyModifiers::empty());
+        let drawn = |screen: &Screen| {
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
+            terminal
+                .draw(|frame| screen.draw(frame, &keys, &hub))
+                .unwrap();
+            let buffer = terminal.backend().buffer().clone();
+            (0..40)
+                .map(|y| {
+                    (0..120)
+                        .map(|x| buffer[(x, y)].symbol().to_owned())
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        assert!(!screen.key(key(KeyCode::Char('?')), &keys, &hub));
+        let shown = drawn(&screen);
+        assert!(
+            shown.contains("Task keys") && shown.contains("Snooze"),
+            "{shown}"
+        );
+        // Letters do nothing under it; Esc closes it, not the screen.
+        screen.key(key(KeyCode::Char('n')), &keys, &hub);
+        assert!(matches!(screen.page, Page::Main));
+        assert!(!screen.key(key(KeyCode::Esc), &keys, &hub));
+        assert!(!screen.help && !drawn(&screen).contains("Task keys"));
+        // The week: End and G reach the day's last entry.
+        screen.key(key(KeyCode::Tab), &keys, &hub);
+        // Today holds what started before and what is overdue.
+        let count = list.agenda(screen.day(list), Utc::now()).len();
+        assert!(count > 1, "{count}");
+        screen.key(key(KeyCode::End), &keys, &hub);
+        assert_eq!(screen.entry, count - 1);
+        screen.entry = 0;
+        screen.key(key(KeyCode::Char('G')), &keys, &hub);
+        assert_eq!(screen.entry, count - 1);
+        assert!(drawn(&screen).contains("?\u{a0}keys"));
     }
 
     fn parse_at(text: &str) -> DateTime<Utc> {

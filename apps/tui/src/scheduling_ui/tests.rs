@@ -310,3 +310,39 @@ fn a_saved_schedule_missing_from_the_snapshot_selects_nothing() {
     manager.id = None;
     assert_eq!(manager.current(&records).unwrap().schedule.id, "a-existing");
 }
+
+#[test]
+fn question_mark_lists_the_schedules_keys_over_the_list() {
+    let records = vec![record("a")];
+    let mut manager = Manager::new(records[0].schedule.clone(), true, Path::new("/unused"));
+    let keys = Keys::default();
+    let press = |c: KeyCode| KeyEvent::new(c, KeyModifiers::empty());
+    let drawn = |manager: &Manager| {
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 40)).unwrap();
+        terminal
+            .draw(|frame| manager.draw(frame, &keys, true, &records, &[]))
+            .unwrap();
+        let buffer = terminal.backend().buffer().clone();
+        (0..40)
+            .map(|y| {
+                (0..120)
+                    .map(|x| buffer[(x, y)].symbol().to_owned())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    assert!(drawn(&manager).contains("?\u{a0}keys"));
+    assert!(!manager.key(press(KeyCode::Char('?')), &keys, &records, true));
+    let shown = drawn(&manager);
+    assert!(
+        shown.contains("Schedule keys") && shown.contains("Run now"),
+        "{shown}"
+    );
+    // Its letters wait under it; Esc closes it, not the screen.
+    manager.key(press(KeyCode::Char('d')), &keys, &records, true);
+    assert!(matches!(manager.page, Page::List));
+    assert!(!manager.key(press(KeyCode::Esc), &keys, &records, true));
+    assert!(!drawn(&manager).contains("Schedule keys"));
+}

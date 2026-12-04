@@ -279,6 +279,8 @@ pub(crate) struct Manager {
     scroll: usize,
     refresh_after: Instant,
     socket: PathBuf,
+    /// `?`: the keys, over the list.
+    help: bool,
 }
 impl Manager {
     fn fields_of(seed: &Schedule) -> Vec<String> {
@@ -344,6 +346,7 @@ impl Manager {
             saving: false,
             scroll: 0,
             refresh_after: Instant::now(),
+            help: false,
             socket: socket.to_owned(),
         }
     }
@@ -845,10 +848,16 @@ impl Manager {
         records: &[Record],
         running: bool,
     ) -> bool {
+        let action = keys.action(key);
+        if self.help {
+            if matches!(action, Some(Action::Help | Action::Cancel | Action::Quit)) {
+                self.help = false;
+            }
+            return false;
+        }
         if self.pending.is_some() {
             return false;
         }
-        let action = keys.action(key);
         let plain = crate::keys::plain(&key);
         match self.page {
             Page::Edit => {
@@ -950,6 +959,10 @@ impl Manager {
                 let last = list.len().saturating_sub(1);
                 let target = match action {
                     Some(Action::Cancel | Action::Quit) => return true,
+                    Some(Action::Help) => {
+                        self.help = true;
+                        return false;
+                    }
                     Some(Action::Down) => Some(index.map_or(0, |i| (i + 1).min(last))),
                     Some(Action::Up) => Some(index.map_or(0, |i| i.saturating_sub(1))),
                     Some(Action::PageDown) => Some(index.map_or(0, |i| (i + 10).min(last))),
@@ -1580,6 +1593,7 @@ impl Manager {
             .map(|item| (item.key.to_string(), item.label.to_lowercase()))
             .collect();
         hints.extend(letters.iter().map(|(k, l)| (k.clone(), l.as_str())));
+        hints.push((keys.label(Action::Help), "keys"));
         hints.push((keys.label(Action::Cancel), "close"));
         frame.render_widget(Paragraph::new(dialog::hints(&hints)), regions[2]);
         match &self.page {
@@ -1600,6 +1614,31 @@ impl Manager {
                     self.scroll.min(u16::MAX as usize) as u16,
                 );
             }
+        }
+        if self.help {
+            let mut rows: Vec<(String, String)> = vec![
+                (keys.pair(Action::Up, Action::Down), "Move".into()),
+                (
+                    keys.pair(Action::PageUp, Action::PageDown),
+                    "Move by ten".into(),
+                ),
+                (
+                    keys.pair(Action::First, Action::Last),
+                    "First / last schedule".into(),
+                ),
+                (
+                    keys.label(Action::Confirm),
+                    "All of the schedule's actions".into(),
+                ),
+            ];
+            rows.extend(
+                self.actions(record, running)
+                    .into_iter()
+                    .map(|item| (item.key.to_string(), item.label.to_owned())),
+            );
+            rows.push((keys.label(Action::Help), "Keys / return".into()));
+            rows.push((keys.label(Action::Cancel), "Close".into()));
+            dialog::keys_overlay(frame, "Schedule keys", &rows, "");
         }
     }
 }

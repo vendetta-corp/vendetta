@@ -149,7 +149,7 @@ runs.
   the next run, recent runs, and the prompt. **Enter** lists the actions that
   apply; their letters work directly: **e** edit, **r** run now, **p** pause or
   enable, **a** acknowledge a run that needs your check, **d** delete, **n** new,
-  **w** start or stop the worker. Personal hub reminders only accept acknowledgement.
+  **w** start or stop the worker; **?** lists the keys. Personal hub reminders only accept acknowledgement.
 - Completed one-time schedules, and paused ones past their time, fold under a
   **Past schedules** row; **Enter** or **Right** expands it, **Enter** or **Left**
   folds it again (Left works from any schedule inside), and search opens it.

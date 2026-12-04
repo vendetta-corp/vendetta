@@ -281,8 +281,12 @@ fn the_actions_menu_key_opens_on_the_overview_only_and_is_configurable() {
         keys.page_action(plain(KeyCode::Char('R'))),
         Some(Action::Rename)
     );
-    // Interrupt has no key until one is configured.
-    assert_eq!(keys.label(Action::Interrupt), "");
+    // Interrupt is Ctrl+x, as in Chats.
+    assert_eq!(keys.label(Action::Interrupt), "Ctrl+x");
+    assert_eq!(
+        keys.page_action(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL)),
+        Some(Action::Interrupt)
+    );
     let keys: Keys = toml::from_str("actions = ['F2']\ninterrupt = ['I']").unwrap();
     assert_eq!(
         keys.page_action(plain(KeyCode::F(2))),

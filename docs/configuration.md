@@ -178,7 +178,7 @@ abort = ["Ctrl+c"]
 prompt = ["i"]
 project_color = ["c"]
 actions = ["a", "Menu", "Shift+F10"]
-interrupt = []
+interrupt = ["Ctrl+x"]
 filter = ["f"]
 switch = ["t"]
 ```
