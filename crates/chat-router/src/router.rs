@@ -1539,9 +1539,6 @@ pub struct Router {
     /// Dialogs the owner chose to leave open, by conversation: no card until
     /// their next message finds the agent's terminal still held.
     left_dialogs: HashMap<String, String>,
-    /// Conversations whose terminal held a message with a dialog only its
-    /// screen shows (Codex): looked at each tick until it closes.
-    screen_held: HashSet<String>,
     /// Dialogs no card can show yet, by conversation: their id and when
     /// first seen, looked at each tick until drawn or told.
     young_dialogs: HashMap<String, (String, std::time::Instant)>,
@@ -1735,7 +1732,6 @@ impl Router {
             questions: HashMap::new(),
             dialogs: HashMap::new(),
             left_dialogs: HashMap::new(),
-            screen_held: HashSet::new(),
             young_dialogs: HashMap::new(),
             dialog_drawn_wait: std::time::Duration::from_secs(3),
             answered: HashSet::new(),

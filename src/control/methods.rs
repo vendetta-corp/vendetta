@@ -3071,14 +3071,6 @@ impl Control {
         }) {
             return Err(InputBlockReason::TerminalPrompt);
         }
-        // A harness with no Mod: a picker or dialog its screen shows would
-        // take the typed text and Enter (Codex's model picker picks).
-        if !crate::agents::harness::capabilities(agent.provider.as_str()).has_mod
-            && crate::agents::dialogs::pane_blocker(&agent, pane.as_ref(), &*self.terminals)
-                .is_some()
-        {
-            return Err(InputBlockReason::TerminalPrompt);
-        }
         if crate::agents::harness::capabilities(agent.provider.as_str()).has_mod
             && !inspection
                 .as_ref()

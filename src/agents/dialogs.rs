@@ -80,39 +80,6 @@ pub(crate) fn pane_blocker(
     blocker(agent.provider.as_str(), &screen)
 }
 
-/// Whether the agent's harness has a Mod that tells of its dialogs; one
-/// without is read off its screen alone (Codex).
-fn bridged(agent: &Agent) -> bool {
-    crate::agents::harness::capabilities(agent.provider.as_str()).has_mod
-}
-
-/// The dialog open in the agent's terminal, as its bridge tells it, or, for
-/// a harness with none, as its screen shows one: unfilled.
-pub(crate) fn open_dialog(
-    agent: &Agent,
-    start: &str,
-    pane: Option<&Pane>,
-    host: &dyn Terminal,
-) -> Result<Option<Dialog>> {
-    if bridged(agent) {
-        return crate::agents::interactive::read_dialog(agent, start);
-    }
-    if agent.question_pending || pane_blocker(agent, pane, host).is_none() {
-        return Ok(None);
-    }
-    let base = Dialog {
-        id: format!("{}:{}:{}", agent.pid, start, agent.session_id),
-        header: None,
-        question: None,
-        options: Vec::new(),
-        answer: None,
-    };
-    Ok(Some(Dialog {
-        id: screen_id(&base),
-        ..base
-    }))
-}
-
 /// Whether the owner can answer the dialog `id` from an app: shown in a
 /// tmux pane, and never typed into already.
 fn answerable(id: &str, pane: Option<&Pane>) -> bool {
@@ -248,7 +215,7 @@ pub(crate) fn answer(
     choice: &DialogChoice,
 ) -> Result<Outcome> {
     let read = || {
-        open_dialog(agent, start, pane, host)
+        crate::agents::interactive::read_dialog(agent, start)
             .ok()
             .flatten()
             .filter(|dialog| dialog.validate().is_ok())
@@ -358,7 +325,7 @@ pub(crate) fn close_panel(
     host.pin(pane)?.key(press("escape"))?;
     let deadline = Instant::now() + CLOSE_WAIT;
     loop {
-        let open = open_dialog(agent, start, Some(pane), host)
+        let open = crate::agents::interactive::read_dialog(agent, start)
             .ok()
             .flatten()
             .is_some();

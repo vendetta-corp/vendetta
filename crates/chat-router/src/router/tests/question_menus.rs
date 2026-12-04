@@ -1266,47 +1266,6 @@ fn a_dialog_not_drawn_yet_is_not_told_as_the_terminals_once_its_card_can_show() 
 }
 
 #[test]
-fn a_picker_only_codexs_screen_shows_becomes_a_card_and_holds_messages_until_it_closes() {
-    let (_directory, harness, mut router) = super::super::harness::platform_fixture("idle", true);
-    harness.lock().agents[0]["provider"] = json!("codex");
-    router.tick().unwrap();
-    let destination = router.state.topics[0].destination.clone().unwrap();
-    // Nothing is read off its screen until its terminal holds a message.
-    assert!(
-        !harness
-            .lock()
-            .calls
-            .iter()
-            .any(|(name, _)| name == "read_agent_dialog")
-    );
-    harness.lock().dialog_on_input = Some(screen_dialog(&"e".repeat(32)));
-    let mut message = rich_update(1, destination.clone());
-    message.text = Some("sent while the model picker is open".into());
-    harness.lock().rich_updates.push(message);
-    router.tick().unwrap();
-    assert_eq!(sent_prompts(&harness).len(), 1);
-    assert!(harness.lock().sent.iter().any(|sent| {
-        sent["text"]
-            .as_str()
-            .is_some_and(|text| text.contains("3. Cancel (Esc)"))
-    }));
-    let mut again = rich_update(2, destination);
-    again.text = Some("second while it is open".into());
-    harness.lock().rich_updates.push(again);
-    router.tick().unwrap();
-    assert_eq!(sent_prompts(&harness).len(), 1, "held behind the card");
-    // Closed in the terminal: both go, in order.
-    harness.lock().dialog = None;
-    for _ in 0..4 {
-        router.tick().unwrap();
-    }
-    let sent = sent_prompts(&harness);
-    assert_eq!(sent.len(), 3, "{sent:?}");
-    assert!(sent[1].contains("sent while the model picker is open"));
-    assert!(sent[2].contains("second while it is open"));
-}
-
-#[test]
 fn a_reply_to_a_dialogs_card_picks_the_option_it_names_or_is_the_text_its_field_takes() {
     let (_directory, harness, mut router, destination) = dialog_chat(mods_dialog(&"d".repeat(32)));
     let card = harness.lock().tracked[0].1.clone();
