@@ -1,7 +1,7 @@
-//! People, read-only: Everyone, each person with their projects, and the
-//! admin's own sandbox projects, each with its resolved Sharing list, from
-//! the worker's `people_overview`. Nothing here changes what is shared: the
-//! apps do, and the footer says where.
+//! People: Everyone, your agents here, each person with their projects, and
+//! the admin's own sandbox projects, each with its resolved Sharing list, from
+//! the worker's `people_overview`. Actions (`actions.rs`) change them as the
+//! apps' People and Sharing do.
 use crate::{
     dialog::{self, BLUE, FG, GREEN, MUTED, RED, SURFACE, YELLOW},
     keys::{Action, Keys},
@@ -27,6 +27,8 @@ use vendetta_app_wire::{
 };
 use vendetta_protocol::Topic;
 
+mod actions;
+
 /// What the background reader hands the screen.
 #[derive(Debug)]
 struct Loaded {
@@ -40,6 +42,8 @@ struct Loaded {
 pub(crate) enum Row {
     Heading(&'static str),
     Everyone,
+    /// The admin's own agents here: their Claude login.
+    Host,
     Person(usize),
     /// A person's own project, by the person's index and its name.
     PersonProject(usize, String),
@@ -68,6 +72,9 @@ pub(crate) fn rows(overview: &PeopleOverview) -> Vec<Row> {
     }
     if overview.everyone.is_some() {
         rows.push(Row::Everyone);
+    }
+    if overview.host.is_some() && overview.admin.is_none() {
+        rows.push(Row::Host);
     }
     if !overview.people.is_empty() {
         rows.push(Row::Heading("People"));
@@ -225,6 +232,22 @@ pub(crate) fn detail(overview: &PeopleOverview, row: &Row) -> (String, Vec<Line<
                 None,
             );
             ("Everyone".into(), lines)
+        }
+        Row::Host => {
+            lines.push(Line::styled(
+                "Your own agents on this worker: where their Claude login comes from.",
+                Style::default().fg(MUTED),
+            ));
+            sharing(
+                &mut lines,
+                overview
+                    .host
+                    .as_ref()
+                    .map(|h| h.sharing.as_slice())
+                    .unwrap_or(&[]),
+                None,
+            );
+            ("Your agents here".into(), lines)
         }
         Row::Person(index) => {
             let person = &overview.people[*index];
@@ -463,6 +486,7 @@ pub(crate) struct Screen {
     scroll: u16,
     /// `?`: the keys, over the screen.
     help: bool,
+    acting: actions::Acting,
 }
 
 impl Drop for Screen {
@@ -476,6 +500,7 @@ impl Screen {
         let (sender, receiver) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
         let socket = socket.to_owned();
+        let socket_path = socket.clone();
         let stopping = stop.clone();
         std::thread::spawn(move || reader(socket, sender, stopping));
         Self {
@@ -486,6 +511,7 @@ impl Screen {
             selected: 0,
             scroll: 0,
             help: false,
+            acting: actions::Acting::new(Some(socket_path)),
         }
     }
 
@@ -499,6 +525,7 @@ impl Screen {
             selected: 0,
             scroll: 0,
             help: false,
+            acting: actions::Acting::new(None),
         };
         screen.take(Loaded {
             overview,
@@ -566,6 +593,13 @@ impl Screen {
                         vec![Span::styled("Everyone", Style::default().fg(FG).bold())],
                         overview.everyone.as_ref().map(|e| e.line.clone()),
                     ),
+                    Row::Host => (
+                        vec![Span::styled(
+                            "Your agents here",
+                            Style::default().fg(FG).bold(),
+                        )],
+                        None,
+                    ),
                     Row::Person(index) => {
                         let person = &overview.people[*index];
                         let (dot, color) = status_dot(person);
@@ -629,16 +663,20 @@ impl Screen {
         ])
         .split(inner);
         let footer = |frame: &mut Frame, web: Option<&str>| {
-            let change = match web {
-                Some(url) => format!("Change sharing in the app: {url}"),
-                None => "Change sharing in the app".into(),
+            let (text, tone) = match (&self.acting.notice, web) {
+                (Some((text, true)), _) => (text.clone(), dialog::Tone::Bad),
+                (Some((text, false)), _) => (text.clone(), dialog::Tone::Good),
+                (None, _) if self.acting.busy() => ("Working…".into(), dialog::Tone::Info),
+                (None, Some(url)) => (format!("Also in the app: {url}"), dialog::Tone::Info),
+                (None, None) => (String::new(), dialog::Tone::Info),
             };
-            frame.render_widget(dialog::status(&change, dialog::Tone::Info), regions[1]);
+            frame.render_widget(dialog::status(&text, tone), regions[1]);
             frame.render_widget(
                 Paragraph::new(dialog::action_hints(
                     keys,
                     &[
                         (Action::Down, "move"),
+                        (Action::Actions, "actions"),
                         (Action::Help, "keys"),
                         (Action::Cancel, "close"),
                     ],
@@ -716,10 +754,11 @@ impl crate::ui::Screen for Screen {
             Some(Err(error)) => self.error = Some(error),
             None => {}
         }
+        self.acting.poll();
     }
 
     fn busy(&self) -> bool {
-        false
+        self.acting.busy()
     }
 
     fn key(
@@ -729,6 +768,21 @@ impl crate::ui::Screen for Screen {
         _hosts: &crate::terminal::Terminals,
     ) -> crate::ui::Keyed {
         let action = context.keys.action(key);
+        if self.acting.open() {
+            let row = self.rows().get(self.selected).cloned();
+            let overview = self.loaded.as_ref().map(|l| &l.overview);
+            self.acting.key(key, context.keys, overview, row.as_ref());
+            return crate::ui::Keyed::Stay;
+        }
+        if !self.help && context.keys.page_action(key) == Some(Action::Actions) {
+            self.acting.notice = None;
+            if let (Some(loaded), Some(row)) =
+                (&self.loaded, self.rows().get(self.selected).cloned())
+            {
+                self.acting.open_menu(&loaded.overview, &row);
+            }
+            return crate::ui::Keyed::Stay;
+        }
         if self.help {
             if matches!(action, Some(Action::Help | Action::Cancel | Action::Quit)) {
                 self.help = false;
@@ -781,11 +835,16 @@ impl crate::ui::Screen for Screen {
 
     fn draw(&self, frame: &mut Frame, context: &crate::ui::ScreenContext) {
         self.draw_screen(frame, context.keys);
+        self.acting.draw(frame, context.keys);
         if self.help {
             let keys = context.keys;
             let rows = [
                 (keys.pair(Action::Up, Action::Down), "Move"),
                 (keys.pair(Action::First, Action::Last), "First / last"),
+                (
+                    keys.label(Action::Actions),
+                    "The selected row's actions: add, connect, rename, remove, share, sharing",
+                ),
                 (
                     keys.pair(Action::PageUp, Action::PageDown),
                     "Scroll the details",
@@ -812,6 +871,47 @@ mod tests {
             "/../../fixtures/kit/people_overview.json"
         );
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_opens_the_selected_rows_actions_and_esc_closes_them() {
+        use crate::ui::Screen as _;
+        let mut screen = Screen::with(overview(), None);
+        let keys = Keys::default();
+        let hub = crate::tasks_ui::Hub::default();
+        let context = crate::ui::ScreenContext {
+            keys: &keys,
+            hub: &hub,
+            schedules: &[],
+            runs: &[],
+            scheduler_running: false,
+        };
+        let terminals = crate::terminal::tests::terminals("/unused".into());
+        let key = |code| KeyEvent::new(code, crossterm::event::KeyModifiers::empty());
+        screen.selected = screen
+            .rows()
+            .iter()
+            .position(|r| *r == Row::Person(0))
+            .unwrap();
+        screen.key(key(KeyCode::Char('a')), &context, &terminals);
+        assert!(screen.acting.open());
+        let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
+        terminal.draw(|frame| screen.draw(frame, &context)).unwrap();
+        let buffer = terminal.backend().buffer().clone();
+        let text: String = (0..40)
+            .flat_map(|y| (0..120).map(move |x| (x, y)))
+            .map(|(x, y)| buffer[(x, y)].symbol().to_owned())
+            .collect();
+        assert!(
+            text.contains("Connect a device") && text.contains("Remove Ana"),
+            "{text}"
+        );
+        // Esc closes the menu, not the screen.
+        assert!(matches!(
+            screen.key(key(KeyCode::Esc), &context, &terminals),
+            crate::ui::Keyed::Stay
+        ));
+        assert!(!screen.acting.open());
     }
 
     #[test]
@@ -889,11 +989,12 @@ mod tests {
         let overview = overview();
         let rows = rows(&overview);
         assert_eq!(rows[0], Row::Everyone);
-        assert_eq!(rows[1], Row::Heading("People"));
-        assert_eq!(rows[2], Row::Person(0));
+        assert_eq!(rows[1], Row::Host);
+        assert_eq!(rows[2], Row::Heading("People"));
+        assert_eq!(rows[3], Row::Person(0));
         // Ana's own projects only, never one of mine shared with her.
-        assert_eq!(rows[3], Row::PersonProject(0, "pinebox".into()));
-        assert_eq!(rows[4], Row::PersonProject(0, "groceries".into()));
+        assert_eq!(rows[4], Row::PersonProject(0, "pinebox".into()));
+        assert_eq!(rows[5], Row::PersonProject(0, "groceries".into()));
         assert!(!rows.contains(&Row::PersonProject(0, "vendetta".into())));
         let mine = rows
             .iter()
@@ -944,10 +1045,14 @@ mod tests {
         assert!(text.contains("● Ana"), "{text}");
         assert!(text.contains("Address not live yet"), "{text}");
         assert!(
-            text.contains("Change sharing in the app: https://vendetta.example.ts.net/"),
+            text.contains("Also in the app: https://vendetta.example.ts.net/"),
             "{text}"
         );
-        // Down from Everyone skips the heading to Ana, whose list shows.
+        // Down from Everyone: your agents here, then past the heading to
+        // Ana, whose list shows.
+        screen.step(1);
+        assert_eq!(screen.rows()[screen.selected], Row::Host);
+        assert!(rendered(&screen, 140, 40).contains("Claude login"));
         screen.step(1);
         assert_eq!(screen.rows()[screen.selected], Row::Person(0));
         let text = rendered(&screen, 140, 40);

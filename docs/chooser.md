@@ -144,7 +144,7 @@ not be told; the footer says why.
 | n / N | New agent (a new chat from Chats, or with no project and folder), or a manager for the tagged agents / new ordinary session |
 | s | Schedules: a new one for the selection, or the selected schedule |
 | p / C | Personal tasks / their week calendar |
-| U | People, read-only |
+| U | People; `a` on a row: its actions, as the app's People and Sharing |
 | Ctrl+g | [Chats](#chats): the chats as the apps show them; Ctrl+g again comes back |
 | o | The selected agent's chat, in Chats |
 | w, Alt+w | [Overview](overview.md#overview) |
