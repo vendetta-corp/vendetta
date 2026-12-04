@@ -234,11 +234,12 @@ fn entry(
     }
 }
 
-/// A host's worker's config, written inside before its first start: Claude
+/// A host's worker's config, written inside before its first start: its
+/// agents in its user's default tmux server; Claude
 /// from the coordinator's proxy, never a login of its own; a micro VM host
 /// runs agents only.
 pub fn guest_config(kind: &str, tags: &[String]) -> String {
-    let mut config = String::from("[claude]\nlogin = \"coordinator\"\n");
+    let mut config = String::from("[plugins.terminal-tmux]\n\n[claude]\nlogin = \"coordinator\"\n");
     if !tags.is_empty() {
         config.push_str(&format!(
             "\n[worker]\ntags = {}\n",
