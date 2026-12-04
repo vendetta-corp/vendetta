@@ -908,7 +908,7 @@ pub struct Note {
 /// A person of a shared chat: their name on this host, what a note's
 /// `mentions` name, and their display name.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct NotePerson {
     pub name: String,
     pub display_name: String,
@@ -1503,7 +1503,7 @@ pub enum PersonStatus {
 /// A person on People. On a person's own devices only `name`,
 /// `display_name`, `status`, and `projects` are set; on the admin's, all.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct OverviewPerson {
     pub name: String,
     pub display_name: String,
@@ -1592,7 +1592,7 @@ pub struct Address {
 
 /// What makes a person's address live, as a list (never numbered).
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct AddressFix {
     pub title: String,
     pub steps: Vec<FixStep>,
@@ -1602,7 +1602,7 @@ pub struct AddressFix {
 
 /// One thing to do: open `url`, or copy `copy`.
 #[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct FixStep {
     pub label: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1949,9 +1949,12 @@ pub enum SandboxOrigin {
 
 /// Whether a project sandbox can be reached (docs/sandboxes.md).
 #[typeshare]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(
+    Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum SandboxState {
+    #[default]
     Running,
     /// Its container is stopped: its conversations are exited until resumed.
     Stopped,

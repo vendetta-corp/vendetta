@@ -236,6 +236,7 @@ fn member(members: &[Member], name: &str) -> wire::NotePerson {
     wire::NotePerson {
         name: name.to_owned(),
         display_name: display.to_owned(),
+        me: false,
     }
 }
 

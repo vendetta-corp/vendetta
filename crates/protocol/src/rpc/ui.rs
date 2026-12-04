@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+pub use vendetta_app_wire::{FixStep, LoginSource};
 
 /// This group's typed methods, as `crate::schema::typed::<T>()`.
 pub(crate) fn schemas() -> Vec<Typed> {
@@ -425,18 +426,6 @@ pub enum LoginSetting {
     /// The coordinator's proxy while joined to one that runs it, else this worker's.
     #[default]
     Auto,
-    Own,
-    Coordinator,
-}
-
-/// Where a target's Claude login comes from.
-#[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum LoginSource {
-    /// This worker's own proxy (for its own agents, their own login).
-    #[default]
     Own,
     Coordinator,
 }
@@ -1010,22 +999,6 @@ pub struct ExposeTargetState {
     /// What the owner does to approve a waiting name; at most 4.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fix_steps: Option<Vec<FixStep>>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct FixStep {
-    /// At most 80 characters.
-    pub label: String,
-    /// At most 300 characters.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub detail: Option<String>,
-    /// An `https://` link.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub url: Option<String>,
-    /// Text to copy, at most 8 KiB.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub copy: Option<String>,
 }
 
 /// Publishes `expose`, so the plugin passes now.

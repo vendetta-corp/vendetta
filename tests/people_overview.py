@@ -195,19 +195,20 @@ master = false
             return next(p for p in overview()['people'] if p['name'] == name)
 
         wait(lambda: person_of('ana')['status'] == 'online' and person_of('ana')['projects']
-             and person_of('ana')['account'], lambda: f'ana never linked: {person_of("ana")}', timeout=60)
+             and person_of('ana').get('account'), lambda: f'ana never linked: {person_of("ana")}', timeout=60)
         wait(lambda: person_of('boris')['status'] == 'online' and person_of('boris')['projects'],
              'boris never linked', timeout=60)
         listed = overview()
         assert set(fixture['overview']) <= set(listed), set(fixture['overview']) - set(listed)
         people = {p['name']: p for p in listed['people']}
         for name, row in people.items():
-            missing = set(fixture['overview']['people'][0]) - set(row)
+            # Optional fields are left out while empty, as in the app's frames.
+            missing = set(fixture['overview']['people'][0]) - set(row) - {'setup', 'fix', 'account'}
             assert not missing, (name, missing)
 
         ana = people['ana']
         assert ana['address'] == {'state': 'live', 'url': 'https://vendetta-ana.example.ts.net/'}, ana['address']
-        assert ana['fix'] is None and ana['setup'] is None, ana
+        assert ana.get('fix') is None and ana.get('setup') is None, ana
         assert ana['outdated'] is True and ana['master'] is True, ana
         assert 'can be resumed' in ana['master_off_confirm'], ana
         assert ana['account'] == 'Acme Code ana-acme', ana['account']
@@ -230,7 +231,7 @@ master = false
         assert fix['steps'] == fixture['overview']['people'][1]['fix']['steps'], fix
         assert fix['note'] == f'Boris can use host.example.ts.net:{ports["boris"]} until then; ' \
             'Connect a device shows it.', fix
-        assert boris['account'] is None, boris
+        assert boris.get('account') is None, boris
         print('PASS an address waiting for approval: one address, and the Fix steps as a list')
 
         cleo, dana = people['cleo'], people['dana']
