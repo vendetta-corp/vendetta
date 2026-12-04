@@ -79,10 +79,10 @@ def systemctl_stand_in(folder):
 
 
 def libvirt_session(kind):
-    """For a full VM, a connection to libvirt's session held for the test's lifetime, from the
-    real folders (`--real-dirs`): its daemon exits after two idle minutes, and one the worker
-    started again would run in the test's folders and outlive them. None for a micro VM, or
-    with no session to hold."""
+    """For `vm`, a connection to libvirt's session held for the test's lifetime, from the real
+    folders (`--real-dirs`): its daemon exits after two idle minutes, and one the worker started
+    again would run in the test's folders and outlive them. None for another kind, or with no
+    session to hold."""
     if kind != 'vm' or not shutil.which('virsh') or \
             run(['virsh', '-c', 'qemu:///session', 'uri'], check=False).returncode:
         return None
@@ -177,7 +177,8 @@ def main():
     config = scratch / 'config.toml'
     cli = [str(binary), '--config', str(config)]
     model = None
-    session = libvirt_session(kind)
+    # Held for a micro VM too: sandbox runtimes ask libvirt whether a full VM could run.
+    session = libvirt_session('vm')
     failed = None
     try:
         model, proxy_table = proxy_fixture(scratch)
