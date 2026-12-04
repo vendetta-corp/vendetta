@@ -1539,6 +1539,12 @@ pub struct Router {
     /// Dialogs the owner chose to leave open, by conversation: no card until
     /// their next message finds the agent's terminal still held.
     left_dialogs: HashMap<String, String>,
+    /// Dialogs no card can show yet, by conversation: their id and when
+    /// first seen, looked at each tick until drawn or told.
+    young_dialogs: HashMap<String, (String, std::time::Instant)>,
+    /// How long a dialog in a tmux pane may take to be drawn before the chat
+    /// is told of it as one only the terminal answers.
+    pub(crate) dialog_drawn_wait: std::time::Duration,
     /// The owner message this step just refused, where the transport shows
     /// why on the message itself: notices to its chat become that reason.
     refused: Option<(Destination, String)>,
@@ -1726,6 +1732,8 @@ impl Router {
             questions: HashMap::new(),
             dialogs: HashMap::new(),
             left_dialogs: HashMap::new(),
+            young_dialogs: HashMap::new(),
+            dialog_drawn_wait: std::time::Duration::from_secs(3),
             answered: HashSet::new(),
             unannounced: HashSet::new(),
             refused: None,

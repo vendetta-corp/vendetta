@@ -459,7 +459,6 @@ impl Transport for App {
             // Chats are ordered by their messages, and the app shows exited agents apart.
             silent_renames: true,
             question_cards: true,
-            holds_input_behind_questions: true,
             holds_alerts: true,
             // The owner's own paired devices answer permission dialogs, and the
             // dialogs a terminal shows that its bridge did not raise.

@@ -153,7 +153,6 @@ fn confirmed_preflight_refusals_react_without_submitting() {
         "voice-download",
         "transcription",
         "empty-transcription",
-        "question",
         "question-mismatch",
         "stale-reply",
         "empty-queue",
@@ -166,7 +165,7 @@ fn confirmed_preflight_refusals_react_without_submitting() {
             },
             true,
         );
-        if matches!(refusal, "question" | "question-mismatch") {
+        if refusal == "question-mismatch" {
             pending_question(&harness);
         }
         tick_voice(&mut router).unwrap();

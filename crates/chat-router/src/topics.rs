@@ -1176,7 +1176,8 @@ impl Router {
         // Unresolved topics keep reading so their failures stay visible.
         let due = self.read_due(&agent.process_key)
             || self.state.topics[index].pending.is_some()
-            || self.unannounced.contains(&agent.conversation_key);
+            || self.unannounced.contains(&agent.conversation_key)
+            || self.young_dialogs.contains_key(&agent.conversation_key);
         if due {
             self.begin_reads(&agent.process_key);
         }

@@ -159,7 +159,8 @@ fn long_quotes_are_cut_at_a_boundary_and_the_combined_prompt_stays_bounded() {
 
 #[test]
 fn text_replies_are_never_question_answers_or_commands() {
-    // A reply to ordinary text during a question neither answers nor prompts.
+    // A reply to ordinary text during a question neither answers nor prompts:
+    // it waits for the question, as any message does.
     let (_directory, harness, mut router) = platform_fixture("idle", true);
     pending_question(&harness);
     router.tick().unwrap();
@@ -176,7 +177,7 @@ fn text_replies_are_never_question_answers_or_commands() {
     assert!(harness.lock().calls.iter().all(|(name, _)| {
         !matches!(name.as_str(), "answer_agent_question" | "answer_question")
     }));
-    assert_eq!(harness.lock().acknowledgments[0].2, InputOutcome::Rejected);
+    assert!(router.held_prompts.contains_key("conversation-a"));
     // Slash commands, local or the provider's, are refused with reply context.
     for command in ["/status", "/native args", "/stop"] {
         let (_directory, harness, mut router) = fixture("running");

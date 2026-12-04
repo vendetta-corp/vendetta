@@ -159,9 +159,9 @@ Other slash commands go to the provider literally. Claude's built-ins that open 
 - **Questions** from omp, Claude, and OpenCode appear as buttons, with multi-select,
   custom answers, and cancel. For a custom answer, reply to the question, or
   choose **Other / custom**: the app puts your message box in reply to the card,
-  Telegram opens a reply, and Discord posts a prompt to reply to. In the app, a
-  message sent while a question is open waits, shown Waiting, and goes once the
-  question is answered or cancelled. A receipt confirms what was accepted. Answering locally removes the
+  Telegram opens a reply, and Discord posts a prompt to reply to. A message sent
+  while a question is open waits, shown Waiting in the app and said so in Telegram
+  and Discord, and goes once the question is answered or cancelled. A receipt confirms what was accepted. Answering locally removes the
   buttons. Permission dialogs are never offered remotely.
 - **Claude's own prompts** in its terminal, such as its offer to switch models after a
   flagged message, its usage-credit consent, or an MCP server's request, come to every
@@ -169,7 +169,7 @@ Other slash commands go to the provider literally. Claude's built-ins that open 
   option, or reply to the card with one, or with the text an MCP form's field asks
   for. A form's checkbox is ticked when you press Accept. Vendetta types your answer into Claude's terminal and checks the dialog closed;
   if it stayed open, the chat says so and you answer it there. Messages you send
-  meanwhile wait in the apps; Telegram and Discord show the card again.
+  meanwhile wait.
 - **Something open in Claude's terminal** when your message arrives: a view that only
   shows (`/mcp`, settings, `/memory`, `/hooks`, `/help`) is closed with Esc and your
   message sent, with one line saying so. A picker or dialog with numbered options
@@ -240,7 +240,7 @@ vault the agent named; pick another in the app. To show no cards here:
 secret_approvals = false
 ```
 
-Input is refused while the agent has a pending question or approval, is in an
+Input is refused while the agent has a pending approval, is in an
 unknown state, or has been replaced by a new process. A refused message is never
 replayed later; send it again.
 

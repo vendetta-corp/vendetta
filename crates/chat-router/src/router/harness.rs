@@ -450,7 +450,6 @@ impl Transport for FakeTransport {
             silent_renames: state.silent_renames,
             shows_from_memory: state.shows_from_memory,
             question_cards: state.question_cards,
-            holds_input_behind_questions: state.holds_behind_questions,
             approval_buttons: state.approval_buttons,
             ..Capabilities::default()
         }
@@ -1767,12 +1766,15 @@ pub fn open_with(
 
 /// The router on the state file in `directory`, as the plugin opens it at each start.
 pub fn reopen(directory: &TempDir, harness: &Arc<Mutex<Harness>>) -> Router {
-    open(
+    let mut router = open(
         directory.path().join("state.json"),
         harness.clone(),
         false,
         Arc::new(AtomicBool::new(false)),
-    )
+    );
+    // Dialogs are drawn at once unless a test says otherwise.
+    router.dialog_drawn_wait = std::time::Duration::ZERO;
+    router
 }
 
 /// Marks a listed agent the Master, as the worker does: in Chats, in the

@@ -41,6 +41,12 @@ pub(super) struct HeldPrompt {
     process_key: String,
 }
 
+impl HeldPrompt {
+    pub(super) fn len(&self) -> usize {
+        self.updates.len()
+    }
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct HeldReceipt {

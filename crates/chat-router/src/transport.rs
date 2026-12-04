@@ -840,9 +840,6 @@ pub struct Capabilities {
     /// note is pressed, so no reply prompt is posted, and an open card is never
     /// posted again: its pages turn in place.
     pub question_cards: bool,
-    /// Whether a message sent while the agent waits on a question is held,
-    /// shown waiting, and sent once the question ends, rather than refused.
-    pub holds_input_behind_questions: bool,
     /// Whether the worker holds agents' alerts until this transport shows
     /// what they announce, as the app does, whose pushes open its chats.
     pub holds_alerts: bool,
@@ -888,7 +885,6 @@ impl Default for Capabilities {
             opens_chats: false,
             silent_renames: false,
             question_cards: false,
-            holds_input_behind_questions: false,
             holds_alerts: false,
             approval_buttons: false,
             secret_cards: false,
