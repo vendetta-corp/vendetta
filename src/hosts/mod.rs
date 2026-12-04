@@ -357,7 +357,6 @@ pub fn create(args: HostCreate) -> Result<Job> {
     Ok(job)
 }
 
-/// The steps of a create: image, disks and boot, enrollment, link.
 /// The coordinator's URL as the VM reaches it. A coordinator listens on
 /// loopback; one on this host is reached from the VM through passt, which
 /// gives the guest this host's default gateway and takes the guest's
@@ -374,8 +373,13 @@ fn guest_url(url: &str, gateway: Option<std::net::Ipv4Addr>) -> Result<String> {
         }
         _ => (authority, None),
     };
+    // passt maps the IPv4 gateway to 127.0.0.1, never to ::1.
+    if host == "[::1]" {
+        bail!(
+            "{HOST_NEEDS_COORDINATOR}: the coordinator is at {url}, which a VM cannot reach; give it a 127.0.0.1 address"
+        );
+    }
     let loopback = host == "localhost"
-        || host == "[::1]"
         || host
             .parse::<std::net::Ipv4Addr>()
             .is_ok_and(|address| address.is_loopback());
@@ -406,6 +410,7 @@ fn default_gateway(routes: &str) -> Option<std::net::Ipv4Addr> {
     })
 }
 
+/// The steps of a create: image, disks and boot, enrollment, link.
 fn make(
     context: &Context,
     parent: &str,
