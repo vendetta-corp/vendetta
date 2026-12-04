@@ -47,6 +47,8 @@ ROOT = Path(__file__).resolve().parents[1]
 TEST = 'lifecycle_smoke::telegram_owned_lifecycle_smoke'
 # The plugin's album quiet window here (2 s in the product).
 ALBUM_QUIET = 3
+# What omp puts before a prompt it takes while working, in the model's copy only.
+STEERING_NOTICE = re.compile(r'\A<system-notice>\nUser interjection during work:[^\n]*\n</system-notice>\n')
 MASTER_TEST = 'lifecycle_smoke::telegram_owned_master_reset_smoke'
 # Runs the speech plugin (argv[2:]) once the gate file (argv[1]) exists.
 SPEECH_GATE = '''import os, sys, time
@@ -180,6 +182,11 @@ def main():
     ]
     transcription_token = '.'.join(base64.urlsafe_b64encode(p).decode().rstrip('=')
                                    for p in token_parts)
+
+    def owner_text(text):
+        """A prompt as the owner sent it. One that reaches omp while it works is steered in,
+        and the model's copy of it carries omp's interjection notice, which its session's does not."""
+        return STEERING_NOTICE.sub('', text).rstrip()
 
     def native_album_prompts(marker='OWNED_ORIGINAL_', include_content=False):
         prompts = []
@@ -1129,7 +1136,10 @@ def main():
                 # Every subsequent request must retain precisely the one album prompt.
                 for request in model_requests[heic_request_start:]:
                     assert [text for text in user_texts(request) if 'OWNED_ORIGINAL_' in text] == [context]
-                assert native_album_prompts() == [context], 'Native session accepted more than one album prompt'
+                saved = native_album_prompts()
+                assert [owner_text(text) for text in saved] == [owner_text(context)], (
+                    f'Native session saved {len(saved)} album prompts, not the one sent: '
+                    f'{[owner_text(text) == owner_text(context) for text in saved]}')
                 assert not errors, errors
                 print('PASS first native album request contains all three ordered HEIC originals '
                       'and literal captions in ONE owner prompt; split responses stay quiet, '
@@ -1184,7 +1194,8 @@ def main():
                         assert [text for text in user_texts(request) if marker in text] == [photo_context]
                     native = native_album_prompts(marker, include_content=True)
                     assert len(native) == 1, 'Native session accepted multiple photo owner prompts'
-                    assert check_photo_prompt(native[0], expected_ids, captions, native=True) == photo_context
+                    assert owner_text(check_photo_prompt(native[0], expected_ids, captions, native=True)) == (
+                        owner_text(photo_context))
                     assert not errors, errors
 
                 photo_album_turn('OWNED_FIVE_PHOTOS', photo_ids[:5])
