@@ -336,7 +336,8 @@ listen = "{relay_socket}"
     if failed:
         raise failed
     assert not kept, f'the VM folder kept: {kept}'
-    assert not (left := left_in(short, scratch)), f'left running: {left}'
+    # A pane's shell may still be ending its hangup from kill-server.
+    wait(lambda: not left_in(short, scratch), lambda: f'left running: {left_in(short, scratch)}', timeout=15)
     print('PASS the VM folder ends empty')
 
 
