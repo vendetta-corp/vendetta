@@ -382,6 +382,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_private_directory_is_made_once_and_accepted_on_every_later_run() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("a/b");
+        private_directory(&dir, "refused").unwrap();
+        assert_eq!(fs::metadata(&dir).unwrap().mode() & 0o777, 0o700);
+        // The next start finds it there.
+        private_directory(&dir, "refused").unwrap();
+        private_directory(&dir, "refused").unwrap();
+
+        let file = temp.path().join("file");
+        fs::write(&file, "").unwrap();
+        let link = temp.path().join("link");
+        std::os::unix::fs::symlink(&dir, &link).unwrap();
+        let open = temp.path().join("open");
+        fs::create_dir(&open).unwrap();
+        fs::set_permissions(&open, fs::Permissions::from_mode(0o755)).unwrap();
+        for refused in [&file, &link, &open] {
+            let error = private_directory(refused, "refused").unwrap_err();
+            assert_eq!(error.to_string(), "refused", "{}", refused.display());
+        }
+    }
+
+    #[test]
     fn a_cached_state_file_is_parsed_again_after_each_save() {
         static CACHE: StateCache<Vec<u32>> = StateCache::new();
         let temp = tempfile::tempdir().unwrap();
