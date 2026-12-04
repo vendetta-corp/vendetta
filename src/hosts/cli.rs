@@ -28,21 +28,41 @@ pub enum Command {
         /// Its worker's tags; repeat for more.
         #[arg(long = "tag", value_name = "TAG")]
         tags: Vec<String>,
+        /// On another worker of the fleet, by name: the one that makes or
+        /// made the host.
+        #[arg(long, value_name = "WORKER")]
+        at: Option<String>,
     },
     /// The hosts made here, and the [hosts] SSH hosts.
     List {
         #[arg(long)]
         json: bool,
+        /// On another worker of the fleet, by name: the one that makes or
+        /// made the host.
+        #[arg(long, value_name = "WORKER")]
+        at: Option<String>,
     },
     Start {
         name: String,
+        /// On another worker of the fleet, by name: the one that makes or
+        /// made the host.
+        #[arg(long, value_name = "WORKER")]
+        at: Option<String>,
     },
     Stop {
         name: String,
+        /// On another worker of the fleet, by name: the one that makes or
+        /// made the host.
+        #[arg(long, value_name = "WORKER")]
+        at: Option<String>,
     },
     /// A new OS disk on this install's host image; its home disk stays.
     Update {
         name: String,
+        /// On another worker of the fleet, by name: the one that makes or
+        /// made the host.
+        #[arg(long, value_name = "WORKER")]
+        at: Option<String>,
     },
     /// A root shell inside, through its guest agent; or COMMAND.
     Shell {
@@ -57,12 +77,20 @@ pub enum Command {
         /// Confirm without a terminal.
         #[arg(long)]
         yes: bool,
+        /// On another worker of the fleet, by name: the one that makes or
+        /// made the host.
+        #[arg(long, value_name = "WORKER")]
+        at: Option<String>,
     },
     /// What this worker can make: the kinds, their defaults, and the VM
     /// folder's budget.
     Options {
         #[arg(long)]
         json: bool,
+        /// On another worker of the fleet, by name: the one that makes or
+        /// made the host.
+        #[arg(long, value_name = "WORKER")]
+        at: Option<String>,
     },
 }
 
@@ -77,12 +105,13 @@ fn worker() -> Result<vendetta_protocol::Client> {
         .context("The worker is not running: start it with vendetta worker")
 }
 
-/// Follows job `job` until it ends, printing each step.
-fn follow(client: &vendetta_protocol::Client, started: &Value) -> Result<()> {
+/// Follows job `job` until it ends, printing each step: on worker `at`
+/// when named.
+fn follow(client: &vendetta_protocol::Client, started: &Value, at: Option<&str>) -> Result<()> {
     let id = started["job"]["id"].as_str().context("No job")?.to_owned();
     let mut said = None;
     loop {
-        let jobs = client.call("jobs", json!({}))?;
+        let jobs = client.call("jobs", with_at(json!({}), at))?;
         let job = jobs["jobs"]
             .as_array()
             .into_iter()
@@ -105,10 +134,17 @@ fn follow(client: &vendetta_protocol::Client, started: &Value) -> Result<()> {
     }
 }
 
-fn job(method: &str, args: Value) -> Result<()> {
+fn with_at(mut args: Value, at: Option<&str>) -> Value {
+    if let Some(at) = at {
+        args["at"] = json!(at);
+    }
+    args
+}
+
+fn job(method: &str, args: Value, at: Option<&str>) -> Result<()> {
     let client = worker()?;
-    let started = client.call(method, args)?;
-    follow(&client, &started)
+    let started = client.call(method, with_at(args, at))?;
+    follow(&client, &started, at)
 }
 
 pub fn command(config: Option<std::path::PathBuf>, command: Command) -> Result<()> {
@@ -120,19 +156,21 @@ pub fn command(config: Option<std::path::PathBuf>, command: Command) -> Result<(
             memory,
             disk,
             tags,
+            at,
         } => {
             job(
                 "host_create",
                 json!({"name": name, "kind": kind,
                     "size": {"cpus": cpus, "memory": memory, "disk": disk}, "tags": tags}),
+                at.as_deref(),
             )?;
             println!("{name} is up and linked to the coordinator");
             Ok(())
         }
-        Command::List { json } => list(json),
-        Command::Start { name } => job("host_start", json!({"name": name})),
-        Command::Stop { name } => job("host_stop", json!({"name": name})),
-        Command::Update { name } => job("host_update", json!({"name": name})),
+        Command::List { json, at } => list(json, at.as_deref()),
+        Command::Start { name, at } => job("host_start", json!({"name": name}), at.as_deref()),
+        Command::Stop { name, at } => job("host_stop", json!({"name": name}), at.as_deref()),
+        Command::Update { name, at } => job("host_update", json!({"name": name}), at.as_deref()),
         Command::Shell { name, command } => {
             let argv = super::shell_argv(config, &name, command)?;
             let status = std::process::Command::new(&argv[0])
@@ -141,7 +179,7 @@ pub fn command(config: Option<std::path::PathBuf>, command: Command) -> Result<(
                 .with_context(|| format!("Run {}", argv[0]))?;
             std::process::exit(status.code().unwrap_or(1));
         }
-        Command::Destroy { name, yes } => {
+        Command::Destroy { name, yes, at } => {
             if !yes {
                 use std::io::{BufRead, IsTerminal, Write};
                 ensure!(
@@ -154,12 +192,12 @@ pub fn command(config: Option<std::path::PathBuf>, command: Command) -> Result<(
                 std::io::stdin().lock().read_line(&mut line)?;
                 ensure!(line.trim() == name, "Not destroyed");
             }
-            job("host_destroy", json!({"name": name}))?;
+            job("host_destroy", json!({"name": name}), at.as_deref())?;
             println!("Destroyed {name}");
             Ok(())
         }
-        Command::Options { json } => {
-            let options = worker()?.call("host_options", json!({}))?;
+        Command::Options { json, at } => {
+            let options = worker()?.call("host_options", with_at(json!({}), at.as_deref()))?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&options)?);
                 return Ok(());
@@ -182,9 +220,13 @@ pub fn command(config: Option<std::path::PathBuf>, command: Command) -> Result<(
     }
 }
 
-fn list(json_output: bool) -> Result<()> {
-    let hosts = worker()?.call("host_list", json!({}))?;
-    let config = crate::config::load_current()?;
+fn list(json_output: bool, at: Option<&str>) -> Result<()> {
+    let hosts = worker()?.call("host_list", with_at(json!({}), at))?;
+    let mut config = crate::config::load_current()?;
+    // Another worker's SSH hosts are its own config's.
+    if at.is_some() {
+        config.hosts.clear();
+    }
     if json_output {
         let ssh: Vec<Value> = config
             .hosts

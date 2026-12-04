@@ -522,7 +522,9 @@ tracks that call it.
   - Images per target (`sandboxes/image.json`, `image-guest.json`, `hosts/image.json`):
     the guest built by the VM runtime's `build_command`, the host by the host kind's
     provisioner's host `build_command`.
-  - Left: fleet routing of the host methods by `at` (#114), a stopped VM sandbox's
+  - Host methods and `jobs` take `at`, a worker's name, routed by the coordinator's
+    `fleet_host` (#114).
+  - Left: a stopped VM sandbox's
     unfetched branches (#115), the end-to-end tests once A and B merge (#116).
 
 ### E. Apps (after D's methods merge)

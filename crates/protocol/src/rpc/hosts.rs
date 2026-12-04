@@ -111,7 +111,12 @@ pub struct SandboxRuntime {
 /// whether it can enroll one (joined to a coordinator).
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct HostOptions {}
+pub struct HostOptions {
+    /// Another worker of the fleet, by name, that serves it: the owner's
+    /// only, through the coordinator.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+}
 
 request!(HostOptions = "host_options" => HostOptionList);
 
@@ -126,7 +131,12 @@ pub struct HostOptionList {
 /// The hosts this worker made.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct HostList {}
+pub struct HostList {
+    /// Another worker of the fleet, by name, that serves it: the owner's
+    /// only, through the coordinator.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+}
 
 request!(HostList = "host_list" => Hosts);
 
@@ -169,6 +179,10 @@ pub struct HostCreate {
     /// Its worker's `[worker] tags`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
+    /// Another worker of the fleet, by name, that serves it: the owner's
+    /// only, through the coordinator.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
 }
 
 request!(HostCreate = "host_create" => JobStarted);
@@ -182,6 +196,9 @@ macro_rules! host_job {
         #[serde(deny_unknown_fields)]
         pub struct $name {
             pub name: String,
+            /// Another worker of the fleet, by name, that made it.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub at: Option<String>,
         }
         request!($name = $method => JobStarted);
     };

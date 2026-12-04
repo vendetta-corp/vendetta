@@ -3,7 +3,9 @@
 owned coordinator and owned workers, fixture values only. A worker asks an
 invite for its own host only, over its link; the host joining with it is
 marked the worker's, listed and removed by it alone; the host makes no hosts,
-is sealed no synced credential, and holds no lease."""
+is sealed no synced credential, and holds no lease. The owner reaches another
+worker's hosts by its name (`at`), the coordinator passing on host calls
+only."""
 import contextlib
 import json
 import os
@@ -49,12 +51,19 @@ def main():
             assert invited.returncode == 0, invited
             return invited.stdout.strip()
 
-        def start(name, code, run=True):
+        def start(name, code, run=True, made=None):
             """A joined worker; without `run`, only enrolled, so this test's raw
-            links as it never race its own."""
+            links as it never race its own. `made`: the hosts it recorded."""
             env = environment(name)
             config = temp / name / 'worker.toml'
-            config.write_text(f'icons = "text"\n[plugins.terminal-tmux]\nsocket = {str(temp / name / "tmux.sock")!r}\n')
+            config.write_text(f'icons = "text"\n[plugins.terminal-tmux]\nsocket = {str(temp / name / "tmux.sock")!r}\n'
+                              f'[vms]\ndir = {str(temp / name / "vms")!r}\n')
+            if made:
+                hosts = temp / name / 'state/vendetta/hosts'
+                hosts.mkdir(parents=True, mode=0o700)
+                (temp / name / 'state/vendetta').chmod(0o700)
+                (hosts / 'made.json').write_text(json.dumps(made))
+                (hosts / 'made.json').chmod(0o600)
             worker = dict(env=env, config=config, name=name)
             if run:
                 worker['process'] = stack.enter_context(owned_worker.worker(
@@ -132,6 +141,27 @@ def main():
         assert json.loads(stored_path.read_text()) == stored
         assert not (temp / 'lab/state/vendetta/coordinator/credentials/fixture.json').exists()
         print('PASS lab makes no hosts, holds no lease, and is never sealed or approved a credential')
+
+        # The owner on B reaches E's hosts by name; nothing else passes.
+        made = {'box': {'kind': 'microvm', 'cpus': 2, 'memory': '2g', 'disk': '20G', 'created_ms': 1}}
+        e = start('e', invite(), made=made)
+        assert b['control'].call('host_list')['hosts'] == []
+        there = waiting.wait(lambda: (lambda answer: answer if 'error' not in answer else None)(
+            b['control'].receive(b['control'].send('host_list', {'at': 'e'}), 60)),
+            'B could not reach E\'s hosts', 60)['result']['hosts']
+        assert [(host['name'], host['kind'], host['state']) for host in there] == [('box', 'microvm', 'missing')], there
+        assert b['control'].call('jobs', {'at': 'e'}) == {'jobs': []}
+        gone = b['control'].call('host_start', {'name': 'nothere', 'at': 'e'}, error=True)
+        assert 'nothere' in gone, gone
+        unknown = b['control'].call('host_list', {'at': 'nobody'}, error=True)
+        assert 'worker_unreachable' in unknown, unknown
+        # Not the owner: refused on B, before anything goes.
+        refused = owned_worker.call_without_terminal(b['env'], 'host_list', {'at': 'e'})
+        assert 'owner_only' in (refused.get('error') or ''), refused
+        # The coordinator passes on host calls only.
+        other = link_c.call('fleet_host', {'worker': 'e', 'method': 'list_agents', 'params': {}})
+        assert 'Not a call about a worker\'s hosts' in other.get('error', ''), other
+        print('PASS the owner on B lists and acts on E\'s hosts by its name; others are refused, and only host calls pass')
 
         # A removes it.
         removed = link_a.call('coordinator_remove_provisioned', {'id': lab['id']})

@@ -61,7 +61,11 @@ pub(crate) fn schemas() -> Vec<Typed> {
 /// with the worker.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct Jobs {}
+pub struct Jobs {
+    /// Another worker of the fleet, by name: its jobs, the owner's only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+}
 
 request!(Jobs = "jobs" => JobList);
 

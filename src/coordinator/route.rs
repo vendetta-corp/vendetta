@@ -169,6 +169,7 @@ impl Router {
             "fleet_call" => self.call(params),
             "fleet_create" => self.create(caller, params),
             "fleet_schedule" => self.schedule(caller, params),
+            "fleet_host" => self.host(params),
             "fleet_final" => self.final_text(params),
             _ => bail!("Unknown method {method} on the coordinator's link"),
         }
@@ -330,6 +331,46 @@ impl Router {
         Ok(result)
     }
 }
+
+impl Router {
+    /// A call about the hosts worker `{worker}` (its name) makes, there:
+    /// `{method, params}`, `method` one of [`HOST_CALLS`]. The asking worker
+    /// checked that its caller is the owner; the named worker runs it as
+    /// the owner's.
+    fn host(&self, params: Value) -> Result<Value> {
+        let name = params["worker"]
+            .as_str()
+            .context("fleet_host names a worker")?;
+        let method = params["method"].as_str().unwrap_or_default();
+        anyhow::ensure!(
+            HOST_CALLS.contains(&method),
+            "Not a call about a worker's hosts: {method}"
+        );
+        let link = self
+            .sessions
+            .lock()
+            .unwrap()
+            .values()
+            .find(|session| session.name == name)
+            .map(|session| session.link.clone())
+            .with_context(|| format!("worker_unreachable: no worker {name} is linked"))?;
+        let args = params.get("params").cloned().unwrap_or_else(|| json!({}));
+        link.lease()?.call(method, args, BOUNDS.long)
+    }
+}
+
+/// What a worker asks of another's hosts: the owner's, checked by the asking
+/// worker.
+pub const HOST_CALLS: &[&str] = &[
+    "host_options",
+    "host_list",
+    "host_create",
+    "host_start",
+    "host_stop",
+    "host_update",
+    "host_destroy",
+    "jobs",
+];
 
 /// What one worker asks of another's schedule.
 pub const SCHEDULE_CALLS: &[&str] = &["run_schedule"];
