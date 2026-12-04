@@ -19,26 +19,23 @@ These rules are the owner's: change them only when asked, and add new ones here,
 The router beats its 90 s watch before each bounded step; none blocks past 60 s,
 and long work (transcription, read-aloud) runs on its own threads.
 
-Messaging is a plugin process supervised by the existing notification worker,
-never a separate daemon or an OMP Telegram plugin; it reaches agents only through
-the control socket. Route all six recognized providers with exact identity.
+Messaging is a plugin the worker supervises, never a separate daemon or an OMP
+Telegram plugin; it reaches agents only through the control socket. Route all six recognized providers with exact identity.
 Master is an optional agent role, not the owner of the transport. Preserve topic
 IDs, cursors, owner pinning, private metadata, and uncertain-delivery checkpoints.
 A load repairs or drops one inconsistent topic, logged; it never rejects the whole state for one.
 Private-chat topic archive/resume is local routing state: preserve the topic
 and never call Telegram's supergroup-only close/reopen methods.
-Create new OMP/Codex/Claude topics only after a conversation ID is known; unidentified
-processes must not create orphan topics or duplicates during identity loss.
+Create OMP/Codex/Claude topics only once a conversation ID is known; an unidentified
+process creates no orphan or duplicate topic.
 Preserve existing bindings and process-only provider promotion. Never merge
 distinct conversations by project/title.
 Telegram topic status symbols lead the name and use observed agent state, not
-terminal title markers. Completion updates readiness without another owner
-message or a redundant idle/input notice; archived Telegram titles must lose
-their running marker. Discord channel names stay stable after creation.
+terminal title markers. Completion updates readiness with no extra
+message or idle/input notice; archived Telegram titles lose their running marker. Discord channel names stay stable after creation.
 Discord status lives in pinned native cards and a project-grouped control
-dashboard. Keep display receipts independent of input/reply checkpoints,
-reconcile known messages by exact bot-message ID, and never replay uncertain
-message creation. Preserve all entries across bounded dashboard pages.
+dashboard. Keep display receipts apart from input/reply checkpoints, reconcile
+messages by exact bot-message ID, and never replay uncertain message creation. Preserve all entries across bounded dashboard pages.
 Refresh is read-only, including blocked/approval/exited states. Stop buttons
 bind to the exact card and process, revalidate identity/questions/approvals,
 and use the existing durable interrupt path; never terminate or approve.
@@ -52,9 +49,8 @@ An unconfirmed prompt or answer is never resent; its message says it may not
 have arrived, and the next goes to the live agent (owner, 2026-12-02).
 Refusals for an open question show its card; state changes sync at once.
 A refusal before sending is settled; it never stops the router.
-`/usage` (`/cost`, `/stats`, `/context`) is answered in the chat from the worker's
-`agent_info`, never sent to the agent: Claude's usage panel would hold its terminal
-(owner, 2026-12-04).
+`/usage` (`/cost`, `/stats`, `/context`) is answered from `agent_info`, never sent
+to the agent (owner, 2026-12-04).
 
 ### Deletion and stop
 
@@ -71,7 +67,7 @@ plan listing each of its conversations (one that runs as stopping), authorizes d
 them through that same path once its sandbox is gone. Telegram /delete presents Yes/No
 controls bound to the exact owner, destination, conversation, and process.
 Acknowledge the selection and disable resolved controls; a stale confirmation
-never affects a replacement agent. Pin the process with pidfd and revalidate
+never touches a replacement agent. Pin the process with pidfd and revalidate
 identity before its one SIGTERM. Preserve unrelated processes, shells, and conversation files; direct-exec
 panes may end. /stop ends only the exact agent
 process, keeping its saved conversation and topic.
@@ -97,13 +93,13 @@ agents and synthetic Bot API credentials; never send test inputs to user agents.
 
 ### Voice, replies, and images in
 
-Voice transcription is transport-independent and opt-in. Download only for an
+Voice transcription is opt-in, the same on every transport. Download only for an
 authorized exact idle, ready, or running target with no question or approval;
-revalidate after transcription. Spoken commands are literal prompts, never bot
+revalidate after. Spoken commands are literal prompts, never bot
 commands or question answers. Keep audio/transcripts out of checkpoints and
 persistent files, bound bytes/duration/deadlines, and never retry uncertain input.
-Replies to owner-authored voice notes in the same chat/topic include a separate
-quoted transcription alongside the current message. Revalidate after each
+Replies to the owner's voice notes in the same chat/topic quote its transcription
+beside the current message. Revalidate after each
 transcription, bound the combined prompt, and never submit a contextless reply
 on failure. Reply context is not a question answer or a Telegram command.
 Replies to owner- or bot-authored text in the same chat/topic quote at most 2,000
@@ -114,17 +110,16 @@ Submit native images as one ordered batch (references before their attached
 images, album members in Telegram message order), limited to ten images including
 references, 8 MiB each and 16 MiB total. Validate all before dispatch; never send
 partial batches or use file-path fallback for native providers.
-After confirmed voice prompt submission, echo the exact transcription as plain
-text to its original messaging destination for chat history. Never echo failed
-or uncertain submissions as sent, persist the text locally, or replay an
-uncertain echo or its already submitted prompt.
+Once a voice prompt is confirmed, echo its exact transcription as plain text to
+its chat. Never echo a failed or uncertain one as sent, persist the text, or
+replay an uncertain echo or its prompt.
 ChatGPT transcription reuses Codex subscription auth without paid fallback;
 test real transcription only with owned synthetic audio.
 
 ### Replies and progress
 
-OMP/Codex/Claude replies use exact transcripts; other providers use explicitly untrusted
-terminal snapshots, never shown as parsed replies. Baseline startup
+OMP/Codex/Claude replies use exact transcripts; others use untrusted terminal
+snapshots, never shown as parsed replies. Baseline startup
 and replacement processes without replaying old terminal contents.
 OMP/Codex/Claude progress edits the exact running-message receipt with the configured
 commentary and provider-recorded reasoning; both default on in
@@ -157,14 +152,13 @@ Interrupts end only a running turn: native abort for Claude/OMP/OpenCode, one
 Ctrl+C in the pinned pane for others; refused while idle or a question or
 approval is open. An uncertain one settles, unrepeated, once its process leaves
 its turn or exits; a new Stop supersedes it. Uncertainty blocks only its chat.
-Track question-menu receipts and remove their buttons after accepted answers,
-cancellation, or local resolution. A question still open whose menu the app lost
+Track question-menu receipts; remove the buttons once answered, cancelled, or resolved locally. A question still open whose menu the app lost
 to a restart is shown again once. Preserve failed/uncertain answer controls;
 keyboard cleanup must never replay an answer or an uncertain edit.
-After confirmed Telegram question answers, send a plain-text receipt showing
-the question and accepted selections/custom answers/notes, or cancellation.
-Never claim rejected/uncertain answers were accepted, persist receipt text, or
-replay an uncertain receipt or its already accepted native answer.
+After a confirmed Telegram question answer, send a plain-text receipt of the
+question and what was accepted, or the cancellation. Never claim a rejected or
+uncertain answer was accepted, persist receipt text, or replay an uncertain
+receipt or its accepted answer.
 
 ### Images out and app media
 

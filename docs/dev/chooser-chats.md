@@ -51,9 +51,9 @@ Rust with tests, never into `apps/tui`; only drawing and keys are the chooser's 
   muted text, inline code a peach foreground. Italic is kept to Markdown emphasis and
   voice transcripts, and dropped when `TERM` starts `screen`: tmux draws italic there
   reversed, as boxes. An agent's reply carries its name and time above it.
-- The owner's messages sit left, as replies do, under "You", their time, and their
-  receipt (owner, 2026-12-04: right-aligned ones distracted), on a `RAISED` block (a step off `BG`, grey 236 in
-  256-color tmux), 1 column of it each side of the text; replies have no background.
+- The owner's messages sit left under "You", time, and receipt (owner, 2026-12-04),
+  on a `RAISED` block (grey 236 in 256-color tmux) 1 column wider each side; replies
+  have no background.
 - A team update (origin `worker`, name "Team update") is a card drawn from
   `team::entries` over the kit's shown text: a row per member, its quote open; Enter
   folds it to its first line (`unfolded` holds folded team updates).
