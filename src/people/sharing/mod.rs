@@ -41,11 +41,45 @@ pub(crate) fn build_info() -> vendetta_protocol::BuildInfo {
     }
 }
 
-/// This executable's build: a hash of the file it runs from, read once. A
-/// person whose worker's differs from the admin's is `outdated`.
+/// This executable's build: a hash of the file it runs from, read once.
 pub(crate) fn build() -> &'static str {
     static BUILD: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     BUILD.get_or_init(|| build_of(&crate::people::admin::jobs::own_program()))
+}
+
+/// The installed `vendetta`'s build, which `people update` puts people on:
+/// [`build`] until an install replaces this executable, then the new file's,
+/// read again only when it changes. A person on another one is `outdated`.
+pub(crate) fn installed_build() -> String {
+    match (
+        std::env::current_exe(),
+        crate::people::sandboxes::cli::installed_exe(),
+    ) {
+        (Ok(running), Ok(installed)) if running != installed => build_at(&installed),
+        _ => build().to_owned(),
+    }
+}
+
+/// The build of the file at `path`, hashed again only when its size or
+/// modification time changes.
+fn build_at(path: &std::path::Path) -> String {
+    type Cached = Option<(std::path::PathBuf, (u64, i64, i64), String)>;
+    static CACHE: std::sync::Mutex<Cached> = std::sync::Mutex::new(None);
+    let Ok(key) = crate::people::sandboxes::cli::binary_key(path) else {
+        return String::new();
+    };
+    let mut cache = CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some((cached_path, cached, build)) = cache.as_ref()
+        && cached_path == path
+        && *cached == key
+    {
+        return build.clone();
+    }
+    let build = build_of(path);
+    *cache = Some((path.to_owned(), key, build.clone()));
+    build
 }
 
 /// The build of the executable at `path`, as [`build`] reads its own; empty
@@ -124,5 +158,20 @@ mod build_tests {
     #[test]
     fn this_build_hashes_its_own_program() {
         assert_eq!(super::build().len(), 16, "{:?}", super::build());
+    }
+
+    #[test]
+    fn an_installed_binary_is_hashed_again_once_replaced() {
+        let install = tempfile::tempdir().unwrap();
+        let path = install.path().join("vendetta");
+        std::fs::write(&path, b"first").unwrap();
+        let first = super::build_at(&path);
+        assert_eq!(first, super::build_of(&path));
+        // An install writes a new file over it: what a running worker
+        // compares people with follows.
+        std::fs::write(&path, b"second build").unwrap();
+        let second = super::build_at(&path);
+        assert_ne!(first, second);
+        assert_eq!(second, super::build_of(&path));
     }
 }
