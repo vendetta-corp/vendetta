@@ -357,7 +357,8 @@ function ChatsList({ query, scope, onNewAgent, onResume, onConfirm }: { query: s
     () => inHomeOrder(arrange(chat.withProjects(chat.tree(state, titles ? query : "", s.showExited || searching), state, s.sandboxes[""] ?? [], titles ? query : ""), s.pins), home, titles ? query : ""),
     [state, titles, query, s.pins, s.showExited, searching, s.sandboxes, home],
   );
-  const exitedCount = Object.values(state.topics).filter((t) => t.state === "exited" && !t.master).length;
+  // Those with unread replies are listed already, until read.
+  const exitedCount = Object.values(state.topics).filter((t) => t.state === "exited" && !t.master && !t.start && !chat.unreadExited(state, t)).length;
   // Titles filter as the owner types; messages wait for a pause, and a newer query cancels them.
   const [found, setFound] = useState<MessageResults>(NO_MESSAGES);
   useEffect(() => searchMessages(() => store.view, query, scope, setFound), [query, scope]);

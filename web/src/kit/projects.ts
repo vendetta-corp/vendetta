@@ -1,6 +1,6 @@
 // The projects view: one row per project, its agents counted by state, as the
 // terminal chooser's projects view counts them.
-import { type ChatState, type Tree, type TreeRow, type TreeSection, matchingRows as kitMatchingRows, tree as chatTree, countsUnread, unread, withProjects } from "./chatState";
+import { type ChatState, type Tree, type TreeRow, type TreeSection, matchingRows as kitMatchingRows, tree as chatTree, unread, withProjects } from "./chatState";
 import type { AgentState } from "./models";
 import * as kit from "./rust";
 import { CHATS } from "./constants";
@@ -52,7 +52,7 @@ export function summarize(state: ChatState, name: string, section: TreeSection |
   const listed = new Set<string>();
   for (const topic of section?.topics ?? []) {
     listed.add(topic.id);
-    if (countsUnread(topic)) unreadCount += unread(state, topic.id);
+    if (!topic.muted) unreadCount += unread(state, topic.id);
     if (topic.state === "exited") exited++;
     else counts[topic.state] = (counts[topic.state] ?? 0) + 1;
   }

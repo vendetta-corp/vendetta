@@ -24,6 +24,9 @@ pub struct TreeTopic<'a> {
     /// A new agent's chat still starting (`Topic::start`), failed ones too:
     /// listed whatever its state, so its Retry stays reachable.
     pub start: bool,
+    /// It holds unread messages the app badge counts: an exited agent's chat
+    /// stays listed until they are read, so a finished task's reply waits there.
+    pub unread: bool,
 }
 
 /// One row: a chat, by its index in the topics given, and how many managers
@@ -91,7 +94,8 @@ pub fn priority(state: AgentState) -> u8 {
 pub struct Query<'a> {
     /// Chats whose title or project holds it, ignoring case.
     pub filter: &'a str,
-    /// Without, chats of exited agents are left out, and projects with only those.
+    /// Without, chats of exited agents are left out, but for those with unread
+    /// messages (`TreeTopic::unread`), and projects with only those left out.
     pub exited: bool,
     /// Chats the server still lists as exited that this device is resuming.
     pub starting: &'a [&'a str],
@@ -174,7 +178,11 @@ pub fn tree(topics: &[TreeTopic], groups: &[(&str, &str)], query: &Query) -> Kit
     let visible: Vec<usize> = (0..topics.len())
         .filter(|&i| {
             let topic = &topics[i];
-            (query.exited || state(i) != AgentState::Exited || topic.master || topic.start)
+            (query.exited
+                || state(i) != AgentState::Exited
+                || topic.master
+                || topic.start
+                || topic.unread)
                 && (needle.is_empty()
                     || topic.title.to_lowercase().contains(&needle)
                     || group_title(topic.group).is_some_and(|t| t.to_lowercase().contains(&needle)))

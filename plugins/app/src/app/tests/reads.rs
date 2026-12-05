@@ -18,23 +18,28 @@ fn read_markers_sync_and_drive_unread_counts() {
 }
 
 #[test]
-fn a_chat_whose_agent_exited_counts_no_unread() {
+fn a_finished_tasks_reply_stays_on_the_badge_until_read() {
     let (_directory, hub, mut app) = hub();
     let (sender, receiver) = std::sync::mpsc::sync_channel(16);
     hub.lock().push = vec![sender];
-    let destination = topic(&mut app);
-    app.send(&destination, &rendered(json!({"text":"Done."})))
+    let task = topic(&mut app);
+    let reply = app
+        .send_tracked(
+            &task,
+            &rendered(json!({"text":"Done.","format":"markdown"})),
+        )
         .unwrap();
     assert_eq!(receiver.try_recv().unwrap().badge, 1);
-    // No list shows it unasked, so nothing there waits on the owner.
-    app.rename(&destination, "■ vendetta / tests").unwrap();
-    assert_eq!(hub.lock().unread(), 0);
-    let live = app.create("✓ vendetta / live", None).unwrap();
-    app.send(&live, &rendered(json!({"text":"Here."}))).unwrap();
+    // The task's agent exits: the apps keep its chat listed while the reply is unread.
+    app.rename(&task, "■ vendetta / tests").unwrap();
+    let other = app.create("✓ vendetta / other", None).unwrap();
+    app.send(&other, &rendered(json!({"text":"Here."})))
+        .unwrap();
+    assert_eq!(receiver.try_recv().unwrap().badge, 2);
+    hub.lock()
+        .mark_reads(&[(task.thread.clone(), reply.parse().unwrap())])
+        .unwrap();
     assert_eq!(receiver.try_recv().unwrap().badge, 1);
-    // Resumed, it counts again.
-    app.rename(&destination, "✓ vendetta / tests").unwrap();
-    assert_eq!(hub.lock().unread(), 2);
 }
 
 #[test]

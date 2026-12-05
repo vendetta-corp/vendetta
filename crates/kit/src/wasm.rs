@@ -611,6 +611,9 @@ struct ListTopic {
     /// The chat has a `start`: listed whatever its state.
     #[serde(default)]
     start: bool,
+    /// It holds unread messages the badge counts: listed even exited.
+    #[serde(default)]
+    unread: bool,
 }
 
 #[derive(serde::Deserialize)]
@@ -682,6 +685,7 @@ fn list_topics(topics: &[ListTopic]) -> Vec<crate::tree::TreeTopic<'_>> {
             activity: t.activity as i64,
             declared: t.declared,
             start: t.start,
+            unread: t.unread,
         })
         .collect()
 }
@@ -772,6 +776,7 @@ pub fn tree_matching(rows: Vec<u32>, titles: Vec<String>, query: &str) -> Vec<u3
             activity: 0,
             declared: false,
             start: false,
+            unread: false,
         })
         .collect();
     crate::tree::matching(&rows_read(&rows), &topics, query)
@@ -800,6 +805,7 @@ pub fn tree_live_and_ended(rows: Vec<u32>, alive: Vec<u8>) -> String {
             activity: 0,
             declared: false,
             start: false,
+            unread: false,
         })
         .collect();
     let (live, ended) = crate::tree::live_and_ended(&rows_read(&rows), &topics, &[]);
@@ -828,6 +834,7 @@ pub fn tree_simple(
             activity: *activity as i64,
             declared: false,
             start: false,
+            unread: false,
         })
         .collect();
     let chats = crate::tree::simple_chats(&rows_read(&rows), &topics);
@@ -906,6 +913,7 @@ pub fn tree_arrange(json: &str) -> String {
             activity: 0,
             declared: false,
             start: false,
+            unread: false,
         })
         .collect();
     let tree = crate::tree::KitTree {

@@ -12,6 +12,10 @@ public struct Listing: Equatable, Sendable {
     public var chatGroups: Set<String> { Set(topics.values.compactMap(\.group)) }
     /// Each chat's newest message time, or when it was created.
     private(set) var activity: [String: Int64] = [:]
+    /// The exited agents' chats with unread messages the badge counts: listed
+    /// with exited agents hidden until they are read, so a finished task's
+    /// reply waits there.
+    public private(set) var unreadExited: Set<String> = []
     public private(set) var personalHub = false
     /// The server transcribes voice, so the lists offer voice notes.
     public private(set) var transcription = false
@@ -27,6 +31,8 @@ public struct Listing: Equatable, Sendable {
         }
         groups = state.groups
         activity = state.topics.mapValues(state.activity)
+        unreadExited = Set(
+            state.topics.values.filter { $0.state == .exited && !$0.muted && state.unread($0.id) > 0 }.map(\.id))
         personalHub = state.personalHub
         transcription = state.transcription
     }
@@ -34,8 +40,9 @@ public struct Listing: Equatable, Sendable {
     /// The chats by project, as `ChatState.tree` has them.
     public func tree(filter: String = "", exited: Bool = true, starting: Set<String> = [], project: String? = nil) -> Tree {
         Tree(
-            topics: topics, groups: groups, activity: { activity[$0.id] ?? $0.createdMs }, filter: filter,
-            exited: exited, starting: starting, project: project)
+            topics: topics, groups: groups, activity: { activity[$0.id] ?? $0.createdMs },
+            unread: { unreadExited.contains($0.id) }, filter: filter, exited: exited, starting: starting,
+            project: project)
     }
 
     /// When a chat was last active, as the list orders it.

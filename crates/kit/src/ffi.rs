@@ -688,6 +688,9 @@ pub struct KitTreeTopic {
     /// The chat has a `start`: listed whatever its state.
     #[uniffi(default = false)]
     pub start: bool,
+    /// It holds unread messages the badge counts: listed even exited.
+    #[uniffi(default = false)]
+    pub unread: bool,
 }
 
 /// A project group's ID and the title its section shows.
@@ -710,6 +713,7 @@ fn tree_topics(topics: &[KitTreeTopic]) -> Vec<crate::tree::TreeTopic<'_>> {
             activity: t.activity,
             declared: t.declared,
             start: t.start,
+            unread: t.unread,
         })
         .collect()
 }
@@ -795,6 +799,7 @@ pub fn tree_arrange(
             activity: 0,
             declared: false,
             start: false,
+            unread: false,
         })
         .collect();
     crate::tree::arrange(&tree, &topics, &strs(&projects), &strs(&chats))
@@ -813,6 +818,7 @@ fn titled(titles: &[String]) -> Vec<crate::tree::TreeTopic<'_>> {
             activity: 0,
             declared: false,
             start: false,
+            unread: false,
         })
         .collect()
 }
@@ -849,6 +855,7 @@ pub fn tree_live_and_ended(rows: Vec<KitTreeRow>, alive: Vec<bool>) -> KitLiveAn
             activity: 0,
             declared: false,
             start: false,
+            unread: false,
         })
         .collect();
     let (live, ended) = crate::tree::live_and_ended(&rows, &topics, &[]);
@@ -884,6 +891,7 @@ pub fn tree_simple(
             activity: *activity,
             declared: false,
             start: false,
+            unread: false,
         })
         .collect();
     let chats = crate::tree::simple_chats(&rows, &topics);
