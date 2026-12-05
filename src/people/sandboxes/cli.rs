@@ -320,6 +320,10 @@ pub enum ImageCommand {
     /// Get the image again when this install's differs from the last one,
     /// and move stopped sandboxes onto it; running ones are named, never stopped.
     Refresh,
+    /// Prints this build's image sources hash, if it has one: a worker whose
+    /// binary an install replaced asks the installed one.
+    #[command(hide = true)]
+    Sources,
 }
 
 /// What `image build` made or pulled last: the tag new and recreated sandboxes run.
@@ -640,6 +644,13 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
     if let Command::AttachPane { name, argv } = &command {
         return super::attach::run(name, argv);
     }
+    if let Command::Image {
+        command: ImageCommand::Sources,
+    } = &command
+    {
+        println!("{}", SOURCES.unwrap_or_default());
+        return Ok(());
+    }
     let context = Sandboxes::load(config)?;
     match command {
         Command::Image {
@@ -654,6 +665,9 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
         Command::Image {
             command: ImageCommand::Refresh,
         } => refresh(&context),
+        Command::Image {
+            command: ImageCommand::Sources,
+        } => unreachable!(),
         Command::Create { name } => {
             let sandbox = context.sandbox(&name)?;
             refuse_attached(&sandbox, "made")?;
@@ -1045,7 +1059,7 @@ fn tag_prefix(context: &Sandboxes, hash: &str) -> String {
 
 /// This install's `vendetta`: once an install replaced the running binary, the
 /// one at its path, whose link names the old inode with " (deleted)".
-fn installed_exe() -> Result<PathBuf> {
+pub(crate) fn installed_exe() -> Result<PathBuf> {
     let executable = std::env::current_exe()?;
     Ok(
         match executable
@@ -1061,7 +1075,6 @@ fn installed_exe() -> Result<PathBuf> {
 /// The hash of this install's build context for `target`, read again only
 /// when its binaries change: a worker asks on every listing.
 fn install_hash(target: Target) -> Result<String> {
-    use std::os::unix::fs::MetadataExt;
     /// Each binary's size and modification time, and the hash they made.
     type Cached = Option<(Vec<(u64, i64, i64)>, String)>;
     static CACHE: std::sync::Mutex<[Cached; 3]> = std::sync::Mutex::new([None, None, None]);
@@ -1069,7 +1082,7 @@ fn install_hash(target: Target) -> Result<String> {
     let bin = executable.parent().context("No install directory")?;
     let key = std::iter::once(executable.clone())
         .chain(target.binaries().iter().map(|name| bin.join(name)))
-        .map(|path| std::fs::metadata(path).map(|m| (m.len(), m.mtime(), m.mtime_nsec())))
+        .map(|path| binary_key(&path))
         .collect::<std::io::Result<Vec<_>>>()?;
     let mut cache = CACHE
         .lock()
@@ -1087,7 +1100,57 @@ fn install_hash(target: Target) -> Result<String> {
 /// Whether the image last built is this install's, as `image build` would
 /// make it now, whether or not the runtime still has it.
 pub fn built_is_current(context: &Sandboxes, built: &Built) -> Result<bool> {
-    built_matches(context, built, &install_hash(context.target())?, SOURCES)
+    let sources = installed_sources()?;
+    built_matches(
+        context,
+        built,
+        &install_hash(context.target())?,
+        sources.as_deref(),
+    )
+}
+
+/// The image sources hash of this install's `vendetta`: this build's own
+/// until an install replaces it, then the installed one's, asked once per
+/// install. A worker outlives installs; what it judges current is the
+/// install, as `image refresh` and `people update` get it.
+fn installed_sources() -> Result<Option<String>> {
+    sources_of(&std::env::current_exe()?, &installed_exe()?)
+}
+
+/// [`installed_sources`] for a process running `running` whose install's
+/// `vendetta` is `installed`.
+fn sources_of(running: &Path, installed: &Path) -> Result<Option<String>> {
+    if running == installed {
+        return Ok(SOURCES.map(str::to_owned));
+    }
+    let key = binary_key(installed)?;
+    type Cached = Option<(PathBuf, (u64, i64, i64), Option<String>)>;
+    static CACHE: std::sync::Mutex<Cached> = std::sync::Mutex::new(None);
+    let mut cache = CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some((path, cached, sources)) = cache.as_ref()
+        && path == installed
+        && *cached == key
+    {
+        return Ok(sources.clone());
+    }
+    let mut asked = std::process::Command::new(installed);
+    asked.args(["sandbox", "image", "sources"]);
+    let ran = vendetta_provision::bounded(asked, std::time::Duration::from_secs(5))?;
+    // An install that cannot say has none: no pulled image is its.
+    let sources = ran
+        .success()
+        .then(|| ran.stdout.trim().to_owned())
+        .filter(|sources| !sources.is_empty());
+    *cache = Some((installed.to_owned(), key, sources.clone()));
+    Ok(sources)
+}
+
+/// A binary's size and modification time: it changes with each install.
+pub(crate) fn binary_key(path: &Path) -> std::io::Result<(u64, i64, i64)> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(path).map(|m| (m.len(), m.mtime(), m.mtime_nsec()))
 }
 
 /// A pulled image is current when its sources are this install's and this
@@ -2366,6 +2429,39 @@ fn status_print(entries: &[serde_json::Value]) {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_replaced_worker_judges_images_by_the_installed_sources() {
+        use std::os::unix::fs::PermissionsExt;
+        let install = tempfile::tempdir().unwrap();
+        let installed = install.path().join("vendetta");
+        let write = |body: &str| {
+            std::fs::write(&installed, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&installed, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        let running = std::path::Path::new("/old/vendetta (deleted)");
+        write(r#"[ "$*" = "sandbox image sources" ] && echo aaaa"#);
+        assert_eq!(
+            super::sources_of(running, &installed).unwrap().as_deref(),
+            Some("aaaa")
+        );
+        // The next install's answer, not the first one kept.
+        write(r#"[ "$*" = "sandbox image sources" ] && echo bbbbbbbb"#);
+        assert_eq!(
+            super::sources_of(running, &installed).unwrap().as_deref(),
+            Some("bbbbbbbb")
+        );
+        // One built from no commit has none.
+        write("echo; exit 0");
+        assert_eq!(super::sources_of(running, &installed).unwrap(), None);
+        // Not replaced: this build's own.
+        assert_eq!(
+            super::sources_of(&installed, &installed)
+                .unwrap()
+                .as_deref(),
+            super::SOURCES
+        );
+    }
 
     #[test]
     fn only_a_bind_mounted_inside_a_volume_has_its_mount_point_made() {
