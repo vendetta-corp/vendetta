@@ -130,6 +130,22 @@ test("progress and the reply are spoken while and after the agent works, each af
   await expect(page.getByText(/⟦vt/)).toHaveCount(0);
 });
 
+test("the rest of a cut answer follows its first piece as soon as that piece played", async ({ page }) => {
+  test.setTimeout(60_000);
+  const { panel } = await startCall(page, { progress: [], reply: null });
+  await fetch(`${MOCK}/voice-nudge?text=${encodeURIComponent("The first piece of a long answer.")}&seconds=2`);
+  await expect(panel).toHaveAttribute("data-phase", "speaking", { timeout: 10_000 });
+  await fetch(`${MOCK}/voice-nudge?text=${encodeURIComponent("And the rest of it.")}&seconds=1&continue=1`);
+  await expect.poll(async () => (await entries("spoken")).map((e) => e.text), { timeout: 15_000 }).toEqual(["The first piece of a long answer.", "And the rest of it."]);
+  const all = await log();
+  const [first] = all.filter((e) => e.kind === "spoken");
+  const sent = all.filter((e) => e.kind === "user_message")[1];
+  const gap = sent.at - (first.at + (first.seconds as number) * 1000);
+  console.log(`continuation sent ${gap} ms after its piece played`);
+  // Without the half second of quiet an ordinary nudge waits for.
+  expect(gap).toBeLessThan(450);
+});
+
 test("a nudge waits while the owner speaks", async ({ page }) => {
   test.setTimeout(60_000);
   const { panel } = await startCall(page, { said: ["Let me think about the next step out loud for a while."], progress: [], reply: null });

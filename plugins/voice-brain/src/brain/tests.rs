@@ -394,10 +394,32 @@ fn finishing_asks_for_the_floor_and_a_skipped_floor_ends_unspoken() {
         .push(json!({"kind": "finished", "conversation_key": "k1"}));
     test.brain.changed(None, true);
     test.brain.tick();
-    assert_eq!(test.stand.called("prov.speak"), [json!({"call": CALL})]);
+    assert_eq!(
+        test.stand.called("prov.speak"),
+        [json!({"call": CALL, "continue": false})]
+    );
     // Asked once while it is pending.
     test.brain.tick();
     assert_eq!(test.stand.called("prov.speak").len(), 1);
+    // A cut answer's rest joins it: asked again, as a continuation, once.
+    test.brain
+        .lock()
+        .as_mut()
+        .unwrap()
+        .floor
+        .push(Item::Continue("The rest.".into()));
+    test.brain.tick();
+    test.brain.tick();
+    assert_eq!(
+        test.stand.called("prov.speak")[1..],
+        [json!({"call": CALL, "continue": true})]
+    );
+    test.brain
+        .lock()
+        .as_mut()
+        .unwrap()
+        .floor
+        .take(None, Instant::now());
     test.floor(1);
     let (id, message) = test.last_turn();
     assert!(message.ends_with("[floor] finished"), "{message}");
@@ -462,6 +484,11 @@ fn near_the_providers_bound_a_turn_ends_at_a_sentence_and_its_rest_continues() {
             false
         }
     });
+    // The rest of a cut answer: asked to follow the piece before it at once.
+    assert_eq!(
+        test.stand.called("prov.speak"),
+        [json!({"call": CALL, "continue": true})]
+    );
     test.floor(2);
     assert_eq!(test.said(2).0, "Two more.");
     assert!(
