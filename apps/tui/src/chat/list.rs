@@ -72,6 +72,7 @@ pub(crate) fn rows(model: &Model, filter: &Filter) -> Vec<Row> {
             activity: model.chat.activity(t),
             declared: t.declared.is_some(),
             start: t.start.is_some(),
+            unread: !t.muted && model.unread(&t.id) > 0,
         })
         .collect();
     let titles: Vec<(String, String)> = state
