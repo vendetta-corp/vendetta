@@ -492,7 +492,12 @@ impl<'a> Vms<'a> {
         systemd.install(
             &self.tools.unit_dir()?,
             name,
-            &machine::unit_text(&self.tools.this, &self.dir, name),
+            &machine::unit_text(
+                &self.tools.this,
+                &self.dir,
+                name,
+                machine::test_slice().as_deref(),
+            ),
         )?;
         systemd.enable_now(name)?;
         self.wait_agent(name, &machine)

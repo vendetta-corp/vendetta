@@ -53,6 +53,10 @@ print(json.dumps(frame))
 '''
 
 
+# tests/slot's slice, for the unit: in it, the check's CPU cap holds there too.
+SLICE = [f'--slice={os.environ["VENDETTA_TEST_SLICE"]}'] if os.environ.get('VENDETTA_TEST_SLICE') else []
+
+
 def user_manager():
     """The environment `systemd-run --user` needs: the real user manager's,
     which the world hides from the worker."""
@@ -78,7 +82,7 @@ def main():
         def filler(params, unit=UNIT):
             """`secret_fill` from a process in systemd user unit `unit`."""
             done = subprocess.run(
-                ['systemd-run', '--user', '--quiet', '--wait', '--pipe', '--collect',
+                ['systemd-run', '--user', '--quiet', '--wait', '--pipe', '--collect', *SLICE,
                  f'--unit={unit}', sys.executable, str(script), socket_path, 'secret_fill',
                  json.dumps(params)],
                 env=user_manager(), capture_output=True, text=True, timeout=180,

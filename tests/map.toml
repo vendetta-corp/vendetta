@@ -67,6 +67,10 @@ paths = ["tests/slot", "tests/fixtures/own_folders.py", "tests/run.py", "tests/s
 note = "tests/slot --integration: each check's own XDG folders, the desktop linked, a file left in the real runtime folder fails it."
 
 [[test]]
+run = "python3 tests/slice_podman.py"
+paths = ["tests/fixtures/slice/**", "tests/slice_podman.py"]
+
+[[test]]
 run = "cargo fmt --all --check"
 paths = ["**/*.rs"]
 
