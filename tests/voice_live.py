@@ -9,6 +9,9 @@ Claude runs on your own login: the owned worker keeps a Claude folder of its
 own, and only the model process, through a wrapper `[harnesses.claude]
 command` names, reads yours. The ElevenLabs half, a real call through Funnel
 (tests/voice_live_call.py), runs only with the key; without it, it is skipped.
+It reads out a ~90 s reply and prints its pieces and the silence where they join;
+--turn-ms shortens the provider's 40 s bound so the read-out is cut, and
+VOICE_LIVE_TIMELINE=1 prints each turn's nudges and audio.
 
 Usage, after cargo build --profile itest --locked (the brain, harness-claude,
 harness-omp, terminal-tmux, voice-elevenlabs, tailscale):
