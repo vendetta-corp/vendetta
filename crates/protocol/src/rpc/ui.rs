@@ -42,6 +42,8 @@ pub(crate) fn schemas() -> Vec<Typed> {
         typed::<ExposeTargets>(),
         typed::<Tailnet>(),
         typed::<AppAddress>(),
+        typed::<ExposePublic>(),
+        typed::<PublicAddress>(),
         typed::<ShareClashNames>(),
         typed::<ShareClashesReport>(),
         typed::<ShareItemsReport>(),
@@ -936,11 +938,18 @@ pub struct ExposeTargetList {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ExposeTarget {
-    /// `admin`, `instance:NAME`, `coordinator`, or `coordinator-app`.
+    /// `admin`, `instance:NAME`, `coordinator`, `coordinator-app`, or
+    /// `public:PLUGIN:NAME`.
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instance: Option<String>,
     pub port: u16,
+    /// A public target's path, `/NAME…`, served at the same path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// Served on the internet, not only the tailnet.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub public: bool,
 }
 
 /// The exposing plugin's status, whole; kept until the next or until its
@@ -1059,6 +1068,39 @@ pub struct TailnetTarget {
 pub struct AppAddress {}
 
 request!(AppAddress = "app_address" => Address);
+
+/// Asks the plugin that exposes to serve this plugin's loopback `port` on the
+/// internet at `path`, while this connection lives. Supervised plugins only,
+/// at most 2 names each.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ExposePublic {
+    /// A lowercase label, such as `voice`.
+    pub name: String,
+    pub port: u16,
+    /// `/NAME`, or `/NAME/…`.
+    pub path: String,
+}
+
+request!(ExposePublic = "expose_public" => Done);
+
+/// Where the calling plugin's public `name` is served.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PublicAddress {
+    pub name: String,
+}
+
+request!(PublicAddress = "public_address" => PublicUrl);
+
+/// What [`PublicAddress`] answers.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PublicUrl {
+    /// `wss://HOST:8443/PATH` once served, else null.
+    pub url: Option<String>,
+    /// As a reported target's: `off`, `waiting`, `answering`, or `unavailable`.
+    pub state: String,
+}
 
 /// What [`AppAddress`] answers: each null without an endpoint.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
