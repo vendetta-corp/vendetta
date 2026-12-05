@@ -4,7 +4,8 @@
 # arch opened to its meters, history, cores, agents, processes, and sandboxes; mac only its
 # sandboxes; studio unreachable, a title line with nothing to open; one host, open; a host still
 # measuring; the home menu's Resources entry with its status in place of a count; the figures
-# moving every 2 s. Phone light and dark, and an iPad. One case at a time, each its own isim
+# moving every 2 s; a worker an install left on its old build leading the Overview's notices
+# (MUX_REPLACED_WORKER). Phone light and dark, and an iPad. One case at a time, each its own isim
 # process capped at 6 GB, driven from here and waiting on the screen. With SHOTS set, the
 # screenshots are copied there.
 #
@@ -90,6 +91,12 @@ notices() {
   until_has ui-section-studio
   look notices-open
 }
+# A worker an install left on its old build (MUX_REPLACED_WORKER): its notice leads the Overview's.
+worker() {
+  until_says Master; to "openurl vendetta://page/dashboard/overview"
+  until_says "Restart the worker"
+  look worker; to "shot $out/worker.png"
+}
 
 want() { [ -z "${CASES:-}" ] || [[ " $CASES " == *" $1 "* ]]; }
 still=MUX_RESOURCES_TICK=0
@@ -105,6 +112,7 @@ want menu && { drive menu menu MUX_RESOURCES=1 $still; cases_done; }
 want live && { drive live live MUX_RESOURCES=1; cases_done; }
 want overview && { ISIM_DEVICE=ipadpro13 drive overview overview MUX_RESOURCES=1 $still; cases_done; }
 want notices && { drive notices notices MUX_RESOURCES=1 $still; cases_done; }
+want worker && { drive worker worker MUX_REPLACED_WORKER=1; cases_done; }
 
 if [ -n "${CASES:-}" ]; then
   if [ -n "${SHOTS:-}" ]; then mkdir -p "$SHOTS" && cp "$out"/*.png "$SHOTS"/ 2>/dev/null; fi
@@ -147,6 +155,8 @@ check says overview "Hosts"
 check says overview "97%"
 check has overview-open ui-section-studio
 check has notices-open ui-section-studio
+check says worker "Restart the worker"
+check says worker "It still runs the old build"
 
 if [ -n "${SHOTS:-}" ]; then mkdir -p "$SHOTS" && cp "$out"/*.png "$SHOTS"/; fi
 exit $failed
