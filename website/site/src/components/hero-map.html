@@ -1,0 +1,870 @@
+<div id="hero" class="hero-map"></div>
+<template id="t-desk"><style>
+:host{
+  --paper:oklch(16.5% 0.004 264);--paper-2:oklch(19.5% 0.005 264);--paper-3:oklch(24% 0.006 264);
+  --ink:oklch(95% 0.003 264);--ink-2:oklch(84% 0.005 264);--muted:oklch(68% 0.008 264);
+  --rule:oklch(26.5% 0.006 264);--rule-2:oklch(35% 0.008 264);--term:oklch(11% 0.004 264);
+  --live:oklch(78% 0.17 150);--ready:oklch(76% 0.11 245);--ask:oklch(84% 0.15 88);--alarm:oklch(70% 0.19 25);
+  --ease:cubic-bezier(.2,.7,.2,1);
+}
+*{box-sizing:border-box}
+:host{display:block;margin:0;background:var(--paper);color:var(--ink);font:16px/1.4 "IBM Plex Sans",system-ui,sans-serif;-webkit-font-smoothing:antialiased;overflow:hidden}
+.stage{position:relative;width:1280px;height:800px;margin:0 auto}
+.stage *{transition:opacity .6s var(--ease),transform .8s var(--ease),left .8s var(--ease),top .8s var(--ease),background .4s,border-color .4s,color .4s}
+.hide{opacity:0}
+
+/* clients */
+.win{position:absolute;border:1px solid var(--rule-2);border-radius:8px;overflow:hidden;background:var(--term);box-shadow:0 18px 50px oklch(5% 0 0/.55)}
+.win .bar{height:20px;background:var(--paper-3);display:flex;align-items:center;gap:5px;padding:0 8px;font:10px "JetBrains Mono",monospace;color:var(--muted)}
+.win .bar i{width:7px;height:7px;border-radius:50%;background:var(--rule-2)}
+.win .bar span{margin-left:6px}
+.win img{display:block;width:100%}
+#web{left:40px;top:20px;width:360px}
+#term{left:450px;top:20px;width:360px;height:236px}
+#term .shots{position:relative;height:214px}
+#term .shots img{position:absolute;inset:0;height:100%;object-fit:cover;object-position:left top}
+#term .claude{opacity:0}
+.claude #term .claude{opacity:1}.claude #term .tui{opacity:0}
+#term .tabs{margin-left:auto;display:flex;gap:2px}
+#term .tabs b{font-weight:400;padding:1px 7px;border-radius:3px}
+#term .tabs .t1,.claude #term .tabs .t2{background:var(--rule-2);color:var(--ink)}
+.claude #term .tabs .t1{background:none;color:var(--muted)}
+.s1:not(.s2) #term{transform:scale(1.12);z-index:5;box-shadow:0 0 0 1px var(--ink-2),0 30px 80px oklch(5% 0 0/.7)}
+.s1:not(.s2) #web,.s1:not(.s2) #phone{opacity:.35}
+#phone{position:absolute;left:1100px;top:12px;width:112px;border:5px solid oklch(28% 0.006 264);border-radius:22px;overflow:hidden;background:#000;box-shadow:0 18px 50px oklch(5% 0 0/.6)}
+#phone img{display:block;width:100%}
+.label{position:absolute;font-size:12px;color:var(--muted);white-space:nowrap}
+
+/* wires */
+svg.wires{position:absolute;inset:0;width:1280px;height:800px;overflow:visible}
+svg.wires path{fill:none;stroke:var(--rule-2);stroke-width:1.2}
+svg.wires .dash{stroke-dasharray:4 4}
+svg.wires g{transition:opacity .6s}
+.s3 .direct{opacity:0}
+.via{opacity:0}.s3 .via{opacity:1}
+.share-w{opacity:0}.s11 .share-w{opacity:1}
+.vm-w{opacity:0}.s9 .vm-w{opacity:1}
+.sb-w{opacity:0}.s10 .sb-w{opacity:1}
+.prov{position:absolute;left:300px;top:340px;font-size:12px;color:var(--muted);opacity:0}.s9 .prov{opacity:1}
+.laptop-w{opacity:0}.s2 .laptop-w{opacity:1}
+.pulse{position:absolute;left:0;top:0;width:7px;height:7px;margin:-3.5px 0 0 -3.5px;border-radius:50%;background:var(--ink);offset-rotate:0deg;z-index:3;transition:none!important}
+@keyframes run{from{offset-distance:0%}to{offset-distance:100%}}
+
+/* coordinator, above the workers */
+#coord{position:absolute;left:490px;top:312px;width:300px;height:92px;border:1px solid var(--ink-2);border-radius:10px;background:var(--paper-2);padding:12px 14px;opacity:0;transform:translateY(-12px)}
+.s3 #coord{opacity:1;transform:none}
+#coord h4{margin:0;font-weight:500;font-size:15px;display:flex;align-items:center;gap:8px}
+#coord p{margin:3px 0 0;font-size:12px;color:var(--muted)}
+.hub{width:18px;height:18px;color:var(--ready)}
+
+/* machines */
+.machine{position:absolute;top:446px}
+.screen{position:relative;width:230px;height:140px;border:5px solid oklch(30% 0.006 264);border-radius:8px;background:var(--term);padding:8px 9px;font:11px "JetBrains Mono",monospace}
+.screen .t{color:var(--muted);font-size:10px;margin-bottom:6px;display:flex;justify-content:space-between}
+.row{display:flex;align-items:center;gap:7px;padding:3px 5px;border-radius:3px;color:var(--ink-2)}
+.row.hit{background:color-mix(in oklab,var(--ink) 14%,transparent);color:var(--ink)}
+.d{width:7px;height:7px;border-radius:50%;flex:none}
+.stand{width:40px;height:22px;margin:0 auto;background:oklch(26% 0.006 264);clip-path:polygon(25% 0,75% 0,85% 100%,15% 100%)}
+.foot{width:110px;height:5px;margin:0 auto;border-radius:3px;background:oklch(30% 0.006 264)}
+.base{width:270px;height:9px;margin:0 -20px;border-radius:0 0 9px 9px;background:oklch(32% 0.006 264);position:relative}
+.base::after{content:"";position:absolute;left:50%;top:0;width:40px;height:3px;margin-left:-20px;border-radius:0 0 4px 4px;background:oklch(22% 0.006 264)}
+.name{text-align:center;font-size:13px;margin-top:8px}
+.name small{color:var(--muted);font:11px "JetBrains Mono",monospace;margin-left:6px}
+#desk{left:305px}
+#laptop{left:745px;opacity:0;transform:translateY(14px)}
+.s2 #laptop{opacity:1;transform:none}
+
+.key{position:absolute;display:flex;align-items:center;gap:6px;font-size:12px;background:var(--paper-3);border:1px solid var(--rule-2);border-radius:5px;padding:3px 8px;white-space:nowrap;z-index:4}
+.key svg{width:12px;height:12px;color:var(--ask)}
+#k1{left:372px;top:636px}
+#k2{left:812px;top:636px;opacity:0}
+.s2 #k2{opacity:1}
+.s3 #k1{left:504px;top:366px}
+.s3 #k2{left:504px;top:366px;opacity:0}
+.key .lg{font-size:13px}.key .shared,.s3 .key .own{display:none}.s3 .key .shared{display:inline}
+.from{position:absolute;top:664px;font-size:12px;color:var(--muted);opacity:0}
+#f1{left:356px}#f2{left:796px}
+.s3 .from{opacity:1;transition-delay:.6s}
+
+/* requests routed to one agent on one machine */
+.msg{position:absolute;left:0;top:0;offset-rotate:0deg;offset-anchor:50% 50%;font-size:12px;font-weight:500;background:color-mix(in oklch,var(--paper-3) 90%,transparent);color:var(--ink);border:1px solid var(--rule-2);border-radius:999px;padding:5px 11px 5px 9px;white-space:nowrap;opacity:0;z-index:9;display:flex;align-items:center;gap:7px;box-shadow:0 8px 24px -6px oklch(0% 0 0/.75),0 0 20px -6px color-mix(in oklch,var(--ready) 55%,transparent);backdrop-filter:blur(6px);will-change:offset-distance,transform,opacity}
+.msg::before{content:'';width:7px;height:7px;flex:none;border-radius:50%;background:var(--ready);box-shadow:0 0 8px var(--ready)}
+.msg.kchip::before,.msg.diff::before{display:none}
+.msg.go{animation:travel 2.2s cubic-bezier(.6,0,.3,1) forwards,chip 2.2s linear forwards}
+@keyframes travel{0%{offset-distance:0%}86%,100%{offset-distance:100%}}
+@keyframes chip{0%{opacity:0;transform:scale(.55)}9%{opacity:1;transform:scale(1.04)}14%{transform:scale(1)}84%{opacity:1;transform:scale(1)}100%{opacity:0;transform:scale(.5)}}
+
+/* sandboxes */
+.vm{position:absolute;left:40px;width:225px;padding:9px 12px;border:1px solid var(--rule-2);border-radius:8px;background:var(--paper-2);opacity:0;transform:translateX(16px)}
+.tag{margin-left:auto;font:10px "JetBrains Mono",monospace;color:var(--ready);border:1px solid color-mix(in oklab,var(--ready) 45%,transparent);border-radius:4px;padding:0 5px}
+#sb{position:absolute;left:305px;top:640px;width:230px;padding:8px 12px;border:1.5px dashed var(--ink-2);border-radius:8px;opacity:0;transform:translateY(-10px)}
+#sb b{font-weight:500;font-size:13px;display:flex;align-items:center;gap:7px}#sb span{display:block;font:11px "JetBrains Mono",monospace;color:var(--muted);margin-top:2px}#sb .vrow{font:12px "JetBrains Mono",monospace;color:var(--ink-2);margin-top:6px;padding-top:6px}
+.s10 #sb{opacity:1;transform:none}
+.vm b{font-weight:500;font-size:13px;display:flex;align-items:center;gap:7px}
+.vm span{display:block;font:11px "JetBrains Mono",monospace;color:var(--muted);margin-top:2px}.vm .vrow{font:12px "JetBrains Mono",monospace;color:var(--ink-2)}
+#vm1{top:556px}#vm2{top:446px}
+.s9 .vm{opacity:1;transform:none}.s9 #vm1{transition-delay:.3s}
+
+/* sharing */
+.people{position:absolute;left:310px;top:740px;display:flex;flex-direction:row;gap:30px;opacity:0;transform:translateY(10px)}
+.s11 .people{opacity:1;transform:none}.s11 #sb{border-color:var(--ink)}
+.person{display:flex;align-items:center;gap:8px;font-size:13px}
+.av{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:500;color:var(--paper)}
+.person small{display:block;font:11px "JetBrains Mono",monospace;color:var(--muted)}
+
+/* the caption block, bottom right */
+.cap{position:absolute;left:1025px;top:456px;width:235px}
+.cap .chap{font-size:12px;color:var(--muted);margin-bottom:6px}
+.cap p{margin:0;font-size:19px;line-height:1.35;color:var(--ink);min-height:110px}
+.bars{display:flex;gap:4px;margin-top:14px}
+.bars i{flex:1;height:2px;background:var(--rule);overflow:hidden}
+.bars i::after{content:"";display:block;height:100%;width:0;background:var(--ink)}
+.bars i.done::after{width:100%}
+.bars i.on::after{animation:fill var(--dur) linear forwards}
+@keyframes fill{to{width:100%}}
+.lg{display:inline-block;width:1.05em;height:1.05em;flex:none;background:center/contain no-repeat}.lg.c{background-image:url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNDggMjQ4IiB3aWR0aD0iMTYiIGhlaWdodD0iMTYiPjxwYXRoIGQ9Ik01Mi40Mjg1IDE2Mi44NzNMOTguNzg0NCAxMzYuODc5TDk5LjU0ODUgMTM0LjYwMkw5OC43ODQ0IDEzMy4zMzRIOTYuNDkyMUw4OC43MjM3IDEzMi44NjJMNjIuMjM0NiAxMzIuMTUzTDM5LjMxMTMgMTMxLjIwN0wxNy4wMjQ5IDEzMC4wMjZMMTEuNDIxNCAxMjguODQ0TDYuMiAxMjEuODczTDYuNzA5NCAxMTguNDQ3TDExLjQyMTQgMTE1LjI1N0wxOC4xNzEgMTE1Ljg0N0wzMy4wNzExIDExNi45MTFMNTUuNDg1IDExOC40NDdMNzEuNjU4NiAxMTkuMzkyTDk1LjcyOCAxMjEuODczSDk5LjU0ODVMMTAwLjA1OCAxMjAuMzM3TDk4Ljc4NDQgMTE5LjM5Mkw5Ny43NjU2IDExOC40NDdMNzQuNTg3NyAxMDIuNzMyTDQ5LjQ5OTUgODYuMTkwNUwzNi4zODIzIDc2LjYyTDI5LjM3NzkgNzEuNzc1N0wyNS44MTIxIDY3LjI4NThMMjQuMjgzOSA1Ny4zNjA4TDMwLjY1MTUgNTAuMjcxNkwzOS4zMTEzIDUwLjg2MjNMNDEuNDc2MyA1MS40NTMxTDUwLjI2MzYgNTguMTg3OUw2OC45ODQyIDcyLjcyMDlMOTMuNDM1NyA5MC42ODA0TDk3LjAwMTUgOTMuNjM0M0w5OC40Mzc0IDkyLjY2NTJMOTguNjU3MSA5MS45ODAxTDk3LjAwMTUgODkuMjYyNUw4My43NTcgNjUuMjc3Mkw2OS42MjEgNDAuODE5Mkw2My4yNTM0IDMwLjY1NzlMNjEuNTk3OCAyNC42MzJDNjAuOTU2NSAyMi4xMDMyIDYwLjU3OSAyMC4wMTExIDYwLjU3OSAxNy40MjQ2TDY3LjgzODEgNy40OTk2NUw3MS45MTMzIDYuMTk5OTVMODEuNzE5MyA3LjQ5OTY1TDg1Ljc5NDYgMTEuMDQ0M0w5MS45MDc0IDI0Ljk4NjVMMTAxLjcxNCA0Ni44NDUxTDExNi45OTYgNzYuNjJMMTIxLjQ1MyA4NS40ODE2TDEyMy44NzMgOTMuNjM0M0wxMjQuNzY0IDk2LjExNTVIMTI2LjI5MlY5NC42OTc2TDEyNy41NjYgNzcuOTE5N0wxMjkuODU4IDU3LjM2MDhMMTMyLjE1IDMwLjg5NDJMMTMyLjkxNSAyMy40NTA1TDEzNi42MDggMTQuNDcwOEwxNDMuOTk0IDkuNjI2NDNMMTQ5LjcyNSAxMi4zNDRMMTU0LjQzNyAxOS4wNzg4TDE1My44IDIzLjQ1MDVMMTUwLjk5OCA0MS42NDYzTDE0NS41MjIgNzAuMTIxNUwxNDEuOTU3IDg5LjI2MjVIMTQzLjk5NEwxNDYuNDE0IDg2Ljc4MTNMMTU2LjA5MyA3NC4wMjA2TDE3Mi4yNjYgNTMuNjk4TDE3OS4zOTggNDUuNjYzNUwxODcuODAzIDM2LjgwMkwxOTMuMTUyIDMyLjU0ODRIMjAzLjM0TDIxMC43MjYgNDMuNjU0OUwyMDcuNDE1IDU1LjExNTlMMTk2Ljk3MiA2OC4zNDkyTDE4OC4zMTIgNzkuNTczOUwxNzUuODk2IDk2LjIwOTVMMTY4LjE5MSAxMDkuNTg1TDE2OC44ODIgMTEwLjY4OUwxNzAuNzM4IDExMC41M0wxOTguNzU1IDEwNC41MDRMMjEzLjkxIDEwMS43ODdMMjMxLjk5NCA5OC43MTQ5TDI0MC4xNDQgMTAyLjQ5NkwyNDEuMDM2IDEwNi4zOTVMMjM3Ljg1MiAxMTQuMzExTDIxOC40OTUgMTE5LjAzN0wxOTUuODI2IDEyMy42NDVMMTYyLjA3IDEzMS41OTJMMTYxLjY5NiAxMzEuODkzTDE2Mi4xMzcgMTMyLjU0N0wxNzcuMzYgMTMzLjkyNUwxODMuODU1IDEzNC4yNzlIMTk5Ljc3NEwyMjkuNDQ3IDEzNi41MjRMMjM3LjIxNSAxNDEuNjA1TDI0MS44IDE0Ny44NjdMMjQxLjAzNiAxNTIuNzExTDIyOS4wNjUgMTU4LjczN0wyMTMuMDE5IDE1NC45NTZMMTc1LjQ1IDE0NS45NzdMMTYyLjU4NyAxNDIuNzg3SDE2MC44MDVWMTQzLjg1TDE3MS41MDIgMTU0LjM2NkwxOTEuMjQyIDE3Mi4wODlMMjE1LjgyIDE5NS4wMTFMMjE3LjA5NCAyMDAuNjgyTDIxMy45MSAyMDUuMTcyTDIxMC41OTkgMjA0LjY5OUwxODguOTQ5IDE4OC4zOTRMMTgwLjU0NCAxODEuMDY5TDE2MS42OTYgMTY1LjExOEgxNjAuNDIyVjE2Ni43NzJMMTY0Ljc1MiAxNzMuMTUyTDE4Ny44MDMgMjA3Ljc3MUwxODguOTQ5IDIxOC40MDVMMTg3LjI5NCAyMjEuODMyTDE4MS4zMDggMjIzLjk1OUwxNzQuODEzIDIyMi43NzdMMTYxLjE4NyAyMDMuNzU0TDE0Ny4zMDUgMTgyLjQ4NkwxMzYuMDk4IDE2My4zNDVMMTM0Ljc0NSAxNjQuMkwxMjguMDc1IDIzNS40MkwxMjUuMDE5IDIzOS4wODJMMTE3Ljg4NyAyNDEuOEwxMTEuOTAyIDIzNy4zMUwxMDguNzE4IDIyOS45ODRMMTExLjkwMiAyMTUuNDUyTDExNS43MjIgMTk2LjU0N0wxMTguNzc5IDE4MS41NDFMMTIxLjU4IDE2Mi44NzNMMTIzLjI5MSAxNTYuNjM2TDEyMy4xNCAxNTYuMjE5TDEyMS43NzMgMTU2LjQ0OUwxMDcuNjk5IDE3NS43NTJMODYuMzA0IDIwNC42OTlMNjkuMzY2MyAyMjIuNzc3TDY1LjI5MSAyMjQuNDMxTDU4LjI4NjcgMjIwLjc2OEw1OC45MjM1IDIxNC4yN0w2Mi44NzEzIDIwOC40OEw4Ni4zMDQgMTc4LjcwNUwxMDAuNDQgMTYwLjE1NUwxMDkuNTUxIDE0OS41MDdMMTA5LjQ2MiAxNDcuOTY3TDEwOC45NTkgMTQ3LjkyNEw0Ni42OTc3IDE4OC41MTJMMzUuNjE4MiAxODkuOTNMMzAuNzc4OCAxODUuNDRMMzEuNDE1NiAxNzguMTE1TDMzLjcwNzkgMTc1Ljc1Mkw1Mi40Mjg1IDE2Mi44NzNaIiBmaWxsPSIjRDk3NzU3Ii8+PC9zdmc+Cg==")}.lg.x{background-image:url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgd2lkdGg9IjE2IiBoZWlnaHQ9IjE2Ij48cGF0aCBkPSJNMjIuMjgxOSA5LjgyMTFhNS45ODQ3IDUuOTg0NyAwIDAgMC0uNTE1Ny00LjkxMDggNi4wNDYyIDYuMDQ2MiAwIDAgMC02LjUwOTgtMi45QTYuMDY1MSA2LjA2NTEgMCAwIDAgNC45ODA3IDQuMTgxOGE1Ljk4NDcgNS45ODQ3IDAgMCAwLTMuOTk3NyAyLjkgNi4wNDYyIDYuMDQ2MiAwIDAgMCAuNzQyNyA3LjA5NjYgNS45OCA1Ljk4IDAgMCAwIC41MTEgNC45MTA3IDYuMDUxIDYuMDUxIDAgMCAwIDYuNTE0NiAyLjkwMDFBNS45ODQ3IDUuOTg0NyAwIDAgMCAxMy4yNTk5IDI0YTYuMDU1NyA2LjA1NTcgMCAwIDAgNS43NzE4LTQuMjA1OCA1Ljk4OTQgNS45ODk0IDAgMCAwIDMuOTk3Ny0yLjkwMDEgNi4wNTU3IDYuMDU1NyAwIDAgMC0uNzQ3NS03LjA3Mjl6bS05LjAyMiAxMi42MDgxYTQuNDc1NSA0LjQ3NTUgMCAwIDEtMi44NzY0LTEuMDQwOGwuMTQxOS0uMDgwNCA0Ljc3ODMtMi43NTgyYS43OTQ4Ljc5NDggMCAwIDAgLjM5MjctLjY4MTN2LTYuNzM2OWwyLjAyIDEuMTY4NmEuMDcxLjA3MSAwIDAgMSAuMDM4LjA1MnY1LjU4MjZhNC41MDQgNC41MDQgMCAwIDEtNC40OTQ1IDQuNDk0NHptLTkuNjYwNy00LjEyNTRhNC40NzA4IDQuNDcwOCAwIDAgMS0uNTM0Ni0zLjAxMzdsLjE0Mi4wODUyIDQuNzgzIDIuNzU4MmEuNzcxMi43NzEyIDAgMCAwIC43ODA2IDBsNS44NDI4LTMuMzY4NXYyLjMzMjRhLjA4MDQuMDgwNCAwIDAgMS0uMDMzMi4wNjE1TDkuNzQgMTkuOTUwMmE0LjQ5OTIgNC40OTkyIDAgMCAxLTYuMTQwOC0xLjY0NjR6TTIuMzQwOCA3Ljg5NTZhNC40ODUgNC40ODUgMCAwIDEgMi4zNjU1LTEuOTcyOFYxMS42YS43NjY0Ljc2NjQgMCAwIDAgLjM4NzkuNjc2NWw1LjgxNDQgMy4zNTQzLTIuMDIwMSAxLjE2ODVhLjA3NTcuMDc1NyAwIDAgMS0uMDcxIDBsLTQuODMwMy0yLjc4NjVBNC41MDQgNC41MDQgMCAwIDEgMi4zNDA4IDcuODcyem0xNi41OTYzIDMuODU1OEwxMy4xMDM4IDguMzY0IDE1LjExOTIgNy4yYS4wNzU3LjA3NTcgMCAwIDEgLjA3MSAwbDQuODMwMyAyLjc5MTNhNC40OTQ0IDQuNDk0NCAwIDAgMS0uNjc2NSA4LjEwNDJ2LTUuNjc3MmEuNzkuNzkgMCAwIDAtLjQwNy0uNjY3em0yLjAxMDctMy4wMjMxbC0uMTQyLS4wODUyLTQuNzczNS0yLjc4MThhLjc3NTkuNzc1OSAwIDAgMC0uNzg1NCAwTDkuNDA5IDkuMjI5N1Y2Ljg5NzRhLjA2NjIuMDY2MiAwIDAgMSAuMDI4NC0uMDYxNWw0LjgzMDMtMi43ODY2YTQuNDk5MiA0LjQ5OTIgMCAwIDEgNi42ODAyIDQuNjZ6TTguMzA2NSAxMi44NjNsLTIuMDItMS4xNjM4YS4wODA0LjA4MDQgMCAwIDEtLjAzOC0uMDU2N1Y2LjA3NDJhNC40OTkyIDQuNDk5MiAwIDAgMSA3LjM3NTctMy40NTM3bC0uMTQyLjA4MDVMOC43MDQgNS40NTlhLjc5NDguNzk0OCAwIDAgMC0uMzkyNy42ODEzem0xLjA5NzYtMi4zNjU0bDIuNjAyLTEuNDk5OCAyLjYwNjkgMS40OTk4djIuOTk5NGwtMi41OTc0IDEuNDk5Ny0yLjYwNjctMS40OTk3WiIgZmlsbD0iI0ZGRkZGRiIvPjwvc3ZnPgo=")}
+.lg.g{background-image:url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PHBhdGggZmlsbD0iI0YwNTAzMiIgZD0iTTIzLjU0NiAxMC45M0wxMy4wNjcuNDUyYy0uNjA0LS42MDMtMS41ODItLjYwMy0yLjE4OCAwTDguNzA4IDIuNjI3bDIuNzYgMi43NmMuNjQ1LS4yMTUgMS4zNzktLjA3IDEuODg5LjQ0MS41MTYuNTE1LjY1OCAxLjI1OC40MzggMS45bDIuNjU4IDIuNjZjLjY0NS0uMjIzIDEuMzg3LS4wNzggMS45LjQzNS43MjEuNzIuNzIxIDEuODg0IDAgMi42MDQtLjcxOS43MTktMS44ODEuNzE5LTIuNiAwLS41MzktLjU0MS0uNjc0LTEuMzM3LS40MDQtMS45OTZMMTIuODYgOC45NTV2Ni41MjVjLjE3Ni4wODYuMzQyLjIwMy40ODguMzQ4LjcxMy43MjEuNzEzIDEuODgzIDAgMi42LS43MTkuNzIxLTEuODg5LjcyMS0yLjYwOSAwLS43MTktLjcxOS0uNzE5LTEuODc5IDAtMi41OTguMTgyLS4xOC4zODctLjMxNi42MDUtLjQwNlY4LjgzNWMtLjIxNy0uMDkxLS40MjQtLjIyMi0uNi0uNDAxLS41NDUtLjU0NS0uNjc2LTEuMzQyLS4zOTYtMi4wMDlMNy42MzYgMy43LjQ1IDEwLjg4MWMtLjYuNjA1LS42IDEuNTg0IDAgMi4xODlsMTAuNDggMTAuNDc3Yy42MDQuNjA0IDEuNTgyLjYwNCAyLjE4NiAwbDEwLjQzLTEwLjQzYy42MDUtLjYwMy42MDUtMS41ODIgMC0yLjE4NyIvPjwvc3ZnPg==")}
+.s3 .key .x{display:none}
+
+.vault{position:absolute;top:-14px;right:10px;display:flex;align-items:center;gap:5px;font-size:11px;background:var(--paper-3);border:1px solid color-mix(in oklab,var(--ask) 50%,transparent);border-radius:5px;padding:2px 7px;opacity:0;transform:translateY(-6px);z-index:5}
+.vault svg{width:11px;height:11px;color:var(--ask)}
+.s6 .vault{opacity:1;transform:none}
+#r-sched,#r-task{display:none}
+.sbadge{white-space:nowrap;position:absolute;top:-14.0px;left:10.0px;display:flex;align-items:center;gap:5.0px;font-size:11.0px;background:var(--paper-3);border:1.0px solid color-mix(in oklab,var(--ready) 50%,transparent);border-radius:5.0px;padding:2.0px 7.0px;opacity:0;transform:translateY(-6.0px);z-index:5;color:var(--ink-2)}
+.sbadge svg{width:13.0px;height:13.0px;color:var(--ready);flex:none}
+.sbadge b{font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums}.sbadge .t2{display:none}
+.sbadge .mh{transform-origin:8px 8px;transform:rotate(-24deg);transition:transform .5s cubic-bezier(.3,1.6,.5,1)}
+.s7 .sbadge{opacity:1;transform:none}
+.fire7 .sbadge .t1,.s8 .sbadge .t1{display:none}.fire7 .sbadge .t2,.s8 .sbadge .t2{display:inline}
+.fire7 .sbadge .mh,.s8 .sbadge .mh{transform:rotate(0)}
+.fire7 .sbadge{animation:sfire 1.6s ease-out}
+@keyframes sfire{0%{box-shadow:0 0 0 0 color-mix(in oklch,var(--ready) 70%,transparent);border-color:var(--ready)}100%{box-shadow:0 0 0 14.0px transparent}}
+.fire7 #r-sched{animation:rowin .6s cubic-bezier(.2,.8,.2,1)}
+@keyframes rowin{from{opacity:0;transform:translateY(-8.0px)}}
+.fire7 #r-sched,.s8 #r-sched{display:flex}
+@keyframes tick{50%{transform:rotate(30deg) scale(1.2)}}
+.task7 #r-task,.s8 #r-task{display:flex}
+.rdy8 #r-checkout .d{background:var(--ready)}
+.msg.kchip svg{width:12px;height:12px}
+.msg.kchip{display:flex;align-items:center;gap:5px}
+.msg.diff b{color:var(--live);font-weight:500}.msg.diff i{color:var(--alarm);font-style:normal}
+.fcard{position:absolute;z-index:26;border:1px solid var(--ink-2);border-radius:12px;overflow:hidden;box-shadow:0 30px 80px oklch(5% 0 0/.75);opacity:0;transform:scale(.6);pointer-events:none}
+.fcard img{display:block;width:100%}
+#fs{left:820px;top:40px;width:380px;transform-origin:90% 10%}
+#fd{left:40px;top:30px;width:400px;transform-origin:20% 10%}
+.fs #fs,.fd #fd{opacity:1;transform:none}
+
+#r-lead{display:none}
+.team5 #r-lead,.s6 #r-lead{display:flex}
+#r-lead svg{width:1.05em;height:1.05em;color:var(--ready);flex:none}
+#r-lead small{font-size:.8em;color:var(--ready);margin-left:auto}
+.mem{transition:margin .5s var(--ease)!important}
+.team5 .mem,.s6 .mem{margin-left:1.4em;position:relative}
+.team5 .mem::before,.s6 .mem::before{content:"";position:absolute;left:-.75em;top:-.35em;width:.55em;height:1.05em;border-left:1px solid var(--rule-2);border-bottom:1px solid var(--rule-2);border-bottom-left-radius:2px}
+.vrow{display:flex;align-items:center;gap:8px;margin-top:8px;padding-top:7px;border-top:1px solid var(--rule)}
+
+.paused .bars i.on::after{animation-play-state:paused}
+#web,#term,#phone{cursor:zoom-in}
+#web:hover,#term:hover,#phone:hover{outline:2px solid var(--ink-2);outline-offset:3px}
+.hint{margin-top:12px;font-size:12px;color:var(--muted)}
+.peek{position:absolute;inset:0;z-index:30;background:oklch(12% 0.004 264/.92);opacity:0;pointer-events:none;display:grid;place-items:center;transition:opacity .25s}
+.peek.on{opacity:1}
+.peek.pinned{pointer-events:auto;cursor:zoom-out}
+.pk{display:none;border:1px solid var(--rule-2);border-radius:10px;overflow:hidden;box-shadow:0 30px 90px oklch(5% 0 0/.8);background:var(--term)}
+.pk img{display:block}
+.peek[data-k=web] #pk-web,.peek[data-k=phone] #pk-phone,.peek[data-k=term] #pk-term{display:block}
+#pk-web img{width:1090px}
+#pk-phone{border:0;border-radius:44px;background:none}#pk-phone img{height:670px}
+#pk-term{width:1240px}
+.pkbar{height:34px;background:var(--paper-3);display:flex;align-items:center;padding:0 12px;font:13px "JetBrains Mono",monospace;color:var(--muted)}
+.pkbar .sw{margin-left:auto;display:flex;gap:2px}.pkbar b{font-weight:400;padding:2px 10px;border-radius:4px}
+.pkbar .t1,.peek.claude .pkbar .t2{background:var(--ink);color:var(--paper)}.peek.claude .pkbar .t1{background:none;color:var(--muted)}
+.pkshots{position:relative;height:544px}
+.pkshots img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;object-position:left top;transition:opacity .4s}
+.pkshots .claude{opacity:0;object-fit:cover}.peek.claude .pkshots .claude{opacity:1}.peek.claude .pkshots .tui{opacity:0}
+.pknote{position:absolute;left:0;right:0;bottom:10px;text-align:center;font-size:12px;color:var(--muted)}
+
+.pop{position:absolute;z-index:60;width:var(--pw);background:var(--paper-3);border:var(--pb) solid var(--rule-2);border-radius:var(--pr);padding:var(--pp);font-size:var(--pf);line-height:1.45;color:var(--ink-2);box-shadow:0 18px 50px oklch(5% 0 0/.65);opacity:0;transform:scale(.94);transform-origin:var(--cx) 0;pointer-events:none;transition:opacity .14s,transform .14s}
+.pop.up{transform-origin:var(--cx) 100%}
+.pop.on{opacity:1;transform:none}
+.pop b{display:block;color:var(--ink);font-size:var(--pt);font-weight:500;margin-bottom:.25em}
+.pop::before{content:"";position:absolute;left:calc(var(--cx) - var(--ca));top:calc(var(--ca) * -1 - var(--pb) / 2);width:calc(var(--ca) * 2);height:calc(var(--ca) * 2);background:var(--paper-3);border-left:var(--pb) solid var(--rule-2);border-top:var(--pb) solid var(--rule-2);transform:rotate(45deg) scale(.72)}
+.pop.up::before{top:auto;bottom:calc(var(--ca) * -1 - var(--pb) / 2);transform:rotate(225deg) scale(.72)}
+[data-tip]{cursor:pointer}
+.key [data-tip],.row [data-tip]{position:relative}
+.key [data-tip]::before,.row [data-tip]::before{content:"";position:absolute;inset:var(--hit)}
+
+.stage{--pw:280px;--pb:1px;--pr:9px;--pp:10px 12px;--pf:12.5px;--pt:13.5px;--ca:7px;--hit:-6px}
+
+.hot{position:absolute;top:calc(var(--hs) / -2);right:calc(var(--hs) / -2);width:var(--hs);height:var(--hs);border-radius:50%;background:var(--ready);pointer-events:none;z-index:6;animation:blink 2.6s ease-in-out infinite}
+.hot::after{content:"";position:absolute;inset:calc(var(--hs) / -2);border-radius:50%;border:1px solid var(--ready);opacity:0;animation:ring 2.6s ease-out infinite}
+@keyframes blink{0%,100%{opacity:.3;transform:scale(.8)}50%{opacity:.95;transform:scale(1)}}
+@keyframes ring{0%{opacity:.6;transform:scale(.6)}70%,100%{opacity:0;transform:scale(1.6)}}
+
+.stage{--hs:9px}
+.label .hot{position:relative;display:inline-block;top:0;right:auto;margin-left:7px;vertical-align:middle}
+.person{position:relative}
+</style><div class="scale" id="scale">
+<div class="stage" id="stage">
+  <svg class="wires" viewBox="0 0 1280 800">
+    <path d="M220 262V290M630 256V290M1156 265V290M220 290H1156"/>
+    <g class="direct"><path d="M420 290V446"/><path class="laptop-w" d="M860 290V446"/></g>
+    <g class="via"><path d="M640 290V312M640 404V424M420 424H860M420 424V446M860 424V446"/></g>
+    <g class="vm-w"><path d="M490 358H152V446M152 536V556"/><path class="dash" d="M305 486H265M305 580H265"/></g><g class="sb-w"><path class="dash" d="M420 623V640"/></g>
+    <g class="share-w"><path d="M330 718V738M450 718V738"/></g>
+  </svg>
+  <div id="pulses"></div>
+
+  <div class="win" id="web"><div class="bar"><i></i><i></i><i></i><span>vendetta.sh/app</span></div><img data-src="q-web" alt=""></div>
+  <div class="win" id="term"><div class="bar"><i></i><i></i><i></i><span>~/atlas-api</span><div class="tabs"><b class="t1">chat</b><b class="t2">claude</b></div></div>
+    <div class="shots"><img class="tui" data-src="q-tui2" alt=""><img class="claude" data-src="claude-full" alt=""></div></div>
+  <div id="phone"><img data-src="q-ios" alt=""></div>
+  <div class="label" style="left:40px;top:266px">Web app</div>
+  <div class="label" style="left:450px;top:262px">Terminal</div>
+  <div class="label" style="left:1100px;top:270px">iPhone</div>
+
+  <div id="coord" data-tip="coord"><h4><svg class="hub" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="9" cy="9" r="2.5"/><circle cx="3" cy="3" r="1.6"/><circle cx="15" cy="3" r="1.6"/><circle cx="3" cy="15" r="1.6"/><circle cx="15" cy="15" r="1.6"/><path d="M4.2 4.2l3 3M13.8 4.2l-3 3M4.2 13.8l3-3M13.8 13.8l-3-3"/></svg>Coordinator</h4><p>routes requests, links workers, shares credentials</p></div>
+
+  <div class="machine" id="desk" data-tip="desk">
+    <div class="vault" data-tip="vault"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>Proton Pass</div>
+    <div class="screen"><div class="t"><span>Linux desktop · worker</span><span>3 agents</span></div>
+      <div class="row" id="r-auth"><span class="d" style="background:var(--live)"></span><i class="lg c" data-tip="agent-claude"></i>fix flaky auth tests</div>
+      <div class="row"><span class="d" style="background:var(--ask)"></span><i class="lg x" data-tip="agent-codex"></i>postgres 17 upgrade</div>
+      <div class="row"><span class="d" style="background:var(--ready)"></span><i class="lg c" data-tip="agent-claude"></i>nightly audit</div>
+      <div class="row" id="r-task" data-tip="task"><span class="d" style="background:var(--live)"></span><i class="lg c" data-tip="agent-claude"></i>rotate staging keys</div></div>
+    <div class="stand"></div><div class="foot"></div>
+  </div>
+  <div class="machine" id="laptop" data-tip="laptop">
+    <div class="sbadge" data-tip="sched"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="8" cy="8" r="6.2"/><path class="hh" d="M8 8V5.2"/><path class="mh" d="M8 8V3.4"/></svg><b class="t1">08:59</b><b class="t2">09:00</b><span>daily · triage issues</span></div>
+    <div class="screen"><div class="t"><span>MacBook · worker</span><span>2 agents</span></div>
+      <div class="row" id="r-lead" data-tip="lead"><span class="d" style="background:var(--live)"></span><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="6" cy="5.5" r="2.3"/><path d="M1.8 13c.6-2.4 2.2-3.6 4.2-3.6s3.6 1.2 4.2 3.6"/><circle cx="11.3" cy="6.3" r="1.8"/><path d="M11 9.6c1.6 0 2.8 1 3.3 3"/></svg><i class="lg c" data-tip="agent-claude"></i>checkout lead<small>manager</small></div>
+      <div class="row mem" id="r-checkout"><span class="d" style="background:var(--alarm)"></span><i class="lg c" data-tip="agent-claude"></i>checkout redesign</div>
+      <div class="row mem"><span class="d" style="background:var(--live)"></span><i class="lg x" data-tip="agent-codex"></i>iOS release build</div>
+      <div class="row" id="r-sched" data-tip="sched"><span class="d" style="background:var(--live)"></span><i class="lg x" data-tip="agent-codex"></i>triage issues</div></div>
+    <div class="base"></div>
+  </div>
+
+  <div class="key" id="k1" data-tip="keys"><i class="lg c" data-tip="claude"></i><i class="lg x" data-tip="codex"></i><i class="lg g" data-tip="git"></i><span class="own">logins</span><span class="shared">shared credentials</span></div>
+  <div class="key" id="k2" data-tip="keys"><i class="lg c" data-tip="claude"></i><i class="lg x" data-tip="codex"></i><i class="lg g" data-tip="git"></i><span class="own">logins</span><span class="shared">shared credentials</span></div>
+
+  <div class="msg" id="m1" style="offset-path:path('M1156 262V290H640V358V424H420V478')">Fix the flaky auth test</div>
+  <div class="msg kchip" id="m-secret" style="offset-path:path('M420 478V424H640V290H1156V262')"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="5" cy="8" r="3"/><path d="M8 8h7M12 8v3M14.5 8v2"/></svg>GitHub PAT?</div>
+  <div class="msg kchip" id="m-key" style="offset-path:path('M500 440C470 400 380 420 330 478')"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="5" cy="8" r="3"/><path d="M8 8h7M12 8v3M14.5 8v2"/></svg></div>
+  <div class="msg" id="m-task" style="offset-path:path('M220 262V290H640V424H420V540')">Task: rotate staging keys</div>
+  <div class="msg diff" id="m-diff" style="offset-path:path('M860 478V424H640V290H220V262')"><b>+48</b> <i>−12</i> · 3 files</div>
+  <div class="msg" id="m-mark" style="offset-path:path('M220 262V290H640V424H860V478')">Note: take the cap from config</div>
+  <div class="fcard" id="fs"><img data-src="secret-card" alt=""></div>
+  <div class="fcard" id="fd"><img data-src="diff-card" alt=""></div>
+  <div class="msg" id="m-team" style="offset-path:path('M1156 262V290H640V358V424H860V470')">Make a team to ship checkout</div>
+  <div class="msg" id="m2" style="offset-path:path('M220 262V290H640V358V424H860V478')">Finish the checkout page</div>
+
+  <div class="vm" id="vm2" data-tip="vm"><b><span class="d" style="background:var(--live)"></span>VM<span class="tag">provisioned</span></b><span>worker · full Linux · 8 GB</span><div class="vrow"><i class="lg x" data-tip="agent-codex"></i>load tests</div></div>
+  <div class="vm" id="vm1" data-tip="microvm"><b><span class="d" style="background:var(--live)"></span>micro VM<span class="tag">provisioned</span></b><span>worker · boots in a second</span><div class="vrow"><i class="lg c" data-tip="agent-claude"></i>fuzz the parser</div></div>
+  <div class="prov">joins</div>
+  <div id="sb" data-tip="sandbox"><b>atlas-api sandbox</b><span>walled off on this worker</span><div class="vrow"><i class="lg c" data-tip="agent-claude"></i>add rate limiting</div></div>
+
+  <div class="people">
+    <div class="person" data-tip="ana"><span class="av" style="background:var(--ask)">A</span><div>Ana<small>shared</small></div></div>
+    <div class="person" data-tip="boris"><span class="av" style="background:var(--ready)">B</span><div>Boris<small>shared</small></div></div>
+  </div>
+
+  <div class="cap"><div class="chap" id="chap"></div><p id="text"></p><div class="bars" id="bars"></div><div class="hint">Hover an app or a box to learn more</div></div>
+
+  <div class="peek" id="peek">
+    <div class="pk" id="pk-web"><img data-src="web-full" alt="The web app: managers with their teams in the sidebar"></div>
+    <div class="pk" id="pk-phone"><img data-src="ios-full" alt="The iPhone app: a manager with its team"></div>
+    <div class="pk" id="pk-term"><div class="pkbar">~/atlas-api<span class="sw"><b class="t1">chat</b><b class="t2">claude</b></span></div>
+      <div class="pkshots"><img class="tui" data-src="tty-full" alt="The chooser: agents on the left, the chat on the right"><img class="claude" data-src="claude-full" alt="Claude Code in the same terminal"></div></div>
+    <div class="pknote" id="pknote">Move away to keep playing · click to keep it open</div>
+  </div>
+  <div class="pop" id="pop"></div>
+</div>
+</div></template>
+<template id="t-phone"><style>
+:host{
+  --paper:oklch(16.5% 0.004 264);--paper-2:oklch(19.5% 0.005 264);--paper-3:oklch(24% 0.006 264);
+  --ink:oklch(95% 0.003 264);--ink-2:oklch(84% 0.005 264);--muted:oklch(68% 0.008 264);
+  --rule:oklch(26.5% 0.006 264);--rule-2:oklch(38% 0.008 264);--term:oklch(11% 0.004 264);
+  --live:oklch(78% 0.17 150);--ready:oklch(76% 0.11 245);--ask:oklch(84% 0.15 88);--alarm:oklch(70% 0.19 25);
+  --ease:cubic-bezier(.2,.7,.2,1);
+}
+*{box-sizing:border-box}
+:host{display:block;margin:0;background:var(--paper);color:var(--ink);font:20px/1.35 "IBM Plex Sans",system-ui,sans-serif;-webkit-font-smoothing:antialiased;overflow:hidden}
+.fit{width:720px;height:1280px}
+.stage{position:relative;width:720px;height:1280px;overflow:hidden}
+.stage *{transition:opacity .6s var(--ease),transform .8s var(--ease),left .8s var(--ease),top .8s var(--ease),background .4s,border-color .4s,color .4s}
+
+/* caption on top */
+.cap{position:absolute;left:44px;top:48px;width:632px;z-index:20}
+.chap{font-size:22px;color:var(--muted)}
+.cap p{margin:8px 0 0;font-size:36px;line-height:1.22;font-weight:500;letter-spacing:-.01em;min-height:132px}
+.bars{display:flex;gap:6px;margin-top:18px}
+.bars i{flex:1;height:3px;background:var(--rule);overflow:hidden;border-radius:2px}
+.bars i::after{content:"";display:block;height:100%;width:0;background:var(--ink)}
+.bars i.done::after{width:100%}
+.bars i.on::after{animation:fill var(--dur) linear forwards}
+@keyframes fill{to{width:100%}}
+
+/* the three apps, drawn simply */
+.client{position:absolute;top:300px;width:196px;text-align:center}
+.client .lab{font-size:22px;margin-top:12px}
+.dev{margin:0 auto;border:3px solid var(--rule-2);background:var(--term);padding:14px 12px;display:flex;flex-direction:column;gap:11px}
+.dev u{display:flex;align-items:center;gap:8px;text-decoration:none}
+.dev u i{width:11px;height:11px;border-radius:50%;flex:none}
+.dev u.sub{margin-left:20px;position:relative}.dev u.sub::before{content:"";position:absolute;left:-14px;top:-10px;width:9px;height:15px;border-left:2px solid var(--rule-2);border-bottom:2px solid var(--rule-2);border-bottom-left-radius:4px}
+.dev u b{height:8px;border-radius:4px;background:var(--rule-2);flex:1}
+.web .dev{width:196px;height:132px;border-radius:10px;padding-top:28px;position:relative}
+.web .dev::before{content:"";position:absolute;left:10px;top:9px;width:34px;height:8px;border-radius:4px;background:var(--rule-2)}
+.iphone .dev{width:84px;height:150px;border-radius:18px;padding:20px 10px}
+.tty .dev{width:196px;height:132px;border-radius:10px;font:20px "JetBrains Mono",monospace;color:var(--ink-2);justify-content:center;align-items:flex-start;padding-left:18px}
+#c-web{left:30px}#c-phone{left:262px;top:290px}#c-tty{left:494px}
+[data-cur="1"] #c-web .dev,[data-cur="2"] #c-phone .dev,[data-cur="3"] #c-tty .dev{border-color:var(--ink)}
+
+/* close-ups of each app, over a scrim */
+.scrim{position:absolute;inset:250px 0 0;background:var(--paper);opacity:0;z-index:7;pointer-events:none}
+[data-cur="1"] .scrim,[data-cur="2"] .scrim,[data-cur="3"] .scrim,.zs .scrim,.zd .scrim{opacity:.94}
+#zs{left:40px;top:500px;width:640px;border:3px solid var(--ink-2);border-radius:18px;overflow:hidden;transform:scale(.5) translate(0,-500px)}#zs img{width:100%}
+#zd{left:200px;top:290px;width:320px;border-radius:44px;overflow:hidden;transform:scale(.4) translate(300px,600px)}#zd img{width:100%}
+.zs #zs,.zd #zd{opacity:1;transform:none}
+.zoom{position:absolute;opacity:0;z-index:8;box-shadow:0 30px 90px oklch(5% 0 0/.8)}
+.zoom img{display:block}
+#zw{left:30px;top:470px;width:660px;height:560px;border:3px solid var(--ink-2);border-radius:12px;overflow:hidden;background:var(--term);transform:scale(.3) translate(-700px,-900px)}
+#zw img{width:100%;height:100%;object-fit:cover;object-position:left top}
+#zp{left:200px;top:300px;width:320px;border-radius:44px;overflow:hidden;transform:scale(.3) translate(0,-700px)}
+#zp img{width:100%}
+#zt{left:20px;top:400px;width:680px;height:640px;border:3px solid var(--ink-2);border-radius:12px;overflow:hidden;background:var(--term);transform:scale(.3) translate(700px,-900px)}
+[data-cur="1"] #zw,[data-cur="2"] #zp,[data-cur="3"] #zt{opacity:1;transform:none}
+#zt .bar{height:56px;background:var(--paper-3);display:flex;align-items:center;padding:0 16px;gap:10px;font:20px "JetBrains Mono",monospace;color:var(--muted)}
+#zt .sw{margin-left:auto;display:flex;background:var(--term);border-radius:8px;padding:4px}
+#zt .sw b{font-weight:400;padding:4px 16px;border-radius:6px}
+#zt .sw .t1,.claude #zt .sw .t2{background:var(--ink);color:var(--paper)}
+.claude #zt .sw .t1{background:none;color:var(--muted)}
+#zt .shots{position:relative;height:578px;overflow:hidden}
+#zt img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:left top}
+#zt .tui{transform-origin:62% 18%;transition:transform 1s var(--ease),opacity .6s}.tight #zt .tui{transform:scale(1.85)}
+#zt .claude{opacity:0}.claude #zt .claude{opacity:1}.claude #zt .tui{opacity:0}
+
+/* wires */
+svg.wires{position:absolute;inset:0;width:720px;height:1280px;overflow:visible}
+svg.wires path{fill:none;stroke:var(--rule-2);stroke-width:2.5}
+svg.wires .dash{stroke-dasharray:7 7}
+svg.wires g{transition:opacity .6s}
+.via,.laptop-w,.vm-w,.sb-w,.share-w{opacity:0}
+.s4 .laptop-w,.s5 .via,.s11 .vm-w,.s12 .sb-w,.s13 .share-w{opacity:1}
+.s5 .direct{opacity:0}
+.pulse{position:absolute;left:0;top:0;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50%;background:var(--ink);offset-rotate:0deg;z-index:3;transition:none!important}
+
+/* coordinator */
+#coord{position:absolute;left:150px;top:560px;width:420px;height:118px;border:2px solid var(--ink-2);border-radius:14px;background:var(--paper-2);padding:16px 20px;opacity:0;transform:translateY(-20px);z-index:4}
+.s5 #coord{opacity:1;transform:none}
+#coord h4{margin:0;font-weight:500;font-size:28px;display:flex;align-items:center;gap:12px}
+#coord svg{width:30px;height:30px;color:var(--ready)}
+
+/* machines */
+.machine{position:absolute;top:746px;text-align:center;z-index:4}
+.screen .t{font-size:16px;color:var(--muted);margin:0 0 6px 8px}
+.screen{width:290px;height:200px;border:7px solid oklch(32% 0.006 264);border-radius:12px;background:var(--term);padding:14px 14px;font:19px "JetBrains Mono",monospace;text-align:left}
+.row{display:flex;align-items:center;gap:10px;padding:3px 8px;border-radius:5px;color:var(--ink-2)}
+.row.hit{background:color-mix(in oklab,var(--ink) 18%,transparent);color:var(--ink)}
+.d{width:12px;height:12px;border-radius:50%;flex:none}
+.stand{width:56px;height:28px;margin:0 auto;background:oklch(28% 0.006 264);clip-path:polygon(25% 0,75% 0,85% 100%,15% 100%)}
+.foot{width:140px;height:7px;margin:0 auto;border-radius:4px;background:oklch(32% 0.006 264)}
+.base{width:330px;height:13px;margin:0 -20px;border-radius:0 0 12px 12px;background:oklch(34% 0.006 264)}
+.name{font-size:24px;margin-top:8px}
+#desk{left:40px}
+#laptop{left:390px;opacity:0;transform:translateY(20px)}
+.s4 #laptop{opacity:1;transform:none}
+
+.key{position:absolute;display:flex;align-items:center;gap:9px;font-size:21px;background:var(--paper-3);border:2px solid var(--rule-2);border-radius:8px;padding:6px 14px;white-space:nowrap;z-index:5}
+.key svg{width:20px;height:20px;color:var(--ask)}
+#k1{left:88px;top:992px}
+#k2{left:438px;top:992px;opacity:0}
+.s4 #k2{opacity:1}
+.s5 #k1,.s5 #k2{left:250px;top:620px}
+.s5 #k2{opacity:0}
+.key .lg{font-size:22px}.key .shared,.s5 .key .own{display:none}.s5 .key .shared{display:inline}
+
+.msg{position:absolute;left:0;top:0;offset-rotate:0deg;offset-anchor:50% 50%;font-size:22px;font-weight:500;background:color-mix(in oklch,var(--paper-3) 90%,transparent);color:var(--ink);border:1px solid var(--rule-2);border-radius:999px;padding:9px 18px 9px 15px;white-space:nowrap;opacity:0;z-index:9;display:flex;align-items:center;gap:11px;box-shadow:0 8px 24px -6px oklch(0% 0 0/.75),0 0 20px -6px color-mix(in oklch,var(--ready) 55%,transparent);backdrop-filter:blur(6px);will-change:offset-distance,transform,opacity}
+.msg::before{content:'';width:11px;height:11px;flex:none;border-radius:50%;background:var(--ready);box-shadow:0 0 8px var(--ready)}
+.msg.kchip::before,.msg.diff::before{display:none}
+.msg.go{animation:travel 2.3s cubic-bezier(.6,0,.3,1) forwards,chip 2.3s linear forwards}
+@keyframes travel{0%{offset-distance:0%}86%,100%{offset-distance:100%}}
+@keyframes chip{0%{opacity:0;transform:scale(.55)}9%{opacity:1;transform:scale(1.04)}14%{transform:scale(1)}84%{opacity:1;transform:scale(1)}100%{opacity:0;transform:scale(.5)}}
+
+/* sandboxes */
+.vm{position:absolute;left:30px;width:310px;padding:10px 16px;border:2px solid var(--rule-2);border-radius:12px;opacity:0;transform:translateX(18px);background:var(--paper-2);z-index:4}
+.tag{margin-left:auto;font:15px "JetBrains Mono",monospace;color:var(--ready);border:1.5px solid color-mix(in oklab,var(--ready) 45%,transparent);border-radius:6px;padding:0 6px}
+#sb{position:absolute;left:390px;top:1000px;width:300px;padding:10px 16px;border:2.5px dashed var(--ink-2);border-radius:12px;opacity:0;transform:translateY(-14px);z-index:4}
+#sb b{font-weight:500;font-size:22px}#sb span{display:block;font-size:17px;color:var(--muted);margin-top:2px}#sb .vrow{font:18px "JetBrains Mono",monospace;color:var(--ink-2)}
+.s12 #sb{opacity:1;transform:none}.s13 #sb{border-color:var(--ink)}
+.vm b{font-weight:500;font-size:21px;display:flex;align-items:center;gap:9px}
+.vm span{display:block;font-size:18px;color:var(--muted);margin-top:2px}.vm .vrow{font:18px "JetBrains Mono",monospace;color:var(--ink-2)}
+#vm2{top:1000px}#vm1{top:1134px}
+.s11 .vm{opacity:1;transform:none}.s11 #vm1{transition-delay:.3s}
+.prov{position:absolute;left:586px;top:690px;font-size:18px;color:var(--muted);opacity:0;z-index:5}.s11 .prov{opacity:1}
+
+/* sharing: the sandbox project is what is shared */
+.person{position:absolute;top:1196px;display:flex;align-items:center;gap:10px;opacity:0;transform:translateY(14px);z-index:4}
+.s12 .person{opacity:1;transform:none}
+.av{width:46px;height:46px;border-radius:50%;display:grid;place-items:center;font-size:22px;font-weight:500;color:var(--paper);flex:none}
+.person div{font-size:20px;line-height:1.15}
+.person small{display:block;font-size:16px;color:var(--muted)}
+#p1{left:392px}#p2{left:552px;transition-delay:.25s}.person{top:1170px}
+.lg{display:inline-block;width:1.05em;height:1.05em;flex:none;background:center/contain no-repeat}.lg.c{background-image:url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNDggMjQ4IiB3aWR0aD0iMTYiIGhlaWdodD0iMTYiPjxwYXRoIGQ9Ik01Mi40Mjg1IDE2Mi44NzNMOTguNzg0NCAxMzYuODc5TDk5LjU0ODUgMTM0LjYwMkw5OC43ODQ0IDEzMy4zMzRIOTYuNDkyMUw4OC43MjM3IDEzMi44NjJMNjIuMjM0NiAxMzIuMTUzTDM5LjMxMTMgMTMxLjIwN0wxNy4wMjQ5IDEzMC4wMjZMMTEuNDIxNCAxMjguODQ0TDYuMiAxMjEuODczTDYuNzA5NCAxMTguNDQ3TDExLjQyMTQgMTE1LjI1N0wxOC4xNzEgMTE1Ljg0N0wzMy4wNzExIDExNi45MTFMNTUuNDg1IDExOC40NDdMNzEuNjU4NiAxMTkuMzkyTDk1LjcyOCAxMjEuODczSDk5LjU0ODVMMTAwLjA1OCAxMjAuMzM3TDk4Ljc4NDQgMTE5LjM5Mkw5Ny43NjU2IDExOC40NDdMNzQuNTg3NyAxMDIuNzMyTDQ5LjQ5OTUgODYuMTkwNUwzNi4zODIzIDc2LjYyTDI5LjM3NzkgNzEuNzc1N0wyNS44MTIxIDY3LjI4NThMMjQuMjgzOSA1Ny4zNjA4TDMwLjY1MTUgNTAuMjcxNkwzOS4zMTEzIDUwLjg2MjNMNDEuNDc2MyA1MS40NTMxTDUwLjI2MzYgNTguMTg3OUw2OC45ODQyIDcyLjcyMDlMOTMuNDM1NyA5MC42ODA0TDk3LjAwMTUgOTMuNjM0M0w5OC40Mzc0IDkyLjY2NTJMOTguNjU3MSA5MS45ODAxTDk3LjAwMTUgODkuMjYyNUw4My43NTcgNjUuMjc3Mkw2OS42MjEgNDAuODE5Mkw2My4yNTM0IDMwLjY1NzlMNjEuNTk3OCAyNC42MzJDNjAuOTU2NSAyMi4xMDMyIDYwLjU3OSAyMC4wMTExIDYwLjU3OSAxNy40MjQ2TDY3LjgzODEgNy40OTk2NUw3MS45MTMzIDYuMTk5OTVMODEuNzE5MyA3LjQ5OTY1TDg1Ljc5NDYgMTEuMDQ0M0w5MS45MDc0IDI0Ljk4NjVMMTAxLjcxNCA0Ni44NDUxTDExNi45OTYgNzYuNjJMMTIxLjQ1MyA4NS40ODE2TDEyMy44NzMgOTMuNjM0M0wxMjQuNzY0IDk2LjExNTVIMTI2LjI5MlY5NC42OTc2TDEyNy41NjYgNzcuOTE5N0wxMjkuODU4IDU3LjM2MDhMMTMyLjE1IDMwLjg5NDJMMTMyLjkxNSAyMy40NTA1TDEzNi42MDggMTQuNDcwOEwxNDMuOTk0IDkuNjI2NDNMMTQ5LjcyNSAxMi4zNDRMMTU0LjQzNyAxOS4wNzg4TDE1My44IDIzLjQ1MDVMMTUwLjk5OCA0MS42NDYzTDE0NS41MjIgNzAuMTIxNUwxNDEuOTU3IDg5LjI2MjVIMTQzLjk5NEwxNDYuNDE0IDg2Ljc4MTNMMTU2LjA5MyA3NC4wMjA2TDE3Mi4yNjYgNTMuNjk4TDE3OS4zOTggNDUuNjYzNUwxODcuODAzIDM2LjgwMkwxOTMuMTUyIDMyLjU0ODRIMjAzLjM0TDIxMC43MjYgNDMuNjU0OUwyMDcuNDE1IDU1LjExNTlMMTk2Ljk3MiA2OC4zNDkyTDE4OC4zMTIgNzkuNTczOUwxNzUuODk2IDk2LjIwOTVMMTY4LjE5MSAxMDkuNTg1TDE2OC44ODIgMTEwLjY4OUwxNzAuNzM4IDExMC41M0wxOTguNzU1IDEwNC41MDRMMjEzLjkxIDEwMS43ODdMMjMxLjk5NCA5OC43MTQ5TDI0MC4xNDQgMTAyLjQ5NkwyNDEuMDM2IDEwNi4zOTVMMjM3Ljg1MiAxMTQuMzExTDIxOC40OTUgMTE5LjAzN0wxOTUuODI2IDEyMy42NDVMMTYyLjA3IDEzMS41OTJMMTYxLjY5NiAxMzEuODkzTDE2Mi4xMzcgMTMyLjU0N0wxNzcuMzYgMTMzLjkyNUwxODMuODU1IDEzNC4yNzlIMTk5Ljc3NEwyMjkuNDQ3IDEzNi41MjRMMjM3LjIxNSAxNDEuNjA1TDI0MS44IDE0Ny44NjdMMjQxLjAzNiAxNTIuNzExTDIyOS4wNjUgMTU4LjczN0wyMTMuMDE5IDE1NC45NTZMMTc1LjQ1IDE0NS45NzdMMTYyLjU4NyAxNDIuNzg3SDE2MC44MDVWMTQzLjg1TDE3MS41MDIgMTU0LjM2NkwxOTEuMjQyIDE3Mi4wODlMMjE1LjgyIDE5NS4wMTFMMjE3LjA5NCAyMDAuNjgyTDIxMy45MSAyMDUuMTcyTDIxMC41OTkgMjA0LjY5OUwxODguOTQ5IDE4OC4zOTRMMTgwLjU0NCAxODEuMDY5TDE2MS42OTYgMTY1LjExOEgxNjAuNDIyVjE2Ni43NzJMMTY0Ljc1MiAxNzMuMTUyTDE4Ny44MDMgMjA3Ljc3MUwxODguOTQ5IDIxOC40MDVMMTg3LjI5NCAyMjEuODMyTDE4MS4zMDggMjIzLjk1OUwxNzQuODEzIDIyMi43NzdMMTYxLjE4NyAyMDMuNzU0TDE0Ny4zMDUgMTgyLjQ4NkwxMzYuMDk4IDE2My4zNDVMMTM0Ljc0NSAxNjQuMkwxMjguMDc1IDIzNS40MkwxMjUuMDE5IDIzOS4wODJMMTE3Ljg4NyAyNDEuOEwxMTEuOTAyIDIzNy4zMUwxMDguNzE4IDIyOS45ODRMMTExLjkwMiAyMTUuNDUyTDExNS43MjIgMTk2LjU0N0wxMTguNzc5IDE4MS41NDFMMTIxLjU4IDE2Mi44NzNMMTIzLjI5MSAxNTYuNjM2TDEyMy4xNCAxNTYuMjE5TDEyMS43NzMgMTU2LjQ0OUwxMDcuNjk5IDE3NS43NTJMODYuMzA0IDIwNC42OTlMNjkuMzY2MyAyMjIuNzc3TDY1LjI5MSAyMjQuNDMxTDU4LjI4NjcgMjIwLjc2OEw1OC45MjM1IDIxNC4yN0w2Mi44NzEzIDIwOC40OEw4Ni4zMDQgMTc4LjcwNUwxMDAuNDQgMTYwLjE1NUwxMDkuNTUxIDE0OS41MDdMMTA5LjQ2MiAxNDcuOTY3TDEwOC45NTkgMTQ3LjkyNEw0Ni42OTc3IDE4OC41MTJMMzUuNjE4MiAxODkuOTNMMzAuNzc4OCAxODUuNDRMMzEuNDE1NiAxNzguMTE1TDMzLjcwNzkgMTc1Ljc1Mkw1Mi40Mjg1IDE2Mi44NzNaIiBmaWxsPSIjRDk3NzU3Ii8+PC9zdmc+Cg==")}.lg.x{background-image:url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgd2lkdGg9IjE2IiBoZWlnaHQ9IjE2Ij48cGF0aCBkPSJNMjIuMjgxOSA5LjgyMTFhNS45ODQ3IDUuOTg0NyAwIDAgMC0uNTE1Ny00LjkxMDggNi4wNDYyIDYuMDQ2MiAwIDAgMC02LjUwOTgtMi45QTYuMDY1MSA2LjA2NTEgMCAwIDAgNC45ODA3IDQuMTgxOGE1Ljk4NDcgNS45ODQ3IDAgMCAwLTMuOTk3NyAyLjkgNi4wNDYyIDYuMDQ2MiAwIDAgMCAuNzQyNyA3LjA5NjYgNS45OCA1Ljk4IDAgMCAwIC41MTEgNC45MTA3IDYuMDUxIDYuMDUxIDAgMCAwIDYuNTE0NiAyLjkwMDFBNS45ODQ3IDUuOTg0NyAwIDAgMCAxMy4yNTk5IDI0YTYuMDU1NyA2LjA1NTcgMCAwIDAgNS43NzE4LTQuMjA1OCA1Ljk4OTQgNS45ODk0IDAgMCAwIDMuOTk3Ny0yLjkwMDEgNi4wNTU3IDYuMDU1NyAwIDAgMC0uNzQ3NS03LjA3Mjl6bS05LjAyMiAxMi42MDgxYTQuNDc1NSA0LjQ3NTUgMCAwIDEtMi44NzY0LTEuMDQwOGwuMTQxOS0uMDgwNCA0Ljc3ODMtMi43NTgyYS43OTQ4Ljc5NDggMCAwIDAgLjM5MjctLjY4MTN2LTYuNzM2OWwyLjAyIDEuMTY4NmEuMDcxLjA3MSAwIDAgMSAuMDM4LjA1MnY1LjU4MjZhNC41MDQgNC41MDQgMCAwIDEtNC40OTQ1IDQuNDk0NHptLTkuNjYwNy00LjEyNTRhNC40NzA4IDQuNDcwOCAwIDAgMS0uNTM0Ni0zLjAxMzdsLjE0Mi4wODUyIDQuNzgzIDIuNzU4MmEuNzcxMi43NzEyIDAgMCAwIC43ODA2IDBsNS44NDI4LTMuMzY4NXYyLjMzMjRhLjA4MDQuMDgwNCAwIDAgMS0uMDMzMi4wNjE1TDkuNzQgMTkuOTUwMmE0LjQ5OTIgNC40OTkyIDAgMCAxLTYuMTQwOC0xLjY0NjR6TTIuMzQwOCA3Ljg5NTZhNC40ODUgNC40ODUgMCAwIDEgMi4zNjU1LTEuOTcyOFYxMS42YS43NjY0Ljc2NjQgMCAwIDAgLjM4NzkuNjc2NWw1LjgxNDQgMy4zNTQzLTIuMDIwMSAxLjE2ODVhLjA3NTcuMDc1NyAwIDAgMS0uMDcxIDBsLTQuODMwMy0yLjc4NjVBNC41MDQgNC41MDQgMCAwIDEgMi4zNDA4IDcuODcyem0xNi41OTYzIDMuODU1OEwxMy4xMDM4IDguMzY0IDE1LjExOTIgNy4yYS4wNzU3LjA3NTcgMCAwIDEgLjA3MSAwbDQuODMwMyAyLjc5MTNhNC40OTQ0IDQuNDk0NCAwIDAgMS0uNjc2NSA4LjEwNDJ2LTUuNjc3MmEuNzkuNzkgMCAwIDAtLjQwNy0uNjY3em0yLjAxMDctMy4wMjMxbC0uMTQyLS4wODUyLTQuNzczNS0yLjc4MThhLjc3NTkuNzc1OSAwIDAgMC0uNzg1NCAwTDkuNDA5IDkuMjI5N1Y2Ljg5NzRhLjA2NjIuMDY2MiAwIDAgMSAuMDI4NC0uMDYxNWw0LjgzMDMtMi43ODY2YTQuNDk5MiA0LjQ5OTIgMCAwIDEgNi42ODAyIDQuNjZ6TTguMzA2NSAxMi44NjNsLTIuMDItMS4xNjM4YS4wODA0LjA4MDQgMCAwIDEtLjAzOC0uMDU2N1Y2LjA3NDJhNC40OTkyIDQuNDk5MiAwIDAgMSA3LjM3NTctMy40NTM3bC0uMTQyLjA4MDVMOC43MDQgNS40NTlhLjc5NDguNzk0OCAwIDAgMC0uMzkyNy42ODEzem0xLjA5NzYtMi4zNjU0bDIuNjAyLTEuNDk5OCAyLjYwNjkgMS40OTk4djIuOTk5NGwtMi41OTc0IDEuNDk5Ny0yLjYwNjctMS40OTk3WiIgZmlsbD0iI0ZGRkZGRiIvPjwvc3ZnPgo=")}
+.lg.g{background-image:url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PHBhdGggZmlsbD0iI0YwNTAzMiIgZD0iTTIzLjU0NiAxMC45M0wxMy4wNjcuNDUyYy0uNjA0LS42MDMtMS41ODItLjYwMy0yLjE4OCAwTDguNzA4IDIuNjI3bDIuNzYgMi43NmMuNjQ1LS4yMTUgMS4zNzktLjA3IDEuODg5LjQ0MS41MTYuNTE1LjY1OCAxLjI1OC40MzggMS45bDIuNjU4IDIuNjZjLjY0NS0uMjIzIDEuMzg3LS4wNzggMS45LjQzNS43MjEuNzIuNzIxIDEuODg0IDAgMi42MDQtLjcxOS43MTktMS44ODEuNzE5LTIuNiAwLS41MzktLjU0MS0uNjc0LTEuMzM3LS40MDQtMS45OTZMMTIuODYgOC45NTV2Ni41MjVjLjE3Ni4wODYuMzQyLjIwMy40ODguMzQ4LjcxMy43MjEuNzEzIDEuODgzIDAgMi42LS43MTkuNzIxLTEuODg5LjcyMS0yLjYwOSAwLS43MTktLjcxOS0uNzE5LTEuODc5IDAtMi41OTguMTgyLS4xOC4zODctLjMxNi42MDUtLjQwNlY4LjgzNWMtLjIxNy0uMDkxLS40MjQtLjIyMi0uNi0uNDAxLS41NDUtLjU0NS0uNjc2LTEuMzQyLS4zOTYtMi4wMDlMNy42MzYgMy43LjQ1IDEwLjg4MWMtLjYuNjA1LS42IDEuNTg0IDAgMi4xODlsMTAuNDggMTAuNDc3Yy42MDQuNjA0IDEuNTgyLjYwNCAyLjE4NiAwbDEwLjQzLTEwLjQzYy42MDUtLjYwMy42MDUtMS41ODIgMC0yLjE4NyIvPjwvc3ZnPg==")}
+.s5 .key .x{display:none}
+
+.vault{position:absolute;top:-25.2px;right:18.0px;display:flex;align-items:center;gap:9.0px;font-size:19.8px;background:var(--paper-3);border:1.8px solid color-mix(in oklab,var(--ask) 50%,transparent);border-radius:9.0px;padding:3.6px 12.6px;opacity:0;transform:translateY(-10.8px);z-index:5}
+.vault svg{width:19.8px;height:19.8px;color:var(--ask)}
+.s8 .vault{opacity:1;transform:none}
+#r-sched,#r-task{display:none}
+.sbadge{white-space:nowrap;position:absolute;top:-25.2px;left:18.0px;display:flex;align-items:center;gap:9.0px;font-size:19.8px;background:var(--paper-3);border:1.8px solid color-mix(in oklab,var(--ready) 50%,transparent);border-radius:9.0px;padding:3.6px 12.6px;opacity:0;transform:translateY(-10.8px);z-index:5;color:var(--ink-2)}
+.sbadge svg{width:23.4px;height:23.4px;color:var(--ready);flex:none}
+.sbadge b{font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums}.sbadge .t2{display:none}
+.sbadge .mh{transform-origin:8px 8px;transform:rotate(-24deg);transition:transform .5s cubic-bezier(.3,1.6,.5,1)}
+.s9 .sbadge{opacity:1;transform:none}
+.fire9 .sbadge .t1,.s10 .sbadge .t1{display:none}.fire9 .sbadge .t2,.s10 .sbadge .t2{display:inline}
+.fire9 .sbadge .mh,.s10 .sbadge .mh{transform:rotate(0)}
+.fire9 .sbadge{animation:sfire 1.6s ease-out}
+@keyframes sfire{0%{box-shadow:0 0 0 0 color-mix(in oklch,var(--ready) 70%,transparent);border-color:var(--ready)}100%{box-shadow:0 0 0 25.2px transparent}}
+.fire9 #r-sched{animation:rowin .6s cubic-bezier(.2,.8,.2,1)}
+@keyframes rowin{from{opacity:0;transform:translateY(-14.4px)}}
+.fire9 #r-sched,.s10 #r-sched{display:flex}
+@keyframes tick{50%{transform:rotate(30deg) scale(1.2)}}
+.task9 #r-task,.s10 #r-task{display:flex}
+.rdy10 #r-checkout .d{background:var(--ready)}
+.msg.kchip svg{width:21.6px;height:21.6px}
+.msg.kchip{display:flex;align-items:center;gap:9.0px}
+.msg.diff b{color:var(--live);font-weight:500}.msg.diff i{color:var(--alarm);font-style:normal}
+
+#r-lead{display:none}
+.team7 #r-lead,.s8 #r-lead{display:flex}
+#r-lead svg{width:1.05em;height:1.05em;color:var(--ready);flex:none}
+#r-lead small{font-size:.8em;color:var(--ready);margin-left:auto}
+.mem{transition:margin .5s var(--ease)!important}
+.team7 .mem,.s8 .mem{margin-left:1.4em;position:relative}
+.team7 .mem::before,.s8 .mem::before{content:"";position:absolute;left:-.75em;top:-.35em;width:.55em;height:1.05em;border-left:2px solid var(--rule-2);border-bottom:2px solid var(--rule-2);border-bottom-left-radius:4px}
+.vrow{display:flex;align-items:center;gap:8px;margin-top:8px;padding-top:7px;border-top:1px solid var(--rule)}
+
+.paused .bars i.on::after{animation-play-state:paused}
+.client,.zoom{cursor:pointer}
+.zoom{pointer-events:none}
+[data-cur="1"] #zw,[data-cur="2"] #zp,[data-cur="3"] #zt{pointer-events:auto}
+.hint{position:absolute;right:44px;top:50px;font-size:20px;color:var(--muted);z-index:21}
+.viewer{position:fixed;inset:0;z-index:100;background:var(--paper);display:none;flex-direction:column;font:16px "IBM Plex Sans",system-ui,sans-serif}
+.viewer.on{display:flex}
+.vbar{height:56px;flex:none;display:flex;align-items:center;gap:8px;padding:0 6px 0 16px;border-bottom:1px solid var(--rule);font-size:17px}
+.vsw{margin-left:auto;display:none;background:var(--term);border-radius:9px;padding:3px}
+.viewer.tty .vsw{display:flex}
+.vsw button{font:15px "JetBrains Mono",monospace;color:var(--muted);background:none;border:0;padding:0 14px;min-height:38px;border-radius:7px}
+.vsw button.on{background:var(--ink);color:var(--paper)}
+.vx{width:44px;height:44px;font-size:30px;line-height:1;background:none;border:0;color:var(--ink);margin-left:auto}
+.viewer.tty .vx{margin-left:0}
+.vscroll{flex:1;overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+.vscroll img{display:block;max-width:none}
+.vhint{position:absolute;bottom:calc(24px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);background:var(--ink);color:var(--paper);padding:9px 16px;border-radius:20px;font-size:15px;transition:opacity .6s;pointer-events:none;white-space:nowrap}
+
+.pop{position:absolute;z-index:60;width:var(--pw);background:var(--paper-3);border:var(--pb) solid var(--rule-2);border-radius:var(--pr);padding:var(--pp);font-size:var(--pf);line-height:1.45;color:var(--ink-2);box-shadow:0 18px 50px oklch(5% 0 0/.65);opacity:0;transform:scale(.94);transform-origin:var(--cx) 0;pointer-events:none;transition:opacity .14s,transform .14s}
+.pop.up{transform-origin:var(--cx) 100%}
+.pop.on{opacity:1;transform:none}
+.pop b{display:block;color:var(--ink);font-size:var(--pt);font-weight:500;margin-bottom:.25em}
+.pop::before{content:"";position:absolute;left:calc(var(--cx) - var(--ca));top:calc(var(--ca) * -1 - var(--pb) / 2);width:calc(var(--ca) * 2);height:calc(var(--ca) * 2);background:var(--paper-3);border-left:var(--pb) solid var(--rule-2);border-top:var(--pb) solid var(--rule-2);transform:rotate(45deg) scale(.72)}
+.pop.up::before{top:auto;bottom:calc(var(--ca) * -1 - var(--pb) / 2);transform:rotate(225deg) scale(.72)}
+[data-tip]{cursor:pointer}
+.key [data-tip],.row [data-tip]{position:relative}
+.key [data-tip]::before,.row [data-tip]::before{content:"";position:absolute;inset:var(--hit)}
+
+.stage{--pw:470px;--pb:2px;--pr:16px;--pp:18px 22px;--pf:25px;--pt:28px;--ca:13px;--hit:-11px}
+.key{padding:9px 16px}
+
+.hot{position:absolute;top:calc(var(--hs) / -2);right:calc(var(--hs) / -2);width:var(--hs);height:var(--hs);border-radius:50%;background:var(--ready);pointer-events:none;z-index:6;animation:blink 2.6s ease-in-out infinite}
+.hot::after{content:"";position:absolute;inset:calc(var(--hs) / -2);border-radius:50%;border:1px solid var(--ready);opacity:0;animation:ring 2.6s ease-out infinite}
+@keyframes blink{0%,100%{opacity:.3;transform:scale(.8)}50%{opacity:.95;transform:scale(1)}}
+@keyframes ring{0%{opacity:.6;transform:scale(.6)}70%,100%{opacity:0;transform:scale(1.6)}}
+
+.stage{--hs:15px}
+.client .dev{position:relative}
+[data-cur="1"] .scrim,[data-cur="2"] .scrim,[data-cur="3"] .scrim,.zs .scrim,.zd .scrim{pointer-events:auto}
+.skip{position:absolute;left:0;right:0;top:1236px;text-align:center;font-size:18px;color:var(--muted);opacity:0;z-index:9;pointer-events:none}
+[data-cur="1"] .skip,[data-cur="2"] .skip,[data-cur="3"] .skip,.zs .skip,.zd .skip{opacity:1}
+</style><div class="scale" id="scale">
+<div class="fit" id="fit"><div class="stage" id="stage">
+  <div class="cap"><div class="chap" id="chap"></div><p id="text"></p><div class="bars" id="bars"></div></div>
+
+  <svg class="wires" viewBox="0 0 720 1280">
+    <path d="M128 434V500M360 452V500M592 434V500M128 500H592"/>
+    <g class="direct"><path d="M185 500V746"/><path class="laptop-w" d="M535 500V746"/></g>
+    <g class="via"><path d="M360 500V560M360 678V712M185 712H535M185 712V746M535 712V746"/></g>
+    <g class="vm-w"><path d="M150 619H15V1050H30M15 1050V1184H30"/><path class="dash" d="M185 973V1000"/></g><g class="sb-w"><path class="dash" d="M535 951V1000"/></g>
+    <g class="share-w"><path d="M415 1128V1170M575 1128V1170"/></g>
+  </svg>
+  <div id="pulses"></div>
+
+  <div class="client web" id="c-web"><div class="dev"><u><i style="background:var(--live)"></i><b></b></u><u class="sub"><i style="background:var(--ask)"></i><b></b></u><u class="sub"><i style="background:var(--ready)"></i><b style="flex:.6"></b></u></div><div class="lab">Web</div></div>
+  <div class="client iphone" id="c-phone"><div class="dev"><u><i style="background:var(--live)"></i><b></b></u><u class="sub"><i style="background:var(--alarm)"></i><b></b></u><u class="sub"><i style="background:var(--ready)"></i><b></b></u></div><div class="lab">iPhone</div></div>
+  <div class="client tty" id="c-tty"><div class="dev">&gt;_</div><div class="lab">Terminal</div></div>
+
+  <div id="coord" data-tip="coord"><h4><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="9" cy="9" r="2.5"/><circle cx="3" cy="3" r="1.6"/><circle cx="15" cy="3" r="1.6"/><circle cx="3" cy="15" r="1.6"/><circle cx="15" cy="15" r="1.6"/><path d="M4.2 4.2l3 3M13.8 4.2l-3 3M4.2 13.8l3-3M13.8 13.8l-3-3"/></svg>Coordinator</h4></div>
+
+  <div class="machine" id="desk" data-tip="desk">
+    <div class="vault" data-tip="vault"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>Proton Pass</div>
+    <div class="screen"><div class="t">Linux desktop · worker</div>
+      <div class="row" id="r-auth"><span class="d" style="background:var(--live)"></span><i class="lg c" data-tip="agent-claude"></i>auth tests</div>
+      <div class="row"><span class="d" style="background:var(--ask)"></span><i class="lg x" data-tip="agent-codex"></i>postgres 17</div>
+      <div class="row"><span class="d" style="background:var(--ready)"></span><i class="lg c" data-tip="agent-claude"></i>nightly audit</div>
+      <div class="row" id="r-task" data-tip="task"><span class="d" style="background:var(--live)"></span><i class="lg c" data-tip="agent-claude"></i>staging keys</div></div>
+    <div class="stand"></div><div class="foot"></div>
+  </div>
+  <div class="machine" id="laptop" data-tip="laptop">
+    <div class="sbadge" data-tip="sched"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="8" cy="8" r="6.2"/><path class="hh" d="M8 8V5.2"/><path class="mh" d="M8 8V3.4"/></svg><b class="t1">08:59</b><b class="t2">09:00</b><span>daily triage</span></div>
+    <div class="screen"><div class="t">MacBook · worker</div>
+      <div class="row" id="r-lead" data-tip="lead"><span class="d" style="background:var(--live)"></span><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="6" cy="5.5" r="2.3"/><path d="M1.8 13c.6-2.4 2.2-3.6 4.2-3.6s3.6 1.2 4.2 3.6"/><circle cx="11.3" cy="6.3" r="1.8"/><path d="M11 9.6c1.6 0 2.8 1 3.3 3"/></svg><i class="lg c" data-tip="agent-claude"></i>lead</div>
+      <div class="row mem" id="r-checkout"><span class="d" style="background:var(--alarm)"></span><i class="lg c" data-tip="agent-claude"></i>checkout</div>
+      <div class="row mem"><span class="d" style="background:var(--live)"></span><i class="lg x" data-tip="agent-codex"></i>iOS build</div>
+      <div class="row" id="r-sched" data-tip="sched"><span class="d" style="background:var(--live)"></span><i class="lg x" data-tip="agent-codex"></i>triage issues</div></div>
+    <div class="base"></div>
+  </div>
+
+  <div class="key" id="k1" data-tip="keys"><i class="lg c" data-tip="claude"></i><i class="lg x" data-tip="codex"></i><i class="lg g" data-tip="git"></i><span class="own">logins</span><span class="shared">shared credentials</span></div>
+  <div class="key" id="k2" data-tip="keys"><i class="lg c" data-tip="claude"></i><i class="lg x" data-tip="codex"></i><i class="lg g" data-tip="git"></i><span class="own">logins</span><span class="shared">shared credentials</span></div>
+
+  <div class="msg" id="m1" style="offset-path:path('M360 380V500V619V712H185V800')">Fix the auth test</div>
+  <div class="msg kchip" id="m-secret" style="offset-path:path('M185 790V712H360V440')"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="5" cy="8" r="3"/><path d="M8 8h7M12 8v3M14.5 8v2"/></svg>GitHub PAT?</div>
+  <div class="msg kchip" id="m-key" style="offset-path:path('M290 735C250 700 180 740 150 790')"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="5" cy="8" r="3"/><path d="M8 8h7M12 8v3M14.5 8v2"/></svg></div>
+  <div class="msg" id="m-task" style="offset-path:path('M128 440V500H360V712H185V890')">Task: staging keys</div>
+  <div class="msg diff" id="m-diff" style="offset-path:path('M535 800V712H360V440')"><b>+48</b> <i>−12</i> · 3 files</div>
+  <div class="msg" id="m-mark" style="offset-path:path('M360 440V712H535V800')">Note: cap from config</div>
+  <div class="msg" id="m-team" style="offset-path:path('M360 440V500V619V712H535V790')">Make a team for checkout</div>
+  <div class="msg" id="m2" style="offset-path:path('M128 380V500H360V619V712H535V800')">Finish checkout</div>
+
+  <div class="vm" id="vm2" data-tip="vm"><b><span class="d" style="background:var(--live)"></span>VM<span class="tag">provisioned</span></b><span>worker · full Linux</span><div class="vrow"><i class="lg x" data-tip="agent-codex"></i>load tests</div></div>
+  <div class="vm" id="vm1" data-tip="microvm"><b><span class="d" style="background:var(--live)"></span>micro VM<span class="tag">provisioned</span></b><span>worker · boots in a second</span><div class="vrow"><i class="lg c" data-tip="agent-claude"></i>fuzz parser</div></div>
+  
+  <div id="sb" data-tip="sandbox"><b>atlas-api sandbox</b><span>a project walled off on this worker</span><div class="vrow"><i class="lg c" data-tip="agent-claude"></i>rate limiting</div></div>
+
+  <div class="person" id="p1" data-tip="ana"><span class="av" style="background:var(--ask)">A</span><div>Ana<small>shared</small></div></div>
+  <div class="person" id="p2" data-tip="boris"><span class="av" style="background:var(--ready)">B</span><div>Boris<small>shared</small></div></div>
+
+  <div class="scrim"></div>
+  <div class="zoom" id="zw"><img data-src="z-web" alt=""></div>
+  <div class="zoom" id="zp"><img data-src="ios-full" alt=""></div>
+  <div class="zoom" id="zs"><img data-src="secret-card" alt=""></div>
+  <div class="zoom" id="zd"><img data-src="diff-full" alt=""></div>
+  <div class="zoom" id="zt"><div class="bar">~/atlas-api<div class="sw"><b class="t1">chat</b><b class="t2">claude</b></div></div>
+    <div class="shots"><img class="tui" data-src="z-tty" alt=""><img class="claude" data-src="claude-full" alt=""></div></div>
+<div class="hint">Tap anything</div><div class="pop" id="pop"></div></div></div>
+</div>
+<div class="viewer" id="viewer"><div class="vbar"><span id="vt"></span>
+  <span class="vsw"><button data-v="tty" class="on">chat</button><button data-v="claude">claude</button></span>
+  <button class="vx" id="vx" aria-label="Close">×</button></div>
+  <div class="vscroll" id="vs"><img id="vimg" alt=""></div><div class="vhint" id="vh">Drag to see the whole screen</div></div>
+</template>
+<script>
+(() => {
+const IMGS = {"q-web": "/hero/q-web.webp", "q-tui2": "/hero/q-tui2.webp", "q-ios": "/hero/q-ios.webp", "web-full": "/hero/web-full.webp", "tty-full": "/hero/tty-full.webp", "claude-full": "/hero/claude-full.webp", "ios-full": "/hero/ios-full.webp", "z-web": "/hero/z-web.webp", "z-tty": "/hero/z-tty.webp", "secret-card": "/hero/secret-card.webp", "diff-full": "/hero/diff-full.webp", "diff-card": "/hero/diff-card.webp"};
+const host = document.getElementById("hero");
+const desk = host.clientWidth >= 860;
+const R = host.attachShadow({ mode: "open" });
+R.append(document.getElementById(desk ? "t-desk" : "t-phone").content.cloneNode(true));
+R.querySelectorAll("img[data-src]").forEach(i => i.src = IMGS[i.dataset.src]);
+const W = desk ? 1280 : 720;
+function scale() { R.getElementById("scale").style.zoom = host.clientWidth / W; }
+addEventListener("resize", scale); scale();
+const PARAM = "hero";
+if (desk) (function (R) { 
+const scenes = [
+  { name: "Apps", ms: 3400, text: "The web app, the iPhone app and the terminal all reach your worker, with managers and their teams in one tree." },
+  { name: "Terminal", ms: 4000, text: "In the terminal, switch between the chat and Claude Code itself." },
+  { name: "Machines", ms: 3600, text: "Add your laptop. Each machine runs Claude and Codex agents with its own logins." },
+  { name: "Coordinator", ms: 4000, text: "A coordinator sits over your workers and shares your Claude and git credentials with them." },
+  { name: "Routing", ms: 4200, text: "Each request goes to the agent it's for, on the machine it runs on." },
+  { name: "Teams", ms: 4600, text: "Ask for a team, and a manager agent takes over: it splits the work across its agents and reports back." },
+  { name: "Passwords", ms: 5000, text: "An agent asks for a password. You approve it on your phone, and it goes to that one command." },
+  { name: "Schedules", ms: 6200, text: "Schedules start agents on time, and tasks go to the agent you pick." },
+  { name: "Changes", ms: 5000, text: "Review what an agent changed, mark a line, and your note goes back to it." },
+  { name: "Provisioning", ms: 3600, text: "Make new workers as VMs or micro VMs on a machine. Each joins the coordinator by itself." },
+  { name: "Sandboxes", ms: 3600, text: "A sandbox walls a project off on a worker, with its own agents." },
+  { name: "Sharing", ms: 4000, text: "Share a sandbox project with people and work in it together." },
+];
+const stage = R.getElementById("stage"), bars = R.getElementById("bars");
+const ticks = scenes.map(s => { const i = document.createElement("i"); i.style.setProperty("--dur", s.ms + "ms"); bars.append(i); return i; });
+let later = [];
+const R_ = id => R.getElementById(id);
+const at = (ms, f) => later.push(setTimeout(f, ms));
+// Round the right-angle corners of each chip's route so it glides through turns.
+R.querySelectorAll(".msg").forEach(m => {
+  const d = (m.style.offsetPath.match(/path\("?'?([^'")]+)/) || [])[1];
+  if (!d || /[CQAL]/.test(d)) return;
+  const pts = []; let x = 0, y = 0;
+  for (const t of d.matchAll(/([MHV])\s*([-\d.]+)(?:\s+([-\d.]+))?/g)) {
+    if (t[1] === "M") { x = +t[2]; y = +t[3]; } else if (t[1] === "H") x = +t[2]; else y = +t[2];
+    const p = pts[pts.length - 1]; if (!p || p[0] !== x || p[1] !== y) pts.push([x, y]);
+  }
+  for (let i = pts.length - 2; i > 0; i--) {
+    const [a, b, c] = [pts[i - 1], pts[i], pts[i + 1]];
+    if ((a[0] === b[0] && b[0] === c[0]) || (a[1] === b[1] && b[1] === c[1])) pts.splice(i, 1);
+  }
+  const toward = (p, q, r) => { const l = Math.hypot(q[0] - p[0], q[1] - p[1]); return [p[0] + (q[0] - p[0]) * r / l, p[1] + (q[1] - p[1]) * r / l]; };
+  let out = `M${pts[0][0]} ${pts[0][1]}`;
+  for (let i = 1; i < pts.length - 1; i++) {
+    const [a, b, c] = [pts[i - 1], pts[i], pts[i + 1]];
+    const r = Math.min(22, Math.hypot(b[0] - a[0], b[1] - a[1]) / 2, Math.hypot(c[0] - b[0], c[1] - b[1]) / 2);
+    const p1 = toward(b, a, r), p2 = toward(b, c, r);
+    out += `L${p1[0]} ${p1[1]}Q${b[0]} ${b[1]} ${p2[0]} ${p2[1]}`;
+  }
+  const z = pts[pts.length - 1]; out += `L${z[0]} ${z[1]}`;
+  m.style.offsetPath = `path('${out}')`;
+});
+
+function go(i) {
+  cur = i;
+  later.forEach(clearTimeout); later = [];
+  stage.className = "stage " + scenes.slice(0, i + 1).map((_, k) => "s" + k).join(" ");
+  R.querySelectorAll(".msg").forEach(m => m.classList.remove("go"));
+  R.querySelectorAll(".row").forEach(r => r.classList.remove("hit"));
+  ticks.forEach((t, k) => t.className = k < i ? "done" : "");
+  void ticks[i].offsetWidth; ticks[i].className = "on";
+  R.getElementById("chap").textContent = scenes[i].name;
+  R.getElementById("text").textContent = scenes[i].text;
+  if (i === 1) { at(1200, () => stage.classList.add("claude")); at(3000, () => stage.classList.remove("claude")); }
+  if (i === 4) {
+    at(200, () => R.getElementById("m1").classList.add("go")); at(2150, () => R.getElementById("r-auth").classList.add("hit"));
+    at(1300, () => R.getElementById("m2").classList.add("go")); at(3250, () => R.getElementById("r-checkout").classList.add("hit"));
+  }
+  const G = id => R_(id).classList.add("go"), C = c => stage.classList.add(c), U = c => stage.classList.remove(c);
+  if (i === 5) { at(100, () => G("m-team")); at(2300, () => C("team5")); at(2700, () => R_("r-lead").classList.add("hit")); }
+  if (i === 6) { at(100, () => G("m-secret")); at(1500, () => C("fs")); at(3400, () => U("fs")); at(3500, () => G("m-key")); at(4400, () => R_("r-auth").classList.add("hit")); }
+  if (i === 7) { at(1500, () => C("fire7")); at(1900, () => R_("r-sched").classList.add("hit")); at(2600, () => G("m-task")); at(4600, () => C("task7")); }
+  if (i === 8) { C("rdy8"); at(200, () => G("m-diff")); at(1600, () => C("fd")); at(3400, () => U("fd")); at(3500, () => G("m-mark")); at(4500, () => { U("rdy8"); R_("r-checkout").classList.add("hit"); }); }
+  at(scenes[i].ms, () => go((i + 1) % scenes.length));
+}
+const pulses = R.getElementById("pulses"), origins = [[220, 262], [630, 256], [1156, 265]];
+let n = 0, cur = 0;
+function spawn(d, len) {
+  const p = document.createElement("span");
+  p.className = "pulse"; p.style.offsetPath = `path('${d}')`;
+  pulses.append(p);
+  p.animate([{ offsetDistance: "0%" }, { offsetDistance: "100%" }], { duration: len / 0.2, easing: "linear" }).onfinish = () => p.remove();
+}
+function tick() {
+  n++;
+  const coord = cur >= 3, [ox, oy] = origins[n % 3];
+  if (!coord) {
+    const ms = cur >= 2 ? [420, 860] : [420], mx = ms[(n >> 1) % ms.length];
+    spawn(`M${ox} ${oy}V290H${mx}V446`, (290 - oy) + Math.abs(mx - ox) + 156);
+  } else if (n % 2 === 0) spawn(`M${ox} ${oy}V290H640V312`, (290 - oy) + Math.abs(640 - ox) + 22);
+  else if (cur >= 9 && n % 3 === 0) spawn("M490 358H152V446", 338 + 88);
+  else { const mx = [420, 860][(n >> 1) % 2]; spawn(`M640 404V424H${mx}V446`, 20 + 220 + 22); }
+  setTimeout(tick, 300 + (n * 137) % 260);
+}
+tick();
+
+
+function pause() { later.forEach(clearTimeout); later = []; R.getElementById("stage").classList.add("paused"); }
+function resume() { go(cur); }
+
+const peek = R.getElementById("peek");
+let pinned = false, flip;
+function open(k) {
+  peek.dataset.k = k; peek.classList.add("on"); peek.classList.remove("claude"); pause();
+  clearInterval(flip);
+  if (k === "term") flip = setInterval(() => peek.classList.toggle("claude"), 2600);
+}
+function close() { if (pinned) return; peek.classList.remove("on", "claude"); clearInterval(flip); resume(); }
+for (const k of ["web", "term", "phone"]) {
+  const el = R.getElementById(k);
+  el.addEventListener("mouseenter", () => open(k));
+  el.addEventListener("mouseleave", close);
+  el.addEventListener("click", () => { pinned = true; peek.classList.add("pinned"); R.getElementById("pknote").textContent = "Click anywhere to close"; open(k); });
+}
+peek.addEventListener("click", () => { pinned = false; peek.classList.remove("pinned"); R.getElementById("pknote").textContent = "Move away to keep playing · click to keep it open"; close(); });
+const TIPS = {"coord": ["Coordinator", "Runs on an always-on host you pick. It links your workers and your apps, sends each request to the worker its agent runs on, and holds the shared credentials."], "desk": ["Worker", "Any Linux or macOS machine running Vendetta. Its agents work on your files there, in its own terminals."], "laptop": ["Worker", "Your laptop joins like any other machine. Its agents keep running while you answer them from the phone or the web."], "own": ["This machine's logins", "Without a coordinator, each worker's agents use the Claude, Codex and git logins on that machine."], "cred": ["Shared credentials", "Your Claude login and git logins live only on the coordinator's host. Every worker and sandbox uses them through two plugins, the Claude proxy and the git proxy, and keeps no copy."], "claude": ["Claude \u00b7 Claude proxy plugin", "Agents on every worker and in every sandbox use your one Claude subscription through it. Only the coordinator's host holds and refreshes the login."], "git": ["Git \u00b7 git proxy plugin", "Agents push and pull through it. The token is added on the coordinator's host, so none is ever inside a worker or a sandbox."], "codex": ["Codex", "Codex agents sign in with each worker's own Codex login."], "lead": ["Manager agent", "Leads a team: it gives each agent its part, hears when they finish or get stuck, and reports to you. Ask any agent, or the Master, for a team."], "vault": ["Proton Pass \u00b7 password manager plugin", "Serves your vaults to this worker. An agent asks for an item, you approve it once, for the session, or always, and the value reaches only that command: never a chat, a screen, or a log. Other password managers plug in the same way."], "sched": ["Schedule", "Runs at a time you set or on a cron. Each run starts an agent, or prompts one that already runs; here, the daily issue triage."], "task": ["Task", "A to-do in one of your projects. Send it to an agent and it gets to work on it; this one came from the web app."], "agent-claude": ["Claude Code agent", "Vendetta follows its state, questions and approvals, so you can answer it from the web, your phone or the terminal."], "agent-codex": ["Codex agent", "Followed the same way as Claude Code. It signs in with its worker's own Codex login."], "vm": ["VM \u00b7 provisioned worker", "A full VM a worker makes on its own machine with one command. It joins the coordinator by itself and runs agents and sandboxes."], "microvm": ["micro VM \u00b7 provisioned worker", "Starts in seconds and runs agents. Made and joined the same way, and cheap to throw away."], "sandbox": ["Sandbox", "A project's agents run in a container on a private clone, never your checkout. They reach Claude and git through the proxies, so no token is inside."], "ana": ["Shared with Ana", "Ana works in this sandbox project from her own Vendetta: she reads, prompts, answers and starts its agents. Stopping and deleting stay with you."], "boris": ["Shared with Boris", "People you share with get the whole sandbox project. Your machines, your other projects and your credentials stay yours."]};const COORD = "s3", SW = 1280, SH = 800;
+const pop = R.getElementById("pop"), stg = R.getElementById("stage");
+let popOn = null;
+const tipKey = el => el.closest(".key") && !stg.classList.contains(COORD) ? "own" : el.dataset.tip === "keys" ? "cred" : el.dataset.tip;
+function showPop(el, px, py) {
+  const [t, b] = TIPS[tipKey(el)];
+  pop.innerHTML = `<b>${t}</b>${b}`;
+  const s = stg.getBoundingClientRect(), k = s.width / SW, w = pop.offsetWidth, h = pop.offsetHeight;
+  const x = (px - s.left) / k, y = (py - s.top) / k, gap = SW > 1000 ? 14 : 26;
+  const left = Math.max(10, Math.min(x - w / 2, SW - w - 10));
+  const up = y + gap + h > SH - 10;
+  pop.classList.toggle("up", up);
+  pop.style.left = left + "px";
+  pop.style.top = (up ? y - gap - h : y + gap) + "px";
+  pop.style.setProperty("--cx", Math.max(18, Math.min(x - left, w - 18)) + "px");
+  pop.classList.add("on"); popOn = el; pause();
+}
+function hidePop() { if (!popOn) return; pop.classList.remove("on"); popOn = null; resume(); }
+const tipAt = e => { const el = e.target.closest("[data-tip]"); return el && getComputedStyle(el).opacity !== "0" ? el : null; };
+
+stg.addEventListener("mousemove", e => {
+  const el = tipAt(e);
+  if (el && el !== popOn) showPop(el, e.clientX, e.clientY);
+  else if (!el && popOn) hidePop();
+});
+stg.addEventListener("mouseleave", hidePop);
+
+for (const el of R.querySelectorAll('.label, #coord, .machine .screen, .vm, #sb, .key, .person, .vault, .sbadge')) {
+  const h = document.createElement("span"); h.className = "hot"; el.append(h);
+}
+stg.addEventListener("click", e => { if (cur === 1 && !e.target.closest("#term")) go(2); });
+
+go(+(new URLSearchParams(location.search).get(PARAM) ?? 0));
+ })(R);
+else (function (R) { 
+const scenes = [
+  { name: "Apps", ms: 3000, text: "Web, iPhone and terminal all reach your machine." },
+  { name: "Web", ms: 3200, text: "On the web, every agent with its team, and its chat beside it." },
+  { name: "iPhone", ms: 3400, text: "On your iPhone, managers with their teams, and what needs you first." },
+  { name: "Terminal", ms: 5600, text: "In the terminal, your agents beside their chat, or Claude Code itself." },
+  { name: "Machines", ms: 3400, text: "Add your laptop. Each machine runs Claude and Codex with its own logins." },
+  { name: "Coordinator", ms: 3800, text: "A coordinator runs your machines and shares your Claude and git credentials." },
+  { name: "Routing", ms: 4200, text: "Each request goes to the right agent on the right machine." },
+  { name: "Teams", ms: 4600, text: "Ask for a team. A manager agent splits the work and reports back." },
+  { name: "Passwords", ms: 5000, text: "An agent asks for a password. You approve on your phone; it goes to that one command." },
+  { name: "Schedules", ms: 6200, text: "Schedules start agents on time. Tasks go to the agent you pick." },
+  { name: "Changes", ms: 5200, text: "Review an agent's changes, mark a line, and the note goes back to it." },
+  { name: "Provisioning", ms: 3400, text: "Make new workers as VMs or micro VMs. Each joins the coordinator." },
+  { name: "Sandboxes", ms: 3400, text: "A sandbox walls a project off on a worker, with its own agents." },
+  { name: "Sharing", ms: 3800, text: "Share a sandbox project with people and work in it together." },
+];
+const stage = R.getElementById("stage"), bars = R.getElementById("bars"), pulses = R.getElementById("pulses");
+const ticks = scenes.map(s => { const i = document.createElement("i"); i.style.setProperty("--dur", s.ms + "ms"); bars.append(i); return i; });
+let later = [], cur = 0;
+const at = (ms, f) => later.push(setTimeout(f, ms));
+// Round the right-angle corners of each chip's route so it glides through turns.
+R.querySelectorAll(".msg").forEach(m => {
+  const d = (m.style.offsetPath.match(/path\("?'?([^'")]+)/) || [])[1];
+  if (!d || /[CQAL]/.test(d)) return;
+  const pts = []; let x = 0, y = 0;
+  for (const t of d.matchAll(/([MHV])\s*([-\d.]+)(?:\s+([-\d.]+))?/g)) {
+    if (t[1] === "M") { x = +t[2]; y = +t[3]; } else if (t[1] === "H") x = +t[2]; else y = +t[2];
+    const p = pts[pts.length - 1]; if (!p || p[0] !== x || p[1] !== y) pts.push([x, y]);
+  }
+  for (let i = pts.length - 2; i > 0; i--) {
+    const [a, b, c] = [pts[i - 1], pts[i], pts[i + 1]];
+    if ((a[0] === b[0] && b[0] === c[0]) || (a[1] === b[1] && b[1] === c[1])) pts.splice(i, 1);
+  }
+  const toward = (p, q, r) => { const l = Math.hypot(q[0] - p[0], q[1] - p[1]); return [p[0] + (q[0] - p[0]) * r / l, p[1] + (q[1] - p[1]) * r / l]; };
+  let out = `M${pts[0][0]} ${pts[0][1]}`;
+  for (let i = 1; i < pts.length - 1; i++) {
+    const [a, b, c] = [pts[i - 1], pts[i], pts[i + 1]];
+    const r = Math.min(36, Math.hypot(b[0] - a[0], b[1] - a[1]) / 2, Math.hypot(c[0] - b[0], c[1] - b[1]) / 2);
+    const p1 = toward(b, a, r), p2 = toward(b, c, r);
+    out += `L${p1[0]} ${p1[1]}Q${b[0]} ${b[1]} ${p2[0]} ${p2[1]}`;
+  }
+  const z = pts[pts.length - 1]; out += `L${z[0]} ${z[1]}`;
+  m.style.offsetPath = `path('${out}')`;
+});
+
+function go(i) {
+  later.forEach(clearTimeout); later = []; cur = i;
+  stage.className = "stage " + scenes.slice(0, i + 1).map((_, k) => "s" + k).join(" ");
+  stage.dataset.cur = i;
+  R.querySelectorAll(".msg").forEach(m => m.classList.remove("go"));
+  R.querySelectorAll(".row").forEach(r => r.classList.remove("hit"));
+  ticks.forEach((t, k) => t.className = k < i ? "done" : "");
+  void ticks[i].offsetWidth; ticks[i].className = "on";
+  R.getElementById("chap").textContent = scenes[i].name;
+  R.getElementById("text").textContent = scenes[i].text;
+  if (i === 3) { at(1300, () => stage.classList.add("tight")); at(3300, () => stage.classList.add("claude")); at(5200, () => stage.classList.remove("claude", "tight")); }
+  if (i === 6) {
+    at(200, () => R.getElementById("m1").classList.add("go")); at(2250, () => R.getElementById("r-auth").classList.add("hit"));
+    at(1400, () => R.getElementById("m2").classList.add("go")); at(3450, () => R.getElementById("r-checkout").classList.add("hit"));
+  }
+  const G = id => R.getElementById(id).classList.add("go"), C = c => stage.classList.add(c), U = c => stage.classList.remove(c);
+  if (i === 7) { at(100, () => G("m-team")); at(2300, () => C("team7")); at(2700, () => R.getElementById("r-lead").classList.add("hit")); }
+  if (i === 8) { at(100, () => G("m-secret")); at(1500, () => C("zs")); at(3400, () => U("zs")); at(3500, () => G("m-key")); at(4400, () => R.getElementById("r-auth").classList.add("hit")); }
+  if (i === 9) { at(1500, () => C("fire9")); at(1900, () => R.getElementById("r-sched").classList.add("hit")); at(2600, () => G("m-task")); at(4600, () => C("task9")); }
+  if (i === 10) { C("rdy10"); at(200, () => G("m-diff")); at(1600, () => C("zd")); at(3500, () => U("zd")); at(3600, () => G("m-mark")); at(4700, () => { U("rdy10"); R.getElementById("r-checkout").classList.add("hit"); }); }
+  at(scenes[i].ms, () => go((i + 1) % scenes.length));
+}
+
+// A steady stream of dots: each leaves its origin on its own beat and runs the whole way
+// to where it is going. With a coordinator, dots end in it, and it sends its own on to the machines.
+const origins = [[128, 434], [360, 452], [592, 434]];
+let n = 0;
+function spawn(d, len) {
+  const p = document.createElement("span");
+  p.className = "pulse"; p.style.offsetPath = `path('${d}')`;
+  pulses.append(p);
+  p.animate([{ offsetDistance: "0%" }, { offsetDistance: "100%" }], { duration: len / 0.24, easing: "linear" }).onfinish = () => p.remove();
+}
+function tick() {
+  n++;
+  const coord = cur >= 5;
+  const [ox, oy] = origins[n % 3];
+  if (!coord) {
+    const ms = cur >= 4 ? [185, 535] : [185], mx = ms[(n >> 1) % ms.length];
+    spawn(`M${ox} ${oy}V500H${mx}V746`, (500 - oy) + Math.abs(mx - ox) + 246);
+  } else if (n % 2 === 0) {
+    spawn(`M${ox} ${oy}V500H360V560`, (500 - oy) + Math.abs(360 - ox) + 60);
+  } else if (cur >= 11 && n % 3 === 0) {
+    spawn("M150 619H15V1050H30", 135 + 431 + 15);
+  } else {
+    const mx = [185, 535][(n >> 1) % 2];
+    spawn(`M360 678V712H${mx}V746`, 34 + 175 + 34);
+  }
+  setTimeout(tick, 280 + (n * 137) % 240);
+}
+tick();
+
+
+function pause() { later.forEach(clearTimeout); later = []; R.getElementById("stage").classList.add("paused"); }
+function resume() { go(cur); }
+
+const IM = {
+  web: [IMGS["web-full"], "1500px", "Web app"],
+  phone: [IMGS["ios-full"], "100%", "iPhone app"],
+  tty: [IMGS["tty-full"], "1700px", "Terminal"],
+  claude: [IMGS["claude-full"], "900px", "Terminal"],
+};
+const V = R.getElementById("viewer"), vimg = R.getElementById("vimg"), vs = R.getElementById("vs"), vh = R.getElementById("vh");
+function show(k) {
+  const [src, w, t] = IM[k];
+  vimg.src = src; vimg.style.width = w; R.getElementById("vt").textContent = t; vs.scrollTo(0, 0);
+  R.querySelectorAll(".vsw button").forEach(b => b.classList.toggle("on", b.dataset.v === k));
+  vh.style.opacity = k === "phone" ? 0 : 1; setTimeout(() => vh.style.opacity = 0, 2600);
+}
+function openV(k) { V.className = "viewer on" + (k === "tty" ? " tty" : ""); show(k); pause(); }
+R.getElementById("vx").addEventListener("click", () => { V.className = "viewer"; resume(); });
+R.querySelectorAll(".vsw button").forEach(b => b.addEventListener("click", () => show(b.dataset.v)));
+for (const [id, k] of [["c-web", "web"], ["c-phone", "phone"], ["c-tty", "tty"], ["zw", "web"], ["zp", "phone"], ["zt", "tty"]])
+  R.getElementById(id).addEventListener("click", () => openV(k));
+const TIPS = {"coord": ["Coordinator", "Runs on an always-on host you pick. It links your workers and your apps, sends each request to the worker its agent runs on, and holds the shared credentials."], "desk": ["Worker", "Any Linux or macOS machine running Vendetta. Its agents work on your files there, in its own terminals."], "laptop": ["Worker", "Your laptop joins like any other machine. Its agents keep running while you answer them from the phone or the web."], "own": ["This machine's logins", "Without a coordinator, each worker's agents use the Claude, Codex and git logins on that machine."], "cred": ["Shared credentials", "Your Claude login and git logins live only on the coordinator's host. Every worker and sandbox uses them through two plugins, the Claude proxy and the git proxy, and keeps no copy."], "claude": ["Claude \u00b7 Claude proxy plugin", "Agents on every worker and in every sandbox use your one Claude subscription through it. Only the coordinator's host holds and refreshes the login."], "git": ["Git \u00b7 git proxy plugin", "Agents push and pull through it. The token is added on the coordinator's host, so none is ever inside a worker or a sandbox."], "codex": ["Codex", "Codex agents sign in with each worker's own Codex login."], "lead": ["Manager agent", "Leads a team: it gives each agent its part, hears when they finish or get stuck, and reports to you. Ask any agent, or the Master, for a team."], "vault": ["Proton Pass \u00b7 password manager plugin", "Serves your vaults to this worker. An agent asks for an item, you approve it once, for the session, or always, and the value reaches only that command: never a chat, a screen, or a log. Other password managers plug in the same way."], "sched": ["Schedule", "Runs at a time you set or on a cron. Each run starts an agent, or prompts one that already runs; here, the daily issue triage."], "task": ["Task", "A to-do in one of your projects. Send it to an agent and it gets to work on it; this one came from the web app."], "agent-claude": ["Claude Code agent", "Vendetta follows its state, questions and approvals, so you can answer it from the web, your phone or the terminal."], "agent-codex": ["Codex agent", "Followed the same way as Claude Code. It signs in with its worker's own Codex login."], "vm": ["VM \u00b7 provisioned worker", "A full VM a worker makes on its own machine with one command. It joins the coordinator by itself and runs agents and sandboxes."], "microvm": ["micro VM \u00b7 provisioned worker", "Starts in seconds and runs agents. Made and joined the same way, and cheap to throw away."], "sandbox": ["Sandbox", "A project's agents run in a container on a private clone, never your checkout. They reach Claude and git through the proxies, so no token is inside."], "ana": ["Shared with Ana", "Ana works in this sandbox project from her own Vendetta: she reads, prompts, answers and starts its agents. Stopping and deleting stay with you."], "boris": ["Shared with Boris", "People you share with get the whole sandbox project. Your machines, your other projects and your credentials stay yours."]};const COORD = "s5", SW = 720, SH = 1280;
+const pop = R.getElementById("pop"), stg = R.getElementById("stage");
+let popOn = null;
+const tipKey = el => el.closest(".key") && !stg.classList.contains(COORD) ? "own" : el.dataset.tip === "keys" ? "cred" : el.dataset.tip;
+function showPop(el, px, py) {
+  const [t, b] = TIPS[tipKey(el)];
+  pop.innerHTML = `<b>${t}</b>${b}`;
+  const s = stg.getBoundingClientRect(), k = s.width / SW, w = pop.offsetWidth, h = pop.offsetHeight;
+  const x = (px - s.left) / k, y = (py - s.top) / k, gap = SW > 1000 ? 14 : 26;
+  const left = Math.max(10, Math.min(x - w / 2, SW - w - 10));
+  const up = y + gap + h > SH - 10;
+  pop.classList.toggle("up", up);
+  pop.style.left = left + "px";
+  pop.style.top = (up ? y - gap - h : y + gap) + "px";
+  pop.style.setProperty("--cx", Math.max(18, Math.min(x - left, w - 18)) + "px");
+  pop.classList.add("on"); popOn = el; pause();
+}
+function hidePop() { if (!popOn) return; pop.classList.remove("on"); popOn = null; resume(); }
+const tipAt = e => { const el = e.target.closest("[data-tip]"); return el && getComputedStyle(el).opacity !== "0" ? el : null; };
+
+stg.addEventListener("click", e => {
+  const el = tipAt(e);
+  if (popOn && (!el || el === popOn)) { e.stopPropagation(); hidePop(); return; }
+  if (el) { e.stopPropagation(); showPop(el, e.clientX, e.clientY); }
+}, true);
+
+for (const el of R.querySelectorAll('.client .dev, #coord, .machine .screen, .vm, #sb, .key, .person .av, .vault, .sbadge')) {
+  const h = document.createElement("span"); h.className = "hot"; el.append(h);
+}
+const skipper = document.createElement("div"); skipper.className = "skip"; skipper.textContent = "Tap outside to skip"; stg.append(skipper);
+R.querySelector(".scrim").addEventListener("click", e => { e.stopPropagation(); go(cur + 1); });
+
+go(+(new URLSearchParams(location.search).get(PARAM) ?? 0));
+ })(R);
+})();
+</script>
