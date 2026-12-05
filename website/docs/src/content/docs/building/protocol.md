@@ -2,7 +2,7 @@
 title: "Control protocol"
 description: "The reference for the notification worker's control socket, the only way plugins reach Vendetta."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/protocol.md"
-lastUpdated: 2026-12-05
+lastUpdated: 2026-12-06
 lead: false
 ---
 
@@ -1527,7 +1527,7 @@ The provider:
 | `start` | hub | `{call, brain, transports, max_seconds, language?}` → `{transport: {kind, ...}, expires_ms}`: the first kind in the client's order it serves. | 15 s |
 | `client` | hub | `{call, event}` → `{}`: the device's `voice_provider` event. | 1 s |
 | `say` | brain | `{call, turn, text, final?}` → `{}`, `{stale: true}` (a newer turn took over), or `{cut: true}` (the turn's bound closed it). | 1 s |
-| `speak` | brain | `{call}` → `{}`: the brain wants the floor; the provider then calls its `turn` with `kind: "floor"`. | 1 s |
+| `speak` | brain | `{call, continue?}` → `{}`: the brain wants the floor; the provider then calls its `turn` with `kind: "floor"`. `continue`: the floor goes on with an answer cut at `max_ms`, so the provider asks for it as soon as the last piece has played; a `speak` with it while a floor is asked marks that ask. | 1 s |
 | `stop` | hub | `{call, reason}` → `{}`. | 2 s |
 
 The brain:
