@@ -844,6 +844,35 @@ listen = "{relay_socket}"
                  'the held agent to leave list_agents', timeout=60)
             print('PASS an agent still unknown when create\'s wait ends gets its first message once it takes input')
 
+            # A manager still unknown then has its brief held the same way (#250).
+            (scratch / 'policy-hold').write_text(str(time.time() + 45))
+            lead = owner.call('create_agent', {'project': name, 'provider': 'claude', 'cwd': str(repo),
+                                               'manager': True, 'task': 'held manager task'}, timeout=240)
+            assert lead.get('brief_held') is True and 'briefed' not in lead, lead
+
+            def briefed():
+                listed = next((a for a in sandbox_agents(client) if a['process_key'] == lead['process_key']), None)
+                if not listed or listed['state'] != 'idle':
+                    return None
+                history = client.call('read_agent_history', {'id': listed['id']})['messages']
+                told = [m for m in history if 'held manager task' in m['text']]
+                replied = any(not m['owner'] and 'SYNTHETIC REPLY' in m['text'] for m in history)
+                return told and replied and (listed, told)
+
+            def unbriefed():
+                listed = next((a for a in sandbox_agents(client) if a['process_key'] == lead['process_key']), None)
+                if not listed:
+                    return f'the held brief\'s reply: {lead["process_key"]} not listed'
+                history = client.call('read_agent_history', {'id': listed['id']})['messages']
+                return (f'the held brief\'s reply: state {listed["state"]}, history '
+                        f'{[(m["owner"], m["text"][:60]) for m in history]}')
+            listed, told = wait(briefed, unbriefed, timeout=150)
+            assert len(told) == 1, told
+            run([*inside, 'kill', '-KILL', str(listed['sandbox']['pid'])])
+            wait(lambda: not any(a['process_key'] == lead['process_key'] for a in owner.call('list_agents')['agents']),
+                 'the held manager to leave list_agents', timeout=60)
+            print('PASS a manager still unknown when create\'s wait ends gets its brief once it takes input')
+
             screen = owner.call('screen', {'id': next(a['id'] for a in sandbox_agents(owner)
                                                       if a['process_key'] == agent['process_key'])})
             assert screen['rows'] > 0 and screen['lines'], screen
