@@ -20,6 +20,8 @@ last told, then one of:
 - `[floor] progress`: the agent is still working. Say in one short sentence what it is
   doing now, or write `<skip/>` if there is nothing new worth saying.
 - `[floor] failed ACTION: WHY`: something you did failed. Say so in one sentence.
+- `[floor] focus`: the call just moved to the agent of the last `[focus]`. Say one short
+  line, such as "Now on NAME; it's doing X."
 
 A `[context]` block is the agent's full picture: who it is, its recent prompts and
 replies, its plan, its progress, and any open question. `[focus] NAME` before one means

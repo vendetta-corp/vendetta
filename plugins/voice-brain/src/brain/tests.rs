@@ -563,8 +563,17 @@ fn a_focus_tag_moves_the_hub_then_tells_the_model_once_it_stops_speaking() {
     .unwrap();
     std::thread::sleep(Duration::from_millis(100));
     assert_eq!(test.turns.lock().unwrap().len(), 3);
+    // It says one short line about the switch on the next floor.
+    test.answer(test.last_turn().0, &["<skip/>"]);
+    test.brain.tick();
+    wait(|| !test.stand.called("prov.speak").is_empty());
+    test.floor(2);
+    let (id, message) = test.last_turn();
+    assert!(message.ends_with("[floor] focus"), "{message}");
+    test.answer(id, &["Now on docs-site; it is idle."]);
+    assert_eq!(test.said(2).0, "Now on docs-site; it is idle.");
     // "Master" names the Master, whose key goes to the hub as null.
-    test.owner(2, "Now the Master.");
+    test.owner(3, "Now the Master.");
     let (id, _) = test.last_turn();
     test.answer(id, &["<focus>the Master</focus>"]);
     wait(|| test.stand.called("voice.focus").len() == 2);

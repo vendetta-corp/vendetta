@@ -637,6 +637,7 @@ impl Brain {
         open.view = view;
         open.read_at = Some(Instant::now());
         open.floor.refocus();
+        open.floor.push(Item::Focus);
         open.running_since = None;
         open.progress_at = None;
         open.primed = None;
