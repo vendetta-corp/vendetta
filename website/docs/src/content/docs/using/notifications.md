@@ -2,7 +2,7 @@
 title: "Notifications"
 description: "The notification worker alerts you when an agent finishes a turn, asks a question, requests approval, or fails."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/notifications.md"
-lastUpdated: 2026-12-03
+lastUpdated: 2026-12-06
 lead: false
 ---
 
@@ -27,7 +27,7 @@ label = ""            # optional host name shown in each alert
 
 ```sh
 vendetta notify start   # detached; repeated starts are harmless
-vendetta notify status
+vendetta notify status  # also says when an install replaced the binary it runs
 vendetta notify test    # send a test to every destination; needs the worker
 vendetta notify stop
 vendetta notify run     # foreground, for a service manager
