@@ -1497,7 +1497,7 @@ before = ["itest"]
 [[test]]
 run = "python3 tests/voice_brain.py"
 note = "The voice brain on an owned worker: context, say, send as Voice, stop, a failed answer, focus, the floor on finish, close."
-paths = ["plugins/voice-brain/**", "crates/harness/src/**talk*", "plugins/harness-claude/src/talk.rs", "crates/harness/examples/harness-echo.rs", "tests/voice_brain.py"]
+paths = ["plugins/voice-brain/**", "plugins/harness-claude/src/talk.rs", "crates/harness/examples/harness-echo.rs", "tests/voice_brain.py"]
 before = ["itest", "harness-echo"]
 
 [[test]]

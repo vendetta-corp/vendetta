@@ -91,7 +91,8 @@ impl Floor {
             .retain(|item| matches!(item, Item::Continue(_) | Item::Failed(_)));
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
+    #[cfg(test)]
+    fn is_empty(&self) -> bool {
         self.items.is_empty()
     }
 }
