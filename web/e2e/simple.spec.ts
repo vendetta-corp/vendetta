@@ -1,4 +1,4 @@
-import { test, recordId } from "./helpers";
+import { test, recordId, online } from "./helpers";
 // Simple mode, the default on every device: chats by project, a project and a first message
 // for a new agent, and none of models, managers, history, the overview, tasks, or schedules.
 // At iPhone size in Chrome and WebKit, and on a desktop.
@@ -19,7 +19,7 @@ async function open(page: Page, route = "#/", setup: string[] = []) {
   await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
   await page.goto("/" + route);
   await page.reload();
-  await expect(page.locator(".link-dot.link-online")).toBeAttached();
+  await online(page);
 }
 
 async function shot(page: Page, name: string) {
@@ -209,7 +209,7 @@ for (const size of sizes) {
       const mark = chat.getByRole("status").filter({ hasText: "Interrupted" });
       await expect(mark).toHaveCount(1);
       await page.reload();
-      await expect(page.locator(".link-dot.link-online")).toBeAttached();
+      await online(page);
       await expect(page.getByRole("main", { name: "Web client parity" }).getByRole("status").filter({ hasText: "Interrupted" })).toHaveCount(1);
       await shot(page, "interrupted");
     });

@@ -1,6 +1,6 @@
 // The composer's photos: draft attachments kept on the device, @Photo N references, and editing a photo before it goes.
 import { type Page, expect } from "@playwright/test";
-import { MOCK, open, row, sentFrames, test } from "./helpers";
+import { MOCK, open, row, sentFrames, test, online } from "./helpers";
 
 const library = (page: Page) => page.locator("input[type=file][accept='image/*,video/*']:not([capture])");
 const files = (page: Page) => page.locator("input[type=file]:not([accept])");
@@ -46,7 +46,7 @@ test("a draft's attachments stay on the device until the message is sent", async
   // So does a reload, with the text typed beside it.
   await page.getByLabel("Message", { exact: true }).fill("Here it is");
   await page.reload();
-  await expect(page.locator(".link-dot.link-online")).toBeVisible({ timeout: 15_000 });
+  await online(page);
   await expect(tray(page)).toHaveCount(1);
   await expect.poll(() => traySizes(page)).toEqual(["40x30"]);
   await expect(page.getByLabel("Message", { exact: true })).toHaveText("Here it is");
@@ -55,7 +55,7 @@ test("a draft's attachments stay on the device until the message is sent", async
   await expect(page.locator(".message--owner .images .tile")).toHaveCount(1);
   await expect(tray(page)).toHaveCount(0);
   await page.reload();
-  await expect(page.locator(".link-dot.link-online")).toBeVisible({ timeout: 15_000 });
+  await online(page);
   await expect(page.locator(".message--owner .images .tile").last()).toBeVisible();
   await expect(tray(page)).toHaveCount(0);
   await expect(page.locator(".sidebar .row__draft")).toHaveCount(0);
@@ -76,7 +76,7 @@ test("removing a draft's last attachment forgets it", async ({ page }) => {
     };
   }))).toBe(0);
   await page.reload();
-  await expect(page.locator(".link-dot.link-online")).toBeVisible({ timeout: 15_000 });
+  await online(page);
   await expect(page.getByRole("main").getByLabel("Message", { exact: true })).toBeVisible();
   await page.waitForTimeout(300);
   await expect(tray(page)).toHaveCount(0);
@@ -212,7 +212,7 @@ test("an attached photo is drawn on, turned, and cropped before it goes, in its 
   await expect(page.getByRole("button", { name: "Edit a.jpg" })).toBeVisible();
   // The draft keeps the edited photo.
   await page.reload();
-  await expect(page.locator(".link-dot.link-online")).toBeVisible({ timeout: 15_000 });
+  await online(page);
   await expect.poll(() => traySizes(page)).toEqual([expect.stringMatching(/^1(4[5-9]|5[0-5])x(39\d|400)$/), "40x30"]);
 });
 

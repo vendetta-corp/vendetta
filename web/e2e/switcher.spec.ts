@@ -1,7 +1,7 @@
 // The chat switcher (Ctrl+K): projects listed and opened, the last visited first, and the chat
 // list showing where the app is: the shown chat's project and team unfolded, its row in view.
 import { type Page, expect } from "@playwright/test";
-import { open, row, test } from "./helpers";
+import { open, row, test, online } from "./helpers";
 
 const switcher = (page: Page) => page.getByRole("dialog", { name: "Jump to a chat" });
 const titles = (page: Page) => switcher(page).getByRole("option").locator(".switcher__title");
@@ -23,7 +23,7 @@ test("nothing typed lists the chat visited before first and the one shown now se
   // Visits outlive a reload.
   await page.reload();
   await expect(page.getByRole("main", { name: "Checkout copy" })).toBeVisible();
-  await expect(page.locator(".link-dot.link-online")).toBeAttached();
+  await online(page);
   await page.keyboard.press("Control+k");
   await expect(titles(page).nth(0)).toHaveText("Product photos");
   await expect(titles(page).nth(1)).toHaveText("Checkout copy");

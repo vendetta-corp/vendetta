@@ -1,6 +1,6 @@
 // A snapshot carries each chat's 20 newest messages: scrolling up loads older ones without moving what shows, and a reconnect fills what it missed.
 import { type Page, expect } from "@playwright/test";
-import { MOCK, open, test } from "./helpers";
+import { MOCK, open, test, online } from "./helpers";
 
 const older = async () => (await (await fetch(`${MOCK}/older`)).json()) as { topic?: string; before: string }[];
 const settled = (page: Page) => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
@@ -13,7 +13,7 @@ test("scrolling up to a long chat's top loads its older messages a page at a tim
   await fetch(`${MOCK}/window?n=20&delay=400`);
   // The plugin restarted with a long chat this browser never held.
   await fetch(`${MOCK}/restart?topic=t-long&add=120`);
-  await expect(page.locator(".link-dot.link-online")).toBeVisible({ timeout: 15_000 });
+  await online(page);
   await page.goto("/#/topic/t-long");
   const chat = page.getByRole("main", { name: "Long chat" });
   await expect(chat.getByText("While away 119.")).toBeVisible();

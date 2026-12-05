@@ -3,7 +3,7 @@
 // meters, sparklines, and tables, narrow columns left out on a phone, the single host open, and the
 // Overview's Hosts row and notices opening the page.
 import { type Page, expect } from "@playwright/test";
-import { MOCK, test } from "./helpers";
+import { MOCK, test, online } from "./helpers";
 
 /** Opens the app on fresh fixtures with the resources plugin on, its figures still unless `move`. */
 async function open(page: Page, route: string, query = "variant=full&move=0") {
@@ -13,7 +13,7 @@ async function open(page: Page, route: string, query = "variant=full&move=0") {
   await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
   await page.goto("/" + route);
   await page.reload();
-  await expect(page.locator(".link-dot.link-online")).toBeAttached({ timeout: 30_000 });
+  await online(page);
 }
 
 const resources = (page: Page) => page.getByRole("main", { name: "Resources" });

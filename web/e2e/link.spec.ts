@@ -14,8 +14,7 @@ async function open(page: Page, route = "#/") {
   await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
   await page.goto("/" + route);
   await page.reload();
-  // A fresh load fetches every module from the dev server and connects: give it time on a busy host.
-  await expect(page.locator(".link-dot.link-online")).toBeVisible({ timeout: 15_000 });
+  await online(page);
 }
 
 /** Makes the link go bad: `silent`, `refuse`, `deaf`, `drop`, or `clear`. */
@@ -105,7 +104,7 @@ test("a send whose link died after it went goes again once on the next, and asks
   await expect(first.locator(".failed-mark")).toContainText("Not confirmed", { timeout: 20_000 });
   await expect(mine(page, "Second thought").locator(".failed-mark")).toContainText("Not confirmed");
   // Nothing goes a third time on its own.
-  await expect(page.locator(".link-dot.link-online")).toBeVisible({ timeout: 15_000 });
+  await online(page);
   expect((await link("clear")).unread).toHaveLength(4);
   await first.locator(".failed-mark").click();
   const ask = page.getByRole("dialog", { name: "Send this again?" });

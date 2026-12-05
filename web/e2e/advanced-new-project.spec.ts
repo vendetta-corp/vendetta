@@ -1,4 +1,4 @@
-import { test } from "./helpers";
+import { test, online } from "./helpers";
 // A person who is not the admin, in Advanced, makes a project as easily as in Simple:
 // the home's ⋯ menu, the end of the home's list, and the end of New agent's projects.
 // At iPhone size in Chrome and WebKit, and on a desktop.
@@ -17,7 +17,7 @@ async function open(page: Page, setup: string[]) {
     localStorage.setItem("vendetta.simple", "false");
   });
   await page.reload();
-  await expect(page.locator(".link-dot.link-online")).toBeAttached();
+  await online(page);
 }
 
 const sizes = [

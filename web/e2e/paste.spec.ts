@@ -1,4 +1,4 @@
-import { test } from "./helpers";
+import { test, online } from "./helpers";
 // Pasting photos and files into a chat attaches them as picking them does.
 import { type Page, expect } from "@playwright/test";
 
@@ -10,7 +10,7 @@ async function open(page: Page, route = "#/topic/t4") {
   await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
   await page.goto("/" + route);
   await page.reload();
-  await expect(page.locator(".link-dot.link-online")).toBeVisible({ timeout: 15_000 });
+  await online(page);
 }
 
 type Piece = { kind: "png"; width: number; height: number; name?: string } | { kind: "file"; name: string; type: string; size: number };

@@ -1,4 +1,4 @@
-import { test } from "./helpers";
+import { test, online } from "./helpers";
 // The web client in a phone's browser, portrait: a fresh Vendetta with nothing in it,
 // dialogs as sheets that fit, fields Safari does not zoom into, and no sideways scroll.
 import { type Page, expect } from "@playwright/test";
@@ -15,7 +15,7 @@ async function open(page: Page, world: "reset" | "empty" = "reset", route = "#/"
   await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
   await page.goto("/" + route);
   await page.reload();
-  await expect(page.locator(".link-dot.link-online")).toBeAttached();
+  await online(page);
 }
 
 /** Requests of one type the page sends from now on. */

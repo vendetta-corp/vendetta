@@ -1,6 +1,6 @@
 // Scrolled up, the reader's place holds: nothing that arrives moves what shows. At the end, the chat follows.
 import { type Page, expect } from "@playwright/test";
-import { MOCK, open, test } from "./helpers";
+import { MOCK, open, test, online } from "./helpers";
 
 const item = (id: string, text: string, status: string) => ({ id, text, status });
 const plan = {
@@ -25,7 +25,7 @@ async function longChat(page: Page) {
   const activity = await live({ message: { topic: "t4", ts: Date.now() - 60_000, text: "Reproducing the flake first.", format: "progress" } });
   await fetch(`${MOCK}/state?topic=t4&state=running`);
   await page.reload();
-  await expect(page.locator(".link-dot.link-online")).toBeVisible({ timeout: 15_000 });
+  await online(page);
   const chat = page.getByRole("main", { name: "Checkout copy" });
   await expect(chat.getByText("Reproducing the flake first.")).toBeVisible();
   return { chat, ids, activity, scroller: chat.locator(".chat__scroll") };

@@ -1,4 +1,4 @@
-import { test } from "./helpers";
+import { test, online } from "./helpers";
 // A sandbox project with no agents is on home the moment it is ready, on a phone and a desktop.
 import { type Page, expect } from "@playwright/test";
 
@@ -10,7 +10,7 @@ async function open(page: Page) {
   await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
   await page.goto("/#/");
   await page.reload();
-  await expect(page.locator(".link-dot.link-online")).toBeAttached();
+  await online(page);
 }
 
 for (const size of [

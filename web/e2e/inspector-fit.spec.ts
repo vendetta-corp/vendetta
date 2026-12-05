@@ -1,7 +1,7 @@
 // The chat's inspector fits its column at every desktop width it shows at: a long
 // name ellipsized, its buttons and the status panel's within it, nothing past its edge.
 import { expect } from "@playwright/test";
-import { MOCK, open, test } from "./helpers";
+import { MOCK, open, test, online } from "./helpers";
 
 for (const width of [1280, 1440, 1600, 1920, 2200]) {
   test(`the inspector fits at ${width} pixels`, async ({ page }) => {
@@ -41,7 +41,7 @@ test("from 1280 pixels the inspector shows beside a chat, hides and shows again 
   // Hidden, the header offers the terminal itself again.
   await expect(head.getByRole("button", { name: "View terminal" })).toBeVisible();
   await page.reload();
-  await expect(page.locator(".link-dot.link-online")).toBeAttached({ timeout: 15_000 });
+  await online(page);
   await expect(head.getByRole("button", { name: "Show details" })).toBeVisible();
   await expect(inspector).toHaveCount(0);
   await head.getByRole("button", { name: "Show details" }).click();
