@@ -754,7 +754,7 @@ mod tests {
                 let (stream, _) = listener.accept().unwrap();
                 super::super::serve::prepare(&stream).unwrap();
                 let fd = std::os::fd::AsRawFd::as_raw_fd(&stream);
-                let mut socket = tungstenite::accept(stream).unwrap();
+                let mut socket = finish(tungstenite::accept(stream));
                 let result = drive(
                     &mut socket,
                     fd,
@@ -781,8 +781,10 @@ mod tests {
                 let stream = TcpStream::connect(address).unwrap();
                 crate::coordinator::serve::prepare(&stream).unwrap();
                 let fd = std::os::fd::AsRawFd::as_raw_fd(&stream);
-                let (mut socket, _) =
-                    tungstenite::client(format!("ws://{address}/v1/worker"), stream).unwrap();
+                let (mut socket, _) = finish(tungstenite::client(
+                    format!("ws://{address}/v1/worker"),
+                    stream,
+                ));
                 let result = drive(
                     &mut socket,
                     fd,
@@ -808,6 +810,24 @@ mod tests {
             got[1].load(Ordering::Relaxed),
             errors,
         )
+    }
+
+    /// A handshake to its end: `prepare`'s short read timeout can interrupt
+    /// it before the other side has written, as `serve::handshake` allows.
+    fn finish<R: tungstenite::handshake::HandshakeRole>(
+        mut attempt: Result<R::FinalResult, tungstenite::HandshakeError<R>>,
+    ) -> R::FinalResult {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            match attempt {
+                Ok(done) => return done,
+                Err(tungstenite::HandshakeError::Interrupted(middle)) => {
+                    assert!(Instant::now() < deadline, "the handshake took too long");
+                    attempt = middle.handshake();
+                }
+                Err(tungstenite::HandshakeError::Failure(error)) => panic!("handshake: {error}"),
+            }
+        }
     }
 
     #[test]
