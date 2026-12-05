@@ -2,12 +2,14 @@
 //! the helper the Claude Mod starts in each session (`bridge`); `install`
 //! installs the Mod (`install`); `check-links` checks a final reply's
 //! links for the Mod; `complete` answers one prompt headless as
-//! plain text; the rest is the harness SDK's `run`.
+//! plain text; `talk` is a voice call's model process; the rest is the
+//! harness SDK's `run`.
 
 mod bridge;
 mod complete;
 mod install;
 mod shared;
+mod talk;
 
 use std::process::ExitCode;
 
@@ -30,6 +32,7 @@ fn main() -> ExitCode {
             None => Err(anyhow::anyhow!("check-project takes a path")),
         },
         Some("complete") => complete::run(&std::env::args().skip(2).collect::<Vec<_>>()),
+        Some("talk") => talk::run(&std::env::args().skip(2).collect::<Vec<_>>()),
         // Served to the worker: the harness, and beside it the shared tools.
         None => {
             shared::start();

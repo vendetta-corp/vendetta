@@ -18,6 +18,8 @@ pub type Millis = i64;
 pub type Seq = u64;
 /// A message revision: from the hub's clock-based IDs, so below 2^53.
 pub type Rev = u64;
+/// A JSON object another party defines: a voice provider's transport and events.
+pub type JsonObject = serde_json::Map<String, serde_json::Value>;
 
 #[typeshare]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -2637,6 +2639,118 @@ pub struct Features {
     /// APNs (`[plugins.app.apns]` set).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub live_activities: bool,
+    /// A voice call can start: `[plugins.app.voice]` names a provider and a
+    /// brain. Only the admin's devices get it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub voice_conversation: bool,
+}
+
+/// Where a voice call is.
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum VoiceCallPhase {
+    /// Waiting for the voice provider's side to connect.
+    Connecting,
+    Live,
+    /// A turn is open and unanswered.
+    Thinking,
+    Ended,
+}
+
+/// Why a voice call ended.
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum VoiceCallEnd {
+    /// `voice_stop`.
+    Stopped,
+    /// The call reached its longest.
+    Limit,
+    /// The device's connection dropped, or the provider's side never connected.
+    Connection,
+    /// The voice provider ended it or went away.
+    Provider,
+    /// The brain ended it or went away.
+    Brain,
+    /// It could not start.
+    Refused,
+    /// A newer `voice_start` from the owner.
+    Replaced,
+    /// The brain hung up when asked to.
+    Hangup,
+}
+
+/// `voice_start`: opens a voice call; one at a time per owner.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct VoiceCallStart {
+    pub request: String,
+    /// The agent's chat; absent for the Master.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<String>,
+    /// The transport kinds the client implements, most preferred first.
+    pub transports: Vec<String>,
+}
+
+/// The reply to `voice_start`.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct VoiceCallStarted {
+    pub request: String,
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
+    /// `kind`, one of the client's `transports`, and that kind's fields.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transport: Option<JsonObject>,
+    /// When an unused transport stops working.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_ms: Option<Millis>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+/// The `voice` event: a call's phase, focus, or focused agent changed.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct VoiceCall {
+    pub session: String,
+    pub phase: VoiceCallPhase,
+    /// The focused agent's chat; absent for the Master.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<String>,
+    /// That agent's state, as in `topics`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<TopicState>,
+    /// Set when `phase` is `ended`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<VoiceCallEnd>,
+}
+
+/// `voice_focus`: talk about another agent, or the Master when `topic` is absent.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct VoiceCallFocus {
+    pub session: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<String>,
+}
+
+/// `voice_provider`, both ways: an event between the voice provider and the
+/// client's transport module, as its transport kind defines it; at most 4 KiB.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct VoiceCallProvider {
+    pub session: String,
+    pub event: JsonObject,
+}
+
+/// `voice_stop`: ends the call.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct VoiceCallStop {
+    pub session: String,
 }
 
 /// An agent harness as the apps show it. An id no
@@ -3574,13 +3688,23 @@ mod tests {
         let mut swift = Swift {
             prefix: "Wire".into(),
             no_version_header: true,
-            type_mappings: mappings(&[("Millis", "Int64"), ("Seq", "UInt64"), ("Rev", "UInt64")]),
+            type_mappings: mappings(&[
+                ("Millis", "Int64"),
+                ("Seq", "UInt64"),
+                ("Rev", "UInt64"),
+                ("JsonObject", "[String: JSON]"),
+            ]),
             default_decorators: vec!["Equatable".into(), "Sendable".into()],
             ..Default::default()
         };
         let mut typescript = TypeScript {
             no_version_header: true,
-            type_mappings: mappings(&[("Millis", "number"), ("Seq", "number"), ("Rev", "number")]),
+            type_mappings: mappings(&[
+                ("Millis", "number"),
+                ("Seq", "number"),
+                ("Rev", "number"),
+                ("JsonObject", "Record<string, unknown>"),
+            ]),
             ..Default::default()
         };
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");

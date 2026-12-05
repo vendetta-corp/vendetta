@@ -8,6 +8,8 @@ runs a person's units from the template units in the test's own
 `$XDG_CONFIG_HOME/systemd/user`, as the test's processes, never the owner's
 user manager. A `fail` file in BASE makes the first call containing its text
 exit 1; a `hang` file makes each call containing its text wait five minutes.
+A `nofunnel` file in BASE makes `tailscale funnel` refuse, as without the
+`funnel` node attribute.
 """
 import json
 import os
@@ -142,6 +144,8 @@ def tailscale(args):
         print(json.dumps({'Self': {'DNSName': 'arch.test.ts.net.', 'Tags':
                                    tags.read_text().split() if tags.exists() else []}}))
         return 0
+    if args[:1] == ['funnel']:
+        return funnel(serve, state, args[1:])
     if args[:2] == ['serve', 'clear']:
         serve.get('Services', {}).pop(args[2], None)
         state.write_text(json.dumps(serve))
@@ -168,6 +172,31 @@ def tailscale(args):
         serve.setdefault('TCP', {})[port] = {'HTTPS': True}
         serve.setdefault('Web', {})[f'arch.test.ts.net:{port}'] = {
             'Handlers': {'/': {'Proxy': args[-1]}}}
+    state.write_text(json.dumps(serve))
+    return 0
+
+
+def funnel(serve, state, args):
+    """`funnel [--bg] --https=PORT --set-path PATH (PROXY|off)` on the node."""
+    port = next(arg for arg in args if arg.startswith('--https=')).split('=')[1]
+    path = args[args.index('--set-path') + 1]
+    host = f'arch.test.ts.net:{port}'
+    if args[-1] == 'off':
+        handlers = serve.get('Web', {}).get(host, {}).get('Handlers', {})
+        handlers.pop(path, None)
+        if not handlers:
+            serve.get('Web', {}).pop(host, None)
+            serve.get('TCP', {}).pop(port, None)
+            serve.get('AllowFunnel', {}).pop(host, None)
+        state.write_text(json.dumps(serve))
+        return 0
+    if (BASE / 'nofunnel').exists():
+        print('Funnel not available; "funnel" node attribute not set. '
+              'See https://tailscale.com/s/no-funnel.', file=sys.stderr)
+        return 1
+    serve.setdefault('TCP', {})[port] = {'HTTPS': True}
+    serve.setdefault('Web', {}).setdefault(host, {'Handlers': {}})['Handlers'][path] = {'Proxy': args[-1]}
+    serve.setdefault('AllowFunnel', {})[host] = True
     state.write_text(json.dumps(serve))
     return 0
 

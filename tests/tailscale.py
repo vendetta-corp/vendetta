@@ -12,7 +12,10 @@ plugin, never by `vendetta` itself; a name waiting for approval, its address
 switch once it
 answers (kept in each worker's state, read back through `app_address`, and no
 config rewritten); the fallback to the port when it stops answering and on an
-untagged node; and removal clearing only the person's entries.
+untagged node; removal clearing only the person's entries; and a scripted
+plugin's public path (`expose_public`): served with Funnel on 8443 only for a
+plugin `public` names, never beside another entry on that port, Funnel refused
+with its fix, its address through `public_address`, and gone with its connection.
 """
 import argparse
 import contextlib
@@ -37,6 +40,76 @@ OTHERS = {
         'arch.test.ts.net:6984': {'Handlers': {'/': {'Proxy': 'http://127.0.0.1:5984'}}},
     },
 }
+
+# A scripted plugin: runs the test's requests (JSON lines in NAME.commands) on
+# its own connections, `main` or `extra`, and logs each reply in NAME.log;
+# `{"drop": true}` closes `extra`, as when its holder's connection ends.
+PROBE = r'''
+import json, os, socket, sys, threading, time
+folder, name = sys.argv[1], sys.argv[2]
+threading.Thread(target=lambda: (sys.stdin.read(), os._exit(0)), daemon=True).start()
+def connect():
+    control = socket.socket(socket.AF_UNIX)
+    control.connect(os.environ["VENDETTA_CONTROL_SOCKET"])
+    return [control, control.makefile(), 0]
+def call(connection, method, params):
+    connection[2] += 1
+    connection[0].sendall((json.dumps({"type": "request", "id": connection[2], "method": method,
+                                       "params": params}) + "\n").encode())
+    for line in connection[1]:
+        frame = json.loads(line)
+        if frame.get("type") == "response" and frame["id"] == connection[2]:
+            return frame
+connections = {"main": connect()}
+call(connections["main"], "hello", {"plugin": name, "protocol": 1})
+call(connections["main"], "report_health", {"state": "running"})
+done = 0
+log = open(os.path.join(folder, name + ".log"), "a", buffering=1)
+while True:
+    path = os.path.join(folder, name + ".commands")
+    lines = open(path).read().splitlines() if os.path.exists(path) else []
+    for line in lines[done:]:
+        command = json.loads(line)
+        if command.get("drop"):
+            connections.pop("extra")[0].close()
+            reply = {"result": {}}
+        else:
+            on = command.get("on", "main")
+            if on not in connections:
+                connections[on] = connect()
+                call(connections[on], "hello", {"plugin": name, "protocol": 1})
+            reply = call(connections[on], command["method"], command.get("params", {}))
+        log.write(json.dumps({"id": command["id"], "reply": reply}) + "\n")
+    done = len(lines)
+    time.sleep(0.05)
+'''
+
+
+class Probe:
+    """The test's side of a scripted plugin."""
+
+    def __init__(self, base, name):
+        self.base, self.name, self.sent = base, name, 0
+
+    def ask(self, method=None, params=None, on='main', drop=False):
+        self.sent += 1
+        command = {'id': self.sent, 'drop': True} if drop else {
+            'id': self.sent, 'method': method, 'params': params or {}, 'on': on}
+        with (self.base / f'{self.name}.commands').open('a') as file:
+            file.write(json.dumps(command) + '\n')
+        log = self.base / f'{self.name}.log'
+
+        def replied():
+            for line in log.read_text().splitlines() if log.exists() else []:
+                entry = json.loads(line)
+                if entry['id'] == self.sent:
+                    return entry
+            return None
+        reply = wait(f'{self.name} {method}', replied, timeout=30)['reply']
+        return reply
+
+    def address(self, name):
+        return self.ask('public_address', {'name': name})['result']
 
 
 def wait(what, ready, timeout=60):
@@ -256,7 +329,82 @@ def scenario(fixture, control, admin_port):
     check('svc:vendetta-ana' not in json.dumps([t.get('fix_steps') for t in status['targets']]), status)
     owned = json.loads((Path(fixture.env['XDG_STATE_HOME']) / 'vendetta/tailscale/owned.json').read_text())
     check('svc:vendetta-ana' not in owned['services'] and port not in owned['ports'], owned)
+    public_paths(fixture, control, serve, others_kept)
     print('tailscale: ok')
+
+
+def public_paths(fixture, control, serve, others_kept):
+    """A plugin `public` names gets its path on the internet; another never does."""
+    base = fixture.base
+    serve_file = base / 'serve.json'
+    probe, stranger = Probe(base, 'public-probe'), Probe(base, 'public-stranger')
+    listen = free_port()
+    expose = {'name': 'probe', 'port': listen, 'path': '/probe/v1'}
+    url = 'wss://arch.test.ts.net:8443/probe/v1'
+    for bad in ({'name': 'probe', 'port': listen, 'path': '/other'},
+                {'name': 'Probe', 'port': listen, 'path': '/Probe'}):
+        check('error' in probe.ask('expose_public', bad), bad)
+
+    # Port 8443 serves something else: Funnel would publish it too, so nothing is.
+    now = serve()
+    now['TCP']['8443'] = {'HTTPS': True}
+    now['Web']['arch.test.ts.net:8443'] = {'Handlers': {'/files': {'Path': '/srv/files'}}}
+    serve_file.write_text(json.dumps(now))
+    fixture.commands()
+    asked = probe.ask('expose_public', expose, on='extra')
+    check(asked.get('result') == {}, f'expose_public refused: {asked}')
+    asked = stranger.ask('expose_public', {'name': 'stranger', 'port': listen, 'path': '/stranger'})
+    check(asked.get('result') == {}, f'the stranger was refused outright: {asked}')
+    taken = wait('the probe taken', lambda: (t := target(control, 'public:public-probe:probe'))
+                 and t.get('port_state') == 'taken' and t)
+    check('also serves /files' in taken['port_error'] and taken['url'] is None, taken)
+    check(probe.address('probe') == {'url': None, 'state': 'off'}, probe.address('probe'))
+    check(not [c for c in fixture.commands() if c.startswith('tailscale funnel')], 'funnel ran')
+
+    # Funnel refused: the fix is the node attribute.
+    now = serve()
+    del now['TCP']['8443'], now['Web']['arch.test.ts.net:8443']
+    serve_file.write_text(json.dumps(now))
+    (base / 'nofunnel').write_text('')
+    control.call('expose_sync')
+    refused = wait('funnel refused', lambda: (t := target(control, 'public:public-probe:probe'))
+                   and t.get('state') == 'unavailable' and t)
+    check(refused['note'].startswith('Funnel did not publish it: Funnel not available;'), refused)
+    check('"attr": ["funnel"]' in refused['fix_steps'][0]['copy'], refused)
+    check(probe.address('probe') == {'url': None, 'state': 'unavailable'}, probe.address('probe'))
+
+    # Allowed: served on 8443 at its path, its address the plugin's to read.
+    (base / 'nofunnel').unlink()
+    fixture.commands()
+    control.call('expose_sync')
+    wait('served', lambda: probe.address('probe') == {'url': url, 'state': 'waiting'})
+    check(f'tailscale funnel --bg --https=8443 --set-path /probe/v1 http://127.0.0.1:{listen}/probe/v1'
+          in fixture.commands(), 'the funnel command')
+    now = serve()
+    check(now['Web']['arch.test.ts.net:8443']['Handlers'] == {
+        '/probe/v1': {'Proxy': f'http://127.0.0.1:{listen}/probe/v1'}} and
+        now['AllowFunnel'] == {'arch.test.ts.net:8443': True}, now)
+    with (base / 'approved').open('a') as approved:
+        approved.write('arch.test.ts.net:8443\n')
+    control.call('expose_sync')
+    wait('answering', lambda: probe.address('probe') == {'url': url, 'state': 'answering'})
+    check(target(control, 'public:public-probe:probe')['url'] == url, 'tailnet url')
+    # Only its own: another plugin's name is not its, and the stranger is never served.
+    check(stranger.address('probe') == {'url': None, 'state': 'off'}, 'read another plugin\'s')
+    check(target(control, 'public:public-stranger:stranger') is None, 'the stranger was served')
+    check('/stranger' not in json.dumps(serve()), serve())
+    others_kept()
+
+    # Its connection ends: the path goes, the rest stays.
+    fixture.commands()
+    probe.ask(drop=True)
+    wait('unpublished', lambda: 'arch.test.ts.net:8443' not in serve()['Web']
+         and target(control, 'public:public-probe:probe') is None)
+    check('tailscale funnel --https=8443 --set-path /probe/v1 off' in fixture.commands(), 'funnel off')
+    check(probe.address('probe') == {'url': None, 'state': 'off'}, probe.address('probe'))
+    owned = json.loads((Path(fixture.env['XDG_STATE_HOME']) / 'vendetta/tailscale/owned.json').read_text())
+    check(owned['public'] == [], owned)
+    others_kept()
 
 
 def main():
@@ -274,6 +422,7 @@ def main():
         try:
             (base / 'bin/curl').symlink_to(HERE / 'stand_in_instances.py')
             (base / 'tags').write_text('tag:server\n')
+            (base / 'probe.py').write_text(PROBE)
             admin_port = free_port()
             served = json.loads(json.dumps(OTHERS))
             served['TCP'][str(admin_port)] = {'HTTPS': True}
@@ -289,7 +438,10 @@ def main():
                 'prefix = "vendetta-"\n'
                 'coordinator = "vendetta-coordinator"\n'
                 f'tailscale = ["{base}/bin/tailscale"]\n'
-                f'curl = "{base}/bin/curl"\n\n'
+                f'curl = "{base}/bin/curl"\n'
+                'public = ["public-probe"]\n\n'
+                + ''.join(f'[plugins.{name}]\ncommand = ["{sys.executable}", "{base / "probe.py"}", '
+                          f'"{base}", "{name}"]\n\n' for name in ('public-probe', 'public-stranger')) +
                 '[people]\nmaster = false\n')
             (runtime / 'run').mkdir(mode=0o700)
             fixture.env['XDG_RUNTIME_DIR'] = str(runtime / 'run')

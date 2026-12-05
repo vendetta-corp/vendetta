@@ -8,6 +8,10 @@
 //! The app endpoint is whatever plugin serves the `endpoint` method; the
 //! address in use is kept here, in the worker's state (`app-address.json`),
 //! never written into anyone's config.
+//!
+//! A supervised plugin may ask for a public path (`expose_public`), held
+//! while its connection lives; the plugin that exposes serves it on the
+//! internet only when its table's `public` names that plugin.
 
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -26,14 +30,202 @@ const SERVED: &str = "app-endpoint.json";
 /// How long the plugin has to say what endpoint it runs.
 const ENDPOINT_DEADLINE: Duration = Duration::from_secs(2);
 
-/// One app endpoint the plugin serves: on its port, and at its own name.
+/// The internet port public paths are served on.
+pub(crate) const PUBLIC_PORT: u16 = 8443;
+/// The most public names one plugin holds.
+const PUBLIC_MAX: usize = 2;
+/// The longest public path, in bytes.
+const PATH_MAX: usize = 128;
+
+/// One app endpoint the plugin serves: on its port, and at its own name; or
+/// a plugin's public path.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub(super) struct Target {
-    /// `admin`, `instance:NAME`, `coordinator`, or `coordinator-app`.
+    /// `admin`, `instance:NAME`, `coordinator`, `coordinator-app`, or
+    /// `public:PLUGIN:NAME`.
     pub(super) id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) instance: Option<String>,
     pub(super) port: u16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) path: Option<String>,
+    pub(super) public: bool,
+}
+
+/// A public path a plugin asked for, held while its connection lives.
+#[derive(Clone, Debug, PartialEq)]
+struct Public {
+    connection: u64,
+    plugin: String,
+    name: String,
+    port: u16,
+    path: String,
+}
+
+static PUBLIC: Mutex<Vec<Public>> = Mutex::new(Vec::new());
+
+fn public_id(plugin: &str, name: &str) -> String {
+    format!("public:{plugin}:{name}")
+}
+
+/// A public name: a lowercase label of at most 32.
+fn public_name(name: &str) -> bool {
+    (1..=32).contains(&name.len())
+        && name.starts_with(|c: char| c.is_ascii_lowercase())
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+}
+
+/// `/NAME`, or `/NAME/…` of plain segments.
+fn public_path(name: &str, path: &str) -> bool {
+    let Some(rest) = path
+        .strip_prefix('/')
+        .and_then(|rest| rest.strip_prefix(name))
+    else {
+        return false;
+    };
+    path.len() <= PATH_MAX
+        && (rest.is_empty() || rest.starts_with('/'))
+        && rest.split('/').skip(1).all(|segment| {
+            !segment.is_empty()
+                && !segment.starts_with('.')
+                && segment
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
+        })
+}
+
+/// `expose_public`: plugin `plugin`'s `name`, on `connection`, replacing its
+/// own earlier one. Whether the targets changed.
+pub(crate) fn expose_public(
+    connection: u64,
+    plugin: &str,
+    asked: &ui::ExposePublic,
+) -> Result<bool> {
+    ensure!(
+        public_name(&asked.name),
+        "expose_public: name is a lowercase label of at most 32 characters"
+    );
+    ensure!(asked.port != 0, "expose_public: port is a loopback port");
+    ensure!(
+        public_path(&asked.name, &asked.path),
+        "expose_public: path is /{} or under it, at most {PATH_MAX} bytes",
+        asked.name
+    );
+    let wanted = Public {
+        connection,
+        plugin: plugin.to_owned(),
+        name: asked.name.clone(),
+        port: asked.port,
+        path: asked.path.clone(),
+    };
+    let mut held = PUBLIC.lock().unwrap();
+    ensure!(
+        !held
+            .iter()
+            .any(|other| other.name == wanted.name && other.plugin != wanted.plugin),
+        "expose_public: {} is another plugin's",
+        wanted.name
+    );
+    if held.contains(&wanted) {
+        return Ok(false);
+    }
+    held.retain(|other| !(other.plugin == wanted.plugin && other.name == wanted.name));
+    ensure!(
+        held.iter()
+            .filter(|other| other.plugin == wanted.plugin)
+            .count()
+            < PUBLIC_MAX,
+        "expose_public: at most {PUBLIC_MAX} names per plugin"
+    );
+    held.push(wanted);
+    Ok(true)
+}
+
+/// A connection ended: its public paths go. Whether any did.
+pub(crate) fn forget_public(connection: u64) -> bool {
+    let mut held = PUBLIC.lock().unwrap();
+    let before = held.len();
+    held.retain(|public| public.connection != connection);
+    held.len() != before
+}
+
+/// The plugins the exposing plugin serves publicly: its table's `public`.
+fn public_allowed() -> Vec<String> {
+    let Ok(config) = crate::config::load_current() else {
+        return Vec::new();
+    };
+    vendetta_plugins::enabled_plugins(&config.plugins)
+        .filter(|(name, plugin)| plugin.manifest(name).exposes)
+        .filter_map(|(_, plugin)| plugin.settings::<toml::Table>().ok())
+        .filter_map(|table| table.get("public")?.as_array().cloned())
+        .flatten()
+        .filter_map(|plugin| plugin.as_str().map(str::to_owned))
+        .collect()
+}
+
+/// Every public path held by a plugin the exposing plugin allows.
+fn public_targets() -> Vec<Target> {
+    let held = PUBLIC.lock().unwrap().clone();
+    if held.is_empty() {
+        return Vec::new();
+    }
+    let allowed = public_allowed();
+    held.into_iter()
+        .filter(|public| allowed.contains(&public.plugin))
+        .map(|public| Target {
+            id: public_id(&public.plugin, &public.name),
+            instance: None,
+            port: public.port,
+            path: Some(public.path),
+            public: true,
+        })
+        .collect()
+}
+
+/// The path of public target `id`, while it is held.
+fn held_path(id: &str) -> Option<String> {
+    PUBLIC
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|public| public_id(&public.plugin, &public.name) == id)
+        .map(|public| public.path.clone())
+}
+
+/// `wss://NODE:8443/PATH` for a public target the plugin serves.
+fn public_url(node: &Value, target: &Value, path: &str) -> Option<String> {
+    let host = node["host"].as_str().filter(|host| !host.is_empty())?;
+    (target["port_state"] == "served").then(|| format!("wss://{host}:{PUBLIC_PORT}{path}"))
+}
+
+/// `public_address`: where `plugin`'s public `name` is served, from the
+/// latest report.
+pub(crate) fn public_address(plugin: &str, name: &str) -> ui::PublicUrl {
+    let id = public_id(plugin, name);
+    let off = ui::PublicUrl {
+        url: None,
+        state: "off".into(),
+    };
+    let Some(path) = held_path(&id) else {
+        return off;
+    };
+    let Some(report) = REPORT.get() else {
+        return off;
+    };
+    let Some(target) = report["targets"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|target| target["id"] == id.as_str())
+    else {
+        return off;
+    };
+    ui::PublicUrl {
+        url: public_url(&report["node"], target, &path),
+        state: target["state"].as_str().unwrap_or("off").to_owned(),
+    }
 }
 
 /// An address moved from an endpoint's own `public_url`, kept while that
@@ -184,6 +376,8 @@ pub(super) fn current_targets() -> Result<Vec<Target>> {
             id: "admin".into(),
             instance: None,
             port,
+            path: None,
+            public: false,
         });
     }
     let state = vendetta_protocol::state_directory();
@@ -195,9 +389,12 @@ pub(super) fn current_targets() -> Result<Vec<Target>> {
             id: format!("instance:{}", instance.name),
             instance: Some(instance.name),
             port: instance.port,
+            path: None,
+            public: false,
         });
     }
     targets.extend(coordinator_targets());
+    targets.extend(public_targets());
     Ok(targets)
 }
 
@@ -230,12 +427,16 @@ fn coordinator_targets() -> Vec<Target> {
         id: "coordinator".into(),
         instance: None,
         port: coordinator.coordinator.listen.port(),
+        path: None,
+        public: false,
     }];
     if let Some(port) = coordinator_app_port(&coordinator.plugins) {
         targets.push(Target {
             id: "coordinator-app".into(),
             instance: None,
             port,
+            path: None,
+            public: false,
         });
     }
     targets
@@ -263,6 +464,8 @@ pub(crate) fn targets_value() -> Result<ui::ExposeTargetList> {
             id: target.id,
             instance: target.instance,
             port: target.port,
+            path: target.path,
+            public: target.public,
         })
         .collect();
     Ok(ui::ExposeTargetList { targets })
@@ -478,6 +681,9 @@ fn web(url: &str) -> String {
 }
 
 pub(super) fn address(node: &Value, target: &Value) -> Address {
+    if let Some(id) = target["id"].as_str().filter(|id| id.starts_with("public:")) {
+        return public_status(node, target, held_path(id).as_deref());
+    }
     let node_host = node["host"].as_str().filter(|host| !host.is_empty());
     let port = target["port"].as_u64();
     let port_served = target["port_state"] == "served";
@@ -538,6 +744,35 @@ pub(super) fn address(node: &Value, target: &Value) -> Address {
     Address {
         port_url,
         service_url,
+        url,
+        note,
+    }
+}
+
+/// A public target's address and sentence: served on the internet at its
+/// path, or why not.
+fn public_status(node: &Value, target: &Value, path: Option<&str>) -> Address {
+    let url = path.and_then(|path| public_url(node, target, path));
+    let at = url.as_deref().unwrap_or("its path");
+    let said = target["note"].as_str().map(str::to_owned);
+    let note = said.unwrap_or_else(|| match target["state"].as_str() {
+        Some("answering") => format!("Served publicly at {at}."),
+        Some("waiting") => format!("Served publicly at {at}; not answering yet."),
+        Some("unavailable") => format!(
+            "Cannot be served publicly: {}.",
+            target["error"].as_str().unwrap_or("unknown error")
+        ),
+        _ => format!(
+            "Not served publicly{}.",
+            target["port_error"]
+                .as_str()
+                .map(|error| format!(": {error}"))
+                .unwrap_or_default()
+        ),
+    });
+    Address {
+        port_url: None,
+        service_url: None,
         url,
         note,
     }
@@ -607,6 +842,100 @@ mod tests {
     fn target(state: &str) -> Value {
         json!({"id": "instance:ana", "port": 8744, "port_state": "served",
             "service": "svc:vendetta-ana", "host": "vendetta-ana.t.ts.net", "state": state})
+    }
+
+    fn asked(name: &str, port: u16, path: &str) -> ui::ExposePublic {
+        ui::ExposePublic {
+            name: name.into(),
+            port,
+            path: path.into(),
+        }
+    }
+
+    #[test]
+    fn public_paths_are_a_plugins_own_and_go_with_its_connection() {
+        for (name, path) in [
+            ("voice", "/voice"),
+            ("voice", "/voice/v1"),
+            ("a-1", "/a-1/x.y"),
+        ] {
+            assert!(public_name(name) && public_path(name, path), "{path}");
+        }
+        for (name, path) in [
+            ("voice", "voice"),
+            ("voice", "/voices"),
+            ("voice", "/voice/"),
+            ("voice", "/voice//x"),
+            ("voice", "/voice/../x"),
+            ("voice", "/voice/a?b"),
+            ("voice", &format!("/voice/{}", "a".repeat(PATH_MAX))),
+        ] {
+            assert!(!public_path(name, path), "{path}");
+        }
+        for name in ["", "Voice", "1voice", "vo ice", &"a".repeat(33)] {
+            assert!(!public_name(name), "{name}");
+        }
+        assert!(expose_public(1, "voice-elevenlabs", &asked("voice", 8749, "/voice")).unwrap());
+        // The same again changes nothing; a new port replaces it.
+        assert!(!expose_public(1, "voice-elevenlabs", &asked("voice", 8749, "/voice")).unwrap());
+        assert!(expose_public(1, "voice-elevenlabs", &asked("voice", 8750, "/voice")).unwrap());
+        let refused = |connection, plugin: &str, args| {
+            format!(
+                "{:#}",
+                expose_public(connection, plugin, &args).unwrap_err()
+            )
+        };
+        assert!(refused(2, "other", asked("voice", 9000, "/voice")).contains("another plugin's"));
+        assert!(refused(1, "voice-elevenlabs", asked("v", 9000, "/voice")).contains("path"));
+        assert!(refused(1, "voice-elevenlabs", asked("v", 0, "/v")).contains("port"));
+        expose_public(1, "voice-elevenlabs", &asked("hooks", 8751, "/hooks")).unwrap();
+        assert!(refused(1, "voice-elevenlabs", asked("third", 1, "/third")).contains("at most 2"));
+        assert_eq!(
+            held_path("public:voice-elevenlabs:voice").as_deref(),
+            Some("/voice")
+        );
+        // Nothing reported yet: off.
+        assert_eq!(
+            public_address("voice-elevenlabs", "voice"),
+            ui::PublicUrl {
+                url: None,
+                state: "off".into()
+            }
+        );
+        assert!(!forget_public(2));
+        assert!(forget_public(1));
+        assert_eq!(held_path("public:voice-elevenlabs:voice"), None);
+    }
+
+    #[test]
+    fn a_public_target_is_addressed_at_its_path_on_the_public_port() {
+        let node = node();
+        let served = json!({"id": "public:p:voice", "port": 8749, "port_state": "served",
+            "state": "answering"});
+        let address = public_status(&node, &served, Some("/voice"));
+        assert_eq!(
+            address.url.as_deref(),
+            Some("wss://arch.t.ts.net:8443/voice")
+        );
+        assert_eq!(
+            address.note,
+            "Served publicly at wss://arch.t.ts.net:8443/voice."
+        );
+        assert_eq!((address.port_url, address.service_url), (None, None));
+        let taken = json!({"id": "public:p:voice", "port": 8749, "port_state": "taken",
+            "port_error": "port 8443 also serves /files", "state": "off"});
+        let address = public_status(&node, &taken, Some("/voice"));
+        assert_eq!(address.url, None);
+        assert_eq!(
+            address.note,
+            "Not served publicly: port 8443 also serves /files."
+        );
+        let refused = json!({"id": "public:p:voice", "port_state": "failed",
+            "state": "unavailable", "error": "no funnel"});
+        assert_eq!(
+            public_status(&node, &refused, Some("/voice")).note,
+            "Cannot be served publicly: no funnel."
+        );
     }
 
     #[test]
