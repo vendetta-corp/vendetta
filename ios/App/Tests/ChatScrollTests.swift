@@ -25,20 +25,16 @@ final class ChatScrollTests: XCTestCase {
         override var contentSize: CGSize {
             get { super.contentSize }
             set {
-                trace?("size> \(newValue.height)")
                 willChangeValue(for: \.contentSize)
                 sizing = true
                 super.contentSize = newValue
                 sizing = false
-                trace?("size set")
                 didChangeValue(for: \.contentSize)
-                trace?("size<")
             }
         }
         override var contentOffset: CGPoint {
             get { super.contentOffset }
             set {
-                trace?("offset \(newValue.y) sizing \(sizing)")
                 if sizing { return }
                 sets += 1
                 willChangeValue(for: \.contentOffset)
@@ -47,8 +43,6 @@ final class ChatScrollTests: XCTestCase {
                 moved?()
             }
         }
-        /// WIP f215 trace.
-        var trace: ((String) -> Void)?
         /// How many times the offset was set.
         var sets = 0
         /// After each set.
@@ -158,28 +152,6 @@ final class ChatScrollTests: XCTestCase {
             let y = scroll.contentOffset.y + scroll.bounds.height / 2
             return rows.first { reported[$0.id]!.maxY > y }!.id
         }
-    }
-
-    func testZZTracePixelEnd() {
-        var log: [String] = []
-        let scroll = PixelScrollView(frame: CGRect(x: 0, y: 0, width: 390, height: 700))
-        scroll.contentSize = CGSize(width: 390, height: 5000.25)
-        scroll.trace = { log.append($0) }
-        let a = scroll.observe(\.contentSize, options: [.new]) { s, _ in
-            MainActor.assumeIsolated { log.append("obs size \(s.contentSize.height)") }
-        }
-        let b = scroll.observe(\.contentOffset, options: [.new]) { s, _ in
-            MainActor.assumeIsolated { log.append("obs offset \(s.contentOffset.y)") }
-        }
-        let tracker = PullTracker()
-        tracker.afterLayout = { work in log.append("afterLayout"); work() }
-        tracker.attach(scroll)
-        tracker.follow(settling: 2)
-        log.append("followed at \(scroll.contentOffset.y) following \(tracker.following) inset \(scroll.adjustedContentInset)")
-        scroll.contentSize.height = 5100.1
-        log.append("then \(scroll.contentOffset.y) following \(tracker.following) size \(scroll.contentSize.height)")
-        XCTFail("TRACE " + log.joined(separator: " | "))
-        _ = (a, b)
     }
 
     func testAFollowingChatSettlesAtAnEndBetweenPixels() {
@@ -891,6 +863,47 @@ final class ChatScrollTests: XCTestCase {
         chat.rest()
         XCTAssertTrue(chat.showsRows, "blank, offset \(chat.scroll.contentOffset.y), end \(chat.end)")
         XCTAssertTrue(chat.atEnd)
+    }
+
+    /// The stack lays out no row where the chat is and a reveal does not move it,
+    /// as on a phone whose lazy stack lost track of the offset (#215): the chat
+    /// builds its list anew, once, and shows its newest message.
+    func testABlankChatARevealDoesNotFixIsRebuilt() {
+        let chat = LazyChat(rows: 40, estimate: 300, heights: Self.tall, stale: true)
+        chat.opened()
+        // Its stack hears of no move: neither a reveal nor the tracker's own fix it.
+        chat.tracker.reveal = { _ in }
+        chat.scroll.moved = {}
+        var rebuilt = 0
+        // ChatView's new list: a stack that knows where the chat is.
+        chat.tracker.rebuild = { [unowned chat] in
+            rebuilt += 1
+            chat.seen = chat.scroll.contentOffset.y
+        }
+        chat.seen = chat.scroll.contentSize.height * 3
+        chat.layOut()
+        XCTAssertTrue(chat.tracker.blank())
+        chat.rest()
+        XCTAssertEqual(rebuilt, 0, "a reveal first")
+        chat.rest()
+        XCTAssertEqual(rebuilt, 1)
+        XCTAssertTrue(chat.showsRows, "blank, offset \(chat.scroll.contentOffset.y), end \(chat.end)")
+        XCTAssertTrue(chat.atEnd)
+        // Blank again at once: no second rebuild before `rebuildEvery`.
+        chat.seen = chat.scroll.contentSize.height * 3
+        chat.layOut()
+        for _ in 0..<4 { chat.rest() }
+        XCTAssertEqual(rebuilt, 1)
+    }
+
+    /// The rows always laid out start at the first sent when the chat opened.
+    func testTheNewestRowsAreAlwaysLaidOutFromTheOpening() {
+        let rows = (0..<6).map { ChatRow.message(Message(id: "\($0)", topic: "t", from: .agent, ts: Int64($0 * 10), text: "")) }
+        XCTAssertEqual(ChatView.eagerStart(rows, from: nil), 0)
+        XCTAssertEqual(ChatView.eagerStart(rows, from: 30), 3)
+        XCTAssertEqual(ChatView.eagerStart(rows, from: 25), 3)
+        XCTAssertEqual(ChatView.eagerStart(rows, from: 0), 0)
+        XCTAssertEqual(ChatView.eagerStart(rows, from: 99), 6)
     }
 
     /// A chat with no messages shows its placeholder, not rows: it is not blank.
