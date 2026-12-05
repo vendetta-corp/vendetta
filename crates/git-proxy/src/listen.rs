@@ -56,9 +56,9 @@ pub fn raise_open_files() {
     };
     // SAFETY: getrlimit writes one rlimit into `limit`; setrlimit reads it.
     unsafe {
-        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) == 0 && limit.rlim_cur < limit.rlim_max
+        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) == 0 && limit.rlim_cur < ceiling(&limit)
         {
-            limit.rlim_cur = limit.rlim_max;
+            limit.rlim_cur = ceiling(&limit);
             if libc::setrlimit(libc::RLIMIT_NOFILE, &limit) != 0 {
                 eprintln!(
                     "{}: could not raise the open-files limit: {}",
@@ -68,6 +68,15 @@ pub fn raise_open_files() {
             }
         }
     }
+}
+
+/// The highest soft limit: the hard one, which on macOS is at most
+/// `OPEN_MAX` (`<sys/syslimits.h>`), since it refuses an unlimited one.
+fn ceiling(limit: &libc::rlimit) -> libc::rlim_t {
+    #[cfg(target_os = "macos")]
+    return limit.rlim_max.min(10_240);
+    #[cfg(not(target_os = "macos"))]
+    limit.rlim_max
 }
 
 /// The connections open, in all and per person.
@@ -413,8 +422,16 @@ mod tests {
     use super::*;
     use std::io::{BufRead, BufReader, Read};
 
+    /// The process's open descriptors where this test is alone in it: under
+    /// nextest, on Linux. Else none counted: `cargo test` (the Mac runner's)
+    /// runs this crate's tests side by side in one process, whose descriptors
+    /// move the count; the listener's own counts are checked there.
     fn open_files() -> usize {
-        std::fs::read_dir("/proc/self/fd").unwrap().count()
+        if cfg!(target_os = "linux") && std::env::var_os("NEXTEST").is_some() {
+            std::fs::read_dir("/proc/self/fd").unwrap().count()
+        } else {
+            0
+        }
     }
 
     /// Served connections leave no descriptor behind, whether the handler or

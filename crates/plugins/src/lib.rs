@@ -561,13 +561,28 @@ fn has_program(name: &str) -> bool {
     };
     // Not its `vendetta-ID` launcher: the install writes every one. Quietly:
     // every `vendetta` command reads the plugins.
-    std::env::var_os("PATH").is_some_and(|path| {
+    #[cfg(test)]
+    let path = TEST_PATH
+        .with_borrow(Clone::clone)
+        .or_else(|| std::env::var_os("PATH"));
+    #[cfg(not(test))]
+    let path = std::env::var_os("PATH");
+    path.is_some_and(|path| {
         std::env::split_paths(&path).any(|directory| {
             use std::os::unix::fs::PermissionsExt;
             std::fs::metadata(directory.join(program))
                 .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
         })
     })
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The `PATH` a test looks for programs on, its thread's alone: `cargo
+    /// test` runs tests side by side in one process, whose `PATH` the others'
+    /// plugins need.
+    static TEST_PATH: std::cell::RefCell<Option<std::ffi::OsString>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// The enabled plugins, `exists` saying whether a binary is installed.
@@ -1522,8 +1537,7 @@ mod tests {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         // Not executable: not a program.
         std::fs::write(bin.path().join("codex"), "").unwrap();
-        // This test's own process: nextest runs each test in one.
-        unsafe { std::env::set_var("PATH", bin.path()) };
+        TEST_PATH.set(Some(bin.path().into()));
         assert!(has_program("harness-claude"));
         assert!(!has_program("harness-codex"));
         assert!(!has_program("harness-gemini"));

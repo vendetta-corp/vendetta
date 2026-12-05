@@ -648,13 +648,19 @@ fn alerts_are_listed_as_they_are_set_fire_and_are_cancelled() {
     assert!(set["id"].as_u64() > timer["id"].as_u64());
     assert_eq!(event(), Some(Event::Alerts));
     let read = display.call("alerts", json!({})).unwrap();
-    let first = &read["alerts"][0];
+    // By its id: on a slow machine "Back to work" has fired since, and is first.
+    let next_set = read["alerts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|alert| alert["id"] == set["id"])
+        .unwrap();
     assert_eq!(
         (
-            &first["id"],
-            &first["text"],
-            &first["sound"],
-            &first["state"]
+            &next_set["id"],
+            &next_set["text"],
+            &next_set["sound"],
+            &next_set["state"]
         ),
         (
             &set["id"],
@@ -663,16 +669,16 @@ fn alerts_are_listed_as_they_are_set_fire_and_are_cancelled() {
             &json!("fired")
         )
     );
-    assert!(first["set_ms"].as_i64() <= first["ended_ms"].as_i64());
+    assert!(next_set["set_ms"].as_i64() <= next_set["ended_ms"].as_i64());
     // No agent runs this test: the alert is its process's, in the root chat.
-    assert_eq!(first["conversation_key"], json!(null));
-    assert_eq!(first["origin"]["kind"], "process");
+    assert_eq!(next_set["conversation_key"], json!(null));
+    assert_eq!(next_set["origin"]["kind"], "process");
     assert!(
-        first["origin"]["name"]
+        next_set["origin"]["name"]
             .as_str()
             .is_some_and(|name| !name.is_empty())
     );
-    assert_eq!(set["origin"], first["origin"]);
+    assert_eq!(set["origin"], next_set["origin"]);
     // An agent no one knows is ignored, never refused.
     let stray = agent
         .call(
