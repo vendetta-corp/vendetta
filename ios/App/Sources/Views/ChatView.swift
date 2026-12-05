@@ -23,7 +23,18 @@ struct ChatView: View {
     static let growingText = 8000
 
     /// How many rows are laid out: those set, or the opening's.
-    private var window: Int { shown > 0 ? shown : Self.filling(messages, from: 0, text: Self.openingText) }
+    private var window: Int { shown > 0 ? shown : Self.opening(messages, rows: rowsFrom) }
+
+    /// The rows the chat's messages from the `index`th on draw.
+    private func rowsFrom(_ index: Int) -> Int { model.rowCount(topic, from: index, options(rows: 0)) }
+
+    /// The rows a chat opens on: those its newest messages holding about
+    /// `openingText` draw, as `rows` counts them from a message on. Unfolded,
+    /// a message draws a row for each response, and a window of two rows
+    /// under one of three responses would start past every message.
+    static func opening(_ messages: [Message], rows: (Int) -> Int) -> Int {
+        rows(max(0, messages.count - filling(messages, from: 0, text: openingText)))
+    }
 
     /// How many messages, back from the `from`th newest, hold about `text` of text; at least two.
     static func filling(_ messages: [Message], from: Int, text: Int) -> Int {
@@ -1013,12 +1024,15 @@ extension ChatView {
         Task { @MainActor in
             // After the chat slides in.
             try? await Task.sleep(nanoseconds: 450_000_000)
-            // Until the window holds every row, or a page of them.
-            while window < Self.page && model.rowCount(topic, from: 0, options(rows: window)) > window {
+            // Until the window holds every row, or a page of them: a few
+            // more messages at a time, and the rows they draw.
+            var held = Self.filling(messages, from: 0, text: Self.openingText)
+            while window < Self.page && rowsFrom(0) > window {
                 var transaction = Transaction()
                 transaction.disablesAnimations = true
-                let more = Self.filling(messages, from: window, text: Self.growingText)
-                withTransaction(transaction) { shown = min(Self.page, window + more) }
+                held += Self.filling(messages, from: held, text: Self.growingText)
+                let rows = rowsFrom(max(0, messages.count - held))
+                withTransaction(transaction) { shown = min(Self.page, max(window + 1, rows)) }
                 try? await Task.sleep(nanoseconds: 40_000_000)
             }
             shown = max(window, Self.page)

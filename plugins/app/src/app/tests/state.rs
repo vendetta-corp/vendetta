@@ -493,6 +493,19 @@ fn a_snapshot_carries_each_chats_newest_messages_and_older_ones_come_on_request(
     let gone = (ids[5].parse::<u64>().unwrap() + 1).to_string();
     assert_eq!(older(&gone, None)["messages"].as_array().unwrap().len(), 6);
     assert_eq!(older(&ids[0], None)["messages"], json!([]));
+    // An empty `before`, from a device holding none of the chat: the newest.
+    let newest = older("", Some(20));
+    let read: Vec<&str> = newest["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|message| message["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        read,
+        ids[30..].iter().map(String::as_str).collect::<Vec<_>>()
+    );
+    assert_eq!(newest["more"], true);
 }
 
 #[test]
