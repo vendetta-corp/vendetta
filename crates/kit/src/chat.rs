@@ -1135,14 +1135,27 @@ impl Chat {
             .find(|m| m.from == Sender::Owner && m.client_id.as_deref() == Some(client_id))
     }
 
-    /// Content keys (`same`) of the messages held, newest first, at most
-    /// `limit`: a `hello` lists them as `known`, so a snapshot leaves out the
-    /// transcript history held here.
+    /// Content keys (`same`) of the messages held, each with its chat's
+    /// conversation (`app_wire::known_key`), newest first, at most `limit`: a
+    /// `hello` lists them as `known`, so a snapshot leaves out the transcript
+    /// history held here, never the same text in another chat.
     pub fn known_keys(&self, limit: usize) -> Vec<String> {
         let mut all: Vec<&Message> = self.state.messages.values().flatten().collect();
         all.sort_by_key(|a| std::cmp::Reverse(a.ts));
         all.into_iter()
-            .flat_map(|m| m.same.iter().flatten().cloned())
+            .flat_map(|m| {
+                let conversation = m.topic.as_deref().map_or("", |topic| {
+                    self.state
+                        .topics
+                        .get(topic)
+                        .and_then(|t| t.fleet_key.as_deref())
+                        .unwrap_or(topic)
+                });
+                m.same
+                    .iter()
+                    .flatten()
+                    .map(move |key| vendetta_app_wire::known_key(conversation, key))
+            })
             .take(limit)
             .collect()
     }

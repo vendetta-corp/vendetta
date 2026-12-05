@@ -415,11 +415,17 @@ export function withLists(state: ChatState, lists: Partial<Pick<ChatState, "peop
 
 // MARK: Messages
 
-/** Content keys of the messages held, newest first: a snapshot leaves out
- *  transcript history the client already has. */
+/** Content keys of the messages held, each with its chat's conversation (its
+ *  `fleet_key`, else its id), newest first: a snapshot leaves out transcript
+ *  history the client already has, never the same text in another chat. */
 export function knownKeys(state: ChatState, limit = 8000): string[] {
   const all = Object.values(state.messages).flat().sort((a, b) => b.ts - a.ts);
-  return all.flatMap((m) => m.same ?? []).slice(0, limit);
+  return all
+    .flatMap((m) => {
+      const conversation = m.topic === undefined ? "" : (state.topics[m.topic]?.fleetKey ?? m.topic);
+      return (m.same ?? []).map((key) => `${conversation}/${key}`);
+    })
+    .slice(0, limit);
 }
 
 export function find(state: ChatState, topic: string | undefined, messageId: string): Message | undefined {
