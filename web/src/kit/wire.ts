@@ -550,6 +550,11 @@ export interface Message {
 	interrupted?: boolean;
 	/** Read back from the agent's transcript: never unread, and a live copy wins. */
 	history?: boolean;
+	/**
+	 * A worker's note, such as an agent reloaded for new tools: a quiet line
+	 * that never pushes, counts as unread, or badges.
+	 */
+	quiet?: boolean;
 	/** Web links in the text, in order and without repeats. */
 	links?: string[];
 	/**

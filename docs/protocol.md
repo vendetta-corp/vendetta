@@ -362,8 +362,8 @@ for that conversation's chat to the newest 64 the worker keeps in memory, with t
 own (such as the [shared tools'](#shared-skills-and-mcp-tools) reloads), and publishes
 `notes`. `agent_notes {}` lists them, oldest first, as `{id, conversation_key, text,
 plugin?}`, `plugin` absent for the worker's own. The messaging plugins post each note
-written after they started, once, as a notice in the conversation's chat; a note whose
-conversation has no chat goes nowhere.
+written after they started, once, as a quiet notice in the conversation's chat: no sound,
+push, or unread count. A note whose conversation has no chat goes nowhere.
 
 ## Harnesses
 

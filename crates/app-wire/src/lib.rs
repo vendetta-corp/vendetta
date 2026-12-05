@@ -843,6 +843,10 @@ pub struct Message {
     /// Read back from the agent's transcript: never unread, and a live copy wins.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub history: bool,
+    /// A worker's note, such as an agent reloaded for new tools: a quiet line
+    /// that never pushes, counts as unread, or badges.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quiet: bool,
     /// Web links in the text, in order and without repeats.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub links: Vec<String>,
@@ -3503,6 +3507,7 @@ impl Message {
             transcript: None,
             interrupted: false,
             history: false,
+            quiet: false,
             links: Vec::new(),
             same: Vec::new(),
             alert: None,

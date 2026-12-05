@@ -419,6 +419,8 @@ export interface Message {
   refusal?: Wire.Refusal;
   /** Read back from the agent's transcript: never unread, and a live copy wins. */
   history?: boolean;
+  /** A worker's note: shown, never unread. */
+  quiet?: boolean;
   /** What an owner voice note said, once transcribed and submitted. */
   transcript?: string;
   /** The owner interrupted the turn after this message, from any device. */
@@ -539,6 +541,7 @@ export function fromWire(message: Wire.Message): Message {
     ...(message.spoken?.length ? { spoken: message.spoken } : {}),
     ...(message.page_marks?.length ? { pageMarks: message.page_marks } : {}),
     history: history || undefined,
+    quiet: message.quiet || undefined,
     transcript: message.transcript,
     ...(message.interrupted ? { interrupted: true } : {}),
     links: message.links,
