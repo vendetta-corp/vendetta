@@ -78,7 +78,7 @@ vendetta config check
 vendetta notify status
 ```
 
-`notify status` lists each plugin's state. One that stays `unavailable` logs why; see [Troubleshooting](/running/troubleshooting/#a-plugin-is-stuck).
+`notify status` lists each plugin's state, and says when the worker still runs a binary the install has since replaced: restart it then. A plugin that stays `unavailable` logs why; see [Troubleshooting](/running/troubleshooting/#a-plugin-is-stuck).
 ::::
 
 :::note

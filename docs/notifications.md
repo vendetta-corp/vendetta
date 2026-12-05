@@ -19,7 +19,7 @@ label = ""            # optional host name shown in each alert
 
 ```sh
 vendetta notify start   # detached; repeated starts are harmless
-vendetta notify status
+vendetta notify status  # also says when an install replaced the binary it runs
 vendetta notify test    # send a test to every destination; needs the worker
 vendetta notify stop
 vendetta notify run     # foreground, for a service manager
