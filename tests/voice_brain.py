@@ -371,7 +371,11 @@ progress_seconds = 15
                 turn = next_turn(8)
                 assert turn['text'].startswith('[focus] Docs site, in project Chats\n[context]\n'), turn
                 assert '[context]\n' in turn['text'] and 'VOICE_CONTEXT_REPLY' not in turn['text'], turn
-                print('PASS <focus> moves the hub and primes the model with the new agent')
+                answer(turn, ['<skip/>'])
+                turn = next_turn(9)
+                assert turn['text'].endswith('[floor] focus'), turn
+                answer(turn, ['Now on Docs site; it is idle.'])
+                print('PASS <focus> moves the hub, primes the model with the new agent, and says so')
 
                 closed = ask(method='close', args={'call': CALL})
                 assert closed.get('result') == {}, closed
