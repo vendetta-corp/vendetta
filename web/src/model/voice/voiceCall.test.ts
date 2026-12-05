@@ -75,7 +75,8 @@ function setup(reply: CallOutcome = started(), topic?: string, extra: TransportM
     connected,
     events: () => events,
     endedCalls: () => endedCalls,
-    nudge: (nonce: string, session = "s1") => call.provider({ session, event: { kind: "nudge", nonce } }),
+    nudge: (nonce: string, session = "s1", more: Record<string, unknown> = {}) =>
+      call.provider({ session, event: { kind: "nudge", nonce, ...more } }),
     nudged: () => frames.filter((f) => f.type === "voice_provider").map((f) => (f as { event: unknown }).event),
     /** Moves the clock in 100 ms ticks, as the call's timer would. */
     advance(ms: number) {
@@ -270,6 +271,47 @@ describe("VoiceCall", () => {
     t.advance(NUDGE_ANSWER_MS - 200);
     expect(t.socket.sent).toEqual([]);
     t.advance(400);
+    expect(t.socket.sent).toEqual([nudgeText(NONCE)]);
+  });
+
+  it("sends a continuation's nudge as soon as the piece before it ends", async () => {
+    const t = setup();
+    await t.call.start();
+    t.call.voice({ session: "s1", phase: "live" });
+    t.events().transcript("voice", "The first piece.");
+    t.events().speaking(true);
+    t.nudge(NONCE, "s1", { continue: true });
+    t.advance(2000);
+    expect(t.socket.sent).toEqual([]);
+    t.events().speaking(false);
+    t.advance(100);
+    expect(t.socket.sent).toEqual([nudgeText(NONCE)]);
+  });
+
+  it("makes a held nudge a continuation when its nonce comes again marked", async () => {
+    const t = setup();
+    await t.call.start();
+    t.call.voice({ session: "s1", phase: "live" });
+    t.events().transcript("voice", "The first piece.");
+    t.events().speaking(true);
+    t.nudge(NONCE);
+    t.nudge(NONCE, "s1", { continue: true });
+    t.advance(1000);
+    t.events().speaking(false);
+    t.advance(100);
+    expect(t.socket.sent).toEqual([nudgeText(NONCE)]);
+  });
+
+  it("holds a continuation's nudge while the owner speaks", async () => {
+    const t = setup();
+    await t.call.start();
+    t.call.voice({ session: "s1", phase: "live" });
+    t.socket.input = 0.4;
+    t.nudge(NONCE, "s1", { continue: true });
+    t.advance(1000);
+    expect(t.socket.sent).toEqual([]);
+    t.socket.input = 0;
+    t.advance(SPEECH_HOLD_MS + 100);
     expect(t.socket.sent).toEqual([nudgeText(NONCE)]);
   });
 
