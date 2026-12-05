@@ -99,6 +99,12 @@ fn build_overview(control: &mut Control) -> Result<Dashboard> {
     ]);
     scheduled_by(&mut overview, &agents);
     overview.project_files = crate::projects::file::overview();
+    // A person's worker is the admin's to restart: `people update`.
+    if !crate::people::person::is_person() {
+        overview.replaced_binary =
+            crate::worker::notifications::replaced_binary(std::process::id())
+                .map(|path| path.display().to_string());
+    }
     Ok(overview)
 }
 

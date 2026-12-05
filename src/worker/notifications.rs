@@ -439,7 +439,7 @@ fn status(paths: &Paths) -> Result<()> {
 
 /// The path of the binary process `pid` runs when an install has since put
 /// another file there (or removed it): the process still runs the old one.
-fn replaced_binary(pid: u32) -> Option<PathBuf> {
+pub(crate) fn replaced_binary(pid: u32) -> Option<PathBuf> {
     use std::os::unix::fs::MetadataExt;
     let exe = PathBuf::from(format!("/proc/{pid}/exe"));
     let link = std::fs::read_link(&exe).ok()?;

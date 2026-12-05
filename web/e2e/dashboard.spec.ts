@@ -249,6 +249,18 @@ test.describe("desktop", () => {
     await expect(notices).toContainText("vendetta.toml waits for you to trust its folder");
   });
 
+  test("a worker an install left on its old build asks for a restart, first among the notices", async ({ page }) => {
+    await open(page, "#/");
+    const notices = dash(page).getByRole("list", { name: "Notices" });
+    await expect(notices).toContainText("Needs recovery");
+    // It comes after the page was drawn, as the dashboard publishes it again.
+    await fetch(`${MOCK}/ui?replaced=1`);
+    await expect(notices.getByRole("listitem").first()).toContainText("Restart the worker");
+    await expect(notices).toContainText("It still runs the old build");
+    await fetch(`${MOCK}/ui?replaced=0`);
+    await expect(notices).not.toContainText("Restart the worker");
+  });
+
   test("filters by team, a sub-team's members too, with a project; chips remove each; kept across a reload", async ({ page }) => {
     await open(page, "#/");
     const filters = dash(page).getByRole("toolbar", { name: "Filters" });
