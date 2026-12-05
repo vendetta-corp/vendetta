@@ -355,8 +355,9 @@ const SHIPPED: [(&str, Manifest); 34] = [
     // Agent scopes: on this host's own systemd user manager.
     ("scopes", HOST_ONLY),
     (SPEECH, NONE),
-    // Voice calls' audio, for the app plugin's `[plugins.app.voice] provider`.
-    ("voice-elevenlabs", NONE),
+    // Voice calls' audio, for the app plugin's `[plugins.app.voice] provider`;
+    // calls are the admin's alone, as the brain's are.
+    ("voice-elevenlabs", HOST_ONLY),
     (
         "personal-hub",
         Manifest {
