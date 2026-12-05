@@ -194,6 +194,19 @@ fn on_screen(dialog: &Dialog, choice: &DialogChoice, screen: &str, read: Option<
             now.options == dialog.options
         }) && matches!(choice, DialogChoice::Option(index) if *index < dialog.options.len());
     }
+    let ticked_on_screen = |ticked: bool| {
+        // The field's line as Claude draws it below the title: "Label: Yes",
+        // "No", or "not set" (no default).
+        let Some((_, form)) = screen.split_once("requests your input") else {
+            return false;
+        };
+        let values: Vec<&str> = form
+            .lines()
+            .filter_map(|line| Some(line.trim_end().rsplit_once(':')?.1.trim()))
+            .filter(|value| matches!(*value, "Yes" | "No" | "not set"))
+            .collect();
+        values.len() == 1 && (values[0] == "Yes") == ticked
+    };
     let screen = words(screen);
     let head = |text: &str| text.chars().take(24).collect::<String>();
     match dialog.answer {
@@ -208,8 +221,7 @@ fn on_screen(dialog: &Dialog, choice: &DialogChoice, screen: &str, read: Option<
         Some(DialogAnswer::Check { ticked }) => {
             // The box as the answer's keys expect it: Space would untick one
             // ticked in the terminal meanwhile.
-            screen.contains("requests your input")
-                && screen.contains(if ticked { "\u{2612}" } else { "\u{2610}" })
+            ticked_on_screen(ticked)
                 && dialog
                     .header
                     .as_deref()
@@ -507,18 +519,23 @@ mod tests {
             DialogAnswer::Check { ticked: false },
             &["Accept", "Decline"],
         );
-        let unticked = "  MCP server “elicit” requests your input\n  Asks\n  ❯ ✔ I checked it: ☐\n    Accept    Decline";
+        let unticked = "  MCP server “elicit” requests your input\n  Asks\n\n  ❯ I checked it:  No\n\n    Accept    Decline\n\n  Esc to cancel · ↑/↓ to navigate · Backspace to unset · Space to toggle";
         assert!(plain_on_screen(&check, &DialogChoice::Option(0), unticked));
+        assert!(plain_on_screen(
+            &check,
+            &DialogChoice::Option(0),
+            &unticked.replace(":  No", ":  not set")
+        ));
         assert!(!plain_on_screen(
             &check,
             &DialogChoice::Option(0),
-            &unticked.replace('☐', "☒")
+            &unticked.replace(":  No", ":  Yes")
         ));
         let ticked = dialog(DialogAnswer::Check { ticked: true }, &["Accept", "Decline"]);
         assert!(plain_on_screen(
             &ticked,
             &DialogChoice::Option(0),
-            &unticked.replace('☐', "☒")
+            &unticked.replace(":  No", ":  Yes")
         ));
         assert!(!plain_on_screen(
             &ticked,
