@@ -413,7 +413,7 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # from the internet: at public_url when set, else where the exposing plugin publishes
 # it ([plugins.tailscale] public).
 # [plugins.voice-elevenlabs]
-# token = { command = ["pass-cli", "item", "view", "pass://SHARE_ID/ITEM_ID/password"] }
+# token = { secret = "pass://Vendetta/ElevenLabs" } # Or { env = ... } or { command = [...] }.
 # voice = "JBFqnCBsd6RMkjVDRZzb" # ElevenLabs voice ID
 # listen = "127.0.0.1:8749" # Loopback only.
 # public_url = "wss://HOST/voice" # Only behind a proxy you run.
@@ -421,6 +421,14 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # transcription = "scribe_v3_live"
 # language = "en"
 # eagerness = "normal" # patient | normal | eager: how soon a pause ends your turn.
+
+# A voice call's brain: what is said, and what is sent to the agent, with a model
+# your harness runs ([plugins.app.voice] brain names it).
+# [plugins.voice-brain]
+# model_harness = "claude" # A harness that can hold a call; Claude for now.
+# model = "sonnet"
+# effort = "low"
+# progress_seconds = 45 # 15–300: how often it tells you how the work goes.
 
 # Optional push-to-talk dictation: it offers dictation:toggle, dictation:master,
 # dictation:cancel, and dictation:retry, which [plugins.shortcuts] gives keys; the
