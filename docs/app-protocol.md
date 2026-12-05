@@ -1816,7 +1816,8 @@ One rule makes them agree:
   owner opened something else meanwhile.
 - `badge` is what the apps count as unread: an agent's messages past a chat's read
   marker, not history copies, in agent chats that are not muted (a timer from its
-  start); never the root chat. A chat counted there stays in the clients' list with
+  start); never the root chat. The server keeps which messages it counts, so the
+  badge a push carries after a restart still counts those it sent before. A chat counted there stays in the clients' list with
   exited agents hidden until it is read, so a finished task's reply waits in view.
 - A read (from any device, Mark all as read included) and an answered question or
   approval send every iPhone a **clear**: APNs `{aps: {badge, content-available: 1},

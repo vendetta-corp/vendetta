@@ -16,6 +16,7 @@ impl State {
                 Some(id) => match self.persisted.topics.get_mut(id) {
                     Some(meta) if !meta.deleted && upto > meta.read => {
                         meta.read = upto;
+                        meta.unread.retain(|id| *id > upto);
                         true
                     }
                     _ => false,
@@ -48,28 +49,45 @@ impl State {
     /// apps' own rule (the kit's `unread`, over `ChatState.totalUnread`): an
     /// agent's messages past the chat's read marker, not history copies, in
     /// agent chats that are not muted. The root chat is not one: the apps show
-    /// no unread for it.
+    /// no unread for it. Counted from each chat's saved `unread`, so a restart,
+    /// which leaves earlier messages only as history copies, changes nothing.
     pub(crate) fn unread(&self) -> usize {
-        self.messages
-            .iter()
-            .map(|(topic, messages)| {
-                let read = match topic {
-                    None => return 0,
-                    Some(id) if self.muted.contains(id) => return 0,
-                    Some(id) => match self.topic(id) {
-                        Some(topic) => topic.read,
-                        None => return 0,
-                    },
-                };
-                messages
-                    .iter()
-                    .filter(|message| {
-                        counts_unread(message)
-                            && message.id.parse::<u64>().is_ok_and(|id| id > read)
-                    })
-                    .count()
-            })
+        self.persisted
+            .topics
+            .values()
+            .filter(|topic| !topic.deleted && !self.muted.contains(&topic.id))
+            .map(|topic| topic.unread.iter().filter(|id| **id > topic.read).count())
             .sum()
+    }
+
+    /// Keeps a chat's saved `unread` as its message now counts, saving when
+    /// it changes: added as it lands or an edit makes it count, gone if an edit
+    /// makes it not, never one at or before the read marker.
+    pub(super) fn track_unread(&mut self, message: &wire::Message) {
+        let (Some(topic), Ok(id)) = (message.topic.as_deref(), message.id.parse::<u64>()) else {
+            return;
+        };
+        let Some(meta) = self.persisted.topics.get_mut(topic) else {
+            return;
+        };
+        let counts = counts_unread(message) && id > meta.read;
+        let changed = match (meta.unread.binary_search(&id), counts) {
+            (Err(at), true) => {
+                meta.unread.insert(at, id);
+                if meta.unread.len() > MAX_TOPIC_MESSAGES {
+                    meta.unread.remove(0);
+                }
+                true
+            }
+            (Ok(at), false) => {
+                meta.unread.remove(at);
+                true
+            }
+            _ => false,
+        };
+        if changed && let Err(error) = self.save() {
+            eprintln!("app: an unread message was not saved: {error:#}");
+        }
     }
 
     /// Tells every device that these notices are done: each removes them,
