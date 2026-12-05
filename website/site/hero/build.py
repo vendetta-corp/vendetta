@@ -71,8 +71,10 @@ TIPS = {
     "vm": ["VM · provisioned worker", "A full VM a worker makes on its own machine with one command. It joins the coordinator by itself and runs agents and sandboxes. Provisioners are plugins: add your own for another kind of machine."],
     "microvm": ["micro VM · provisioned worker", "Starts in seconds and runs agents. Made and joined the same way, and cheap to throw away. Its provisioner is a plugin, like every other."],
     "sandbox": ["Sandbox · provisioned", "A project's agents run on a private clone, never your checkout, in a container, a full VM or a micro VM that boots in about 2 s. A provisioner plugin makes each one: Docker, Podman, VMs and SSH hosts ship with Vendetta, and you can write your own. Agents reach Claude and git through the proxies, so no token is inside."],
-    "ana": ["Shared with Ana", "Ana works in this sandbox project from her own Vendetta: she reads, prompts, answers and starts its agents. Stopping and deleting stay with you."],
-    "boris": ["Shared with Boris", "People you share with get the whole sandbox project. Your machines, your other projects and your credentials stay yours."],
+    "mcp": ["MCP gateway · tools plugin", "Serves the MCP servers and skills you pick to your sandboxes, people and agents, through one MCP server, vendetta. A shared tool runs here, as you, so its token never leaves this machine."],
+    "sbcred": ["Shared with this sandbox", "Its agents use your Claude login and git through the proxies, and the MCP tools you picked through the gateway. Nothing reaches a sandbox until you pick it."],
+    "ana": ["Shared with Ana", "Ana works in this sandbox project from their own Vendetta. You also picked what Ana's own projects get: your Claude login, git, the GitHub MCP tools and the Team vault."],
+    "boris": ["Shared with Boris", "Boris gets the sandbox project, and for Boris's own projects your Claude login and git. Each person has a Sharing list of their own; your machines and other projects stay yours."],
 }
 
 PAUSE = """
@@ -176,13 +178,13 @@ HOT_P = HOT + r'''
 [data-cur="1"] .skip,[data-cur="2"] .skip,[data-cur="3"] .skip,.zs .skip,.zd .skip{opacity:1}
 '''
 HOT_JS_D = r'''
-for (const el of R.querySelectorAll('#tg, .label, #coord, .machine .screen, .vm, #sb, .key, .person, .vault, .sbadge')) {
+for (const el of R.querySelectorAll('#tg, .label, #coord, .machine .screen, .vm, #sb, .key, .person, .vault, .sbadge, .mcp, .sbc')) {
   const h = document.createElement("span"); h.className = "hot"; el.append(h);
 }
 stg.addEventListener("click", e => { if (cur === 1 && !e.target.closest("#term")) go(2); });
 '''
 HOT_JS_P = r'''
-for (const el of R.querySelectorAll('.client .dev, #coord, .machine .screen, .vm, #sb, .key, .person .av, .vault, .sbadge')) {
+for (const el of R.querySelectorAll('.client .dev, #coord, .machine .screen, .vm, #sb, .key, .person .av, .vault, .sbadge, .mcp, .sbc')) {
   const h = document.createElement("span"); h.className = "hot"; el.append(h);
 }
 const skipper = document.createElement("div"); skipper.className = "skip"; skipper.textContent = "Tap outside to skip"; stg.append(skipper);
