@@ -238,6 +238,7 @@ where `role` is `destructive`, `cancel`, or `reply`), `reply_prompt`, `reply_to`
 spoken reply's seconds, `duration_ms` a video's or audio file's, `frame_rate` a video's), `client_id`, `outcome`, `reason`, `receipt`, `edited`,
 `transcript` (an owner voice note's confirmed transcription, added by an `edit`),
 `interrupted` (the owner interrupted the turn from an app after this message; see `interrupt`),
+`quiet` (a worker's note in an agent's chat, such as a reload for new tools: shown, never pushed or counted unread),
 `links` (web links in the text), `same`, content keys: a history copy
 sharing one with a live message is the same message, `alert`, `page`,
 `timer`, `anchor`, `refs`, `origin`, `marks`, `marked`, and `spoken` (see [Marks](#marks)), `page_marks` (see [Page marks](#page-marks)), `progress`, `progress_update`, and

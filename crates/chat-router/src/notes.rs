@@ -1,7 +1,8 @@
 //! One-line notes the worker writes for agents' chats, such as a session
 //! reloaded to pick up new tools the admin shares. Each router hands on
 //! every note written after it started, once, in the chat of the
-//! conversation it names; a note with no chat goes nowhere.
+//! conversation it names, quietly: no sound, push, or unread; a note with no
+//! chat goes nowhere.
 
 use super::Router;
 use serde::Deserialize;
@@ -67,7 +68,12 @@ impl Router {
                 })
                 .and_then(|topic| topic.destination.clone());
             if let Some(destination) = destination {
+                // Never a sound, a push, or an unread (owner, 2026-12-05).
+                self.transport.unrecorded().set_quiet(true);
+                self.transport.unrecorded().set_note(true);
                 let _ = self.notice(&destination, &note.text);
+                self.transport.unrecorded().set_note(false);
+                self.transport.unrecorded().set_quiet(false);
             }
         }
     }

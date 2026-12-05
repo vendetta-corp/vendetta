@@ -231,7 +231,7 @@ worker's own from the others.
   so adding it back shares it with no one until you pick it again. A running conversation
   gets its first shared tool, or loses its last, once reloaded,
   which happens on its own: `/reload-plugins --force` runs in each session that predates it, once idle, never one
-  working, asking, or awaiting approval, and their chat says "Reloaded to pick up new tools
+  working, asking, or awaiting approval, and their chat quietly says "Reloaded to pick up new tools
   from YOU". Their next message in it is not cached. A session it cannot reach (no Mod
   connection, or the reload is refused or never confirmed) gets "Restart this conversation
   to use the new tools from YOU" in its chat instead, once.
