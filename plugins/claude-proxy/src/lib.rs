@@ -3,6 +3,7 @@
 //! relay are `vendetta-git-proxy`'s; skills and MCP servers are the tools
 //! plugin's.
 pub mod forward;
+pub mod policy;
 pub mod token;
 
 pub use vendetta_git_proxy::{listen, on_coordinator};
