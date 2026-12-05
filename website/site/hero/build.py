@@ -190,7 +190,7 @@ DESK_HTML = f"""
   <div class="peek" id="peek">
     <div class="pk" id="pk-web"><img data-src="web-full" alt="The web app: managers with their teams in the sidebar"></div>
     <div class="pk" id="pk-phone"><img data-src="ios-full" alt="The iPhone app: a manager with its team"></div>
-    <div class="pk" id="pk-term"><div class="pkbar">~/atlas-api<span class="sw"><b class="t1">chat</b><b class="t2">claude</b></span></div>
+    <div class="pk" id="pk-term"><div class="pkbar">~/vendetta<span class="sw"><b class="t1">chat</b><b class="t2">claude</b></span></div>
       <div class="pkshots"><img class="tui" data-src="tty-full" alt="The chooser: agents on the left, the chat on the right"><img class="claude" data-src="claude-full" alt="Claude Code in the same terminal"></div></div>
     <div class="pknote" id="pknote">Move away to keep playing · click to keep it open</div>
   </div>
