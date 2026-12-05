@@ -1,7 +1,7 @@
 // A project's Color from the chat list's project menu and the project page, at phone width:
 // any project, one with no live agent too, and everything in its colour follows at once.
 import { type Page, expect } from "@playwright/test";
-import { agentsSent, open, test } from "./helpers";
+import { agentsSent, open, test, online } from "./helpers";
 
 const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
 
@@ -92,7 +92,7 @@ test.describe("shared", () => {
     await page.goto("/");
     await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
     await page.reload();
-    await expect(page.locator(".link-dot.link-online")).toBeVisible({ timeout: 15_000 });
+    await online(page);
     const title = "recipes · Ana";
     const grey = await barColor(page, title);
     await page.getByRole("button", { name: `Actions for ${title}`, exact: true }).click();

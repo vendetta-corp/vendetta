@@ -1,4 +1,4 @@
-import { test } from "./helpers";
+import { test, online } from "./helpers";
 // Notes between people in a shared chat (docs/app-protocol.md "Notes between people"),
 // against the mock's sharing world (mock/sharing.ts): Ana shares recipes with this
 // person, Georgi, and with Cara; "Meal plan" is one of its chats.
@@ -16,7 +16,7 @@ async function open(page: Page, route: string) {
   await page.goto("/" + route);
   await page.reload();
   // On a phone the dot is in the chat list, out of view.
-  await expect(page.locator(".link-dot.link-online").first()).toBeAttached({ timeout: 15_000 });
+  await online(page);
 }
 
 const field = (page: Page) => page.getByLabel("Message", { exact: true });

@@ -1,4 +1,4 @@
-import { test } from "./helpers";
+import { test, online } from "./helpers";
 // People against the shared fixture (fixtures/kit/people_overview.json, through
 // mock/people.ts): Ana live with a project shared each way, Boris whose address
 // needs fixing, Cleo offline and behind, Dana being set up. The list, Everyone,
@@ -17,7 +17,7 @@ async function open(page: Page, route = "#/people", setup: string[] = []) {
   await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
   await page.goto("/" + route);
   await page.reload();
-  await expect(page.locator(".link-dot.link-online")).toBeAttached({ timeout: 15_000 });
+  await online(page);
 }
 
 const list = (page: Page) => page.getByRole("navigation", { name: "People" });
@@ -254,7 +254,7 @@ test("Claude's login source: pick Coordinator for Ana and it sticks; own agents 
   await expect(claude).toContainText("Your login, from the coordinator");
   expect(sent.filter((f) => f.type === "sharing" && f.action === "login").map((f) => f.args)).toEqual([{ to: "person:ana", login: "coordinator" }]);
   await page.reload();
-  await expect(page.locator(".link-dot.link-online")).toBeAttached({ timeout: 15_000 });
+  await online(page);
   await expect(page.getByRole("article", { name: "Ana" }).getByTestId("share-claude-login")).toHaveText("Coordinator");
 
   // Her project has Claude from her: dimmed, no switch to turn, the menu its own.

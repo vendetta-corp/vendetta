@@ -1,4 +1,4 @@
-import { test } from "./helpers";
+import { test, online } from "./helpers";
 // A reply's code block copies exactly its source, newlines as "\n", by its Copy button and by
 // selecting it, so a terminal paste gets the lines it shows.
 import { type Page, expect } from "@playwright/test";
@@ -13,7 +13,7 @@ async function open(page: Page) {
   await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
   await page.goto("/#/topic/t4");
   await page.reload();
-  await expect(page.locator(".link-dot.link-online")).toBeVisible({ timeout: 15_000 });
+  await online(page);
 }
 
 /** The clipboard's text/plain, and whether it holds text/html too. */

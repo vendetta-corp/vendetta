@@ -1,4 +1,4 @@
-import { test } from "./helpers";
+import { test, online } from "./helpers";
 // Icons and placeholders centred by geometry, not by font metrics: measured in Chromium
 // and WebKit (iOS Safari and Brave), whose fonts differ, at phone size.
 import { type Locator, type Page, expect } from "@playwright/test";
@@ -14,7 +14,7 @@ async function open(page: Page, route: string) {
   await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
   await page.goto("/" + route);
   await page.reload();
-  await expect(page.locator(".link-dot.link-online")).toBeAttached();
+  await online(page);
 }
 
 const centre = (b: { x: number; y: number; width: number; height: number }) => ({ x: b.x + b.width / 2, y: b.y + b.height / 2 });

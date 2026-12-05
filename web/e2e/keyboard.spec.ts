@@ -3,7 +3,7 @@
 // B1–B9, … Their badges share one right-aligned column. Settings rebinds them, refusing a key
 // another action has. KEYS_SHOTS names a folder for pictures.
 import { type Page, expect } from "@playwright/test";
-import { open, row, test } from "./helpers";
+import { open, row, test, online } from "./helpers";
 
 const SHOTS = process.env.KEYS_SHOTS;
 const field = (page: Page) => page.locator(".chat .composer__field");
@@ -216,7 +216,7 @@ test.describe("on a computer", () => {
     await expect(page).not.toHaveURL(/#\/settings$/);
     await page.goto("/#/settings");
     await page.reload();
-    await expect(page.locator(".link-dot.link-online")).toBeVisible({ timeout: 30_000 });
+    await online(page);
     await expect(overview.locator(".shortcut__keys")).toHaveText("D");
     // The list pages: typed in order, Enter saves; a bound letter is refused.
     const pages = panel.locator('.shortcut[data-action="listPages"]');

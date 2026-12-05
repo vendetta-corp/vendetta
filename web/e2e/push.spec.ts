@@ -41,8 +41,7 @@ async function open(page: Page, context: BrowserContext, route: string) {
   await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
   await page.goto("/" + route);
   await page.reload();
-  // A fresh load fetches every module from the dev server and connects: give it time on a busy host.
-  await expect(page.locator(".link-dot.link-online")).toBeVisible({ timeout: 15_000 });
+  await online(page);
 }
 
 const frames = async () => (await (await fetch(`${MOCK}/web-push`)).json()) as Record<string, any>[];
@@ -185,7 +184,7 @@ test("a push from another endpoint of the fleet opens its chat by its fleet key,
   await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1?worker=desk`, token: "mock-token" })));
   await page.goto("/#/settings");
   await page.reload();
-  await expect(page.locator(".link-dot.link-online")).toBeVisible({ timeout: 15_000 });
+  await online(page);
   await page.getByRole("switch", { name: "Push notifications" }).click();
   await expect.poll(async () => (await frames()).length).toBe(1);
   const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker"));

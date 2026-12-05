@@ -1,6 +1,6 @@
 // The web client against the mock endpoint: the projects view and audio files.
 import { type Page, expect } from "@playwright/test";
-import { MOCK, open, projectGroup, titled, launched, projectRow, test, recordId } from "./helpers";
+import { MOCK, open, projectGroup, titled, launched, projectRow, test, recordId, online } from "./helpers";
 
 const countsOf = (scope: ReturnType<Page["locator"]>) => scope.locator(".state-counts").first();
 
@@ -47,7 +47,7 @@ test("lists projects with their agents by state, remembered, and opens one to it
   // This device remembers the view.
   await page.reload();
   // A reload fetches every module again and reconnects, as open() allows for.
-  await expect(page.locator(".link-dot.link-online")).toBeVisible({ timeout: 15_000 });
+  await online(page);
   await expect(layout.getByRole("radio", { name: "Projects" })).toHaveAttribute("aria-checked", "true");
   // Projects only history knows come, in their places, once history loads again.
   await expect(names).toHaveText(all, { timeout: 20_000 });
@@ -76,7 +76,7 @@ test("lists projects with their agents by state, remembered, and opens one to it
   await expect(page.getByRole("main", { name: "Release notes" })).toBeVisible();
   await page.reload();
   // A reload fetches every module again and reconnects, as open() allows for.
-  await expect(page.locator(".link-dot.link-online")).toBeVisible({ timeout: 15_000 });
+  await online(page);
   await expect(titles.first()).toHaveText("Release notes");
   // Back to the projects.
   await page.getByRole("button", { name: "Back to projects" }).click();

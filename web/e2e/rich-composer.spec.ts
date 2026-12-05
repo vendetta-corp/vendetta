@@ -1,4 +1,4 @@
-import { test } from "./helpers";
+import { test, online } from "./helpers";
 // The chat composer's long text, its full-screen editor, and rich text sent as Markdown.
 import { type Page, expect } from "@playwright/test";
 
@@ -10,7 +10,7 @@ async function open(page: Page, route = "#/topic/t4") {
   await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
   await page.goto("/" + route);
   await page.reload();
-  await expect(page.locator(".link-dot.link-online")).toBeAttached({ timeout: 15_000 });
+  await online(page);
 }
 
 /** With `COMPOSER_SHOTS=DIR`, keeps a picture for review. */

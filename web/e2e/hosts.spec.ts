@@ -2,7 +2,7 @@
 // world): New project's Runtime choice, Settings → Fleet → Hosts, New host and
 // its job, and a made host's page with its actions (docs/app-protocol.md, "Hosts").
 import { type Page, expect } from "@playwright/test";
-import { MOCK, test } from "./helpers";
+import { MOCK, test, online } from "./helpers";
 
 /** A folder for the screens' pictures, when set. */
 const SHOTS = process.env.HOSTS_SHOTS;
@@ -15,7 +15,7 @@ async function open(page: Page, route = "#/", setup: string[] = []) {
   await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
   await page.goto("/" + route);
   await page.reload();
-  await expect(page.locator(".link-dot.link-online")).toBeVisible({ timeout: 15_000 });
+  await online(page);
 }
 
 /** The frames of `type` the page sends from now on. */

@@ -4,7 +4,7 @@
 // a dialog of live chats whose pick opens with the draft after its own; and the
 // same three from a row's own menu, without opening the item.
 import { type Page, expect } from "@playwright/test";
-import { MOCK, test, recordId } from "./helpers";
+import { MOCK, test, recordId, online } from "./helpers";
 
 /** Opens the app on fresh fixtures; a phone hides the link's dot, so it is waited for attached. */
 async function open(page: Page, route: string, prefs: Record<string, string> = {}) {
@@ -16,7 +16,7 @@ async function open(page: Page, route: string, prefs: Record<string, string> = {
   }, prefs);
   await page.goto("/" + route);
   await page.reload();
-  await expect(page.locator(".link-dot.link-online")).toBeAttached({ timeout: 15_000 });
+  await online(page);
 }
 
 const issues = (page: Page) => page.getByRole("main", { name: "Issues" });

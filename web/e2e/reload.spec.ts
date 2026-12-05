@@ -1,4 +1,4 @@
-import { test } from "./helpers";
+import { test, online } from "./helpers";
 // A chat whose session reloads for new tools once it is idle (`reload_pending`): a quiet
 // mark on its row and in its header, never a state of its own; plain words in Simple.
 // The mock's Release notes waits on approval with it set. RELOAD_SHOTS names a folder for pictures.
@@ -17,7 +17,7 @@ async function open(page: Page, simple: boolean) {
   }, simple);
   await page.goto("/#/");
   await page.reload();
-  await expect(page.locator(".link-dot.link-online")).toBeAttached({ timeout: 15_000 });
+  await online(page);
 }
 
 async function shot(page: Page, name: string, ready = page.getByText("Updating tools", { exact: true }).first()) {
@@ -26,7 +26,7 @@ async function shot(page: Page, name: string, ready = page.getByText("Updating t
   for (const scheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme: scheme });
     await page.reload();
-    await expect(page.locator(".link-dot.link-online")).toBeAttached({ timeout: 15_000 });
+    await online(page);
     await expect(ready).toBeVisible();
     await page.waitForTimeout(300);
     await page.screenshot({ path: `${SHOTS}/${name}-${scheme}.png` });

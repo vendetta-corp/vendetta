@@ -1,4 +1,4 @@
-import { test } from "./helpers";
+import { test, online } from "./helpers";
 // The composer while a turn runs: Stop and the mic with nothing typed, then Send alone, held for Queue and Stop.
 import { type Page, expect } from "@playwright/test";
 
@@ -11,7 +11,7 @@ async function open(page: Page, route: string, setup: string[] = []) {
   await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
   await page.goto("/" + route);
   await page.reload();
-  await expect(page.locator(".link-dot.link-online")).toBeAttached({ timeout: 15_000 });
+  await online(page);
 }
 
 /** With `COMPOSER_SHOTS=DIR`, keeps a picture of the composer for review. */

@@ -1,4 +1,4 @@
-import { test } from "./helpers";
+import { test, online } from "./helpers";
 // QA 2026-11-10's interface findings, at iPhone size in Chrome and WebKit (as QA ran them), and on a desktop where it differs.
 import { type Locator, type Page, expect } from "@playwright/test";
 
@@ -21,7 +21,7 @@ async function open(page: Page, route = "#/", setup: string[] = []) {
   await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
   await page.goto("/" + route);
   await page.reload();
-  await expect(page.locator(".link-dot.link-online")).toBeAttached();
+  await online(page);
 }
 
 const sheet = (page: Page) => page.locator("dialog[open]").last();
@@ -137,7 +137,7 @@ test("#16 for a person who uses only the apps, New agent says nothing of termina
   await page.goto("/");
   await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
   await page.reload();
-  await expect(page.locator(".link-dot.link-online")).toBeAttached();
+  await online(page);
   await page.getByRole("button", { name: "New agent" }).first().tap();
   const screen = page.getByRole("dialog", { name: "New chat" });
   await expect(screen.getByText("It starts in the project.")).toBeVisible();

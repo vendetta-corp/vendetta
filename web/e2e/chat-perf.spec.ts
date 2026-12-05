@@ -2,7 +2,7 @@
 // loaded. Records how long each key takes to reach the screen and the long tasks
 // meanwhile, and prints them. Opening one: how long its newest message takes to show. Run on its own: `bunx playwright test e2e/chat-perf.spec.ts --project=chrome`.
 import { type Page, expect } from "@playwright/test";
-import { MOCK, open, test } from "./helpers";
+import { MOCK, open, test, online } from "./helpers";
 
 /** Nineteen keys in twenty reach the screen within this, on a busy host too. */
 const KEY_P95 = 100;
@@ -29,7 +29,7 @@ test("typing in a long chat of long Markdown replies stays quick", async ({ page
   await open(page, "#/");
   await fetch(`${MOCK}/window?n=20`);
   await fetch(`${MOCK}/restart?topic=t-long&add=400&long=1`);
-  await expect(page.locator(".link-dot.link-online")).toBeVisible({ timeout: 15_000 });
+  await online(page);
   await page.goto("/#/topic/t-long");
   const chat = page.getByRole("main", { name: "Long chat" });
   await expect(chat.getByText("Status 399")).toBeVisible();
@@ -77,7 +77,7 @@ test("opening a long chat of long Markdown replies shows its newest message at o
   await open(page, "#/");
   await fetch(`${MOCK}/window?n=60`);
   await fetch(`${MOCK}/restart?topic=t-long&add=400&long=1`);
-  await expect(page.locator(".link-dot.link-online")).toBeVisible({ timeout: 15_000 });
+  await online(page);
   // From the hash changing to the first frame that shows the newest reply, the long tasks meanwhile.
   const opened = () =>
     page.evaluate(

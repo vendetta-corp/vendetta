@@ -1,4 +1,4 @@
-import { test } from "./helpers";
+import { test, online } from "./helpers";
 // The web client on a phone's touch screen: swipe actions,
 // pull to refresh, the calendar's day swipe, dragging pins, and the overview's pages.
 import { type Locator, type Page, expect } from "@playwright/test";
@@ -17,7 +17,7 @@ async function open(page: Page, route = "#/", prefs: Record<string, string> = {}
   }, prefs);
   await page.goto("/" + route);
   await page.reload();
-  await expect(page.locator(".link-dot.link-online")).toBeAttached();
+  await online(page);
 }
 
 /** Requests of one type the page sends from now on, as `{ type, action, ... }`. */

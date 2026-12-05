@@ -14,7 +14,7 @@ async function open(page: Page, route = "#/") {
   await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
   await page.goto("/" + route);
   await page.reload();
-  await expect(page.locator(".link-dot.link-online").first()).toBeAttached();
+  await online(page);
   await expect(page.locator(".link-dot.link-online").first()).toHaveAttribute("title", "Connected");
 }
 

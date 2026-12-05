@@ -5,7 +5,7 @@
 // worker's actions with the arguments it published. SECRETS_SHOTS names a
 // folder for pictures.
 import { type Page, expect } from "@playwright/test";
-import { MOCK, open, test } from "./helpers";
+import { MOCK, open, test, online } from "./helpers";
 
 const SHOTS = process.env.SECRETS_SHOTS;
 
@@ -156,7 +156,7 @@ test.describe("the settings slot", () => {
     await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
     await page.goto("/#/p/vendetta/secrets");
     await page.reload();
-    await expect(page.locator(".link-dot.link-online")).toBeAttached({ timeout: 15_000 });
+    await online(page);
     await expect(section(page, "Grants")).toBeVisible();
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/secrets-page-390x844.png`, fullPage: true });
     await page.getByRole("link", { name: "Settings" }).click();

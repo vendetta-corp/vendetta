@@ -1,4 +1,4 @@
-import { holdToRecord, test, recordId } from "./helpers";
+import { holdToRecord, test, recordId, online } from "./helpers";
 // The new chat screen: a big composer, its project and ephemeral at the top, chips for
 // what the agent runs on, Send to start it, and To Master.
 import { type Page, expect } from "@playwright/test";
@@ -12,7 +12,7 @@ async function open(page: Page, route = "", setup: string[] = []) {
   await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
   await page.goto("/" + route);
   await page.reload();
-  await expect(page.locator(".link-dot.link-online")).toBeAttached({ timeout: 15_000 });
+  await online(page);
 }
 
 /** With `COMPOSER_SHOTS=DIR`, keeps a picture for review. */

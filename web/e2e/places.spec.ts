@@ -3,7 +3,7 @@
 // name, colour, and default place; and a project in several checkouts lists each one's chats
 // under its branch, each row naming its folder and branch (mock/projects.ts).
 import { expect } from "@playwright/test";
-import { MOCK, agentsSent, launched, open, recordId, test } from "./helpers";
+import { MOCK, agentsSent, launched, open, recordId, test, online } from "./helpers";
 
 test.use({ viewport: { width: 390, height: 844 } });
 
@@ -105,7 +105,7 @@ async function checkouts(page: Page, width: string) {
   // After open, which resets the mock: the reload's snapshot has them.
   await fetch(`${MOCK}/checkouts`);
   await page.reload();
-  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+  await online(page);
   // Home: a caption naming each checkout's branch above its chats; a project in one checkout has none.
   const home = page.locator(".sidebar");
   await expect(home.getByRole("heading", { name: "places" })).toBeInViewport();

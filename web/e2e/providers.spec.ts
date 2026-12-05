@@ -1,4 +1,4 @@
-import { test } from "./helpers";
+import { test, online } from "./helpers";
 // Providers as plugins publish them, against the mock's made-up ones
 // (mock/providers.ts): Settings → Connections draws each `connections` page's
 // `provider` node and walks each flow from data alone, New project lists a
@@ -18,7 +18,7 @@ async function open(page: Page, route = "#/settings", setup: string[] = [], simp
   }, simple);
   await page.goto("/" + route);
   await page.reload();
-  await expect(page.locator(".link-dot.link-online")).toBeAttached({ timeout: 15_000 });
+  await online(page);
 }
 
 const connections = (page: Page) => page.getByRole("region", { name: "Connections" });
@@ -157,7 +157,7 @@ test.describe("project sources", () => {
       page.on("websocket", (ws) => ws.on("framesent", (f) => typeof f.payload === "string" && sent.push(f.payload)));
       // The websocket opened before listening: reload so its frames are seen.
       await page.reload();
-      await expect(page.locator(".link-dot.link-online")).toBeAttached({ timeout: 15_000 });
+      await online(page);
       await page.locator(".sidebar").getByRole("button", { name: "More" }).first().click();
       await page.getByRole("menuitem", { name: "New project" }).click();
       if (simple) await dialog(page).getByRole("button", { name: "Copy from Acme Code" }).click();
