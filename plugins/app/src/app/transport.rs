@@ -34,6 +34,7 @@ impl App {
             public_url: None,
             quiet: false,
             alerting: false,
+            note: false,
             backfilled: Backfilled::default(),
             videos: HashMap::new(),
             tracks: HashMap::new(),
@@ -165,6 +166,7 @@ impl App {
             .as_str()
             .filter(|anchor| valid_anchor(anchor))
             .map(str::to_owned);
+        body.quiet = self.note;
         let mut delivered = Vec::new();
         for path in message.payload["pages"].as_array().into_iter().flatten() {
             let Some(page) = path
@@ -727,6 +729,10 @@ impl Transport for App {
 
     fn set_alerting(&mut self, alerting: bool) {
         self.alerting = alerting;
+    }
+
+    fn set_note(&mut self, note: bool) {
+        self.note = note;
     }
 
     fn set_chats(&mut self, chats: &[crate::Chat]) {

@@ -329,6 +329,9 @@ pub struct Message {
     pub reason: Option<String>,
     pub refusal: Option<wire::Refusal>,
     pub history: bool,
+    /// A worker's note: shown, never unread.
+    #[serde(default)]
+    pub quiet: bool,
     pub transcript: Option<String>,
     pub interrupted: bool,
     pub responses: Option<Vec<String>>,
@@ -432,6 +435,7 @@ impl Message {
             reason,
             refusal: None,
             history: message.history,
+            quiet: message.quiet,
             transcript: message.transcript,
             interrupted: message.interrupted,
             responses: some_vec(message.responses),
