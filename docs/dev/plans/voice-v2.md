@@ -177,8 +177,8 @@ progress. Progress waits while the owner spoke in the last 10 s.
 
 **Latency budget** (end of speech → first audio, target 2.5 s): ElevenLabs 0.55–0.7 s,
 service hops under 20 ms, the brain's first text the rest. Text goes to `say` as it
-arrives, coalesced to at most one call per 50 ms. Spike S0 below measures Sonnet's first
-text; if it misses 1.6 s median, **Decide:** Haiku as default, or keep Sonnet and accept.
+arrives, coalesced to at most one call per 50 ms. Default model (owner, 2026-12-05):
+Sonnet if S0's warm first-text median is at most 2.0 s, else Haiku.
 
 ## Service contracts
 
@@ -362,7 +362,7 @@ Contract first: this file. Then in parallel, one worktree each:
 
 | Task | Owns | Needs |
 |---|---|---|
-| **S0** spike (first, half a day) | scratch only | Sonnet low via `claude -p` stream-json, warm, 30 KiB context: first-text latency (20 turns), tag compliance on 10 scripted exchanges. Decides the default model. |
+| **S0** spike (first, half a day) | scratch only | Sonnet low via `claude -p` stream-json, warm, 30 KiB context: first-text latency (20 turns), tag compliance on 10 scripted exchanges. Sonnet if median ≤ 2.0 s, else Haiku. |
 | **A** public address | `src/plugins/tailnet.rs`, the worker's expose code, `plugins/tailscale/**`, `docs/protocol.md` Tailscale, `docs/plugins.md` Tailscale | nothing |
 | **B** provider | `plugins/voice-elevenlabs/**` (new), `tests/voice_provider.py`, `docs/voice.md` Conversation (provider half) | this contract; `public_url` until A lands |
 | **C** brain | `plugins/voice-brain/**` (new), `crates/harness` talks, `plugins/harness-claude/src/talk.rs` and its wiring, `tests/voice_brain.py`, `tests/voice_live.py` | this contract; S0 for defaults |
@@ -379,7 +379,7 @@ The `vendetta` skill is unaffected: agents send the owner nothing new.
 
 | Question | Plan |
 |---|---|
-| Does Sonnet at low effort meet 1.6 s first text warm? | S0 decides; Haiku is the fallback default. |
+| Does Sonnet at low effort meet 2.0 s median first text warm? | S0 decides; Haiku otherwise. |
 | Long calls grow the model's history. | Bounded by `max_minutes`; if S0 shows slowdown past ~100 KiB, restart the process with a fresh context block at a focus change. |
 | Should the brain read files to answer "why"? | Not in v2: context only. A read-only tool mode later, off by default. |
 | Silence billed by the minute while an agent works. | `max_minutes`; the client may end a quiet call later. |
