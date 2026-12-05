@@ -74,7 +74,7 @@ back to its rollout files.
 | --- | --- | --- |
 | Codex | `vendetta install codex` | Trust the hooks under `/hooks` in Codex. |
 | omp | `vendetta install omp` | Restart omp and resume; `/reload` does not reload extensions. |
-| Claude Code 2.1.296+ | `vendetta install claude` | Restart Claude and resume. Idle sessions may also reload it automatically. |
+| Claude Code 2.1.326+ | `vendetta install claude` | Restart Claude and resume. Idle sessions may also reload it automatically. |
 | OpenCode | `vendetta install opencode` | Restart OpenCode. |
 | Gemini CLI | `vendetta install gemini` | Restart Gemini and review `/hooks`. Settings must be strict JSON. |
 
