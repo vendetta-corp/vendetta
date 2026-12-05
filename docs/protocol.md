@@ -398,7 +398,9 @@ id no harness has as the id itself with their generic agent icon.
   (`set_agent_choice`), `session_profiles`, `usage_limits` (it reports its plan's limits),
   `sandboxes` (it runs in sandboxes), `completes` (it answers one prompt headless with
   `complete_command {prompt, effort?, model?, program?}`, the `{argv, env, stdin?}` that prints the
-  answer as plain text: the app's listening rewrite), and what the worker itself reads:
+  answer as plain text: the app's listening rewrite), `talks` (it runs a voice call's model
+  process with `talk_command {system, effort?, model?, program?}`, the `{argv, env}` that
+  answers each `{type: "turn", id, text}` line with `text` lines and an `end`), and what the worker itself reads:
   `master` (it runs as the Master: `master_command {cwd, arguments, resume?, program?}` gives the
   `{argv, env}` of its own launcher; `program`, the worker's `[harnesses.ID] command`
   resolved, is what the launcher runs in place of the harness's name), `defers_baseline`, `reads_since_start` (`read_agent_messages` `since_start` reads from the agent's process start), `rewrites_transcripts`, `conversation_titles`, `index_titles`,
