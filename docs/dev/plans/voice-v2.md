@@ -276,7 +276,8 @@ The nudge rules move into the ElevenLabs client module unchanged from v1: send
 any of its last four the nudge's turn: up to three times once the client sent it, and
 for as long as the client holds it (a long answer playing). A `continue` nudge, the rest
 of an answer cut at the bound, skips the 0.5 s of quiet: it goes once the piece before
-it has played and the owner is not speaking.
+it has played and the owner is not speaking. A nudge out and not yet sent becomes one
+when its nonce comes again with `continue`.
 
 ## Config
 

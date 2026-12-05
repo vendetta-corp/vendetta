@@ -292,10 +292,21 @@ impl Call {
         json!({})
     }
 
-    /// The brain wants the floor: a nudge, unless one is out.
+    /// The brain wants the floor: a nudge, unless one is out. One out and
+    /// not yet sent becomes a continuation: its nonce goes again, marked.
     pub(crate) fn speak(&self, now: Instant, continues: bool) {
         let mut state = self.lock();
-        if state.ended || state.nudge.is_some() {
+        if state.ended {
+            return;
+        }
+        if let Some(nudge) = state.nudge.as_mut() {
+            if !continues || nudge.continues || nudge.nudged.is_some() {
+                return;
+            }
+            nudge.continues = true;
+            let nonce = nudge.nonces.last().expect("one nonce").clone();
+            drop(state);
+            self.post_hub("event", nudge_event(&nonce, true));
             return;
         }
         let nonce = random_hex();

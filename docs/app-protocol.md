@@ -1399,7 +1399,8 @@ Only what the brain sends an agent reaches a chat, as a prompt labelled Voice.
 `thinking`, after the last turn's answer starts (at most 6 s), one at a time, and drops a
 nudge older than 30 s; then it answers `{kind: "nudged", nonce}`. A nudge with
 `continue: true` is the rest of an answer cut at the provider's bound: it skips the 0.5 s
-of quiet and goes as soon as nothing plays and the owner is not speaking.
+of quiet and goes as soon as nothing plays and the owner is not speaking. A held nudge's
+nonce sent again with `continue: true` becomes one.
 
 ### Narration
 

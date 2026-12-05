@@ -90,7 +90,8 @@ struct Call {
     /// too, as a turn meanwhile may cut it before the model reads it.
     primed: Option<(u64, String)>,
     floor: Floor,
-    floor_asked: bool,
+    /// The floor was asked for; `true`, for a cut answer's rest.
+    floor_asked: Option<bool>,
     speak_failed: Option<Instant>,
     owner_spoke: Option<Instant>,
     running_since: Option<Instant>,
@@ -289,7 +290,7 @@ impl Brain {
             prime: None,
             primed: None,
             floor: Floor::default(),
-            floor_asked: false,
+            floor_asked: None,
             speak_failed: None,
             owner_spoke: None,
             running_since: None,
@@ -371,7 +372,7 @@ impl Brain {
         }
         open.say = Some(Say::new(turn, bound));
         let line = if floor {
-            open.floor_asked = false;
+            open.floor_asked = None;
             match open.floor.take(open.owner_spoke, now) {
                 None => {
                     // Nothing worth the floor any more: it ends unspoken.
@@ -598,7 +599,8 @@ impl Brain {
     }
 
     /// Asks the provider for the floor when something waits for it; for a
-    /// cut answer's rest, as soon as the piece before it has played.
+    /// cut answer's rest, as soon as the piece before it has played, again
+    /// if the floor was asked for something else first.
     fn ask_floor(&self) {
         let (call, provider, continues) = {
             let mut guard = self.lock();
@@ -606,7 +608,8 @@ impl Brain {
                 return;
             };
             let now = Instant::now();
-            if open.floor_asked
+            let continues = open.floor.continues();
+            if open.floor_asked.is_some_and(|asked| asked || !continues)
                 || open
                     .speak_failed
                     .is_some_and(|at| now.duration_since(at) < SPEAK_RETRY)
@@ -614,12 +617,8 @@ impl Brain {
             {
                 return;
             }
-            open.floor_asked = true;
-            (
-                open.id.clone(),
-                open.provider.clone(),
-                open.floor.continues(),
-            )
+            open.floor_asked = Some(continues);
+            (open.id.clone(), open.provider.clone(), continues)
         };
         let asked = self.link.service(
             &provider,
@@ -630,7 +629,7 @@ impl Brain {
         if asked.is_err() {
             let mut guard = self.lock();
             if let Some(open) = guard.as_mut().filter(|open| open.id == call) {
-                open.floor_asked = false;
+                open.floor_asked = None;
                 open.speak_failed = Some(Instant::now());
             }
         }
