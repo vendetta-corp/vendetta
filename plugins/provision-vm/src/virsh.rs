@@ -28,8 +28,23 @@ pub struct DomStats {
     pub rss: Option<u64>,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The stand-in a unit test runs, its thread's alone: `cargo test` runs
+    /// tests side by side in one process, whose environment they share.
+    pub static TEST_PROGRAM: std::cell::RefCell<Option<PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 impl Virsh {
     pub fn new(uri: &str) -> Result<Self> {
+        #[cfg(test)]
+        if let Some(program) = TEST_PROGRAM.with_borrow(Clone::clone) {
+            return Ok(Self {
+                program,
+                uri: uri.to_owned(),
+            });
+        }
         let program = match std::env::var_os(TEST_VMM) {
             Some(program) => PathBuf::from(program),
             None => find_on_path("virsh").context("virsh is not installed")?,
