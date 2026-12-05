@@ -21,6 +21,13 @@ export const midTurn: Record<string, J[]> = {};
 export function resetTurns() {
   for (const k of Object.keys(midTurn)) delete midTurn[k];
   turning.clear();
+  turnHold.on = false;
+  turnHold.parked.length = 0;
+}
+/** `/turn-hold`: a turn started while it is on takes each step after its first, and its final reply, only on `/turn-hold?go`, so a test reads each step when it says. */
+export const turnHold = { on: false, parked: [] as (() => void)[] };
+export function releaseTurns() {
+  for (const go of turnHold.parked.splice(0)) go();
 }
 /** Chats whose agent runs a turn this mock plays, which can end. */
 const turning = new Set<string>();
@@ -46,27 +53,34 @@ function turn(topic: string, prompt: string) {
     { text: " Looking at that now. Found what I need.\n\n⏺ Read(src/ui.rs)", plan: plan([["Look at it", "done"], ["Answer", "active"]]) },
   ];
   let last = progress;
-  steps.forEach((s, i) =>
-    later(
-      current(() => {
-        // A step that keeps the responses before it reaches clients as a `progress` event.
-        last = change(derive({ ...progress, text: s.text, plan: s.plan, edited: Date.now() }));
-        // The read starts with the first step and finishes with the second, then stays, done, until the turn ends.
-        setTools(topic, [{ name: "Read", detail: "src/ui.rs", ...(i === 0 ? {} : { done: true }) }]);
-      }),
-      700 + i * 900,
-    ),
-  );
-  later(
+  const step = (s: (typeof steps)[number], i: number) =>
     current(() => {
-      change({ ...last, plan: plan([["Look at it", "done"], ["Answer", "done"]]), edited: Date.now() });
-      emit({ type: "message", message: add({ topic, from: "agent", ts: Date.now(), text: `Here is my answer to **${prompt.split("\n")[0].slice(0, 60) || "your note"}**.\n\nIt is short, with a list:\n\n- first point\n- second point` }) });
-      turning.delete(topic);
-      setState(topic, "idle");
-      if (!runWaiting(topic)) drainQueue(topic);
-    }),
-    700 + steps.length * 900 + 600,
-  );
+      // A step that keeps the responses before it reaches clients as a `progress` event.
+      last = change(derive({ ...progress, text: s.text, plan: s.plan, edited: Date.now() }));
+      // The read starts with the first step and finishes with the second, then stays, done, until the turn ends.
+      setTools(topic, [{ name: "Read", detail: "src/ui.rs", ...(i === 0 ? {} : { done: true }) }]);
+    });
+  const end = current(() => {
+    change({ ...last, plan: plan([["Look at it", "done"], ["Answer", "done"]]), edited: Date.now() });
+    emit({ type: "message", message: add({ topic, from: "agent", ts: Date.now(), text: `Here is my answer to **${prompt.split("\n")[0].slice(0, 60) || "your note"}**.\n\nIt is short, with a list:\n\n- first point\n- second point` }) });
+    turning.delete(topic);
+    setState(topic, "idle");
+    if (!runWaiting(topic)) drainQueue(topic);
+  });
+  // Each stage after the one before: on its timer, or, held, once `/turn-hold?go` releases it.
+  const stages = [...steps.map((s, i) => ({ run: step(s, i), after: i ? 900 : 700 })), { run: end, after: 1500 }];
+  const held = turnHold.on;
+  const next = (i: number) => {
+    const stage = stages[i];
+    if (!stage) return;
+    const go = () => {
+      stage.run();
+      next(i + 1);
+    };
+    if (held && i) turnHold.parked.push(go);
+    else later(go, stage.after);
+  };
+  next(0);
 }
 
 export function drainQueue(topic: string) {
