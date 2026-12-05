@@ -398,6 +398,25 @@ mod tests {
         });
     }
 
+    /// Both ends, the server, and every client live in this one process:
+    /// several hundred descriptors, past macOS's default soft limit of 256.
+    fn raise_open_files() {
+        let mut limit = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        // SAFETY: getrlimit writes one rlimit into `limit`; setrlimit reads it.
+        unsafe {
+            assert_eq!(libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit), 0);
+            // macOS refuses more than OPEN_MAX (`<sys/syslimits.h>`).
+            let wanted = limit.rlim_max.min(10_240);
+            if limit.rlim_cur < wanted {
+                limit.rlim_cur = wanted;
+                assert_eq!(libc::setrlimit(libc::RLIMIT_NOFILE, &limit), 0);
+            }
+        }
+    }
+
     fn pair() -> Pair {
         let cut = Arc::new(AtomicBool::new(false));
         let held = Arc::new(AtomicUsize::new(0));
@@ -473,6 +492,7 @@ mod tests {
 
     #[test]
     fn many_connections_at_once_each_carry_their_own_bytes_both_ways() {
+        raise_open_files();
         let dir = tempfile::tempdir().unwrap();
         let server = echo(dir.path());
         let pair = pair();
