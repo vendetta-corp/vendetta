@@ -477,16 +477,19 @@ class Nudger:
     """The device's transport module's nudges, by its rules: each one the provider sends
     the hub goes upstream as `user_message` once both sides were quiet 0.5 s, no turn is
     being thought about, and the last turn's answer started (or 6 s passed); a
-    `continue` one as soon as the piece before it played. Held ones older than 30 s are
-    dropped."""
+    `continue` one as soon as the piece before it played; an `unanswered` turn is not
+    waited for. Held ones older than 30 s are dropped."""
 
     def __init__(self, hub, upstream):
         self.hub, self.upstream, self.held, self.sent = hub, upstream, [], []
         self.done = threading.Event()
         threading.Thread(target=self.run, daemon=True).start()
 
-    def answered(self, after, now):
-        return after is None or now - after >= 6 or self.upstream.since(after, 'audio')
+    def answered(self, after, now, entries=()):
+        wall = time.time() - time.monotonic()
+        return (after is None or now - after >= 6 or self.upstream.since(after, 'audio')
+                or any(e.get('got') == 'event' and e['args']['event'].get('kind') == 'unanswered'
+                       and e['at'] - wall >= after for e in entries))
 
     def run(self):
         seen = 0
@@ -513,7 +516,7 @@ class Nudger:
             last = self.sent[-1][0] if self.sent else None
             quiet = quiet and (last is None or now - last >= wait)
             if (self.held and quiet and not (phases and phases[-1])
-                    and self.answered(spoke, now) and self.answered(last, now)):
+                    and self.answered(spoke, now, entries) and self.answered(last, now, entries)):
                 nonce = self.held.pop(0)[0]
                 self.upstream.send({'type': 'user_message', 'text': f'\u27e6vt {nonce}\u27e7'})
                 self.sent.append((now, nonce))

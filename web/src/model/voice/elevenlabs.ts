@@ -102,6 +102,8 @@ export class ElevenLabsTransport implements Transport {
   }
 
   event(event: Record<string, unknown>) {
+    // The last turn closed without a word: no answer to wait for.
+    if (event.kind === "unanswered") return void (this.answerBy = 0);
     if (event.kind !== "nudge" || typeof event.nonce !== "string" || !NONCE.test(event.nonce)) return;
     const continues = event.continue === true;
     // A held nonce again, marked: it became a continuation.
