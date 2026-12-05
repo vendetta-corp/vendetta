@@ -9,7 +9,7 @@ import { isResolvedMenu, showsButtons } from "../kit/question";
 import type * as Wire from "../kit/wire";
 import { groupPlaces } from "../kit/approval";
 import { canShare, shareText } from "./share";
-import { store, useApp, type Outgoing } from "../model/store";
+import { store, useApp, voiceModeOn, type Outgoing } from "../model/store";
 import { ApprovalBanner, ConnectionBanner, Dots, FindBar, ListenBar, QueueBar, WorkingBar } from "./Bars";
 import { belowButton } from "../kit/press";
 import { useShortcut } from "./shortcuts";
@@ -190,7 +190,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
   const stoppedEntry = useApp((s) => (topic && shared && info?.sandbox?.state === "stopped" ? s.history?.find((e) => e.topic === topic && e.exited) : undefined));
   const unreadCount = useApp((s) => unread(s.state, topic));
   const hasQueue = useApp((s) => !!topic && (!!s.state.queues[topic] || !!s.state.droppedQueues[topic]));
-  const voiceTopic = useApp((s) => (s.voiceMode ? s.voiceMode.topic ?? "" : null));
+  const voiceTopic = useApp((s) => (s.voiceMode ? s.voiceMode.topic ?? "" : s.voiceCall ? s.voiceCallTopic ?? "" : null));
   const speakingHere = useApp((s) => !!s.speaker.current && s.speaker.current.topic === topic);
   // Simple mode: messages and replies, in-between responses folded, no thinking or tool calls.
   const simple = useApp((s) => s.simple);
@@ -220,7 +220,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
     observer.observe(row);
     return () => observer.disconnect();
   }, [name, topic]);
-  const voiceOn = useApp((s) => s.state.transcription);
+  const voiceOn = useApp(voiceModeOn);
   /** Folded runs opened in this chat. */
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
   const [replyTo, setReplyToMessage] = useState<Message>();

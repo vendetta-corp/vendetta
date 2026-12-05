@@ -13,6 +13,8 @@ pub(crate) enum Item {
     Continue(String),
     /// `ACTION: WHY`.
     Failed(String),
+    /// The call moved to another agent: one short line about it.
+    Focus,
     Question,
     Finished,
     Progress,
@@ -24,9 +26,10 @@ impl Item {
         match self {
             Item::Continue(_) => 0,
             Item::Failed(_) => 1,
-            Item::Question => 2,
-            Item::Finished => 3,
-            Item::Progress => 4,
+            Item::Focus => 2,
+            Item::Question => 3,
+            Item::Finished => 4,
+            Item::Progress => 5,
         }
     }
 
@@ -39,6 +42,7 @@ impl Item {
         match self {
             Item::Continue(_) => "continue".into(),
             Item::Failed(why) => format!("failed {why}"),
+            Item::Focus => "focus".into(),
             Item::Question => "question".into(),
             Item::Finished => "finished".into(),
             Item::Progress => "progress".into(),

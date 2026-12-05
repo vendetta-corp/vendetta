@@ -7,7 +7,7 @@ import { sandboxDown, stateLabel, unreachableWorker } from "../kit/models";
 import { StartStatus } from "./Start";
 import { queuedShown } from "../kit/mentions";
 import { formatMoment } from "../kit/time";
-import { type Inspection, TERMINAL_PREFIX, store, useApp } from "../model/store";
+import { type Inspection, TERMINAL_PREFIX, store, useApp, voiceModeOn } from "../model/store";
 import { QueueDialog } from "./Bars";
 import { Avatar, Button, ChatMark, RuledRow, RuledTable, StateGlyph, type Confirmation, ConfirmDialog, DeletesIn, Dialog, EphemeralMark, KeptMark, LimitedWords, SandboxMark, MutedMark, Spinner, TeamTags, useBlobUrl } from "./common";
 import { isVideo } from "../kit/media";
@@ -90,7 +90,7 @@ export function Inspector({ topic }: { topic?: string }) {
   const list = useApp((s) => s.state.messages[topic ?? ""]);
   const project = useApp((s) => (info?.group ? s.state.groups[info.group]?.name : undefined));
   const name = useApp((s) => (info?.master ? "Master" : displayName(s.state, topic)));
-  const voiceOn = useApp((s) => s.state.transcription);
+  const voiceOn = useApp(voiceModeOn);
   const inspection = useApp((s) => s.inspection);
   const queue = useApp((s) => (topic ? s.state.queues[topic] : undefined));
   const stopping = useApp((s) => !!topic && s.stopping.has(topic));
