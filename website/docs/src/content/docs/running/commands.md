@@ -431,7 +431,7 @@ Options:
       --team-model <TEAM_MODEL>    The model the new manager's agents of its --provider run with (default: [harnesses.PROVIDER] team's); `team-defaults` changes it
       --team-effort <TEAM_EFFORT>  The effort the new manager's agents run with, as --team-model
       --person <PERSON>            In a sandbox project another person shares with you as a collaborator: their name, as `vendetta share people` lists it
-      --prompt <PROMPT>            A first message for the new agent, sent once it takes input, which create waits for (up to 30 s); "-" reads stdin. A manager's is --task
+      --prompt <PROMPT>            A first message for the new agent, sent once it takes input, which create waits for (up to 30 s; still starting, it is held and sent later); "-" reads stdin. A manager's is --task
       --ephemeral                  Delete the conversation once it has been idle for [auto_delete] ephemeral_after (default 30m), stopping it first
 ```
 
