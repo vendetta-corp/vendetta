@@ -27,6 +27,12 @@ html,body{margin:0;background:var(--paper);color:var(--ink);font:20px/1.35 Plex,
 .bars i::after{content:"";display:block;height:100%;width:0;background:var(--ink)}
 .bars i.done::after{width:100%}
 .bars i.on::after{animation:fill var(--dur) linear forwards}
+.nav{display:flex;align-items:center;gap:7.2px;margin-top:18.0px;margin-left:-10.8px;margin-right:-10.8px}
+.nav .bars{flex:1;margin:0}
+.bars i{box-sizing:content-box;padding:12.6px 0;background-clip:content-box;cursor:pointer}
+.bars i:hover{background-color:var(--rule-2)}
+.nav button{flex:none;width:64px;height:64px;display:grid;place-items:center;background:none;border:0;border-radius:50%;color:var(--muted);font:inherit;font-size:44px;line-height:1;cursor:pointer;padding:0 0 3.6px}
+.nav button:hover{color:var(--ink);background:var(--paper-3)}
 @keyframes fill{to{width:100%}}
 
 /* the three apps, drawn simply */
@@ -171,7 +177,7 @@ svg.wires g{transition:opacity .6s}
 .vrow{display:flex;align-items:center;gap:8px;margin-top:8px;padding-top:7px;border-top:1px solid var(--rule)}
 </style></head><body>
 <div class="fit" id="fit"><div class="stage" id="stage">
-  <div class="cap"><div class="chap" id="chap"></div><p id="text"></p><div class="bars" id="bars"></div></div>
+  <div class="cap"><div class="chap" id="chap"></div><p id="text"></p><div class="nav"><button id="prev" aria-label="Previous">‹</button><div class="bars" id="bars"></div><button id="next" aria-label="Next">›</button></div></div>
 
   <svg class="wires" viewBox="0 0 720 1280">
     <path d="M128 434V500M360 452V500M592 434V500M128 500H592"/>
@@ -253,9 +259,32 @@ const scenes = [
   { name: "Sharing", ms: 3800, text: "Share a sandbox project with people and work in it together." },
 ];
 const stage = document.getElementById("stage"), bars = document.getElementById("bars"), pulses = document.getElementById("pulses");
-const ticks = scenes.map(s => { const i = document.createElement("i"); i.style.setProperty("--dur", s.ms + "ms"); bars.append(i); return i; });
+const ticks = scenes.map(s => { const i = document.createElement("i"); i.style.setProperty("--dur", s.ms / 1.3 + "ms"); bars.append(i); return i; });
 let later = [], cur = 0;
-const at = (ms, f) => later.push(setTimeout(f, ms));
+// Scene timers and animations run SPEED times real time; pause() holds both where they are.
+const SPEED = 1.3;
+let paused = false;
+const sceneAnims = () => document.getAnimations().filter(a => { const t = a.effect && a.effect.target; return t && !t.closest(".pulse,.pop,.peek,.hot,.viewer"); });
+const speedUp = () => sceneAnims().forEach(a => { if (a.playbackRate !== SPEED) a.playbackRate = SPEED; });
+function run(t) { later = later.filter(x => x !== t); t.f(); speedUp(); }
+const at = (ms, f) => { const t = { f, left: ms / SPEED }; t.due = performance.now() + t.left; t.id = setTimeout(() => run(t), t.left); later.push(t); };
+function pause() {
+  if (paused) return; paused = true;
+  const now = performance.now();
+  later.forEach(t => { clearTimeout(t.id); t.left = Math.max(0, t.due - now); });
+  sceneAnims().forEach(a => { if (a.playState === "running") a.pause(); });
+  stage.classList.add("paused");
+}
+function resume() {
+  if (!paused) return; paused = false;
+  const now = performance.now();
+  later.forEach(t => { t.due = now + t.left; t.id = setTimeout(() => run(t), t.left); });
+  sceneAnims().forEach(a => { if (a.playState === "paused") a.play(); });
+  stage.classList.remove("paused");
+}
+ticks.forEach((t, k) => { t.title = scenes[k].name; t.addEventListener("click", e => { e.stopPropagation(); go(k); }); });
+document.getElementById("prev").addEventListener("click", e => { e.stopPropagation(); go((cur + scenes.length - 1) % scenes.length); });
+document.getElementById("next").addEventListener("click", e => { e.stopPropagation(); go((cur + 1) % scenes.length); });
 // Round the right-angle corners of each chip's route so it glides through turns.
 document.querySelectorAll(".msg").forEach(m => {
   const d = (m.style.offsetPath.match(/path\("?'?([^'")]+)/) || [])[1];
@@ -282,7 +311,8 @@ document.querySelectorAll(".msg").forEach(m => {
 });
 
 function go(i) {
-  later.forEach(clearTimeout); later = []; cur = i;
+  if (paused) { sceneAnims().forEach(a => { if (a.playState === "paused") a.play(); }); paused = false; stage.classList.remove("paused"); }
+  later.forEach(t => clearTimeout(t.id)); later = []; cur = i;
   stage.className = "stage " + scenes.slice(0, i + 1).map((_, k) => "s" + k).join(" ");
   stage.dataset.cur = i;
   document.querySelectorAll(".msg").forEach(m => m.classList.remove("go"));
@@ -302,6 +332,7 @@ function go(i) {
   if (i === 9) { at(1500, () => C("fire9")); at(1900, () => document.getElementById("r-sched").classList.add("hit")); at(2600, () => G("m-task")); at(4600, () => C("task9")); }
   if (i === 10) { C("rdy10"); at(200, () => G("m-diff")); at(1600, () => C("zd")); at(3500, () => U("zd")); at(3600, () => G("m-mark")); at(4700, () => { U("rdy10"); document.getElementById("r-checkout").classList.add("hit"); }); }
   at(scenes[i].ms, () => go((i + 1) % scenes.length));
+  speedUp();
 }
 
 // A steady stream of dots: each leaves its origin on its own beat and runs the whole way
