@@ -476,8 +476,9 @@ class Upstream:
 class Nudger:
     """The device's transport module's nudges, by its rules: each one the provider sends
     the hub goes upstream as `user_message` once both sides were quiet 0.5 s, no turn is
-    being thought about, and the last turn's answer started (or 6 s passed); held ones
-    older than 30 s are dropped."""
+    being thought about, and the last turn's answer started (or 6 s passed); a
+    `continue` one as soon as the piece before it played. Held ones older than 30 s are
+    dropped."""
 
     def __init__(self, hub, upstream):
         self.hub, self.upstream, self.held, self.sent = hub, upstream, [], []
@@ -492,18 +493,19 @@ class Nudger:
         while not self.done.is_set():
             entries = self.hub.entries()
             now = time.monotonic()
-            nudges = [e['args']['event']['nonce'] for e in entries
+            nudges = [e['args']['event'] for e in entries
                       if e.get('got') == 'event' and e['args']['event'].get('kind') == 'nudge']
-            self.held += [(nonce, now) for nonce in nudges[seen:]]
+            self.held += [(e['nonce'], now, e.get('continue') is True) for e in nudges[seen:]]
             seen = len(nudges)
-            self.held = [(nonce, at) for nonce, at in self.held if now - at <= 30]
+            self.held = [(nonce, at, more) for nonce, at, more in self.held if now - at <= 30]
             phases = [e['args']['thinking'] for e in entries if e.get('got') == 'phase']
+            wait = 0 if self.held and self.held[0][2] else .5
             with self.upstream.lock:
                 spoke = self.upstream.speech_end
                 quiet = (spoke is not None and now - spoke >= .5
-                         and now - self.upstream.playing_until >= .5)
+                         and now - self.upstream.playing_until >= wait)
             last = self.sent[-1][0] if self.sent else None
-            quiet = quiet and (last is None or now - last >= .5)
+            quiet = quiet and (last is None or now - last >= wait)
             if (self.held and quiet and not (phases and phases[-1])
                     and self.answered(spoke, now) and self.answered(last, now)):
                 nonce = self.held.pop(0)[0]

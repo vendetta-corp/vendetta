@@ -76,6 +76,13 @@ impl Floor {
             .any(|item| *item != Item::Progress || quiet)
     }
 
+    /// Whether the next floor goes on with a cut answer.
+    pub(crate) fn continues(&self) -> bool {
+        self.items
+            .iter()
+            .any(|item| matches!(item, Item::Continue(_)))
+    }
+
     /// The item a floor turn speaks.
     pub(crate) fn take(&mut self, owner_spoke: Option<Instant>, now: Instant) -> Option<Item> {
         let quiet = owner_spoke.is_none_or(|spoke| now.duration_since(spoke) >= OWNER_QUIET);
@@ -142,8 +149,10 @@ mod tests {
     fn a_cut_answer_goes_first_and_survives_a_focus_change() {
         let mut floor = Floor::default();
         floor.push(Item::Finished);
-        floor.push(Item::Continue("rest".into()));
         floor.push(Item::Question);
+        assert!(!floor.continues());
+        floor.push(Item::Continue("rest".into()));
+        assert!(floor.continues());
         floor.refocus();
         assert_eq!(
             floor.take(None, Instant::now()),

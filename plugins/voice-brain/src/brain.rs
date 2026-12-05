@@ -597,9 +597,10 @@ impl Brain {
         self.ask_floor();
     }
 
-    /// Asks the provider for the floor when something waits for it.
+    /// Asks the provider for the floor when something waits for it; for a
+    /// cut answer's rest, as soon as the piece before it has played.
     fn ask_floor(&self) {
-        let (call, provider) = {
+        let (call, provider, continues) = {
             let mut guard = self.lock();
             let Some(open) = guard.as_mut() else {
                 return;
@@ -614,11 +615,18 @@ impl Brain {
                 return;
             }
             open.floor_asked = true;
-            (open.id.clone(), open.provider.clone())
+            (
+                open.id.clone(),
+                open.provider.clone(),
+                open.floor.continues(),
+            )
         };
-        let asked = self
-            .link
-            .service(&provider, "speak", json!({"call": call}), SPEAK_DEADLINE);
+        let asked = self.link.service(
+            &provider,
+            "speak",
+            json!({"call": call, "continue": continues}),
+            SPEAK_DEADLINE,
+        );
         if asked.is_err() {
             let mut guard = self.lock();
             if let Some(open) = guard.as_mut().filter(|open| open.id == call) {
