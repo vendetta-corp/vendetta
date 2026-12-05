@@ -49,8 +49,19 @@ struct RootView: View {
                         .ignoresSafeArea(edges: .bottom)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
+                // A call follows you around the app the same way.
+                if let call = model.voiceCall, !model.showingChat {
+                    let shape = UnevenRoundedRectangle(topLeadingRadius: 24, topTrailingRadius: 24, style: .continuous)
+                    VoiceCallBar(call: call, showsChat: true)
+                        .background(Quiet.paper2)
+                        .clipShape(shape)
+                        .overlay(shape.stroke(Quiet.rule2, lineWidth: 1))
+                        .ignoresSafeArea(edges: .bottom)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
             }
             .animation(.snappy, value: model.voiceMode == nil)
+            .animation(.snappy, value: model.voiceCall == nil)
             .animation(.snappy, value: model.hasCredentials)
             .onAppear {
                 model.wide = sizeClass == .regular
@@ -141,6 +152,12 @@ struct RootView: View {
                 return true
             }
             guard VendettaApp.testing, url.scheme == "vendetta", url.host() == "mock-say" || url.host() == "mock-hold" else { return false }
+            // A call is on: the owner speaks to the mock's ElevenLabs.
+            if model.voiceCall != nil {
+                let text = url.pathComponents.dropFirst().joined(separator: " ")
+                if url.host() == "mock-hold" { MockVoiceCall.shared.hold() } else { MockVoiceCall.shared.say(text.removingPercentEncoding ?? text) }
+                return true
+            }
             if url.host() == "mock-hold" {
                 MockVoiceInput.shared.hold()
                 return true

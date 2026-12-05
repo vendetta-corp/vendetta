@@ -51,6 +51,8 @@ struct UITestScenario {
         // `MUX_DRAFT=TEXT` starts the running chat (or `MUX_DRAFT_CHAT`) with TEXT typed, for isim, whose keyboard covers the composer.
         let environment = ProcessInfo.processInfo.environment
         MockSocket.startMidTurn()
+        // A voice call talks to the mock's ElevenLabs, with no microphone or speaker.
+        model.voiceTransports = [ElevenLabsModule(make: { (MockElevenLabsLine(), MockCallAudio()) })]
         // `MUX_PINS=a,b` starts with those projects pinned.
         if let pins = environment["MUX_PINS"] { model.updatePins { $0.projects = pins.split(separator: ",").map(String.init) } }
         // `MUX_PUSH_TAP=TOPIC[,fleet=KEY]`: launched by tapping a push, before any chat is listed.
@@ -700,6 +702,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         if handleForgesUi(frame) { return }
         if handleUi(frame) { return }
         if handleCommand(frame) { return }
+        if handleVoiceCall(frame) { return }
         switch frame["type"].string {
         case "hello":
             if Self.resumes, frame["token"].string == MockServer.token, frame["epoch"] == "mock",

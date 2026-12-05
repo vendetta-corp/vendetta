@@ -1221,7 +1221,7 @@ struct ComposerModes: View {
     @ViewBuilder
     private var buttons: some View {
         // Simple mode keeps voice notes, not Voice mode.
-        if model.listing.transcription && !model.simple {
+        if model.voiceModeOn && !model.simple {
             Button {
                 Haptics.select()
                 model.startVoiceMode(topic: topic)
