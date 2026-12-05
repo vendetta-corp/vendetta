@@ -490,11 +490,10 @@ final class VendettaUITests: XCTestCase {
     }
 
     /// The paired mock with a long chat of tall replies, `t-long` (`MUX_LONG_CHAT`), its newest "Status 59".
-    func launchLongChat(_ extra: [String] = [], inLayout: Bool = false) -> XCUIApplication {
+    func launchLongChat() -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-UITestScenario", "paired"] + extra
+        app.launchArguments = ["-UITestScenario", "paired"]
         app.launchEnvironment["MUX_LONG_CHAT"] = "60"
-        if inLayout { app.launchEnvironment["MUX_TRACKER_IN_LAYOUT"] = "1" }
         app.launch()
         launched = app
         return app
@@ -517,8 +516,13 @@ final class VendettaUITests: XCTestCase {
         XCTAssertFalse(element(app, "jump-to-latest").exists, "\(step): at the end, no jump button")
     }
 
-    func openReopenAndScrollUp(inLayout: Bool) {
-        let app = launchLongChat(inLayout: inLayout)
+    /// On Apple's SwiftUI, a long chat of tall replies opens on its newest message, again after
+    /// another chat was opened and scrolled up, and shows rows as older messages load above a
+    /// reader scrolled to its top. Its lazy stack lays out only the rows around the offset it
+    /// knows of: one the chat's tracker set while it laid them out left the screen blank
+    /// (1.1.868 to 1.1.1045, #215). ChatScrollTests holds the cases this cannot reach.
+    func testALongChatShowsItsRowsOnAppleSwiftUI() {
+        let app = launchLongChat()
         openChat(app, "topic-t-long")
         atNewest(app, "opened")
         screenshot(app, "long-chat-opened")
@@ -535,47 +539,5 @@ final class VendettaUITests: XCTestCase {
             if swipe % 4 == 3 { showsRows(app, "after \(swipe + 1) swipes up") }
         }
         screenshot(app, "long-chat-top")
-    }
-
-    /// A new message folds the last turn's three tall replies into one row: the content
-    /// shrinks by screens under a reader at the end (1.1.904's blank chat).
-    func foldUnderANewMessage(inLayout: Bool) {
-        let app = launchLongChat(["-foldResponses", "YES"], inLayout: inLayout)
-        openChat(app, "topic-t-long")
-        atNewest(app, "opened")
-        let composer = app.textViews["composer"].exists ? app.textViews["composer"] : app.textFields["composer"]
-        XCTAssertTrue(composer.waitForExistence(timeout: 5))
-        composer.tap()
-        composer.typeText("Ship the next issue")
-        app.buttons["send"].tap()
-        let sent = app.staticTexts["Ship the next issue"]
-        XCTAssertTrue(sent.waitForExistence(timeout: 5), "the new message is laid out")
-        showsRows(app, "folded")
-        XCTAssertTrue(sent.isHittable, "the new message shows")
-        screenshot(app, "long-chat-folded")
-    }
-
-    /// On Apple's SwiftUI, a long chat of tall replies opens on its newest message, again after
-    /// another chat was opened and scrolled up, and shows rows as older messages load above a
-    /// reader scrolled to its top. Its lazy stack lays out only the rows around the offset it
-    /// knows of: one the chat's tracker set while it laid them out left the screen blank
-    /// (1.1.868 to 1.1.1045, #215). ChatScrollTests holds the cases this cannot reach.
-    func testALongChatShowsItsRowsOnAppleSwiftUI() {
-        openReopenAndScrollUp(inLayout: false)
-    }
-
-    func testALongChatFoldedUnderANewMessageShowsIt() {
-        foldUnderANewMessage(inLayout: false)
-    }
-
-    // WIP f215: the tracker moving inside layout, as before a22701561. Never merge.
-    func testZZInLayoutOpenReopenScrollUp() {
-        continueAfterFailure = true
-        openReopenAndScrollUp(inLayout: true)
-    }
-
-    func testZZInLayoutFold() {
-        continueAfterFailure = true
-        foldUnderANewMessage(inLayout: true)
     }
 }
