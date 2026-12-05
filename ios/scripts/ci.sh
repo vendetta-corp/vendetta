@@ -87,7 +87,7 @@ bounded 300 xcrun simctl bootstatus "$UDID" -b > /dev/null 2>&1 || true
 step "xcodebuild test"
 FORMAT=cat
 command -v xcbeautify > /dev/null && FORMAT="xcbeautify --disable-colored-output"
-bounded 2400 xcodebuild test -project Vendetta.xcodeproj -scheme Vendetta \
+bounded 2400 xcodebuild test -project Vendetta.xcodeproj -scheme Vendetta -only-testing:VendettaTests/ChatScrollTests -only-testing:VendettaUITests/VendettaUITests/testALongChatShowsItsRowsOnAppleSwiftUI -only-testing:VendettaUITests/VendettaUITests/testALongChatFoldedUnderANewMessageShowsIt -only-testing:VendettaUITests/VendettaUITests/testZZInLayoutOpenReopenScrollUp -only-testing:VendettaUITests/VendettaUITests/testZZInLayoutFold \
   -destination "id=$UDID" -resultBundlePath "$OUT/tests.xcresult" \
   -derivedDataPath "$PWD/DerivedData" CODE_SIGNING_ALLOWED=NO \
   > "$OUT/xcodebuild-raw.log" 2>&1

@@ -10,23 +10,35 @@ import XCTest
 
 @MainActor
 final class ChatScrollTests: XCTestCase {
-    /// Like UIKit on a 3x phone, an offset lands on a whole pixel. It reports
-    /// each set itself: isim's UIKit reports none made through an override.
-    /// As on a phone, the offset stays as the content's size changes: isim's
-    /// UIKit moves it to keep the end where it was.
+    /// Like UIKit on a 3x phone, an offset lands on a whole pixel. As on a phone,
+    /// the offset stays as the content's size changes: isim's UIKit moves it to
+    /// keep the end where it was, and Apple's sets it again, both from within the
+    /// size's setter; that set is left out, unreported. It reports each set it
+    /// makes and each size itself, once set: neither UIKit reports a set made
+    /// through an override, which Swift calls directly, past KVO's, and Apple's
+    /// would report the set it leaves out, whose observers' moves it then drops.
     class PixelScrollView: UIScrollView {
         private var sizing = false
+        override class func automaticallyNotifiesObservers(forKey key: String) -> Bool {
+            key == "contentSize" || key == "contentOffset" ? false : super.automaticallyNotifiesObservers(forKey: key)
+        }
         override var contentSize: CGSize {
             get { super.contentSize }
             set {
+                trace?("size> \(newValue.height)")
+                willChangeValue(for: \.contentSize)
                 sizing = true
                 super.contentSize = newValue
                 sizing = false
+                trace?("size set")
+                didChangeValue(for: \.contentSize)
+                trace?("size<")
             }
         }
         override var contentOffset: CGPoint {
             get { super.contentOffset }
             set {
+                trace?("offset \(newValue.y) sizing \(sizing)")
                 if sizing { return }
                 sets += 1
                 willChangeValue(for: \.contentOffset)
@@ -35,6 +47,8 @@ final class ChatScrollTests: XCTestCase {
                 moved?()
             }
         }
+        /// WIP f215 trace.
+        var trace: ((String) -> Void)?
         /// How many times the offset was set.
         var sets = 0
         /// After each set.
@@ -54,13 +68,9 @@ final class ChatScrollTests: XCTestCase {
 
     /// As a phone's UIKit did in CI run 995: unless dragged, it sets the offset
     /// again as it sets the content's size, its observers reading the new size
-    /// before the size's observers hear of it. isim's UIKit never does. It
-    /// reports the size itself, as isim's UIKit reports none set through an override.
+    /// before the size's observers hear of it. isim's UIKit never does.
     final class OffsetFirstScrollView: PixelScrollView {
         private var pendingSize: CGSize?
-        override class func automaticallyNotifiesObservers(forKey key: String) -> Bool {
-            key == "contentSize" ? false : super.automaticallyNotifiesObservers(forKey: key)
-        }
         override var contentSize: CGSize {
             get { pendingSize ?? super.contentSize }
             set {
@@ -69,9 +79,7 @@ final class ChatScrollTests: XCTestCase {
                     contentOffset = contentOffset
                     pendingSize = nil
                 }
-                willChangeValue(for: \.contentSize)
                 super.contentSize = newValue
-                didChangeValue(for: \.contentSize)
             }
         }
     }
@@ -150,6 +158,28 @@ final class ChatScrollTests: XCTestCase {
             let y = scroll.contentOffset.y + scroll.bounds.height / 2
             return rows.first { reported[$0.id]!.maxY > y }!.id
         }
+    }
+
+    func testZZTracePixelEnd() {
+        var log: [String] = []
+        let scroll = PixelScrollView(frame: CGRect(x: 0, y: 0, width: 390, height: 700))
+        scroll.contentSize = CGSize(width: 390, height: 5000.25)
+        scroll.trace = { log.append($0) }
+        let a = scroll.observe(\.contentSize, options: [.new]) { s, _ in
+            MainActor.assumeIsolated { log.append("obs size \(s.contentSize.height)") }
+        }
+        let b = scroll.observe(\.contentOffset, options: [.new]) { s, _ in
+            MainActor.assumeIsolated { log.append("obs offset \(s.contentOffset.y)") }
+        }
+        let tracker = PullTracker()
+        tracker.afterLayout = { work in log.append("afterLayout"); work() }
+        tracker.attach(scroll)
+        tracker.follow(settling: 2)
+        log.append("followed at \(scroll.contentOffset.y) following \(tracker.following) inset \(scroll.adjustedContentInset)")
+        scroll.contentSize.height = 5100.1
+        log.append("then \(scroll.contentOffset.y) following \(tracker.following) size \(scroll.contentSize.height)")
+        XCTFail("TRACE " + log.joined(separator: " | "))
+        _ = (a, b)
     }
 
     func testAFollowingChatSettlesAtAnEndBetweenPixels() {
