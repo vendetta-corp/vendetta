@@ -202,6 +202,7 @@ impl State {
             start: Some(record),
             launch: Some(launch),
             fleet_key: None,
+            unread: Vec::new(),
         };
         self.persisted.topics.insert(id.clone(), topic.clone());
         self.save()?;

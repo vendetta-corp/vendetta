@@ -540,6 +540,7 @@ impl State {
 
     /// Stores a message without announcing it; the caller emits the change.
     pub(super) fn push_quiet(&mut self, message: wire::Message) {
+        self.track_unread(&message);
         let messages = self.messages.entry(message.topic.clone()).or_default();
         messages.push_back(message);
         while messages.len() > MAX_TOPIC_MESSAGES {
@@ -605,6 +606,7 @@ impl State {
         crate::app_wire::derive(message);
         message.rev = rev;
         let mut message = message.clone();
+        self.track_unread(&message);
         self.link_refs(&mut message);
         if let Some(stored) = self.message_mut(topic, id) {
             stored.refs = message.refs.clone();

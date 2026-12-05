@@ -102,6 +102,10 @@ pub(crate) struct TopicMeta {
     /// names it: a router whose state was reset binds that conversation here again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fleet_key: Option<String>,
+    /// Its messages past `read` the badge counts, by ID, oldest first: messages
+    /// live in memory, so the push badge counts what the apps hold after a restart.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unread: Vec<u64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -605,6 +609,7 @@ fn read_persisted(directory: &std::path::Path) -> Result<Persisted> {
                     && topic.avatar.as_ref().is_none_or(valid_avatar)
                     && topic.pins.len() <= MAX_PINS
                     && topic.pins.iter().all(|page| valid_page_name(page))
+                    && topic.unread.len() <= MAX_TOPIC_MESSAGES
             })
             && ledger::valid(&persisted.commands)
             && persisted.page_chats.len() <= MAX_PAGE_CHATS

@@ -43,6 +43,49 @@ fn a_finished_tasks_reply_stays_on_the_badge_until_read() {
 }
 
 #[test]
+fn the_badge_counts_what_the_apps_hold_across_a_restart() {
+    let (directory, _hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let first = app
+        .send_tracked(
+            &destination,
+            &rendered(json!({"text":"one","format":"markdown"})),
+        )
+        .unwrap();
+    app.send(
+        &destination,
+        &rendered(json!({"text":"two","format":"markdown"})),
+    )
+    .unwrap();
+    // A Progress card counts as read, before and after.
+    app.send(
+        &destination,
+        &rendered(json!({"text":"plan","format":"progress_card"})),
+    )
+    .unwrap();
+    // Restarted: the hub holds no messages, but the apps still hold both.
+    let reopened = Arc::new(Hub::open(directory.path().to_path_buf()).unwrap());
+    let (sender, receiver) = std::sync::mpsc::sync_channel(16);
+    reopened.lock().push = vec![sender];
+    let mut app = App::with_hub(reopened.clone(), Arc::new(AtomicBool::new(false)));
+    assert_eq!(reopened.lock().unread(), 2);
+    app.send(
+        &destination,
+        &rendered(json!({"text":"three","format":"markdown"})),
+    )
+    .unwrap();
+    assert_eq!(receiver.try_recv().unwrap().badge, 3);
+    reopened
+        .lock()
+        .mark_reads(&[(destination.thread.clone(), first.parse().unwrap())])
+        .unwrap();
+    assert_eq!(receiver.try_recv().unwrap().badge, 2);
+    // Read anywhere, it stays read after the next restart too.
+    let again = Hub::open(directory.path().to_path_buf()).unwrap();
+    assert_eq!(again.lock().unread(), 2);
+}
+
+#[test]
 fn many_chats_are_marked_read_at_once() {
     let (_directory, hub, mut app) = hub();
     let one = topic(&mut app);
