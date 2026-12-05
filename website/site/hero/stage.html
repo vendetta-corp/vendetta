@@ -155,7 +155,7 @@ svg.wires g{transition:opacity .6s}
 .fire7 #r-sched,.s8 #r-sched{display:flex}
 @keyframes tick{50%{transform:rotate(30deg) scale(1.2)}}
 .task7 #r-task,.s8 #r-task{display:flex}
-.rdy8 #r-checkout .d{background:var(--ready)}
+.rdy8 #r-auth .d{background:var(--ready)}
 .msg.kchip svg{width:12px;height:12px}
 .msg.kchip{display:flex;align-items:center;gap:5px}
 .msg.diff b{color:var(--live);font-weight:500}.msg.diff i{color:var(--alarm);font-style:normal}
@@ -166,12 +166,14 @@ svg.wires g{transition:opacity .6s}
 .fs #fs,.fd #fd{opacity:1;transform:none}
 
 #r-lead{display:none}
+#r-auth,#r-pay,#r-ui{display:none}
+.new4 #r-auth,.s5 #r-auth,.pay5 #r-pay,.s6 #r-pay,.ui5 #r-ui,.s6 #r-ui{display:flex}
+.new4 #r-auth,.team5 #r-lead,.pay5 #r-pay,.ui5 #r-ui{animation:rowin .6s cubic-bezier(.2,.8,.2,1)}
 .team5 #r-lead,.s6 #r-lead{display:flex}
 #r-lead svg{width:1.05em;height:1.05em;color:var(--ready);flex:none}
 #r-lead small{font-size:.8em;color:var(--ready);margin-left:auto}
-.mem{transition:margin .5s var(--ease)!important}
-.team5 .mem,.s6 .mem{margin-left:1.4em;position:relative}
-.team5 .mem::before,.s6 .mem::before{content:"";position:absolute;left:-.75em;top:-.35em;width:.55em;height:1.05em;border-left:1px solid var(--rule-2);border-bottom:1px solid var(--rule-2);border-bottom-left-radius:2px}
+.mem{margin-left:1.4em;position:relative}
+.mem::before{content:"";position:absolute;left:-.75em;top:-.35em;width:.55em;height:1.05em;border-left:1px solid var(--rule-2);border-bottom:1px solid var(--rule-2);border-bottom-left-radius:2px}
 .vrow{display:flex;align-items:center;gap:8px;margin-top:8px;padding-top:7px;border-top:1px solid var(--rule)}
 </style></head><body>
 <div class="stage" id="stage">
@@ -196,36 +198,37 @@ svg.wires g{transition:opacity .6s}
 
   <div class="machine" id="desk" data-tip="desk">
     <div class="vault" data-tip="vault"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>Proton Pass</div>
-    <div class="screen"><div class="t"><span>Linux desktop · worker</span><span>3 agents</span></div>
-      <div class="row" id="r-auth"><span class="d" style="background:var(--live)"></span><i class="lg c" data-tip="agent-claude"></i>fix flaky auth tests</div>
-      <div class="row"><span class="d" style="background:var(--ask)"></span><i class="lg x" data-tip="agent-codex"></i>postgres 17 upgrade</div>
-      <div class="row"><span class="d" style="background:var(--ready)"></span><i class="lg c" data-tip="agent-claude"></i>nightly audit</div>
-      <div class="row" id="r-task" data-tip="task"><span class="d" style="background:var(--live)"></span><i class="lg c" data-tip="agent-claude"></i>rotate staging keys</div></div>
+    <div class="screen"><div class="t"><span>Linux desktop · worker</span></div>
+      <div class="row" id="r-pg"><span class="d" style="background:var(--ask)"></span><i class="lg x" data-tip="agent-codex"></i>postgres 17 upgrade</div>
+      <div class="row" id="r-notes"><span class="d" style="background:var(--ready)"></span><i class="lg c" data-tip="agent-claude"></i>release notes v1.2</div>
+      <div class="row" id="r-auth"><span class="d" style="background:var(--live)"></span><i class="lg c" data-tip="agent-claude"></i>reconnect backoff</div>
+            <div class="row" id="r-task" data-tip="task"><span class="d" style="background:var(--live)"></span><i class="lg c" data-tip="agent-claude"></i>rotate staging keys</div></div>
     <div class="stand"></div><div class="foot"></div>
   </div>
   <div class="machine" id="laptop" data-tip="laptop">
     <div class="sbadge" data-tip="sched"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="8" cy="8" r="6.2"/><path class="hh" d="M8 8V5.2"/><path class="mh" d="M8 8V3.4"/></svg><b class="t1">08:59</b><b class="t2">09:00</b><span>daily · triage issues</span></div>
-    <div class="screen"><div class="t"><span>MacBook · worker</span><span>2 agents</span></div>
-      <div class="row" id="r-lead" data-tip="lead"><span class="d" style="background:var(--live)"></span><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="6" cy="5.5" r="2.3"/><path d="M1.8 13c.6-2.4 2.2-3.6 4.2-3.6s3.6 1.2 4.2 3.6"/><circle cx="11.3" cy="6.3" r="1.8"/><path d="M11 9.6c1.6 0 2.8 1 3.3 3"/></svg><i class="lg c" data-tip="agent-claude"></i>checkout lead<small>manager</small></div>
-      <div class="row mem" id="r-checkout"><span class="d" style="background:var(--alarm)"></span><i class="lg c" data-tip="agent-claude"></i>checkout redesign</div>
-      <div class="row mem"><span class="d" style="background:var(--live)"></span><i class="lg x" data-tip="agent-codex"></i>iOS release build</div>
-      <div class="row" id="r-sched" data-tip="sched"><span class="d" style="background:var(--live)"></span><i class="lg x" data-tip="agent-codex"></i>triage issues</div></div>
+    <div class="screen"><div class="t"><span>MacBook · worker</span></div>
+      <div class="row" id="r-shots"><span class="d" style="background:var(--live)"></span><i class="lg x" data-tip="agent-codex"></i>App Store screenshots</div>
+      <div class="row" id="r-lead" data-tip="lead"><span class="d" style="background:var(--live)"></span><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="6" cy="5.5" r="2.3"/><path d="M1.8 13c.6-2.4 2.2-3.6 4.2-3.6s3.6 1.2 4.2 3.6"/><circle cx="11.3" cy="6.3" r="1.8"/><path d="M11 9.6c1.6 0 2.8 1 3.3 3"/></svg><i class="lg c" data-tip="agent-claude"></i>Apple Pay lead<small>manager</small></div>
+      <div class="row mem" id="r-pay"><span class="d" style="background:var(--live)"></span><i class="lg c" data-tip="agent-claude"></i>payments API</div>
+      <div class="row mem" id="r-ui"><span class="d" style="background:var(--live)"></span><i class="lg c" data-tip="agent-claude"></i>checkout UI</div>
+            <div class="row" id="r-sched" data-tip="sched"><span class="d" style="background:var(--live)"></span><i class="lg x" data-tip="agent-codex"></i>triage issues</div></div>
     <div class="base"></div>
   </div>
 
   <div class="key" id="k1" data-tip="keys"><i class="lg c" data-tip="claude"></i><i class="lg x" data-tip="codex"></i><i class="lg g" data-tip="git"></i><span class="own">logins</span><span class="shared">shared credentials</span></div>
   <div class="key" id="k2" data-tip="keys"><i class="lg c" data-tip="claude"></i><i class="lg x" data-tip="codex"></i><i class="lg g" data-tip="git"></i><span class="own">logins</span><span class="shared">shared credentials</span></div>
 
-  <div class="msg" id="m1" style="offset-path:path('M1156 262V290H640V358V424H420V478')">Fix the flaky auth test</div>
+  <div class="msg" id="m1" style="offset-path:path('M1156 262V290H640V358V424H420V478')">Fix the reconnect backoff</div>
   <div class="msg kchip" id="m-secret" style="offset-path:path('M420 478V424H640V290H1156V262')"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="5" cy="8" r="3"/><path d="M8 8h7M12 8v3M14.5 8v2"/></svg>GitHub PAT?</div>
   <div class="msg kchip" id="m-key" style="offset-path:path('M500 440C470 400 380 420 330 478')"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="5" cy="8" r="3"/><path d="M8 8h7M12 8v3M14.5 8v2"/></svg></div>
   <div class="msg" id="m-task" style="offset-path:path('M220 262V290H640V424H420V540')">Task: rotate staging keys</div>
-  <div class="msg diff" id="m-diff" style="offset-path:path('M860 478V424H640V290H220V262')"><b>+48</b> <i>−12</i> · 3 files</div>
-  <div class="msg" id="m-mark" style="offset-path:path('M220 262V290H640V424H860V478')">Note: take the cap from config</div>
+  <div class="msg diff" id="m-diff" style="offset-path:path('M420 478V424H640V290H220V262')"><b>+48</b> <i>−12</i> · 3 files</div>
+  <div class="msg" id="m-mark" style="offset-path:path('M220 262V290H640V424H420V478')">Note: take the cap from config</div>
   <div class="fcard" id="fs"><img src="z-secret.jpg" alt=""></div>
   <div class="fcard" id="fd"><img src="f-diff.jpg" alt=""></div>
-  <div class="msg" id="m-team" style="offset-path:path('M1156 262V290H640V358V424H860V470')">Make a team to ship checkout</div>
-  <div class="msg" id="m2" style="offset-path:path('M220 262V290H640V358V424H860V478')">Finish the checkout page</div>
+  <div class="msg" id="m-team" style="offset-path:path('M1156 262V290H640V358V424H860V470')">Ship Apple Pay with a team</div>
+  <div class="msg" id="m2" style="offset-path:path('M220 262V290H640V358V424H860V478')">Use the dark screenshots</div>
 
   <div class="vm" id="vm2" data-tip="vm"><b><span class="d" style="background:var(--live)"></span>VM<span class="tag">provisioned</span></b><span>worker · full Linux · 8 GB</span><div class="vrow"><i class="lg x" data-tip="agent-codex"></i>load tests</div></div>
   <div class="vm" id="vm1" data-tip="microvm"><b><span class="d" style="background:var(--live)"></span>micro VM<span class="tag">provisioned</span></b><span>worker · boots in a second</span><div class="vrow"><i class="lg c" data-tip="agent-claude"></i>fuzz the parser</div></div>
@@ -246,7 +249,7 @@ const scenes = [
   { name: "Machines", ms: 3600, text: "Add your laptop. Each machine runs Claude and Codex agents with its own logins." },
   { name: "Coordinator", ms: 4000, text: "A coordinator sits over your workers and shares your Claude and git credentials with them." },
   { name: "Routing", ms: 4200, text: "Each request goes to the agent it's for, on the machine it runs on." },
-  { name: "Teams", ms: 4600, text: "Ask for a team, and a manager agent takes over: it splits the work across its agents and reports back." },
+  { name: "Teams", ms: 5200, text: "Ask for a team, and a manager agent takes over: it splits the work across its agents and reports back." },
   { name: "Passwords", ms: 5000, text: "An agent asks for a password. You approve it on your phone, and it goes to that one command." },
   { name: "Schedules", ms: 6200, text: "Schedules start agents on time, and tasks go to the agent you pick." },
   { name: "Changes", ms: 5000, text: "Review what an agent changed, mark a line, and your note goes back to it." },
@@ -308,6 +311,7 @@ document.querySelectorAll(".msg").forEach(m => {
 });
 
 function go(i) {
+  if (i >= scenes.length) return;
   cur = i;
   if (paused) { sceneAnims().forEach(a => { if (a.playState === "paused") a.play(); }); paused = false; stage.classList.remove("paused"); }
   later.forEach(t => clearTimeout(t.id)); later = [];
@@ -320,15 +324,16 @@ function go(i) {
   document.getElementById("text").textContent = scenes[i].text;
   if (i === 1) { at(1200, () => stage.classList.add("claude")); at(3000, () => stage.classList.remove("claude")); }
   if (i === 4) {
-    at(200, () => m1.classList.add("go")); at(2150, () => document.getElementById("r-auth").classList.add("hit"));
-    at(1300, () => m2.classList.add("go")); at(3250, () => document.getElementById("r-checkout").classList.add("hit"));
+    at(200, () => m1.classList.add("go")); at(2000, () => stage.classList.add("new4")); at(2150, () => document.getElementById("r-auth").classList.add("hit"));
+    at(1300, () => m2.classList.add("go")); at(3250, () => document.getElementById("r-shots").classList.add("hit"));
   }
   const G = id => R_(id).classList.add("go"), C = c => stage.classList.add(c), U = c => stage.classList.remove(c);
-  if (i === 5) { at(100, () => G("m-team")); at(2300, () => C("team5")); at(2700, () => R_("r-lead").classList.add("hit")); }
-  if (i === 6) { at(100, () => G("m-secret")); at(1500, () => C("fs")); at(3400, () => U("fs")); at(3500, () => G("m-key")); at(4400, () => R_("r-auth").classList.add("hit")); }
+  if (i === 5) { at(100, () => G("m-team")); at(2300, () => C("team5")); at(2700, () => R_("r-lead").classList.add("hit")); at(3200, () => C("pay5")); at(3700, () => C("ui5")); }
+  if (i === 6) { at(100, () => G("m-secret")); at(1500, () => C("fs")); at(3400, () => U("fs")); at(3500, () => G("m-key")); at(4400, () => R_("r-notes").classList.add("hit")); }
   if (i === 7) { at(1500, () => C("fire7")); at(1900, () => R_("r-sched").classList.add("hit")); at(2600, () => G("m-task")); at(4600, () => C("task7")); }
-  if (i === 8) { C("rdy8"); at(200, () => G("m-diff")); at(1600, () => C("fd")); at(3400, () => U("fd")); at(3500, () => G("m-mark")); at(4500, () => { U("rdy8"); R_("r-checkout").classList.add("hit"); }); }
-  at(scenes[i].ms, () => go((i + 1) % scenes.length));
+  if (i === 8) { C("rdy8"); at(200, () => G("m-diff")); at(1600, () => C("fd")); at(3400, () => U("fd")); at(3500, () => G("m-mark")); at(4500, () => { U("rdy8"); R_("r-auth").classList.add("hit"); }); }
+  if (i < scenes.length - 1) at(scenes[i].ms, () => go(i + 1));
+  else at(scenes[i].ms, () => { ticks[i].className = "done"; });
   speedUp();
 }
 const pulses = document.getElementById("pulses"), origins = [[220, 262], [630, 256], [1156, 265]];
