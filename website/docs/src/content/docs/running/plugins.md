@@ -2,7 +2,7 @@
 title: "Plugins"
 description: "A plugin is a separate program that the worker starts, keeps running, and stops with itself."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/plugins.md"
-lastUpdated: 2026-12-04
+lastUpdated: 2026-12-05
 lead: false
 ---
 
@@ -26,7 +26,9 @@ plugin can ask but never decide.
 | `terminal-tmux` | tmux as a terminal: chooser, panes, launches, shortcuts, and [tab labels](/using/hud/#agent-titles-in-tmux-tabs) | `[plugins.terminal-tmux]` | [Terminals](/running/terminals/#tmux) |
 | `terminal-kitty` | Kitty as a terminal: chooser, panes, launches, shortcuts | `[plugins.terminal-kitty]` | [Terminals](/running/terminals/#kitty) |
 | `shortcuts` | Desktop-wide keys on Hyprland and macOS, for actions Vendetta and its plugins offer by name; brings windows forward for the worker (`focus_window`) | `[plugins.shortcuts]` and its `keys` | [Anywhere on the desktop](/running/terminals/#anywhere-on-the-desktop) |
-| `speech` | Speech to text for voice notes and dictation, and the voice the apps read replies in | `[plugins.speech]`, with its `transcription` and `narration` tables | [Voice](/using/voice/) |
+| `speech` | Speech to text for voice notes and dictation, and the voice the apps read replies in | `[plugins.speech]`, with its `transcription` and `narration` tables | [Voice](/using/voice/#transcription) |
+| `voice-elevenlabs` | Hears and speaks in [voice calls](/using/voice/#voice-calls), through an ElevenLabs Speech Engine on your account | `[plugins.voice-elevenlabs]`, named in `[plugins.app.voice] provider` | [Voice calls](/using/voice/#voice-calls) |
+| `voice-brain` | Decides what a voice call says and sends the agent, with a model on your Claude login | `[plugins.voice-brain]`, named in `[plugins.app.voice] brain` | [Voice calls](/using/voice/#voice-calls) |
 | `dictation` | Push-to-talk into the focused agent or window | `[plugins.dictation]`, with keys for its actions in `[plugins.shortcuts]` | [Dictation](/using/voice/#dictation) |
 | `desktop-alerts` | Alerts as desktop notifications: `notify-send` on Linux, Notification Center on macOS | `[plugins.desktop-alerts]` | [Notifications](/using/notifications/#desktop-alerts) |
 | `ntfy` | Alerts on your phone through an [ntfy](https://ntfy.sh) topic | `[plugins.ntfy] url` | [Notifications](/using/notifications/#ntfy) |
@@ -245,6 +247,7 @@ worker's own from the others.
 # coordinator = "vendetta-coordinator"  # serve this host's coordinator too; "" by port only
 # tailscale = ["tailscale"]     # run as its operator: sudo tailscale set --operator=$USER, once
 # curl = "curl"                 # checks a name answers
+# public = ["voice-elevenlabs"] # plugins whose paths it publishes on the internet
 ```
 
 The plugin serves your app endpoint (the port of whichever plugin serves
@@ -306,6 +309,23 @@ never touches another entry. When a person goes, so do their port and their name
 untagged machine, or a failing `tailscale`, leaves names off with the reason, and the
 ports work as before. Vendetta itself never runs `tailscale`: without the plugin,
 nothing serves a person's endpoint beyond this host, and `people add` says so.
+
+#### Public paths
+
+A plugin named in `public` may ask for a path on the internet
+([`expose_public`](/building/protocol/#tailscale)), such as `voice-elevenlabs`'s `/voice`, where
+ElevenLabs calls it. The plugin publishes it with Funnel on port 8443
+(`tailscale funnel --bg --https=8443 --set-path /voice http://127.0.0.1:8749/voice`)
+while the asking plugin runs, and removes it when it stops. Funnel publishes the whole
+port, so it never publishes a path while port 8443 serves anything it didn't add.
+Funnel needs the `funnel` node attribute; until the tailnet policy has it, the target
+says so, with the snippet to add:
+
+```json
+"nodeAttrs": [
+  {"target": ["tag:server"], "attr": ["funnel"]}
+]
+```
 
 ### GitHub
 

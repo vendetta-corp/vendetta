@@ -1,6 +1,6 @@
 ---
 title: "iOS and web apps"
-description: "The iOS app and the web client show Master and each project's agents as chats: live state, replies as they stream, questions as native cards, voice notes and read-aloud replies, photos, videos,…"
+description: "The iOS app and the web client show Master and each project's agents as chats: live state, replies as they stream, questions as native cards, voice notes, read-aloud replies, voice calls, photos,…"
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/apps.md"
 lastUpdated: 2026-12-05
 lead: false
@@ -17,8 +17,8 @@ lead: false
 ![A question card in the web client, with a recommended option](../../../assets/product/web-question.png)
 
 The iOS app and the web client show Master and each project's agents as chats:
-live state, replies as they stream, questions as native cards, voice notes and
-read-aloud replies, photos, videos, audio files, and pages, a message queue for after the agent's
+live state, replies as they stream, questions as native cards, voice notes,
+read-aloud replies, [voice calls](/using/voice/#voice-calls), photos, videos, audio files, and pages, a message queue for after the agent's
 turn, tasks, [schedules](/using/scheduling/) (a new agent each run, the same agent each
 time, or one exact conversation; on a time, once, or on demand, for Run now and
 [webhooks](/using/webhooks/)), the [overview dashboard](/using/overview/#in-the-apps), and search. Both talk to the app plugin over one
@@ -46,6 +46,10 @@ The web client's voice mode takes turns the same way, with a small speech detect
 VAD) that runs in the page: nothing you say leaves the browser until the note is sent. The
 first voice mode in a browser downloads it with the client, about 6 MB, once. A browser
 that cannot run it or record compressed audio listens for your level instead.
+
+With [voice calls](/using/voice/#voice-calls) set up, voice mode on the admin's devices is a
+real-time call instead: you talk the agent's work over, and the call sends it work only
+when you say so.
 
 In command mode you talk with the Master aloud, and it tells you what your agents need:
 their questions, approvals, and errors within seconds, finished turns about a minute later,
