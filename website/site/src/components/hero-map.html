@@ -30,9 +30,16 @@
 #term .tabs .t1,.claude #term .tabs .t2{background:var(--rule-2);color:var(--ink)}
 .claude #term .tabs .t1{background:none;color:var(--muted)}
 .s1:not(.s2) #term{transform:scale(1.12);z-index:5;box-shadow:0 0 0 1px var(--ink-2),0 30px 80px oklch(5% 0 0/.7)}
-.s1:not(.s2) #web,.s1:not(.s2) #phone{opacity:.35}
+.s1:not(.s2) #web,.s1:not(.s2) #phone,.s1:not(.s2) #tg{opacity:.35}
 #phone{position:absolute;left:1100px;top:12px;width:112px;border:5px solid oklch(28% 0.006 264);border-radius:22px;overflow:hidden;background:#000;box-shadow:0 18px 50px oklch(5% 0 0/.6)}
 #phone img{display:block;width:100%}
+#tg{position:absolute;left:965px;top:12px;width:112px;height:243px;border:5px solid oklch(28% 0.006 264);border-radius:22px;overflow:hidden;background:oklch(20% 0.02 240);box-shadow:0 18px 50px oklch(5% 0 0/.6);display:flex;flex-direction:column;font-size:8.5px;line-height:1.3}
+#tg .tgh{display:flex;align-items:center;gap:5px;padding:16px 8px 6px;background:oklch(24% 0.02 240);font-weight:500;font-size:9.5px;color:var(--ink)}
+#tg .tgl{width:15px;height:15px;flex:none}
+#tg .tgc{flex:1;display:flex;flex-direction:column;justify-content:flex-end;gap:5px;padding:8px 6px}
+#tg p{margin:0;padding:4px 6px;border-radius:8px 8px 8px 2px;background:oklch(30% 0.02 240);color:var(--ink-2);max-width:86%}
+#tg p.o{align-self:flex-end;border-radius:8px 8px 2px 8px;background:oklch(52% 0.11 240);color:#fff}
+#tg small{display:block;color:var(--ready);font-size:7.5px}
 .label{position:absolute;font-size:12px;color:var(--muted);white-space:nowrap}
 
 /* wires */
@@ -219,7 +226,7 @@ svg.wires g{transition:opacity .6s}
 </style><div class="scale" id="scale">
 <div class="stage" id="stage">
   <svg class="wires" viewBox="0 0 1280 800">
-    <path d="M220 262V290M640 256V290M1156 265V290M220 290H1156"/>
+    <path d="M220 262V290M640 256V290M1021 265V290M1156 265V290M220 290H1156"/>
     <g class="direct"><path d="M420 290V446"/><path class="laptop-w" d="M860 290V446"/></g>
     <g class="via"><path d="M640 290V312M640 404V424M420 424H860M420 424V446M860 424V446"/></g>
     <g class="vm-w"><path d="M490 358H152V446M152 536V556"/><path class="dash" d="M305 486H265M305 580H265"/></g><g class="sb-w"><path class="dash" d="M420 623V640"/></g>
@@ -232,8 +239,10 @@ svg.wires g{transition:opacity .6s}
     <div class="shots"><img class="tui" data-src="q-tui2" alt=""><img class="claude" data-src="claude-full" alt=""></div></div>
   <div id="phone"><img data-src="q-ios" alt=""></div>
   <div class="label" style="left:40px;top:266px">Web app</div>
-  <div class="label" style="left:450px;top:262px">Terminal</div>
+  <div class="label" style="left:460px;top:262px">Terminal</div>
   <div class="label" style="left:1100px;top:270px">iPhone</div>
+  <div id="tg" data-tip="telegram"><div class="tgh"><svg class="tgl" viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="#2AABEE"/><path d="M5.4 11.8l11.1-4.3c.5-.2 1 .1.8.9l-1.9 8.9c-.1.6-.5.8-1 .5l-2.8-2.1-1.4 1.3c-.2.2-.3.3-.6.3l.2-2.9 5.3-4.8c.2-.2 0-.3-.3-.1l-6.6 4.1-2.8-.9c-.6-.2-.6-.6.1-.9z" fill="#fff"/></svg>Vendetta</div><div class="tgc"><p><small>release notes v1.2</small>v1.2 is out. Notes are on the release page.</p><p class="o">Thanks!</p><p><small>App Store screenshots</small>Light set done. Dark too?</p></div></div>
+  <div class="label" style="left:965px;top:270px">Telegram</div>
 
   <div id="coord" data-tip="coord"><h4><svg class="hub" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="9" cy="9" r="2.5"/><circle cx="3" cy="3" r="1.6"/><circle cx="15" cy="3" r="1.6"/><circle cx="3" cy="15" r="1.6"/><circle cx="15" cy="15" r="1.6"/><path d="M4.2 4.2l3 3M13.8 4.2l-3 3M4.2 13.8l3-3M13.8 13.8l-3-3"/></svg>Coordinator</h4><p>routes requests, links workers, shares credentials</p></div>
 
@@ -268,7 +277,7 @@ svg.wires g{transition:opacity .6s}
   <div class="msg" id="m-mark" style="offset-path:path('M220 262V290H640V424H420V478')">Note: take the cap from config</div>
   <div class="fcard" id="fs"><img data-src="secret-card" alt=""></div>
   <div class="fcard" id="fd"><img data-src="diff-card" alt=""></div>
-  <div class="msg" id="m-team" style="offset-path:path('M1156 262V290H640V358V424H860V470')">Ship Apple Pay with a team</div>
+  <div class="msg" id="m-team" style="offset-path:path('M1021 262V290H640V358V424H860V470')">Ship Apple Pay with a team</div>
   <div class="msg" id="m2" style="offset-path:path('M220 262V290H640V358V424H860V478')">Use the dark screenshots</div>
 
   <div class="vm" id="vm2" data-tip="vm"><b><span class="d" style="background:var(--live)"></span>VM<span class="tag">provisioned</span></b><span>worker · full Linux · 8 GB</span><div class="vrow"><i class="lg x" data-tip="agent-codex"></i>load tests</div></div>
@@ -326,18 +335,22 @@ svg.wires g{transition:opacity .6s}
 @keyframes fill{to{width:100%}}
 
 /* the three apps, drawn simply */
-.client{position:absolute;top:300px;width:196px;text-align:center}
+.client{position:absolute;top:300px;width:150px;text-align:center}
 .client .lab{font-size:22px;margin-top:12px}
 .dev{margin:0 auto;border:3px solid var(--rule-2);background:var(--term);padding:14px 12px;display:flex;flex-direction:column;gap:11px}
 .dev u{display:flex;align-items:center;gap:8px;text-decoration:none}
 .dev u i{width:11px;height:11px;border-radius:50%;flex:none}
 .dev u.sub{margin-left:20px;position:relative}.dev u.sub::before{content:"";position:absolute;left:-14px;top:-10px;width:9px;height:15px;border-left:2px solid var(--rule-2);border-bottom:2px solid var(--rule-2);border-bottom-left-radius:4px}
 .dev u b{height:8px;border-radius:4px;background:var(--rule-2);flex:1}
-.web .dev{width:196px;height:132px;border-radius:10px;padding-top:28px;position:relative}
+.web .dev{width:150px;height:132px;border-radius:10px;padding-top:28px;position:relative}
 .web .dev::before{content:"";position:absolute;left:10px;top:9px;width:34px;height:8px;border-radius:4px;background:var(--rule-2)}
 .iphone .dev{width:84px;height:150px;border-radius:18px;padding:20px 10px}
-.tty .dev{width:196px;height:132px;border-radius:10px;font:20px "JetBrains Mono",monospace;color:var(--ink-2);justify-content:center;align-items:flex-start;padding-left:18px}
-#c-web{left:30px}#c-phone{left:262px;top:290px}#c-tty{left:494px}
+.tg .dev{width:84px;height:150px;border-radius:18px;padding:12px 8px;gap:8px;background:oklch(20% 0.02 240)}
+.tg .tgl{width:24px;height:24px;margin-bottom:2px}
+.tg em{display:block;height:15px;width:72%;border-radius:8px 8px 8px 2px;background:oklch(32% 0.02 240)}
+.tg em.o{align-self:flex-end;width:58%;border-radius:8px 8px 2px 8px;background:oklch(52% 0.11 240)}
+.tty .dev{width:150px;height:132px;border-radius:10px;font:20px "JetBrains Mono",monospace;color:var(--ink-2);justify-content:center;align-items:flex-start;padding-left:18px}
+#c-web{left:25px}#c-phone{left:210px;width:120px;top:290px}#c-tg{left:390px;width:120px;top:290px}#c-tty{left:545px}
 [data-cur="1"] #c-web .dev,[data-cur="2"] #c-phone .dev,[data-cur="3"] #c-tty .dev{border-color:var(--ink)}
 
 /* close-ups of each app, over a scrim */
@@ -516,7 +529,7 @@ svg.wires g{transition:opacity .6s}
   <div class="cap"><div class="chap" id="chap"></div><p id="text"></p><div class="nav"><button id="prev" aria-label="Previous">‹</button><div class="bars" id="bars"></div><button id="next" aria-label="Next">›</button></div></div>
 
   <svg class="wires" viewBox="0 0 720 1280">
-    <path d="M128 434V500M360 452V500M592 434V500M128 500H592"/>
+    <path d="M100 434V500M270 452V500M450 452V500M620 434V500M100 500H620"/>
     <g class="direct"><path d="M185 500V746"/><path class="laptop-w" d="M535 500V746"/></g>
     <g class="via"><path d="M360 500V560M360 678V712M185 712H535M185 712V746M535 712V746"/></g>
     <g class="vm-w"><path d="M150 619H15V1050H30M15 1050V1184H30"/><path class="dash" d="M185 973V1000"/></g><g class="sb-w"><path class="dash" d="M535 951V1000"/></g>
@@ -526,6 +539,7 @@ svg.wires g{transition:opacity .6s}
 
   <div class="client web" id="c-web"><div class="dev"><u><i style="background:var(--live)"></i><b></b></u><u class="sub"><i style="background:var(--ask)"></i><b></b></u><u class="sub"><i style="background:var(--ready)"></i><b style="flex:.6"></b></u></div><div class="lab">Web</div></div>
   <div class="client iphone" id="c-phone"><div class="dev"><u><i style="background:var(--live)"></i><b></b></u><u class="sub"><i style="background:var(--alarm)"></i><b></b></u><u class="sub"><i style="background:var(--ready)"></i><b></b></u></div><div class="lab">iPhone</div></div>
+  <div class="client tg" id="c-tg" data-tip="telegram"><div class="dev"><svg class="tgl" viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="#2AABEE"/><path d="M5.4 11.8l11.1-4.3c.5-.2 1 .1.8.9l-1.9 8.9c-.1.6-.5.8-1 .5l-2.8-2.1-1.4 1.3c-.2.2-.3.3-.6.3l.2-2.9 5.3-4.8c.2-.2 0-.3-.3-.1l-6.6 4.1-2.8-.9c-.6-.2-.6-.6.1-.9z" fill="#fff"/></svg><em></em><em class="o"></em><em></em></div><div class="lab">Telegram</div></div>
   <div class="client tty" id="c-tty"><div class="dev">&gt;_</div><div class="lab">Terminal</div></div>
 
   <div id="coord" data-tip="coord"><h4><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="9" cy="9" r="2.5"/><circle cx="3" cy="3" r="1.6"/><circle cx="15" cy="3" r="1.6"/><circle cx="3" cy="15" r="1.6"/><circle cx="15" cy="15" r="1.6"/><path d="M4.2 4.2l3 3M13.8 4.2l-3 3M4.2 13.8l3-3M13.8 13.8l-3-3"/></svg>Coordinator</h4></div>
@@ -553,14 +567,14 @@ svg.wires g{transition:opacity .6s}
   <div class="key" id="k1" data-tip="keys"><i class="lg c" data-tip="claude"></i><i class="lg x" data-tip="codex"></i><i class="lg g" data-tip="git"></i><span class="own">logins</span><span class="shared">shared credentials</span></div>
   <div class="key" id="k2" data-tip="keys"><i class="lg c" data-tip="claude"></i><i class="lg x" data-tip="codex"></i><i class="lg g" data-tip="git"></i><span class="own">logins</span><span class="shared">shared credentials</span></div>
 
-  <div class="msg" id="m1" style="offset-path:path('M360 380V500V619V712H185V800')">Fix reconnect backoff</div>
-  <div class="msg kchip" id="m-secret" style="offset-path:path('M185 790V712H360V440')"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="5" cy="8" r="3"/><path d="M8 8h7M12 8v3M14.5 8v2"/></svg>GitHub PAT?</div>
+  <div class="msg" id="m1" style="offset-path:path('M270 380V500H360V619V712H185V800')">Fix reconnect backoff</div>
+  <div class="msg kchip" id="m-secret" style="offset-path:path('M185 790V712H360V500H270V440')"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="5" cy="8" r="3"/><path d="M8 8h7M12 8v3M14.5 8v2"/></svg>GitHub PAT?</div>
   <div class="msg kchip" id="m-key" style="offset-path:path('M290 735C250 700 180 740 150 790')"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="5" cy="8" r="3"/><path d="M8 8h7M12 8v3M14.5 8v2"/></svg></div>
-  <div class="msg" id="m-task" style="offset-path:path('M128 440V500H360V712H185V890')">Task: staging keys</div>
-  <div class="msg diff" id="m-diff" style="offset-path:path('M185 800V712H360V440')"><b>+48</b> <i>−12</i> · 3 files</div>
-  <div class="msg" id="m-mark" style="offset-path:path('M360 440V712H185V800')">Note: cap from config</div>
-  <div class="msg" id="m-team" style="offset-path:path('M360 440V500V619V712H535V790')">Team: ship Apple Pay</div>
-  <div class="msg" id="m2" style="offset-path:path('M128 380V500H360V619V712H535V800')">Use dark shots</div>
+  <div class="msg" id="m-task" style="offset-path:path('M100 440V500H360V712H185V890')">Task: staging keys</div>
+  <div class="msg diff" id="m-diff" style="offset-path:path('M185 800V712H360V500H270V440')"><b>+48</b> <i>−12</i> · 3 files</div>
+  <div class="msg" id="m-mark" style="offset-path:path('M270 440V500H360V712H185V800')">Note: cap from config</div>
+  <div class="msg" id="m-team" style="offset-path:path('M450 452V500H360V619V712H535V790')">Team: ship Apple Pay</div>
+  <div class="msg" id="m2" style="offset-path:path('M100 380V500H360V619V712H535V800')">Use dark shots</div>
 
   <div class="vm" id="vm2" data-tip="vm"><b><span class="d" style="background:var(--live)"></span>VM<span class="tag">provisioned</span></b><span>worker · full Linux</span><div class="vrow"><i class="lg x" data-tip="agent-codex"></i>load tests</div></div>
   <div class="vm" id="vm1" data-tip="microvm"><b><span class="d" style="background:var(--live)"></span>micro VM<span class="tag">provisioned</span></b><span>worker · boots in a second</span><div class="vrow"><i class="lg c" data-tip="agent-claude"></i>fuzz parser</div></div>
@@ -598,7 +612,7 @@ addEventListener("resize", scale); scale();
 const PARAM = "hero";
 if (desk) (function (R) { 
 const scenes = [
-  { name: "Apps", ms: 3400, text: "The web app, the iPhone app and the terminal all reach your worker, with managers and their teams in one tree." },
+  { name: "Apps", ms: 3400, text: "The web app, the iPhone app, Telegram and the terminal all reach your worker, with managers and their teams in one tree." },
   { name: "Terminal", ms: 4000, text: "In the terminal, switch between the chat and Claude Code itself." },
   { name: "Machines", ms: 3600, text: "Add your laptop. Each machine runs Claude and Codex agents with its own logins." },
   { name: "Coordinator", ms: 4000, text: "A coordinator sits over your workers and shares your Claude and git credentials with them." },
@@ -695,7 +709,7 @@ function go(i) {
   speedUp();
   if (holds.size) hold();
 }
-const pulses = R.getElementById("pulses"), origins = [[220, 262], [640, 256], [1156, 265]];
+const pulses = R.getElementById("pulses"), origins = [[220, 262], [640, 256], [1021, 265], [1156, 265]];
 let n = 0, cur = 0;
 function spawn(d, len) {
   const p = document.createElement("span");
@@ -705,7 +719,7 @@ function spawn(d, len) {
 }
 function tick() {
   n++;
-  const coord = cur >= 3, [ox, oy] = origins[n % 3];
+  const coord = cur >= 3, [ox, oy] = origins[n % 4];
   if (!coord) {
     const ms = cur >= 2 ? [420, 860] : [420], mx = ms[(n >> 1) % ms.length];
     spawn(`M${ox} ${oy}V290H${mx}V446`, (290 - oy) + Math.abs(mx - ox) + 156);
@@ -747,7 +761,7 @@ document.addEventListener("keydown", e => { if (e.key === "Escape" && peek.class
 document.addEventListener("click", e => { if (pinned && !e.composedPath().includes(peek)) shut(); });
 for (const b of R.querySelectorAll(".pkbar button"))
   b.addEventListener("click", e => { e.stopPropagation(); peek.classList.toggle("claude", b.dataset.v === "claude"); });
-const TIPS = {"coord": ["Coordinator", "Runs on an always-on host you pick. It links your workers and your apps, sends each request to the worker its agent runs on, and holds the shared credentials."], "desk": ["Worker", "Any Linux or macOS machine running Vendetta. Its agents work on your files there, in its own terminals."], "laptop": ["Worker", "Your laptop joins like any other machine. Its agents keep running while you answer them from the phone or the web."], "own": ["This machine's logins", "Without a coordinator, each worker's agents use the Claude, Codex and git logins on that machine."], "cred": ["Shared credentials", "Your Claude login and git logins live only on the coordinator's host. Every worker and sandbox uses them through two plugins, the Claude proxy and the git proxy, and keeps no copy."], "claude": ["Claude \u00b7 Claude proxy plugin", "Agents on every worker and in every sandbox use your one Claude subscription through it. Only the coordinator's host holds and refreshes the login."], "git": ["Git \u00b7 git proxy plugin", "Agents push and pull through it. The token is added on the coordinator's host, so none is ever inside a worker or a sandbox."], "codex": ["Codex", "Codex agents sign in with each worker's own Codex login."], "lead": ["Manager agent", "Leads a team: it gives each agent its part, hears when they finish or get stuck, and reports to you. Ask any agent, or the Master, for a team."], "vault": ["Proton Pass \u00b7 password manager plugin", "Serves your vaults to this worker. An agent asks for an item, you approve it once, for the session, or always, and the value reaches only that command: never a chat, a screen, or a log. Other password managers plug in the same way."], "sched": ["Schedule", "Runs at a time you set or on a cron. Each run starts an agent, or prompts one that already runs; here, the daily issue triage."], "task": ["Task", "A to-do in one of your projects. Send it to an agent and it gets to work on it; this one came from the web app."], "agent-claude": ["Claude Code agent", "Vendetta follows its state, questions and approvals, so you can answer it from the web, your phone or the terminal."], "agent-codex": ["Codex agent", "Followed the same way as Claude Code. It signs in with its worker's own Codex login."], "vm": ["VM \u00b7 provisioned worker", "A full VM a worker makes on its own machine with one command. It joins the coordinator by itself and runs agents and sandboxes. Provisioners are plugins: add your own for another kind of machine."], "microvm": ["micro VM \u00b7 provisioned worker", "Starts in seconds and runs agents. Made and joined the same way, and cheap to throw away. Its provisioner is a plugin, like every other."], "sandbox": ["Sandbox \u00b7 provisioned", "A project's agents run on a private clone, never your checkout, in a container, a full VM or a micro VM that boots in about 2 s. A provisioner plugin makes each one: Docker, Podman, VMs and SSH hosts ship with Vendetta, and you can write your own. Agents reach Claude and git through the proxies, so no token is inside."], "ana": ["Shared with Ana", "Ana works in this sandbox project from her own Vendetta: she reads, prompts, answers and starts its agents. Stopping and deleting stay with you."], "boris": ["Shared with Boris", "People you share with get the whole sandbox project. Your machines, your other projects and your credentials stay yours."]};const COORD = "s3", SW = 1280, SH = 800;
+const TIPS = {"coord": ["Coordinator", "Runs on an always-on host you pick. It links your workers and your apps, sends each request to the worker its agent runs on, and holds the shared credentials. Each way in, the apps' connection, Telegram or Discord, is a transport plugin."], "telegram": ["Telegram \u00b7 transport plugin", "Talk to your agents from a Telegram chat: replies, questions and approvals arrive there. Discord works the same way, and the apps reach Vendetta through a transport plugin too."], "desk": ["Worker", "Any Linux or macOS machine running Vendetta. Its agents work on your files there, in its own terminals."], "laptop": ["Worker", "Your laptop joins like any other machine. Its agents keep running while you answer them from the phone or the web."], "own": ["This machine's logins", "Without a coordinator, each worker's agents use the Claude, Codex and git logins on that machine."], "cred": ["Shared credentials", "Your Claude login and git logins live only on the coordinator's host. Every worker and sandbox uses them through two plugins, the Claude proxy and the git proxy, and keeps no copy."], "claude": ["Claude \u00b7 Claude proxy plugin", "Agents on every worker and in every sandbox use your one Claude subscription through it. Only the coordinator's host holds and refreshes the login."], "git": ["Git \u00b7 git proxy plugin", "Agents push and pull through it. The token is added on the coordinator's host, so none is ever inside a worker or a sandbox."], "codex": ["Codex", "Codex agents sign in with each worker's own Codex login."], "lead": ["Manager agent", "Leads a team: it gives each agent its part, hears when they finish or get stuck, and reports to you. Ask any agent, or the Master, for a team."], "vault": ["Proton Pass \u00b7 password manager plugin", "Serves your vaults to this worker. An agent asks for an item, you approve it once, for the session, or always, and the value reaches only that command: never a chat, a screen, or a log. Other password managers plug in the same way."], "sched": ["Schedule", "Runs at a time you set or on a cron. Each run starts an agent, or prompts one that already runs; here, the daily issue triage."], "task": ["Task", "A to-do in one of your projects. Send it to an agent and it gets to work on it; this one came from the web app."], "agent-claude": ["Claude Code agent", "Vendetta follows its state, questions and approvals, so you can answer it from the web, your phone or the terminal."], "agent-codex": ["Codex agent", "Followed the same way as Claude Code. It signs in with its worker's own Codex login."], "vm": ["VM \u00b7 provisioned worker", "A full VM a worker makes on its own machine with one command. It joins the coordinator by itself and runs agents and sandboxes. Provisioners are plugins: add your own for another kind of machine."], "microvm": ["micro VM \u00b7 provisioned worker", "Starts in seconds and runs agents. Made and joined the same way, and cheap to throw away. Its provisioner is a plugin, like every other."], "sandbox": ["Sandbox \u00b7 provisioned", "A project's agents run on a private clone, never your checkout, in a container, a full VM or a micro VM that boots in about 2 s. A provisioner plugin makes each one: Docker, Podman, VMs and SSH hosts ship with Vendetta, and you can write your own. Agents reach Claude and git through the proxies, so no token is inside."], "ana": ["Shared with Ana", "Ana works in this sandbox project from her own Vendetta: she reads, prompts, answers and starts its agents. Stopping and deleting stay with you."], "boris": ["Shared with Boris", "People you share with get the whole sandbox project. Your machines, your other projects and your credentials stay yours."]};const COORD = "s3", SW = 1280, SH = 800;
 const pop = R.getElementById("pop"), stg = R.getElementById("stage");
 let popOn = null;
 const tipKey = el => el.closest(".key") && !stg.classList.contains(COORD) ? "own" : el.dataset.tip === "keys" ? "cred" : el.dataset.tip;
@@ -775,7 +789,7 @@ stg.addEventListener("mousemove", e => {
 });
 stg.addEventListener("mouseleave", hidePop);
 
-for (const el of R.querySelectorAll('.label, #coord, .machine .screen, .vm, #sb, .key, .person, .vault, .sbadge')) {
+for (const el of R.querySelectorAll('#tg, .label, #coord, .machine .screen, .vm, #sb, .key, .person, .vault, .sbadge')) {
   const h = document.createElement("span"); h.className = "hot"; el.append(h);
 }
 stg.addEventListener("click", e => { if (cur === 1 && !e.target.closest("#term")) go(2); });
@@ -784,7 +798,7 @@ go(+(new URLSearchParams(location.search).get(PARAM) ?? 0));
  })(R);
 else (function (R) { 
 const scenes = [
-  { name: "Apps", ms: 3000, text: "Web, iPhone and terminal all reach your machine." },
+  { name: "Apps", ms: 3000, text: "Web, iPhone, Telegram and terminal all reach your machine." },
   { name: "Web", ms: 3200, text: "On the web, every agent with its team, and its chat beside it." },
   { name: "iPhone", ms: 3400, text: "On your iPhone, managers with their teams, and what needs you first." },
   { name: "Terminal", ms: 5600, text: "In the terminal, your agents beside their chat, or Claude Code itself." },
@@ -885,7 +899,7 @@ function go(i) {
 
 // A steady stream of dots: each leaves its origin on its own beat and runs the whole way
 // to where it is going. With a coordinator, dots end in it, and it sends its own on to the machines.
-const origins = [[128, 434], [360, 452], [592, 434]];
+const origins = [[100, 434], [270, 452], [450, 452], [620, 434]];
 let n = 0;
 function spawn(d, len) {
   const p = document.createElement("span");
@@ -896,7 +910,7 @@ function spawn(d, len) {
 function tick() {
   n++;
   const coord = cur >= 5;
-  const [ox, oy] = origins[n % 3];
+  const [ox, oy] = origins[n % 4];
   if (!coord) {
     const ms = cur >= 4 ? [185, 535] : [185], mx = ms[(n >> 1) % ms.length];
     spawn(`M${ox} ${oy}V500H${mx}V746`, (500 - oy) + Math.abs(mx - ox) + 246);
@@ -936,7 +950,7 @@ VR.getElementById("vx").addEventListener("click", e => { e.stopPropagation(); V.
 VR.querySelectorAll(".vsw button").forEach(b => b.addEventListener("click", () => show(b.dataset.v)));
 for (const [id, k] of [["c-web", "web"], ["c-phone", "phone"], ["c-tty", "tty"], ["zw", "web"], ["zp", "phone"], ["zt", "tty"]])
   R.getElementById(id).addEventListener("click", () => openV(k));
-const TIPS = {"coord": ["Coordinator", "Runs on an always-on host you pick. It links your workers and your apps, sends each request to the worker its agent runs on, and holds the shared credentials."], "desk": ["Worker", "Any Linux or macOS machine running Vendetta. Its agents work on your files there, in its own terminals."], "laptop": ["Worker", "Your laptop joins like any other machine. Its agents keep running while you answer them from the phone or the web."], "own": ["This machine's logins", "Without a coordinator, each worker's agents use the Claude, Codex and git logins on that machine."], "cred": ["Shared credentials", "Your Claude login and git logins live only on the coordinator's host. Every worker and sandbox uses them through two plugins, the Claude proxy and the git proxy, and keeps no copy."], "claude": ["Claude \u00b7 Claude proxy plugin", "Agents on every worker and in every sandbox use your one Claude subscription through it. Only the coordinator's host holds and refreshes the login."], "git": ["Git \u00b7 git proxy plugin", "Agents push and pull through it. The token is added on the coordinator's host, so none is ever inside a worker or a sandbox."], "codex": ["Codex", "Codex agents sign in with each worker's own Codex login."], "lead": ["Manager agent", "Leads a team: it gives each agent its part, hears when they finish or get stuck, and reports to you. Ask any agent, or the Master, for a team."], "vault": ["Proton Pass \u00b7 password manager plugin", "Serves your vaults to this worker. An agent asks for an item, you approve it once, for the session, or always, and the value reaches only that command: never a chat, a screen, or a log. Other password managers plug in the same way."], "sched": ["Schedule", "Runs at a time you set or on a cron. Each run starts an agent, or prompts one that already runs; here, the daily issue triage."], "task": ["Task", "A to-do in one of your projects. Send it to an agent and it gets to work on it; this one came from the web app."], "agent-claude": ["Claude Code agent", "Vendetta follows its state, questions and approvals, so you can answer it from the web, your phone or the terminal."], "agent-codex": ["Codex agent", "Followed the same way as Claude Code. It signs in with its worker's own Codex login."], "vm": ["VM \u00b7 provisioned worker", "A full VM a worker makes on its own machine with one command. It joins the coordinator by itself and runs agents and sandboxes. Provisioners are plugins: add your own for another kind of machine."], "microvm": ["micro VM \u00b7 provisioned worker", "Starts in seconds and runs agents. Made and joined the same way, and cheap to throw away. Its provisioner is a plugin, like every other."], "sandbox": ["Sandbox \u00b7 provisioned", "A project's agents run on a private clone, never your checkout, in a container, a full VM or a micro VM that boots in about 2 s. A provisioner plugin makes each one: Docker, Podman, VMs and SSH hosts ship with Vendetta, and you can write your own. Agents reach Claude and git through the proxies, so no token is inside."], "ana": ["Shared with Ana", "Ana works in this sandbox project from her own Vendetta: she reads, prompts, answers and starts its agents. Stopping and deleting stay with you."], "boris": ["Shared with Boris", "People you share with get the whole sandbox project. Your machines, your other projects and your credentials stay yours."]};const COORD = "s5", SW = 720, SH = 1280;
+const TIPS = {"coord": ["Coordinator", "Runs on an always-on host you pick. It links your workers and your apps, sends each request to the worker its agent runs on, and holds the shared credentials. Each way in, the apps' connection, Telegram or Discord, is a transport plugin."], "telegram": ["Telegram \u00b7 transport plugin", "Talk to your agents from a Telegram chat: replies, questions and approvals arrive there. Discord works the same way, and the apps reach Vendetta through a transport plugin too."], "desk": ["Worker", "Any Linux or macOS machine running Vendetta. Its agents work on your files there, in its own terminals."], "laptop": ["Worker", "Your laptop joins like any other machine. Its agents keep running while you answer them from the phone or the web."], "own": ["This machine's logins", "Without a coordinator, each worker's agents use the Claude, Codex and git logins on that machine."], "cred": ["Shared credentials", "Your Claude login and git logins live only on the coordinator's host. Every worker and sandbox uses them through two plugins, the Claude proxy and the git proxy, and keeps no copy."], "claude": ["Claude \u00b7 Claude proxy plugin", "Agents on every worker and in every sandbox use your one Claude subscription through it. Only the coordinator's host holds and refreshes the login."], "git": ["Git \u00b7 git proxy plugin", "Agents push and pull through it. The token is added on the coordinator's host, so none is ever inside a worker or a sandbox."], "codex": ["Codex", "Codex agents sign in with each worker's own Codex login."], "lead": ["Manager agent", "Leads a team: it gives each agent its part, hears when they finish or get stuck, and reports to you. Ask any agent, or the Master, for a team."], "vault": ["Proton Pass \u00b7 password manager plugin", "Serves your vaults to this worker. An agent asks for an item, you approve it once, for the session, or always, and the value reaches only that command: never a chat, a screen, or a log. Other password managers plug in the same way."], "sched": ["Schedule", "Runs at a time you set or on a cron. Each run starts an agent, or prompts one that already runs; here, the daily issue triage."], "task": ["Task", "A to-do in one of your projects. Send it to an agent and it gets to work on it; this one came from the web app."], "agent-claude": ["Claude Code agent", "Vendetta follows its state, questions and approvals, so you can answer it from the web, your phone or the terminal."], "agent-codex": ["Codex agent", "Followed the same way as Claude Code. It signs in with its worker's own Codex login."], "vm": ["VM \u00b7 provisioned worker", "A full VM a worker makes on its own machine with one command. It joins the coordinator by itself and runs agents and sandboxes. Provisioners are plugins: add your own for another kind of machine."], "microvm": ["micro VM \u00b7 provisioned worker", "Starts in seconds and runs agents. Made and joined the same way, and cheap to throw away. Its provisioner is a plugin, like every other."], "sandbox": ["Sandbox \u00b7 provisioned", "A project's agents run on a private clone, never your checkout, in a container, a full VM or a micro VM that boots in about 2 s. A provisioner plugin makes each one: Docker, Podman, VMs and SSH hosts ship with Vendetta, and you can write your own. Agents reach Claude and git through the proxies, so no token is inside."], "ana": ["Shared with Ana", "Ana works in this sandbox project from her own Vendetta: she reads, prompts, answers and starts its agents. Stopping and deleting stay with you."], "boris": ["Shared with Boris", "People you share with get the whole sandbox project. Your machines, your other projects and your credentials stay yours."]};const COORD = "s5", SW = 720, SH = 1280;
 const pop = R.getElementById("pop"), stg = R.getElementById("stage");
 let popOn = null;
 const tipKey = el => el.closest(".key") && !stg.classList.contains(COORD) ? "own" : el.dataset.tip === "keys" ? "cred" : el.dataset.tip;
