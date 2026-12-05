@@ -38,8 +38,9 @@ struct Table {
     _enabled: Option<bool>,
     #[serde(rename = "command")]
     _command: Option<Vec<String>>,
-    /// Any harness that declares `talks`.
-    harness: Option<String>,
+    /// Any harness that declares `talks`. (`harness` is the worker's own
+    /// key in every plugin table.)
+    model_harness: Option<String>,
     model: Option<String>,
     effort: Option<String>,
     /// 15 to 300.
@@ -53,7 +54,7 @@ fn settings(table: Table) -> Result<brain::Settings> {
         (15..=300).contains(&progress),
         "plugins.voice-brain.progress_seconds is 15 to 300"
     );
-    let harness = table.harness.unwrap_or_else(|| "claude".into());
+    let harness = table.model_harness.unwrap_or_else(|| "claude".into());
     let claude = harness == "claude";
     Ok(brain::Settings {
         model: table.model.or_else(|| claude.then(|| "sonnet".into())),
@@ -202,7 +203,7 @@ mod tests {
         assert_eq!(defaults.effort.as_deref(), Some("low"));
         assert_eq!(defaults.progress, Duration::from_secs(45));
         let other = settings(Table {
-            harness: Some("omp".into()),
+            model_harness: Some("omp".into()),
             ..Table::default()
         })
         .unwrap();
