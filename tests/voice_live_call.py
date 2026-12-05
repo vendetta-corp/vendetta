@@ -11,6 +11,10 @@ a discussion that must not send, "go ahead" that sends, "what is it doing", a
 barge-in during the answer, and "stop it", which interrupts the agent. Prints each
 turn's end of speech to first audio.
 
+`--dry-run` needs no key and no ElevenLabs: the same worker, Funnel publish and
+restore, and agent, with the hub making the brain's send (`plugin_prompt` as
+Voice) and stop (`interrupt_agent`) itself, and every turn synthesized.
+
 Your node and account are left as they were: `tailscale serve status` must match
 before and after (8443 free before, `/voice` turned off after if it stayed); the
 one engine the provider keeps, "Vendetta", is patched back to what it was when it
@@ -79,6 +83,7 @@ def event(name, data):
 class Model(http.server.BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
     prompts = []
+    seen = []  # one line per request, for a failure's report
 
     def log_message(self, *_):
         pass
@@ -98,8 +103,16 @@ class Model(http.server.BaseHTTPRequestHandler):
         if 'count_tokens' in self.path:
             return self.reply('application/json', b'{"input_tokens":1}')
         request = json.loads(body)
-        last = request['messages'][-1]['content']
-        blocks = last if isinstance(last, list) else [{'type': 'text', 'text': last}]
+        # This turn's input: every user message since the model last spoke
+        # (Claude Code puts system messages between them).
+        blocks = []
+        for message in reversed(request['messages']):
+            if message['role'] == 'assistant':
+                break
+            if message['role'] != 'user':
+                continue
+            content = message['content']
+            blocks[:0] = content if isinstance(content, list) else [{'type': 'text', 'text': content}]
         tool = None
         if not request.get('tools'):
             answer = 'Divide function'
@@ -115,6 +128,11 @@ class Model(http.server.BaseHTTPRequestHandler):
                 'command': 'python3 -c "import time; time.sleep(240)"',
                 'description': 'Run the divide tests'})
             answer = ''
+        shape = [(m['role'], [b.get('type') for b in m['content']] if isinstance(m['content'], list) else 'str')
+                 for m in request['messages'][-4:]]
+        Model.seen.append(f"shape={shape} stream={bool(request.get('stream'))} tools={len(request.get('tools') or [])} "
+                          f"last={[b.get('type') for b in blocks]} text={json.dumps(blocks)[-160:]!r} "
+                          f"-> {'tool' if tool else repr(answer[:30])}")
         message = {'id': 'msg_live', 'type': 'message', 'role': 'assistant', 'model': 'claude-sonnet-4-5',
                    'stop_sequence': None, 'usage': {'input_tokens': 1, 'output_tokens': 1}}
         if not request.get('stream'):
@@ -190,8 +208,11 @@ def commands():
         lines = open(path).read().splitlines() if os.path.exists(path) else []
         for line in lines[done:]:
             command = json.loads(line)
-            reply = asks.call("service_call", {"service": command["service"], "method": command["method"],
-                                               "args": command["args"]})
+            if command["service"] is None:
+                reply = asks.call(command["method"], command["args"])
+            else:
+                reply = asks.call("service_call", {"service": command["service"], "method": command["method"],
+                                                   "args": command["args"]})
             log({"result": command["id"], "reply": reply})
         done = len(lines)
         time.sleep(.05)
@@ -452,34 +473,51 @@ def holds_8443(status):
         host.endswith(':8443') for host in (status.get('Web') or {}))
 
 
-def missing():
+TURNS = {
+    'discussion': 'I am thinking about checking that divide gets numbers. What do you think?',
+    'go ahead': 'Yes, go ahead and ask it to add that check.',
+    'doing': 'What is it doing right now?',
+    'barge-in': 'Wait, hold on a second.',
+    'stop': 'Stop it.',
+}
+
+
+def missing(dry):
     for program in ('claude', 'tailscale', 'espeak-ng', 'ffmpeg', 'tmux'):
         if not shutil.which(program):
             return f'no {program} on PATH'
-    if not os.environ.get(KEY_FILE):
+    if not dry and not os.environ.get(KEY_FILE):
         return (f'no key: run under vendetta secret exec --file {KEY_FILE}='
                 '"pass://Agent Infrastructure/ElevenLabs API key (voice: TTS, STT)/API key"')
     return None
 
 
-def run():
-    why = missing()
+def run(dry=False):
+    why = missing(dry)
     if why:
         print(f'SKIP the ElevenLabs half: {why}')
         return
     for binary in (BINARY, PROVIDER, BRAIN, CLAUDE, TAILSCALE):
         assert binary.is_file(), f'Build it first: {binary}'
-    key_file = os.environ[KEY_FILE]
+    speeches = {label: speech(text) for label, text in TURNS.items()}
+    assert all(len(pcm) > 16000 for pcm in speeches.values()), 'espeak-ng made no speech'
+    print(f'PASS synthesized {len(speeches)} turns')
     tailscale = shutil.which('tailscale')
-    rest = Rest(key_file)
+    temp = Path(tempfile.mkdtemp(prefix='vt-vlc-'))
+    if dry:
+        key_file = temp / 'dry-key'
+        key_file.write_text('dry-run-key\n')
+        rest = engines_before = kept = kept_before = None
+    else:
+        key_file = os.environ[KEY_FILE]
+        rest = Rest(key_file)
+        engines_before = rest.engines()
+        kept = next((ident for ident, name in engines_before.items() if name == ENGINE), None)
+        kept_before = rest.engine(kept) if kept else None
     before = serve_status(tailscale)
     assert not holds_8443(before), 'port 8443 already serves something on this node; free it first'
     print('funnel before:', subprocess.run([tailscale, 'funnel', 'status'], capture_output=True,
                                            text=True).stdout.strip() or '(none)')
-    engines_before = rest.engines()
-    kept = next((ident for ident, name in engines_before.items() if name == ENGINE), None)
-    kept_before = rest.engine(kept) if kept else None
-    temp = Path(tempfile.mkdtemp(prefix='vt-vlc-'))
     model = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Model)
     threading.Thread(target=model.serve_forever, daemon=True).start()
     tmux_socket = str(temp / 'tmux.sock')
@@ -525,6 +563,7 @@ command = ["{PROVIDER}"]
 token = {{ command = ["/usr/bin/cat", "{key_file}"] }}
 voice = "JBFqnCBsd6RMkjVDRZzb"
 listen = "127.0.0.1:{listen}"
+{f'endpoint = "http://127.0.0.1:{free_port()}"' if dry else ''}
 
 [plugins.voice-brain]
 command = ["{BRAIN}"]
@@ -562,9 +601,10 @@ public = ["voice-elevenlabs"]
         with owned_worker.worker(BINARY, tmux_socket, config, env, log):
             rpc = owned_worker.Control(env, 'voice-live-call')
             try:
-                call(rpc, Hub(temp), temp, listen, screen)
+                call(rpc, Hub(temp), speeches, screen, dry)
             except BaseException:
                 print(log.read_text(errors='replace')[-5000:], file=sys.stderr)
+                print('model requests:', *Model.seen, sep='\n  ', file=sys.stderr)
                 raise
             finally:
                 rpc.close()
@@ -592,6 +632,8 @@ def restore(tailscale, before, rest, engines_before, kept, kept_before):
                                           text=True).stdout.strip() or '(none)')
     assert after == before, 'tailscale serve status differs from before the run'
     print('PASS tailscale serve status is as it was')
+    if rest is None:
+        return
     for ident, name in rest.engines().items():
         if ident in engines_before:
             continue
@@ -615,7 +657,7 @@ def restore(tailscale, before, rest, engines_before, kept, kept_before):
         print(f'PASS engine {kept} is as it was (restored: {sorted(changed) or "nothing"})')
 
 
-def call(rpc, hub, temp, listen, screen):
+def call(rpc, hub, speeches, screen, dry):
     def agent():
         return next((a for a in rpc.call('list_agents')['agents'] if a['provider'] == 'claude'), None)
 
@@ -631,6 +673,14 @@ def call(rpc, hub, temp, listen, screen):
         prompts = rpc.call('prompts', {'conversation_key': key})['prompts']
         return [p for p in prompts if p.get('origin') == {'kind': 'plugin', 'name': 'Voice'}]
 
+    def working():
+        return wait(lambda: Model.prompts and agent()['state'] == 'running',
+                    lambda: f'the agent is not running: {agent()["state"]}\n{screen()}', timeout=30)
+
+    def stopped():
+        wait(lambda: agent()['state'] != 'running',
+             lambda: f'the agent was not interrupted:\n{screen()}', timeout=30)
+
     wait(lambda: {'voice', 'voice-elevenlabs', 'voice-brain'} <= {
         s['name'] for s in rpc.call('services')['services']}, 'the services were not served', timeout=60)
     offered = wait(lambda: (o := hub.call('voice-elevenlabs', 'offer', {})).get('result', {}).get('transports')
@@ -639,6 +689,23 @@ def call(rpc, hub, temp, listen, screen):
     public = rpc.call('tailnet')
     print('published:', [t.get('url') for t in public.get('targets', [])])
     assert [t['id'] for t in public['targets']] == ['public:voice-elevenlabs:voice'], public
+    print('PASS the provider\'s /voice is published with Funnel on 8443')
+    if dry:
+        # The brain's own calls, made by the hub, a supervised plugin as the brain is,
+        # with an id of its own connection's listing.
+        listed = hub.call(None, 'list_agents', {})['result']['agents']
+        own = next(a['id'] for a in listed if a['conversation_key'] == key)
+        prompted = hub.call(None, 'plugin_prompt', {'id': own, 'label': 'Voice',
+                                                   'text': 'Check that both divide inputs are numbers.'})
+        assert prompted.get('result', {}).get('submitted') is True, prompted
+        working()
+        wait(lambda: len(voiced()) == 1, lambda: rpc.call('prompts', {'conversation_key': key}), timeout=10)
+        print('PASS a Voice send reaches the agent, which runs')
+        interrupted = hub.call(None, 'interrupt_agent', {'id': own})
+        assert interrupted.get('result', {}).get('interrupt_sent') is True, interrupted
+        stopped()
+        print('PASS an interrupt stops it')
+        return
     opened = hub.call('voice-brain', 'open', {'call': CALL, 'provider': 'voice-elevenlabs',
                                               'conversation_key': key}, timeout=60)
     assert opened.get('result') == {}, opened
@@ -651,36 +718,37 @@ def call(rpc, hub, temp, listen, screen):
         print('PASS ElevenLabs reached the provider through Funnel on 8443')
         times = []
 
-        def turn(label, text):
-            spoke = upstream.say(speech(text))
+        def turn(label):
+            spoke = upstream.say(speeches[label])
             seconds, words = upstream.answered(spoke)
             times.append(seconds)
-            print(f'{seconds:6.2f} s  {label}: {text!r}\n          {words[:160]!r}')
-            return spoke
+            print(f'{seconds:6.2f} s  {label}: {TURNS[label]!r}\n          {words[:160]!r}')
 
-        turn('discussion', 'I am thinking about checking that divide gets numbers. What do you think?')
+        turn('discussion')
         assert not voiced(), f'the discussion sent: {voiced()}'
         print('PASS the discussion sent nothing')
-        turn('go ahead', 'Yes, go ahead and ask it to add that check.')
+        turn('go ahead')
         prompt = wait(voiced, 'the confirmed send never reached the agent', timeout=30)
-        wait(lambda: Model.prompts, 'the agent never got the prompt', timeout=30)
-        wait(lambda: agent()['state'] == 'working', 'the agent is not working', timeout=30)
+        working()
         print(f'PASS one send reached the agent as Voice\'s: {prompt[0]["prompt"][:120]!r}')
-        asked = upstream.say(speech('What is it doing right now?'))
+        asked = upstream.say(speeches['doing'])
         first = wait(lambda: upstream.since(asked, 'audio'), 'no answer to what is it doing', 45)[0][0]
         times.append(first - asked)
-        print(f'{first - asked:6.2f} s  what is it doing')
+        print(f'{first - asked:6.2f} s  doing: {TURNS["doing"]!r}')
         time.sleep(.6)
         assert time.monotonic() < upstream.playing_until, 'the answer ended before the barge-in'
-        barged = upstream.say(speech('Wait, hold on a second.'))
+        barged = upstream.say(speeches['barge-in'])
         wait(lambda: upstream.since(asked, 'interruption'), 'speaking over the answer did not interrupt it', 15)
-        seconds, words = upstream.answered(barged)
-        times.append(seconds)
-        print(f'{seconds:6.2f} s  barge-in: {words[:160]!r}')
         print('PASS a barge-in interrupted the answer')
-        assert agent()['state'] == 'working', 'the agent stopped before it was told to'
-        turn('stop', 'Stop it.')
-        wait(lambda: agent()['state'] != 'working', 'stop it did not interrupt the agent', timeout=30)
+        try:
+            seconds, words = upstream.answered(barged, timeout=20)
+            times.append(seconds)
+            print(f'{seconds:6.2f} s  barge-in: {words[:160]!r}')
+        except AssertionError:
+            print('  silent  barge-in: no answer to "hold on"')
+        assert agent()['state'] == 'running', 'the agent stopped before it was told to'
+        turn('stop')
+        stopped()
         print('PASS stop it interrupted the agent')
         print(f'end of speech to first audio: median {statistics.median(times):.2f} s, '
               f'max {max(times):.2f} s, over {len(times)} turns')

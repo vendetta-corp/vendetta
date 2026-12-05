@@ -69,11 +69,13 @@ def main():
     parser.add_argument('--model', default=None, help='the brain\'s model; its default without')
     parser.add_argument('--effort', default=None)
     parser.add_argument('--half', choices=('brain', 'elevenlabs'), default=None, help='only this half')
+    parser.add_argument('--dry-run', action='store_true',
+                        help='the ElevenLabs half without the key or ElevenLabs (tests/voice_live_call.py)')
     args = parser.parse_args()
     if args.half != 'elevenlabs':
         brain_half(args)
     if args.half != 'brain':
-        voice_live_call.run()
+        voice_live_call.run(dry=args.dry_run)
     return 0
 
 
