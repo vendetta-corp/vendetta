@@ -117,7 +117,9 @@ fn the_unit_boots_through_this_program_and_restarts_only_on_a_crash() {
         Path::new("/opt/v 1/vendetta-provision-microvm"),
         Path::new("/home/me/vms%$"),
         "vendetta-groceries",
+        None,
     );
+    assert!(!text.contains("Slice="), "{text}");
     assert!(text.contains(
         "ExecStart=\"/opt/v 1/vendetta-provision-microvm\" boot --dir \"/home/me/vms%%$$\" \"vendetta-groceries\"\n"
     ));
@@ -129,6 +131,16 @@ fn the_unit_boots_through_this_program_and_restarts_only_on_a_crash() {
     ] {
         assert!(text.contains(line), "{line} missing from\n{text}");
     }
+    let sliced = machine::unit_text(
+        Path::new("/opt/vendetta-provision-microvm"),
+        Path::new("/home/me/vms"),
+        "vendetta-groceries",
+        Some("vendetta_tests.slice"),
+    );
+    assert!(
+        sliced.contains("TimeoutStopSec=20\nSlice=vendetta_tests.slice\n\n[Install]"),
+        "{sliced}"
+    );
     assert_eq!(
         machine::unit("vendetta-groceries"),
         "vendetta-microvm@vendetta-groceries.service"
