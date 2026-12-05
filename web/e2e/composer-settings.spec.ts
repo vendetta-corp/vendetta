@@ -149,12 +149,19 @@ test("shows project task counts at once and follows task changes from elsewhere"
   await expect(page.locator(".task", { hasText: "Answer the supplier" })).toBeVisible();
 });
 
-test("hides exited agents until asked, and search still finds them", async ({ page }) => {
+test("hides exited agents once read until asked, and search still finds them", async ({ page }) => {
   await open(page);
   await expect(row(page, "Product photos")).toHaveCount(1);
   // Health check has ended already, the stopped sandbox's Watering plan, and billing's paused and failed declared agents.
   await expect(page.getByRole("button", { name: "Show 4 exited agents" })).toBeVisible();
+  // Product photos has unread replies: exited, it stays listed, and the toggle counts only hidden agents.
   await fetch(`${MOCK}/exit?topic=t5`);
+  await expect(row(page, "Product photos").locator(".badge")).toBeVisible();
+  await expect(row(page, "Product photos")).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Show 4 exited agents" })).toBeVisible();
+  // Once read, it leaves.
+  await row(page, "Product photos").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Mark as read" }).click();
   await expect(row(page, "Product photos")).toHaveCount(0);
   const toggle = page.getByRole("button", { name: "Show 5 exited agents" });
   await toggle.click();
