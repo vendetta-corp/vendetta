@@ -157,6 +157,10 @@ with open(out, "w") as file:
 '''
 
 
+# tests/slot's slice, for the unit: in it, the check's CPU cap holds there too.
+SLICE = [f'--slice={os.environ["VENDETTA_TEST_SLICE"]}'] if os.environ.get('VENDETTA_TEST_SLICE') else []
+
+
 def user_manager():
     """The environment `systemd-run --user` needs: the real user manager's."""
     runtime = f'/run/user/{os.getuid()}'
@@ -274,7 +278,7 @@ listen = "{relay_socket}"
             # The browser's server, in the filler unit, reached by the admin's definition.
             (scratch / 'browser.py').write_text(BROWSER)
             started = subprocess.run(
-                ['systemd-run', '--user', '--quiet', '--collect', f'--unit={UNIT}', sys.executable,
+                ['systemd-run', '--user', '--quiet', '--collect', *SLICE, f'--unit={UNIT}', sys.executable,
                  str(scratch / 'browser.py'), str(owned_worker.control_socket(env)), str(port_file),
                  str(record)], env=user_manager(), capture_output=True, text=True, timeout=60,
                 stdin=subprocess.DEVNULL)
