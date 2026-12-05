@@ -394,6 +394,9 @@ struct ChatView: View {
                     if let voice = model.voiceMode, voice.topic != topic {
                         VoicePill(voice: voice).padding(.bottom, 8)
                     }
+                    if let call = model.voiceCall, !model.callTalks(to: topic) {
+                        VoiceCallPill(call: call).padding(.bottom, 8)
+                    }
                     if let current = model.speaker.current, current.topic == topic, model.voiceMode == nil {
                         ListenBar(text: current.text)
                             .transition(.opacity)
@@ -431,13 +434,16 @@ struct ChatView: View {
                             background: running ? info?.background : nil,
                             started: running ? info?.turnStartedMs : nil
                         ) {
-                            if (running || resuming) && model.voiceMode?.topic != topic {
+                            if (running || resuming) && model.voiceMode?.topic != topic && !model.callTalks(to: topic) {
                                 ComposerModes(topic: topic, compact: true)
                             }
                         }
                             .transition(.opacity)
                     }
-                    if let voice = model.voiceMode, voice.topic == topic {
+                    if let call = model.voiceCall, model.callTalks(to: topic) {
+                        VoiceCallBar(call: call)
+                            .transition(.opacity)
+                    } else if let voice = model.voiceMode, voice.topic == topic {
                         VoiceModeBar(voice: voice)
                             .transition(.opacity)
                     } else if let away {
@@ -458,6 +464,7 @@ struct ChatView: View {
                 .animation(.quietMotion, value: feed.progress == nil)
                 .animation(.quietMotion, value: model.speaker.current?.id)
                 .animation(.quietMotion, value: model.voiceMode?.topic)
+                .animation(.quietMotion, value: model.voiceCall == nil)
                 // The bars and message box growing must not cover the newest message.
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in
                     if puller.following { follow(proxy, animated: false) }
@@ -620,7 +627,7 @@ struct ChatMenu: View {
                 }
                 .disabled(!running || model.interrupting.contains(topic))
             }
-            if model.listing.transcription && access.drives && !model.simple {
+            if model.voiceModeOn && access.drives && !model.simple {
                 Button { model.startVoiceMode(topic: topic) } label: {
                     Label("Voice Mode", systemImage: "waveform")
                 }
