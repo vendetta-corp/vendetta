@@ -36,6 +36,7 @@ bin vendetta-ntfy
 bin vendetta-desktop-alerts
 bin vendetta-scopes
 bin vendetta-speech
+bin vendetta-voice-elevenlabs
 bin vendetta-personal-hub
 bin vendetta-claude-proxy
 bin vendetta-tools

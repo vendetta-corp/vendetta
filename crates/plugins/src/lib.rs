@@ -214,7 +214,7 @@ const KEYS: Manifest = Manifest {
     ..HOST_ONLY
 };
 
-const SHIPPED: [(&str, Manifest); 32] = [
+const SHIPPED: [(&str, Manifest); 33] = [
     (
         APP,
         Manifest {
@@ -353,6 +353,8 @@ const SHIPPED: [(&str, Manifest); 32] = [
     // Agent scopes: on this host's own systemd user manager.
     ("scopes", HOST_ONLY),
     (SPEECH, NONE),
+    // Voice calls' audio, for the app plugin's `[plugins.app.voice] provider`.
+    ("voice-elevenlabs", NONE),
     (
         "personal-hub",
         Manifest {

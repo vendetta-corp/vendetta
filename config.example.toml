@@ -349,6 +349,11 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # model = "haiku"
 # effort = "low"
 # timeout_seconds = 30 # 5–120
+# Voice calls from the app: provider carries the audio, brain answers; set both.
+# [plugins.app.voice]
+# provider = "voice-elevenlabs"
+# brain = "voice-brain"
+# max_minutes = 60 # 1–120 per call
 
 # Optional local Obsidian task/project vault, served by the vendetta-personal-hub
 # plugin. Both this table and vault Hub.yaml reminders_enabled must be deliberately
@@ -401,6 +406,21 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # token = { command = ["pass-cli", "item", "view", "pass://SHARE_ID/ITEM_ID/password"] }
 # voice = "JBFqnCBsd6RMkjVDRZzb" # ElevenLabs voice ID
 # model = "eleven_multilingual_v2"
+
+# Optional voice calls' audio through an ElevenLabs Speech Engine named "Vendetta",
+# kept to these settings; no voice is recorded, no transcript or audio kept. The app
+# plugin's [plugins.app.voice] provider names it. ElevenLabs calls back to listen
+# from the internet: at public_url when set, else where the exposing plugin publishes
+# it ([plugins.tailscale] public).
+# [plugins.voice-elevenlabs]
+# token = { command = ["pass-cli", "item", "view", "pass://SHARE_ID/ITEM_ID/password"] }
+# voice = "JBFqnCBsd6RMkjVDRZzb" # ElevenLabs voice ID
+# listen = "127.0.0.1:8749" # Loopback only.
+# public_url = "wss://HOST/voice" # Only behind a proxy you run.
+# model = "eleven_v4_turbo"
+# transcription = "scribe_v3_live"
+# language = "en"
+# eagerness = "normal" # patient | normal | eager: how soon a pause ends your turn.
 
 # Optional push-to-talk dictation: it offers dictation:toggle, dictation:master,
 # dictation:cancel, and dictation:retry, which [plugins.shortcuts] gives keys; the
