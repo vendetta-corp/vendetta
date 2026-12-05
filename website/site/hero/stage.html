@@ -235,7 +235,7 @@ svg.wires g{transition:opacity .6s}
   <div class="vm" id="vm2" data-tip="vm"><b><span class="d" style="background:var(--live)"></span>VM<span class="tag">provisioned</span></b><span>worker · full Linux · 8 GB</span><div class="vrow"><i class="lg x" data-tip="agent-codex"></i>load tests</div></div>
   <div class="vm" id="vm1" data-tip="microvm"><b><span class="d" style="background:var(--live)"></span>micro VM<span class="tag">provisioned</span></b><span>worker · boots in a second</span><div class="vrow"><i class="lg c" data-tip="agent-claude"></i>fuzz the parser</div></div>
   <div class="prov">joins</div>
-  <div id="sb" data-tip="sandbox"><b>Sandbox</b><span>container, VM or micro VM</span><div class="vrow"><i class="lg c" data-tip="agent-claude"></i>add rate limiting</div></div>
+  <div id="sb" data-tip="sandbox"><b>Sandbox<span class="tag">provisioned</span></b><span>container, VM or micro VM</span><div class="vrow"><i class="lg c" data-tip="agent-claude"></i>add rate limiting</div></div>
 
   <div class="people">
     <div class="person" data-tip="ana"><span class="av" style="background:var(--ask)">A</span><div>Ana<small>shared</small></div></div>
@@ -252,9 +252,9 @@ const scenes = [
   { name: "Coordinator", ms: 4000, text: "A coordinator sits over your workers and shares your Claude and git credentials with them." },
   { name: "Routing", ms: 6200, text: "Each request goes to the agent it's for, on the machine it runs on." },
   { name: "Teams", ms: 6700, text: "Ask for a team, and a manager agent takes over: it splits the work across its agents and reports back." },
-  { name: "Passwords", ms: 7300, text: "An agent asks for a password. You approve it on your phone, and it goes to that one command." },
+  { name: "Passwords", ms: 9400, text: "An agent asks for a password. You approve it on your phone, and it goes to that one command." },
   { name: "Schedules", ms: 7700, text: "Schedules start agents on time, and tasks go to the agent you pick." },
-  { name: "Changes", ms: 9300, text: "Review what an agent changed, mark a line, and your note goes back to it." },
+  { name: "Changes", ms: 11400, text: "Review what an agent changed, mark a line, and your note goes back to it." },
   { name: "Provisioning", ms: 3600, text: "Make new workers as VMs or micro VMs on a machine. Each joins the coordinator by itself." },
   { name: "Sandboxes", ms: 3600, text: "A sandbox walls a project off in a container, a VM or a micro VM, with its own agents." },
   { name: "Sharing", ms: 4000, text: "Share a sandbox project with people and work in it together." },
@@ -335,9 +335,9 @@ function go(i) {
   }
   const G = id => R_(id).classList.add("go"), C = c => stage.classList.add(c), U = c => stage.classList.remove(c);
   if (i === 5) { at(100, () => G("m-team")); at(3800, () => C("team5")); at(4200, () => R_("r-lead").classList.add("hit")); at(4700, () => C("pay5")); at(5200, () => C("ui5")); }
-  if (i === 6) { at(100, () => G("m-secret")); at(3000, () => C("fs")); at(4900, () => U("fs")); at(5000, () => G("m-key")); at(6300, () => R_("r-notes").classList.add("hit")); }
+  if (i === 6) { at(100, () => G("m-secret")); at(3000, () => C("fs")); at(7000, () => U("fs")); at(7100, () => G("m-key")); at(8400, () => R_("r-notes").classList.add("hit")); }
   if (i === 7) { at(1500, () => C("fire7")); at(1900, () => R_("r-sched").classList.add("hit")); at(2600, () => G("m-task")); at(6100, () => C("task7")); }
-  if (i === 8) { C("rdy8"); at(200, () => G("m-diff")); at(3100, () => C("fd")); at(4900, () => U("fd")); at(5000, () => G("m-mark")); at(8350, () => { U("rdy8"); R_("r-auth").classList.add("hit"); }); }
+  if (i === 8) { C("rdy8"); at(200, () => G("m-diff")); at(3100, () => C("fd")); at(7000, () => U("fd")); at(7100, () => G("m-mark")); at(10450, () => { U("rdy8"); R_("r-auth").classList.add("hit"); }); }
   if (i < scenes.length - 1) at(scenes[i].ms, () => go(i + 1));
   else at(scenes[i].ms, () => { ticks[i].className = "done"; });
   speedUp();
