@@ -487,8 +487,8 @@ fn known_keys_list_the_newest_messages_first_up_to_the_limit() {
             {"id": "3", "from": "agent", "ts": 20, "kind": "text", "text": "root", "format": "markdown", "same": ["k2"]}
         ]
     }));
-    assert_eq!(chat.known_keys(10), ["k3", "k4", "k2", "k1"]);
-    assert_eq!(chat.known_keys(3), ["k3", "k4", "k2"]);
+    assert_eq!(chat.known_keys(10), ["t1/k3", "t1/k4", "/k2", "t1/k1"]);
+    assert_eq!(chat.known_keys(3), ["t1/k3", "t1/k4", "/k2"]);
     let topic = chat.state.topics["t1"].clone();
     assert_eq!(chat.activity(&topic), 30);
     let client = json!({"topic": "t1", "ts": 40, "text": "hi"});

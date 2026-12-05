@@ -2743,6 +2743,12 @@ pub enum WorkerState {
 /// The newest messages of each chat a snapshot carries.
 pub const SNAPSHOT_MESSAGES: usize = 20;
 
+/// A `hello`'s `known` entry: a content key (`same`) of a message held in
+/// `conversation`, the chat's `fleet_key`, else its id ("" for the root chat).
+pub fn known_key(conversation: &str, key: &str) -> String {
+    format!("{conversation}/{key}")
+}
+
 /// The project Vendetta makes and keeps itself: the Master's and every chat
 /// started without a project. Every list shows it right below the Master.
 pub const CHATS: &str = "Chats";

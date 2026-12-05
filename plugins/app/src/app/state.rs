@@ -172,6 +172,17 @@ pub(super) fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 32 && id.bytes().all(|byte| byte.is_ascii_alphanumeric())
 }
 
+/// Transcript history the device holds in the same conversation, which a
+/// snapshot leaves out: the same text in another chat never does.
+fn held(known: &HashSet<String>, conversation: &str, message: &wire::Message) -> bool {
+    message.history
+        && !message.same.is_empty()
+        && message
+            .same
+            .iter()
+            .all(|key| known.contains(&wire::known_key(conversation, key)))
+}
+
 impl State {
     /// Whether a connection is still open.
     pub(crate) fn is_open(&self, connection: u64) -> bool {
@@ -302,16 +313,13 @@ impl State {
                 .collect(),
             messages: self
                 .messages
-                .values()
-                .flat_map(|messages| {
+                .iter()
+                .flat_map(|(topic, messages)| {
+                    let conversation = self.known_conversation(topic.as_deref());
                     messages
                         .iter()
                         .skip(messages.len().saturating_sub(SNAPSHOT_MESSAGES))
-                        .filter(|message| {
-                            !(message.history
-                                && !message.same.is_empty()
-                                && message.same.iter().all(|key| known.contains(key)))
-                        })
+                        .filter(move |message| !held(known, &conversation, message))
                         .cloned()
                 })
                 .collect(),
@@ -372,16 +380,13 @@ impl State {
                 .collect(),
             messages: self
                 .messages
-                .values()
-                .flat_map(|messages| {
+                .iter()
+                .flat_map(|(topic, messages)| {
+                    let conversation = self.known_conversation(topic.as_deref());
                     messages
                         .iter()
                         .skip(messages.len().saturating_sub(SNAPSHOT_MESSAGES))
-                        .filter(|message| {
-                            !(message.history
-                                && !message.same.is_empty()
-                                && message.same.iter().all(|key| known.contains(key)))
-                        })
+                        .filter(move |message| !held(known, &conversation, message))
                 })
                 .collect(),
             root_read: self.persisted.root_read.to_string(),
@@ -392,6 +397,15 @@ impl State {
             home: self.home_pins(),
         };
         serde_json::to_string(&frame).expect("wire types serialize")
+    }
+
+    /// The conversation a `hello`'s `known` keys of a chat's messages name:
+    /// its `fleet_key`, the same on every endpoint, else its id.
+    fn known_conversation(&self, topic: Option<&str>) -> String {
+        topic.map_or_else(String::new, |topic| {
+            self.topic_fleet_key(topic)
+                .unwrap_or_else(|| topic.to_owned())
+        })
     }
 
     /// The chats a snapshot lists that hold more messages than it carries.
