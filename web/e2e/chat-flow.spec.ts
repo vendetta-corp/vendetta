@@ -171,6 +171,8 @@ test("an untracked prompt, or one the server stopped knowing, shows only how it 
 
 test("collapses in-between responses in every chat, still showing work, and outlines final replies", async ({ page }) => {
   await open(page, "#/topic/t4");
+  // The turn takes each step after its first only once the test has read the one before.
+  await fetch(`${MOCK}/turn-hold`);
   await page.getByLabel("Message", { exact: true }).fill("Shorter please");
   await page.keyboard.press("Enter");
   await expect(page.locator(".message--agent", { hasText: "Looking at that now." })).toBeVisible();
@@ -179,10 +181,13 @@ test("collapses in-between responses in every chat, still showing work, and outl
   const folded = page.locator(".folded").last();
   await expect(folded).toContainText("1 in-between response");
   await expect(folded).toHaveClass(/is-active/);
-  // A tool call shows with its icon, never its line's mark.
+  await expect(page.locator(".message--agent", { hasText: "Looking at that now." })).toHaveCount(0);
+  // Its next step reads a file: a tool call shows with its icon, never its line's mark.
+  await fetch(`${MOCK}/turn-hold?go`);
   await expect(folded.locator(".folded__line")).toHaveText("Read(src/ui.rs)");
   await expect(folded.locator(".folded__line [data-kind=read]")).toHaveCount(1);
-  await expect(page.locator(".message--agent", { hasText: "Looking at that now." })).toHaveCount(0);
+  await expect(folded).toHaveClass(/is-active/);
+  await fetch(`${MOCK}/turn-hold?go`);
   const answer = page.locator(".message--agent", { hasText: "Here is my answer" });
   await expect(answer.locator(".bubble--final")).toBeVisible({ timeout: 8000 });
   await expect(folded).not.toHaveClass(/is-active/);

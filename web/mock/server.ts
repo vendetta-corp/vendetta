@@ -24,7 +24,7 @@ import { ask, askable } from "./questions";
 import { handleSchedule, handleTask } from "./schedules";
 import { handleAgents } from "./agents";
 import { clearColors } from "./colors";
-import { handleFetch, handleGetMessage, handleNarrate, handleOlder, handleRetryHistory, historyRetry, olderDelay, olderRequests, handlePress, handleQueue, handleRead, handleSend, receipt, resetTurns } from "./chat";
+import { handleFetch, handleGetMessage, handleNarrate, handleOlder, handleRetryHistory, historyRetry, olderDelay, olderRequests, handlePress, handleQueue, handleRead, handleSend, receipt, releaseTurns, resetTurns, turnHold } from "./chat";
 import { handlePage, handleTimer, pageStateRoute, watches } from "./pages";
 import { pinFile, resetHome } from "./home";
 import { commandApproval, commandFeed, commandLog, handleCommand, handleTranscribe, resetCommand, transcribed, transcripts } from "./command";
@@ -444,6 +444,12 @@ Bun.serve({
     if (url.pathname === "/audio") {
       audioReply(url.searchParams.get("topic") ?? "t4");
       return new Response("sent");
+    }
+    if (url.pathname === "/turn-hold") {
+      // Turns started now take each step after their first only on `?go` (mock/chat.ts `turnHold`).
+      if (url.searchParams.has("go")) releaseTurns();
+      else turnHold.on = true;
+      return Response.json({ held: turnHold.parked.length });
     }
     if (url.pathname === "/steps") {
       // In-between responses of an agent's turn, as history: each its own progress message.
