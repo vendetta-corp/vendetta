@@ -54,7 +54,7 @@ svg.wires .dash{stroke-dasharray:4 4}
 svg.wires g{transition:opacity .6s}
 .s3 .direct{opacity:0}
 .via{opacity:0}.s3 .via{opacity:1}
-.share-w{opacity:0}.s11 .share-w{opacity:1}
+.share-w{opacity:0}.s12 .share-w{opacity:1}
 .vm-w{opacity:0}.s9 .vm-w{opacity:1}
 .sb-w{opacity:0}.s10 .sb-w{opacity:1}
 .prov{position:absolute;left:300px;top:340px;font-size:12px;color:var(--muted);opacity:0}.s9 .prov{opacity:1}
@@ -111,6 +111,7 @@ svg.wires g{transition:opacity .6s}
 /* sandboxes */
 .vm{position:absolute;left:40px;width:225px;padding:9px 12px;border:1px solid var(--rule-2);border-radius:8px;background:var(--paper-2);opacity:0;transform:translateX(16px)}
 .tag{margin-left:auto;font:10px Mono,monospace;color:var(--ready);border:1px solid color-mix(in oklab,var(--ready) 45%,transparent);border-radius:4px;padding:0 5px}
+#sb.hit{border-color:var(--ink)}
 #sb{position:absolute;left:305px;top:640px;width:230px;padding:8px 12px;border:1.5px dashed var(--ink-2);border-radius:8px;opacity:0;transform:translateY(-10px)}
 #sb b{font-weight:500;font-size:13px;display:flex;align-items:center;gap:7px}#sb span{display:block;font:11px Mono,monospace;color:var(--muted);margin-top:2px}#sb .vrow{font:12px Mono,monospace;color:var(--ink-2);margin-top:6px;padding-top:6px}
 .s10 #sb{opacity:1;transform:none}
@@ -120,8 +121,8 @@ svg.wires g{transition:opacity .6s}
 .s9 .vm{opacity:1;transform:none}.s9 #vm1{transition-delay:.3s}
 
 /* sharing */
-.people{position:absolute;left:310px;top:740px;display:flex;flex-direction:row;gap:30px;opacity:0;transform:translateY(10px)}
-.s11 .people{opacity:1;transform:none}.s11 #sb{border-color:var(--ink)}
+.people{position:absolute;left:575px;top:640px;display:flex;flex-direction:column;gap:12px;opacity:0;transform:translateY(10px)}
+.s12 .people{opacity:1;transform:none}.s12 #sb{border-color:var(--ink)}
 .person{display:flex;align-items:center;gap:8px;font-size:13px}
 .av{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:500;color:var(--paper)}
 .person small{display:block;font:11px Mono,monospace;color:var(--muted)}
@@ -143,6 +144,7 @@ svg.wires g{transition:opacity .6s}
 .nav button:hover{color:var(--ink);background:var(--paper-3)}
 @keyframes fill{to{width:100%}}
 .lg{display:inline-block;width:1.05em;height:1.05em;flex:none;background:center/contain no-repeat}.lg.c{background-image:url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNDggMjQ4IiB3aWR0aD0iMTYiIGhlaWdodD0iMTYiPjxwYXRoIGQ9Ik01Mi40Mjg1IDE2Mi44NzNMOTguNzg0NCAxMzYuODc5TDk5LjU0ODUgMTM0LjYwMkw5OC43ODQ0IDEzMy4zMzRIOTYuNDkyMUw4OC43MjM3IDEzMi44NjJMNjIuMjM0NiAxMzIuMTUzTDM5LjMxMTMgMTMxLjIwN0wxNy4wMjQ5IDEzMC4wMjZMMTEuNDIxNCAxMjguODQ0TDYuMiAxMjEuODczTDYuNzA5NCAxMTguNDQ3TDExLjQyMTQgMTE1LjI1N0wxOC4xNzEgMTE1Ljg0N0wzMy4wNzExIDExNi45MTFMNTUuNDg1IDExOC40NDdMNzEuNjU4NiAxMTkuMzkyTDk1LjcyOCAxMjEuODczSDk5LjU0ODVMMTAwLjA1OCAxMjAuMzM3TDk4Ljc4NDQgMTE5LjM5Mkw5Ny43NjU2IDExOC40NDdMNzQuNTg3NyAxMDIuNzMyTDQ5LjQ5OTUgODYuMTkwNUwzNi4zODIzIDc2LjYyTDI5LjM3NzkgNzEuNzc1N0wyNS44MTIxIDY3LjI4NThMMjQuMjgzOSA1Ny4zNjA4TDMwLjY1MTUgNTAuMjcxNkwzOS4zMTEzIDUwLjg2MjNMNDEuNDc2MyA1MS40NTMxTDUwLjI2MzYgNTguMTg3OUw2OC45ODQyIDcyLjcyMDlMOTMuNDM1NyA5MC42ODA0TDk3LjAwMTUgOTMuNjM0M0w5OC40Mzc0IDkyLjY2NTJMOTguNjU3MSA5MS45ODAxTDk3LjAwMTUgODkuMjYyNUw4My43NTcgNjUuMjc3Mkw2OS42MjEgNDAuODE5Mkw2My4yNTM0IDMwLjY1NzlMNjEuNTk3OCAyNC42MzJDNjAuOTU2NSAyMi4xMDMyIDYwLjU3OSAyMC4wMTExIDYwLjU3OSAxNy40MjQ2TDY3LjgzODEgNy40OTk2NUw3MS45MTMzIDYuMTk5OTVMODEuNzE5MyA3LjQ5OTY1TDg1Ljc5NDYgMTEuMDQ0M0w5MS45MDc0IDI0Ljk4NjVMMTAxLjcxNCA0Ni44NDUxTDExNi45OTYgNzYuNjJMMTIxLjQ1MyA4NS40ODE2TDEyMy44NzMgOTMuNjM0M0wxMjQuNzY0IDk2LjExNTVIMTI2LjI5MlY5NC42OTc2TDEyNy41NjYgNzcuOTE5N0wxMjkuODU4IDU3LjM2MDhMMTMyLjE1IDMwLjg5NDJMMTMyLjkxNSAyMy40NTA1TDEzNi42MDggMTQuNDcwOEwxNDMuOTk0IDkuNjI2NDNMMTQ5LjcyNSAxMi4zNDRMMTU0LjQzNyAxOS4wNzg4TDE1My44IDIzLjQ1MDVMMTUwLjk5OCA0MS42NDYzTDE0NS41MjIgNzAuMTIxNUwxNDEuOTU3IDg5LjI2MjVIMTQzLjk5NEwxNDYuNDE0IDg2Ljc4MTNMMTU2LjA5MyA3NC4wMjA2TDE3Mi4yNjYgNTMuNjk4TDE3OS4zOTggNDUuNjYzNUwxODcuODAzIDM2LjgwMkwxOTMuMTUyIDMyLjU0ODRIMjAzLjM0TDIxMC43MjYgNDMuNjU0OUwyMDcuNDE1IDU1LjExNTlMMTk2Ljk3MiA2OC4zNDkyTDE4OC4zMTIgNzkuNTczOUwxNzUuODk2IDk2LjIwOTVMMTY4LjE5MSAxMDkuNTg1TDE2OC44ODIgMTEwLjY4OUwxNzAuNzM4IDExMC41M0wxOTguNzU1IDEwNC41MDRMMjEzLjkxIDEwMS43ODdMMjMxLjk5NCA5OC43MTQ5TDI0MC4xNDQgMTAyLjQ5NkwyNDEuMDM2IDEwNi4zOTVMMjM3Ljg1MiAxMTQuMzExTDIxOC40OTUgMTE5LjAzN0wxOTUuODI2IDEyMy42NDVMMTYyLjA3IDEzMS41OTJMMTYxLjY5NiAxMzEuODkzTDE2Mi4xMzcgMTMyLjU0N0wxNzcuMzYgMTMzLjkyNUwxODMuODU1IDEzNC4yNzlIMTk5Ljc3NEwyMjkuNDQ3IDEzNi41MjRMMjM3LjIxNSAxNDEuNjA1TDI0MS44IDE0Ny44NjdMMjQxLjAzNiAxNTIuNzExTDIyOS4wNjUgMTU4LjczN0wyMTMuMDE5IDE1NC45NTZMMTc1LjQ1IDE0NS45NzdMMTYyLjU4NyAxNDIuNzg3SDE2MC44MDVWMTQzLjg1TDE3MS41MDIgMTU0LjM2NkwxOTEuMjQyIDE3Mi4wODlMMjE1LjgyIDE5NS4wMTFMMjE3LjA5NCAyMDAuNjgyTDIxMy45MSAyMDUuMTcyTDIxMC41OTkgMjA0LjY5OUwxODguOTQ5IDE4OC4zOTRMMTgwLjU0NCAxODEuMDY5TDE2MS42OTYgMTY1LjExOEgxNjAuNDIyVjE2Ni43NzJMMTY0Ljc1MiAxNzMuMTUyTDE4Ny44MDMgMjA3Ljc3MUwxODguOTQ5IDIxOC40MDVMMTg3LjI5NCAyMjEuODMyTDE4MS4zMDggMjIzLjk1OUwxNzQuODEzIDIyMi43NzdMMTYxLjE4NyAyMDMuNzU0TDE0Ny4zMDUgMTgyLjQ4NkwxMzYuMDk4IDE2My4zNDVMMTM0Ljc0NSAxNjQuMkwxMjguMDc1IDIzNS40MkwxMjUuMDE5IDIzOS4wODJMMTE3Ljg4NyAyNDEuOEwxMTEuOTAyIDIzNy4zMUwxMDguNzE4IDIyOS45ODRMMTExLjkwMiAyMTUuNDUyTDExNS43MjIgMTk2LjU0N0wxMTguNzc5IDE4MS41NDFMMTIxLjU4IDE2Mi44NzNMMTIzLjI5MSAxNTYuNjM2TDEyMy4xNCAxNTYuMjE5TDEyMS43NzMgMTU2LjQ0OUwxMDcuNjk5IDE3NS43NTJMODYuMzA0IDIwNC42OTlMNjkuMzY2MyAyMjIuNzc3TDY1LjI5MSAyMjQuNDMxTDU4LjI4NjcgMjIwLjc2OEw1OC45MjM1IDIxNC4yN0w2Mi44NzEzIDIwOC40OEw4Ni4zMDQgMTc4LjcwNUwxMDAuNDQgMTYwLjE1NUwxMDkuNTUxIDE0OS41MDdMMTA5LjQ2MiAxNDcuOTY3TDEwOC45NTkgMTQ3LjkyNEw0Ni42OTc3IDE4OC41MTJMMzUuNjE4MiAxODkuOTNMMzAuNzc4OCAxODUuNDRMMzEuNDE1NiAxNzguMTE1TDMzLjcwNzkgMTc1Ljc1Mkw1Mi40Mjg1IDE2Mi44NzNaIiBmaWxsPSIjRDk3NzU3Ii8+PC9zdmc+Cg==")}.lg.x{background-image:url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgd2lkdGg9IjE2IiBoZWlnaHQ9IjE2Ij48cGF0aCBkPSJNMjIuMjgxOSA5LjgyMTFhNS45ODQ3IDUuOTg0NyAwIDAgMC0uNTE1Ny00LjkxMDggNi4wNDYyIDYuMDQ2MiAwIDAgMC02LjUwOTgtMi45QTYuMDY1MSA2LjA2NTEgMCAwIDAgNC45ODA3IDQuMTgxOGE1Ljk4NDcgNS45ODQ3IDAgMCAwLTMuOTk3NyAyLjkgNi4wNDYyIDYuMDQ2MiAwIDAgMCAuNzQyNyA3LjA5NjYgNS45OCA1Ljk4IDAgMCAwIC41MTEgNC45MTA3IDYuMDUxIDYuMDUxIDAgMCAwIDYuNTE0NiAyLjkwMDFBNS45ODQ3IDUuOTg0NyAwIDAgMCAxMy4yNTk5IDI0YTYuMDU1NyA2LjA1NTcgMCAwIDAgNS43NzE4LTQuMjA1OCA1Ljk4OTQgNS45ODk0IDAgMCAwIDMuOTk3Ny0yLjkwMDEgNi4wNTU3IDYuMDU1NyAwIDAgMC0uNzQ3NS03LjA3Mjl6bS05LjAyMiAxMi42MDgxYTQuNDc1NSA0LjQ3NTUgMCAwIDEtMi44NzY0LTEuMDQwOGwuMTQxOS0uMDgwNCA0Ljc3ODMtMi43NTgyYS43OTQ4Ljc5NDggMCAwIDAgLjM5MjctLjY4MTN2LTYuNzM2OWwyLjAyIDEuMTY4NmEuMDcxLjA3MSAwIDAgMSAuMDM4LjA1MnY1LjU4MjZhNC41MDQgNC41MDQgMCAwIDEtNC40OTQ1IDQuNDk0NHptLTkuNjYwNy00LjEyNTRhNC40NzA4IDQuNDcwOCAwIDAgMS0uNTM0Ni0zLjAxMzdsLjE0Mi4wODUyIDQuNzgzIDIuNzU4MmEuNzcxMi43NzEyIDAgMCAwIC43ODA2IDBsNS44NDI4LTMuMzY4NXYyLjMzMjRhLjA4MDQuMDgwNCAwIDAgMS0uMDMzMi4wNjE1TDkuNzQgMTkuOTUwMmE0LjQ5OTIgNC40OTkyIDAgMCAxLTYuMTQwOC0xLjY0NjR6TTIuMzQwOCA3Ljg5NTZhNC40ODUgNC40ODUgMCAwIDEgMi4zNjU1LTEuOTcyOFYxMS42YS43NjY0Ljc2NjQgMCAwIDAgLjM4NzkuNjc2NWw1LjgxNDQgMy4zNTQzLTIuMDIwMSAxLjE2ODVhLjA3NTcuMDc1NyAwIDAgMS0uMDcxIDBsLTQuODMwMy0yLjc4NjVBNC41MDQgNC41MDQgMCAwIDEgMi4zNDA4IDcuODcyem0xNi41OTYzIDMuODU1OEwxMy4xMDM4IDguMzY0IDE1LjExOTIgNy4yYS4wNzU3LjA3NTcgMCAwIDEgLjA3MSAwbDQuODMwMyAyLjc5MTNhNC40OTQ0IDQuNDk0NCAwIDAgMS0uNjc2NSA4LjEwNDJ2LTUuNjc3MmEuNzkuNzkgMCAwIDAtLjQwNy0uNjY3em0yLjAxMDctMy4wMjMxbC0uMTQyLS4wODUyLTQuNzczNS0yLjc4MThhLjc3NTkuNzc1OSAwIDAgMC0uNzg1NCAwTDkuNDA5IDkuMjI5N1Y2Ljg5NzRhLjA2NjIuMDY2MiAwIDAgMSAuMDI4NC0uMDYxNWw0LjgzMDMtMi43ODY2YTQuNDk5MiA0LjQ5OTIgMCAwIDEgNi42ODAyIDQuNjZ6TTguMzA2NSAxMi44NjNsLTIuMDItMS4xNjM4YS4wODA0LjA4MDQgMCAwIDEtLjAzOC0uMDU2N1Y2LjA3NDJhNC40OTkyIDQuNDk5MiAwIDAgMSA3LjM3NTctMy40NTM3bC0uMTQyLjA4MDVMOC43MDQgNS40NTlhLjc5NDguNzk0OCAwIDAgMC0uMzkyNy42ODEzem0xLjA5NzYtMi4zNjU0bDIuNjAyLTEuNDk5OCAyLjYwNjkgMS40OTk4djIuOTk5NGwtMi41OTc0IDEuNDk5Ny0yLjYwNjctMS40OTk3WiIgZmlsbD0iI0ZGRkZGRiIvPjwvc3ZnPgo=")}
+.lg.m{background-image:url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjZThlOGVhIiBzdHJva2Utd2lkdGg9IjIiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCI+PHBhdGggZD0iTTMgMTEuNWw4LThhMyAzIDAgMCAxIDQuMiA0LjJMOSAxNCIvPjxwYXRoIGQ9Ik04LjUgMTUuNWw3LTdhMyAzIDAgMCAxIDQuMiA0LjJsLTcuMyA3LjNhLjguOCAwIDAgMCAwIDEuMWwxLjIgMS4yIi8+PHBhdGggZD0iTTEzLjMgNS44bC02IDZhMyAzIDAgMCAwIDQuMiA0LjJsNi02Ii8+PC9zdmc+")}.lg.v{background-image:url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxNiAxNiIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjZThjMTVhIiBzdHJva2Utd2lkdGg9IjEuNiI+PHJlY3QgeD0iMyIgeT0iNyIgd2lkdGg9IjEwIiBoZWlnaHQ9IjciIHJ4PSIxLjUiLz48cGF0aCBkPSJNNS41IDdWNWEyLjUgMi41IDAgMCAxIDUgMHYyIi8+PC9zdmc+")}
 .lg.g{background-image:url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PHBhdGggZmlsbD0iI0YwNTAzMiIgZD0iTTIzLjU0NiAxMC45M0wxMy4wNjcuNDUyYy0uNjA0LS42MDMtMS41ODItLjYwMy0yLjE4OCAwTDguNzA4IDIuNjI3bDIuNzYgMi43NmMuNjQ1LS4yMTUgMS4zNzktLjA3IDEuODg5LjQ0MS41MTYuNTE1LjY1OCAxLjI1OC40MzggMS45bDIuNjU4IDIuNjZjLjY0NS0uMjIzIDEuMzg3LS4wNzggMS45LjQzNS43MjEuNzIuNzIxIDEuODg0IDAgMi42MDQtLjcxOS43MTktMS44ODEuNzE5LTIuNiAwLS41MzktLjU0MS0uNjc0LTEuMzM3LS40MDQtMS45OTZMMTIuODYgOC45NTV2Ni41MjVjLjE3Ni4wODYuMzQyLjIwMy40ODguMzQ4LjcxMy43MjEuNzEzIDEuODgzIDAgMi42LS43MTkuNzIxLTEuODg5LjcyMS0yLjYwOSAwLS43MTktLjcxOS0uNzE5LTEuODc5IDAtMi41OTguMTgyLS4xOC4zODctLjMxNi42MDUtLjQwNlY4LjgzNWMtLjIxNy0uMDkxLS40MjQtLjIyMi0uNi0uNDAxLS41NDUtLjU0NS0uNjc2LTEuMzQyLS4zOTYtMi4wMDlMNy42MzYgMy43LjQ1IDEwLjg4MWMtLjYuNjA1LS42IDEuNTg0IDAgMi4xODlsMTAuNDggMTAuNDc3Yy42MDQuNjA0IDEuNTgyLjYwNCAyLjE4NiAwbDEwLjQzLTEwLjQzYy42MDUtLjYwMy42MDUtMS41ODIgMC0yLjE4NyIvPjwvc3ZnPg==")}
 .s3 .key .x{display:none}
 
@@ -150,6 +152,10 @@ svg.wires g{transition:opacity .6s}
 .vault svg{width:11px;height:11px;color:var(--ask)}
 .s6 .vault{opacity:1;transform:none}
 #r-sched,#r-task{display:none}
+.mcp{position:absolute;top:-14.0px;left:10.0px;display:flex;align-items:center;gap:5.0px;font-size:11.0px;white-space:nowrap;background:var(--paper-3);border:1.0px solid var(--rule-2);border-radius:5.0px;padding:2.0px 7.0px;opacity:0;transform:translateY(-6.0px);z-index:5}
+.s11 .mcp{opacity:1;transform:none}.hit11 .mcp{animation:sfire 1.4s ease-out}
+.sbc{display:none;align-items:center;gap:5.0px;font:11.0px Mono,monospace;color:var(--muted);margin-top:6.0px;padding-top:6.0px;border-top:1.0px solid var(--rule)}.s11 .sbc{display:flex}
+.person .lgs{display:none;gap:4.0px;margin-top:3.0px}.person .lgs .lg{font-size:12.0px}.s12 .person .lgs{display:flex}.s12 .person .was{display:none}
 .sbadge{white-space:nowrap;position:absolute;top:-14.0px;left:10.0px;display:flex;align-items:center;gap:5.0px;font-size:11.0px;background:var(--paper-3);border:1.0px solid color-mix(in oklab,var(--ready) 50%,transparent);border-radius:5.0px;padding:2.0px 7.0px;opacity:0;transform:translateY(-6.0px);z-index:5;color:var(--ink-2)}
 .sbadge svg{width:13.0px;height:13.0px;color:var(--ready);flex:none}
 .sbadge b{font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums}.sbadge .t2{display:none}
@@ -191,7 +197,7 @@ svg.wires g{transition:opacity .6s}
     <g class="direct"><path d="M420 290V446"/><path class="laptop-w" d="M860 290V446"/></g>
     <g class="via"><path d="M640 290V312M640 404V424M420 424H860M420 424V446M860 424V446"/></g>
     <g class="vm-w"><path d="M490 358H152V446M152 536V556"/><path class="dash" d="M305 486H265M305 580H265"/></g><g class="sb-w"><path class="dash" d="M420 623V640"/></g>
-    <g class="share-w"><path d="M330 718V738M450 718V738"/></g>
+    <g class="share-w"><path d="M535 672H552V653H575M552 672V707H575"/></g>
   </svg>
   <div id="pulses"></div>
 
@@ -208,6 +214,7 @@ svg.wires g{transition:opacity .6s}
   <div id="coord" data-tip="coord"><h4><svg class="hub" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="9" cy="9" r="2.5"/><circle cx="3" cy="3" r="1.6"/><circle cx="15" cy="3" r="1.6"/><circle cx="3" cy="15" r="1.6"/><circle cx="15" cy="15" r="1.6"/><path d="M4.2 4.2l3 3M13.8 4.2l-3 3M4.2 13.8l3-3M13.8 13.8l-3-3"/></svg>Coordinator</h4><p>routes requests, links workers, shares credentials</p></div>
 
   <div class="machine" id="desk" data-tip="desk">
+    <div class="mcp" data-tip="mcp"><i class="lg m" data-tip="mcp"></i>MCP gateway</div>
     <div class="vault" data-tip="vault"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>Proton Pass</div>
     <div class="screen"><div class="t"><span>Linux desktop · worker</span></div>
       <div class="row" id="r-pg"><span class="d" style="background:var(--ask)"></span><i class="lg x" data-tip="agent-codex"></i>postgres 17 upgrade</div>
@@ -239,16 +246,18 @@ svg.wires g{transition:opacity .6s}
   <div class="fcard" id="fs"><img src="z-secret.jpg" alt=""></div>
   <div class="fcard" id="fd"><img src="f-diff.jpg" alt=""></div>
   <div class="msg" id="m-team" style="offset-path:path('M1021 262V290H640V358V424H860V470')">Ship Apple Pay with a team</div>
+  <div class="msg" id="m-tool" style="offset-path:path('M420 655H285V432H330')">github · search_issues</div>
+  <div class="msg" id="m-res" style="offset-path:path('M330 432H285V655H420')">12 open issues</div>
   <div class="msg" id="m2" style="offset-path:path('M220 262V290H640V358V424H860V478')">Use the dark screenshots</div>
 
   <div class="vm" id="vm2" data-tip="vm"><b><span class="d" style="background:var(--live)"></span>VM<span class="tag">provisioned</span></b><span>worker · full Linux · 8 GB</span><div class="vrow"><i class="lg x" data-tip="agent-codex"></i>load tests</div></div>
   <div class="vm" id="vm1" data-tip="microvm"><b><span class="d" style="background:var(--live)"></span>micro VM<span class="tag">provisioned</span></b><span>worker · boots in a second</span><div class="vrow"><i class="lg c" data-tip="agent-claude"></i>fuzz the parser</div></div>
   <div class="prov">joins</div>
-  <div id="sb" data-tip="sandbox"><b>Sandbox<span class="tag">provisioned</span></b><span>container, VM or micro VM</span><div class="vrow"><i class="lg c" data-tip="agent-claude"></i>add rate limiting</div></div>
+  <div id="sb" data-tip="sandbox"><b>Sandbox<span class="tag">provisioned</span></b><span>container, VM or micro VM</span><div class="vrow"><i class="lg c" data-tip="agent-claude"></i>add rate limiting</div><div class="sbc" data-tip="sbcred"><i class="lg c" data-tip="claude"></i><i class="lg g" data-tip="git"></i><i class="lg m" data-tip="mcp"></i>shared with it</div></div>
 
   <div class="people">
-    <div class="person" data-tip="ana"><span class="av" style="background:var(--ask)">A</span><div>Ana<small>shared</small></div></div>
-    <div class="person" data-tip="boris"><span class="av" style="background:var(--ready)">B</span><div>Boris<small>shared</small></div></div>
+    <div class="person" data-tip="ana"><span class="av" style="background:var(--ask)">A</span><div>Ana<small class="was">shared</small><small class="lgs"><i class="lg c" data-tip="claude"></i><i class="lg g" data-tip="git"></i><i class="lg m" data-tip="mcp"></i><i class="lg v" data-tip="vault"></i></small></div></div>
+    <div class="person" data-tip="boris"><span class="av" style="background:var(--ready)">B</span><div>Boris<small class="was">shared</small><small class="lgs"><i class="lg c" data-tip="claude"></i><i class="lg g" data-tip="git"></i></small></div></div>
   </div>
 
   <div class="cap"><div class="chap" id="chap"></div><p id="text"></p><div class="nav"><button id="prev" aria-label="Previous">‹</button><div class="bars" id="bars"></div><button id="next" aria-label="Next">›</button></div></div>
@@ -266,7 +275,8 @@ const scenes = [
   { name: "Changes", ms: 11400, text: "Review what an agent changed, mark a line, and your note goes back to it." },
   { name: "Provisioning", ms: 3600, text: "Make new workers as VMs or micro VMs on a machine. Each joins the coordinator by itself." },
   { name: "Sandboxes", ms: 3600, text: "A sandbox walls a project off in a container, a VM or a micro VM, with its own agents." },
-  { name: "Sharing", ms: 4000, text: "Share a sandbox project with people and work in it together." },
+  { name: "Tools", ms: 7600, text: "Your MCP servers reach sandboxes and people through one gateway. A shared tool runs on your machine, as you." },
+  { name: "Sharing", ms: 4000, text: "Share a sandbox project with people, and pick what each gets: Claude, git, MCP tools, passwords." },
 ];
 const stage = document.getElementById("stage"), bars = document.getElementById("bars");
 const ticks = scenes.map(s => { const i = document.createElement("i"); i.style.setProperty("--dur", s.ms / 1.3 + "ms"); bars.append(i); return i; });
@@ -347,6 +357,7 @@ function go(i) {
   if (i === 6) { at(100, () => G("m-secret")); at(3000, () => C("fs")); at(7000, () => U("fs")); at(7100, () => G("m-key")); at(8400, () => R_("r-notes").classList.add("hit")); }
   if (i === 7) { at(1500, () => C("fire7")); at(1900, () => R_("r-sched").classList.add("hit")); at(2600, () => G("m-task")); at(6100, () => C("task7")); }
   if (i === 8) { C("rdy8"); at(200, () => G("m-diff")); at(3100, () => C("fd")); at(7000, () => U("fd")); at(7100, () => G("m-mark")); at(10450, () => { U("rdy8"); R_("r-auth").classList.add("hit"); }); }
+  if (i === 11) { at(400, () => G("m-tool")); at(3650, () => C("hit11")); at(3900, () => G("m-res")); at(7150, () => R_("sb").classList.add("hit")); }
   if (i < scenes.length - 1) at(scenes[i].ms, () => go(i + 1));
   else at(scenes[i].ms, () => { ticks[i].className = "done"; });
   speedUp();
