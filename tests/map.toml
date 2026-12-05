@@ -828,6 +828,12 @@ paths = ["ios/App/Sources/Views/CommandScreen.swift", "ios/App/Sources/Model/Com
 needs = "isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md)"
 note = "Each case is its own isim process under MemoryMax=6G, all at once; SHOTS=DIR keeps the screenshots."
 
+[[test]]
+run = "ios/scripts/isim-voice-call.sh --build"
+paths = ["ios/App/Sources/Model/VoiceCall.swift", "ios/App/Sources/Model/VoiceCallElevenLabs.swift", "ios/App/Sources/Model/VoiceCallAudio.swift", "ios/App/Sources/Model/MockVoiceCall.swift", "ios/App/Sources/Views/VoiceCallViews.swift", "ios/scripts/isim-voice-call.sh", "ios/scripts/isim-scenario.sh", "ios/scripts/isim-build.sh"]
+needs = "isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md)"
+note = "Each case is its own isim process under MemoryMax=6G, all at once; SHOTS=DIR keeps the screenshots."
+
 # Claude (plugins/harness-claude/integrations/AGENTS.md)
 
 [[test]]

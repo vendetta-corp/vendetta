@@ -2,7 +2,7 @@
 
 ## In short
 
-You call Vendetta from the web app (iOS later) and talk with a partner who knows what
+You call Vendetta from the web or iOS app and talk with a partner who knows what
 your focused agent has been doing: its recent conversation, plan, progress, and open
 question. You think out loud, ask "why did you do X", "read me the plan", "what's left",
 and decide together. When you want something done, it says what it will send, sends it
@@ -334,7 +334,7 @@ transports and the hub refuses with "No public address for voice".
 | `web/src/model/voiceCall.ts` | Split: provider-neutral call; nudge logic into the transport module. |
 | `web/mock/voice.ts`, `e2e/voice-call.spec.ts`, `ui/Voice.tsx` | Adapted to the new wire. |
 | `tests/app_voice.py`, `tests/speech_conversation.py` | Replaced by the tests below. |
-| iOS files | Later, same split. |
+| iOS files | Same split: `VoiceCall.swift` (call), `VoiceCallElevenLabs.swift` (transport, nudges), `VoiceCallAudio.swift`. |
 
 ## Tests
 
