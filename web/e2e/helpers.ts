@@ -2,7 +2,8 @@
 import { type Page, expect } from "@playwright/test";
 
 // Every spec takes `test` from here: with E2E_IMPACT=1 it records what each test ran (e2e/impact.ts).
-export { test } from "./impact";
+import { test } from "./impact";
+export { test };
 
 export const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
 
@@ -24,10 +25,17 @@ export async function open(page: Page, route = "#/", prefs: Record<string, strin
   await expect(page.locator(".chat__scroll[data-growing]")).toHaveCount(0);
 }
 
-/** The app's link is up. A fresh load fetches every module from the dev server and connects:
- * on a busy host, with the suite's shards each loading from its own, that takes a while. */
+/** How long a page's link may take to come online: a fresh load fetches every module from the
+ * dev server and connects, which a busy host slows. VENDETTA_TEST_LINK_MS sets it. */
+export const LINK_MS = Number(process.env.VENDETTA_TEST_LINK_MS) || 30_000;
+
+/** The app's link is up, after a load or a reconnect. The wait adds its bound to the test's
+ * limit, so a slow load never takes the time the test's own steps have. Attached, not visible:
+ * a phone hides the dot. */
 export async function online(page: Page) {
-  await expect(page.locator(".link-dot.link-online")).toBeVisible({ timeout: 30_000 });
+  const info = test.info();
+  if (info.timeout > 0) info.setTimeout(info.timeout + LINK_MS);
+  await expect(page.locator(".link-dot.link-online").first()).toBeAttached({ timeout: LINK_MS });
 }
 
 export const row = (page: Page, title: string) => page.locator(".sidebar .row", { hasText: title });

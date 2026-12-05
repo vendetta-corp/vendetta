@@ -4,9 +4,9 @@
 // `page_view`, its page with its chat beside it (a sheet under it on a phone), sending
 // from the page into that chat; and Preview, which neither sends nor saves.
 import { type Page, expect } from "@playwright/test";
-import { MOCK, test } from "./helpers";
+import { MOCK, online, test } from "./helpers";
 
-/** Opens the app on fresh fixtures; a phone hides the link's dot, so it is waited for attached. */
+/** Opens the app on fresh fixtures. */
 async function open(page: Page, route: string, prefs: Record<string, string> = {}) {
   await fetch(`${MOCK}/reset`);
   await page.goto("/");
@@ -16,7 +16,7 @@ async function open(page: Page, route: string, prefs: Record<string, string> = {
   }, prefs);
   await page.goto("/" + route);
   await page.reload();
-  await expect(page.locator(".link-dot.link-online")).toBeAttached({ timeout: 15_000 });
+  await online(page);
 }
 
 const apps = (page: Page) => page.getByRole("main", { name: "Apps" });
@@ -229,7 +229,7 @@ for (const size of [
       await expect(frame.getByRole("heading", { name: "Back squat" })).toBeVisible();
       // Back again: the viewer follows the page again and passes on what changed.
       await fetch(`${MOCK}/link?clear`);
-      await expect(page.locator(".link-dot.link-online")).toBeAttached({ timeout: 30_000 });
+      await online(page);
       await expect.poll(async () => (await watchesOf()).length).toBeGreaterThan(before);
       await expect(frame.getByRole("heading", { name: "Legs", level: 1 })).toBeVisible();
       await expect(frame.getByRole("heading", { name: "Walking lunge" })).toBeVisible();

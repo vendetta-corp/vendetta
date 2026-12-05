@@ -1,4 +1,4 @@
-import { test } from "./helpers";
+import { online, test } from "./helpers";
 // Sandbox projects, shares, and what is shared against the mock's sharing world
 // (mock/sharing.ts): this device's person is the admin, Georgi; Ana shares
 // "recipes", Boris is unreachable; groceries is shared out to Ana. Only whole
@@ -18,8 +18,7 @@ async function open(page: Page, route = "#/", setup: string[] = []) {
   await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
   await page.goto("/" + route);
   await page.reload();
-  // A fresh load fetches every module from the dev server and connects: give it time on a busy host.
-  await expect(page.locator(".link-dot.link-online")).toBeVisible({ timeout: 15_000 });
+  await online(page);
 }
 
 const row = (page: Page, title: string) => page.locator(".sidebar .row", { hasText: title });

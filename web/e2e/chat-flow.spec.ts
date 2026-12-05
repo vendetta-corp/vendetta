@@ -1,6 +1,6 @@
 // The web client against the mock endpoint: pairing, sending, following a turn, tool calls, drafts, questions, and replies.
 import { expect } from "@playwright/test";
-import { MOCK, open, row, inFlight, holdToRecord, sentFrames, test } from "./helpers";
+import { MOCK, online, open, row, inFlight, holdToRecord, sentFrames, test } from "./helpers";
 
 test("pairs with a code and shows the chat list", async ({ page }) => {
   await fetch(`${MOCK}/reset`);
@@ -192,6 +192,7 @@ test("collapses in-between responses in every chat, still showing work, and outl
   // The choice holds in other chats and after a reload.
   await page.goto("/#/topic/t1");
   await page.reload();
+  await online(page);
   const working = page.locator(".folded");
   await expect(working).toHaveClass(/is-active/);
   // The newest of them is the agent's thinking, and shows as thinking.
@@ -247,6 +248,7 @@ test("shows the agent's thinking set apart, never to listen to, and hides it fro
   await expect(chat.locator(".message--thinking")).toHaveCount(0);
   // The choice holds after a reload, and history thinking is hidden too.
   await page.reload();
+  await online(page);
   await expect(chat.locator(".folded")).toContainText("2 in-between responses");
   await expect(chat.locator(".message--thinking")).toHaveCount(0);
   await row(page, "Master").click();
@@ -273,6 +275,7 @@ test("shows in-between responses until Settings hides them, folded into one row"
   await expect(chat.locator(".folded")).toContainText("4 in-between responses");
   // The same choice as the chat menu's folding: it holds after a reload.
   await page.reload();
+  await online(page);
   await expect(chat.locator(".folded")).toContainText("4 in-between responses");
   await page.goto("/#/settings");
   await expect(toggle).toHaveAttribute("aria-checked", "false");
@@ -311,6 +314,7 @@ test("shows the agent's tool calls between its responses, and hides them from Se
   // The choice holds after a reload.
   await page.goto("/#/topic/t1");
   await page.reload();
+  await online(page);
   await expect(said).toContainText("Now wiring the composer.");
   await expect(chat.locator(".message .tool-line")).toHaveCount(0);
 });
@@ -359,6 +363,7 @@ test("keeps a draft per chat across navigation and reloads", async ({ page }) =>
   await row(page, "Product photos").click();
   await expect(row(page, "Checkout copy")).toContainText("Draft:");
   await page.reload();
+  await online(page);
   await row(page, "Checkout copy").click();
   await expect(page.getByLabel("Message", { exact: true })).toHaveText("half a thought");
 });
@@ -431,6 +436,7 @@ test("answers a two-question menu, then shows the answer as one card that holds 
 
   // After a reload the menus come back resolved, as the server keeps them, folded again.
   await page.reload();
+  await online(page);
   await expect(page.getByRole("region", { name: "Answered", exact: true }).getByRole("button", { name: "Show what was asked" })).toBeVisible();
   await expect(page.getByRole("region", { name: "Question answered", exact: true })).toHaveCount(0);
   await expect(page.locator(".question")).toHaveCount(0);
@@ -501,5 +507,6 @@ test("collapses a long message and remembers it", async ({ page }) => {
   await long.getByRole("button", { name: "Show less" }).click();
   await expect(long.getByText("Paragraph 30")).toHaveCount(0);
   await page.reload();
+  await online(page);
   await expect(page.locator(".message--agent", { hasText: "Copy audit" }).getByRole("button", { name: "Show more" })).toBeVisible();
 });
