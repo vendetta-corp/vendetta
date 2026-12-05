@@ -47,7 +47,8 @@ const CLIENT_EVENTS: [&str; 6] = [
 pub(crate) fn engine(settings: &Settings, ws_url: &str) -> Value {
     json!({
         "name": ENGINE_NAME,
-        "speech_engine": {"ws_url": ws_url},
+        // ElevenLabs takes a new URL only with its headers: none beyond its own.
+        "speech_engine": {"ws_url": ws_url, "request_headers": {}},
         "asr": {"provider": settings.transcription, "user_input_audio_format": "pcm_16000"},
         "tts": {
             "model_id": settings.model,
