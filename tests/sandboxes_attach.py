@@ -25,6 +25,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from fixtures import reaper  # noqa: E402
 import owned_worker  # noqa: E402
 from sandboxes import BINARY, RELAY, Owner, sandbox_agents, proxy_fixture, run, wait  # noqa: E402
 from sandboxes_ssh import SSHD, free_port, ssh_tree  # noqa: E402
@@ -104,7 +105,7 @@ def main():
     name = 'demo'
     container = prefix + name
     # Unix socket paths are short: both Vendettas' folders stay in /tmp.
-    short = Path(tempfile.mkdtemp(prefix='vta-', dir='/tmp'))
+    short = Path(tempfile.mkdtemp(prefix='vt-a-', dir='/tmp'))
     remote_env = owned_env(short / 'b')
     host_env = owned_env(short / 'h')
     # The remote's own config where its Vendetta reads it by default.
@@ -253,9 +254,16 @@ listen = "{host_relay}"
             wait(lambda: not listed(host), lambda: f'detached here: {listed(host)}', timeout=30)
             assert listed(remote_owner).get('state') == 'running', listed(remote_owner)
             print('PASS detach forgets it here; it runs on as the remote\'s')
+        # Its workers are gone; the masters they reached the remote through stay, as ssh keeps
+        # them, unless ended: their titles carry no test's token for the runner to find.
+        ended, stopped = reaper.end_ssh_masters(short)
+        assert ended, 'no SSH master reached the remote'
+        assert not stopped, f'SSH masters ssh -O exit did not end: {stopped}'
+        print('PASS the SSH masters the workers kept end with the test')
         assert ssh_tree() == before, 'the test changed ~/.ssh'
         print('PASS nothing was written to ~/.ssh')
     finally:
+        reaper.end_ssh_masters(short)
         names = run([runtime, 'ps', '-a', '--format', '{{.Names}}'], check=False).stdout.split()
         for owned in names:
             if owned.startswith(prefix):
