@@ -363,6 +363,9 @@ struct TopicListView: View {
                             Menu { projectMenu(section.title, group: section.id) } label: { SectionMenuLabel() }
                                 .accessibilityIdentifier("project-menu-\(section.title)")
                         }
+                        // The room the row has, never what its label takes: at accessibility sizes the
+                        // header stacks and sizes to its label, which the room cuts, which looped.
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { labelRoom = $0 }
                         Hairline()
                     }
