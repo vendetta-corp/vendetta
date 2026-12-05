@@ -24,11 +24,51 @@ fn agent_writes(pages: &std::path::Path, page: &str, text: &str) {
     std::fs::rename(&temporary, pages.join(format!("{page}.state.json"))).unwrap();
 }
 
+/// The whole test's limit, so a frame that never comes fails it rather than
+/// holding `cargo test`, which has no limit of its own: past what
+/// [`PATIENCE`] allows a few frames on a loaded host.
+const LIMIT: Duration = Duration::from_secs(300);
+
+/// Runs `test` on its own thread; fails if it has not ended within [`LIMIT`].
+fn limited(test: impl FnOnce() + Send + 'static) {
+    let (done, ended) = std::sync::mpsc::channel();
+    let runner = std::thread::spawn(move || {
+        test();
+        let _ = done.send(());
+    });
+    match ended.recv_timeout(LIMIT) {
+        Ok(()) => runner.join().unwrap(),
+        // It panicked: its panic is the failure.
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+            std::panic::resume_unwind(runner.join().unwrap_err())
+        }
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+            panic!("still running after {LIMIT:?}")
+        }
+    }
+}
+
 #[test]
 fn followers_hear_state_changes_but_never_their_own_save() {
+    limited(|| followers_hear(false));
+}
+
+/// Where there is no inotify (macOS), the files' times tell the changes.
+#[test]
+fn followers_hear_state_changes_from_file_times() {
+    limited(|| followers_hear(true));
+}
+
+fn followers_hear(polled: bool) {
     let fixture = fixture();
     let pages = fixture.directory.join("pages");
     std::fs::create_dir_all(&pages).unwrap();
+    if polled {
+        crate::app_server::page_state::POLLED
+            .lock()
+            .unwrap()
+            .push(pages.clone());
+    }
     fixture.hub.lock().pages = pages.clone();
     std::fs::write(pages.join("log.html"), "<title>Log</title>").unwrap();
     let (mut a, _, _) = pair(&fixture);
