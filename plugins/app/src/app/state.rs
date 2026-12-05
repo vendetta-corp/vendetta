@@ -435,7 +435,12 @@ impl State {
             .limit
             .map_or(50, |limit| limit as usize)
             .clamp(1, wire::MAX_OLDER);
-        let before = request.before.parse::<u64>().unwrap_or(0);
+        // An empty `before` is from a device holding none of the chat: the newest.
+        let before = if request.before.is_empty() {
+            u64::MAX
+        } else {
+            request.before.parse::<u64>().unwrap_or(0)
+        };
         let mut found: Vec<&wire::Message> = self
             .messages
             .get(&request.topic)

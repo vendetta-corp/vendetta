@@ -2765,7 +2765,7 @@ pub struct Older {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topic: Option<String>,
     /// A message ID: messages ordered before it are read, whether or not the
-    /// server still holds it.
+    /// server still holds it. Empty: the chat's newest.
     pub before: String,
     /// At most [`MAX_OLDER`]; 50 when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]

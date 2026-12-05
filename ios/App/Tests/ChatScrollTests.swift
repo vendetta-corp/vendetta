@@ -533,6 +533,31 @@ final class ChatScrollTests: XCTestCase {
         XCTAssertEqual(ChatView.filling(Array(short.prefix(1)), from: 0, text: ChatView.openingText), 2)
     }
 
+    /// Unfolded, a turn draws a row for each of its responses: the chat opens
+    /// on its newest messages, never on a window starting past all of them.
+    func testAChatOfManyResponsesOpensOnItsNewestMessages() throws {
+        // Long final replies: the opening holds two of them.
+        let long = String(repeating: "A long final reply. ", count: 80)
+        let turns = (1...6).map { (n: Int) -> String in
+            #"{"id": "\#(n)", "topic": "t", "from": "agent", "ts": \#(n), "kind": "text", "format": "plain", "text": "\#(long)", "responses": ["Reading", "Editing", "Testing"]}"#
+        }
+        let snapshot = #"{"type": "snapshot", "epoch": "e", "seq": 1, "device": "d", "features": {}, "groups": [], "topics": [{"id": "t", "title": "t", "state": "idle", "master": false, "manager": false, "read": "0", "created_ms": 0, "muted": false, "kept": false, "ephemeral": false, "reload_pending": false}], "messages": ["#
+            + turns.joined(separator: ",") + #"], "root_read": "0", "queues": [], "older": []}"#
+        var state = ChatState()
+        _ = state.apply(try JSON.parse(snapshot))
+        let messages = state.messages["t"] ?? []
+        XCTAssertEqual(messages.count, 6)
+        for fold in [false, true] {
+            let options = { (rows: Int) in
+                RowsOptions(rows: rows, showThinking: true, showToolCalls: true, foldResponses: fold)
+            }
+            let window = ChatView.opening(messages) { state.rowCount("t", from: $0, options(0)) }
+            let shown = state.rows("t", options(window)).shown
+            XCTAssertEqual(shown.last?.id, "6", "fold \(fold): window \(window)")
+            XCTAssertEqual(Set(shown.map { $0.id.prefix { $0 != "~" } }), ["5", "6"], "fold \(fold): window \(window)")
+        }
+    }
+
     /// A lazy chat opens at its very end, its last rows at their real heights.
     func testALazyChatOpensAtItsEnd() {
         let chat = LazyChat(rows: 300)

@@ -1486,7 +1486,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         case "older":
             // As the server: up to `limit` held messages ordered before `before`, oldest first.
             Self.olderRequests.append(frame)
-            let before = UInt64(frame["before"].string ?? "") ?? 0
+            let before = frame["before"].string == "" ? UInt64.max : UInt64(frame["before"].string ?? "") ?? 0
             let limit = frame["limit"].int ?? 50
             let held = (Self.olderHeld[frame["topic"].string ?? ""] ?? []).filter {
                 (UInt64($0["id"].string ?? "") ?? 0) < before

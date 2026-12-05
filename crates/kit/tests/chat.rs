@@ -386,6 +386,20 @@ fn a_snapshot_after_a_gap_asks_for_older_pages_until_it_meets_what_was_held() {
 }
 
 #[test]
+fn a_chat_holding_no_messages_with_older_ones_asks_for_the_newest_page() {
+    let mut chat = Chat::new();
+    // The server holds the chat's messages but sent none of them: the device
+    // listed them as known, and held them only until it restarted.
+    chat.apply(&snapshot("e1", 0..0, true));
+    assert!(chat.has_older(Some("t1")));
+    assert_eq!(chat.load_older(Some("t1")).as_deref(), Some(""));
+    assert_eq!(chat.load_older(Some("t1")), None);
+    chat.apply(&older("", 350..400, true));
+    assert_eq!(ids(&chat), (350..400).collect::<Vec<_>>());
+    assert_eq!(chat.load_older(Some("t1")).as_deref(), Some("350"));
+}
+
+#[test]
 fn scrolling_up_loads_older_messages_until_the_server_has_no_more() {
     let mut chat = Chat::new();
     // A first snapshot leaves no gap: nothing was held.
