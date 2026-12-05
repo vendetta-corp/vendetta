@@ -27,6 +27,8 @@ const MISS_SPACING: Duration = Duration::from_secs(5);
 const COORDINATOR: &str = "coordinator";
 /// The coordinator's own app, at its Service name and `-app`.
 const COORDINATOR_APP: &str = "coordinator-app";
+/// The node port public paths are served on, with Funnel.
+pub(crate) const PUBLIC_PORT: u16 = 8443;
 
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct Target {
@@ -34,6 +36,11 @@ pub(crate) struct Target {
     #[serde(default)]
     pub(crate) instance: Option<String>,
     pub(crate) port: u16,
+    /// A public target's path, served on [`PUBLIC_PORT`] with Funnel.
+    #[serde(default)]
+    pub(crate) path: Option<String>,
+    #[serde(default)]
+    pub(crate) public: bool,
 }
 
 /// The entries this plugin made or took over for a target, so it removes
@@ -44,6 +51,9 @@ struct Owned {
     ports: BTreeSet<u16>,
     #[serde(default)]
     services: BTreeSet<String>,
+    /// Paths on [`PUBLIC_PORT`].
+    #[serde(default)]
+    public: BTreeSet<String>,
 }
 
 /// What `tailscale serve status --json` shows.
@@ -53,6 +63,10 @@ pub(crate) struct Status {
     pub(crate) ports: BTreeSet<u16>,
     /// The `/` proxy of each node HTTPS port.
     pub(crate) proxies: BTreeMap<u16, String>,
+    /// Every path's proxy, or `""` for another handler, of each node HTTPS port.
+    pub(crate) handlers: BTreeMap<u16, BTreeMap<String, String>>,
+    /// The node ports Funnel publishes.
+    pub(crate) funnel: BTreeSet<u16>,
     /// Each service's host name and its port 443 `/` proxy.
     pub(crate) services: BTreeMap<String, (Option<String>, Option<String>)>,
 }
@@ -80,6 +94,18 @@ pub(crate) fn parse_status(json: &str) -> Result<Status> {
             if let Some(proxy) = site["Handlers"]["/"]["Proxy"].as_str() {
                 status.proxies.insert(port, proxy.to_owned());
             }
+            let paths = status.handlers.entry(port).or_default();
+            for (path, handler) in site["Handlers"].as_object().into_iter().flatten() {
+                let proxy = handler["Proxy"].as_str().unwrap_or_default();
+                paths.insert(path.clone(), proxy.to_owned());
+            }
+        }
+    }
+    for (host, on) in value["AllowFunnel"].as_object().into_iter().flatten() {
+        if on == true
+            && let Some(port) = host.rsplit(':').next().and_then(|p| p.parse().ok())
+        {
+            status.funnel.insert(port);
         }
     }
     if let Some(services) = value["Services"].as_object() {
@@ -238,8 +264,8 @@ impl Server {
         }
     }
 
-    /// Whether `https://HOST/` answers with any HTTP status from here.
-    fn answers(&self, host: &str) -> bool {
+    /// Whether `url` answers with any HTTP status from here.
+    fn answers(&self, url: &str) -> bool {
         output(&[
             self.curl.clone(),
             "-sS".into(),
@@ -249,7 +275,7 @@ impl Server {
             "5".into(),
             "-w".into(),
             "%{http_code}".into(),
-            format!("https://{host}/"),
+            url.to_owned(),
         ])
         .is_ok_and(|code| {
             let code = code.trim();
@@ -340,7 +366,15 @@ impl Server {
         let mut reported = Vec::new();
         let mut wanted_ports = BTreeSet::new();
         let mut wanted_services = BTreeSet::new();
+        let mut wanted_public = BTreeSet::new();
         for target in targets {
+            if target.public {
+                if let Some(path) = &target.path {
+                    wanted_public.insert(path.clone());
+                }
+                reported.push(self.serve_public(target, &status, &host, beat));
+                continue;
+            }
             let proxy = format!("http://127.0.0.1:{}", target.port);
             wanted_ports.insert(target.port);
             let mut entry = json!({"id": target.id, "port": target.port});
@@ -425,7 +459,7 @@ impl Server {
                 }
                 Ok(()) => {
                     let answers = name.as_deref().is_some_and(|name| {
-                        let answers = self.answers(name);
+                        let answers = self.answers(&format!("https://{name}/"));
                         beat();
                         answers
                     });
@@ -489,6 +523,29 @@ impl Server {
             }
             self.owned.ports.remove(&port);
         }
+        for path in self
+            .owned
+            .public
+            .difference(&wanted_public)
+            .cloned()
+            .collect::<Vec<_>>()
+        {
+            let ours = status
+                .handlers
+                .get(&PUBLIC_PORT)
+                .and_then(|paths| paths.get(&path))
+                .is_some_and(|proxy| proxy.starts_with("http://127.0.0.1:"));
+            if ours {
+                let flag = format!("--https={PUBLIC_PORT}");
+                let off = self.tailscale(&["funnel", &flag, "--set-path", &path, "off"]);
+                beat();
+                if let Err(error) = off {
+                    eprintln!("vendetta-tailscale: stop publishing {path}: {error:#}");
+                    continue;
+                }
+            }
+            self.owned.public.remove(&path);
+        }
         self.seen
             .retain(|id, _| targets.iter().any(|target| target.id == *id));
         if serde_json::to_value(&self.owned).ok() != before {
@@ -498,6 +555,64 @@ impl Server {
             "node": {"host": host, "tags": tags, "ports": status.ports},
             "targets": reported,
         })
+    }
+
+    /// A public target: its path on [`PUBLIC_PORT`] with Funnel, unless that
+    /// port serves anything else, which Funnel would publish too.
+    fn serve_public(
+        &mut self,
+        target: &Target,
+        status: &Status,
+        host: &str,
+        beat: &dyn Fn(),
+    ) -> Value {
+        let mut entry = json!({"id": target.id, "port": target.port});
+        let Some(path) = target.path.as_deref() else {
+            entry["port_state"] = json!("failed");
+            entry["port_error"] = json!("no path");
+            entry["state"] = json!("off");
+            return entry;
+        };
+        let proxy = format!("http://127.0.0.1:{}{path}", target.port);
+        let paths = status.handlers.get(&PUBLIC_PORT);
+        let others = paths.into_iter().flatten().find(|(other, _)| {
+            other.as_str() != path && !self.owned.public.contains(other.as_str())
+        });
+        let held = paths.and_then(|paths| paths.get(path));
+        let taken = match (held, others) {
+            (Some(served), _) if *served != proxy => Some(format!("{path} is served to {served}")),
+            (_, Some((other, _))) => Some(format!(
+                "port {PUBLIC_PORT} also serves {other}, which Funnel would publish"
+            )),
+            _ if paths.is_none() && status.ports.contains(&PUBLIC_PORT) => {
+                Some(format!("port {PUBLIC_PORT} is served as something else"))
+            }
+            _ => None,
+        };
+        if let Some(taken) = taken {
+            entry["port_state"] = json!("taken");
+            entry["port_error"] = json!(taken);
+            entry["state"] = json!("off");
+            return entry;
+        }
+        if held.is_none() || !status.funnel.contains(&PUBLIC_PORT) {
+            let flag = format!("--https={PUBLIC_PORT}");
+            let result = self.tailscale(&["funnel", "--bg", &flag, "--set-path", path, &proxy]);
+            beat();
+            if let Err(error) = result {
+                entry["port_state"] = json!("failed");
+                entry["port_error"] = json!(format!("{error:#}"));
+                entry["state"] = json!("unavailable");
+                entry["error"] = json!(format!("{error:#}"));
+                return entry;
+            }
+        }
+        self.owned.public.insert(path.to_owned());
+        entry["port_state"] = json!("served");
+        let answers = self.answers(&format!("https://{host}:{PUBLIC_PORT}{path}"));
+        beat();
+        entry["state"] = json!(if answers { "answering" } else { "waiting" });
+        entry
     }
 }
 
@@ -529,6 +644,22 @@ mod tests {
     }
 
     #[test]
+    fn status_names_each_paths_proxy_and_funnel() {
+        let status = parse_status(
+            r#"{"TCP":{"8443":{"HTTPS":true}},
+               "Web":{"arch.t.ts.net:8443":{"Handlers":{
+                 "/voice":{"Proxy":"http://127.0.0.1:8749/voice"},"/files":{"Path":"/srv"}}}},
+               "AllowFunnel":{"arch.t.ts.net:8443":true,"arch.t.ts.net:10000":false}}"#,
+        )
+        .unwrap();
+        let paths = &status.handlers[&PUBLIC_PORT];
+        assert_eq!(paths["/voice"], "http://127.0.0.1:8749/voice");
+        assert_eq!(paths["/files"], "");
+        assert!(!status.proxies.contains_key(&PUBLIC_PORT));
+        assert_eq!(status.funnel, BTreeSet::from([PUBLIC_PORT]));
+    }
+
+    #[test]
     fn service_names_are_dns_labels() {
         assert_eq!(
             service_name("vendetta-", "ana_b").as_deref(),
@@ -551,11 +682,15 @@ mod tests {
             id: "admin".into(),
             instance: None,
             port: 8743,
+            path: None,
+            public: false,
         };
         let ana = Target {
             id: "instance:ana".into(),
             instance: Some("ana".into()),
             port: 8744,
+            path: None,
+            public: false,
         };
         let server = Server::new(&settings, PathBuf::from("/nonexistent/owned.json"));
         assert_eq!(
@@ -578,6 +713,8 @@ mod tests {
             id: COORDINATOR.into(),
             instance: None,
             port: 8760,
+            path: None,
+            public: false,
         };
         assert_eq!(
             server.service_for(&coordinator, "arch.t.ts.net").as_deref(),
@@ -587,6 +724,8 @@ mod tests {
             id: COORDINATOR_APP.into(),
             instance: None,
             port: 8743,
+            path: None,
+            public: false,
         };
         assert_eq!(
             server.service_for(&app, "arch.t.ts.net").as_deref(),

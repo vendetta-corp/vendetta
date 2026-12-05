@@ -127,8 +127,9 @@ voice = "JBFqnCBsd6RMkjVDRZzb"   # ElevenLabs voice ID
 # eagerness = "normal"           # patient | normal | eager: how soon a pause ends your turn
 ```
 
-ElevenLabs must reach `listen` from the internet. Without `public_url`, the exposing
-plugin publishes it at `/voice`; until it does, no call is offered. A turn the brain
+ElevenLabs must reach `listen` from the internet. Without `public_url`, the Tailscale
+plugin publishes it at `/voice` with Funnel once its `public` names `voice-elevenlabs`
+([Tailscale](plugins.md#public-paths)); until then, no call is offered. A turn the brain
 leaves unanswered ends after 40 seconds.
 
 ## Dictation

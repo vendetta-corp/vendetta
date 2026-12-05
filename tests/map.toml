@@ -1325,7 +1325,7 @@ needs = "claude"
 
 [[test]]
 run = "python3 tests/tailscale.py"
-paths = ["plugins/tailscale/**", "src/plugins/tailnet.rs"]
+paths = ["plugins/tailscale/**", "src/plugins/tailnet.rs", "tests/tailscale.py"]
 before = ["debug"]
 
 # Worker and plugins (docs/dev/worker.md)
@@ -1624,6 +1624,6 @@ note = "A voice call through the real app plugin's hub on an owned worker, with 
 
 [[test]]
 run = "python3 tests/voice_provider.py"
-paths = ["plugins/voice-elevenlabs/**", "tests/voice_provider.py"]
+paths = ["plugins/voice-elevenlabs/**", "tests/voice_provider.py", "src/plugins/tailnet.rs"]
 before = ["itest"]
-note = "The ElevenLabs provider plugin on an owned worker with a scripted hub and brain, a stand-in REST API, and a scripted upstream: engine kept to the public URL with privacy on, caller checks, signed upstream only, owner and floor turns, stale and cut words, silent and repeated turns, pings, stop, and ElevenLabs' close."
+note = "The ElevenLabs provider plugin on an owned worker with a scripted hub and brain, a stand-in REST API, a scripted upstream, and the Tailscale plugin on the stand-in: its path published with Funnel, engine kept to that address with privacy on, caller checks, signed upstream only, owner and floor turns, stale and cut words, silent and repeated turns, pings, stop, and ElevenLabs' close."
