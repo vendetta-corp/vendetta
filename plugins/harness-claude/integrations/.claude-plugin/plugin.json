@@ -1,6 +1,6 @@
 {
   "name": "vendetta",
   "version": "1.0.0",
-  "description": "Exact-session native questions, text delivery and read-only lifecycle/task observations for Vendetta (Claude Code 2.1.296).",
+  "description": "Exact-session native questions, text delivery and read-only lifecycle/task observations for Vendetta (Claude Code 2.1.326).",
   "types": "./types/index.d.ts"
 }

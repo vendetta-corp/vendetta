@@ -63,7 +63,7 @@ The command is `vendetta`, or `vt` for short.
 
 | Provider | Live state from | Replies in chat | Questions as buttons | Start and resume |
 | --- | --- | --- | --- | --- |
-| [Claude Code](https://code.claude.com) 2.1.296+ | Native Mod | From its transcript | Yes | Yes |
+| [Claude Code](https://code.claude.com) 2.1.326+ | Native Mod | From its transcript | Yes | Yes |
 | [Codex](https://github.com/openai/codex) | Hooks, or its rollout files | From its transcript | No | Yes |
 | [omp](https://omp.sh) | Extension | From its transcript | Yes | Yes |
 | [OpenCode](https://opencode.ai) | Plugin | Terminal snapshot | Yes | Yes |

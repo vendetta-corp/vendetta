@@ -8,6 +8,11 @@ use std::{
     process::Command,
 };
 
+/// The oldest Claude Code the Mod loads in: every event it registers exists
+/// (`tool.run` came in 2.1.326). Claude refuses a Mod naming an unknown event
+/// whole, so the sandbox image's pin is at least this.
+const MINIMUM: [u32; 3] = [2, 1, 326];
+
 const FILES: &[(&str, &str)] = &[
     (
         "hooks/questions.js",
@@ -112,7 +117,7 @@ pub(super) fn install_into(claude: &Path, config: &Path, executable: &Path) -> R
     let version = Command::new(claude)
         .arg("--version")
         .output()
-        .context("Claude Code 2.1.296 or newer is required")?;
+        .context("Claude Code 2.1.326 or newer is required")?;
     ensure!(
         version.status.success(),
         "Cannot determine Claude Code version"
@@ -125,8 +130,8 @@ pub(super) fn install_into(claude: &Path, config: &Path, executable: &Path) -> R
         .collect::<Result<_, _>>()
         .context("A stable Claude Code release is required")?;
     ensure!(
-        parts.len() == 3 && parts.as_slice() >= [2, 1, 296].as_slice(),
-        "Upgrade Claude Code to 2.1.296 or newer before installing the native integration"
+        parts.len() == 3 && parts.as_slice() >= MINIMUM.as_slice(),
+        "Upgrade Claude Code to 2.1.326 or newer before installing the native integration"
     );
     let settings_path = config.join("settings.json");
     let settings = match fs::read_to_string(&settings_path) {
@@ -213,6 +218,19 @@ fn remove_observers(settings: &mut Value) -> Result<bool> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_sandbox_images_claude_loads_the_mod() {
+        let dockerfile = include_str!("../../../integrations/sandbox/Dockerfile");
+        let pinned: Vec<u32> = dockerfile
+            .lines()
+            .find_map(|line| line.strip_prefix("ARG CLAUDE_VERSION="))
+            .expect("the Dockerfile pins Claude")
+            .split('.')
+            .map(|part| part.parse().unwrap())
+            .collect();
+        assert!(pinned.as_slice() >= MINIMUM.as_slice(), "{pinned:?}");
+    }
 
     #[test]
     fn a_sandbox_gets_the_pages_and_alerts_skills_and_keeps_its_own_of_those_names() {
