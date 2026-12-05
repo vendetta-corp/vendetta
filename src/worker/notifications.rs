@@ -416,6 +416,14 @@ fn status(paths: &Paths) -> Result<()> {
                     .join(", ")
             }
         );
+        if let Some(installed) = replaced_binary(state.pid) {
+            println!(
+                "It runs a vendetta that an install has since replaced at {}: restart it to \
+                 run the installed one (systemctl --user restart vendetta-notify, or vendetta \
+                 notify stop, then start)",
+                installed.display()
+            );
+        }
         if state.plugins.values().any(|health| health == "unavailable") {
             println!(
                 "A plugin that stays unavailable logs why: see {}, or under a service \
@@ -427,6 +435,23 @@ fn status(paths: &Paths) -> Result<()> {
         println!("Notification worker starting (process lock held)");
     }
     Ok(())
+}
+
+/// The path of the binary process `pid` runs when an install has since put
+/// another file there (or removed it): the process still runs the old one.
+fn replaced_binary(pid: u32) -> Option<PathBuf> {
+    use std::os::unix::fs::MetadataExt;
+    let exe = PathBuf::from(format!("/proc/{pid}/exe"));
+    let link = std::fs::read_link(&exe).ok()?;
+    let path = link
+        .to_str()
+        .and_then(|text| text.strip_suffix(" (deleted)"))
+        .map_or_else(|| link.clone(), PathBuf::from);
+    let running = std::fs::metadata(&exe).ok()?;
+    let same = std::fs::metadata(&path).is_ok_and(|installed| {
+        (installed.dev(), installed.ino()) == (running.dev(), running.ino())
+    });
+    (!same).then_some(path)
 }
 
 fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) -> Result<()> {
