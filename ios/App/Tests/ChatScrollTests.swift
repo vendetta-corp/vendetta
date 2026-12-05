@@ -10,18 +10,26 @@ import XCTest
 
 @MainActor
 final class ChatScrollTests: XCTestCase {
-    /// Like UIKit on a 3x phone, an offset lands on a whole pixel. It reports
-    /// each set itself: isim's UIKit reports none made through an override.
-    /// As on a phone, the offset stays as the content's size changes: isim's
-    /// UIKit moves it to keep the end where it was.
+    /// Like UIKit on a 3x phone, an offset lands on a whole pixel. As on a phone,
+    /// the offset stays as the content's size changes: isim's UIKit moves it to
+    /// keep the end where it was, and Apple's sets it again, both from within the
+    /// size's setter; that set is left out, unreported. It reports each set it
+    /// makes and each size itself, once set: neither UIKit reports a set made
+    /// through an override, which Swift calls directly, past KVO's, and Apple's
+    /// would report the set it leaves out, whose observers' moves it then drops.
     class PixelScrollView: UIScrollView {
         private var sizing = false
+        override class func automaticallyNotifiesObservers(forKey key: String) -> Bool {
+            key == "contentSize" || key == "contentOffset" ? false : super.automaticallyNotifiesObservers(forKey: key)
+        }
         override var contentSize: CGSize {
             get { super.contentSize }
             set {
+                willChangeValue(for: \.contentSize)
                 sizing = true
                 super.contentSize = newValue
                 sizing = false
+                didChangeValue(for: \.contentSize)
             }
         }
         override var contentOffset: CGPoint {
@@ -54,13 +62,9 @@ final class ChatScrollTests: XCTestCase {
 
     /// As a phone's UIKit did in CI run 995: unless dragged, it sets the offset
     /// again as it sets the content's size, its observers reading the new size
-    /// before the size's observers hear of it. isim's UIKit never does. It
-    /// reports the size itself, as isim's UIKit reports none set through an override.
+    /// before the size's observers hear of it. isim's UIKit never does.
     final class OffsetFirstScrollView: PixelScrollView {
         private var pendingSize: CGSize?
-        override class func automaticallyNotifiesObservers(forKey key: String) -> Bool {
-            key == "contentSize" ? false : super.automaticallyNotifiesObservers(forKey: key)
-        }
         override var contentSize: CGSize {
             get { pendingSize ?? super.contentSize }
             set {
@@ -69,9 +73,7 @@ final class ChatScrollTests: XCTestCase {
                     contentOffset = contentOffset
                     pendingSize = nil
                 }
-                willChangeValue(for: \.contentSize)
                 super.contentSize = newValue
-                didChangeValue(for: \.contentSize)
             }
         }
     }
@@ -861,6 +863,47 @@ final class ChatScrollTests: XCTestCase {
         chat.rest()
         XCTAssertTrue(chat.showsRows, "blank, offset \(chat.scroll.contentOffset.y), end \(chat.end)")
         XCTAssertTrue(chat.atEnd)
+    }
+
+    /// The stack lays out no row where the chat is and a reveal does not move it,
+    /// as on a phone whose lazy stack lost track of the offset (#215): the chat
+    /// builds its list anew, once, and shows its newest message.
+    func testABlankChatARevealDoesNotFixIsRebuilt() {
+        let chat = LazyChat(rows: 40, estimate: 300, heights: Self.tall, stale: true)
+        chat.opened()
+        // Its stack hears of no move: neither a reveal nor the tracker's own fix it.
+        chat.tracker.reveal = { _ in }
+        chat.scroll.moved = {}
+        var rebuilt = 0
+        // ChatView's new list: a stack that knows where the chat is.
+        chat.tracker.rebuild = { [unowned chat] in
+            rebuilt += 1
+            chat.seen = chat.scroll.contentOffset.y
+        }
+        chat.seen = chat.scroll.contentSize.height * 3
+        chat.layOut()
+        XCTAssertTrue(chat.tracker.blank())
+        chat.rest()
+        XCTAssertEqual(rebuilt, 0, "a reveal first")
+        chat.rest()
+        XCTAssertEqual(rebuilt, 1)
+        XCTAssertTrue(chat.showsRows, "blank, offset \(chat.scroll.contentOffset.y), end \(chat.end)")
+        XCTAssertTrue(chat.atEnd)
+        // Blank again at once: no second rebuild before `rebuildEvery`.
+        chat.seen = chat.scroll.contentSize.height * 3
+        chat.layOut()
+        for _ in 0..<4 { chat.rest() }
+        XCTAssertEqual(rebuilt, 1)
+    }
+
+    /// The rows always laid out start at the first sent when the chat opened.
+    func testTheNewestRowsAreAlwaysLaidOutFromTheOpening() {
+        let rows = (0..<6).map { ChatRow.message(Message(id: "\($0)", topic: "t", from: .agent, ts: Int64($0 * 10), text: "")) }
+        XCTAssertEqual(ChatView.eagerStart(rows, from: nil), 0)
+        XCTAssertEqual(ChatView.eagerStart(rows, from: 30), 3)
+        XCTAssertEqual(ChatView.eagerStart(rows, from: 25), 3)
+        XCTAssertEqual(ChatView.eagerStart(rows, from: 0), 0)
+        XCTAssertEqual(ChatView.eagerStart(rows, from: 99), 6)
     }
 
     /// A chat with no messages shows its placeholder, not rows: it is not blank.
