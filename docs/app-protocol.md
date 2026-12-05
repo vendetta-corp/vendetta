@@ -1375,7 +1375,7 @@ with `message`.
 
 | Kind | Fields | Provider events | Client events |
 |---|---|---|---|
-| `elevenlabs-websocket` | `url`: the signed `wss://` URL | `{kind: "nudge", nonce}` | `{kind: "nudged", nonce}` |
+| `elevenlabs-websocket` | `url`: the signed `wss://` URL | `{kind: "nudge", nonce, continue?}` | `{kind: "nudged", nonce}` |
 
 Then `voice {session, phase, topic?, agent?, reason?}` follows each change:
 
@@ -1397,7 +1397,9 @@ Only what the brain sends an agent reaches a chat, as a prompt labelled Voice.
 `{kind: "nudge", nonce}` the client sends ElevenLabs `{"type":"user_message",
 "text":"⟦vt NONCE⟧"}` once both sides have been quiet for 0.5 s and the phase is not
 `thinking`, after the last turn's answer starts (at most 6 s), one at a time, and drops a
-nudge older than 30 s; then it answers `{kind: "nudged", nonce}`.
+nudge older than 30 s; then it answers `{kind: "nudged", nonce}`. A nudge with
+`continue: true` is the rest of an answer cut at the provider's bound: it skips the 0.5 s
+of quiet and goes as soon as nothing plays and the owner is not speaking.
 
 ### Narration
 

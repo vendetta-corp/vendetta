@@ -69,6 +69,16 @@ struct Nudge {
     /// When the client said it sent it.
     nudged: Option<Instant>,
     asks: u32,
+    /// The rest of a cut answer: the client sends it once the piece before it played.
+    continues: bool,
+}
+
+fn nudge_event(nonce: &str, continues: bool) -> Value {
+    let mut event = json!({"kind": "nudge", "nonce": nonce});
+    if continues {
+        event["continue"] = json!(true);
+    }
+    json!({"event": event})
 }
 
 pub(crate) struct Call {
@@ -283,7 +293,7 @@ impl Call {
     }
 
     /// The brain wants the floor: a nudge, unless one is out.
-    pub(crate) fn speak(&self, now: Instant) {
+    pub(crate) fn speak(&self, now: Instant, continues: bool) {
         let mut state = self.lock();
         if state.ended || state.nudge.is_some() {
             return;
@@ -294,9 +304,10 @@ impl Call {
             asked: now,
             nudged: None,
             asks: 1,
+            continues,
         });
         drop(state);
-        self.post_hub("event", json!({"event": {"kind": "nudge", "nonce": nonce}}));
+        self.post_hub("event", nudge_event(&nonce, continues));
     }
 
     /// An event from the client's transport module.
@@ -351,7 +362,7 @@ impl Call {
                 nudge.nonces.push(nonce.clone());
                 nudge.asked = now;
                 nudge.nudged = None;
-                asked = Some(nonce);
+                asked = Some((nonce, nudge.continues));
             } else {
                 state.nudge = None;
             }
@@ -360,8 +371,8 @@ impl Call {
         if let Some(thinking) = phase {
             self.post_hub("phase", json!({"thinking": thinking}));
         }
-        if let Some(nonce) = asked {
-            self.post_hub("event", json!({"event": {"kind": "nudge", "nonce": nonce}}));
+        if let Some((nonce, continues)) = asked {
+            self.post_hub("event", nudge_event(&nonce, continues));
         }
     }
 }
