@@ -438,10 +438,10 @@ public struct ChatState: Codable, Equatable, Sendable {
     }
 
     /// Unread across the chats that notify, as the app icon counts them:
-    /// agent chats and Master, without muted ones; the root command chat is
-    /// not shown.
+    /// agent chats and Master, without muted ones or those whose agent
+    /// exited; the root command chat is not shown.
     public var totalUnread: Int {
-        UnreadTotal.of(topics.values.map { (unread($0.id), $0.muted) })
+        UnreadTotal.of(topics.values) { unread($0) }
     }
 
     public func latest(_ topic: String?) -> Message? {

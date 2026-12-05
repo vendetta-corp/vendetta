@@ -47,8 +47,8 @@ impl State {
     /// Unread across the chats that notify, for the app icon badge, by the
     /// apps' own rule (the kit's `unread`, over `ChatState.totalUnread`): an
     /// agent's messages past the chat's read marker, not history copies, in
-    /// agent chats that are not muted. The root chat is not one: the apps show
-    /// no unread for it.
+    /// agent chats that are not muted and that the chat list shows. The root
+    /// chat is not one: the apps show no unread for it.
     pub(crate) fn unread(&self) -> usize {
         self.messages
             .iter()
@@ -57,8 +57,8 @@ impl State {
                     None => return 0,
                     Some(id) if self.muted.contains(id) => return 0,
                     Some(id) => match self.topic(id) {
-                        Some(topic) => topic.read,
-                        None => return 0,
+                        Some(topic) if self.listed(topic) => topic.read,
+                        _ => return 0,
                     },
                 };
                 messages
@@ -70,6 +70,15 @@ impl State {
                     .count()
             })
             .sum()
+    }
+
+    /// Whether the chat list shows this chat without its exited agents: a
+    /// chat whose agent exited counts no unread, since no list shows it
+    /// unasked; the Master's and a start's always show.
+    pub(super) fn listed(&self, topic: &TopicMeta) -> bool {
+        self.topic_state(topic) != TopicState::Exited
+            || topic.start.is_some()
+            || self.is_master(&topic.id)
     }
 
     /// Tells every device that these notices are done: each removes them,
@@ -177,8 +186,11 @@ pub(super) fn notify_alerting(state: &mut State, message: &wire::Message, alerti
     // What is unread once this message lands, as the apps will count it: a
     // new one adds itself, an edit (a timer ringing) is already counted.
     let landing = state.message(&topic, &message.id).is_none();
-    let badge = state.unread()
-        + usize::from(landing && !muted && topic.is_some() && counts_unread(message));
+    let listed = topic
+        .as_deref()
+        .and_then(|id| state.topic(id))
+        .is_some_and(|meta| state.listed(meta));
+    let badge = state.unread() + usize::from(landing && !muted && listed && counts_unread(message));
     let fleet_key = topic
         .as_deref()
         .and_then(|topic| state.topic_fleet_key(topic));

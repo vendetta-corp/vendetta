@@ -592,9 +592,14 @@ export function unread(state: ChatState, topic?: string): number {
   return count;
 }
 
-/** Unread across agent chats and Master, but for muted ones; the root command chat is not shown. */
+/** Whether a chat adds its unread to a total, as the server's badge counts it: not muted, and listed with exited agents hidden (the Master and a new agent's start always are). */
+export function countsUnread(topic: Topic): boolean {
+  return !topic.muted && (topic.state !== "exited" || !!topic.master || !!topic.start);
+}
+
+/** Unread across agent chats and Master, but for muted ones and those whose agent exited; the root command chat is not shown. */
 export function totalUnread(state: ChatState): number {
-  return Object.values(state.topics).reduce((sum, t) => sum + (t.muted ? 0 : unread(state, t.id)), 0);
+  return Object.values(state.topics).reduce((sum, t) => sum + (countsUnread(t) ? unread(state, t.id) : 0), 0);
 }
 
 export function latest(state: ChatState, topic?: string): Message | undefined {

@@ -3,10 +3,11 @@
 use super::*;
 
 impl State {
-    pub(crate) fn wire_topic(&self, topic: &TopicMeta) -> wire::Topic {
-        let (state, name) = parse_name(&topic.name);
+    /// A chat's state as the apps get it.
+    pub(crate) fn topic_state(&self, topic: &TopicMeta) -> TopicState {
+        let state = parse_name(&topic.name).0;
         // A starting chat is starting until its agent is ready, or exited once its start failed.
-        let state = match &topic.start {
+        match &topic.start {
             Some(start) if start.phase == wire::StartPhase::Failed => TopicState::Exited,
             Some(_) => TopicState::Starting,
             // Ready, and the router has not bound it yet: working on its
@@ -29,7 +30,17 @@ impl State {
                 .live_states
                 .get(&topic.id)
                 .map_or(state, |live| live.state),
-        };
+        }
+    }
+
+    /// Whether the worker names this chat its Master's.
+    pub(crate) fn is_master(&self, id: &str) -> bool {
+        self.has_master && self.masters.contains(id)
+    }
+
+    pub(crate) fn wire_topic(&self, topic: &TopicMeta) -> wire::Topic {
+        let name = parse_name(&topic.name).1;
+        let state = self.topic_state(topic);
         // The router names a chat `PROJECT / TITLE` by its project's name.
         let project = topic
             .group
@@ -42,7 +53,7 @@ impl State {
             group: topic.group.clone(),
             // The worker's flag, never the chat's name; without a Master,
             // the chat that was its is an ordinary chat.
-            master: self.has_master && self.masters.contains(&topic.id),
+            master: self.is_master(&topic.id),
             manager: self.teams.get(&topic.id).is_some_and(|place| place.manager),
             managers: self
                 .teams

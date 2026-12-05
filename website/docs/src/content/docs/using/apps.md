@@ -382,7 +382,9 @@ desktop notifications while its tab is in the background. Push notifications, al
 Settings, reach it with no tab open, as the iPhone app's pushes do, and a click opens
 the chat; on an iPhone the web client must be added to the Home Screen first. Reading
 a chat, on any device, or answering its question removes its notifications on the
-iPhone and updates its badge; an open web client closes its own.
+iPhone and updates its badge; an open web client closes its own. The badge, the browser
+tab's count, and a project's unread dot leave out chats whose agent exited; such a chat's
+own row still shows its unread.
 It keeps attachments not yet sent and voice notes Vendetta has not accepted apart
 from downloaded files, of which it keeps the most recently used 256 MiB, and videos and
 audio files played once apart again, up to 1 GiB; it asks the browser not to evict its storage.

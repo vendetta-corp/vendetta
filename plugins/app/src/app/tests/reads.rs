@@ -18,6 +18,26 @@ fn read_markers_sync_and_drive_unread_counts() {
 }
 
 #[test]
+fn a_chat_whose_agent_exited_counts_no_unread() {
+    let (_directory, hub, mut app) = hub();
+    let (sender, receiver) = std::sync::mpsc::sync_channel(16);
+    hub.lock().push = vec![sender];
+    let destination = topic(&mut app);
+    app.send(&destination, &rendered(json!({"text":"Done."})))
+        .unwrap();
+    assert_eq!(receiver.try_recv().unwrap().badge, 1);
+    // No list shows it unasked, so nothing there waits on the owner.
+    app.rename(&destination, "■ vendetta / tests").unwrap();
+    assert_eq!(hub.lock().unread(), 0);
+    let live = app.create("✓ vendetta / live", None).unwrap();
+    app.send(&live, &rendered(json!({"text":"Here."}))).unwrap();
+    assert_eq!(receiver.try_recv().unwrap().badge, 1);
+    // Resumed, it counts again.
+    app.rename(&destination, "✓ vendetta / tests").unwrap();
+    assert_eq!(hub.lock().unread(), 2);
+}
+
+#[test]
 fn many_chats_are_marked_read_at_once() {
     let (_directory, hub, mut app) = hub();
     let one = topic(&mut app);
