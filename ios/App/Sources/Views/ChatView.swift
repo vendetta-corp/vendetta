@@ -1320,9 +1320,9 @@ struct PullUpToRefresh: ViewModifier {
 final class PullTracker {
     /// Runs `work` once the layout under way has ended: on the main queue's
     /// next turn, after the run loop's layout and commit.
-    @ObservationIgnored var afterLayout: (@escaping () -> Void) -> Void = { work in
-        DispatchQueue.main.async(execute: work)
-    }
+    @ObservationIgnored var afterLayout: (@escaping () -> Void) -> Void =
+        ProcessInfo.processInfo.environment["MUX_TRACKER_IN_LAYOUT"] == "1"  // WIP f215 only, never merge
+        ? { work in work() } : { work in DispatchQueue.main.async(execute: work) }
     /// How far the content is pulled up past where it rests.
     private(set) var pull: CGFloat = 0
     private(set) var attached = false
