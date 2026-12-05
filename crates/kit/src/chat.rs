@@ -784,7 +784,8 @@ impl Chat {
 
     /// Asks for a chat's messages before the oldest it holds, as when the
     /// owner scrolled up to it: the `before` to send `older` with, when the
-    /// server holds older ones and none are on their way.
+    /// server holds older ones and none are on their way. Holding none of
+    /// the chat's messages, it asks with an empty `before` for the newest.
     pub fn load_older(&mut self, topic: Option<&str>) -> Option<String> {
         let k = key(topic);
         if !self.state.older.contains(&k) || self.state.fetching.contains(&k) {
@@ -793,12 +794,12 @@ impl Chat {
         let before = self
             .state
             .messages
-            .get(&k)?
-            .iter()
+            .get(&k)
+            .into_iter()
+            .flatten()
             .filter(|m| sent(m))
-            .min_by_key(|m| sort_key(m))?
-            .id
-            .clone();
+            .min_by_key(|m| sort_key(m))
+            .map_or_else(String::new, |m| m.id.clone());
         self.state.fetching.insert(k.clone());
         self.changes.chat(&k).reordered = true;
         Some(before)

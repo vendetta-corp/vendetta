@@ -1679,7 +1679,7 @@ export interface Older {
 	topic?: string;
 	/**
 	 * A message ID: messages ordered before it are read, whether or not the
-	 * server still holds it.
+	 * server still holds it. Empty: the chat's newest.
 	 */
 	before: string;
 	/** At most [`MAX_OLDER`]; 50 when absent. */
