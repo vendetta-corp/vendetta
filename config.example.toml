@@ -492,6 +492,7 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # coordinator = "vendetta-coordinator" # Serves this host's coordinator (coordinator.toml's listen); "" by port only.
 # tailscale = ["tailscale"] # As its operator: `sudo tailscale set --operator=$USER`, once.
 # curl = "curl" # Checks that a name answers.
+# public = ["voice-elevenlabs"] # Plugins whose paths it publishes on the internet, with Funnel on 8443.
 
 # Optional presentation plugins, supervised by the same `vendetta notify start` worker
 # and shown with `vendetta-hud-kitty start`. They read agents from the worker's control
