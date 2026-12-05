@@ -7502,6 +7502,10 @@ public struct KitTreeTopic {
      * The chat has a `start`: listed whatever its state.
      */
     public var start: Bool
+    /**
+     * It holds unread messages the badge counts: listed even exited.
+     */
+    public var unread: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -7511,7 +7515,10 @@ public struct KitTreeTopic {
          */managers: [String], activity: Int64, declared: Bool, 
         /**
          * The chat has a `start`: listed whatever its state.
-         */start: Bool = false) {
+         */start: Bool = false, 
+        /**
+         * It holds unread messages the badge counts: listed even exited.
+         */unread: Bool = false) {
         self.id = id
         self.title = title
         self.state = state
@@ -7521,6 +7528,7 @@ public struct KitTreeTopic {
         self.activity = activity
         self.declared = declared
         self.start = start
+        self.unread = unread
     }
 }
 
@@ -7558,6 +7566,9 @@ extension KitTreeTopic: Equatable, Hashable {
         if lhs.start != rhs.start {
             return false
         }
+        if lhs.unread != rhs.unread {
+            return false
+        }
         return true
     }
 
@@ -7571,6 +7582,7 @@ extension KitTreeTopic: Equatable, Hashable {
         hasher.combine(activity)
         hasher.combine(declared)
         hasher.combine(start)
+        hasher.combine(unread)
     }
 }
 
@@ -7591,7 +7603,8 @@ public struct FfiConverterTypeKitTreeTopic: FfiConverterRustBuffer {
                 managers: FfiConverterSequenceString.read(from: &buf), 
                 activity: FfiConverterInt64.read(from: &buf), 
                 declared: FfiConverterBool.read(from: &buf), 
-                start: FfiConverterBool.read(from: &buf)
+                start: FfiConverterBool.read(from: &buf), 
+                unread: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -7605,6 +7618,7 @@ public struct FfiConverterTypeKitTreeTopic: FfiConverterRustBuffer {
         FfiConverterInt64.write(value.activity, into: &buf)
         FfiConverterBool.write(value.declared, into: &buf)
         FfiConverterBool.write(value.start, into: &buf)
+        FfiConverterBool.write(value.unread, into: &buf)
     }
 }
 

@@ -377,8 +377,10 @@ struct TopicListView: View {
             }
             }
         }
+        // Those with unread replies are listed already, until read.
         let exitedCount = listing.topics.values.filter {
-            $0.state == .exited && !$0.master && !model.resumingTopics.contains($0.id)
+            $0.state == .exited && !$0.master && $0.start == nil && !model.resumingTopics.contains($0.id)
+                && !listing.unreadExited.contains($0.id)
         }.count
         if titles && !searching && exitedCount > 0 && layout == .tree {
             Button {
@@ -3108,8 +3110,8 @@ struct ProjectRow: View {
     var newAgent: () -> Void
 
     var body: some View {
-        // Muted and exited chats' messages wait unannounced, as the app badge has them.
-        let unread = UnreadTotal.of(summary.chats.compactMap { model.listing.topics[$0] }) { model.feed($0).unread }
+        // Muted chats' messages wait unannounced, as the app badge has them.
+        let unread = UnreadTotal.of(summary.chats.map { (model.feed($0).unread, model.listing.topics[$0]?.muted ?? false) })
         let attention = summary.attention
         HStack(spacing: 6) {
             RouteLink(route: .project(summary.name), button: true) {

@@ -438,10 +438,10 @@ public struct ChatState: Codable, Equatable, Sendable {
     }
 
     /// Unread across the chats that notify, as the app icon counts them:
-    /// agent chats and Master, without muted ones or those whose agent
-    /// exited; the root command chat is not shown.
+    /// agent chats and Master, without muted ones; the root command chat is
+    /// not shown.
     public var totalUnread: Int {
-        UnreadTotal.of(topics.values) { unread($0) }
+        UnreadTotal.of(topics.values.map { (unread($0.id), $0.muted) })
     }
 
     public func latest(_ topic: String?) -> Message? {
@@ -467,7 +467,8 @@ public struct ChatState: Codable, Equatable, Sendable {
     }
 
     /// Chats by project. Without `exited`, chats of exited agents are left out,
-    /// and so are projects that only have those.
+    /// and so are projects that only have those, but for one with unread
+    /// messages the badge counts, listed until they are read.
     /// Chats in `starting` the server still lists as exited, as one this
     /// device has just resumed, show as starting.
     /// A team's members are shown beneath their manager, wherever they run,
@@ -476,8 +477,8 @@ public struct ChatState: Codable, Equatable, Sendable {
     /// project's chats and the members of its managers.
     public func tree(filter: String = "", exited: Bool = true, starting: Set<String> = [], project: String? = nil) -> Tree {
         Tree(
-            topics: topics, groups: groups, activity: activity, filter: filter, exited: exited, starting: starting,
-            project: project)
+            topics: topics, groups: groups, activity: activity, unread: { !$0.muted && unread($0.id) > 0 },
+            filter: filter, exited: exited, starting: starting, project: project)
     }
 
     /// The chats Mark as Read covers, each once: each of `chats` with its
@@ -529,15 +530,16 @@ extension Tree {
     /// The chats of `topics` by project, as `ChatState.tree` describes,
     /// ordered by `activity`.
     init(
-        topics: [String: Topic], groups: [String: ProjectGroup], activity: (Topic) -> Int64, filter: String,
-        exited: Bool, starting: Set<String>, project: String?
+        topics: [String: Topic], groups: [String: ProjectGroup], activity: (Topic) -> Int64,
+        unread: (Topic) -> Bool = { _ in false }, filter: String, exited: Bool, starting: Set<String>, project: String?
     ) {
         let list = Array(topics.values)
         let built = treeBuild(
             topics: list.map {
                 KitTreeTopic(
                     id: $0.id, title: $0.title, state: $0.state.rawValue, group: $0.group, master: $0.master,
-                    managers: $0.managers, activity: activity($0), declared: $0.declared != nil, start: $0.start != nil)
+                    managers: $0.managers, activity: activity($0), declared: $0.declared != nil, start: $0.start != nil,
+                    unread: unread($0))
             },
             groups: groups.values.map { KitGroup(id: $0.id, title: $0.name) }, filter: filter, exited: exited,
             starting: Array(starting), project: project)

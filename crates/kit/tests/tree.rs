@@ -64,6 +64,7 @@ fn the_list_is_built_as_on_ios() {
                 activity: t["created"].as_i64().unwrap(),
                 declared: t["declared"].as_bool().unwrap_or(false),
                 start: t["start"].as_bool().unwrap_or(false),
+                unread: t["unread"].as_bool().unwrap_or(false),
             })
             .collect();
         for result in case["results"].as_array().unwrap() {
@@ -172,6 +173,7 @@ fn a_member_of_several_managers_shows_beneath_each() {
         activity,
         declared: false,
         start: false,
+        unread: false,
     };
     let topics = vec![
         topic("lead", vec![], 30),
@@ -235,6 +237,7 @@ fn a_starting_chat_stays_listed_whatever_its_state_so_retry_is_reachable() {
         activity: 1,
         declared: false,
         start,
+        unread: false,
     };
     let topics = vec![
         // A failed start is exited, with its Retry.
@@ -270,6 +273,7 @@ fn chats_is_the_first_section_below_the_master_ahead_of_pins() {
         activity,
         declared: false,
         start: false,
+        unread: false,
     };
     // The Master and a chat in Chats, quieter than the other projects.
     let topics = vec![
@@ -299,4 +303,52 @@ fn chats_is_the_first_section_below_the_master_ahead_of_pins() {
     // Pinned projects come next, never above Chats, even when Chats is pinned too.
     let pinned = tree::arrange(&built, &topics, &["site", "Chats"], &[]);
     assert_eq!(titles(&pinned), ["Chats", "site", "web"]);
+}
+
+/// A finished task's agent replies and exits: its chat stays listed, exited
+/// agents hidden, until that reply is read; read, it goes with the others.
+#[test]
+fn an_exited_chat_with_unread_stays_listed_until_read() {
+    let topic = |id, state, unread| TreeTopic {
+        id,
+        title: id,
+        state,
+        group: Some("g1"),
+        master: false,
+        managers: Vec::new(),
+        activity: 1,
+        declared: false,
+        start: false,
+        unread,
+    };
+    let groups = [("g1", "alpha")];
+    let listed = |topics: &[TreeTopic]| -> Vec<String> {
+        let query = Query {
+            filter: "",
+            exited: false,
+            starting: &[],
+            project: None,
+        };
+        let built = tree::tree(topics, &groups, &query);
+        built
+            .sections
+            .iter()
+            .flat_map(|s| &s.rows)
+            .map(|r| topics[r.index()].id.to_owned())
+            .collect()
+    };
+    let unread = [
+        topic("live", AgentState::Idle, false),
+        topic("task", AgentState::Exited, true),
+        topic("old", AgentState::Exited, false),
+    ];
+    let mut shown = listed(&unread);
+    shown.sort();
+    assert_eq!(shown, ["live", "task"]);
+    let read = [
+        topic("live", AgentState::Idle, false),
+        topic("task", AgentState::Exited, false),
+        topic("old", AgentState::Exited, false),
+    ];
+    assert_eq!(listed(&read), ["live"]);
 }

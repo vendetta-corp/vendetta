@@ -60,7 +60,8 @@ describe("chat state", () => {
   });
 
   it("can leave out exited chats", () => {
-    const state = loaded();
+    // Read: an exited chat with unread replies stays listed until then.
+    const [state] = chat.markAllRead(chat.markAllRead(loaded(), "t3")[0], "t1");
     state.topics.t3 = { ...state.topics.t3, state: "exited" };
     state.topics.t1 = { ...state.topics.t1, state: "exited" };
     expect(chat.tree(state).sections.flatMap((s) => s.topics)).toHaveLength(3);

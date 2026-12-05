@@ -138,6 +138,9 @@ final class ChatStateTests: XCTestCase {
 
     func testExitedChatsCanBeLeftOut() {
         var state = loaded()
+        // Read: an exited chat with unread replies stays listed until then.
+        XCTAssertNotNil(state.markAllRead("t3"))
+        XCTAssertNotNil(state.markAllRead("t1"))
         state.topics["t3"]?.state = .exited
         state.topics["t1"]?.state = .exited
         XCTAssertEqual(state.tree().sections.flatMap(\.topics).count, 3)
@@ -685,18 +688,23 @@ final class ChatStateTests: XCTestCase {
         XCTAssertNil(state.messages["t1"]?.first { $0.clientId == "c3" })
     }
 
-    /// A chat whose agent exited is hidden from the list unasked: its unread
-    /// adds nothing to the app badge, as the server's badge counts it, while
-    /// its own row still counts it; the Master's counts even exited.
-    func testAChatWhoseAgentExitedAddsNoUnread() {
+    /// A task's agent replies and exits: its chat stays in the list with
+    /// exited agents hidden, and on the badge, until that reply is read.
+    func testAnExitedTasksUnreadReplyStaysListedAndCountsUntilRead() {
         var state = loaded()
-        XCTAssertEqual(state.totalUnread, 2)
         _ = state.apply(snapshot(topics: [
             topic("t1", "tests", "exited", group: "g1"), topic("t2", "docs", "approval", group: "g1"),
             topic("t3", "cart", "idle", group: "g2"), topic("tm", "Master", "idle", group: "g9", master: true),
         ]))
+        let listed = { (state: ChatState) in state.tree(exited: false).sections.flatMap(\.topics).map(\.id).sorted() }
         XCTAssertEqual(state.unread("t1"), 1)
+        XCTAssertEqual(state.totalUnread, 2)
+        XCTAssertEqual(listed(state), ["t1", "t2", "t3"])
+        XCTAssertEqual(Listing(state).tree(exited: false).sections.flatMap(\.topics).map(\.id).sorted(), ["t1", "t2", "t3"])
+        XCTAssertEqual(state.markAllRead("t1"), 100)
         XCTAssertEqual(state.totalUnread, 1)
+        XCTAssertEqual(listed(state), ["t2", "t3"])
+        XCTAssertEqual(Listing(state).tree(exited: false).sections.flatMap(\.topics).map(\.id).sorted(), ["t2", "t3"])
     }
 
     func testReadMarkersAndUnreadCounts() {

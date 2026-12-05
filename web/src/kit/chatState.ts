@@ -592,14 +592,14 @@ export function unread(state: ChatState, topic?: string): number {
   return count;
 }
 
-/** Whether a chat adds its unread to a total, as the server's badge counts it: not muted, and listed with exited agents hidden (the Master and a new agent's start always are). */
-export function countsUnread(topic: Topic): boolean {
-  return !topic.muted && (topic.state !== "exited" || !!topic.master || !!topic.start);
+/** An exited agent's chat with unread messages the badge counts: listed with exited agents hidden until they are read, so a finished task's reply waits there. */
+export function unreadExited(state: ChatState, topic: Topic): boolean {
+  return topic.state === "exited" && !topic.muted && unread(state, topic.id) > 0;
 }
 
-/** Unread across agent chats and Master, but for muted ones and those whose agent exited; the root command chat is not shown. */
+/** Unread across agent chats and Master, but for muted ones; the root command chat is not shown. */
 export function totalUnread(state: ChatState): number {
-  return Object.values(state.topics).reduce((sum, t) => sum + (countsUnread(t) ? unread(state, t.id) : 0), 0);
+  return Object.values(state.topics).reduce((sum, t) => sum + (t.muted ? 0 : unread(state, t.id)), 0);
 }
 
 export function latest(state: ChatState, topic?: string): Message | undefined {
@@ -897,7 +897,7 @@ export function tree(state: ChatState, filter = "", exited = true, options: { st
   const built = JSON.parse(
     kit.treeBuild(
       JSON.stringify({
-        topics: topics.map((t) => ({ id: t.id, title: t.title, state: t.state, group: t.group, master: t.master, managers: t.managers ?? [], activity: activity(state, t), declared: !!t.declared, start: !!t.start })),
+        topics: topics.map((t) => ({ id: t.id, title: t.title, state: t.state, group: t.group, master: t.master, managers: t.managers ?? [], activity: activity(state, t), declared: !!t.declared, start: !!t.start, unread: unreadExited(state, t) })),
         groups: Object.values(state.groups).map((g) => [g.id, groupTitle(g)]),
         filter,
         exited,

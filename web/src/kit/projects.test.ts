@@ -111,18 +111,16 @@ describe("the projects view", () => {
     expect(chat.totalUnread(muted)).toBe(2);
   });
 
-  it("counts no unread of a chat whose agent exited, as Vendetta's own badge does", () => {
-    const base = world();
-    const message = (id: string, topicId: string): Wire.Message => ({ id, topic: topicId, from: "agent", ts: 1, kind: "text", text: "news", format: "plain" });
-    const [state] = chat.apply(base, { type: "messages", seq: 2, messages: [message("11", "c"), message("12", "a")] });
-    const [exited] = chat.apply(state, { type: "topic", seq: 3, topic: topic("c", "exited", "g1", { created_ms: 30 }) });
-    const vendetta = (s: chat.ChatState) => projectSummaries(s, chat.tree(s), history).find((p) => p.name === "vendetta")!;
-    expect(chat.totalUnread(state)).toBe(2);
-    expect(vendetta(state).unread).toBe(2);
-    // Hidden from the list unasked, nothing in it waits on the owner; its own row still counts it.
+  it("keeps a finished task's chat listed and on the badge until its reply is read", () => {
+    const message = (id: string, topicId: string): Wire.Message => ({ id, topic: topicId, from: "agent", ts: 1, kind: "text", text: "Done.", format: "markdown" });
+    const [replied] = chat.apply(world(), { type: "messages", seq: 2, messages: [message("11", "c")] });
+    const [exited] = chat.apply(replied, { type: "topic", seq: 3, topic: topic("c", "exited", "g1", { created_ms: 30 }) });
+    const listed = (s: chat.ChatState) => chat.tree(s, "", false).sections.flatMap((section) => section.topics.map((t) => t.id));
+    expect(listed(exited)).toContain("c");
     expect(chat.totalUnread(exited)).toBe(1);
-    expect(vendetta(exited).unread).toBe(1);
-    expect(chat.unread(exited, "c")).toBe(1);
+    const [read] = chat.markAllRead(exited, "c");
+    expect(listed(read)).not.toContain("c");
+    expect(chat.totalUnread(read)).toBe(0);
   });
 
   it("finds projects by name, and says what a row counts", () => {

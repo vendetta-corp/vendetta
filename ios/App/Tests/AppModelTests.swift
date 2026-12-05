@@ -736,16 +736,11 @@ final class AppModelTests: XCTestCase {
         model.start()
         _ = await wait { model.isOnline && model.synced }
         // Release lead started Fix flaky tests, so it started muted: its unread
-        // stays in the list but not on the badge, as an exited agent's does.
+        // stays in the list but not on the badge.
         XCTAssertEqual(model.state.topics["t-running"]?.muted, true)
         XCTAssertGreaterThan(model.state.unread("t-running"), 0)
-        let exited = model.state.topics.values.filter { $0.state == .exited && !$0.master && $0.start == nil }
-        XCTAssertGreaterThan(exited.reduce(0) { $0 + model.state.unread($1.id) }, 0)
-        let unmutedUnread = model.state.topics.values
-            .filter { !$0.muted && !exited.map(\.id).contains($0.id) }
-            .reduce(0) { $0 + model.state.unread($1.id) }
+        let unmutedUnread = model.state.topics.values.filter { !$0.muted }.reduce(0) { $0 + model.state.unread($1.id) }
         XCTAssertEqual(model.state.totalUnread, unmutedUnread)
-        XCTAssertEqual(model.unreadCount, unmutedUnread)
         await model.setMuted(topic: "t-running", false)
         let unmuted = await wait { model.state.topics["t-running"]?.muted == false }
         XCTAssertTrue(unmuted)
