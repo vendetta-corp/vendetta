@@ -654,13 +654,16 @@ fn reclaim_owned_socket(
     // Only the Mod Claude runs now starts a helper: a live one before it is a
     // reloaded Mod's, whose reports have stopped. It goes, so the session's
     // state keeps coming without waiting for Claude to drop the old Mod.
-    if helper.is_none() && !lifetime_gone(owner.helper, &owner.helper_start)? {
+    // A helper retired here is proven gone by its pinned exit: asked again
+    // at once, macOS knows nothing of a process between its exit and its
+    // zombie, yet still finds its pid.
+    let gone = if helper.is_none() && !lifetime_gone(owner.helper, &owner.helper_start)? {
         retire(owner.helper, &owner.helper_start, root)?;
-    }
-    ensure!(
-        lifetime_gone(owner.helper, &owner.helper_start)?,
-        "Socket owner is not provably stale"
-    );
+        true
+    } else {
+        lifetime_gone(owner.helper, &owner.helper_start)?
+    };
+    ensure!(gone, "Socket owner is not provably stale");
     if let Some(socket) = &socket {
         ensure!(
             same_private_socket(socket, &owner),

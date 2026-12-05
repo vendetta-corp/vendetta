@@ -327,9 +327,10 @@ mod tests {
     fn an_expired_alert_is_never_shown_and_failures_are_bounded() {
         assert!(!deliver(Path::new("/nonexistent"), &push(now_ms() - 1)));
         let started = Instant::now();
-        assert!(!deliver(Path::new("/bin/false"), &push(now_ms() + 60_000)));
+        // From PATH: macOS has them in /usr/bin alone.
+        assert!(!deliver(Path::new("false"), &push(now_ms() + 60_000)));
         assert!(started.elapsed() < Duration::from_secs(5));
-        assert!(deliver(Path::new("/bin/true"), &push(now_ms() + 60_000)));
+        assert!(deliver(Path::new("true"), &push(now_ms() + 60_000)));
     }
 
     #[test]
