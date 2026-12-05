@@ -214,7 +214,7 @@ const KEYS: Manifest = Manifest {
     ..HOST_ONLY
 };
 
-const SHIPPED: [(&str, Manifest); 32] = [
+const SHIPPED: [(&str, Manifest); 33] = [
     (
         APP,
         Manifest {
@@ -303,6 +303,8 @@ const SHIPPED: [(&str, Manifest); 32] = [
     // The `pass` secrets provider (docs/dev/plans/secrets.md).
     ("proton-pass", NONE),
     ("dashboard", NONE),
+    // A voice call's brain: it runs the owner's own model login.
+    ("voice-brain", HOST_ONLY),
     // Resources: this host's figures, read where the worker runs.
     ("resources", HOST_ONLY),
     (
