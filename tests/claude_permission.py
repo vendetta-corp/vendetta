@@ -7,15 +7,18 @@ permission; then it starts a background subagent whose shell command asks after
 the main turn has ended. While each dialog is open Vendetta lists the agent as
 needing approval and refuses input; the test declines each dialog with Escape,
 as the owner would in the terminal, and the session reads idle again. Nothing is
-ever approved.
+ever approved. In auto mode, where Claude's check asks and its review lets the
+command run, the session reads running while it runs, never unknown (#225).
 """
 import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tmux_control  # noqa: E402
@@ -32,6 +35,8 @@ TASK = 'SYNTHETIC SUBAGENT TASK for the owned fixture'
 REPORT = 'SYNTHETIC SUBAGENT REPORT'
 TITLE_ASK = 'Write a title of 3 to 6 words'
 DIALOG = 'Do you want to proceed?'
+AUTO_PROMPT = 'SYNTHETIC AUTO MODE PROMPT'
+AUTO_DONE = 'SYNTHETIC AUTO MODE DONE'
 
 
 def reply(text, request):
@@ -55,12 +60,41 @@ def reply(text, request):
         else:
             tool = ('toolu_owned_sub_shell', 'Bash', {'command': 'touch owned-subagent.txt',
                                                       'description': 'Owned fixture file'})
+    elif AUTO_PROMPT in text:
+        if 'toolu_owned_auto_shell' in text:
+            answer = AUTO_DONE
+        else:
+            # A command auto mode lets run on its own, with no review from the server
+            # (Claude refuses a longer sleep);
+            # the test ends it.
+            tool = ('toolu_owned_auto_shell', 'Bash', {'command': 'sleep 15', 'description': 'Owned fixture wait'})
     elif ROOT_PROMPT in text and 'toolu_owned_root_shell' not in text:
         tool = ('toolu_owned_root_shell', 'Bash', {'command': 'touch owned-root.txt',
                                                    'description': 'Owned fixture file'})
     else:
         answer = 'ok'
     return anthropic_model.tool(*tool) if tool else answer
+
+
+def owned_sleep(root):
+    """The `sleep 15` running below the process `root`, or None."""
+    children = {}
+    for entry in Path('/proc').iterdir():
+        try:
+            stat = (entry / 'stat').read_text()
+            children.setdefault(int(stat.rsplit(')', 1)[1].split()[1]), []).append(int(entry.name))
+        except (ValueError, OSError):
+            continue
+    stack = list(children.get(root, []))
+    while stack:
+        pid = stack.pop()
+        try:
+            if (Path('/proc') / str(pid) / 'cmdline').read_bytes().split(b'\0')[:2] == [b'sleep', b'15']:
+                return pid
+        except OSError:
+            continue
+        stack.extend(children.get(pid, []))
+    return None
 
 
 def main():
@@ -144,6 +178,45 @@ def main():
         wait(lambda: state('idle'), lambda: f'Declined, the session did not read idle: {claude()}\n{screen()}', timeout=60)
         assert not (project / 'owned-root.txt').exists() and not (project / 'owned-subagent.txt').exists()
         print('PASS an open permission dialog, the session\'s or a background subagent\'s, reads as an approval')
+
+        # Auto mode: the check asks, Claude's review lets the command run.
+        tmux('new-session', '-d', '-s', 'auto', '-x', '160', '-y', '45', '-c', str(project),
+             'claude', '--permission-mode', 'auto')
+        auto_screen = lambda: tmux('capture-pane', '-p', '-t', 'auto')
+        wait(lambda: '❯' in auto_screen(), lambda: f'Claude did not start in auto mode:\n{auto_screen()}')
+        auto_pid = int(tmux('display', '-p', '-t', 'auto', '#{pane_pid}').strip())
+
+        def auto():
+            return next((agent for agent in call('list_agents')['agents'] if agent['pid'] == auto_pid), None)
+
+        agent = wait(lambda: (lambda a: a if a and a['state'] == 'idle' else None)(auto()),
+                     lambda: f'Claude in auto mode never became ready for Vendetta: {auto()}\n{auto_screen()}', timeout=60)
+        receipt = call('send_message', {'id': agent['id'], 'text': AUTO_PROMPT})
+        assert receipt.get('submitted') is True, receipt
+        # The command, found among this test's own Claude's descendants.
+        sleeper = wait(lambda: owned_sleep(auto_pid), lambda: f'The auto mode command did not run:\n{auto_screen()}', timeout=60)
+        assert DIALOG not in auto_screen(), auto_screen()
+        # Its record, written by its helper at least a second after the command
+        # started (the check came before), then as the worker lists it.
+        since = time.time() * 1000 + 1000
+
+        def record():
+            for path in (root / 'state/vendetta').glob(f'claude-native-{auto_pid}-*.json'):
+                try:
+                    value = json.loads(path.read_text())
+                except (OSError, ValueError):
+                    continue
+                if value.get('heartbeat_ms', 0) >= since:
+                    return value
+            return None
+
+        written = wait(record, lambda: f'No record of the auto mode session:\n{auto_screen()}')
+        assert written['state'] == 'running', f'A command auto mode let run read {written["state"]}\n{auto_screen()}'
+        wait(lambda: (auto() or {}).get('state') == 'running', lambda: f'Listed as {auto()}, not running')
+        os.kill(sleeper, signal.SIGTERM)
+        wait(lambda: AUTO_DONE in auto_screen() and (auto() or {}).get('state') == 'idle',
+             lambda: f'The auto mode turn did not end idle: {auto()}\n{auto_screen()}', timeout=60)
+        print('PASS a command auto mode lets run reads running while it runs')
     finally:
         if rpc is not None:
             rpc.close()
