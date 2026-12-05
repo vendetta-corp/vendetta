@@ -20,7 +20,7 @@
 .win .bar span{margin-left:6px}
 .win img{display:block;width:100%}
 #web{left:40px;top:20px;width:360px}
-#term{left:450px;top:20px;width:360px;height:236px}
+#term{left:460px;top:20px;width:360px;height:236px}
 #term .shots{position:relative;height:214px}
 #term .shots img{position:absolute;inset:0;height:100%;object-fit:cover;object-position:left top}
 #term .claude{opacity:0}
@@ -215,7 +215,7 @@ svg.wires g{transition:opacity .6s}
 </style><div class="scale" id="scale">
 <div class="stage" id="stage">
   <svg class="wires" viewBox="0 0 1280 800">
-    <path d="M220 262V290M630 256V290M1156 265V290M220 290H1156"/>
+    <path d="M220 262V290M640 256V290M1156 265V290M220 290H1156"/>
     <g class="direct"><path d="M420 290V446"/><path class="laptop-w" d="M860 290V446"/></g>
     <g class="via"><path d="M640 290V312M640 404V424M420 424H860M420 424V446M860 424V446"/></g>
     <g class="vm-w"><path d="M490 358H152V446M152 536V556"/><path class="dash" d="M305 486H265M305 580H265"/></g><g class="sb-w"><path class="dash" d="M420 623V640"/></g>
@@ -683,7 +683,7 @@ function go(i) {
   else at(scenes[i].ms, () => { ticks[i].className = "done"; });
   speedUp();
 }
-const pulses = R.getElementById("pulses"), origins = [[220, 262], [630, 256], [1156, 265]];
+const pulses = R.getElementById("pulses"), origins = [[220, 262], [640, 256], [1156, 265]];
 let n = 0, cur = 0;
 function spawn(d, len) {
   const p = document.createElement("span");
