@@ -444,13 +444,15 @@ fn a_start_waits_for_the_lock_and_still_never_replays() {
         format!("{error:#}").contains("already in progress"),
         "{error:#}"
     );
+    // The holder's intent is durable before anyone waits: its syncs, seconds
+    // on a loaded disk, are the holder's own work, not the wait's.
+    held.claim("Master").unwrap();
     // Released while it waits: taken.
     let waiter = {
         let dir = dir.clone();
         std::thread::spawn(move || Guard::wait_at(dir, std::time::Duration::from_secs(10)))
     };
     std::thread::sleep(std::time::Duration::from_millis(200));
-    held.claim("Master").unwrap();
     drop(held);
     let taken = waiter.join().unwrap().unwrap();
     // The first holder's intent still fences a second launch.
