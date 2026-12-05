@@ -21,6 +21,7 @@ one engine the provider keeps, "Vendetta", is patched back to what it was when i
 existed, and any other engine the run creates is deleted and checked gone (404).
 The key is read only from the file `vendetta secret exec --file` names.
 """
+import array
 import base64
 import http.server
 import json
@@ -61,6 +62,22 @@ ENGINE_KEYS = ('name', 'speech_engine', 'asr', 'tts', 'turn', 'conversation', 'p
                'language', 'cascade_timeout_seconds')
 DUMMY_KEY = 'sk-ant-api03-' + 'v' * 80
 SEED = 'Add a divide function to calc.py.'
+# The agent's reply to it, about 90 s read out: the read-out turn's text.
+SEED_REPLY = (
+    'I added divide(a, b) to calc.py. It returns a / b and raises ZeroDivisionError when b is zero. '
+    'It does not check that the inputs are numbers yet, and there are no tests for it. '
+    'Before writing it I read the whole module. It is small: add is the only function, it has no '
+    'docstring, and nothing imports calc from anywhere else in the repository, so the change cannot '
+    'break a caller. I kept divide beside add and wrote it the same way, two plain arguments and one '
+    'return, so the file still reads as one piece. I chose true division rather than floor division, '
+    'because a calculator that turns seven divided by two into three surprises people, and anyone who '
+    'wants whole numbers can still round the answer. For zero I let Python raise its own error instead '
+    'of returning infinity or None, since a silent value would travel on and fail somewhere harder to '
+    'find. There are three things I would do next. First, check that both inputs are numbers, and '
+    'decide whether strings that look like numbers count. Second, add a tests file with cases for '
+    'whole numbers, fractions, negative values, and zero. Third, give both functions short docstrings, '
+    'so the module explains itself when someone opens it for the first time. None of that is started; '
+    'say which you want and I will begin with it.')
 CHUNK = 3200  # 100 ms of 16 kHz 16-bit mono
 
 
@@ -119,9 +136,7 @@ class Model(http.server.BaseHTTPRequestHandler):
         elif any(block.get('type') == 'tool_result' for block in blocks):
             answer = 'The validation is in and its tests pass.'
         elif SEED in json.dumps(blocks):
-            answer = ('I added divide(a, b) to calc.py. It returns a / b and raises ZeroDivisionError '
-                      'when b is zero. It does not check that the inputs are numbers yet, and there '
-                      'are no tests for it.')
+            answer = SEED_REPLY
         else:
             Model.prompts.append(json.dumps(blocks))
             tool = ('toolu_live_work', 'Bash', {
@@ -253,7 +268,7 @@ os.execv({tailscale!r}, [{tailscale!r}, *args])
 
 class Hub:
     def __init__(self, folder):
-        self.folder, self.sent = folder, 0
+        self.folder, self.sent, self.lock = folder, 0, threading.Lock()
 
     def entries(self):
         path = self.folder / 'hub.jsonl'
@@ -263,10 +278,11 @@ class Hub:
         return [entry for entry in self.entries() if entry.get('got') == method]
 
     def call(self, service, method, args, timeout=30):
-        self.sent += 1
-        ident = self.sent
-        with (self.folder / 'hub.commands').open('a') as out:
-            out.write(json.dumps({'id': ident, 'service': service, 'method': method, 'args': args}) + '\n')
+        with self.lock:
+            self.sent += 1
+            ident = self.sent
+            with (self.folder / 'hub.commands').open('a') as out:
+                out.write(json.dumps({'id': ident, 'service': service, 'method': method, 'args': args}) + '\n')
         entry = wait(lambda: next((e for e in self.entries() if e.get('result') == ident), None),
                      f'the hub\'s {method}', timeout)
         return entry['reply']
@@ -334,6 +350,7 @@ class Upstream:
         self.queue = []        # what the microphone says next
         self.speech_end = None
         self.playing_until = 0.0
+        self.played = []       # (when it plays, event_id, 16 kHz PCM) per audio chunk
         self.closed = False
         threading.Thread(target=self.read, daemon=True).start()
         threading.Thread(target=self.microphone, daemon=True).start()
@@ -398,7 +415,10 @@ class Upstream:
         if kind == 'audio':
             audio = base64.b64decode(message['audio_event'].get('audio_base_64') or '')
             with self.lock:
-                self.playing_until = max(self.playing_until, now) + len(audio) / 32000
+                start = max(self.playing_until, now)
+                self.playing_until = start + len(audio) / 32000
+                self.played.append((start, message['audio_event'].get('event_id'), audio))
+                message = {'type': 'audio', 'audio_event': {'event_id': message['audio_event'].get('event_id')}}
         with self.lock:
             self.log.append((now, kind, message))
 
@@ -453,6 +473,96 @@ class Upstream:
             pass
 
 
+class Nudger:
+    """The device's transport module's nudges, by its rules: each one the provider sends
+    the hub goes upstream as `user_message` once both sides were quiet 0.5 s, no turn is
+    being thought about, and the last turn's answer started (or 6 s passed); held ones
+    older than 30 s are dropped."""
+
+    def __init__(self, hub, upstream):
+        self.hub, self.upstream, self.held, self.sent = hub, upstream, [], []
+        self.done = threading.Event()
+        threading.Thread(target=self.run, daemon=True).start()
+
+    def answered(self, after, now):
+        return after is None or now - after >= 6 or self.upstream.since(after, 'audio')
+
+    def run(self):
+        seen = 0
+        while not self.done.is_set():
+            entries = self.hub.entries()
+            now = time.monotonic()
+            nudges = [e['args']['event']['nonce'] for e in entries
+                      if e.get('got') == 'event' and e['args']['event'].get('kind') == 'nudge']
+            self.held += [(nonce, now) for nonce in nudges[seen:]]
+            seen = len(nudges)
+            self.held = [(nonce, at) for nonce, at in self.held if now - at <= 30]
+            phases = [e['args']['thinking'] for e in entries if e.get('got') == 'phase']
+            with self.upstream.lock:
+                spoke = self.upstream.speech_end
+                quiet = (spoke is not None and now - spoke >= .5
+                         and now - self.upstream.playing_until >= .5)
+            last = self.sent[-1][0] if self.sent else None
+            quiet = quiet and (last is None or now - last >= .5)
+            if (self.held and quiet and not (phases and phases[-1])
+                    and self.answered(spoke, now) and self.answered(last, now)):
+                nonce = self.held.pop(0)[0]
+                self.upstream.send({'type': 'user_message', 'text': f'\u27e6vt {nonce}\u27e7'})
+                self.sent.append((now, nonce))
+                self.hub.call('voice-elevenlabs', 'client',
+                              {'call': CALL, 'event': {'kind': 'nudged', 'nonce': nonce}})
+            time.sleep(.05)
+
+
+def timeline(hub, upstream, nudger, since):
+    """The read-out's nudges and turns in order, in seconds from the end of speech."""
+    wall = time.time() - time.monotonic()
+    rows = [(e['at'] - wall - since, f"hub {e['got']} {json.dumps(e['args'].get('event') or e['args'].get('thinking'))[:60]}")
+            for e in hub.entries() if e.get('got') in ('event', 'phase')]
+    rows += [(t - since, f'client sent nudge {n[:6]}') for t, n in nudger.sent]
+    with upstream.lock:
+        rows += [(t - since, f'client got {k}') for t, k, _ in upstream.log if k not in ('audio', 'ping', 'vad_score')]
+        firsts = {}
+        for at, event_id, audio in upstream.played:
+            firsts.setdefault(event_id, at)
+            last = (event_id, at + len(audio) / 32000)
+        rows += [(t - since, f'audio of {e} starts') for e, t in firsts.items()]
+    rows.append((last[1] - since, f'audio of {last[0]} ends'))
+    for at, what in sorted(rows):
+        if at >= -1:
+            print(f'            {at:7.2f}  {what}')
+
+
+def joins(upstream, since):
+    """The silence at each join of a reply's pieces (turns) as played, and the
+    longest pause inside them: 20 ms frames below an RMS of 200 are silent."""
+    chunks = [(t, e, a) for t, e, a in upstream.played if t >= since]
+    if not chunks:
+        return [], 0.0
+    origin, frame = chunks[0][0], 320
+    loud, starts = {}, []
+    for index, (at, event_id, audio) in enumerate(chunks):
+        first = round((at - origin) / .02)
+        if index and event_id != chunks[index - 1][1]:
+            starts.append(first)
+        pcm = array.array('h', audio[:len(audio) // 2 * 2])
+        for n in range(0, len(pcm), frame):
+            part = pcm[n:n + frame]
+            loud[first + n // frame] = (sum(x * x for x in part) / len(part)) ** .5 >= 200
+    end = max(loud) + 1
+    runs, run = [], None
+    for n in range(end + 1):
+        silent = n < end and not loud.get(n, False)
+        if silent and run is None:
+            run = n
+        elif not silent and run is not None:
+            runs.append((run, n))
+            run = None
+    gaps = [next(((b - a) * .02 for a, b in runs if a <= start <= b), 0.0) for start in starts]
+    inner = [(b - a) * .02 for a, b in runs if a > 0 and not any(a <= s <= b for s in starts)]
+    return gaps, max(inner, default=0.0)
+
+
 def speech(text):
     """`text` as 16 kHz mono PCM, from espeak-ng."""
     wav = subprocess.run(['espeak-ng', '-v', 'en-us', '-s', '165', '--stdout', text],
@@ -474,6 +584,7 @@ def holds_8443(status):
 
 
 TURNS = {
+    'read': 'Read me its last reply in full, word for word.',
     'discussion': 'I am thinking about checking that divide gets numbers. What do you think?',
     'go ahead': 'Yes, go ahead and ask it to add that check.',
     'doing': 'What is it doing right now?',
@@ -492,7 +603,7 @@ def missing(dry):
     return None
 
 
-def run(dry=False):
+def run(dry=False, turn_ms=None):
     why = missing(dry)
     if why:
         print(f'SKIP the ElevenLabs half: {why}')
@@ -583,6 +694,8 @@ public = ["voice-elevenlabs"]
                    XDG_RUNTIME_DIR=str(temp / 'run'), CLAUDE_CONFIG_DIR=str(claude_config),
                    VENDETTA_CONFIG=str(config), DISABLE_AUTOUPDATER='1',
                    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1')
+        if turn_ms:
+            env['VENDETTA_TEST_VOICE_TURN_MS'] = str(turn_ms)
         (temp / 'run').mkdir(mode=0o700)
         subprocess.run([str(CLAUDE), 'install'], check=True, env=env, capture_output=True)
         projects = json.loads((claude_config / '.claude.json').read_text())
@@ -723,7 +836,25 @@ def call(rpc, hub, speeches, screen, dry):
             seconds, words = upstream.answered(spoke)
             times.append(seconds)
             print(f'{seconds:6.2f} s  {label}: {TURNS[label]!r}\n          {words[:160]!r}')
+            if os.environ.get('VOICE_LIVE_TIMELINE'):
+                timeline(hub, upstream, nudger, spoke)
 
+        nudger = Nudger(hub, upstream)
+        spoke = upstream.say(speeches['read'])
+        first = wait(lambda: upstream.since(spoke, 'audio'), 'no audio answered the read-out', 45)[0][0]
+        times.append(first - spoke)
+        wait(lambda: time.monotonic() > upstream.playing_until + 4 and not nudger.held
+             and not upstream.since(time.monotonic() - 4, 'audio'), 'the read-out never ended', 300)
+        played = upstream.playing_until - 4 - first
+        words = [m['agent_response_event']['agent_response'] for _, m in upstream.since(spoke, 'agent_response')]
+        gaps, pause = joins(upstream, first)
+        print(f'{first - spoke:6.2f} s  read: {played:.1f} s played in {len(gaps) + 1} pieces, '
+              f'{len(nudger.sent)} nudges; joins {[round(g, 2) for g in gaps]} s silent, '
+              f'longest pause inside {pause:.2f} s')
+        print(f'          read out {sum(map(len, words))} of {len(SEED_REPLY)} characters; responses end '
+              f'{[w[-30:] for w in words]}')
+        if os.environ.get('VOICE_LIVE_TIMELINE'):
+            timeline(hub, upstream, nudger, spoke)
         turn('discussion')
         assert not voiced(), f'the discussion sent: {voiced()}'
         print('PASS the discussion sent nothing')

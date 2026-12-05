@@ -106,7 +106,7 @@ fn turn(id: &str, turn: u64, kind: &str, text: &str) -> (String, String, Value) 
     (
         BRAIN.into(),
         "turn".into(),
-        json!({"call": id, "turn": turn, "kind": kind, "text": text}),
+        json!({"call": id, "turn": turn, "kind": kind, "text": text, "max_ms": 40_000}),
     )
 }
 
@@ -227,7 +227,8 @@ fn the_brain_gets_the_floor_by_a_nudge_asked_again_then_dropped() {
     assert_eq!(sent(&frames), [words(2, "It finished."), last(2)]);
     assert!(fake.taken().is_empty(), "a floor turn is not thinking");
 
-    // No turn comes: asked again with a new nonce, twice, then dropped.
+    // The client sends it and no turn comes: asked again with a new nonce,
+    // twice, then dropped.
     call.speak(start);
     let first = fake.taken()[0].2["event"]["nonce"].clone();
     // The client sent it late: the wait counts from then.
@@ -240,16 +241,45 @@ fn the_brain_gets_the_floor_by_a_nudge_asked_again_then_dropped() {
     call.tick(start + Duration::from_secs(50));
     let second = fake.taken()[0].2["event"]["nonce"].clone();
     assert_ne!(second, first);
-    call.tick(start + Duration::from_secs(80));
+    call.client(
+        &json!({"kind": "nudged", "nonce": second}),
+        start + Duration::from_secs(51),
+    );
+    call.tick(start + Duration::from_secs(81));
     let third = fake.taken()[0].2["event"]["nonce"].clone();
     assert_ne!(third, second);
-    call.tick(start + Duration::from_secs(110));
+    call.client(
+        &json!({"kind": "nudged", "nonce": third}),
+        start + Duration::from_secs(82),
+    );
+    call.tick(start + Duration::from_secs(112));
     assert!(fake.taken().is_empty());
     call.heard(3, &format!("⟦vt {}⟧", third.as_str().unwrap()));
     assert!(fake.taken().is_empty(), "a dropped nudge's turn is silence");
     // A new speak asks afresh.
     call.speak(start + Duration::from_secs(120));
     assert_eq!(fake.taken().len(), 1);
+}
+
+#[test]
+fn a_nudge_the_client_holds_is_asked_again_until_its_turn_comes_by_any_of_its_nonces() {
+    let fake = Fake::new();
+    let (call, _frames) = connected(&fake);
+    let id = call.id.clone();
+    let start = Instant::now();
+    call.speak(start);
+    let mut nonces = vec![fake.taken()[0].2["event"]["nonce"].clone()];
+    // A long answer plays: the client holds it, and it is asked past three times.
+    for ask in 1..=5 {
+        call.tick(start + Duration::from_secs(30 * ask));
+        nonces.push(fake.taken()[0].2["event"]["nonce"].clone());
+    }
+    // The client sends the oldest it still holds: that is the floor turn.
+    call.heard(1, &format!("⟦vt {}⟧", nonces[3].as_str().unwrap()));
+    assert_eq!(fake.taken(), [turn(&id, 1, "floor", "")]);
+    // The newer one after it is silence.
+    call.heard(2, &format!("⟦vt {}⟧", nonces[5].as_str().unwrap()));
+    assert!(fake.taken().is_empty());
 }
 
 #[test]
