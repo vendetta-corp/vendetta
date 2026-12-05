@@ -4,7 +4,7 @@ Rules for `plugins/tailscale` and `src/plugins/tailnet.rs`.
 
 ## Files
 
-- `plugins/tailscale`: the `vendetta-tailscale` plugin, on the admin only: the app endpoints the worker names in `src/plugins/tailnet.rs` (the admin's, each person's) and this host's coordinator (`coordinator`, while `[plugins.tailscale] coordinator` is set and `coordinator.toml` exists), served by port and as Tailscale Services at their own names (`serve.rs`), each name checked and reported, as the tailnet's operator, a waiting name with its note and fix steps, the tailnet policy among them (`wording.rs`: the Tailscale wording is the plugin's; the core checks and shows it); `src/plugins/tailnet.rs` moves an endpoint's address in use to a name once it answers, kept in the worker's state (`app-address.json`; `instances::follow_address` writes a person's), never in a config, with the endpoint itself from the plugin serving `endpoint`.
+- `plugins/tailscale`: the `vendetta-tailscale` plugin, on the admin only: the app endpoints the worker names in `src/plugins/tailnet.rs` (the admin's, each person's) and this host's coordinator (`coordinator`, while `[plugins.tailscale] coordinator` is set and `coordinator.toml` exists), served by port and as Tailscale Services at their own names (`serve.rs`), each name checked and reported, as the tailnet's operator, a waiting name with its note and fix steps, the tailnet policy among them (`wording.rs`: the Tailscale wording is the plugin's; the core checks and shows it); `src/plugins/tailnet.rs` moves an endpoint's address in use to a name once it answers, kept in the worker's state (`app-address.json`; `instances::follow_address` writes a person's), never in a config, with the endpoint itself from the plugin serving `endpoint`. Public paths: `src/plugins/tailnet.rs` holds each plugin's `expose_public` per connection and lists those `[plugins.tailscale] public` allows; `serve.rs` publishes them with Funnel on 8443 (`serve_public`).
 
 ## Behavior to preserve
 
@@ -19,6 +19,8 @@ These rules are the owner's: change them only when asked, and add new ones here,
   address changes. The port entry stays while the target lives, so no paired device
   loses its address. A name waiting for approval says so, with the one-time step, in
   `instance list` and the apps' People.
+- Funnel publishes a whole port: a public path goes on 8443 only while that port serves
+  nothing the plugin didn't add, and only for a plugin `public` names. Never port 443.
 
 ## Validation
 
@@ -26,4 +28,6 @@ Tailscale plugin changes also run `python3 tests/tailscale.py`, which has an own
 supervise the real plugin on stand-in `tailscale` and `curl` (`tests/stand_in_instances.py`)
 with `vendetta instance` and stand-in `systemctl`: the admin's port taken over and other entries kept,
 a name waiting for approval, the switch once it answers, back after misses, an untagged
-node, a taken port, the coordinator's target and its removal, and removal; never the real tailnet.
+node, a taken port, the coordinator's target and its removal, removal, and a scripted
+plugin's public path (allow list, Funnel refused then allowed, a taken 8443, gone with its
+connection); never the real tailnet.

@@ -858,6 +858,7 @@ fn serve_connection(
     let mut declared_services = false;
     let mut declared_harness = false;
     let mut tailnet_reported = false;
+    let mut exposed_public = false;
     let mut annotated = false;
     let result = (|| -> Result<()> {
         while let Some(frame) = vendetta_protocol::read_frame(&mut reader)? {
@@ -1696,6 +1697,30 @@ fn serve_connection(
                     tailnet_reported = true;
                     Ok(serde_json::to_value(vendetta_protocol::rpc::ui::Done {})?)
                 })(),
+                // A plugin's public path, served while this connection lives.
+                "expose_public" => (|| -> Result<Value> {
+                    let plugin = supervised("expose_public")?;
+                    ensure!(
+                        !plugin.starts_with("coordinator-"),
+                        "expose_public: the coordinator's plugins are served where it runs"
+                    );
+                    let args: vendetta_protocol::rpc::ui::ExposePublic =
+                        serde_json::from_value(params)
+                            .context("expose_public takes {name, port, path}")?;
+                    exposed_public = true;
+                    if crate::plugins::tailnet::expose_public(connection, &plugin, &args)? {
+                        hub.lock().unwrap().publish(&Event::ExposeTargets);
+                    }
+                    Ok(serde_json::to_value(vendetta_protocol::rpc::ui::Done {})?)
+                })(),
+                "public_address" => (|| -> Result<Value> {
+                    let plugin = supervised("public_address")?;
+                    let args: vendetta_protocol::rpc::ui::PublicAddress =
+                        serde_json::from_value(params)?;
+                    Ok(serde_json::to_value(
+                        crate::plugins::tailnet::public_address(&plugin, &args.name),
+                    )?)
+                })(),
                 // Addresses and states only.
                 "tailnet" => (|| -> Result<Value> {
                     let _: vendetta_protocol::rpc::ui::Tailnet = serde_json::from_value(params)?;
@@ -1913,6 +1938,9 @@ fn serve_connection(
     }
     if tailnet_reported {
         crate::plugins::tailnet::forget();
+    }
+    if exposed_public && crate::plugins::tailnet::forget_public(connection) {
+        hub.publish(&Event::ExposeTargets);
     }
     if annotated && crate::agents::annotations::forget(connection) {
         hub.publish(&Event::Agents);
