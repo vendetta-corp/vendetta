@@ -253,9 +253,18 @@ impl ElevenLabs {
         .map_err(unreachable)?;
         let status = response.status().as_u16();
         if !response.status().is_success() {
+            let answer: Value = response
+                .body_mut()
+                .with_config()
+                .limit(MAX_RESPONSE)
+                .read_json()
+                .unwrap_or(Value::Null);
+            let why = refusal(&answer, key.to_str().unwrap_or_default())
+                .map(|why| format!(": {why}"))
+                .unwrap_or_default();
             return Err(Failed {
                 status: Some(status),
-                error: anyhow!("ElevenLabs refused the request (HTTP {status})"),
+                error: anyhow!("ElevenLabs refused the request (HTTP {status}){why}"),
             });
         }
         if status == 204 {
@@ -414,3 +423,44 @@ impl Engine for ElevenLabs {
 
 #[cfg(test)]
 mod tests;
+
+/// Why ElevenLabs refused, from its answer's `detail` (a sentence, `{status,
+/// message}`, or a list of `{loc, msg}`): printable, at most 300 characters,
+/// and never when it holds `key`.
+fn refusal(answer: &Value, key: &str) -> Option<String> {
+    let detail = &answer["detail"];
+    let text = match detail {
+        Value::String(text) => text.clone(),
+        Value::Object(fields) => [&fields.get("status"), &fields.get("message")]
+            .into_iter()
+            .flatten()
+            .filter_map(|value| value.as_str())
+            .collect::<Vec<_>>()
+            .join(": "),
+        Value::Array(items) => items
+            .iter()
+            .map(|item| {
+                let at = item["loc"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|part| match part {
+                        Value::String(part) => part.clone(),
+                        other => other.to_string(),
+                    })
+                    .collect::<Vec<_>>()
+                    .join(".");
+                format!("{at} {}", item["msg"].as_str().unwrap_or_default())
+            })
+            .collect::<Vec<_>>()
+            .join("; "),
+        _ => return None,
+    };
+    let text: String = text
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(300)
+        .collect();
+    let text = text.trim().to_owned();
+    (!text.is_empty() && (key.is_empty() || !text.contains(key))).then_some(text)
+}
