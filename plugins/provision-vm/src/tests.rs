@@ -344,8 +344,7 @@ fn exec_command_reaches_the_guest_through_this_program() {
 fn calls_on_vms_of_another_role_or_none_are_refused() {
     let dir = tempfile::tempdir().unwrap();
     let program = stand_in(dir.path(), "lab");
-    // SAFETY: each test is its own process under nextest.
-    unsafe { std::env::set_var(virsh::TEST_VMM, &program) };
+    virsh::TEST_PROGRAM.set(Some(program));
     let vms = vms(dir.path());
     record(Role::Host, &[]).write(&vms.layout, "lab").unwrap();
     let start = vms.call(Request::Start { name: "lab".into() });
@@ -367,7 +366,7 @@ fn calls_on_vms_of_another_role_or_none_are_refused() {
 fn a_running_sandbox_is_removed_only_by_force() {
     let dir = tempfile::tempdir().unwrap();
     let program = stand_in(dir.path(), "vendetta-groceries");
-    unsafe { std::env::set_var(virsh::TEST_VMM, &program) };
+    virsh::TEST_PROGRAM.set(Some(program));
     std::fs::write(dir.path().join("state"), "running\n").unwrap();
     let vms = vms(dir.path());
     let error = vms
