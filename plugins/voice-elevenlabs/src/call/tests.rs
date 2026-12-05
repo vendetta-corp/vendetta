@@ -115,7 +115,7 @@ fn an_owner_turn_reaches_the_brain_and_its_words_go_upstream() {
     let fake = Fake::new();
     let (call, frames) = connected(&fake);
     let id = call.id.clone();
-    call.heard(5, "how is it going");
+    call.heard(5, &["how is it going"]);
     assert_eq!(
         fake.taken(),
         [phase(&id, true), turn(&id, 5, "owner", "how is it going")]
@@ -138,19 +138,19 @@ fn a_newer_turn_takes_over_and_older_or_repeated_ones_are_dropped() {
     let fake = Fake::new();
     let (call, frames) = connected(&fake);
     let id = call.id.clone();
-    call.heard(1, "tell me about");
+    call.heard(1, &["tell me about"]);
     call.say(1, "Well,", false);
     fake.taken();
     // Barge-in: the owner spoke again.
-    call.heard(2, "no, stop");
+    call.heard(2, &["no, stop"]);
     assert_eq!(
         fake.taken(),
         [phase(&id, true), turn(&id, 2, "owner", "no, stop")]
     );
     assert_eq!(call.say(1, " and then", false), json!({"stale": true}));
     // ElevenLabs asks again for the same turn while it waits: answered once.
-    call.heard(2, "no, stop");
-    call.heard(1, "tell me about");
+    call.heard(2, &["no, stop"]);
+    call.heard(1, &["tell me about"]);
     assert!(fake.taken().is_empty());
     call.say(2, "Okay.", true);
     assert_eq!(
@@ -164,13 +164,13 @@ fn a_quiet_owner_turn_ends_unspoken_without_the_brain() {
     let fake = Fake::new();
     let (call, frames) = connected(&fake);
     let id = call.id.clone();
-    call.heard(1, "what now");
+    call.heard(1, &["what now"]);
     fake.taken();
-    call.heard(2, "...");
+    call.heard(2, &["..."]);
     // The unanswered turn gave way: no longer thinking, and no brain turn.
     assert_eq!(fake.taken(), [phase(&id, false)]);
     assert_eq!(sent(&frames), [last(2)]);
-    call.heard(3, " … ");
+    call.heard(3, &[" … "]);
     assert!(fake.taken().is_empty());
     assert_eq!(sent(&frames), [last(3)]);
 }
@@ -180,7 +180,7 @@ fn every_turn_ends_within_its_bound_and_the_rest_is_cut() {
     let fake = Fake::new();
     let (call, frames) = connected(&fake);
     let id = call.id.clone();
-    call.heard(1, "read it all");
+    call.heard(1, &["read it all"]);
     call.say(1, "Here it is.", false);
     fake.taken();
     sent(&frames);
@@ -191,13 +191,13 @@ fn every_turn_ends_within_its_bound_and_the_rest_is_cut() {
     assert_eq!(call.say(1, "Next part.", false), json!({"cut": true}));
     assert!(sent(&frames).is_empty());
     // An unanswered owner turn at its bound stops thinking too.
-    call.heard(2, "and?");
+    call.heard(2, &["and?"]);
     fake.taken();
     call.tick(Instant::now() + turn_limit());
     assert_eq!(fake.taken(), [phase(&id, false)]);
     assert_eq!(sent(&frames), [last(2)]);
     // A new turn clears the cut.
-    call.heard(3, "go on");
+    call.heard(3, &["go on"]);
     assert_eq!(call.say(1, "x", false), json!({"stale": true}));
 }
 
@@ -218,10 +218,10 @@ fn the_brain_gets_the_floor_by_a_nudge_asked_again_then_dropped() {
     call.speak(start);
     assert!(fake.taken().is_empty());
     // A turn for another nonce is silence.
-    call.heard(1, &format!("⟦vt {}⟧", "0".repeat(32)));
+    call.heard(1, &[&format!("⟦vt {}⟧", "0".repeat(32))]);
     assert!(fake.taken().is_empty());
     assert_eq!(sent(&frames), [last(1)]);
-    call.heard(2, &format!("⟦vt {nonce}⟧"));
+    call.heard(2, &[&format!("⟦vt {nonce}⟧")]);
     assert_eq!(fake.taken(), [turn(&id, 2, "floor", "")]);
     call.say(2, "It finished.", true);
     assert_eq!(sent(&frames), [words(2, "It finished."), last(2)]);
@@ -254,7 +254,7 @@ fn the_brain_gets_the_floor_by_a_nudge_asked_again_then_dropped() {
     );
     call.tick(start + Duration::from_secs(112));
     assert!(fake.taken().is_empty());
-    call.heard(3, &format!("⟦vt {}⟧", third.as_str().unwrap()));
+    call.heard(3, &[&format!("⟦vt {}⟧", third.as_str().unwrap())]);
     assert!(fake.taken().is_empty(), "a dropped nudge's turn is silence");
     // A new speak asks afresh.
     call.speak(start + Duration::from_secs(120));
@@ -275,11 +275,54 @@ fn a_nudge_the_client_holds_is_asked_again_until_its_turn_comes_by_any_of_its_no
         nonces.push(fake.taken()[0].2["event"]["nonce"].clone());
     }
     // The client sends the oldest it still holds: that is the floor turn.
-    call.heard(1, &format!("⟦vt {}⟧", nonces[3].as_str().unwrap()));
+    call.heard(1, &[&format!("⟦vt {}⟧", nonces[3].as_str().unwrap())]);
     assert_eq!(fake.taken(), [turn(&id, 1, "floor", "")]);
     // The newer one after it is silence.
-    call.heard(2, &format!("⟦vt {}⟧", nonces[5].as_str().unwrap()));
+    call.heard(2, &[&format!("⟦vt {}⟧", nonces[5].as_str().unwrap())]);
     assert!(fake.taken().is_empty());
+}
+
+#[test]
+fn a_nudge_filed_before_an_unanswered_owner_turn_is_still_the_floor_turn() {
+    let fake = Fake::new();
+    let (call, frames) = connected(&fake);
+    let id = call.id.clone();
+    // The owner's turn ends with no words: ElevenLabs files no answer for it.
+    call.heard(1, &["Go ahead."]);
+    assert_eq!(
+        fake.taken(),
+        [phase(&id, true), turn(&id, 1, "owner", "Go ahead.")]
+    );
+    call.say(1, "", true);
+    assert_eq!(sent(&frames), [last(1)]);
+    fake.taken();
+    let start = Instant::now();
+    call.speak(start);
+    let nonce = fake.taken()[0].2["event"]["nonce"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    // Its nudge goes before the owner's words, which stay newest.
+    let nudge = format!("⟦vt {nonce}⟧");
+    call.heard(2, &[nudge.as_str(), "Go ahead."]);
+    assert_eq!(fake.taken(), [turn(&id, 2, "floor", "")]);
+    // A nudge long dropped is silence, never the owner's words again.
+    call.heard(
+        3,
+        &[
+            nudge.as_str(),
+            &format!("⟦vt {}⟧", "1".repeat(32)),
+            "Go ahead.",
+        ],
+    );
+    assert!(fake.taken().is_empty());
+    assert_eq!(sent(&frames).last(), Some(&last(3)));
+    // The owner speaks on: their words, past the nudges already heard.
+    call.heard(4, &[nudge.as_str(), "Go ahead.", "Thanks."]);
+    assert_eq!(
+        fake.taken(),
+        [phase(&id, true), turn(&id, 4, "owner", "Thanks.")]
+    );
 }
 
 #[test]
@@ -346,7 +389,7 @@ fn a_closed_upstream_tells_the_hub_and_a_stop_does_not() {
         )]
     );
     assert_eq!(sent(&frames), [json!("close")]);
-    call.heard(1, "hello");
+    call.heard(1, &["hello"]);
     assert!(fake.taken().is_empty(), "an ended call hears nothing");
 
     let (call, frames) = connected(&fake);
