@@ -188,7 +188,8 @@ def proxy_fixture(scratch):
     probe.close()
     with open(scratch / 'model.log', 'w') as log:
         model = subprocess.Popen([sys.executable, str(MODEL), '127.0.0.1', str(port)],
-                                 stdout=log, stderr=subprocess.STDOUT)
+                                 stdout=log, stderr=subprocess.STDOUT,
+                                 env={**os.environ, 'SANDBOX_MODEL_POLICY_HOLD': str(scratch / 'policy-hold')})
     return model, f'''
 [plugins.claude-proxy]
 credentials = "{credentials}"
@@ -811,6 +812,37 @@ listen = "{relay_socket}"
             stale = [e for e in history if e['process_key'] == ran['process_key'] and not e['exited']]
             assert not stale, stale
             print('PASS a schedule in a sandbox project runs a new agent inside, and its exit reads in both listings at once')
+
+            # Claude lets its Mod reach the helper only once its organization's policy has loaded
+            # through the proxy (#240): until then the agent reads unknown. Held past create's
+            # wait, the first message is held and goes, once, as soon as the agent takes input.
+            (scratch / 'policy-hold').write_text(str(time.time() + 45))
+            held = owner.call('create_agent', {'project': name, 'provider': 'claude', 'cwd': str(repo),
+                                               'prompt': 'held first hello'}, timeout=240)
+            assert held.get('prompt_held') is True and 'prompted' not in held, held
+
+            def answered():
+                listed = next((a for a in sandbox_agents(client) if a['process_key'] == held['process_key']), None)
+                if not listed or listed['state'] != 'idle':
+                    return None
+                history = client.call('read_agent_history', {'id': listed['id']})['messages']
+                said = [m for m in history if m['owner'] and 'held first hello' in m['text']]
+                replied = any(not m['owner'] and 'SYNTHETIC REPLY' in m['text'] for m in history)
+                return said and replied and (listed, said)
+
+            def unanswered():
+                listed = next((a for a in sandbox_agents(client) if a['process_key'] == held['process_key']), None)
+                if not listed:
+                    return f'the held first message\'s reply: {held["process_key"]} not listed'
+                history = client.call('read_agent_history', {'id': listed['id']})['messages']
+                return (f'the held first message\'s reply: state {listed["state"]}, history '
+                        f'{[(m["owner"], m["text"][:60]) for m in history]}')
+            listed, said = wait(answered, unanswered, timeout=150)
+            assert len(said) == 1, said
+            run([*inside, 'kill', '-KILL', str(listed['sandbox']['pid'])])
+            wait(lambda: not any(a['process_key'] == held['process_key'] for a in owner.call('list_agents')['agents']),
+                 'the held agent to leave list_agents', timeout=60)
+            print('PASS an agent still unknown when create\'s wait ends gets its first message once it takes input')
 
             screen = owner.call('screen', {'id': next(a['id'] for a in sandbox_agents(owner)
                                                       if a['process_key'] == agent['process_key'])})
