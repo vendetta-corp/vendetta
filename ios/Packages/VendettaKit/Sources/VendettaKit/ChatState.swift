@@ -229,14 +229,18 @@ public struct ChatState: Codable, Equatable, Sendable {
 
     public static func key(_ topic: String?) -> String { topic ?? rootKey }
 
-    /// Content keys of the messages held, newest first: a snapshot leaves out
-    /// transcript history the app already has.
+    /// Content keys of the messages held, each as `CONVERSATION/KEY` with its
+    /// chat's `fleet_key`, else its id (empty for the root chat), newest first:
+    /// a snapshot leaves out transcript history the app already has in that
+    /// conversation, never the same text in another chat.
     public func knownKeys(limit: Int = 8000) -> [String] {
         // Only each keyed message's time and keys are sorted, not whole messages.
         var held: [(ts: Int64, same: [String])] = []
         for list in messages.values {
             for message in list {
-                if let same = message.same, !same.isEmpty { held.append((message.ts, same)) }
+                guard let same = message.same, !same.isEmpty else { continue }
+                let conversation = message.topic.map { topics[$0]?.fleetKey ?? $0 } ?? ""
+                held.append((message.ts, same.map { "\(conversation)/\($0)" }))
             }
         }
         held.sort { $0.ts > $1.ts }

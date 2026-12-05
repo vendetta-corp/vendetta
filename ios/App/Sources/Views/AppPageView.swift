@@ -73,7 +73,7 @@ struct AppPageScreen: View {
             HStack(spacing: 0) {
                 frame(ref)
                 Rectangle().fill(Quiet.rule).frame(width: 1)
-                NavigationStack { ChatView(topic: chat) }
+                NavigationStack { ChatView(topic: chat).id(chat) }
                     .frame(width: 400)
                     .accessibilityIdentifier("page-view-chat")
             }
@@ -176,7 +176,7 @@ struct AppPageScreen: View {
                 .padding(.bottom, 4)
                 .background(Quiet.paper)
                 // No navigation of its own: the header above stands for the chat's bar.
-                ChatView(topic: chat)
+                ChatView(topic: chat).id(chat)
             }
         }
         .background(Quiet.paper)
