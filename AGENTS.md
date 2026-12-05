@@ -31,7 +31,7 @@ Each area's file holds its rules, file notes, and tests: read it before editing 
 | terminals and keys: `crates/terminal`, `crates/tmux`, `src/terminals/`, `plugins/terminal-*`, `plugins/shortcuts` | `crates/terminal/AGENTS.md` |
 | `plugins/hud`, `crates/hyprland-ui` | `plugins/hud/AGENTS.md` |
 | `plugins/hud-kitty` | `plugins/hud-kitty/AGENTS.md` |
-| dictation and speech: `plugins/dictation*`, `plugins/speech`, `crates/{dictation,transcription,voice}` | `plugins/dictation/AGENTS.md` |
+| dictation and speech: `plugins/dictation*`, `plugins/speech`, `plugins/voice-{elevenlabs,brain}`, `crates/{dictation,transcription,voice}` | `plugins/dictation/AGENTS.md` |
 | `plugins/claude-proxy`, `src/claude_proxy.rs` | `plugins/claude-proxy/AGENTS.md` |
 | `plugins/tools`, `src/tools/` | `plugins/tools/AGENTS.md` |
 | `plugins/git-proxy`, `src/git_proxy.rs`, `crates/git-proxy` | `plugins/git-proxy/AGENTS.md` |
