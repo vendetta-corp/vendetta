@@ -112,7 +112,7 @@ export function App() {
   const loaded = useApp((s) => s.loaded);
   const paired = useApp((s) => s.hasCredentials);
   const route = useApp((s) => s.route);
-  const voiceTopic = useApp((s) => (s.voiceMode ? s.voiceMode.topic ?? "" : null));
+  const voiceTopic = useApp((s) => (s.voiceMode ? s.voiceMode.topic ?? "" : s.voiceCall ? s.voiceCallTopic ?? "" : null));
   const inspection = useApp((s) => s.inspection);
   const editingManagers = useApp((s) => s.editingManagers);
   const linkedPage = useApp((s) => s.linkedPage);

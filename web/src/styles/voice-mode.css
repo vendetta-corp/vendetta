@@ -125,3 +125,14 @@
   color: var(--color-ink);
   font-size: var(--text-sm);
 }
+.voice-panel__caption {
+  max-width: 34ch;
+  font-size: var(--text-sm);
+  color: var(--color-ink);
+  text-align: center;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin-bottom: var(--space-xs);
+}
