@@ -393,8 +393,20 @@ pub fn build(overview: &Value, managers: &HashMap<String, Vec<String>>) -> Built
             "style": "primary", "show": "wide", "on": {"navigate": {"new_agent": {}}}}),
     );
 
-    // Notices: schedule runs and project files waiting on the owner.
+    // Notices: a worker an install left on its old build, schedule runs, and
+    // project files waiting on the owner.
     let mut notices = Vec::new();
+    if overview["replaced_binary"]
+        .as_str()
+        .is_some_and(|path| !path.is_empty())
+    {
+        nodes.insert(
+            "notice:worker".into(),
+            json!({"kind": "notice", "kicker": "Restart the worker", "tone": "alarm",
+                "text": "It still runs the old build"}),
+        );
+        notices.push("notice:worker".to_owned());
+    }
     for schedule in list(&overview["schedules"], "problems") {
         let id = text(&schedule["id"]);
         let kicker = problem(text(&schedule["status"])).unwrap_or("Last run failed");
@@ -775,6 +787,17 @@ mod tests {
             json!([team_key("lead", "worker")])
         );
         assert_eq!(nodes["head"]["subtitle"], "2 working");
+    }
+
+    #[test]
+    fn a_worker_on_a_replaced_build_leads_the_notices() {
+        let mut board = overview();
+        board["replaced_binary"] = json!("/home/o/.local/bin/vendetta");
+        let built = build(&board, &HashMap::new());
+        let nodes = nodes(&built);
+        assert_eq!(nodes["notices"]["children"][0], "notice:worker");
+        assert_eq!(nodes["notice:worker"]["kicker"], "Restart the worker");
+        assert_eq!(nodes["notice:worker"]["tone"], "alarm");
     }
 
     #[test]

@@ -2,7 +2,7 @@
 title: "Native app protocol"
 description: "The app messaging transport serves one WebSocket endpoint, /v1, on a loopback address."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/app-protocol.md"
-lastUpdated: 2026-12-05
+lastUpdated: 2026-12-06
 lead: false
 ---
 
@@ -246,6 +246,7 @@ where `role` is `destructive`, `cancel`, or `reply`), `reply_prompt`, `reply_to`
 spoken reply's seconds, `duration_ms` a video's or audio file's, `frame_rate` a video's), `client_id`, `outcome`, `reason`, `receipt`, `edited`,
 `transcript` (an owner voice note's confirmed transcription, added by an `edit`),
 `interrupted` (the owner interrupted the turn from an app after this message; see `interrupt`),
+`quiet` (a worker's note in an agent's chat, such as a reload for new tools: shown, never pushed or counted unread),
 `links` (web links in the text), `same`, content keys: a history copy
 sharing one with a live message is the same message, `alert`, `page`,
 `timer`, `anchor`, `refs`, `origin`, `marks`, `marked`, and `spoken` (see [Marks](#marks)), `page_marks` (see [Page marks](#page-marks)), `progress`, `progress_update`, and
@@ -1383,7 +1384,7 @@ with `message`.
 
 | Kind | Fields | Provider events | Client events |
 |---|---|---|---|
-| `elevenlabs-websocket` | `url`: the signed `wss://` URL | `{kind: "nudge", nonce}` | `{kind: "nudged", nonce}` |
+| `elevenlabs-websocket` | `url`: the signed `wss://` URL | `{kind: "nudge", nonce, continue?}`, `{kind: "unanswered"}` | `{kind: "nudged", nonce}` |
 
 Then `voice {session, phase, topic?, agent?, reason?}` follows each change:
 
@@ -1405,7 +1406,11 @@ Only what the brain sends an agent reaches a chat, as a prompt labelled Voice.
 `{kind: "nudge", nonce}` the client sends ElevenLabs `{"type":"user_message",
 "text":"⟦vt NONCE⟧"}` once both sides have been quiet for 0.5 s and the phase is not
 `thinking`, after the last turn's answer starts (at most 6 s), one at a time, and drops a
-nudge older than 30 s; then it answers `{kind: "nudged", nonce}`.
+nudge older than 30 s; then it answers `{kind: "nudged", nonce}`. A nudge with
+`continue: true` is the rest of an answer cut at the provider's bound: it skips the 0.5 s
+of quiet and goes as soon as nothing plays and the owner is not speaking. A held nudge's
+nonce sent again with `continue: true` becomes one. `{kind: "unanswered"}`: the last turn
+closed without a word, so a nudge stops waiting for its answer.
 
 ### Narration
 

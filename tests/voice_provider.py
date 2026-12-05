@@ -378,9 +378,11 @@ def main():
             assert brain.run('voice-elevenlabs', 'say', {'call': call, 'turn': 4, 'text': 'Late.'}) == {'cut': True}
             print('PASS a turn past its bound ends and the rest is cut')
 
-            assert brain.run('voice-elevenlabs', 'speak', {'call': call}) == {}
+            assert brain.run('voice-elevenlabs', 'speak', {'call': call, 'continue': True}) == {}
             nudge = hub.got('event')['event']
             assert nudge['kind'] == 'nudge' and len(nudge['nonce']) == 32, nudge
+            # The rest of a cut answer: the client sends it once the piece before it played.
+            assert nudge['continue'] is True, nudge
             assert hub.run('voice-elevenlabs', 'client', {'call': call, 'event': {'kind': 'nudged', 'nonce': nudge['nonce']}}) == {}
             upstream.turn(5, f'⟦vt {nudge["nonce"]}⟧')
             assert brain.got('turn', 4) == {'call': call, 'turn': 5, 'kind': 'floor', 'text': '', 'max_ms': TURN_MS}

@@ -392,6 +392,8 @@ progress_seconds = 15
                 floor = wait_for(lambda: next((c for c in calls() if c.get('floor') and c['floor'] > read['turn']),
                                               None), 'the continue floor')
                 assert spoken(floor['floor']) == 'Two more.', calls('say')
+                speaks = [c['args'].get('continue') for c in calls('speak')]
+                assert speaks[-1] is True and not any(speaks[:-1]), speaks
                 assert len(turns()) == 11, turns()[11:]
                 print('PASS near the provider\'s bound a turn ends at a sentence; its rest goes on the next floor')
 
