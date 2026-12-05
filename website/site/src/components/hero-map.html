@@ -90,9 +90,11 @@ svg.wires g{transition:opacity .6s}
 .msg{position:absolute;left:0;top:0;offset-rotate:0deg;offset-anchor:50% 50%;font-size:12px;font-weight:500;background:color-mix(in oklch,var(--paper-3) 90%,transparent);color:var(--ink);border:1px solid var(--rule-2);border-radius:999px;padding:5px 11px 5px 9px;white-space:nowrap;opacity:0;z-index:9;display:flex;align-items:center;gap:7px;box-shadow:0 8px 24px -6px oklch(0% 0 0/.75),0 0 20px -6px color-mix(in oklch,var(--ready) 55%,transparent);backdrop-filter:blur(6px);will-change:offset-distance,transform,opacity}
 .msg::before{content:'';width:7px;height:7px;flex:none;border-radius:50%;background:var(--ready);box-shadow:0 0 8px var(--ready)}
 .msg.kchip::before,.msg.diff::before{display:none}
-.msg.go{animation:travel 2.2s cubic-bezier(.6,0,.3,1) forwards,chip 2.2s linear forwards}
-@keyframes travel{0%{offset-distance:0%}86%,100%{offset-distance:100%}}
-@keyframes chip{0%{opacity:0;transform:scale(.55)}9%{opacity:1;transform:scale(1.04)}14%{transform:scale(1)}84%{opacity:1;transform:scale(1)}100%{opacity:0;transform:scale(.5)}}
+.msg,.pulse{pointer-events:none}
+#m-key.go{animation-duration:1.4s,1.4s}
+.msg.go{animation:travel 3.7s ease-in-out forwards,chip 3.7s linear forwards}
+@keyframes travel{0%{offset-distance:0%}30%{offset-distance:40%}60%{offset-distance:60%}90%,100%{offset-distance:100%}}
+@keyframes chip{0%{opacity:0;transform:scale(.55)}6%{opacity:1;transform:scale(1.04)}10%{transform:scale(1)}90%{opacity:1;transform:scale(1)}100%{opacity:0;transform:scale(.5)}}
 
 /* sandboxes */
 .vm{position:absolute;left:40px;width:225px;padding:9px 12px;border:1px solid var(--rule-2);border-radius:8px;background:var(--paper-2);opacity:0;transform:translateX(16px)}
@@ -185,7 +187,9 @@ svg.wires g{transition:opacity .6s}
 #pk-phone{border:0;border-radius:44px;background:none}#pk-phone img{height:670px}
 #pk-term{width:1240px}
 .pkbar{height:34px;background:var(--paper-3);display:flex;align-items:center;padding:0 12px;font:13px "JetBrains Mono",monospace;color:var(--muted)}
-.pkbar .sw{margin-left:auto;display:flex;gap:2px}.pkbar b{font-weight:400;padding:2px 10px;border-radius:4px}
+.pkbar .sw{margin-left:auto;display:flex;gap:2px}.pkbar button{font:inherit;color:inherit;background:none;border:0;padding:3px 12px;border-radius:4px;cursor:pointer}.pkbar button:hover{color:var(--ink)}
+.pkx{position:absolute;top:16px;right:16px;width:40px;height:40px;border-radius:50%;border:1px solid var(--rule-2);background:var(--paper-3);color:var(--ink);font:24px/1 inherit;cursor:pointer;display:none}.peek.pinned .pkx{display:block}.pkx:hover{background:var(--rule-2)}
+.peek.pinned .pk{cursor:default}
 .pkbar .t1,.peek.claude .pkbar .t2{background:var(--ink);color:var(--paper)}.peek.claude .pkbar .t1{background:none;color:var(--muted)}
 .pkshots{position:relative;height:544px}
 .pkshots img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;object-position:left top;transition:opacity .4s}
@@ -282,9 +286,10 @@ svg.wires g{transition:opacity .6s}
   <div class="peek" id="peek">
     <div class="pk" id="pk-web"><img data-src="web-full" alt="The web app: managers with their teams in the sidebar"></div>
     <div class="pk" id="pk-phone"><img data-src="ios-full" alt="The iPhone app: a manager with its team"></div>
-    <div class="pk" id="pk-term"><div class="pkbar">~/vendetta<span class="sw"><b class="t1">chat</b><b class="t2">claude</b></span></div>
+    <div class="pk" id="pk-term"><div class="pkbar">~/vendetta<span class="sw"><button class="t1" data-v="chat">chat</button><button class="t2" data-v="claude">claude</button></span></div>
       <div class="pkshots"><img class="tui" data-src="tty-full" alt="The chooser: agents on the left, the chat on the right"><img class="claude" data-src="claude-full" alt="Claude Code in the same terminal"></div></div>
-    <div class="pknote" id="pknote">Move away to keep playing · click to keep it open</div>
+    <button class="pkx" id="pkx" aria-label="Close">×</button>
+    <div class="pknote" id="pknote">Click to keep it open</div>
   </div>
   <div class="pop" id="pop"></div>
 </div>
@@ -402,9 +407,11 @@ svg.wires g{transition:opacity .6s}
 .msg{position:absolute;left:0;top:0;offset-rotate:0deg;offset-anchor:50% 50%;font-size:22px;font-weight:500;background:color-mix(in oklch,var(--paper-3) 90%,transparent);color:var(--ink);border:1px solid var(--rule-2);border-radius:999px;padding:9px 18px 9px 15px;white-space:nowrap;opacity:0;z-index:9;display:flex;align-items:center;gap:11px;box-shadow:0 8px 24px -6px oklch(0% 0 0/.75),0 0 20px -6px color-mix(in oklch,var(--ready) 55%,transparent);backdrop-filter:blur(6px);will-change:offset-distance,transform,opacity}
 .msg::before{content:'';width:11px;height:11px;flex:none;border-radius:50%;background:var(--ready);box-shadow:0 0 8px var(--ready)}
 .msg.kchip::before,.msg.diff::before{display:none}
-.msg.go{animation:travel 2.3s cubic-bezier(.6,0,.3,1) forwards,chip 2.3s linear forwards}
-@keyframes travel{0%{offset-distance:0%}86%,100%{offset-distance:100%}}
-@keyframes chip{0%{opacity:0;transform:scale(.55)}9%{opacity:1;transform:scale(1.04)}14%{transform:scale(1)}84%{opacity:1;transform:scale(1)}100%{opacity:0;transform:scale(.5)}}
+.msg,.pulse{pointer-events:none}
+#m-key.go{animation-duration:1.4s,1.4s}
+.msg.go{animation:travel 3.8s ease-in-out forwards,chip 3.8s linear forwards}
+@keyframes travel{0%{offset-distance:0%}30%{offset-distance:40%}60%{offset-distance:60%}90%,100%{offset-distance:100%}}
+@keyframes chip{0%{opacity:0;transform:scale(.55)}6%{opacity:1;transform:scale(1.04)}10%{transform:scale(1)}90%{opacity:1;transform:scale(1)}100%{opacity:0;transform:scale(.5)}}
 
 /* sandboxes */
 .vm{position:absolute;left:30px;width:310px;padding:10px 16px;border:2px solid var(--rule-2);border-radius:12px;opacity:0;transform:translateX(18px);background:var(--paper-2);z-index:4}
@@ -468,7 +475,7 @@ svg.wires g{transition:opacity .6s}
 .zoom{pointer-events:none}
 [data-cur="1"] #zw,[data-cur="2"] #zp,[data-cur="3"] #zt{pointer-events:auto}
 .hint{position:absolute;right:44px;top:50px;font-size:20px;color:var(--muted);z-index:21}
-.viewer{position:fixed;inset:0;z-index:100;background:var(--paper);display:none;flex-direction:column;font:16px "IBM Plex Sans",system-ui,sans-serif}
+.viewer{position:fixed;inset:0;z-index:2147483000;background:var(--paper);display:none;flex-direction:column;font:16px "IBM Plex Sans",system-ui,sans-serif}
 .viewer.on{display:flex}
 .vbar{height:56px;flex:none;display:flex;align-items:center;gap:8px;padding:0 6px 0 16px;border-bottom:1px solid var(--rule);font-size:17px}
 .vsw{margin-left:auto;display:none;background:var(--term);border-radius:9px;padding:3px}
@@ -595,11 +602,11 @@ const scenes = [
   { name: "Terminal", ms: 4000, text: "In the terminal, switch between the chat and Claude Code itself." },
   { name: "Machines", ms: 3600, text: "Add your laptop. Each machine runs Claude and Codex agents with its own logins." },
   { name: "Coordinator", ms: 4000, text: "A coordinator sits over your workers and shares your Claude and git credentials with them." },
-  { name: "Routing", ms: 4200, text: "Each request goes to the agent it's for, on the machine it runs on." },
-  { name: "Teams", ms: 5200, text: "Ask for a team, and a manager agent takes over: it splits the work across its agents and reports back." },
-  { name: "Passwords", ms: 5000, text: "An agent asks for a password. You approve it on your phone, and it goes to that one command." },
-  { name: "Schedules", ms: 6200, text: "Schedules start agents on time, and tasks go to the agent you pick." },
-  { name: "Changes", ms: 5000, text: "Review what an agent changed, mark a line, and your note goes back to it." },
+  { name: "Routing", ms: 6200, text: "Each request goes to the agent it's for, on the machine it runs on." },
+  { name: "Teams", ms: 6700, text: "Ask for a team, and a manager agent takes over: it splits the work across its agents and reports back." },
+  { name: "Passwords", ms: 7300, text: "An agent asks for a password. You approve it on your phone, and it goes to that one command." },
+  { name: "Schedules", ms: 7700, text: "Schedules start agents on time, and tasks go to the agent you pick." },
+  { name: "Changes", ms: 9300, text: "Review what an agent changed, mark a line, and your note goes back to it." },
   { name: "Provisioning", ms: 3600, text: "Make new workers as VMs or micro VMs on a machine. Each joins the coordinator by itself." },
   { name: "Sandboxes", ms: 3600, text: "A sandbox walls a project off in a container, a VM or a micro VM, with its own agents." },
   { name: "Sharing", ms: 4000, text: "Share a sandbox project with people and work in it together." },
@@ -615,14 +622,18 @@ const sceneAnims = () => R.getAnimations().filter(a => { const t = a.effect && a
 const speedUp = () => sceneAnims().forEach(a => { if (a.playbackRate !== SPEED) a.playbackRate = SPEED; });
 function run(t) { later = later.filter(x => x !== t); t.f(); speedUp(); }
 const at = (ms, f) => { const t = { f, left: ms / SPEED }; t.due = performance.now() + t.left; t.id = setTimeout(() => run(t), t.left); later.push(t); };
-function pause() {
+// Each open overlay holds the timeline; it runs again once none does.
+const holds = new Set();
+function pause(r = "ui") { holds.add(r); hold(); }
+function resume(r = "ui") { holds.delete(r); if (!holds.size) unhold(); }
+function hold() {
   if (paused) return; paused = true;
   const now = performance.now();
   later.forEach(t => { clearTimeout(t.id); t.left = Math.max(0, t.due - now); });
   sceneAnims().forEach(a => { if (a.playState === "running") a.pause(); });
   stage.classList.add("paused");
 }
-function resume() {
+function unhold() {
   if (!paused) return; paused = false;
   const now = performance.now();
   later.forEach(t => { t.due = now + t.left; t.id = setTimeout(() => run(t), t.left); });
@@ -671,17 +682,18 @@ function go(i) {
   R.getElementById("text").textContent = scenes[i].text;
   if (i === 1) { at(1200, () => stage.classList.add("claude")); at(3000, () => stage.classList.remove("claude")); }
   if (i === 4) {
-    at(200, () => R.getElementById("m1").classList.add("go")); at(2000, () => stage.classList.add("new4")); at(2150, () => R.getElementById("r-auth").classList.add("hit"));
-    at(1300, () => R.getElementById("m2").classList.add("go")); at(3250, () => R.getElementById("r-shots").classList.add("hit"));
+    at(200, () => R.getElementById("m1").classList.add("go")); at(3400, () => stage.classList.add("new4")); at(3550, () => R.getElementById("r-auth").classList.add("hit"));
+    at(1300, () => R.getElementById("m2").classList.add("go")); at(4650, () => R.getElementById("r-shots").classList.add("hit"));
   }
   const G = id => R_(id).classList.add("go"), C = c => stage.classList.add(c), U = c => stage.classList.remove(c);
-  if (i === 5) { at(100, () => G("m-team")); at(2300, () => C("team5")); at(2700, () => R_("r-lead").classList.add("hit")); at(3200, () => C("pay5")); at(3700, () => C("ui5")); }
-  if (i === 6) { at(100, () => G("m-secret")); at(1500, () => C("fs")); at(3400, () => U("fs")); at(3500, () => G("m-key")); at(4400, () => R_("r-notes").classList.add("hit")); }
-  if (i === 7) { at(1500, () => C("fire7")); at(1900, () => R_("r-sched").classList.add("hit")); at(2600, () => G("m-task")); at(4600, () => C("task7")); }
-  if (i === 8) { C("rdy8"); at(200, () => G("m-diff")); at(1600, () => C("fd")); at(3400, () => U("fd")); at(3500, () => G("m-mark")); at(4500, () => { U("rdy8"); R_("r-auth").classList.add("hit"); }); }
+  if (i === 5) { at(100, () => G("m-team")); at(3800, () => C("team5")); at(4200, () => R_("r-lead").classList.add("hit")); at(4700, () => C("pay5")); at(5200, () => C("ui5")); }
+  if (i === 6) { at(100, () => G("m-secret")); at(3000, () => C("fs")); at(4900, () => U("fs")); at(5000, () => G("m-key")); at(6300, () => R_("r-notes").classList.add("hit")); }
+  if (i === 7) { at(1500, () => C("fire7")); at(1900, () => R_("r-sched").classList.add("hit")); at(2600, () => G("m-task")); at(6100, () => C("task7")); }
+  if (i === 8) { C("rdy8"); at(200, () => G("m-diff")); at(3100, () => C("fd")); at(4900, () => U("fd")); at(5000, () => G("m-mark")); at(8350, () => { U("rdy8"); R_("r-auth").classList.add("hit"); }); }
   if (i < scenes.length - 1) at(scenes[i].ms, () => go(i + 1));
   else at(scenes[i].ms, () => { ticks[i].className = "done"; });
   speedUp();
+  if (holds.size) hold();
 }
 const pulses = R.getElementById("pulses"), origins = [[220, 262], [640, 256], [1156, 265]];
 let n = 0, cur = 0;
@@ -706,21 +718,35 @@ tick();
 
 
 
-const peek = R.getElementById("peek");
-let pinned = false, flip;
+const peek = R.getElementById("peek"), note = R.getElementById("pknote");
+let pinned = false, cool = false;
+// After a pinned view closes, previews wait until the mouse is off the apps.
+R.getElementById("stage").addEventListener("mousemove", e => { if (cool && !e.target.closest("#web,#term,#phone")) cool = false; });
 function open(k) {
-  peek.dataset.k = k; peek.classList.add("on"); peek.classList.remove("claude"); pause();
-  clearInterval(flip);
-  if (k === "term") flip = setInterval(() => peek.classList.toggle("claude"), 2600);
+  if (peek.classList.contains("on") && peek.dataset.k === k) return;
+  hidePop();
+  peek.dataset.k = k; peek.classList.add("on"); peek.classList.remove("claude"); pause("peek");
 }
-function close() { if (pinned) return; peek.classList.remove("on", "claude"); clearInterval(flip); resume(); }
+function shut() {
+  if (pinned) cool = true;
+  pinned = false; peek.classList.remove("on", "claude", "pinned"); note.textContent = "Click to keep it open"; resume("peek");
+}
 for (const k of ["web", "term", "phone"]) {
   const el = R.getElementById(k);
-  el.addEventListener("mouseenter", () => open(k));
-  el.addEventListener("mouseleave", close);
-  el.addEventListener("click", () => { pinned = true; peek.classList.add("pinned"); R.getElementById("pknote").textContent = "Click anywhere to close"; open(k); });
+  el.addEventListener("mouseenter", () => { if (!cool) open(k); });
+  el.addEventListener("mouseleave", () => { if (!pinned && !cool) shut(); });
+  el.addEventListener("click", e => {
+    e.stopPropagation(); open(k); pinned = true; peek.classList.add("pinned");
+    note.textContent = k === "term" ? "Switch between the chat and Claude · Esc or click outside to close" : "Esc or click outside to close";
+  });
 }
-peek.addEventListener("click", () => { pinned = false; peek.classList.remove("pinned"); R.getElementById("pknote").textContent = "Move away to keep playing · click to keep it open"; close(); });
+// A pinned view closes from its button, Esc, or a click beside it; clicks never reach the stage.
+peek.addEventListener("click", e => { e.stopPropagation(); if (pinned && !e.target.closest(".pk")) shut(); });
+R.getElementById("pkx").addEventListener("click", e => { e.stopPropagation(); shut(); });
+document.addEventListener("keydown", e => { if (e.key === "Escape" && peek.classList.contains("on")) shut(); });
+document.addEventListener("click", e => { if (pinned && !e.composedPath().includes(peek)) shut(); });
+for (const b of R.querySelectorAll(".pkbar button"))
+  b.addEventListener("click", e => { e.stopPropagation(); peek.classList.toggle("claude", b.dataset.v === "claude"); });
 const TIPS = {"coord": ["Coordinator", "Runs on an always-on host you pick. It links your workers and your apps, sends each request to the worker its agent runs on, and holds the shared credentials."], "desk": ["Worker", "Any Linux or macOS machine running Vendetta. Its agents work on your files there, in its own terminals."], "laptop": ["Worker", "Your laptop joins like any other machine. Its agents keep running while you answer them from the phone or the web."], "own": ["This machine's logins", "Without a coordinator, each worker's agents use the Claude, Codex and git logins on that machine."], "cred": ["Shared credentials", "Your Claude login and git logins live only on the coordinator's host. Every worker and sandbox uses them through two plugins, the Claude proxy and the git proxy, and keeps no copy."], "claude": ["Claude \u00b7 Claude proxy plugin", "Agents on every worker and in every sandbox use your one Claude subscription through it. Only the coordinator's host holds and refreshes the login."], "git": ["Git \u00b7 git proxy plugin", "Agents push and pull through it. The token is added on the coordinator's host, so none is ever inside a worker or a sandbox."], "codex": ["Codex", "Codex agents sign in with each worker's own Codex login."], "lead": ["Manager agent", "Leads a team: it gives each agent its part, hears when they finish or get stuck, and reports to you. Ask any agent, or the Master, for a team."], "vault": ["Proton Pass \u00b7 password manager plugin", "Serves your vaults to this worker. An agent asks for an item, you approve it once, for the session, or always, and the value reaches only that command: never a chat, a screen, or a log. Other password managers plug in the same way."], "sched": ["Schedule", "Runs at a time you set or on a cron. Each run starts an agent, or prompts one that already runs; here, the daily issue triage."], "task": ["Task", "A to-do in one of your projects. Send it to an agent and it gets to work on it; this one came from the web app."], "agent-claude": ["Claude Code agent", "Vendetta follows its state, questions and approvals, so you can answer it from the web, your phone or the terminal."], "agent-codex": ["Codex agent", "Followed the same way as Claude Code. It signs in with its worker's own Codex login."], "vm": ["VM \u00b7 provisioned worker", "A full VM a worker makes on its own machine with one command. It joins the coordinator by itself and runs agents and sandboxes."], "microvm": ["micro VM \u00b7 provisioned worker", "Starts in seconds and runs agents. Made and joined the same way, and cheap to throw away."], "sandbox": ["Sandbox", "A project's agents run on a private clone, never your checkout, in a container, a full VM or a micro VM that boots in about 2 s. They reach Claude and git through the proxies, so no token is inside."], "ana": ["Shared with Ana", "Ana works in this sandbox project from her own Vendetta: she reads, prompts, answers and starts its agents. Stopping and deleting stay with you."], "boris": ["Shared with Boris", "People you share with get the whole sandbox project. Your machines, your other projects and your credentials stay yours."]};const COORD = "s3", SW = 1280, SH = 800;
 const pop = R.getElementById("pop"), stg = R.getElementById("stage");
 let popOn = null;
@@ -736,12 +762,13 @@ function showPop(el, px, py) {
   pop.style.left = left + "px";
   pop.style.top = (up ? y - gap - h : y + gap) + "px";
   pop.style.setProperty("--cx", Math.max(18, Math.min(x - left, w - 18)) + "px");
-  pop.classList.add("on"); popOn = el; pause();
+  pop.classList.add("on"); popOn = el; pause("pop");
 }
-function hidePop() { if (!popOn) return; pop.classList.remove("on"); popOn = null; resume(); }
+function hidePop() { if (!popOn) return; pop.classList.remove("on"); popOn = null; resume("pop"); }
 const tipAt = e => { const el = e.target.closest("[data-tip]"); return el && getComputedStyle(el).opacity !== "0" ? el : null; };
 
 stg.addEventListener("mousemove", e => {
+  if (R.getElementById("peek").classList.contains("on")) return;
   const el = tipAt(e);
   if (el && el !== popOn) showPop(el, e.clientX, e.clientY);
   else if (!el && popOn) hidePop();
@@ -763,11 +790,11 @@ const scenes = [
   { name: "Terminal", ms: 5600, text: "In the terminal, your agents beside their chat, or Claude Code itself." },
   { name: "Machines", ms: 3400, text: "Add your laptop. Each machine runs Claude and Codex with its own logins." },
   { name: "Coordinator", ms: 3800, text: "A coordinator runs your machines and shares your Claude and git credentials." },
-  { name: "Routing", ms: 4200, text: "Each request goes to the right agent on the right machine." },
-  { name: "Teams", ms: 5200, text: "Ask for a team. A manager agent splits the work and reports back." },
-  { name: "Passwords", ms: 5000, text: "An agent asks for a password. You approve on your phone; it goes to that one command." },
-  { name: "Schedules", ms: 6200, text: "Schedules start agents on time. Tasks go to the agent you pick." },
-  { name: "Changes", ms: 5200, text: "Review an agent's changes, mark a line, and the note goes back to it." },
+  { name: "Routing", ms: 6300, text: "Each request goes to the right agent on the right machine." },
+  { name: "Teams", ms: 6700, text: "Ask for a team. A manager agent splits the work and reports back." },
+  { name: "Passwords", ms: 7300, text: "An agent asks for a password. You approve on your phone; it goes to that one command." },
+  { name: "Schedules", ms: 7700, text: "Schedules start agents on time. Tasks go to the agent you pick." },
+  { name: "Changes", ms: 9500, text: "Review an agent's changes, mark a line, and the note goes back to it." },
   { name: "Provisioning", ms: 3400, text: "Make new workers as VMs or micro VMs. Each joins the coordinator." },
   { name: "Sandboxes", ms: 3400, text: "A sandbox walls a project off in a container, a VM or a micro VM, with its own agents." },
   { name: "Sharing", ms: 3800, text: "Share a sandbox project with people and work in it together." },
@@ -782,14 +809,18 @@ const sceneAnims = () => R.getAnimations().filter(a => { const t = a.effect && a
 const speedUp = () => sceneAnims().forEach(a => { if (a.playbackRate !== SPEED) a.playbackRate = SPEED; });
 function run(t) { later = later.filter(x => x !== t); t.f(); speedUp(); }
 const at = (ms, f) => { const t = { f, left: ms / SPEED }; t.due = performance.now() + t.left; t.id = setTimeout(() => run(t), t.left); later.push(t); };
-function pause() {
+// Each open overlay holds the timeline; it runs again once none does.
+const holds = new Set();
+function pause(r = "ui") { holds.add(r); hold(); }
+function resume(r = "ui") { holds.delete(r); if (!holds.size) unhold(); }
+function hold() {
   if (paused) return; paused = true;
   const now = performance.now();
   later.forEach(t => { clearTimeout(t.id); t.left = Math.max(0, t.due - now); });
   sceneAnims().forEach(a => { if (a.playState === "running") a.pause(); });
   stage.classList.add("paused");
 }
-function resume() {
+function unhold() {
   if (!paused) return; paused = false;
   const now = performance.now();
   later.forEach(t => { t.due = now + t.left; t.id = setTimeout(() => run(t), t.left); });
@@ -838,17 +869,18 @@ function go(i) {
   R.getElementById("text").textContent = scenes[i].text;
   if (i === 3) { at(1300, () => stage.classList.add("tight")); at(3300, () => stage.classList.add("claude")); at(5200, () => stage.classList.remove("claude", "tight")); }
   if (i === 6) {
-    at(200, () => R.getElementById("m1").classList.add("go")); at(2100, () => stage.classList.add("new6")); at(2250, () => R.getElementById("r-auth").classList.add("hit"));
-    at(1400, () => R.getElementById("m2").classList.add("go")); at(3450, () => R.getElementById("r-shots").classList.add("hit"));
+    at(200, () => R.getElementById("m1").classList.add("go")); at(3500, () => stage.classList.add("new6")); at(3650, () => R.getElementById("r-auth").classList.add("hit"));
+    at(1400, () => R.getElementById("m2").classList.add("go")); at(4850, () => R.getElementById("r-shots").classList.add("hit"));
   }
   const G = id => R.getElementById(id).classList.add("go"), C = c => stage.classList.add(c), U = c => stage.classList.remove(c);
-  if (i === 7) { at(100, () => G("m-team")); at(2300, () => C("team7")); at(2700, () => R.getElementById("r-lead").classList.add("hit")); at(3200, () => C("pay7")); at(3700, () => C("ui7")); }
-  if (i === 8) { at(100, () => G("m-secret")); at(1500, () => C("zs")); at(3400, () => U("zs")); at(3500, () => G("m-key")); at(4400, () => R.getElementById("r-notes").classList.add("hit")); }
-  if (i === 9) { at(1500, () => C("fire9")); at(1900, () => R.getElementById("r-sched").classList.add("hit")); at(2600, () => G("m-task")); at(4600, () => C("task9")); }
-  if (i === 10) { C("rdy10"); at(200, () => G("m-diff")); at(1600, () => C("zd")); at(3500, () => U("zd")); at(3600, () => G("m-mark")); at(4700, () => { U("rdy10"); R.getElementById("r-auth").classList.add("hit"); }); }
+  if (i === 7) { at(100, () => G("m-team")); at(3800, () => C("team7")); at(4200, () => R.getElementById("r-lead").classList.add("hit")); at(4700, () => C("pay7")); at(5200, () => C("ui7")); }
+  if (i === 8) { at(100, () => G("m-secret")); at(3000, () => C("zs")); at(4900, () => U("zs")); at(5000, () => G("m-key")); at(6300, () => R.getElementById("r-notes").classList.add("hit")); }
+  if (i === 9) { at(1500, () => C("fire9")); at(1900, () => R.getElementById("r-sched").classList.add("hit")); at(2600, () => G("m-task")); at(6100, () => C("task9")); }
+  if (i === 10) { C("rdy10"); at(200, () => G("m-diff")); at(3100, () => C("zd")); at(5000, () => U("zd")); at(5100, () => G("m-mark")); at(8550, () => { U("rdy10"); R.getElementById("r-auth").classList.add("hit"); }); }
   if (i < scenes.length - 1) at(scenes[i].ms, () => go(i + 1));
   else at(scenes[i].ms, () => { ticks[i].className = "done"; });
   speedUp();
+  if (holds.size) hold();
 }
 
 // A steady stream of dots: each leaves its origin on its own beat and runs the whole way
@@ -888,16 +920,20 @@ const IM = {
   tty: [IMGS["tty-full"], "1700px", "Terminal"],
   claude: [IMGS["claude-full"], "900px", "Terminal"],
 };
-const V = R.getElementById("viewer"), vimg = R.getElementById("vimg"), vs = R.getElementById("vs"), vh = R.getElementById("vh");
+// The viewer lives in its own root on <body>: inside the page's layout, a transformed
+// ancestor would trap it under the site's sticky header.
+const VR = document.body.appendChild(document.createElement("div")).attachShadow({ mode: "open" });
+VR.append(R.querySelector("style").cloneNode(true), R.getElementById("viewer"));
+const V = VR.getElementById("viewer"), vimg = VR.getElementById("vimg"), vs = VR.getElementById("vs"), vh = VR.getElementById("vh");
 function show(k) {
   const [src, w, t] = IM[k];
-  vimg.src = src; vimg.style.width = w; R.getElementById("vt").textContent = t; vs.scrollTo(0, 0);
-  R.querySelectorAll(".vsw button").forEach(b => b.classList.toggle("on", b.dataset.v === k));
+  vimg.src = src; vimg.style.width = w; VR.getElementById("vt").textContent = t; vs.scrollTo(0, 0);
+  VR.querySelectorAll(".vsw button").forEach(b => b.classList.toggle("on", b.dataset.v === k));
   vh.style.opacity = k === "phone" ? 0 : 1; setTimeout(() => vh.style.opacity = 0, 2600);
 }
-function openV(k) { V.className = "viewer on" + (k === "tty" ? " tty" : ""); show(k); pause(); }
-R.getElementById("vx").addEventListener("click", () => { V.className = "viewer"; resume(); });
-R.querySelectorAll(".vsw button").forEach(b => b.addEventListener("click", () => show(b.dataset.v)));
+function openV(k) { V.className = "viewer on" + (k === "tty" ? " tty" : ""); show(k); pause("viewer"); }
+VR.getElementById("vx").addEventListener("click", e => { e.stopPropagation(); V.className = "viewer"; resume("viewer"); });
+VR.querySelectorAll(".vsw button").forEach(b => b.addEventListener("click", () => show(b.dataset.v)));
 for (const [id, k] of [["c-web", "web"], ["c-phone", "phone"], ["c-tty", "tty"], ["zw", "web"], ["zp", "phone"], ["zt", "tty"]])
   R.getElementById(id).addEventListener("click", () => openV(k));
 const TIPS = {"coord": ["Coordinator", "Runs on an always-on host you pick. It links your workers and your apps, sends each request to the worker its agent runs on, and holds the shared credentials."], "desk": ["Worker", "Any Linux or macOS machine running Vendetta. Its agents work on your files there, in its own terminals."], "laptop": ["Worker", "Your laptop joins like any other machine. Its agents keep running while you answer them from the phone or the web."], "own": ["This machine's logins", "Without a coordinator, each worker's agents use the Claude, Codex and git logins on that machine."], "cred": ["Shared credentials", "Your Claude login and git logins live only on the coordinator's host. Every worker and sandbox uses them through two plugins, the Claude proxy and the git proxy, and keeps no copy."], "claude": ["Claude \u00b7 Claude proxy plugin", "Agents on every worker and in every sandbox use your one Claude subscription through it. Only the coordinator's host holds and refreshes the login."], "git": ["Git \u00b7 git proxy plugin", "Agents push and pull through it. The token is added on the coordinator's host, so none is ever inside a worker or a sandbox."], "codex": ["Codex", "Codex agents sign in with each worker's own Codex login."], "lead": ["Manager agent", "Leads a team: it gives each agent its part, hears when they finish or get stuck, and reports to you. Ask any agent, or the Master, for a team."], "vault": ["Proton Pass \u00b7 password manager plugin", "Serves your vaults to this worker. An agent asks for an item, you approve it once, for the session, or always, and the value reaches only that command: never a chat, a screen, or a log. Other password managers plug in the same way."], "sched": ["Schedule", "Runs at a time you set or on a cron. Each run starts an agent, or prompts one that already runs; here, the daily issue triage."], "task": ["Task", "A to-do in one of your projects. Send it to an agent and it gets to work on it; this one came from the web app."], "agent-claude": ["Claude Code agent", "Vendetta follows its state, questions and approvals, so you can answer it from the web, your phone or the terminal."], "agent-codex": ["Codex agent", "Followed the same way as Claude Code. It signs in with its worker's own Codex login."], "vm": ["VM \u00b7 provisioned worker", "A full VM a worker makes on its own machine with one command. It joins the coordinator by itself and runs agents and sandboxes."], "microvm": ["micro VM \u00b7 provisioned worker", "Starts in seconds and runs agents. Made and joined the same way, and cheap to throw away."], "sandbox": ["Sandbox", "A project's agents run on a private clone, never your checkout, in a container, a full VM or a micro VM that boots in about 2 s. They reach Claude and git through the proxies, so no token is inside."], "ana": ["Shared with Ana", "Ana works in this sandbox project from her own Vendetta: she reads, prompts, answers and starts its agents. Stopping and deleting stay with you."], "boris": ["Shared with Boris", "People you share with get the whole sandbox project. Your machines, your other projects and your credentials stay yours."]};const COORD = "s5", SW = 720, SH = 1280;
@@ -915,9 +951,9 @@ function showPop(el, px, py) {
   pop.style.left = left + "px";
   pop.style.top = (up ? y - gap - h : y + gap) + "px";
   pop.style.setProperty("--cx", Math.max(18, Math.min(x - left, w - 18)) + "px");
-  pop.classList.add("on"); popOn = el; pause();
+  pop.classList.add("on"); popOn = el; pause("pop");
 }
-function hidePop() { if (!popOn) return; pop.classList.remove("on"); popOn = null; resume(); }
+function hidePop() { if (!popOn) return; pop.classList.remove("on"); popOn = null; resume("pop"); }
 const tipAt = e => { const el = e.target.closest("[data-tip]"); return el && getComputedStyle(el).opacity !== "0" ? el : null; };
 
 stg.addEventListener("click", e => {

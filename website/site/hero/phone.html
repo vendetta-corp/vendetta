@@ -117,9 +117,11 @@ svg.wires g{transition:opacity .6s}
 .msg{position:absolute;left:0;top:0;offset-rotate:0deg;offset-anchor:50% 50%;font-size:22px;font-weight:500;background:color-mix(in oklch,var(--paper-3) 90%,transparent);color:var(--ink);border:1px solid var(--rule-2);border-radius:999px;padding:9px 18px 9px 15px;white-space:nowrap;opacity:0;z-index:9;display:flex;align-items:center;gap:11px;box-shadow:0 8px 24px -6px oklch(0% 0 0/.75),0 0 20px -6px color-mix(in oklch,var(--ready) 55%,transparent);backdrop-filter:blur(6px);will-change:offset-distance,transform,opacity}
 .msg::before{content:'';width:11px;height:11px;flex:none;border-radius:50%;background:var(--ready);box-shadow:0 0 8px var(--ready)}
 .msg.kchip::before,.msg.diff::before{display:none}
-.msg.go{animation:travel 2.3s cubic-bezier(.6,0,.3,1) forwards,chip 2.3s linear forwards}
-@keyframes travel{0%{offset-distance:0%}86%,100%{offset-distance:100%}}
-@keyframes chip{0%{opacity:0;transform:scale(.55)}9%{opacity:1;transform:scale(1.04)}14%{transform:scale(1)}84%{opacity:1;transform:scale(1)}100%{opacity:0;transform:scale(.5)}}
+.msg,.pulse{pointer-events:none}
+#m-key.go{animation-duration:1.4s,1.4s}
+.msg.go{animation:travel 3.8s ease-in-out forwards,chip 3.8s linear forwards}
+@keyframes travel{0%{offset-distance:0%}30%{offset-distance:40%}60%{offset-distance:60%}90%,100%{offset-distance:100%}}
+@keyframes chip{0%{opacity:0;transform:scale(.55)}6%{opacity:1;transform:scale(1.04)}10%{transform:scale(1)}90%{opacity:1;transform:scale(1)}100%{opacity:0;transform:scale(.5)}}
 
 /* sandboxes */
 .vm{position:absolute;left:30px;width:310px;padding:10px 16px;border:2px solid var(--rule-2);border-radius:12px;opacity:0;transform:translateX(18px);background:var(--paper-2);z-index:4}
@@ -252,11 +254,11 @@ const scenes = [
   { name: "Terminal", ms: 5600, text: "In the terminal, your agents beside their chat, or Claude Code itself." },
   { name: "Machines", ms: 3400, text: "Add your laptop. Each machine runs Claude and Codex with its own logins." },
   { name: "Coordinator", ms: 3800, text: "A coordinator runs your machines and shares your Claude and git credentials." },
-  { name: "Routing", ms: 4200, text: "Each request goes to the right agent on the right machine." },
-  { name: "Teams", ms: 5200, text: "Ask for a team. A manager agent splits the work and reports back." },
-  { name: "Passwords", ms: 5000, text: "An agent asks for a password. You approve on your phone; it goes to that one command." },
-  { name: "Schedules", ms: 6200, text: "Schedules start agents on time. Tasks go to the agent you pick." },
-  { name: "Changes", ms: 5200, text: "Review an agent's changes, mark a line, and the note goes back to it." },
+  { name: "Routing", ms: 6300, text: "Each request goes to the right agent on the right machine." },
+  { name: "Teams", ms: 6700, text: "Ask for a team. A manager agent splits the work and reports back." },
+  { name: "Passwords", ms: 7300, text: "An agent asks for a password. You approve on your phone; it goes to that one command." },
+  { name: "Schedules", ms: 7700, text: "Schedules start agents on time. Tasks go to the agent you pick." },
+  { name: "Changes", ms: 9500, text: "Review an agent's changes, mark a line, and the note goes back to it." },
   { name: "Provisioning", ms: 3400, text: "Make new workers as VMs or micro VMs. Each joins the coordinator." },
   { name: "Sandboxes", ms: 3400, text: "A sandbox walls a project off in a container, a VM or a micro VM, with its own agents." },
   { name: "Sharing", ms: 3800, text: "Share a sandbox project with people and work in it together." },
@@ -271,14 +273,18 @@ const sceneAnims = () => document.getAnimations().filter(a => { const t = a.effe
 const speedUp = () => sceneAnims().forEach(a => { if (a.playbackRate !== SPEED) a.playbackRate = SPEED; });
 function run(t) { later = later.filter(x => x !== t); t.f(); speedUp(); }
 const at = (ms, f) => { const t = { f, left: ms / SPEED }; t.due = performance.now() + t.left; t.id = setTimeout(() => run(t), t.left); later.push(t); };
-function pause() {
+// Each open overlay holds the timeline; it runs again once none does.
+const holds = new Set();
+function pause(r = "ui") { holds.add(r); hold(); }
+function resume(r = "ui") { holds.delete(r); if (!holds.size) unhold(); }
+function hold() {
   if (paused) return; paused = true;
   const now = performance.now();
   later.forEach(t => { clearTimeout(t.id); t.left = Math.max(0, t.due - now); });
   sceneAnims().forEach(a => { if (a.playState === "running") a.pause(); });
   stage.classList.add("paused");
 }
-function resume() {
+function unhold() {
   if (!paused) return; paused = false;
   const now = performance.now();
   later.forEach(t => { t.due = now + t.left; t.id = setTimeout(() => run(t), t.left); });
@@ -327,17 +333,18 @@ function go(i) {
   document.getElementById("text").textContent = scenes[i].text;
   if (i === 3) { at(1300, () => stage.classList.add("tight")); at(3300, () => stage.classList.add("claude")); at(5200, () => stage.classList.remove("claude", "tight")); }
   if (i === 6) {
-    at(200, () => m1.classList.add("go")); at(2100, () => stage.classList.add("new6")); at(2250, () => document.getElementById("r-auth").classList.add("hit"));
-    at(1400, () => m2.classList.add("go")); at(3450, () => document.getElementById("r-shots").classList.add("hit"));
+    at(200, () => m1.classList.add("go")); at(3500, () => stage.classList.add("new6")); at(3650, () => document.getElementById("r-auth").classList.add("hit"));
+    at(1400, () => m2.classList.add("go")); at(4850, () => document.getElementById("r-shots").classList.add("hit"));
   }
   const G = id => document.getElementById(id).classList.add("go"), C = c => stage.classList.add(c), U = c => stage.classList.remove(c);
-  if (i === 7) { at(100, () => G("m-team")); at(2300, () => C("team7")); at(2700, () => document.getElementById("r-lead").classList.add("hit")); at(3200, () => C("pay7")); at(3700, () => C("ui7")); }
-  if (i === 8) { at(100, () => G("m-secret")); at(1500, () => C("zs")); at(3400, () => U("zs")); at(3500, () => G("m-key")); at(4400, () => document.getElementById("r-notes").classList.add("hit")); }
-  if (i === 9) { at(1500, () => C("fire9")); at(1900, () => document.getElementById("r-sched").classList.add("hit")); at(2600, () => G("m-task")); at(4600, () => C("task9")); }
-  if (i === 10) { C("rdy10"); at(200, () => G("m-diff")); at(1600, () => C("zd")); at(3500, () => U("zd")); at(3600, () => G("m-mark")); at(4700, () => { U("rdy10"); document.getElementById("r-auth").classList.add("hit"); }); }
+  if (i === 7) { at(100, () => G("m-team")); at(3800, () => C("team7")); at(4200, () => document.getElementById("r-lead").classList.add("hit")); at(4700, () => C("pay7")); at(5200, () => C("ui7")); }
+  if (i === 8) { at(100, () => G("m-secret")); at(3000, () => C("zs")); at(4900, () => U("zs")); at(5000, () => G("m-key")); at(6300, () => document.getElementById("r-notes").classList.add("hit")); }
+  if (i === 9) { at(1500, () => C("fire9")); at(1900, () => document.getElementById("r-sched").classList.add("hit")); at(2600, () => G("m-task")); at(6100, () => C("task9")); }
+  if (i === 10) { C("rdy10"); at(200, () => G("m-diff")); at(3100, () => C("zd")); at(5000, () => U("zd")); at(5100, () => G("m-mark")); at(8550, () => { U("rdy10"); document.getElementById("r-auth").classList.add("hit"); }); }
   if (i < scenes.length - 1) at(scenes[i].ms, () => go(i + 1));
   else at(scenes[i].ms, () => { ticks[i].className = "done"; });
   speedUp();
+  if (holds.size) hold();
 }
 
 // A steady stream of dots: each leaves its origin on its own beat and runs the whole way
