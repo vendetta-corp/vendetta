@@ -44,6 +44,7 @@ def parts(file):
         body = body.replace(f'src="{name}"', f'data-src="{key}"')
     script = (script.replace("document.getElementById", "R.getElementById")
               .replace("document.querySelectorAll", "R.querySelectorAll")
+              .replace("document.getAnimations", "R.getAnimations")
               .replace(" m1.classList", ' R.getElementById("m1").classList')
               .replace(" m2.classList", ' R.getElementById("m2").classList'))
     script = re.sub(r"const fit = .*?\n", "", script)
@@ -74,8 +75,6 @@ TIPS = {
 }
 
 PAUSE = """
-function pause() { later.forEach(clearTimeout); later = []; R.getElementById("stage").classList.add("paused"); }
-function resume() { go(cur); }
 """
 
 DESK_CSS = """
@@ -280,8 +279,8 @@ def version(file, css, html_in_stage, html_after, js):
 
 
 d_style, d_body, d_after, d_js = version("stage.html", DESK_CSS + POP_CSS + POP_D + HOT_D, DESK_HTML, "", DESK_JS + "const TIPS = " + json.dumps(TIPS) + ";" + "const COORD = \"s3\", SW = 1280, SH = 800;" + POP_JS + POP_JS_D + HOT_JS_D)
-d_body = d_body.replace('<div class="bars" id="bars"></div></div>',
-                        '<div class="bars" id="bars"></div><div class="hint">Hover an app or a box to learn more</div></div>', 1)
+d_body = d_body.replace('<button id="next" aria-label="Next">›</button></div></div>',
+                        '<button id="next" aria-label="Next">›</button></div><div class="hint">Hover an app or a box to learn more</div></div>', 1)
 p_style, p_body, p_after, p_js = version("phone.html", PHONE_CSS + POP_CSS + POP_P + HOT_P, PHONE_HINT, PHONE_VIEWER, PHONE_JS + "const TIPS = " + json.dumps(TIPS) + ";" + "const COORD = \"s5\", SW = 720, SH = 1280;" + POP_JS + POP_JS_P + HOT_JS_P)
 
 templates = f"""<template id="t-desk"><style>{d_style}</style><div class="scale" id="scale">{d_body}</div></template>
