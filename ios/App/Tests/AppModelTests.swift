@@ -2564,8 +2564,9 @@ extension AppModelTests {
         XCTAssertEqual(feed.topic?.subagents, [])
         XCTAssertEqual(model.listing.topics["t-thinking"]?.subagents, [])
         XCTAssertEqual(model.feed("t-running").subagents, [])
-        // The strip draws its header and three rows; a chat with none draws nothing.
-        XCTAssertGreaterThan(Self.drawn(SubagentsBar(feed: feed).environment(model)).height, 100)
-        XCTAssertEqual(Self.drawn(SubagentsBar(feed: model.feed("t-running")).environment(model)).height, 0)
+        // The strip draws its header and three rows; a chat with none draws nothing. A phone's
+        // hosting view adds the window's safe area to both (54 points above).
+        let none = Self.drawn(SubagentsBar(feed: model.feed("t-running")).environment(model)).height
+        XCTAssertGreaterThan(Self.drawn(SubagentsBar(feed: feed).environment(model)).height, none + 100)
     }
 }
