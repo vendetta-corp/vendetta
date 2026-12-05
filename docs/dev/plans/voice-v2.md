@@ -89,6 +89,8 @@ Decisions for the owner are marked **Decide**. Each has a recommendation.
   provider pings every 20 s and counts pongs.
 - **Speaking first is by nudge only:** the client sends `user_message` with a nonce
   marker; it produces no client `user_transcript`.
+  Its `user_transcript` files the message before a user turn answered with no words,
+  so a nudge's turn is a nonce new to the history, wherever it stands (seen live 12-05).
 - Signed URL connects once; mint per call, `expires_ms` 2 min. WebRTC token is a 900 s
   JWT; upstream JWT lives 600 s.
 - Engine settings: `record_voice: false`, `retention_days: 0`, `delete_transcript_and_pii`,
