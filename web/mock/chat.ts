@@ -156,7 +156,7 @@ export function handleGetMessage(ws: any, frame: J) {
 /** As the server: up to `limit` of the chat's messages ordered before `before`, oldest first, to this connection alone. */
 export function handleOlder(ws: any, frame: J) {
   olderRequests.push(frame);
-  const before = Number(frame.before);
+  const before = frame.before === "" ? Infinity : Number(frame.before);
   const limit = Math.min(100, Math.max(1, Number(frame.limit ?? 50)));
   const held = messages.filter((m) => (m.topic ?? null) === (frame.topic ?? null) && Number(m.id) < before);
   held.sort((a, b) => Number(a.id) - Number(b.id));

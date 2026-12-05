@@ -2701,7 +2701,7 @@ public struct WireOlder: Codable, Equatable, Sendable {
 	/// Absent for the root chat.
 	public let topic: String?
 	/// A message ID: messages ordered before it are read, whether or not the
-	/// server still holds it.
+	/// server still holds it. Empty: the chat's newest.
 	public let before: String
 	/// At most [`MAX_OLDER`]; 50 when absent.
 	public let limit: UInt32?

@@ -2,7 +2,7 @@
 title: "Native app protocol"
 description: "The app messaging transport serves one WebSocket endpoint, /v1, on a loopback address."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/app-protocol.md"
-lastUpdated: 2026-12-04
+lastUpdated: 2026-12-05
 lead: false
 ---
 
@@ -44,9 +44,11 @@ and close. Ten failures in a minute make every new attempt wait. Revoked devices
 are disconnected within seconds.
 
 A `hello` may list `known`, the content keys (`same`) of messages the client
-holds, newest first, at most 10,000: a snapshot then leaves out transcript
-history whose keys it all knows, since the client keeps its own copy. After a
-plugin restart, or a refresh, that is most of a snapshot.
+holds, each as `CONVERSATION/KEY`, where `CONVERSATION` is the chat's `fleet_key`,
+else its id (empty for the root chat), newest first, at most 10,000: a snapshot
+then leaves out transcript history whose keys it all knows in that conversation,
+since the client keeps its own copy; the same text in another chat still comes.
+After a plugin restart, or a refresh, that is most of a snapshot.
 
 The server sends each frame of 2 KiB or more, such as a snapshot or a batch,
 as a binary frame holding that frame's JSON deflated (RFC 1951, no header),
@@ -84,9 +86,10 @@ A snapshot's `older` lists the chats whose older messages the server holds
 past those 20, by topic, `""` for the root chat. `older {request, topic?, before,
 limit?}` reads them: up to `limit` (at most 100, else 50) of the chat's messages
 ordered before message ID `before`, whether the server still holds that one or
-not, as `older_result {request, topic?, before, messages, more}`, oldest first, to
+not, or its newest when `before` is empty, as `older_result {request, topic?, before, messages, more}`, oldest first, to
 that connection alone; `more` says it holds older ones still. A client asks when the
-owner scrolls up past the oldest message it holds, and when a snapshot's oldest
+owner scrolls up past the oldest message it holds, or opens an `older` chat
+holding none of its messages, and when a snapshot's oldest
 message in an `older` chat is newer than the newest it held before: it asks
 before that message until it reaches what it held or `more` is false, so a
 reconnect leaves no gap.
