@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """The voice provider plugin on an owned worker, against stand-ins: a scripted
 hub plugin (serving `voice`), a scripted brain plugin (`fake-brain`), a loopback
-ElevenLabs REST API, and a scripted ElevenLabs upstream client.
+ElevenLabs REST API, a scripted ElevenLabs upstream client, and the real
+Tailscale plugin on the stand-in `tailscale` (tests/stand_in_instances.py).
 
-Checks: the engine is kept to the public URL with privacy on; only the hub is
+Checks: without `public_url`, the provider's `expose_public` is published with
+Funnel and its address read back; the engine is kept to it with privacy on; only the hub is
 offered and starts calls, with a signed URL per call; ElevenLabs' unsigned call
 is refused, a signed one goes live; an owner turn reaches the brain and its words
 come back under the turn's event_id, the hub hearing thinking then not; a newer
@@ -35,12 +37,15 @@ import owned_worker  # noqa: E402,F401  (own terminal; stops this test's process
 from app_transport import Client, wait_for  # noqa: E402
 from fixtures.waiting import free_port  # noqa: E402
 
+HERE = Path(__file__).resolve().parent
 BINARY = build.BIN / 'vendetta'
 PROVIDER = BINARY.parent / 'vendetta-voice-elevenlabs'
+TAILSCALE = BINARY.parent / 'vendetta-tailscale'
 KIND = 'elevenlabs-websocket'
 KEY = 'test-elevenlabs-key'
 UPSTREAM_KEY = hashlib.sha256(KEY.encode()).digest()
-PUBLIC_URL = 'wss://voice.example.invalid:8443/voice'
+# Where the stand-in node's Funnel publishes the provider's path.
+PUBLIC_URL = 'wss://arch.test.ts.net:8443/voice'
 TURN_MS = 1500
 
 # A scripted plugin: serves its methods with `answer`, logs every call it gets,
@@ -271,7 +276,8 @@ class Plugin:
 
 
 def main():
-    assert BINARY.exists() and PROVIDER.exists(), 'Build first: cargo build --profile itest --locked'
+    assert BINARY.exists() and PROVIDER.exists() and TAILSCALE.exists(), \
+        'Build first: cargo build --profile itest --locked'
     with tempfile.TemporaryDirectory(prefix='vt-vp-', dir='/tmp') as temporary:
         root = Path(temporary)
         env = {key: value for key, value in os.environ.items() if not key.startswith(('TMUX', 'VENDETTA'))}
@@ -280,6 +286,11 @@ def main():
             directory.mkdir(mode=0o700)
             env[variable] = str(directory)
         env['VENDETTA_TEST_VOICE_TURN_MS'] = str(TURN_MS)
+        # The stand-in keeps its node in this test's folder.
+        (root / 'bin').mkdir()
+        for program in ('tailscale', 'curl'):
+            (root / 'bin' / program).symlink_to(HERE / 'stand_in_instances.py')
+        env['VENDETTA_INSTANCE_ROOT'] = str(root / 'instances')
         rest = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Rest)
         threading.Thread(target=rest.serve_forever, daemon=True).start()
         listen = free_port()
@@ -292,8 +303,10 @@ def main():
             f'[plugins.terminal-tmux]\nsocket = "{tmux}"\n'
             f'[plugins.voice-elevenlabs]\ncommand = ["{PROVIDER}"]\n'
             f'token = {{ command = ["/bin/sh", "-c", "printf {KEY}"] }}\nvoice = "JBFqnCBsd6RMkjVDRZzb"\n'
-            f'listen = "127.0.0.1:{listen}"\npublic_url = "{PUBLIC_URL}"\n'
+            f'listen = "127.0.0.1:{listen}"\n'
             f'endpoint = "http://127.0.0.1:{rest.server_address[1]}"\n'
+            f'[plugins.tailscale]\ncommand = ["{TAILSCALE}"]\ntailscale = ["{root}/bin/tailscale"]\n'
+            f'curl = "{root}/bin/curl"\npublic = ["voice-elevenlabs"]\n'
             f'[plugins.fake-hub]\ncommand = ["{sys.executable}", "{root / "hub.py"}", "{hub.log}", "{hub.commands}"]\n'
             f'[plugins.fake-brain]\ncommand = ["{sys.executable}", "{root / "brain.py"}", "{brain.log}", '
             f'"{brain.commands}"]\n')
@@ -304,19 +317,19 @@ def main():
         try:
             wait_for(lambda: all(f'{name}=running' in subprocess.run(
                 command + ['status'], env=env, capture_output=True, text=True, timeout=20).stdout
-                for name in ('voice-elevenlabs', 'fake-hub', 'fake-brain')), 'the plugins running', timeout=60)
+                for name in ('voice-elevenlabs', 'fake-hub', 'fake-brain', 'tailscale')), 'the plugins running',
+                timeout=60)
             hub.logged(lambda line: line == 'ready', 'ready')
             brain.logged(lambda line: line == 'ready', 'ready')
 
-            assert hub.run('voice-elevenlabs', 'offer', {}) == {'transports': [KIND]}
-            wait_for(lambda: Rest.engines, 'the engine kept')
-            engine = Rest.engines[0][1]
-            assert engine['speech_engine']['ws_url'] == PUBLIC_URL, engine
-            assert engine['privacy'] == {'record_voice': False, 'retention_days': 0,
-                                         'delete_transcript_and_pii': True, 'delete_audio': True}, engine
-            assert engine['auth'] == {'enable_auth': True} and engine['cascade_timeout_seconds'] == 15, engine
+            # Offered once Funnel publishes its path and the worker has the report.
+            wait_for(lambda: hub.run('voice-elevenlabs', 'offer', {}) == {'transports': [KIND]},
+                     'offered at its public address', timeout=60)
+            logged = [json.loads(line) for line in (root / 'log.jsonl').read_text().splitlines()]
+            assert ['tailscale', 'funnel', '--bg', '--https=8443', '--set-path', '/voice',
+                    f'http://127.0.0.1:{listen}/voice'] in logged, logged
             assert 'refused' in json.dumps(brain.run('voice-elevenlabs', 'offer', {})), 'the brain is not the hub'
-            print('PASS the engine is kept to the public URL, and only the hub is offered')
+            print('PASS its path is published with Funnel, and only the hub is offered')
 
             call = 'c1' * 16
             start = {'call': call, 'brain': 'fake-brain', 'transports': [KIND], 'max_seconds': 600}
@@ -324,13 +337,19 @@ def main():
             started = hub.run('voice-elevenlabs', 'start', start)
             assert started['transport'] == {'kind': KIND, 'url': 'wss://api.elevenlabs.invalid/v1/c?conversation_id=conv_1'}, started
             assert started['expires_ms'] > time.time() * 1000, started
+            engine = Rest.engines[-1][1]
+            assert engine['speech_engine']['ws_url'] == PUBLIC_URL, engine
+            assert engine['privacy'] == {'record_voice': False, 'retention_days': 0,
+                                         'delete_transcript_and_pii': True, 'delete_audio': True}, engine
+            assert engine['auth'] == {'enable_auth': True} and engine['cascade_timeout_seconds'] == 15, engine
             assert ElevenLabs(listen).status == 403
             assert ElevenLabs(listen, token(key=b'x' * 32)).status == 403
             upstream = ElevenLabs(listen, token('conv_1'))
             assert upstream.status == 101
             upstream.send({'type': 'init', 'conversation_id': 'conv_1'})
             assert hub.got('live') == {'call': call}
-            print('PASS the hub starts a call with its signed URL, and only its signed upstream goes live')
+            print('PASS the hub starts a call with its signed URL on an engine kept to the Funnel address, '
+                  'and only its signed upstream goes live')
 
             upstream.turn(1, 'hello')
             assert brain.got('turn') == {'call': call, 'turn': 1, 'kind': 'owner', 'text': 'hello'}
