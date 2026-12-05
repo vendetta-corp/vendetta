@@ -31,8 +31,10 @@ set -u
 # the agents and the desktop beside it and never more than half the cores in all, so a host
 # full of tests stays responsive and a runaway test meets the slice's memory cap instead of the
 # agents. VENDETTA_SLICE=0 runs bare. A check must not leave the slice: Chrome runs without the
-# session bus, over which it would start a systemd scope of its own, and Podman containers name
-# --cgroup-parent=vendetta_tests.slice when VENDETTA_IN_SLICE is set.
+# session bus, over which it would start a systemd scope of its own; `podman` on PATH is
+# tests/fixtures/slice/podman, which starts containers and builds in the slice; micro VMs' units
+# take VENDETTA_TEST_SLICE; units a check starts with systemd-run name --slice; and a libvirt
+# session daemon a check starts stays in its scope, its VMs with it.
 # The host's cores, counted outside the slice, where nproc already reads its quota.
 export VENDETTA_CORES=${VENDETTA_CORES:-$(nproc)}
 if [ -z "${VENDETTA_IN_SLICE:-}" ] && [ "${VENDETTA_SLICE:-1}" != 0 ] && command -v systemd-run >/dev/null \
@@ -50,7 +52,9 @@ MemoryMax=80%"
   VENDETTA_IN_SLICE=1 exec systemd-run --user --scope --quiet --collect --slice=vendetta_tests.slice \
     --setenv=VENDETTA_IN_SLICE=1 "$0" "$@"
 fi
-export VENDETTA_IN_SLICE=1
+export VENDETTA_IN_SLICE=1 VENDETTA_TEST_SLICE=vendetta_tests.slice
+shim=$(cd "$(dirname "$0")" && pwd)/fixtures/slice
+case ":$PATH:" in *":$shim:"*) ;; *) export PATH=$shim:$PATH ;; esac
 # A build takes a quarter of the cores and a Rust test run half, so two builds fit the slice's
 # half of the host without a queue of runnable threads.
 quarter=$(( VENDETTA_CORES / 4 > 0 ? VENDETTA_CORES / 4 : 1 ))
