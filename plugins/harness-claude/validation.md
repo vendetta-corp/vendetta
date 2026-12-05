@@ -2,6 +2,9 @@
 
 The live Claude checks each kind of change runs, beside `AGENTS.md`.
 
+A Mod event or API newer than `install.rs`'s `MINIMUM` raises it, and the sandbox image's
+`CLAUDE_VERSION` with it: Claude refuses a Mod naming an unknown event whole (#237).
+
 
 Claude launch changes also run `python3 tests/claude_trust.py`, which launches real
 Claude Code into fresh folders with an isolated config and synthetic loopback model.

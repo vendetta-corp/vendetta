@@ -21,7 +21,7 @@ Its :term[integration] is not loaded. An agent without one is still found and ti
 
 | Provider | Fix |
 | --- | --- |
-| Claude Code | `vendetta install-claude`, then restart Claude and resume. It needs Claude Code 2.1.296 or newer; `install.sh` skips an older one with a note. |
+| Claude Code | `vendetta install-claude`, then restart Claude and resume. It needs Claude Code 2.1.326 or newer; `install.sh` skips an older one with a note. |
 | Codex | `vendetta install-hooks`, then trust the hooks under `/hooks` in Codex. Without hooks, Codex state falls back to its rollout files. |
 | omp | `vendetta install-omp`, then restart omp and resume. `/reload` does not reload extensions. |
 | OpenCode | `vendetta install-opencode`, then restart OpenCode. |

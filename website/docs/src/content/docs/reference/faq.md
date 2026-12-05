@@ -27,7 +27,7 @@ The web client and the iPhone app connect to your own host. The app port listens
 
 ## Which agents does it work with?
 
-Claude Code 2.1.296 or newer, Codex, omp, OpenCode, and Gemini CLI. What each one gets differs: questions arrive as buttons from Claude Code, omp, and OpenCode, and Gemini CLI is listed but not started by Vendetta. [Providers](/running/requirements/#providers) has the table.
+Claude Code 2.1.326 or newer, Codex, omp, OpenCode, and Gemini CLI. What each one gets differs: questions arrive as buttons from Claude Code, omp, and OpenCode, and Gemini CLI is listed but not started by Vendetta. [Providers](/running/requirements/#providers) has the table.
 
 Vendetta brings no agent of its own. You bring the providers and their logins.
 
