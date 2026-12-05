@@ -9,6 +9,7 @@ const outbound: [string, string, string][] = [
   ["Telegram or Discord bot", "What those chats show. Bot chats are not end-to-end encrypted.", "<code>[plugins.telegram]</code> or <code>[plugins.discord]</code>"],
   ["Voice notes and dictation", "The audio, to the transcription provider you pick. A local command sends nothing.", "<code>[plugins.speech]</code>, its <code>transcription</code> table"],
   ["Replies read aloud", "The reply's text, to the voice provider you pick. A local command or the device's own voice sends nothing.", "<code>[plugins.speech]</code>, its <code>narration</code> table"],
+  ["Voice calls", "Your voice, from the device straight to ElevenLabs, set to keep no audio or transcript. What you say and the agent's context, to the call's model on your Claude login. ElevenLabs calls back at a public path Funnel publishes.", "<code>[plugins.app.voice]</code>, <code>[plugins.voice-elevenlabs]</code>"],
   ["iPhone push", "Alert text, to Apple's push service.", "<code>[plugins.app.apns]</code>"],
   ["Web push", "Alert text, to the browser's push service.", "Push notifications in the web client's Settings"],
   ["ntfy", "Alert text, to the topic you name.", "<code>[plugins.ntfy] url</code>"],

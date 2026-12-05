@@ -1,9 +1,9 @@
 ---
 title: Voice mode and Listen
-description: Have a reply read aloud with Listen, or hold a hands-free conversation with an agent in voice mode, in the web client and the iPhone app.
+description: Have a reply read aloud with Listen, hold a hands-free conversation with an agent in voice mode, or talk its work over in a voice call, in the web client and the iPhone app.
 ---
 
-Two ways to hear your agents in the apps, for anyone using the web client or the iPhone app. **Listen** reads one reply aloud. **Voice mode** is a spoken conversation: you talk, it sends when you pause, reads the reply, and listens again.
+Ways to hear your agents in the apps, for anyone using the web client or the iPhone app. **Listen** reads one reply aloud. **Voice mode** is a spoken conversation: you talk, it sends when you pause, reads the reply, and listens again. Where the admin set up [voice calls](#voice-calls), voice mode on the admin's devices is a real-time call instead.
 
 For :term[voice notes]{id=voice-note}, transcription setup, and :term[dictation] at the desk, see [Voice](/using/voice/).
 
@@ -59,7 +59,7 @@ The admin can have a small model rewrite each reply for the ear before it is rea
 
 ## Voice mode
 
-Voice mode needs [transcription](/using/voice/#transcription) set up on the host; without it, its buttons are not shown. It is an Advanced feature: [Simple](/using/simple-advanced/) keeps voice notes and hides voice mode.
+Voice mode needs [transcription](/using/voice/#transcription) set up on the host, or [voice calls](#voice-calls) for the admin; without either, its buttons are not shown. It is an Advanced feature: [Simple](/using/simple-advanced/) keeps voice notes and hides voice mode.
 
 ### Start it
 
@@ -110,6 +110,28 @@ Answer the card in the chat (or the approval where it is asked). Voice mode stay
 
 If the agent stops or exits without a reply, voice mode goes back to listening.
 
+## Voice calls
+
+A voice call talks an agent's work over with you in real time. The voice knows the agent's recent prompts and replies, its plan, its progress, and its open question, and answers from that. It reads no files. Setup and privacy: [Voice calls](/using/voice/#voice-calls).
+
+It starts from the same buttons as voice mode, and the panel replaces the message box.
+
+| The panel says | What is happening |
+| --- | --- |
+| **Connecting** | The call is starting. Allow the microphone if asked. |
+| **Listening** | Talk any time. While the agent works, ask how it is going. |
+| **Thinking** | It is working out what to say |
+| **Speaking** | It talks. Talk over it to cut in. |
+| **Muted** | It does not hear you. It still speaks. |
+
+- It sends the agent work only when you ask, or when you agree to what it proposed. What it sends shows in the chat labelled **Voice**.
+- While the agent works it tells you how it is going when there is news, and it speaks up when the agent finishes or asks something.
+- "Stop it" stops the agent's turn. Approvals are never given by voice.
+- Say another agent's name, or "Master", or pick one under **Talk To** (iPhone), to talk about that agent.
+- **Mute** stops it hearing you. **End**, the close button, dragging the panel down, or <kbd>Esc</kbd> in the web client ends the call.
+
+In another chat the call shows as a small bar with its state, Mute, and End; tap the name to go back. One call runs at a time, and a dropped connection ends it.
+
 ## Talk to Master
 
 **Talk to Master** starts voice mode with the Master's chat, without leaving the screen you are on.
@@ -131,3 +153,4 @@ It needs transcription, as voice mode does, and is hidden in Simple. See [Master
 | One spoken turn in voice mode | 90 seconds |
 | Quiet before a turn is sent | About 1.4 seconds |
 | A reading for a person through the admin's voice | 40,000 characters, two readings open at once |
+| One voice call | 60 minutes, or the admin's `max_minutes` |
