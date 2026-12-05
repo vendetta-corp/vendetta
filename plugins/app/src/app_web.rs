@@ -27,7 +27,8 @@ const CHUNK: usize = 64 * 1024;
 /// one stylesheet, and a few small files.
 const COMPRESSED: usize = 16;
 
-/// The page's policy; `{workers}` is where the workers it may fall back to go.
+/// The page's policy; `{workers}` is where the workers it may fall back to go. `connect-src`
+/// names ElevenLabs' agent WebSocket, which a voice call streams to.
 const PAGE_POLICY: &str = include_str!("../../../web/policy.txt");
 
 /// The page's policy, letting it reach the coordinator's `workers` and their media,
@@ -515,7 +516,10 @@ mod tests {
     #[test]
     fn the_policy_lets_the_page_reach_each_worker_and_nothing_else() {
         let alone = page_policy(&[]);
-        assert!(alone.contains("connect-src 'self' blob:; "), "{alone}");
+        assert!(
+            alone.contains("connect-src 'self' blob: wss://api.elevenlabs.io; "),
+            "{alone}"
+        );
         assert!(!alone.contains("{workers}"));
         let policy = page_policy(&[
             worker("wss://Desk.tail1.ts.net/v1"),
@@ -525,7 +529,9 @@ mod tests {
         ]);
         let sources = "wss://desk.tail1.ts.net https://desk.tail1.ts.net ws://127.0.0.1:8754 http://127.0.0.1:8754 wss://[::1]:9 https://[::1]:9";
         assert!(
-            policy.contains(&format!("connect-src 'self' blob: {sources}; ")),
+            policy.contains(&format!(
+                "connect-src 'self' blob: wss://api.elevenlabs.io {sources}; "
+            )),
             "{policy}"
         );
         assert!(policy.contains(&format!("img-src 'self' blob: data: {sources}; ")));
