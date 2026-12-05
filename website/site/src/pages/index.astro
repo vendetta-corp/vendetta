@@ -1,21 +1,18 @@
 ---
 import Base from "../layouts/Base.astro";
-import Media from "../components/Media.astro";
 import Section from "../components/Section.astro";
 import Sharing from "../components/Sharing.astro";
 import Tiles from "../components/Tiles.astro";
 import Close from "../components/Close.astro";
+import HeroMap from "../components/HeroMap.astro";
 import Arrow from "../components/Arrow.astro";
-import { hasMedia, mediaReady } from "../lib/media";
+import { hasMedia } from "../lib/media";
 import { TESTFLIGHT_URL, docs } from "../lib/site";
 import { releases } from "../data/changelog";
 
 const page = Astro.url.pathname;
 const tourFilm = hasMedia("tour", page);
 
-// The promo film once it is made; until then the hero loop. Its manifest names what a phone shows in its place.
-const film = mediaReady("promo") ? "promo" : "hero";
-const filmShown = hasMedia(film, page);
 
 const agents = ["Claude Code", "Codex", "omp", "OpenCode", "Gemini CLI"];
 
@@ -55,11 +52,9 @@ const latest = releases.slice(0, 3);
         Free and open source. Linux and macOS. {TESTFLIGHT_URL ? <a class="link" href={TESTFLIGHT_URL}>iPhone app on TestFlight</a> : "iPhone app on TestFlight"}.
       </p>
     </div>
-    {filmShown && (
-      <div class="col wide hero-film rise" style="--i:3">
-        <Media slug={film} mode="loop" eager sizes="(max-width: 1264px) 100vw, 1200px" />
-      </div>
-    )}
+    <div class="col wide hero-film rise" style="--i:3">
+      <HeroMap />
+    </div>
     <div class="col works">
       <p class="small muted" id="works">Works with the agents you already run</p>
       <ul class="ruled short" style="--n:6" aria-labelledby="works">
