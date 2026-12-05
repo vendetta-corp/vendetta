@@ -179,7 +179,10 @@ fn upstream_key_is_the_sha256_of_the_base_key() {
 fn the_engine_keeps_privacy_and_calls_the_public_url() {
     let engine = engine(&settings("http://127.0.0.1:9", "k"), URL);
     assert_eq!(engine["name"], "Vendetta");
-    assert_eq!(engine["speech_engine"]["ws_url"], URL);
+    assert_eq!(
+        engine["speech_engine"],
+        json!({"ws_url": URL, "request_headers": {}})
+    );
     assert_eq!(engine["turn"]["turn_eagerness"], "eager");
     assert_eq!(engine["conversation"]["max_duration_seconds"], 7200);
     let events = engine["conversation"]["client_events"].to_string();
