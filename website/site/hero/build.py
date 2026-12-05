@@ -69,7 +69,7 @@ TIPS = {
     "agent-codex": ["Codex agent", "Followed the same way as Claude Code. It signs in with its worker's own Codex login."],
     "vm": ["VM · provisioned worker", "A full VM a worker makes on its own machine with one command. It joins the coordinator by itself and runs agents and sandboxes."],
     "microvm": ["micro VM · provisioned worker", "Starts in seconds and runs agents. Made and joined the same way, and cheap to throw away."],
-    "sandbox": ["Sandbox", "A project's agents run in a container on a private clone, never your checkout. They reach Claude and git through the proxies, so no token is inside."],
+    "sandbox": ["Sandbox", "A project's agents run on a private clone, never your checkout, in a container, a full VM or a micro VM that boots in about 2 s. They reach Claude and git through the proxies, so no token is inside."],
     "ana": ["Shared with Ana", "Ana works in this sandbox project from her own Vendetta: she reads, prompts, answers and starts its agents. Stopping and deleting stay with you."],
     "boris": ["Shared with Boris", "People you share with get the whole sandbox project. Your machines, your other projects and your credentials stay yours."],
 }

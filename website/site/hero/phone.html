@@ -231,7 +231,7 @@ svg.wires g{transition:opacity .6s}
   <div class="vm" id="vm2" data-tip="vm"><b><span class="d" style="background:var(--live)"></span>VM<span class="tag">provisioned</span></b><span>worker · full Linux</span><div class="vrow"><i class="lg x" data-tip="agent-codex"></i>load tests</div></div>
   <div class="vm" id="vm1" data-tip="microvm"><b><span class="d" style="background:var(--live)"></span>micro VM<span class="tag">provisioned</span></b><span>worker · boots in a second</span><div class="vrow"><i class="lg c" data-tip="agent-claude"></i>fuzz parser</div></div>
   
-  <div id="sb" data-tip="sandbox"><b>atlas-api sandbox</b><span>a project walled off on this worker</span><div class="vrow"><i class="lg c" data-tip="agent-claude"></i>rate limiting</div></div>
+  <div id="sb" data-tip="sandbox"><b>atlas-api sandbox</b><span>container, VM or micro VM</span><div class="vrow"><i class="lg c" data-tip="agent-claude"></i>rate limiting</div></div>
 
   <div class="person" id="p1" data-tip="ana"><span class="av" style="background:var(--ask)">A</span><div>Ana<small>shared</small></div></div>
   <div class="person" id="p2" data-tip="boris"><span class="av" style="background:var(--ready)">B</span><div>Boris<small>shared</small></div></div>
@@ -258,7 +258,7 @@ const scenes = [
   { name: "Schedules", ms: 6200, text: "Schedules start agents on time. Tasks go to the agent you pick." },
   { name: "Changes", ms: 5200, text: "Review an agent's changes, mark a line, and the note goes back to it." },
   { name: "Provisioning", ms: 3400, text: "Make new workers as VMs or micro VMs. Each joins the coordinator." },
-  { name: "Sandboxes", ms: 3400, text: "A sandbox walls a project off on a worker, with its own agents." },
+  { name: "Sandboxes", ms: 3400, text: "A sandbox walls a project off in a container, a VM or a micro VM, with its own agents." },
   { name: "Sharing", ms: 3800, text: "Share a sandbox project with people and work in it together." },
 ];
 const stage = document.getElementById("stage"), bars = document.getElementById("bars"), pulses = document.getElementById("pulses");

@@ -233,7 +233,7 @@ svg.wires g{transition:opacity .6s}
   <div class="vm" id="vm2" data-tip="vm"><b><span class="d" style="background:var(--live)"></span>VM<span class="tag">provisioned</span></b><span>worker · full Linux · 8 GB</span><div class="vrow"><i class="lg x" data-tip="agent-codex"></i>load tests</div></div>
   <div class="vm" id="vm1" data-tip="microvm"><b><span class="d" style="background:var(--live)"></span>micro VM<span class="tag">provisioned</span></b><span>worker · boots in a second</span><div class="vrow"><i class="lg c" data-tip="agent-claude"></i>fuzz the parser</div></div>
   <div class="prov">joins</div>
-  <div id="sb" data-tip="sandbox"><b>atlas-api sandbox</b><span>walled off on this worker</span><div class="vrow"><i class="lg c" data-tip="agent-claude"></i>add rate limiting</div></div>
+  <div id="sb" data-tip="sandbox"><b>atlas-api sandbox</b><span>container, VM or micro VM</span><div class="vrow"><i class="lg c" data-tip="agent-claude"></i>add rate limiting</div></div>
 
   <div class="people">
     <div class="person" data-tip="ana"><span class="av" style="background:var(--ask)">A</span><div>Ana<small>shared</small></div></div>
@@ -254,7 +254,7 @@ const scenes = [
   { name: "Schedules", ms: 6200, text: "Schedules start agents on time, and tasks go to the agent you pick." },
   { name: "Changes", ms: 5000, text: "Review what an agent changed, mark a line, and your note goes back to it." },
   { name: "Provisioning", ms: 3600, text: "Make new workers as VMs or micro VMs on a machine. Each joins the coordinator by itself." },
-  { name: "Sandboxes", ms: 3600, text: "A sandbox walls a project off on a worker, with its own agents." },
+  { name: "Sandboxes", ms: 3600, text: "A sandbox walls a project off in a container, a VM or a micro VM, with its own agents." },
   { name: "Sharing", ms: 4000, text: "Share a sandbox project with people and work in it together." },
 ];
 const stage = document.getElementById("stage"), bars = document.getElementById("bars");
