@@ -1485,6 +1485,60 @@ Readings are their caller's. People use the admin's copy of every method it decl
 `offer` that fills in theirs. Nothing
 is retried, and neither the plugin nor the worker keeps or logs audio or text.
 
+### Voice calls
+
+A [voice call](app-protocol.md#voice-conversation) has three parts, each a service:
+the hub, `voice`, served by the app plugin, holds the call and relays it to the device;
+a provider hears and speaks; a brain decides what is said. `[plugins.app.voice]`'s
+`provider` and `brain` name the provider's and brain's services, and `max_minutes`
+(1–120, 60) bounds a call. Each method takes `callers: ["plugin"]` and checks
+`caller.plugin`: the hub hears only the provider and brain serving the call when it
+started, each for its own methods. `call` is 32 hex characters the hub makes. Errors
+are short codes; no words or audio go in errors or logs.
+
+The hub, `voice`:
+
+| Method | From | Args → result | Deadline |
+|---|---|---|---|
+| `live` | provider | `{call}` → `{}`: the provider's side connected. | 2 s |
+| `phase` | provider | `{call, thinking}` → `{}`: a turn is open and unanswered, or no longer. | 1 s |
+| `event` | provider | `{call, event}` → `{}`: to the device as `voice_provider`; an object of at most 4 KiB. | 1 s |
+| `focus` | brain | `{call, conversation_key}` (null: the Master) → `{topic}`; `no_chat` when no chat shows it. | 2 s |
+| `ended` | provider, brain | `{call, reason}` → `{}`; `reason` `upstream`, `limit`, `hangup`, or `failed`. | 2 s |
+
+Its errors: `unknown_call`, `refused` (not the call's side for that method), `invalid`,
+`too_large`, `no_chat`.
+
+The provider:
+
+| Method | From | Args → result | Deadline |
+|---|---|---|---|
+| `offer` | hub | `{}` → `{transports: [KIND]}`: the transport kinds it serves; none without a public address. | 2 s |
+| `start` | hub | `{call, brain, transports, max_seconds, language?}` → `{transport: {kind, ...}, expires_ms}`: the first kind in the client's order it serves. | 15 s |
+| `client` | hub | `{call, event}` → `{}`: the device's `voice_provider` event. | 1 s |
+| `say` | brain | `{call, turn, text, final?}` → `{}`, `{stale: true}` (a newer turn took over), or `{cut: true}` (the turn's bound closed it). | 1 s |
+| `speak` | brain | `{call}` → `{}`: the brain wants the floor; the provider then calls its `turn` with `kind: "floor"`. | 1 s |
+| `stop` | hub | `{call, reason}` → `{}`. | 2 s |
+
+The brain:
+
+| Method | From | Args → result | Deadline |
+|---|---|---|---|
+| `open` | hub | `{call, provider, conversation_key}` (null: the Master) → `{}` once its model runs. | 10 s |
+| `turn` | provider | `{call, turn, kind: "owner"\|"floor", text}` → `{}` at once; the answer comes as `say` calls ending with `final`. `turn` increases; a new one ends the last. | 1 s |
+| `focus` | hub | `{call, conversation_key}` → `{}`: the owner picked another chat. | 2 s |
+| `close` | hub | `{call}` → `{}`. | 2 s |
+
+A call: the admin's device sends `voice_start`; the hub refuses unless both services
+run and the provider's `offer` shares a kind with the device. A running call ends
+(`replaced`). The hub calls the brain's `open` and the provider's `start` at once;
+either failing ends the call and stops the other. The provider calls `live` once its
+side connects; not by `expires_ms` and 10 s, the call ends. Turns go provider → brain
+`turn` → brain `say` → provider, never through the hub. The call ends on `voice_stop`,
+the device's connection dropping, `max_minutes`, either side's `ended`, or either
+side's service going; the hub tells the device, calls `stop` and `close` on the sides
+that did not end it, and forgets the call.
+
 ### Plugin schedules
 
 A supervised plugin keeps schedules of its own, each id its plugin name, `-`, and more:

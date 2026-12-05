@@ -370,6 +370,8 @@ impl Hub {
         if let Some(call) = guard.as_mut().filter(|call| call.id == id) {
             call.topic = topic;
             call.agent = agent;
+            // Answered with the call's state, changed or not.
+            call.shown = None;
             Self::show(&*self.ports, call);
         }
         Ok(())
