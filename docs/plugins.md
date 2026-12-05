@@ -987,10 +987,13 @@ open transcript (`watch`), whole set each time and again after a restart, and th
 writes the agent's status from the transcript's tail at once, then as it grows. A harness
 that declares `completes` gives `complete_command`: the command that answers one prompt
 headless and prints the answer as plain text as it is written; narration runs it. One
+that declares `talks` gives `talk_command`: a voice call's model process, warm for the
+call, that reads turns and writes text and ends as JSON lines (`wire::TalkCommand`); the
+voice brain runs it. One
 that declares `master` gives `master_command`, its Master launcher (`install::master_command`
 writes it and passes the arguments, and the worker's configured program as
 `VENDETTA_HARNESS_PROGRAM`, a JSON argv the launcher runs in place of its own name;
-`complete_command`'s request carries it as `program` the same way).
+`complete_command`'s and `talk_command`'s requests carry it as `program` the same way).
 A harness whose sub-agents leave records of their own gives `subagents`: those its
 session runs now, read with each progress read (Codex reads its spawned agents' rollouts).
 An extension on the interactive bridge lists them live with its `subagents` option instead.

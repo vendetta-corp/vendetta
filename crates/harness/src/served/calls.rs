@@ -7,7 +7,7 @@ use super::Kit;
 use crate::session::ResumeTarget as Target;
 use crate::wire::{
     Arguments, Choice, CommandList, CommandsRequest, CompleteCommand, CompleteRequest,
-    LaunchRequest, MasterCommand, MasterRequest, ResumeTarget,
+    LaunchRequest, MasterCommand, MasterRequest, ResumeTarget, TalkCommand, TalkRequest,
 };
 use anyhow::{Result, ensure};
 use std::path::Path;
@@ -161,32 +161,56 @@ pub(super) fn complete_command(kit: &Kit, request: &CompleteRequest) -> Result<C
         kit.capabilities.completes,
         "unsupported: {kit} answers no prompt headless"
     );
-    if let Some(effort) = &request.effort {
-        ensure!(
-            matches!(effort.as_str(), "minimal" | "low" | "medium" | "high"),
-            "invalid: an effort is minimal, low, medium, or high"
-        );
-    }
-    if let Some(model) = &request.model {
-        ensure!(crate::valid_model(model), "invalid: a model is one word");
-    }
+    check_choice(request.effort.as_deref(), request.model.as_deref())?;
     let command = kit.complete_command(request)?;
     ensure!(
-        command
-            .argv
-            .first()
-            .is_some_and(|program| !program.is_empty())
-            && command
-                .argv
-                .iter()
-                .chain(&command.env)
-                .all(|part| !part.contains('\0'))
-            && command.env.iter().all(|assignment| assignment
-                .split_once('=')
-                .is_some_and(|(name, _)| !name.is_empty())),
+        valid_command(&command.argv, &command.env),
         "{kit} answered an invalid command"
     );
     Ok(command)
+}
+
+pub(super) fn talk_command(kit: &Kit, request: &TalkRequest) -> Result<TalkCommand> {
+    ensure!(
+        kit.capabilities.talks,
+        "unsupported: {kit} holds no conversation"
+    );
+    ensure!(
+        !request.system.contains('\0'),
+        "invalid: the instructions hold a NUL"
+    );
+    check_choice(request.effort.as_deref(), request.model.as_deref())?;
+    let command = kit.talk_command(request)?;
+    ensure!(
+        valid_command(&command.argv, &command.env),
+        "{kit} answered an invalid command"
+    );
+    Ok(command)
+}
+
+/// A headless command's effort and model, when given.
+fn check_choice(effort: Option<&str>, model: Option<&str>) -> Result<()> {
+    if let Some(effort) = effort {
+        ensure!(
+            matches!(effort, "minimal" | "low" | "medium" | "high"),
+            "invalid: an effort is minimal, low, medium, or high"
+        );
+    }
+    if let Some(model) = model {
+        ensure!(crate::valid_model(model), "invalid: a model is one word");
+    }
+    Ok(())
+}
+
+/// A program to run, no NUL anywhere, and each environment entry `NAME=value`.
+fn valid_command(argv: &[String], env: &[String]) -> bool {
+    argv.first().is_some_and(|program| !program.is_empty())
+        && argv.iter().chain(env).all(|part| !part.contains('\0'))
+        && env.iter().all(|assignment| {
+            assignment
+                .split_once('=')
+                .is_some_and(|(name, _)| !name.is_empty())
+        })
 }
 
 #[cfg(test)]
@@ -210,7 +234,7 @@ mod tests {
             serde_json::from_value(json!({
                 "id": "launched", "name": "Launched",
                 "icon": {"glyph": "L", "fallback": "Launched", "color": "#000000"},
-                "capabilities": ["launch", "names_at_launch", "session_profiles", "changes_model_live", "completes", "master"],
+                "capabilities": ["launch", "names_at_launch", "session_profiles", "changes_model_live", "completes", "talks", "master"],
                 "detect": {"names": ["launched"]},
                 "efforts": ["low", "high"],
             }))
@@ -278,6 +302,16 @@ mod tests {
             Ok(MasterCommand {
                 argv: vec![program.into()],
                 env: vec!["MASTER=1".into()],
+            })
+        }
+        fn talk_command(&self, request: &TalkRequest) -> Result<TalkCommand> {
+            Ok(TalkCommand {
+                argv: vec!["launched".into(), "--talk".into(), request.system.clone()],
+                env: if request.model.is_some() {
+                    vec!["=x".into()]
+                } else {
+                    Vec::new()
+                },
             })
         }
         fn complete_command(&self, request: &CompleteRequest) -> Result<CompleteCommand> {
@@ -514,6 +548,36 @@ mod tests {
                 ..CompleteRequest::default()
             };
             assert!(error(harness.complete_command(&request)).contains("no prompt headless"));
+        });
+    }
+
+    #[test]
+    fn a_harness_that_talks_gives_its_command_and_one_that_does_not_refuses() {
+        dual(&Launched, |harness| {
+            let request = |effort: &str, model: Option<&str>| TalkRequest {
+                system: "Speak briefly.".into(),
+                effort: Some(effort.into()),
+                model: model.map(str::to_owned),
+                ..Default::default()
+            };
+            assert_eq!(
+                harness.talk_command(&request("low", None)).unwrap(),
+                TalkCommand {
+                    argv: vec!["launched".into(), "--talk".into(), "Speak briefly.".into()],
+                    env: Vec::new(),
+                }
+            );
+            assert!(error(harness.talk_command(&request("max", None))).contains("effort"));
+            assert!(error(harness.talk_command(&request("low", Some("-x")))).contains("model"));
+            assert!(
+                error(harness.talk_command(&request("low", Some("small"))))
+                    .contains("invalid command")
+            );
+        });
+        dual(&Observed, |harness| {
+            assert!(
+                error(harness.talk_command(&TalkRequest::default())).contains("no conversation")
+            );
         });
     }
 

@@ -335,6 +335,38 @@ pub struct CompleteCommand {
     pub stdin: Option<String>,
 }
 
+/// A voice call's model process: one process for the call's length, which
+/// `system` instructs.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TalkRequest {
+    pub system: String,
+    /// One of minimal, low, medium, or high; the harness's own default without.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// The program the worker's config runs the harness through, resolved,
+    /// then its leading arguments; empty, the harness's own name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub program: Vec<String>,
+}
+
+/// The command that holds a [`TalkRequest`]'s conversation: its argv and
+/// `NAME=value` environment assignments. It reads one JSON line per turn on
+/// standard input, `{"type":"turn","id":N,"text":"…"}`, and answers each with
+/// `{"type":"text","id":N,"text":"…"}` lines as it writes, then
+/// `{"type":"end","id":N}`. A turn that comes while another is answered ends
+/// that one: its remaining text may be dropped, and its `end` still comes.
+/// History lives in the process alone; it ends when standard input closes.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TalkCommand {
+    pub argv: Vec<String>,
+    #[serde(default)]
+    pub env: Vec<String>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CommandList {

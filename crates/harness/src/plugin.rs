@@ -67,6 +67,8 @@ pub struct Capabilities {
     pub transcript_status: bool,
     /// Answers one prompt headless (`complete_command`).
     pub completes: bool,
+    /// Runs a voice call's model process (`talk_command`).
+    pub talks: bool,
     /// Runs as the Master (`master_command`).
     pub master: bool,
 }
@@ -107,6 +109,7 @@ impl Capabilities {
             idle_bookkeeping: has(Capability::IdleBookkeeping),
             transcript_status: has(Capability::TranscriptStatus),
             completes: has(Capability::Completes),
+            talks: has(Capability::Talks),
             master: has(Capability::Master),
         }
     }
@@ -330,6 +333,16 @@ pub trait Plugin: Send + Sync {
         _request: &crate::wire::CompleteRequest,
     ) -> Result<crate::wire::CompleteCommand> {
         bail!("unsupported: {} answers no prompt headless", self.id())
+    }
+
+    /// The command that runs a voice call's model process, speaking
+    /// the JSON lines [`crate::wire::TalkCommand`] describes, for a harness
+    /// that declares `talks`.
+    fn talk_command(
+        &self,
+        _request: &crate::wire::TalkRequest,
+    ) -> Result<crate::wire::TalkCommand> {
+        bail!("unsupported: {} holds no conversation", self.id())
     }
 
     // Usage.

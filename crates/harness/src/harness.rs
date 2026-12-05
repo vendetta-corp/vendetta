@@ -125,6 +125,13 @@ pub trait Harness: Send + Sync {
         unsupported("complete_command")
     }
 
+    // Capability::Talks
+
+    /// The command that runs a voice call's model process, which the caller runs.
+    fn talk_command(&self, _request: &TalkRequest) -> Result<TalkCommand> {
+        unsupported("talk_command")
+    }
+
     // Capability::Master
 
     /// The command that starts the Master, which the worker launches.

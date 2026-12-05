@@ -245,6 +245,12 @@ impl Harness for Echo {
                 .collect(),
         })
     }
+    fn talk_command(&self, request: &TalkRequest) -> Result<TalkCommand> {
+        Ok(TalkCommand {
+            argv: vec!["talk".into(), request.system.clone()],
+            env: vec!["QUIET=1".into()],
+        })
+    }
     fn complete_command(&self, request: &CompleteRequest) -> Result<CompleteCommand> {
         Ok(CompleteCommand {
             argv: vec!["rewrite".into()]
@@ -463,6 +469,17 @@ fn every_call_answers_over_the_socket_as_in_process() {
                 argv: vec!["rewrite".into(), "small".into(), "low".into()],
                 env: vec!["QUIET=1".into()],
                 stdin: Some(complete.prompt.clone()),
+            }
+        );
+        let talk = TalkRequest {
+            system: "Speak briefly.".into(),
+            ..TalkRequest::default()
+        };
+        assert_eq!(
+            harness.talk_command(&talk).unwrap(),
+            TalkCommand {
+                argv: vec!["talk".into(), "Speak briefly.".into()],
+                env: vec!["QUIET=1".into()],
             }
         );
     }

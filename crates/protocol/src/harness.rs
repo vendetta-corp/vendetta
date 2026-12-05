@@ -177,6 +177,9 @@ pub enum Capability {
     /// It answers one prompt headless, with no session: the app's listening
     /// rewrite runs it.
     Completes,
+    /// It runs a voice call's model process: `talk_command` runs for
+    /// the whole call and answers each turn as it comes.
+    Talks,
     // What the worker reads; on the wire too, and clients ignore them.
     /// It runs as the Master: `master_command` gives the launcher.
     Master,
