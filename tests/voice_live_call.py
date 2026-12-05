@@ -476,36 +476,47 @@ class Upstream:
 class Nudger:
     """The device's transport module's nudges, by its rules: each one the provider sends
     the hub goes upstream as `user_message` once both sides were quiet 0.5 s, no turn is
-    being thought about, and the last turn's answer started (or 6 s passed); held ones
-    older than 30 s are dropped."""
+    being thought about, and the last turn's answer started (or 6 s passed); a
+    `continue` one as soon as the piece before it played; an `unanswered` turn is not
+    waited for. Held ones older than 30 s are dropped."""
 
     def __init__(self, hub, upstream):
         self.hub, self.upstream, self.held, self.sent = hub, upstream, [], []
         self.done = threading.Event()
         threading.Thread(target=self.run, daemon=True).start()
 
-    def answered(self, after, now):
-        return after is None or now - after >= 6 or self.upstream.since(after, 'audio')
+    def answered(self, after, now, entries=()):
+        wall = time.time() - time.monotonic()
+        return (after is None or now - after >= 6 or self.upstream.since(after, 'audio')
+                or any(e.get('got') == 'event' and e['args']['event'].get('kind') == 'unanswered'
+                       and e['at'] - wall >= after for e in entries))
 
     def run(self):
         seen = 0
         while not self.done.is_set():
             entries = self.hub.entries()
             now = time.monotonic()
-            nudges = [e['args']['event']['nonce'] for e in entries
+            nudges = [e['args']['event'] for e in entries
                       if e.get('got') == 'event' and e['args']['event'].get('kind') == 'nudge']
-            self.held += [(nonce, now) for nonce in nudges[seen:]]
+            for e in nudges[seen:]:
+                more = e.get('continue') is True
+                # A held nonce again, marked: it became a continuation.
+                if any(nonce == e['nonce'] for nonce, _, _ in self.held):
+                    self.held = [(n, at, m or (more and n == e['nonce'])) for n, at, m in self.held]
+                else:
+                    self.held.append((e['nonce'], now, more))
             seen = len(nudges)
-            self.held = [(nonce, at) for nonce, at in self.held if now - at <= 30]
+            self.held = [(nonce, at, more) for nonce, at, more in self.held if now - at <= 30]
             phases = [e['args']['thinking'] for e in entries if e.get('got') == 'phase']
+            wait = 0 if self.held and self.held[0][2] else .5
             with self.upstream.lock:
                 spoke = self.upstream.speech_end
                 quiet = (spoke is not None and now - spoke >= .5
-                         and now - self.upstream.playing_until >= .5)
+                         and now - self.upstream.playing_until >= wait)
             last = self.sent[-1][0] if self.sent else None
-            quiet = quiet and (last is None or now - last >= .5)
+            quiet = quiet and (last is None or now - last >= wait)
             if (self.held and quiet and not (phases and phases[-1])
-                    and self.answered(spoke, now) and self.answered(last, now)):
+                    and self.answered(spoke, now, entries) and self.answered(last, now, entries)):
                 nonce = self.held.pop(0)[0]
                 self.upstream.send({'type': 'user_message', 'text': f'\u27e6vt {nonce}\u27e7'})
                 self.sent.append((now, nonce))
@@ -517,17 +528,31 @@ class Nudger:
 def timeline(hub, upstream, nudger, since):
     """The read-out's nudges and turns in order, in seconds from the end of speech."""
     wall = time.time() - time.monotonic()
-    rows = [(e['at'] - wall - since, f"hub {e['got']} {json.dumps(e['args'].get('event') or e['args'].get('thinking'))[:60]}")
+    def what(args):
+        event = args.get('event')
+        if event:
+            return f"{event['kind']} {event.get('nonce', '')[:6]}{' continue' if event.get('continue') else ''}"
+        return json.dumps(args.get('thinking'))
+    rows = [(e['at'] - wall - since, f"hub {e['got']} {what(e['args'])}")
             for e in hub.entries() if e.get('got') in ('event', 'phase')]
     rows += [(t - since, f'client sent nudge {n[:6]}') for t, n in nudger.sent]
     with upstream.lock:
         rows += [(t - since, f'client got {k}') for t, k, _ in upstream.log if k not in ('audio', 'ping', 'vad_score')]
-        firsts = {}
+        firsts, ends = {}, {}
         for at, event_id, audio in upstream.played:
             firsts.setdefault(event_id, at)
-            last = (event_id, at + len(audio) / 32000)
+            ends[event_id] = at + len(audio) / 32000
         rows += [(t - since, f'audio of {e} starts') for e, t in firsts.items()]
-    rows.append((last[1] - since, f'audio of {last[0]} ends'))
+        loud = {}
+        for at, event_id, audio in upstream.played:
+            pcm = array.array('h', audio[:len(audio) // 2 * 2])
+            for n in range(0, len(pcm), 320):
+                part = pcm[n:n + 320]
+                if part and (sum(x * x for x in part) / len(part)) ** .5 >= 200:
+                    loud.setdefault(event_id, [at + n / 16000, 0])[1] = at + (n + len(part)) / 16000
+    rows += [(t - since, f'audio of {e} ends; silent {loud[e][0] - firsts[e]:.2f} s at its start, '
+                         f'{t - loud[e][1]:.2f} s at its end' if e in loud else f'audio of {e} ends')
+             for e, t in ends.items()]
     for at, what in sorted(rows):
         if at >= -1:
             print(f'            {at:7.2f}  {what}')

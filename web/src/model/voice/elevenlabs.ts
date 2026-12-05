@@ -5,7 +5,7 @@ import type { CallView, Transport, TransportEvents, TransportModule } from "./ca
 
 export const KIND = "elevenlabs-websocket";
 
-/** A nudge waits for this much quiet on both sides. */
+/** A nudge waits for this much quiet on both sides; a continuation's only for its piece to end. */
 export const NUDGE_QUIET_MS = 500;
 /** A nudge older than this is dropped. */
 export const NUDGE_MAX_AGE_MS = 30_000;
@@ -61,7 +61,7 @@ export class ElevenLabsTransport implements Transport {
   socket!: Socket;
   /** For tests: the nudges sent, in order. */
   readonly nudged: string[] = [];
-  private nudges: { nonce: string; at: number }[] = [];
+  private nudges: { nonce: string; at: number; continues: boolean }[] = [];
   private playing = false;
   private quietSince?: number;
   /** A turn waits for its answer until then; 0 once it started. */
@@ -102,9 +102,14 @@ export class ElevenLabsTransport implements Transport {
   }
 
   event(event: Record<string, unknown>) {
+    // The last turn closed without a word: no answer to wait for.
+    if (event.kind === "unanswered") return void (this.answerBy = 0);
     if (event.kind !== "nudge" || typeof event.nonce !== "string" || !NONCE.test(event.nonce)) return;
-    if (this.nudges.some((n) => n.nonce === event.nonce)) return;
-    this.nudges.push({ nonce: event.nonce, at: this.now() });
+    const continues = event.continue === true;
+    // A held nonce again, marked: it became a continuation.
+    const held = this.nudges.find((n) => n.nonce === event.nonce);
+    if (held) held.continues ||= continues;
+    else this.nudges.push({ nonce: event.nonce, at: this.now(), continues });
   }
 
   /** Sends a held nudge once both sides were quiet long enough and no turn waits. */
@@ -119,7 +124,8 @@ export class ElevenLabsTransport implements Transport {
       return;
     }
     this.quietSince ??= now;
-    if (!this.nudges.length || now - this.quietSince < NUDGE_QUIET_MS || now < this.answerBy) return;
+    const quiet = this.nudges[0]?.continues ? 0 : NUDGE_QUIET_MS;
+    if (!this.nudges.length || now - this.quietSince < quiet || now < this.answerBy) return;
     const { nonce } = this.nudges.shift()!;
     this.socket.sendUserMessage(nudgeText(nonce));
     this.events.send({ kind: "nudged", nonce });
