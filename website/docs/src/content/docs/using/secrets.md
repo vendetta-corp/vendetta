@@ -2,7 +2,7 @@
 title: "Secrets"
 description: "Agents and Vendetta's own plugins can use passwords and tokens from your password manager."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/secrets.md"
-lastUpdated: 2026-12-03
+lastUpdated: 2026-12-05
 lead: false
 ---
 
