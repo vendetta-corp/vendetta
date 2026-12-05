@@ -133,7 +133,7 @@ fn stand_in() -> (String, Arc<Mutex<State>>) {
             let (status, answer) = if key == "secret-key" {
                 answer(&held, method, target, body)
             } else {
-                (401, json!({"detail": "invalid key"}))
+                (401, json!({"detail": format!("invalid key {key}")}))
             };
             let answer = answer.to_string();
             write!(
@@ -297,6 +297,24 @@ fn refusals_report_status_without_the_key() {
     );
     stop.store(true, Ordering::Release);
     assert!(engine.provision(URL, &stop).is_err());
+}
+
+#[test]
+fn a_refusal_says_why_in_elevenlabs_words() {
+    let said = |detail: Value| refusal(&json!({ "detail": detail }), "sk_key");
+    assert_eq!(
+        said(json!({"status": "invalid_value", "message": "Too long."})).as_deref(),
+        Some("invalid_value: Too long.")
+    );
+    assert_eq!(
+        said(json!([{"loc": ["body", "conversation", "max_duration_seconds"], "msg": "at most 3600"}]))
+            .as_deref(),
+        Some("body.conversation.max_duration_seconds at most 3600")
+    );
+    assert_eq!(said(json!("two\nlines")).as_deref(), Some("two lines"));
+    assert_eq!(said(json!("bad key sk_key")), None);
+    assert_eq!(said(json!(3)), None);
+    assert_eq!(said(json!("x".repeat(400))).unwrap().len(), 300);
 }
 
 #[test]
