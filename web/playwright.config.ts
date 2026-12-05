@@ -27,7 +27,8 @@ export default defineConfig({
   timeout: 30_000,
   fullyParallel: false,
   workers: 1,
-  reporter: [["list"]],
+  // scripts/e2e.ts sets E2E_COUNT to learn how many tests each shard has.
+  reporter: process.env.E2E_COUNT ? [["list"], ["./scripts/count-reporter.ts"]] : [["list"]],
   use: {
     baseURL: `http://localhost:${web}/`,
     viewport: { width: 1600, height: 1000 },
