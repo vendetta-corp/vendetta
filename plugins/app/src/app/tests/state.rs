@@ -165,14 +165,29 @@ fn a_snapshot_leaves_out_history_the_device_already_holds() {
     assert_eq!(texts(&HashSet::new()), ["Fix it", "Fixed", "Live reply"]);
     // The device holds "Fixed" and "Live reply": only history it lacks comes,
     // and live messages always do.
-    let held: HashSet<String> = state
-        .messages
-        .values()
-        .flatten()
-        .filter(|message| message.text != "Fix it")
-        .flat_map(|message| message.same.clone())
-        .collect();
-    assert_eq!(texts(&held), ["Fix it", "Live reply"]);
+    let held_in = |conversation: &str| -> HashSet<String> {
+        state
+            .messages
+            .values()
+            .flatten()
+            .filter(|message| message.text != "Fix it")
+            .flat_map(|message| {
+                message
+                    .same
+                    .iter()
+                    .map(|key| wire::known_key(conversation, key))
+            })
+            .collect()
+    };
+    assert_eq!(
+        texts(&held_in(destination.thread.as_deref().unwrap())),
+        ["Fix it", "Live reply"]
+    );
+    // The same text held in another chat is not this chat's: it all comes.
+    assert_eq!(
+        texts(&held_in("another")),
+        ["Fix it", "Fixed", "Live reply"]
+    );
 }
 
 #[test]

@@ -357,7 +357,7 @@ struct CommandAgentSheet: View {
 
     var body: some View {
         NavigationStack {
-            ChatView(topic: topic)
+            ChatView(topic: topic).id(topic)
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
                         CommandLink(title: "Done", id: "command-sheet-done", weight: .semibold) { command.look(at: nil) }

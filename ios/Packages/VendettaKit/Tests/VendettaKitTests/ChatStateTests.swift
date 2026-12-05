@@ -37,8 +37,8 @@ final class ChatStateTests: XCTestCase {
         new.same = ["b", "c"]
         state.upsert(old)
         state.upsert(new)
-        XCTAssertEqual(state.knownKeys(), ["b", "c", "a"])
-        XCTAssertEqual(state.knownKeys(limit: 2), ["b", "c"])
+        XCTAssertEqual(state.knownKeys(), ["u/b", "u/c", "t/a"])
+        XCTAssertEqual(state.knownKeys(limit: 2), ["u/b", "u/c"])
     }
 
     /// Known keys come out as sorting every held message newest first gave
@@ -56,16 +56,18 @@ final class ChatStateTests: XCTestCase {
             message.same = next() % 4 == 0 ? nil : (0..<(1 + next() % 3)).map { "k\(index)-\($0)" }
             state.upsert(message)
         }
+        // Each key with its chat: these chats have no fleet_key.
+        func held(_ message: Message) -> [String] { (message.same ?? []).map { "\(message.topic!)/\($0)" } }
         func reference(limit: Int) -> [String] {
             var keys: [String] = []
             for message in state.messages.values.joined().sorted(by: { $0.ts > $1.ts }) {
-                keys += message.same ?? []
+                keys += held(message)
                 if keys.count >= limit { break }
             }
             return Array(keys.prefix(limit))
         }
         let times = Dictionary(
-            state.messages.values.joined().flatMap { message in (message.same ?? []).map { ($0, message.ts) } },
+            state.messages.values.joined().flatMap { message in held(message).map { ($0, message.ts) } },
             uniquingKeysWith: { $1 })
         for limit in [1, 10, 999, 1000, 100_000] {
             let keys = state.knownKeys(limit: limit), expected = reference(limit: limit)

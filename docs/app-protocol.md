@@ -36,9 +36,11 @@ and close. Ten failures in a minute make every new attempt wait. Revoked devices
 are disconnected within seconds.
 
 A `hello` may list `known`, the content keys (`same`) of messages the client
-holds, newest first, at most 10,000: a snapshot then leaves out transcript
-history whose keys it all knows, since the client keeps its own copy. After a
-plugin restart, or a refresh, that is most of a snapshot.
+holds, each as `CONVERSATION/KEY`, where `CONVERSATION` is the chat's `fleet_key`,
+else its id (empty for the root chat), newest first, at most 10,000: a snapshot
+then leaves out transcript history whose keys it all knows in that conversation,
+since the client keeps its own copy; the same text in another chat still comes.
+After a plugin restart, or a refresh, that is most of a snapshot.
 
 The server sends each frame of 2 KiB or more, such as a snapshot or a batch,
 as a binary frame holding that frame's JSON deflated (RFC 1951, no header),
