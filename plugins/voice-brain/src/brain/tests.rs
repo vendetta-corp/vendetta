@@ -435,6 +435,46 @@ fn a_cut_answer_keeps_its_rest_for_a_continue_floor() {
 }
 
 #[test]
+fn near_the_providers_bound_a_turn_ends_at_a_sentence_and_its_rest_continues() {
+    let test = Test::new();
+    test.answer(1, &[]);
+    let args = json!({"call": CALL, "turn": 1, "kind": "owner", "text": "Read it all.",
+                      "max_ms": 2000});
+    test.handle("turn", args, "voice-elevenlabs").unwrap();
+    let (id, _) = test.last_turn();
+    // Far from the bound, words go as they are written.
+    test.line(Line::Text(id, "One, half".into()));
+    wait(|| {
+        test.stand
+            .called("prov.say")
+            .iter()
+            .any(|say| say["text"] == "One, half")
+    });
+    // Near it, only whole sentences, and the turn ends at the last.
+    std::thread::sleep(Duration::from_millis(1100));
+    test.line(Line::Text(id, " done. Two".into()));
+    let (text, _) = test.said(1);
+    assert_eq!(text, "One, half done.");
+    test.answer(id, &[" more."]);
+    wait(|| {
+        !test.stand.called("prov.speak").is_empty() || {
+            test.brain.tick();
+            false
+        }
+    });
+    test.floor(2);
+    assert_eq!(test.said(2).0, "Two more.");
+    assert!(
+        test.handle(
+            "turn",
+            json!({"call": CALL, "turn": 3, "kind": "owner", "text": "Hi", "max_ms": 0}),
+            "voice-elevenlabs",
+        )
+        .is_err()
+    );
+}
+
+#[test]
 fn a_failed_action_waits_for_the_floor() {
     let test = Test::new();
     test.answer(1, &[]);

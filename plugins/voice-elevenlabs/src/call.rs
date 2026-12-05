@@ -22,10 +22,14 @@ fn turn_limit() -> Duration {
         .and_then(|millis| millis.parse().ok())
         .map_or(Duration::from_secs(40), Duration::from_millis)
 }
-/// How long a nudge waits for its turn before it is asked again.
+/// How long a nudge waits for its turn before it is asked again: the
+/// client drops one it held this long.
 const NUDGE_WAIT: Duration = Duration::from_secs(30);
-/// Asks of one nudge before it is dropped.
+/// Asks of one nudge the client sent before it is dropped; one it holds,
+/// for a long answer playing, is asked again until its turn comes.
 const NUDGES: u32 = 3;
+/// The nonces of one nudge kept: any of them is its turn.
+const NONCES: usize = 4;
 /// A close of ElevenLabs' side this near the call's longest is its limit.
 const LIMIT_NEAR: Duration = Duration::from_secs(10);
 
@@ -59,7 +63,8 @@ struct Open {
 
 /// The nudge out for the brain's floor.
 struct Nudge {
-    nonce: String,
+    /// Its asks' nonces, the newest last.
+    nonces: Vec<String>,
     asked: Instant,
     /// When the client said it sent it.
     nudged: Option<Instant>,
@@ -202,7 +207,7 @@ impl Call {
                 if state
                     .nudge
                     .as_ref()
-                    .is_some_and(|nudge| nudge.nonce == nonce) =>
+                    .is_some_and(|nudge| nudge.nonces.contains(&nonce)) =>
             {
                 state.nudge = None;
                 Some("floor")
@@ -230,10 +235,12 @@ impl Call {
             self.post_hub("phase", json!({"thinking": thinking}));
         }
         let text = if thinking { text } else { "" };
+        let max_ms = turn_limit().as_millis() as u64;
         self.worker.post(
             &self.brain,
             "turn",
-            json!({"call": self.id, "turn": event_id, "kind": kind, "text": text}),
+            json!({"call": self.id, "turn": event_id, "kind": kind, "text": text,
+                   "max_ms": max_ms}),
         );
     }
 
@@ -283,7 +290,7 @@ impl Call {
         }
         let nonce = random_hex();
         state.nudge = Some(Nudge {
-            nonce: nonce.clone(),
+            nonces: vec![nonce.clone()],
             asked: now,
             nudged: None,
             asks: 1,
@@ -298,11 +305,12 @@ impl Call {
             return;
         }
         let mut state = self.lock();
-        if let Some(nudge) = state
-            .nudge
-            .as_mut()
-            .filter(|nudge| event["nonce"] == nudge.nonce.as_str())
-        {
+        if let Some(nudge) = state.nudge.as_mut().filter(|nudge| {
+            nudge
+                .nonces
+                .iter()
+                .any(|sent| event["nonce"] == sent.as_str())
+        }) {
             nudge.nudged = Some(now);
         }
     }
@@ -332,12 +340,18 @@ impl Call {
         if let Some(nudge) = state.nudge.as_mut()
             && now.duration_since(nudge.nudged.unwrap_or(nudge.asked)) >= NUDGE_WAIT
         {
-            if nudge.asks < NUDGES {
-                nudge.asks += 1;
-                nudge.nonce = random_hex();
+            if nudge.nudged.is_none() || nudge.asks < NUDGES {
+                if nudge.nudged.is_some() {
+                    nudge.asks += 1;
+                }
+                let nonce = random_hex();
+                if nudge.nonces.len() == NONCES {
+                    nudge.nonces.remove(0);
+                }
+                nudge.nonces.push(nonce.clone());
                 nudge.asked = now;
                 nudge.nudged = None;
-                asked = Some(nudge.nonce.clone());
+                asked = Some(nonce);
             } else {
                 state.nudge = None;
             }
