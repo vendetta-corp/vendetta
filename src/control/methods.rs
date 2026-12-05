@@ -377,15 +377,49 @@ const BRIEF_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long `create_agent` waits for a new agent to take its first message
 /// before it holds it (`VENDETTA_TEST_FIRST_PROMPT_MS`).
 const FIRST_PROMPT_WAIT: Duration = Duration::from_secs(30);
-/// How often a held first message's agent is looked at.
-const HELD_FIRST_CHECK: Duration = Duration::from_secs(1);
+/// How often a held first message's or brief's agent is looked at.
+const HELD_CHECK: Duration = Duration::from_secs(1);
 
-/// What became of a new agent's first message at its launch.
-pub(super) enum FirstPrompt {
+/// What became of a new agent's first message, or a new manager's brief,
+/// at its launch.
+pub(super) enum Handoff {
     Sent,
     /// Still starting: held, and sent once it takes input.
     Held,
     NotSent(String),
+}
+
+/// Ends a hold in `held.json` when its thread ends, however it ends.
+struct Ended(u64);
+
+impl Drop for Ended {
+    fn drop(&mut self) {
+        crate::agents::held::end(self.0);
+    }
+}
+
+/// A new manager's brief, held until it takes input.
+struct HeldBrief {
+    /// Its process key, which tells whether it still runs.
+    started: String,
+    /// Its team's key: the process key, then the conversation's.
+    key: String,
+    /// Its server key and pane.
+    at: (String, String),
+    project: String,
+    members: Vec<String>,
+    task: Option<String>,
+}
+
+/// A launch's server key and pane, where its agent is listed.
+fn launch_pane(receipt: &crate::terminals::terminal::LaunchReceipt) -> (String, String) {
+    let location = receipt.location();
+    let pane = location
+        .target
+        .rsplit_once('.')
+        .map(|(_, pane)| pane.to_owned())
+        .unwrap_or_default();
+    (location.server.clone(), pane)
 }
 
 /// Each conversation as a manager's brief lists it, from `list_agents` and
@@ -1391,17 +1425,11 @@ impl Control {
     /// last key and why not, after `wait`. `who` names it in reasons.
     fn await_input(
         &mut self,
-        receipt: &crate::terminals::terminal::LaunchReceipt,
+        (server, pane): (&str, &str),
         started: &str,
         who: &str,
         wait: Duration,
     ) -> (String, std::result::Result<String, String>) {
-        let location = receipt.location();
-        let pane = location
-            .target
-            .rsplit_once('.')
-            .map(|(_, pane)| pane.to_owned())
-            .unwrap_or_default();
         let deadline = Instant::now() + wait;
         let mut key = started.to_owned();
         let mut reason = format!("The {who} did not start in time");
@@ -1413,10 +1441,7 @@ impl Control {
                     listing["agents"]
                         .as_array()?
                         .iter()
-                        .find(|agent| {
-                            agent["pane"] == pane.as_str()
-                                && agent["server_key"] == location.server.as_str()
-                        })
+                        .find(|agent| agent["pane"] == pane && agent["server_key"] == server)
                         .cloned()
                 });
             if let Some(agent) = found {
@@ -1460,8 +1485,10 @@ impl Control {
     }
 
     /// Waits for a manager it just launched to take input, then sends its
-    /// brief once. Its conversation key, and whether it took the brief or
-    /// why not; the team follows the agent the pane shows.
+    /// brief once. One still starting when the wait ends, its process
+    /// running, has it held and sent once it takes input (`hold_brief`).
+    /// Its conversation key, and what became of the brief; the team follows
+    /// the agent the pane shows.
     fn brief_manager(
         &mut self,
         receipt: &crate::terminals::terminal::LaunchReceipt,
@@ -1469,12 +1496,44 @@ impl Control {
         project: &str,
         members: &[String],
         task: Option<&str>,
-    ) -> (String, std::result::Result<(), String>) {
-        let (key, ready) = self.await_input(receipt, started, "manager", BRIEF_TIMEOUT);
+    ) -> (String, Handoff) {
+        let (server, pane) = launch_pane(receipt);
+        let wait = crate::worker::timer("BRIEF", BRIEF_TIMEOUT);
+        let (key, ready) = self.await_input((&server, &pane), started, "manager", wait);
         if let Err(reason) = ready {
-            return (key, Err(format!("{reason}; no brief was sent")));
+            if process_gone(started).is_ok_and(|(gone, _)| !gone) {
+                let brief = HeldBrief {
+                    started: started.to_owned(),
+                    key: key.clone(),
+                    at: (server, pane),
+                    project: project.to_owned(),
+                    members: members.to_vec(),
+                    task: task.map(str::to_owned),
+                };
+                self.hold_brief(brief);
+                return (key, Handoff::Held);
+            }
+            return (
+                key,
+                Handoff::NotSent(format!("{reason}; no brief was sent")),
+            );
         }
-        let above = self.above(&key);
+        match self.send_brief(&key, project, members, task) {
+            Ok(()) => (key, Handoff::Sent),
+            Err(why) => (key, Handoff::NotSent(why)),
+        }
+    }
+
+    /// A new manager's brief as its team stands now, sent once; marked
+    /// briefed once it went.
+    fn send_brief(
+        &mut self,
+        key: &str,
+        project: &str,
+        members: &[String],
+        task: Option<&str>,
+    ) -> std::result::Result<(), String> {
+        let above = self.above(key);
         let brief = self.listed(members).map(|listed| {
             crate::agents::teams::brief(
                 project,
@@ -1487,17 +1546,65 @@ impl Control {
         });
         let told = brief
             .map_err(|error| format!("{error:#}"))
-            .and_then(|brief| self.brief(&key, &brief, task).map_or(Ok(()), Err));
+            .and_then(|brief| self.brief(key, &brief, task).map_or(Ok(()), Err));
         if told.is_ok() {
             // With no request, the owner's first prompt names it.
             let unnamed = task.is_none_or(|task| task.trim().is_empty());
             let _ = crate::agents::teams::update(|teams| {
-                teams.mark_briefed(&key);
-                teams.set_unnamed(&key, unnamed);
+                teams.mark_briefed(key);
+                teams.set_unnamed(key, unnamed);
                 Ok(())
             });
         }
-        (key, told)
+        told
+    }
+
+    /// Sends a new manager its brief once it takes input, on a thread of its
+    /// own, as `create_agent` returns: held in memory while its process
+    /// runs, the team followed to the conversation the pane shows, the brief
+    /// written as the team stands when it goes. One that exits first, or
+    /// refuses it, gets a note saying it was not sent.
+    fn hold_brief(&mut self, mut brief: HeldBrief) {
+        let terminals = self.terminals.clone();
+        let hold = crate::agents::held::begin(crate::agents::held::Kind::Brief, &brief.key);
+        let spawned = thread::Builder::new()
+            .name("held-brief".into())
+            .spawn(move || {
+                let _ended = Ended(hold);
+                let mut control = Control::new(terminals);
+                let why = loop {
+                    if process_gone(&brief.started).is_ok_and(|(gone, _)| gone) {
+                        break "The manager exited before it took input".to_owned();
+                    }
+                    let at = (brief.at.0.as_str(), brief.at.1.as_str());
+                    let (key, ready) =
+                        control.await_input(at, &brief.key, "manager", Duration::ZERO);
+                    crate::agents::held::rekey(hold, &key);
+                    brief.key = key;
+                    if ready.is_err() {
+                        thread::sleep(HELD_CHECK);
+                        continue;
+                    }
+                    match control.send_brief(
+                        &brief.key,
+                        &brief.project,
+                        &brief.members,
+                        brief.task.as_deref(),
+                    ) {
+                        Ok(()) => return,
+                        Err(why) => break why,
+                    }
+                };
+                eprintln!("A new manager's brief was not sent: {why}");
+                crate::agents::annotations::worker_note(
+                    &brief.key,
+                    &format!("Its brief was not sent: {why}"),
+                );
+            });
+        if let Err(error) = spawned {
+            crate::agents::held::end(hold);
+            eprintln!("A new manager's brief was not held: {error}");
+        }
     }
 
     /// Waits for an agent it just launched to take input, then sends it the
@@ -1512,30 +1619,26 @@ impl Control {
         prompt: &str,
         provider: &str,
         images: Vec<vendetta_media::Image>,
-    ) -> (String, FirstPrompt) {
+    ) -> (String, Handoff) {
         let wait = crate::worker::timer("FIRST_PROMPT", FIRST_PROMPT_WAIT);
-        let (key, ready) = self.await_input(receipt, started, "agent", wait);
+        let (server, pane) = launch_pane(receipt);
+        let (key, ready) = self.await_input((&server, &pane), started, "agent", wait);
         let id = match ready {
             Ok(id) => id,
             Err(reason) => {
                 if process_gone(started).is_ok_and(|(gone, _)| !gone) {
-                    let location = receipt.location();
-                    let pane = location
-                        .target
-                        .rsplit_once('.')
-                        .map(|(_, pane)| (location.server.clone(), pane.to_owned()));
-                    self.hold_first(started, pane, prompt, images);
-                    return (key, FirstPrompt::Held);
+                    self.hold_first(started, Some((server, pane)), prompt, images);
+                    return (key, Handoff::Held);
                 }
                 return (
                     key,
-                    FirstPrompt::NotSent(format!("{reason}; the first message was not sent")),
+                    Handoff::NotSent(format!("{reason}; the first message was not sent")),
                 );
             }
         };
         match self.send_first(&id, prompt, provider, &images) {
-            Ok(()) => (key, FirstPrompt::Sent),
-            Err(reason) => (key, FirstPrompt::NotSent(reason)),
+            Ok(()) => (key, Handoff::Sent),
+            Err(reason) => (key, Handoff::NotSent(reason)),
         }
     }
 
@@ -1556,9 +1659,11 @@ impl Control {
         let terminals = self.terminals.clone();
         let key = started.to_owned();
         let prompt = prompt.to_owned();
+        let hold = crate::agents::held::begin(crate::agents::held::Kind::Prompt, &key);
         let spawned = thread::Builder::new()
             .name("first-prompt".into())
             .spawn(move || {
+                let _ended = Ended(hold);
                 let mut control = Control::new(terminals).local_only();
                 control.sending_as = Some(origin);
                 let pane = pane
@@ -1567,10 +1672,13 @@ impl Control {
                 loop {
                     let delivered =
                         control.deliver_first(&key, pane, Some(&prompt), &images, Duration::ZERO);
+                    if let Some(conversation) = &delivered.conversation_key {
+                        crate::agents::held::rekey(hold, conversation);
+                    }
                     let why = match delivered.outcome {
                         FirstOutcome::Sent | FirstOutcome::Ready => return,
                         FirstOutcome::Waiting | FirstOutcome::NeedsYou => {
-                            thread::sleep(HELD_FIRST_CHECK);
+                            thread::sleep(HELD_CHECK);
                             continue;
                         }
                         FirstOutcome::Refused | FirstOutcome::Gone => delivered
@@ -1587,6 +1695,7 @@ impl Control {
                 }
             });
         if let Err(error) = spawned {
+            crate::agents::held::end(hold);
             eprintln!("A new agent's first message was not held: {error}");
         }
     }
