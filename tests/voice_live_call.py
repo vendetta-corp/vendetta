@@ -474,32 +474,39 @@ class Upstream:
 
 
 class Nudger:
-    """The device's transport module's nudges: each one the provider sends the hub goes
-    upstream as `user_message` once both sides were quiet 0.5 s and no owner turn waits."""
+    """The device's transport module's nudges, by its rules: each one the provider sends
+    the hub goes upstream as `user_message` once both sides were quiet 0.5 s, no turn is
+    being thought about, and the last turn's answer started (or 6 s passed); held ones
+    older than 30 s are dropped."""
 
     def __init__(self, hub, upstream):
         self.hub, self.upstream, self.held, self.sent = hub, upstream, [], []
         self.done = threading.Event()
         threading.Thread(target=self.run, daemon=True).start()
 
+    def answered(self, after, now):
+        return after is None or now - after >= 6 or self.upstream.since(after, 'audio')
+
     def run(self):
         seen = 0
         while not self.done.is_set():
             entries = self.hub.entries()
+            now = time.monotonic()
             nudges = [e['args']['event']['nonce'] for e in entries
                       if e.get('got') == 'event' and e['args']['event'].get('kind') == 'nudge']
-            self.held += nudges[seen:]
+            self.held += [(nonce, now) for nonce in nudges[seen:]]
             seen = len(nudges)
+            self.held = [(nonce, at) for nonce, at in self.held if now - at <= 30]
             phases = [e['args']['thinking'] for e in entries if e.get('got') == 'phase']
-            now = time.monotonic()
             with self.upstream.lock:
                 spoke = self.upstream.speech_end
                 quiet = (spoke is not None and now - spoke >= .5
                          and now - self.upstream.playing_until >= .5)
-            # The owner's turn waits up to 6 s for its answer to start: a nudge would take its place.
-            waiting = quiet and now - spoke < 6 and not self.upstream.since(spoke, 'audio')
-            if self.held and quiet and not waiting and not (phases and phases[-1]):
-                nonce = self.held.pop(0)
+            last = self.sent[-1][0] if self.sent else None
+            quiet = quiet and (last is None or now - last >= .5)
+            if (self.held and quiet and not (phases and phases[-1])
+                    and self.answered(spoke, now) and self.answered(last, now)):
+                nonce = self.held.pop(0)[0]
                 self.upstream.send({'type': 'user_message', 'text': f'\u27e6vt {nonce}\u27e7'})
                 self.sent.append((now, nonce))
                 self.hub.call('voice-elevenlabs', 'client',
@@ -829,6 +836,8 @@ def call(rpc, hub, speeches, screen, dry):
             seconds, words = upstream.answered(spoke)
             times.append(seconds)
             print(f'{seconds:6.2f} s  {label}: {TURNS[label]!r}\n          {words[:160]!r}')
+            if os.environ.get('VOICE_LIVE_TIMELINE'):
+                timeline(hub, upstream, nudger, spoke)
 
         nudger = Nudger(hub, upstream)
         spoke = upstream.say(speeches['read'])
