@@ -7,6 +7,10 @@
 //! whose last line is `{"session": ID, "state": STATE}`: `watch` writes it at
 //! once and follows it, and each call it takes is appended to `REPORT` too.
 //!
+//! With `HARNESS_ECHO_TALK`, a JSON argv, it also declares `talks` and
+//! answers `talk_command` with that argv, the request's model and effort
+//! in its environment (`ECHO_TALK_MODEL`, `ECHO_TALK_EFFORT`).
+//!
 //! harness-echo ID NAMES REPORT
 
 use anyhow::{Context, Result, bail};
@@ -20,7 +24,7 @@ use std::{
 use vendetta_harness::{
     CONTRACT, Harness,
     status::HookRecord,
-    wire::{Hello, Watched},
+    wire::{Hello, TalkCommand, TalkRequest, Watched},
 };
 use vendetta_protocol::{ProviderId, State};
 
@@ -98,6 +102,21 @@ impl Harness for Echo {
         })
     }
 
+    fn talk_command(&self, request: &TalkRequest) -> Result<TalkCommand> {
+        let argv = std::env::var("HARNESS_ECHO_TALK").context("no talk command")?;
+        report(&self.report, &format!("{} call talk_command", self.id));
+        Ok(TalkCommand {
+            argv: serde_json::from_str(&argv)?,
+            env: vec![
+                format!("ECHO_TALK_MODEL={}", request.model.as_deref().unwrap_or("")),
+                format!(
+                    "ECHO_TALK_EFFORT={}",
+                    request.effort.as_deref().unwrap_or("")
+                ),
+            ],
+        })
+    }
+
     fn watch(&self, agents: &[Watched]) -> Result<()> {
         report(
             &self.report,
@@ -122,11 +141,15 @@ fn main() -> Result<()> {
     // The worker is the control socket's server: the one client the harness answers.
     let (worker, _) = vendetta_protocol::process::peer(&stream)?;
     let client = vendetta_protocol::Client::over(stream, "harness-echo")?;
+    let mut capabilities = vec!["transcript_status"];
+    if std::env::var_os("HARNESS_ECHO_TALK").is_some() {
+        capabilities.push("talks");
+    }
     let declaration = serde_json::json!({
         "id": id,
         "name": format!("Echo {id}"),
         "icon": {"glyph": "E", "fallback": "Echo", "color": "#336699"},
-        "capabilities": ["transcript_status"],
+        "capabilities": capabilities,
         "detect": {"names": names.split(',').collect::<Vec<_>>()},
         "open_transcript_prefix": "echo-",
     });
