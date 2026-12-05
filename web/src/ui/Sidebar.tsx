@@ -15,7 +15,7 @@ import { countIn, overdue } from "../kit/tasks";
 import { between, foldTeams, inTeams } from "../kit/teams";
 import { relative } from "../kit/time";
 import { readLocal, writeLocal } from "../model/storage";
-import { routePath, store, useApp, useVersion } from "../model/store";
+import { routePath, store, useApp, useVersion, voiceModeOn } from "../model/store";
 import { ConnectionBanner } from "./Bars";
 import { Button, type Confirmation, ConfirmDialog, Empty, Menu, SandboxMark, Segmented, TeamTags, SkeletonRows, UnreadBadge, cx, separator, useMenu, StateGlyph, TintedStatus, UnreadDot, ProjectBar, ProjectTile, projectColorItem, useBoardColors, useColorTarget, useDark, useProjectColor, WorkerMark } from "./common";
 import { usePhone } from "./viewport";
@@ -828,6 +828,7 @@ export function Sidebar() {
   const simple = useApp((s) => s.simple);
   const dockExtra = useDockExtra(!!personalHub, simple);
   const voiceOn = useApp((s) => s.state.transcription);
+  const talkOn = useApp(voiceModeOn);
   const people = usePeopleShown();
   // Projects' colours: read once online, and again when a listed project has none yet.
   const colors = useBoardColors();
@@ -968,7 +969,7 @@ export function Sidebar() {
     },
     !simple,
   );
-  useShortcut("talkToMaster", () => store.startVoiceMode(store.masterTopic), !!voiceOn && !simple);
+  useShortcut("talkToMaster", () => store.startVoiceMode(store.masterTopic), talkOn && !simple);
   useShortcut("command", () => store.enterCommand(), !!voiceOn);
   const nav = useSlot("nav");
   const home = useHome();
@@ -992,7 +993,7 @@ export function Sidebar() {
               <Button variant="ghost" label="Command" icon={<Headset size={16} />} onClick={() => store.enterCommand()} />
             </Hinted>
           )}
-          {voiceOn && !simple && (
+          {talkOn && !simple && (
             <Hinted action="talkToMaster">
               <Button variant="ghost" label="Talk to Master" icon={<AudioLines size={16} />} onClick={() => store.startVoiceMode(store.masterTopic)} />
             </Hinted>

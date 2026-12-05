@@ -5077,6 +5077,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "vendetta-voice-brain"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+ "vendetta-kit",
+ "vendetta-protocol",
+ "vendetta-ui-common",
+]
+
+[[package]]
+name = "vendetta-voice-elevenlabs"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "ring",
+ "serde",
+ "serde_json",
+ "sha2",
+ "toml 0.9.12+spec-1.1.0",
+ "tungstenite",
+ "ureq",
+ "vendetta-credentials",
+ "vendetta-protocol",
+ "vendetta-ui-common",
+]
+
+[[package]]
 name = "vendetta-webhooks"
 version = "0.1.0"
 dependencies = [

@@ -105,6 +105,33 @@ effort = "low"        # minimal | low | medium | high
 # timeout_seconds = 30  # 5–120
 ```
 
+## Conversation
+
+### ElevenLabs
+
+`voice-elevenlabs` carries the call's audio through an ElevenLabs Speech Engine named
+"Vendetta" on your account, which it creates and keeps to these settings. ElevenLabs
+calls back over a WebSocket for each turn; only calls signed with your key, for a
+conversation minted here, are taken. The engine records no voice and keeps no
+transcript or audio.
+
+```toml
+[plugins.voice-elevenlabs]
+token = { command = ["pass-cli", "item", "view", "pass://SHARE_ID/ITEM_ID/password"] }
+voice = "JBFqnCBsd6RMkjVDRZzb"   # ElevenLabs voice ID
+# listen = "127.0.0.1:8749"      # loopback only
+# public_url = "wss://HOST/voice" # only behind a proxy you run
+# model = "eleven_v4_turbo"
+# transcription = "scribe_v3_live"
+# language = "en"
+# eagerness = "normal"           # patient | normal | eager: how soon a pause ends your turn
+```
+
+ElevenLabs must reach `listen` from the internet. Without `public_url`, the Tailscale
+plugin publishes it at `/voice` with Funnel once its `public` names `voice-elevenlabs`
+([Tailscale](plugins.md#public-paths)); until then, no call is offered. A turn the brain
+leaves unanswered ends after 40 seconds.
+
 ## Dictation
 
 Press a shortcut and talk; press it again and the transcript goes to the agent

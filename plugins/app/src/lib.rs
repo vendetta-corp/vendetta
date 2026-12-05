@@ -16,6 +16,7 @@ mod narration;
 mod page_marks;
 #[cfg(test)]
 mod router_tests;
+mod voice;
 mod web_push;
 
 // The router and everything it shares with its transports.
@@ -55,7 +56,7 @@ pub struct Settings {
     #[serde(default)]
     pub idle_timeout: IdleTimeoutSettings,
     #[serde(default)]
-    pub voice: VoiceSettings,
+    pub voice: voice::VoiceSettings,
     /// Read by the core's supervisor.
     #[serde(default, rename = "command")]
     _command: serde::de::IgnoredAny,
@@ -123,8 +124,9 @@ pub fn validate(settings: &Settings, master: &vendetta_protocol::Master) -> Resu
         PLUGIN,
         master,
         &settings.idle_timeout,
-        &settings.voice,
+        &settings.voice.notes(),
     )?;
+    settings.voice.validate()?;
     if let Some(rewrite) = &settings.narration.rewrite {
         crate::narration::validate_rewrite(rewrite).context("plugins.app.narration.rewrite")?;
     }
@@ -191,6 +193,7 @@ pub fn start(
         control: serving.control.clone(),
         teams: true,
         voice_max_seconds: settings.voice.max_seconds,
+        voice_calls: settings.voice.calls(),
         rewrite: settings.narration.rewrite.clone(),
         has_master: master.on(),
         idle: app_server::IDLE,
@@ -209,7 +212,7 @@ pub fn start(
         },
         master,
         settings.idle_timeout,
-        settings.voice,
+        settings.voice.notes(),
         public_url,
     )
 }

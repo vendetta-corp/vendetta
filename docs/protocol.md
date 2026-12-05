@@ -398,7 +398,9 @@ id no harness has as the id itself with their generic agent icon.
   (`set_agent_choice`), `session_profiles`, `usage_limits` (it reports its plan's limits),
   `sandboxes` (it runs in sandboxes), `completes` (it answers one prompt headless with
   `complete_command {prompt, effort?, model?, program?}`, the `{argv, env, stdin?}` that prints the
-  answer as plain text: the app's listening rewrite), and what the worker itself reads:
+  answer as plain text: the app's listening rewrite), `talks` (it runs a voice call's model
+  process with `talk_command {system, effort?, model?, program?}`, the `{argv, env}` that
+  answers each `{type: "turn", id, text}` line with `text` lines and an `end`), and what the worker itself reads:
   `master` (it runs as the Master: `master_command {cwd, arguments, resume?, program?}` gives the
   `{argv, env}` of its own launcher; `program`, the worker's `[harnesses.ID] command`
   resolved, is what the launcher runs in place of the harness's name), `defers_baseline`, `reads_since_start` (`read_agent_messages` `since_start` reads from the agent's process start), `rewrites_transcripts`, `conversation_titles`, `index_titles`,
@@ -1485,6 +1487,60 @@ Readings are their caller's. People use the admin's copy of every method it decl
 `offer` that fills in theirs. Nothing
 is retried, and neither the plugin nor the worker keeps or logs audio or text.
 
+### Voice calls
+
+A [voice call](app-protocol.md#voice-conversation) has three parts, each a service:
+the hub, `voice`, served by the app plugin, holds the call and relays it to the device;
+a provider hears and speaks; a brain decides what is said. `[plugins.app.voice]`'s
+`provider` and `brain` name the provider's and brain's services, and `max_minutes`
+(1–120, 60) bounds a call. Each method takes `callers: ["plugin"]` and checks
+`caller.plugin`: the hub hears only the provider and brain serving the call when it
+started, each for its own methods. `call` is 32 hex characters the hub makes. Errors
+are short codes; no words or audio go in errors or logs.
+
+The hub, `voice`:
+
+| Method | From | Args → result | Deadline |
+|---|---|---|---|
+| `live` | provider | `{call}` → `{}`: the provider's side connected. | 2 s |
+| `phase` | provider | `{call, thinking}` → `{}`: a turn is open and unanswered, or no longer. | 1 s |
+| `event` | provider | `{call, event}` → `{}`: to the device as `voice_provider`; an object of at most 4 KiB. | 1 s |
+| `focus` | brain | `{call, conversation_key}` (null: the Master) → `{topic}`; `no_chat` when no chat shows it. | 2 s |
+| `ended` | provider, brain | `{call, reason}` → `{}`; `reason` `upstream`, `limit`, `hangup`, or `failed`. | 2 s |
+
+Its errors: `unknown_call`, `refused` (not the call's side for that method), `invalid`,
+`too_large`, `no_chat`.
+
+The provider:
+
+| Method | From | Args → result | Deadline |
+|---|---|---|---|
+| `offer` | hub | `{}` → `{transports: [KIND]}`: the transport kinds it serves; none without a public address. | 2 s |
+| `start` | hub | `{call, brain, transports, max_seconds, language?}` → `{transport: {kind, ...}, expires_ms}`: the first kind in the client's order it serves. | 15 s |
+| `client` | hub | `{call, event}` → `{}`: the device's `voice_provider` event. | 1 s |
+| `say` | brain | `{call, turn, text, final?}` → `{}`, `{stale: true}` (a newer turn took over), or `{cut: true}` (the turn's bound closed it). | 1 s |
+| `speak` | brain | `{call}` → `{}`: the brain wants the floor; the provider then calls its `turn` with `kind: "floor"`. | 1 s |
+| `stop` | hub | `{call, reason}` → `{}`. | 2 s |
+
+The brain:
+
+| Method | From | Args → result | Deadline |
+|---|---|---|---|
+| `open` | hub | `{call, provider, conversation_key}` (null: the Master) → `{}` once its model runs. | 10 s |
+| `turn` | provider | `{call, turn, kind: "owner"\|"floor", text}` → `{}` at once; the answer comes as `say` calls ending with `final`. `turn` increases; a new one ends the last. | 1 s |
+| `focus` | hub | `{call, conversation_key}` → `{}`: the owner picked another chat. | 2 s |
+| `close` | hub | `{call}` → `{}`. | 2 s |
+
+A call: the admin's device sends `voice_start`; the hub refuses unless both services
+run and the provider's `offer` shares a kind with the device. A running call ends
+(`replaced`). The hub calls the brain's `open` and the provider's `start` at once;
+either failing ends the call and stops the other. The provider calls `live` once its
+side connects; not by `expires_ms` and 10 s, the call ends. Turns go provider → brain
+`turn` → brain `say` → provider, never through the hub. The call ends on `voice_stop`,
+the device's connection dropping, `max_minutes`, either side's `ended`, or either
+side's service going; the hub tells the device, calls `stop` and `close` on the sides
+that did not end it, and forgets the call.
+
 ### Plugin schedules
 
 A supervised plugin keeps schedules of its own, each id its plugin name, `-`, and more:
@@ -1913,7 +1969,9 @@ config; the endpoint's plugin asks for it with `app_address`.
 
 | Method | Callers | Result |
 |---|---|---|
-| `expose_targets {}` | the plugin that exposes | `{targets: [{id: "admin"\|"instance:NAME"\|"coordinator"\|"coordinator-app", instance?, port}]}`: the port of the app [`endpoint`](#methods-the-worker-asks-for), every instance not being removed, and, while `coordinator.toml` exists and the plugin's table has a `coordinator` key (its Service name; `""` by port only), that file's `listen` port and its enabled `[plugins.app]`'s `listen` port (served as NAME`-app`). |
+| `expose_targets {}` | the plugin that exposes | `{targets: [{id: "admin"\|"instance:NAME"\|"coordinator"\|"coordinator-app"\|"public:PLUGIN:NAME", instance?, port, path?, public?}]}`: the port of the app [`endpoint`](#methods-the-worker-asks-for), every instance not being removed, and, while `coordinator.toml` exists and the plugin's table has a `coordinator` key (its Service name; `""` by port only), that file's `listen` port and its enabled `[plugins.app]`'s `listen` port (served as NAME`-app`); then each public path a plugin holds that the plugin's table's `public` lists, with `path` and `public: true`. |
+| `expose_public {name, port, path}` | supervised plugins | `{}`. Asks for loopback `port` on the internet at `path` (`/NAME` or under it, at most 128 bytes; `name` a lowercase label of at most 32), held while this connection lives; the same name again replaces it. At most 2 names per plugin; a name another plugin holds is refused. Publishes `expose` when it changes. |
+| `public_address {name}` | supervised plugins | `{url, state}` for the caller's own `name`: `url` `wss://HOST:8443/PATH` once the plugin that exposes serves it, else null; `state` as its target's, `off` before a report. |
 | `expose_sync {}` | any | Publishes `expose`, so the plugin passes now; `people add` and `remove` call it, then poll `tailnet`. `{}`. |
 | `expose_report {node, targets}` | the plugin that exposes | Its status, whole; kept until the next report or until its connection ends. A report over the limits below is refused. |
 | `app_address {}` | any | `{url, port}`: this worker's app endpoint's address in use (where the worker moved it, else the endpoint's own `public_url`) and its listen port; each `null` without an endpoint. The endpoint's plugin uses `url` for pairing and links; `vendetta page link` and `people add` read it. |
@@ -1936,6 +1994,11 @@ its Service and approves its host. The plugin's words for the owner:
 Vendetta's `tailscale` sends both on each `waiting` target: define `svc:NAME` with
 endpoint `tcp:443`, approve this machine as its host, or copy the tailnet policy that
 approves every current name at once.
+
+A public target is served on node port 8443 at its `path` with Funnel, never while that
+port serves anything else (`port_state: "taken"`); it has no `service`. `waiting` is
+served but not answering from this host; `unavailable`, Funnel refused, with steps to
+add the `funnel` node attribute. Its `tailnet` entry's `url` is `wss://HOST:8443/PATH`.
 
 ## Coordinator
 

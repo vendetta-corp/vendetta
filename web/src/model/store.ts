@@ -36,6 +36,8 @@ import type { VoiceNote } from "./recorder";
 import { type Credentials, type LinkState, type NetworkPath, type SendDelivery, Session, pathReconnects } from "./session";
 import { carryOver, type CarryTopic, Endpoints, type WorkerAddress } from "../kit/connect";
 import { Speaker, VoiceMode } from "./speech";
+import { type TransportModule, VoiceCall } from "./voice/call";
+import { elevenLabs } from "./voice/elevenlabs";
 import { commandFrame, earcon, markdownOf, withoutAgentLines } from "./command";
 import { CommandLine } from "./commandLine";
 import { testMs } from "./words";
@@ -435,6 +437,11 @@ export class AppStore {
   /** The chat whose managers are being changed: its dialog outlives the row it opened from, which moves as they change. */
   editingManagers?: string;
   voiceMode?: VoiceMode;
+  /** A voice call, where the server offers them (`features.voice_conversation`): voice mode then starts one. */
+  voiceCall?: VoiceCall;
+  voiceConversation = false;
+  /** The transport kinds a call offers, most preferred first; tests replace them. */
+  voiceTransports: TransportModule[] = [elevenLabs()];
   /** Command mode: an open line to the Master on this device, since when, and the agent open beside it by chat and conversation hash. */
   command?: { since: number; lookingAt?: { topic: string; hash?: string } };
   /** Where the owner was when command mode began: where ending it returns. */
@@ -1175,6 +1182,8 @@ export class AppStore {
         this.updateBadge();
         this.scheduleSave();
       }
+      // A dropped connection ends the call on the server.
+      this.voiceCall?.dropped();
       // Replies to fetches and requests on the old connection will not arrive.
       for (const id of [...this.blobWaiters.keys()]) this.failFetch(id);
       // A stop or an interrupt goes again once on the next, as a send does.
@@ -1325,6 +1334,14 @@ export class AppStore {
         if (this.launchOptions) this.launchOptions = withHarnesses(this.launchOptions, this.harnesses);
       }
       if (event.type === "upload_status") this.videoUploads.status(event as unknown as Wire.UploadStatus);
+      if (event.type === "snapshot" || event.type === "welcome") this.voiceConversation = (event.features as Wire.Features | undefined)?.voice_conversation === true;
+      if (event.type === "voice_started") {
+        const started = event as unknown as Wire.VoiceCallStarted;
+        this.settle(started.request, started.ok ? { kind: "done", value: started } : { kind: "failed", message: started.message ?? "Vendetta didn't start the conversation." });
+        continue;
+      }
+      if (event.type === "voice") this.voiceCall?.voice(event as unknown as Wire.VoiceCall);
+      if (event.type === "voice_provider") this.voiceCall?.provider(event as unknown as Wire.VoiceCallProvider);
       if (event.type === "lost" && Array.isArray(event.sends)) void this.sendLost(event.sends as LostSend[]);
       if ((event.type === "delivered" || event.type === "outcome") && event.id != null) this.passedOn(String(event.id));
       if (event.type !== "message") continue;
@@ -2591,6 +2608,7 @@ export class AppStore {
   }
 
   startVoiceMode(topic?: string, options?: import("./speech").VoiceOptions) {
+    if (this.voiceConversation && !options) return this.startVoiceCall(topic);
     // Without transcription nothing said reaches an agent.
     if (!this.state.transcription) return this.showToast("Voice is off: Vendetta has no transcription set up.", true);
     // Talking to one agent ends the open line and leaves its screen.
@@ -2617,7 +2635,38 @@ export class AppStore {
   endVoiceMode() {
     this.voiceMode?.end();
     this.voiceMode = undefined;
+    this.voiceCall?.stop();
+    this.voiceCall = undefined;
     this.changed();
+  }
+
+  /** A voice call about `topic`'s agent, the Master's when it is the Master's chat. */
+  private startVoiceCall(topic?: string) {
+    if (this.command) this.leaveCommand();
+    this.voiceMode?.end();
+    this.voiceMode = undefined;
+    this.speaker.stop();
+    this.voiceCall?.stop();
+    const host = {
+      request: (fields: Record<string, unknown>) => this.request(fields, 20),
+      send: (frame: unknown) => this.sendFrame(frame),
+      toast: (text: string, error?: boolean) => this.showToast(text, error),
+      ended: (ended: VoiceCall) => {
+        if (this.voiceCall !== ended) return;
+        this.voiceCall = undefined;
+        this.changed();
+      },
+    };
+    const call = new VoiceCall(topic && topic !== this.masterTopic ? topic : undefined, host, this.voiceTransports);
+    call.onChange = () => this.changed();
+    this.voiceCall = call;
+    void call.start();
+    this.changed();
+  }
+
+  /** The chat the call is about: the Master's for the Master. */
+  get voiceCallTopic(): string | undefined {
+    return this.voiceCall ? (this.voiceCall.topic ?? this.masterTopic) : undefined;
   }
 
   // MARK: Command mode
@@ -2745,6 +2794,9 @@ for (const slice of [AgentsSlice, PagesSlice, SchedulesSlice, SharingSlice, Host
 }
 
 export const store = new AppStore();
+
+/** Whether voice mode is offered: turn by turn with transcription, or a voice call, as on iOS. */
+export const voiceModeOn = (s: AppStore): boolean => s.state.transcription || s.voiceConversation;
 
 /** Re-renders when the selected value changes; selectors must return stable values. */
 export function useApp<T>(select: (store: AppStore) => T): T {

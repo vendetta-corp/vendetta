@@ -1,12 +1,14 @@
-//! What the owner reads about a name waiting for approval: a sentence
-//! (`note`) and the steps (`fix_steps`), the tailnet policy among them,
-//! added to each waiting target of a report. The worker shows them as they
+//! What the owner reads about a name waiting for approval, or a public path
+//! Funnel refused: a sentence (`note`) and the steps (`fix_steps`), the
+//! tailnet policy among them, added to each such target of a report. The worker shows them as they
 //! are, within its limits (docs/protocol.md, Tailscale).
 
 use serde_json::{Value, json};
 
 /// Where the owner defines and approves a service.
 pub(crate) const ADMIN_CONSOLE: &str = "https://login.tailscale.com/admin/services";
+/// Where the owner edits the tailnet policy.
+pub(crate) const POLICY_FILE: &str = "https://login.tailscale.com/admin/acls/file";
 /// The worker's limits on a note and a step's copy.
 const NOTE_MAX: usize = 500;
 const COPY_MAX: usize = 8 * 1024;
@@ -20,7 +22,27 @@ pub(crate) fn annotate(report: &mut Value) {
         .filter(|machine| !machine.is_empty())
         .unwrap_or("this machine")
         .to_owned();
+    let funnel = funnel_policy(report);
     for target in report["targets"].as_array_mut().into_iter().flatten() {
+        let public = target["id"]
+            .as_str()
+            .is_some_and(|id| id.starts_with("public:"));
+        if public {
+            if target["state"] == "unavailable" {
+                let error = target["error"].as_str().unwrap_or("Funnel refused it");
+                let note = format!(
+                    "Funnel did not publish it: {error}. Allow Funnel for {machine}: add the \
+                     funnel node attribute to the tailnet policy."
+                );
+                target["note"] = json!(clipped(note, NOTE_MAX));
+                target["fix_steps"] = json!([
+                    {"label": "Allow Funnel for this computer",
+                     "detail": "Copies a policy snippet", "copy": funnel},
+                    {"label": "Open the tailnet policy", "url": POLICY_FILE},
+                ]);
+            }
+            continue;
+        }
         if target["state"] != "waiting" {
             continue;
         }
@@ -60,6 +82,18 @@ fn clipped(text: String, max: usize) -> String {
         Some((end, _)) => text[..end].to_owned(),
         None => text,
     }
+}
+
+/// The tailnet policy's node attribute that lets this machine use Funnel:
+/// by its first tag, else for every member's machines.
+fn funnel_policy(report: &Value) -> String {
+    let target = report["node"]["tags"]
+        .as_array()
+        .and_then(|tags| tags.first())
+        .and_then(Value::as_str)
+        .unwrap_or("autogroup:member");
+    let target = serde_json::to_string(target).unwrap_or_default();
+    format!("\"nodeAttrs\": [\n  {{\"target\": [{target}], \"attr\": [\"funnel\"]}}\n]")
 }
 
 /// The tailnet policy that approves this machine as every current name's host
@@ -143,6 +177,37 @@ mod tests {
                 .len(),
             2
         );
+    }
+
+    #[test]
+    fn a_refused_public_path_says_how_to_allow_funnel() {
+        let refused = json!({"id": "public:voice-elevenlabs:voice", "port": 8749,
+            "port_state": "failed", "state": "unavailable",
+            "error": "Funnel not available; \"funnel\" node attribute not set"});
+        let served = json!({"id": "public:voice-elevenlabs:voice", "port": 8749,
+            "port_state": "served", "state": "waiting"});
+        let mut report = json!({"node": node(), "targets": [refused, served]});
+        annotate(&mut report);
+        let refused = &report["targets"][0];
+        assert!(
+            refused["note"]
+                .as_str()
+                .unwrap()
+                .starts_with("Funnel did not publish it: Funnel not available;"),
+            "{refused}"
+        );
+        assert_eq!(
+            refused["fix_steps"][0]["copy"],
+            "\"nodeAttrs\": [\n  {\"target\": [\"tag:server\"], \"attr\": [\"funnel\"]}\n]"
+        );
+        assert_eq!(refused["fix_steps"][1]["url"], POLICY_FILE);
+        // Served and waiting to answer: no Service to approve.
+        assert!(report["targets"][1].get("fix_steps").is_none());
+        assert!(report["targets"][1].get("note").is_none());
+        // Public paths name no Service, so the Services' policy leaves them out.
+        assert_eq!(policy(&report), None);
+        let untagged = json!({"node": {"host": "arch.t.ts.net", "tags": []}});
+        assert!(funnel_policy(&untagged).contains("[\"autogroup:member\"]"));
     }
 
     #[test]

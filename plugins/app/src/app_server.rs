@@ -29,7 +29,7 @@ use vendetta_protocol::rpc::teams::{EphemeralAgents, KeepAgents, MuteAgents, Tea
 
 use self::{
     agents::*, handle::*, harnesses::*, projections::*, schedule::*, serve::*, session::*,
-    watchers::*,
+    voice::*, watchers::*,
 };
 
 pub(crate) const PATH: &str = "/v1";
@@ -82,6 +82,8 @@ pub(crate) struct Options {
     pub teams: bool,
     /// `[plugins.app.voice] max_seconds`.
     pub voice_max_seconds: u32,
+    /// `[plugins.app.voice]`'s calls, when it names a provider and a brain.
+    pub voice_calls: Option<crate::voice::Calls>,
     /// `[plugins.app.narration.rewrite]`.
     pub rewrite: Option<crate::narration::RewriteSettings>,
     /// The owner has a Master: `[master.start]` is set.
@@ -131,6 +133,8 @@ struct Shared {
     /// The router's bound chats as [`bindings`] last read them, with the
     /// [`state_stamp`] of the files they came from.
     bindings: Mutex<Option<(u64, std::collections::HashMap<String, Value>)>>,
+    /// Voice calls' hub.
+    voice: std::sync::OnceLock<Arc<crate::voice::Hub>>,
     stop: Arc<AtomicBool>,
 }
 
@@ -157,6 +161,7 @@ impl Shared {
             web_push_key: self.web_push_key.clone(),
             live_activities: self.live_activities,
             admin: self.admin.load(Ordering::Acquire),
+            voice_conversation: voice_configured(self) && self.admin.load(Ordering::Acquire),
         }
     }
 }
@@ -263,8 +268,10 @@ pub(crate) fn start(
         ui: Mutex::new(ui::Ui::default()),
         page_state: page_state::Live::default(),
         bindings: Mutex::new(None),
+        voice: std::sync::OnceLock::new(),
         stop,
     });
+    start_hub(&shared, options.voice_calls.clone())?;
     // Unit tests' stand-in workers record every call; the watcher's would be among them.
     #[cfg(not(test))]
     sharing::watch(shared.clone())?;
@@ -310,4 +317,5 @@ mod starting;
 #[cfg(test)]
 mod tests;
 mod ui;
+mod voice;
 mod watchers;

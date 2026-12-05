@@ -214,7 +214,7 @@ const KEYS: Manifest = Manifest {
     ..HOST_ONLY
 };
 
-const SHIPPED: [(&str, Manifest); 32] = [
+const SHIPPED: [(&str, Manifest); 34] = [
     (
         APP,
         Manifest {
@@ -303,6 +303,8 @@ const SHIPPED: [(&str, Manifest); 32] = [
     // The `pass` secrets provider (docs/dev/plans/secrets.md).
     ("proton-pass", NONE),
     ("dashboard", NONE),
+    // A voice call's brain: it runs the owner's own model login.
+    ("voice-brain", HOST_ONLY),
     // Resources: this host's figures, read where the worker runs.
     ("resources", HOST_ONLY),
     (
@@ -353,6 +355,9 @@ const SHIPPED: [(&str, Manifest); 32] = [
     // Agent scopes: on this host's own systemd user manager.
     ("scopes", HOST_ONLY),
     (SPEECH, NONE),
+    // Voice calls' audio, for the app plugin's `[plugins.app.voice] provider`;
+    // calls are the admin's alone, as the brain's are.
+    ("voice-elevenlabs", HOST_ONLY),
     (
         "personal-hub",
         Manifest {
