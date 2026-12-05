@@ -75,8 +75,14 @@ export interface SessionOptions {
 
 /** A deflated frame's JSON text (RFC 1951, no header). */
 async function inflate(data: ArrayBuffer): Promise<string> {
-  const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
-  return new Response(stream).text();
+  // Written straight into the stream: a Blob's read goes through the browser's blob store,
+  // which a busy host can fail ("NotReadableError: The I/O read operation failed").
+  const stream = new DecompressionStream("deflate-raw");
+  const writer = stream.writable.getWriter();
+  // Data it cannot inflate fails the read below; these only say so again.
+  writer.write(new Uint8Array(data)).catch(() => {});
+  writer.close().catch(() => {});
+  return new Response(stream.readable).text();
 }
 
 export class Session {
@@ -400,8 +406,14 @@ export class Session {
       );
       inflating = step;
       // A frame that cannot be inflated is said and skipped; the link stays, as closing it
-      // only to be sent the same frame again would loop.
-      step.catch((error) => this.frameError(error)).finally(() => {
+      // only to be sent the same frame again would loop. Before the welcome, the link is of
+      // no use without it: it is tried again now, not once the connect timeout ends it.
+      step.catch((error) => {
+        if (this.socket === socket && !this.authenticated) {
+          console.error("Vendetta: the server's first frame could not be read", error);
+          socket.close();
+        } else this.frameError(error);
+      }).finally(() => {
         if (inflating === step) inflating = undefined;
       });
     };

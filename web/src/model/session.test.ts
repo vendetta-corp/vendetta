@@ -348,6 +348,21 @@ describe("a frame this client cannot apply", () => {
     expect(socket.readyState).toBe(FakeSocket.OPEN);
     s.stop();
   });
+
+  it("first, before the welcome, the link is tried again at once", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { s, errors } = failing();
+    s.start();
+    const socket = latest();
+    socket.readyState = FakeSocket.OPEN;
+    socket.onopen?.();
+    socket.onmessage?.({ data: new Uint8Array([1, 2, 3]).buffer });
+    await vi.waitFor(() => expect(socket.readyState).toBe(FakeSocket.CLOSED));
+    expect(errors).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(FakeSocket.all).toHaveLength(2);
+    s.stop();
+  });
 });
 
 describe("a coordinator pairing's endpoints", () => {

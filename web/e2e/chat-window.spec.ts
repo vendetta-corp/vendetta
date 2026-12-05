@@ -1,14 +1,14 @@
 // A chat's window: it holds rows as drawn, so a long run of folded in-between
 // responses never hides a short chat's older messages behind Show earlier.
 import { type Page, expect } from "@playwright/test";
-import { MOCK, open, test } from "./helpers";
+import { MOCK, online, open, test } from "./helpers";
 
 /** The Checkout copy chat with 60 in-between responses after its few messages. */
 async function withSteps(page: Page, prefs: Record<string, string>) {
   await open(page, "#/topic/t4", prefs);
   expect((await fetch(`${MOCK}/steps?topic=t4&n=60`)).ok).toBe(true);
   await page.reload();
-  await expect(page.locator(".link-dot.link-online")).toBeAttached({ timeout: 15_000 });
+  await online(page);
   return page.getByRole("main", { name: "Checkout copy" });
 }
 
