@@ -253,7 +253,8 @@ mode (`ANTHROPIC_UNIX_SOCKET`, with `CLAUDE_CODE_OAUTH_TOKEN=ssh-placeholder` an
 `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, set in the image), sends no credential, and
 contacts nothing else. The proxy adds your current token and forwards only Claude's model
 requests (`/v1/messages`, `count_tokens`, `/v1/models`, and your account's policy) to
-Anthropic, streamed. Everything else is refused.
+Anthropic, streamed. Your account's policy is kept for a day, refreshed once it is 10 minutes old,
+so a sandbox's Claude starts without waiting on it. Everything else is refused.
 
 - Agents in a sandbox use your plan's limits, and the proxy counts what each sandbox
   used, but they never see your token.
