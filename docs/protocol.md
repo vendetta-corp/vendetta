@@ -1967,7 +1967,9 @@ config; the endpoint's plugin asks for it with `app_address`.
 
 | Method | Callers | Result |
 |---|---|---|
-| `expose_targets {}` | the plugin that exposes | `{targets: [{id: "admin"\|"instance:NAME"\|"coordinator"\|"coordinator-app", instance?, port}]}`: the port of the app [`endpoint`](#methods-the-worker-asks-for), every instance not being removed, and, while `coordinator.toml` exists and the plugin's table has a `coordinator` key (its Service name; `""` by port only), that file's `listen` port and its enabled `[plugins.app]`'s `listen` port (served as NAME`-app`). |
+| `expose_targets {}` | the plugin that exposes | `{targets: [{id: "admin"\|"instance:NAME"\|"coordinator"\|"coordinator-app"\|"public:PLUGIN:NAME", instance?, port, path?, public?}]}`: the port of the app [`endpoint`](#methods-the-worker-asks-for), every instance not being removed, and, while `coordinator.toml` exists and the plugin's table has a `coordinator` key (its Service name; `""` by port only), that file's `listen` port and its enabled `[plugins.app]`'s `listen` port (served as NAME`-app`); then each public path a plugin holds that the plugin's table's `public` lists, with `path` and `public: true`. |
+| `expose_public {name, port, path}` | supervised plugins | `{}`. Asks for loopback `port` on the internet at `path` (`/NAME` or under it, at most 128 bytes; `name` a lowercase label of at most 32), held while this connection lives; the same name again replaces it. At most 2 names per plugin; a name another plugin holds is refused. Publishes `expose` when it changes. |
+| `public_address {name}` | supervised plugins | `{url, state}` for the caller's own `name`: `url` `wss://HOST:8443/PATH` once the plugin that exposes serves it, else null; `state` as its target's, `off` before a report. |
 | `expose_sync {}` | any | Publishes `expose`, so the plugin passes now; `people add` and `remove` call it, then poll `tailnet`. `{}`. |
 | `expose_report {node, targets}` | the plugin that exposes | Its status, whole; kept until the next report or until its connection ends. A report over the limits below is refused. |
 | `app_address {}` | any | `{url, port}`: this worker's app endpoint's address in use (where the worker moved it, else the endpoint's own `public_url`) and its listen port; each `null` without an endpoint. The endpoint's plugin uses `url` for pairing and links; `vendetta page link` and `people add` read it. |
@@ -1990,6 +1992,11 @@ its Service and approves its host. The plugin's words for the owner:
 Vendetta's `tailscale` sends both on each `waiting` target: define `svc:NAME` with
 endpoint `tcp:443`, approve this machine as its host, or copy the tailnet policy that
 approves every current name at once.
+
+A public target is served on node port 8443 at its `path` with Funnel, never while that
+port serves anything else (`port_state: "taken"`); it has no `service`. `waiting` is
+served but not answering from this host; `unavailable`, Funnel refused, with steps to
+add the `funnel` node attribute. Its `tailnet` entry's `url` is `wss://HOST:8443/PATH`.
 
 ## Coordinator
 

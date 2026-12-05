@@ -237,6 +237,7 @@ worker's own from the others.
 # coordinator = "vendetta-coordinator"  # serve this host's coordinator too; "" by port only
 # tailscale = ["tailscale"]     # run as its operator: sudo tailscale set --operator=$USER, once
 # curl = "curl"                 # checks a name answers
+# public = ["voice-elevenlabs"] # plugins whose paths it publishes on the internet
 ```
 
 The plugin serves your app endpoint (the port of whichever plugin serves
@@ -298,6 +299,23 @@ never touches another entry. When a person goes, so do their port and their name
 untagged machine, or a failing `tailscale`, leaves names off with the reason, and the
 ports work as before. Vendetta itself never runs `tailscale`: without the plugin,
 nothing serves a person's endpoint beyond this host, and `people add` says so.
+
+#### Public paths
+
+A plugin named in `public` may ask for a path on the internet
+([`expose_public`](protocol.md#tailscale)), such as `voice-elevenlabs`'s `/voice`, where
+ElevenLabs calls it. The plugin publishes it with Funnel on port 8443
+(`tailscale funnel --bg --https=8443 --set-path /voice http://127.0.0.1:8749/voice`)
+while the asking plugin runs, and removes it when it stops. Funnel publishes the whole
+port, so it never publishes a path while port 8443 serves anything it didn't add.
+Funnel needs the `funnel` node attribute; until the tailnet policy has it, the target
+says so, with the snippet to add:
+
+```json
+"nodeAttrs": [
+  {"target": ["tag:server"], "attr": ["funnel"]}
+]
+```
 
 ### GitHub
 

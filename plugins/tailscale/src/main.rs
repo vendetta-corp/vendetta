@@ -8,6 +8,9 @@
 //! A name waits for a tailnet admin's approval until it answers; the worker
 //! switches an address to it only then, and the port entry stays.
 //!
+//! A plugin's public path (`public:PLUGIN:NAME`) is served on the internet
+//! with Funnel on port 8443, only while nothing else uses that port.
+//!
 //! It changes only the entries it serves for a target, recorded in
 //! `tailscale/owned.json`; every other serve entry stays as it is.
 
@@ -49,6 +52,10 @@ pub(crate) struct Settings {
     pub(crate) tailscale: Vec<String>,
     /// What checks a name answers: `curl`.
     pub(crate) curl: String,
+    /// The plugins whose paths (`expose_public`) are served on the internet,
+    /// with Funnel on port 8443. The worker reads it.
+    #[serde(rename = "public")]
+    _public: Vec<String>,
 }
 
 impl Default for Settings {
@@ -61,6 +68,7 @@ impl Default for Settings {
             coordinator: None,
             tailscale: vec!["tailscale".into()],
             curl: "curl".into(),
+            _public: Vec::new(),
         }
     }
 }
