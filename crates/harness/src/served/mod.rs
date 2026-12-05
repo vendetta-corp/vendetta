@@ -313,6 +313,10 @@ impl Harness for Served {
         calls::master_command(&self.kit, request)
     }
 
+    fn talk_command(&self, request: &TalkRequest) -> Result<TalkCommand> {
+        calls::talk_command(&self.kit, request)
+    }
+
     fn watch(&self, agents: &[Watched]) -> Result<()> {
         ensure!(
             self.kit.capabilities.transcript_status,

@@ -117,6 +117,7 @@ impl Plugin for Claude {
                 UsageLimits,
                 Sandboxes,
                 Completes,
+                Talks,
                 Master,
                 DefersBaseline,
                 ReadsSinceStart,
@@ -318,30 +319,27 @@ impl Plugin for Claude {
         &self,
         request: &vendetta_harness::wire::CompleteRequest,
     ) -> Result<vendetta_harness::wire::CompleteCommand> {
-        let current = std::env::current_exe()?;
-        let current = current.to_string_lossy();
-        let program = Path::new(current.strip_suffix(" (deleted)").unwrap_or(&current))
-            .with_file_name("vendetta-harness-claude");
-        let mut argv = vec![program.to_string_lossy().into_owned(), "complete".into()];
-        if let Some(model) = &request.model {
-            argv.extend(["--model".into(), model.clone()]);
-        }
-        if let Some(effort) = &request.effort {
-            argv.extend(["--effort".into(), effort.clone()]);
-        }
-        // `complete` runs the configured program in place of claude.
-        let mut env = Vec::new();
-        if !request.program.is_empty() {
-            env.push(format!(
-                "{}={}",
-                vendetta_harness::install::PROGRAM_ENV,
-                serde_json::to_string(&request.program)?
-            ));
-        }
+        let mut argv = sibling("complete")?;
+        choice(&mut argv, request.model.as_ref(), request.effort.as_ref());
         Ok(vendetta_harness::wire::CompleteCommand {
             argv,
-            env,
+            env: program_env(&request.program)?,
             stdin: Some(request.prompt.clone()),
+        })
+    }
+
+    /// `vendetta-harness-claude talk`, beside this program: one warm Claude
+    /// print mode for the conversation, turns in and text out as JSON lines.
+    fn talk_command(
+        &self,
+        request: &vendetta_harness::wire::TalkRequest,
+    ) -> Result<vendetta_harness::wire::TalkCommand> {
+        let mut argv = sibling("talk")?;
+        argv.extend(["--system-prompt".into(), request.system.clone()]);
+        choice(&mut argv, request.model.as_ref(), request.effort.as_ref());
+        Ok(vendetta_harness::wire::TalkCommand {
+            argv,
+            env: program_env(&request.program)?,
         })
     }
 
@@ -917,3 +915,37 @@ fn calls(value: &Value) -> Vec<(Option<&str>, &str, &Value)> {
 
 #[cfg(test)]
 mod tests;
+
+/// `vendetta-harness-claude SUBCOMMAND`, beside this program.
+fn sibling(subcommand: &str) -> Result<Vec<String>> {
+    let current = std::env::current_exe()?;
+    let current = current.to_string_lossy();
+    let program = Path::new(current.strip_suffix(" (deleted)").unwrap_or(&current))
+        .with_file_name("vendetta-harness-claude");
+    Ok(vec![
+        program.to_string_lossy().into_owned(),
+        subcommand.into(),
+    ])
+}
+
+/// `--model` and `--effort`, when given.
+fn choice(argv: &mut Vec<String>, model: Option<&String>, effort: Option<&String>) {
+    if let Some(model) = model {
+        argv.extend(["--model".into(), model.clone()]);
+    }
+    if let Some(effort) = effort {
+        argv.extend(["--effort".into(), effort.clone()]);
+    }
+}
+
+/// The configured program `complete` and `talk` run in place of claude.
+fn program_env(program: &[String]) -> Result<Vec<String>> {
+    if program.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(vec![format!(
+        "{}={}",
+        vendetta_harness::install::PROGRAM_ENV,
+        serde_json::to_string(program)?
+    )])
+}
