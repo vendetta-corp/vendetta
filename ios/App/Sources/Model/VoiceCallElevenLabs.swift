@@ -164,8 +164,14 @@ final class ElevenLabsSocket: ElevenLabsLine {
 /// sends any, else the microphone's level against the room's own.
 struct OwnerSpeech {
     static let vadOn = 0.5
-    /// How long one high reading counts.
-    static let hold: TimeInterval = 0.4
+    /// How long one high reading counts; `VENDETTA_TEST_VOICE_HOLD_MS` in a debug build, as
+    /// isim's slow frames space readings out past it.
+    static let hold: TimeInterval = {
+        #if DEBUG
+            if let ms = ProcessInfo.processInfo.environment["VENDETTA_TEST_VOICE_HOLD_MS"].flatMap(Double.init) { return ms / 1000 }
+        #endif
+        return 0.4
+    }()
     private var vadAt: TimeInterval?
     private var hasVad = false
     private var gate = LevelGate()

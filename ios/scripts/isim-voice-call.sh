@@ -20,6 +20,8 @@ says() { grep -q "text=.*$2" "$out/$1.txt"; }
 
 say() { to "openurl vendetta://mock-say/${1// //}"; }
 snap() { look "$1"; to "shot $out/$1.png"; }
+# The views that showed TEXT, kept as NAME, and a shot: for what shows only a moment.
+seen() { until_says "$2"; cp "$out/.$case_name.views" "$out/$1.txt"; to "shot $out/$1.png"; }
 call() {
   until_says Master
   to "openurl vendetta://topic/t-master"
@@ -37,8 +39,7 @@ relay() {
   say "Find out why the scheduler retries twice"
   until_says "passed that on"
   snap relayed
-  until_says "reading the retry code"
-  snap progress
+  seen progress "reading the retry code"
   until_says "It's done"
   snap reply
   to "tapid voice-call-mute"
@@ -55,8 +56,7 @@ barge() {
   until_says "Speaking"
   snap speaking
   to "openurl vendetta://mock-hold"
-  until_says "Pause when you’re done"
-  snap cut
+  seen cut "Pause when you’re done"
   say "stop"
   until_says "Okay, I stopped it"
   snap stopped
@@ -77,8 +77,8 @@ first() {
 drive relay relay MUX_VOICE_CONVERSATION=1
 # The acknowledgement plays for about a minute and the agent works on, so the owner's hold
 # lands inside the voice however slowly a loaded machine runs isim; no progress line takes the
-# voice meanwhile.
-drive barge-in barge MUX_VOICE_CONVERSATION=1 MUX_VOICE_WORD_SECONDS=5 MUX_VOICE_TURN_SECONDS=600 MUX_VOICE_PROGRESS_SECONDS=600
+# voice meanwhile. isim's slow frames space the owner's voice readings out, so each counts longer.
+drive barge-in barge MUX_VOICE_CONVERSATION=1 VENDETTA_TEST_VOICE_HOLD_MS=3000 MUX_VOICE_WORD_SECONDS=5 MUX_VOICE_TURN_SECONDS=600 MUX_VOICE_PROGRESS_SECONDS=600
 drive pill pill MUX_VOICE_CONVERSATION=1
 drive first-live first MUX_VOICE_CONVERSATION=1 MUX_VOICE_FIRST=live
 cases_done
