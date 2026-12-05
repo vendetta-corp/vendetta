@@ -1,4 +1,7 @@
-# Transcription and dictation
+# Voice
+
+The speech plugin transcribes voice notes and dictation and reads replies aloud. Voice
+calls talk an agent's work over in real time.
 
 ## Transcription
 
@@ -105,19 +108,44 @@ effort = "low"        # minimal | low | medium | high
 # timeout_seconds = 30  # 5–120
 ```
 
-## Conversation
+## Voice calls
 
-### ElevenLabs
+A voice call is a spoken conversation, in the iPhone app or the web client, about one
+agent's work. The voice on the other end knows what the agent has been doing: its recent
+prompts and replies, its plan, its progress, and any open question. Ask why it did
+something, what is left, or what it would do next, and decide together. It answers from
+that picture only and reads no files.
 
-`voice-elevenlabs` carries the call's audio through an ElevenLabs Speech Engine named
-"Vendetta" on your account, which it creates and keeps to these settings. ElevenLabs
-calls back over a WebSocket for each turn; only calls signed with your key, for a
-conversation minted here, are taken. The engine records no voice and keeps no
-transcript or audio.
+- It sends the agent work only when you ask, or when you agree to what it proposed ("Shall
+  I send that?"). What it sends shows in the chat as a message labelled **Voice**.
+- While the agent works, it tells you how it is going every 45 seconds or so when there is
+  news. It speaks up when the agent finishes or asks something, and reads a whole reply
+  when you ask for it.
+- Talk over it and it stops at once; the agent keeps working.
+- Say "stop it" to stop the agent's turn. It answers the agent's question when you tell it
+  what to answer. Approvals are never given by voice: it says one is waiting on screen.
+- Say another agent's name, or "Master", to talk about that one, or pick it under
+  **Talk To**. Open another chat and the call stays on as a small bar that leads back.
+- **Mute** stops it hearing you; it still speaks. **End**, the close button, or dragging the
+  panel down ends the call. Ask it to hang up and it says goodbye and ends it.
+
+Once calls are set up, voice mode in the apps starts a call instead of sending
+[voice notes](apps.md). Only the admin's devices get calls, one at a time; a new
+one ends the last. A call lasts up to `max_minutes`. A dropped connection ends it.
+
+### Set it up
+
+The app plugin holds the call. `voice-elevenlabs` hears you and speaks through
+ElevenLabs. `voice-brain` decides what is said, with a model on your Claude login.
 
 ```toml
+[plugins.app.voice]
+provider = "voice-elevenlabs"
+brain = "voice-brain"
+# max_minutes = 60               # 1–120 per call
+
 [plugins.voice-elevenlabs]
-token = { command = ["pass-cli", "item", "view", "pass://SHARE_ID/ITEM_ID/password"] }
+token = { secret = "pass://Vendetta/ElevenLabs" }   # an ElevenLabs API key
 voice = "JBFqnCBsd6RMkjVDRZzb"   # ElevenLabs voice ID
 # listen = "127.0.0.1:8749"      # loopback only
 # public_url = "wss://HOST/voice" # only behind a proxy you run
@@ -125,12 +153,48 @@ voice = "JBFqnCBsd6RMkjVDRZzb"   # ElevenLabs voice ID
 # transcription = "scribe_v3_live"
 # language = "en"
 # eagerness = "normal"           # patient | normal | eager: how soon a pause ends your turn
+
+[plugins.voice-brain]
+# model_harness = "claude"       # a harness that can hold a call; Claude for now
+# model = "sonnet"
+# effort = "low"
+# progress_seconds = 45          # 15–300: how often it tells you how the work goes
+
+[plugins.tailscale]
+public = ["voice-elevenlabs"]
 ```
 
-ElevenLabs must reach `listen` from the internet. Without `public_url`, the Tailscale
-plugin publishes it at `/voice` with Funnel once its `public` names `voice-elevenlabs`
-([Tailscale](plugins.md#public-paths)); until then, no call is offered. A turn the brain
-leaves unanswered ends after 40 seconds.
+`token` also takes `{ env = … }` or `{ command = [...] }`; a [secret](secrets.md) reference
+is read once you confirm the config. The provider keeps an ElevenLabs Speech Engine named
+"Vendetta" on your account to these settings. Changes to `[plugins.app.voice]` apply to
+the next call.
+
+ElevenLabs calls the provider back over a WebSocket, so `listen` must be reachable from the
+internet. With the [Tailscale plugin](plugins.md#public-paths) and `public` naming the
+provider, it is published at `/voice` with Funnel on port 8443. Funnel needs the `funnel`
+node attribute in the tailnet policy:
+
+```json
+"nodeAttrs": [
+  {"target": ["tag:server"], "attr": ["funnel"]}
+]
+```
+
+Behind a proxy you run instead, set `public_url` to the `wss://` address that forwards to
+`http://127.0.0.1:8749/voice`. Until one or the other works, the apps offer no call. Only
+calls signed with your key, for a conversation started here, are taken.
+
+### Cost and privacy
+
+ElevenLabs bills a call by the minute, including the quiet while an agent works; end a call
+you no longer need. The brain runs on your Claude subscription.
+
+Vendetta keeps nothing said: words and turns live in memory for the call, and only what the
+brain sends an agent reaches a chat. Audio goes between your device and ElevenLabs, never
+through Vendetta. The engine records no voice and has retention set to 0 days, with
+transcripts and audio deleted. ElevenLabs offers no zero-retention mode for Speech Engine
+yet. What you say and the agent's context also reach the brain's model, as any Claude
+prompt does.
 
 ## Dictation
 
