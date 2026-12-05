@@ -528,6 +528,9 @@ pub(super) fn handle(
                 Ok(Some(wire::tagged("web_push_unregistered", &wire::Bare {})))
             }
             "tasks" => Ok(Some(wire::tagged("tasks", &tasks(shared)))),
+            "voice_start" | "voice_focus" | "voice_provider" | "voice_stop" => {
+                handle_voice(shared, connection, kind, value)
+            }
             "narrate" => {
                 let narrate: wire::Narrate = read_frame(value, "Invalid narration")?;
                 let request =

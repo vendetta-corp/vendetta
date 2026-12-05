@@ -72,6 +72,7 @@ fn fixture_idle(control: Option<&str>, idle: Duration) -> Fixture {
         control: state.join(control.unwrap_or("missing-control.sock")),
         teams: false,
         voice_max_seconds: 900,
+        voice_calls: None,
         rewrite: None,
         has_master: true,
         idle,
