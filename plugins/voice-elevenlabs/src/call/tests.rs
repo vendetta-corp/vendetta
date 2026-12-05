@@ -277,6 +277,29 @@ fn a_continuation_nudge_says_so_each_time_it_is_asked() {
 }
 
 #[test]
+fn a_nudge_not_yet_sent_becomes_a_continuation_by_its_nonce_again() {
+    let fake = Fake::new();
+    let (call, _frames) = connected(&fake);
+    let start = Instant::now();
+    call.speak(start, false);
+    let nonce = fake.taken()[0].2["event"]["nonce"].clone();
+    call.speak(start, true);
+    assert_eq!(
+        fake.taken()[0].2["event"],
+        json!({"kind": "nudge", "nonce": nonce, "continue": true})
+    );
+    call.speak(start, true);
+    assert!(fake.taken().is_empty());
+    // One the client already sent stays as it is.
+    let (call, _frames) = connected(&fake);
+    call.speak(start, false);
+    let nonce = fake.taken()[0].2["event"]["nonce"].clone();
+    call.client(&json!({"kind": "nudged", "nonce": nonce}), start);
+    call.speak(start, true);
+    assert!(fake.taken().is_empty());
+}
+
+#[test]
 fn a_nudge_the_client_holds_is_asked_again_until_its_turn_comes_by_any_of_its_nonces() {
     let fake = Fake::new();
     let (call, _frames) = connected(&fake);

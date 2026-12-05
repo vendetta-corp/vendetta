@@ -495,7 +495,13 @@ class Nudger:
             now = time.monotonic()
             nudges = [e['args']['event'] for e in entries
                       if e.get('got') == 'event' and e['args']['event'].get('kind') == 'nudge']
-            self.held += [(e['nonce'], now, e.get('continue') is True) for e in nudges[seen:]]
+            for e in nudges[seen:]:
+                more = e.get('continue') is True
+                # A held nonce again, marked: it became a continuation.
+                if any(nonce == e['nonce'] for nonce, _, _ in self.held):
+                    self.held = [(n, at, m or (more and n == e['nonce'])) for n, at, m in self.held]
+                else:
+                    self.held.append((e['nonce'], now, more))
             seen = len(nudges)
             self.held = [(nonce, at, more) for nonce, at, more in self.held if now - at <= 30]
             phases = [e['args']['thinking'] for e in entries if e.get('got') == 'phase']
@@ -519,17 +525,31 @@ class Nudger:
 def timeline(hub, upstream, nudger, since):
     """The read-out's nudges and turns in order, in seconds from the end of speech."""
     wall = time.time() - time.monotonic()
-    rows = [(e['at'] - wall - since, f"hub {e['got']} {json.dumps(e['args'].get('event') or e['args'].get('thinking'))[:60]}")
+    def what(args):
+        event = args.get('event')
+        if event:
+            return f"{event['kind']} {event.get('nonce', '')[:6]}{' continue' if event.get('continue') else ''}"
+        return json.dumps(args.get('thinking'))
+    rows = [(e['at'] - wall - since, f"hub {e['got']} {what(e['args'])}")
             for e in hub.entries() if e.get('got') in ('event', 'phase')]
     rows += [(t - since, f'client sent nudge {n[:6]}') for t, n in nudger.sent]
     with upstream.lock:
         rows += [(t - since, f'client got {k}') for t, k, _ in upstream.log if k not in ('audio', 'ping', 'vad_score')]
-        firsts = {}
+        firsts, ends = {}, {}
         for at, event_id, audio in upstream.played:
             firsts.setdefault(event_id, at)
-            last = (event_id, at + len(audio) / 32000)
+            ends[event_id] = at + len(audio) / 32000
         rows += [(t - since, f'audio of {e} starts') for e, t in firsts.items()]
-    rows.append((last[1] - since, f'audio of {last[0]} ends'))
+        loud = {}
+        for at, event_id, audio in upstream.played:
+            pcm = array.array('h', audio[:len(audio) // 2 * 2])
+            for n in range(0, len(pcm), 320):
+                part = pcm[n:n + 320]
+                if part and (sum(x * x for x in part) / len(part)) ** .5 >= 200:
+                    loud.setdefault(event_id, [at + n / 16000, 0])[1] = at + (n + len(part)) / 16000
+    rows += [(t - since, f'audio of {e} ends; silent {loud[e][0] - firsts[e]:.2f} s at its start, '
+                         f'{t - loud[e][1]:.2f} s at its end' if e in loud else f'audio of {e} ends')
+             for e, t in ends.items()]
     for at, what in sorted(rows):
         if at >= -1:
             print(f'            {at:7.2f}  {what}')
