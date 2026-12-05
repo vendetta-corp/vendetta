@@ -463,4 +463,81 @@ final class VendettaUITests: XCTestCase {
         XCTAssertTrue(app.buttons["option-1"].waitForExistence(timeout: 5))
         screenshot(app, "large-text-question")
     }
+
+    /// Text of the long chat's messages (`MUX_LONG_CHAT`) that lies on screen, between the
+    /// chat's title and its composer: none is a blank chat.
+    func chatTextOnScreen(_ app: XCUIApplication) -> [String] {
+        let window = app.windows.firstMatch.frame
+        let band = CGRect(x: window.minX, y: window.minY + 160, width: window.width, height: window.height - 380)
+        let rows = app.staticTexts.matching(NSPredicate(
+            format: "label CONTAINS 'Status ' OR label CONTAINS 'Implement issue' OR label CONTAINS 'Everything merged' OR label CONTAINS 'built on branch' OR label CONTAINS 'My team is empty'"))
+        return rows.allElementsBoundByIndex.filter { $0.exists && $0.frame.intersects(band) }.map(\.label)
+    }
+
+    /// Back from a chat to the home list.
+    func back(_ app: XCUIApplication) {
+        let button = app.navigationBars.buttons.firstMatch
+        if button.exists && button.isHittable {
+            button.tap()
+        } else {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
+                .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)))
+        }
+        XCTAssertTrue(app.buttons["home-more"].waitForExistence(timeout: 5), "back on the home list")
+        // The home list keeps where it was scrolled to: back to its top, where the Master is.
+        let list = app.collectionViews.firstMatch
+        for _ in 0..<15 where !app.buttons["topic-master"].isHittable { list.swipeDown(velocity: .fast) }
+    }
+
+    /// The paired mock with a long chat of tall replies, `t-long` (`MUX_LONG_CHAT`), its newest "Status 59".
+    func launchLongChat() -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-UITestScenario", "paired"]
+        app.launchEnvironment["MUX_LONG_CHAT"] = "60"
+        app.launch()
+        launched = app
+        return app
+    }
+
+    /// The chat shows rows, at rest: the tracker's own check has had its moment,
+    /// and a chat still blank stays so.
+    func showsRows(_ app: XCUIApplication, _ step: String) {
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertFalse(chatTextOnScreen(app).isEmpty, "\(step): the chat is blank")
+    }
+
+    /// The long chat at its end: its newest reply laid out and its last line on screen.
+    func atNewest(_ app: XCUIApplication, _ step: String) {
+        let newest = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Status 59'")).firstMatch
+        XCTAssertTrue(newest.waitForExistence(timeout: 10), "\(step): the newest message is laid out")
+        showsRows(app, step)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'My team is empty'"))
+            .allElementsBoundByIndex.contains { $0.exists && $0.isHittable }, "\(step): the newest reply's end shows")
+        XCTAssertFalse(element(app, "jump-to-latest").exists, "\(step): at the end, no jump button")
+    }
+
+    /// On Apple's SwiftUI, a long chat of tall replies opens on its newest message, again after
+    /// another chat was opened and scrolled up, and shows rows as older messages load above a
+    /// reader scrolled to its top. Its lazy stack lays out only the rows around the offset it
+    /// knows of: one the chat's tracker set while it laid them out left the screen blank
+    /// (1.1.868 to 1.1.1045, #215). ChatScrollTests holds the cases this cannot reach.
+    func testALongChatShowsItsRowsOnAppleSwiftUI() {
+        let app = launchLongChat()
+        openChat(app, "topic-t-long")
+        atNewest(app, "opened")
+        screenshot(app, "long-chat-opened")
+        back(app)
+        openChat(app, "topic-t-running")
+        XCTAssertTrue(app.buttons["chat-actions"].waitForExistence(timeout: 5))
+        app.swipeDown(velocity: .fast)
+        back(app)
+        openChat(app, "topic-t-long")
+        atNewest(app, "reopened")
+        // Up to its oldest message, older pages loading above as the reader reaches the top.
+        for swipe in 0..<20 {
+            app.swipeDown(velocity: .fast)
+            if swipe % 4 == 3 { showsRows(app, "after \(swipe + 1) swipes up") }
+        }
+        screenshot(app, "long-chat-top")
+    }
 }

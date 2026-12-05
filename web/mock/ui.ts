@@ -25,8 +25,8 @@ const LANES = [
   { key: "lane:ended", id: "ended", list: "ended", title: "Ended today", tab_title: "Ended", state: "exited", empty: "Nothing ended today", tab_count: false },
 ] as const;
 
-/** What tests switch: the dashboard plugin on or off, and nodes a newer plugin would add. */
-export const uiWorld = { dashboard: true, extra: undefined as undefined | { required: boolean } };
+/** What tests switch: the dashboard plugin on or off, nodes a newer plugin would add, and a worker an install left on its old build (`MOCK_REPLACED_WORKER` at start). */
+export const uiWorld = { dashboard: true, extra: undefined as undefined | { required: boolean }, replaced: !!process.env.MOCK_REPLACED_WORKER };
 /** Every `ui_action` the mock took, in order. */
 export const uiActions: J[] = [];
 /** Every page a device asked for (`ui_open`), as `plugin/page`, in order. */
@@ -37,6 +37,7 @@ export const uiKeys: string[][] = [];
 export function resetUi() {
   uiWorld.dashboard = true;
   uiWorld.extra = undefined;
+  uiWorld.replaced = !!process.env.MOCK_REPLACED_WORKER;
   uiActions.length = 0;
   uiOpened.length = 0;
   uiKeys.length = 0;
@@ -157,6 +158,10 @@ export function dashboardPage(o: J): { title: string; root: string; nodes: Recor
   for (const [key, node] of hosts.notices) {
     nodes[key] = node;
     notices.push(key);
+  }
+  if (uiWorld.replaced) {
+    nodes["notice:worker"] = { kind: "notice", kicker: "Restart the worker", text: "It still runs the old build", tone: "alarm" };
+    notices.push("notice:worker");
   }
   for (const s of o.schedules.problems) {
     const key = `notice:schedule:${s.id}`;
@@ -412,7 +417,7 @@ export function handleUi(ws: any, frame: J): boolean {
   }
 }
 
-/** Test switches: `/ui?dashboard=off|on`, `/ui?extra=1[&required=1]`, `/forges?problem=1|0`, `/resources?on=1&variant=…&move=0` (mock/resources.ts), and `/ui-actions` lists the actions taken. */
+/** Test switches: `/ui?dashboard=off|on`, `/ui?extra=1[&required=1]`, `/ui?replaced=1|0`, `/forges?problem=1|0`, `/resources?on=1&variant=…&move=0` (mock/resources.ts), and `/ui-actions` lists the actions taken. */
 export function uiRoute(url: URL): Response | undefined {
   if (url.pathname === "/ui-actions") return Response.json(uiActions);
   if (url.pathname === "/ui-opened") return Response.json(uiOpened);
@@ -435,6 +440,8 @@ export function uiRoute(url: URL): Response | undefined {
   const dashboard = url.searchParams.get("dashboard");
   if (dashboard) uiWorld.dashboard = dashboard !== "off";
   if (url.searchParams.has("extra")) uiWorld.extra = { required: url.searchParams.has("required") };
+  const replaced = url.searchParams.get("replaced");
+  if (replaced) uiWorld.replaced = replaced === "1";
   worldChanged();
   return new Response("ok");
 }

@@ -1048,6 +1048,8 @@ fn from_kit(m: KitMessage) -> Option<Message> {
             })
             .collect(),
         blobs: m.blobs.into_iter().map(wire_blob).collect(),
+        // An app's own message is never a worker's note.
+        quiet: false,
         delivery: m.delivery.as_deref().and_then(named),
         receipt: m.receipt.as_deref().and_then(named),
         cancellable: m.cancellable,

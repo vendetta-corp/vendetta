@@ -102,6 +102,14 @@ fn phase(id: &str, thinking: bool) -> (String, String, Value) {
     )
 }
 
+fn unanswered(id: &str) -> (String, String, Value) {
+    (
+        HUB.into(),
+        "event".into(),
+        json!({"call": id, "event": {"kind": "unanswered"}}),
+    )
+}
+
 fn turn(id: &str, turn: u64, kind: &str, text: &str) -> (String, String, Value) {
     (
         BRAIN.into(),
@@ -168,10 +176,10 @@ fn a_quiet_owner_turn_ends_unspoken_without_the_brain() {
     fake.taken();
     call.heard(2, &["..."]);
     // The unanswered turn gave way: no longer thinking, and no brain turn.
-    assert_eq!(fake.taken(), [phase(&id, false)]);
+    assert_eq!(fake.taken(), [phase(&id, false), unanswered(&id)]);
     assert_eq!(sent(&frames), [last(2)]);
     call.heard(3, &[" … "]);
-    assert!(fake.taken().is_empty());
+    assert_eq!(fake.taken(), [unanswered(&id)]);
     assert_eq!(sent(&frames), [last(3)]);
 }
 
@@ -194,7 +202,7 @@ fn every_turn_ends_within_its_bound_and_the_rest_is_cut() {
     call.heard(2, &["and?"]);
     fake.taken();
     call.tick(Instant::now() + turn_limit());
-    assert_eq!(fake.taken(), [phase(&id, false)]);
+    assert_eq!(fake.taken(), [phase(&id, false), unanswered(&id)]);
     assert_eq!(sent(&frames), [last(2)]);
     // A new turn clears the cut.
     call.heard(3, &["go on"]);
@@ -207,19 +215,20 @@ fn the_brain_gets_the_floor_by_a_nudge_asked_again_then_dropped() {
     let (call, frames) = connected(&fake);
     let id = call.id.clone();
     let start = Instant::now();
-    call.speak(start);
+    call.speak(start, false);
     let asked = fake.taken();
     assert_eq!(asked.len(), 1);
     assert_eq!((asked[0].0.as_str(), asked[0].1.as_str()), (HUB, "event"));
     let nonce = asked[0].2["event"]["nonce"].as_str().unwrap().to_owned();
     assert_eq!(asked[0].2["event"]["kind"], "nudge");
+    assert!(asked[0].2["event"].get("continue").is_none());
     assert_eq!(nonce_of(&format!("⟦vt {nonce}⟧")), Some(nonce.clone()));
     // Idempotent while one is out.
-    call.speak(start);
+    call.speak(start, false);
     assert!(fake.taken().is_empty());
     // A turn for another nonce is silence.
     call.heard(1, &[&format!("⟦vt {}⟧", "0".repeat(32))]);
-    assert!(fake.taken().is_empty());
+    assert_eq!(fake.taken(), [unanswered(&id)]);
     assert_eq!(sent(&frames), [last(1)]);
     call.heard(2, &[&format!("⟦vt {nonce}⟧")]);
     assert_eq!(fake.taken(), [turn(&id, 2, "floor", "")]);
@@ -229,7 +238,7 @@ fn the_brain_gets_the_floor_by_a_nudge_asked_again_then_dropped() {
 
     // The client sends it and no turn comes: asked again with a new nonce,
     // twice, then dropped.
-    call.speak(start);
+    call.speak(start, false);
     let first = fake.taken()[0].2["event"]["nonce"].clone();
     // The client sent it late: the wait counts from then.
     call.client(
@@ -255,10 +264,69 @@ fn the_brain_gets_the_floor_by_a_nudge_asked_again_then_dropped() {
     call.tick(start + Duration::from_secs(112));
     assert!(fake.taken().is_empty());
     call.heard(3, &[&format!("⟦vt {}⟧", third.as_str().unwrap())]);
-    assert!(fake.taken().is_empty(), "a dropped nudge's turn is silence");
+    assert_eq!(
+        fake.taken(),
+        [unanswered(&id)],
+        "a dropped nudge's turn is silence"
+    );
     // A new speak asks afresh.
-    call.speak(start + Duration::from_secs(120));
+    call.speak(start + Duration::from_secs(120), false);
     assert_eq!(fake.taken().len(), 1);
+}
+
+#[test]
+fn a_turn_closed_without_a_word_tells_the_client_no_answer_comes() {
+    let fake = Fake::new();
+    let (call, _frames) = connected(&fake);
+    let id = call.id.clone();
+    call.heard(1, &["go ahead"]);
+    fake.taken();
+    call.say(1, "", true);
+    assert_eq!(fake.taken(), [phase(&id, false), unanswered(&id)]);
+    // Words, then the bound: answered.
+    call.heard(2, &["and then?"]);
+    fake.taken();
+    call.say(2, "Then it ran.", false);
+    fake.taken();
+    call.tick(Instant::now() + turn_limit());
+    assert!(fake.taken().is_empty());
+}
+
+#[test]
+fn a_continuation_nudge_says_so_each_time_it_is_asked() {
+    let fake = Fake::new();
+    let (call, _frames) = connected(&fake);
+    let start = Instant::now();
+    call.speak(start, true);
+    let asked = fake.taken();
+    assert_eq!(asked[0].2["event"]["continue"], true);
+    call.tick(start + Duration::from_secs(30));
+    let again = fake.taken();
+    assert_eq!(again[0].2["event"]["continue"], true);
+    assert_ne!(again[0].2["event"]["nonce"], asked[0].2["event"]["nonce"]);
+}
+
+#[test]
+fn a_nudge_not_yet_sent_becomes_a_continuation_by_its_nonce_again() {
+    let fake = Fake::new();
+    let (call, _frames) = connected(&fake);
+    let start = Instant::now();
+    call.speak(start, false);
+    let nonce = fake.taken()[0].2["event"]["nonce"].clone();
+    call.speak(start, true);
+    assert_eq!(
+        fake.taken()[0].2["event"],
+        json!({"kind": "nudge", "nonce": nonce, "continue": true})
+    );
+    call.speak(start, true);
+    assert!(fake.taken().is_empty());
+    // One the client already sent stays as it is.
+    let (call, _frames) = connected(&fake);
+    call.speak(start, false);
+    let nonce = fake.taken()[0].2["event"]["nonce"].clone();
+    call.client(&json!({"kind": "nudged", "nonce": nonce}), start);
+    call.speak(start, true);
+    assert!(fake.taken().is_empty());
 }
 
 #[test]
@@ -267,7 +335,7 @@ fn a_nudge_the_client_holds_is_asked_again_until_its_turn_comes_by_any_of_its_no
     let (call, _frames) = connected(&fake);
     let id = call.id.clone();
     let start = Instant::now();
-    call.speak(start);
+    call.speak(start, false);
     let mut nonces = vec![fake.taken()[0].2["event"]["nonce"].clone()];
     // A long answer plays: the client holds it, and it is asked past three times.
     for ask in 1..=5 {
@@ -279,7 +347,7 @@ fn a_nudge_the_client_holds_is_asked_again_until_its_turn_comes_by_any_of_its_no
     assert_eq!(fake.taken(), [turn(&id, 1, "floor", "")]);
     // The newer one after it is silence.
     call.heard(2, &[&format!("⟦vt {}⟧", nonces[5].as_str().unwrap())]);
-    assert!(fake.taken().is_empty());
+    assert_eq!(fake.taken(), [unanswered(&id)]);
 }
 
 #[test]
@@ -297,7 +365,7 @@ fn a_nudge_filed_before_an_unanswered_owner_turn_is_still_the_floor_turn() {
     assert_eq!(sent(&frames), [last(1)]);
     fake.taken();
     let start = Instant::now();
-    call.speak(start);
+    call.speak(start, false);
     let nonce = fake.taken()[0].2["event"]["nonce"]
         .as_str()
         .unwrap()
@@ -315,7 +383,7 @@ fn a_nudge_filed_before_an_unanswered_owner_turn_is_still_the_floor_turn() {
             "Go ahead.",
         ],
     );
-    assert!(fake.taken().is_empty());
+    assert_eq!(fake.taken(), [unanswered(&call.id)]);
     assert_eq!(sent(&frames).last(), Some(&last(3)));
     // The owner speaks on: their words, past the nudges already heard.
     call.heard(4, &[nudge.as_str(), "Go ahead.", "Thanks."]);

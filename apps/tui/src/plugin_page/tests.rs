@@ -355,6 +355,35 @@ fn with_no_cards_a_notice_is_selected_before_a_button() {
 }
 
 #[test]
+fn a_worker_on_a_replaced_build_shows_first_with_nothing_to_select() {
+    let mut page = dashboard();
+    page.nodes.insert(
+        "notice:worker".into(),
+        json!({"kind": "notice", "kicker": "Restart the worker", "tone": "alarm",
+            "text": "It still runs the old build"}),
+    );
+    page.nodes.get_mut("notices").unwrap()["children"] = json!(["notice:worker", "notice:a"]);
+    for lane in ["lane:needs", "lane:working"] {
+        page.nodes.get_mut(lane).unwrap()["children"] = json!([]);
+    }
+    let mut view = View::new(page, Filter::default());
+    let shown = screen(&view, 140, 30);
+    let at = |text: &str| {
+        shown
+            .find(text)
+            .unwrap_or_else(|| panic!("{text}\n{shown}"))
+    };
+    assert!(
+        at("Restart the worker") < at("nightly did not run"),
+        "{shown}"
+    );
+    assert!(shown.contains("It still runs the old build"));
+    // It opens nothing, so the selection passes over it.
+    step(&mut view, Direction::Down);
+    assert_eq!(view.focus.as_deref(), Some("notice:a"));
+}
+
+#[test]
 fn a_drawn_page_opens_on_its_first_card_and_keeps_a_selection() {
     let mut view = View::new(dashboard(), Filter::default());
     view.settle();

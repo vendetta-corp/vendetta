@@ -123,8 +123,10 @@ final class CallHarness {
         call.voice(try! JSON.object(fields).decode(WireVoiceCall.self))
     }
 
-    func nudge(_ nonce: String = CallHarness.nonce, session: String = "s1") {
-        call.provider(WireVoiceCallProvider(session: session, event: ["kind": "nudge", "nonce": .string(nonce)]))
+    func nudge(_ nonce: String = CallHarness.nonce, session: String = "s1", continues: Bool = false) {
+        var event: [String: JSON] = ["kind": "nudge", "nonce": .string(nonce)]
+        if continues { event["continue"] = .bool(true) }
+        call.provider(WireVoiceCallProvider(session: session, event: event))
     }
 
     /// The `nudged` events told to the provider.
@@ -260,6 +262,55 @@ final class VoiceCallTests: XCTestCase {
         h.advance(1)
         XCTAssertTrue(h.nudged.isEmpty)
         h.audio.playing = false
+        h.line.emit(["type": "vad_score", "vad_score_event": ["vad_score": .number(0.9)]])
+        h.advance(0.3)
+        XCTAssertTrue(h.nudged.isEmpty)
+        h.advance(1)
+        XCTAssertEqual(h.nudged, [CallHarness.nonce])
+    }
+
+    func testSendsAContinuationAsSoonAsThePieceBeforeItEnds() async {
+        let h = CallHarness()
+        await h.connect()
+        h.response("The first piece.")
+        h.audioEvent(1)
+        h.nudge(continues: true)
+        h.advance(1)
+        XCTAssertTrue(h.nudged.isEmpty)
+        h.audio.playing = false
+        h.advance(0.1)
+        XCTAssertEqual(h.nudged, [CallHarness.nonce])
+    }
+
+    func testAHeldNudgeBecomesAContinuationWhenItsNonceComesAgainMarked() async {
+        let h = CallHarness()
+        await h.connect()
+        h.response("The first piece.")
+        h.audioEvent(1)
+        h.nudge()
+        h.nudge(continues: true)
+        h.advance(1)
+        h.audio.playing = false
+        h.advance(0.1)
+        XCTAssertEqual(h.nudged, [CallHarness.nonce])
+    }
+
+    func testStopsWaitingForAnAnswerTheProviderSaysWillNotCome() async {
+        let h = CallHarness()
+        await h.connect()
+        h.transcript("go ahead")
+        h.nudge(continues: true)
+        h.advance(1)
+        XCTAssertTrue(h.nudged.isEmpty)
+        h.call.provider(WireVoiceCallProvider(session: "s1", event: ["kind": "unanswered"]))
+        h.advance(0.1)
+        XCTAssertEqual(h.nudged, [CallHarness.nonce])
+    }
+
+    func testHoldsAContinuationWhileTheOwnerSpeaks() async {
+        let h = CallHarness()
+        await h.connect()
+        h.nudge(continues: true)
         h.line.emit(["type": "vad_score", "vad_score_event": ["vad_score": .number(0.9)]])
         h.advance(0.3)
         XCTAssertTrue(h.nudged.isEmpty)

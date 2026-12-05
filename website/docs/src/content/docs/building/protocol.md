@@ -2,7 +2,7 @@
 title: "Control protocol"
 description: "The reference for the notification worker's control socket, the only way plugins reach Vendetta."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/protocol.md"
-lastUpdated: 2026-12-05
+lastUpdated: 2026-12-06
 lead: false
 ---
 
@@ -370,8 +370,8 @@ for that conversation's chat to the newest 64 the worker keeps in memory, with t
 own (such as the [shared tools'](#shared-skills-and-mcp-tools) reloads), and publishes
 `notes`. `agent_notes {}` lists them, oldest first, as `{id, conversation_key, text,
 plugin?}`, `plugin` absent for the worker's own. The messaging plugins post each note
-written after they started, once, as a notice in the conversation's chat; a note whose
-conversation has no chat goes nowhere.
+written after they started, once, as a quiet notice in the conversation's chat: no sound,
+push, or unread count. A note whose conversation has no chat goes nowhere.
 
 ## Harnesses
 
@@ -837,7 +837,7 @@ neither list nor touch.
 | `delete_history {plan}` | Deletes the confirmed entry: only while it is still exited and its plan, topics included, is unchanged. Conversation files stay. The entry leaves the history at once; each router deletes its topic or chat once it runs, and never retries an uncertain one. These four refuse (`owner_only`) a plan holding a conversation the owner keeps to every supervised plugin but `app`, `telegram`, and `discord`, which relay the owner's own decisions. |
 | `schedule_snapshot` | `{records, running, runs}`: every schedule, whether the schedule worker runs, and the newest runs. |
 | `preview_schedule {cron? \| at?, timezone?}` | A draft's timing before it is saved: `{description, next_run}`, the cron in words and its next run; an invalid cron, instant, or zone is an error. The app's schedule editor uses it. |
-| `overview` | The dashboard every client renders: `{as_of_ms, attention, running, ready, ended, schedules, tasks, project_files}`. Agents are `{id, title, provider, project, state, detail, updated_ms, pane, pid, process_key, conversation_key, manager, managers, muted, kept}` `project` their record's name (`project_name`), the same for every worktree and terminal session of one project, and `ended` ones `deletes_ms` as `list_history` has it; a live agent with an exact transcript (OMP, Codex, Claude) also has `peek`, its newest three prompts, replies, and in-between text, oldest first, as `{owner, response, text, ts_ms}` with `text` one plain paragraph of at most 400 characters. Agents have `state` `question`, `approval`, `running`, `starting` (listed with `running`), `team_working` (an idle manager whose tree works, as `list_agents` marks it; listed with `running`), `limited` (at its usage limit; listed with `ready`), `idle`, `unknown`, or `exited`, and agents of the configured Master project titled `Master`: `attention` the longest waiting first, `running` and `ready` the newest first, `ended` the conversations that exited in the last day, newest first, with a `list_history` `id`. `schedules` is `{available, worker_running, paused, next:[{id, provider, project, prompt, reminder, next_ms}], problems:[{…, status, at_ms}]}`, `status` `failed`, `uncertain`, or `recovery`. `tasks` is `{available, timezone, pending, message, items:[{id, title, project, due_ms, all_day, deadline, overdue}]}`: unfinished, unsnoozed tasks due or starting by the end of today, overdue first; never a partial list. |
+| `overview` | The dashboard every client renders: `{as_of_ms, attention, running, ready, ended, schedules, tasks, project_files, replaced_binary?}`; `replaced_binary`, the admin's worker only, is its binary's path when an install has since replaced it (it runs the build before until restarted). Agents are `{id, title, provider, project, state, detail, updated_ms, pane, pid, process_key, conversation_key, manager, managers, muted, kept}` `project` their record's name (`project_name`), the same for every worktree and terminal session of one project, and `ended` ones `deletes_ms` as `list_history` has it; a live agent with an exact transcript (OMP, Codex, Claude) also has `peek`, its newest three prompts, replies, and in-between text, oldest first, as `{owner, response, text, ts_ms}` with `text` one plain paragraph of at most 400 characters. Agents have `state` `question`, `approval`, `running`, `starting` (listed with `running`), `team_working` (an idle manager whose tree works, as `list_agents` marks it; listed with `running`), `limited` (at its usage limit; listed with `ready`), `idle`, `unknown`, or `exited`, and agents of the configured Master project titled `Master`: `attention` the longest waiting first, `running` and `ready` the newest first, `ended` the conversations that exited in the last day, newest first, with a `list_history` `id`. `schedules` is `{available, worker_running, paused, next:[{id, provider, project, prompt, reminder, next_ms}], problems:[{…, status, at_ms}]}`, `status` `failed`, `uncertain`, or `recovery`. `tasks` is `{available, timezone, pending, message, items:[{id, title, project, due_ms, all_day, deadline, overdue}]}`: unfinished, unsnoozed tasks due or starting by the end of today, overdue first; never a partial list. |
 | `project_colors {}` | `{colors: [{project, person?, color}]}`: every project colour the worker keeps, live or not; a live project without one takes one first, from one read of the agents, Chats before the rest, those needing the owner first, then the busiest. Each project keeps the colour it was first given, 0 to 11 (hue `45 + 30 × color` degrees), the first in the order 0, 6, 3, 9, 1, 7, 4, 10, 2, 8, 5, 11 that no other live project has, or the least used. |
 | `canvas_color {project, color, person?}` | Gives any project, live or not, another of the 12 colors, 0 to 11, kept from then on (at most 500, those not live and oldest dropped first); `person` names another person's shared project. A name up to 256 bytes without control characters. Publishes `canvas`. |
 | `screen {id}` | The agent's visible terminal screen: `{id, cols, rows, lines, hash}`, `lines` rows of runs `{t, fg?, bg?, b?, d?, i?, u?, v?}` (text; colors `"0"` to `"15"` from the client's palette or `"#rrggbb"`; bold, dim, italic, underlined, inverse), at most 300 columns and 120 rows; `hash` changes with the screen. Rejects agents outside tmux (`no_terminal`). Untrusted terminal output, never kept. |
@@ -1527,7 +1527,7 @@ The provider:
 | `start` | hub | `{call, brain, transports, max_seconds, language?}` → `{transport: {kind, ...}, expires_ms}`: the first kind in the client's order it serves. | 15 s |
 | `client` | hub | `{call, event}` → `{}`: the device's `voice_provider` event. | 1 s |
 | `say` | brain | `{call, turn, text, final?}` → `{}`, `{stale: true}` (a newer turn took over), or `{cut: true}` (the turn's bound closed it). | 1 s |
-| `speak` | brain | `{call}` → `{}`: the brain wants the floor; the provider then calls its `turn` with `kind: "floor"`. | 1 s |
+| `speak` | brain | `{call, continue?}` → `{}`: the brain wants the floor; the provider then calls its `turn` with `kind: "floor"`. `continue`: the floor goes on with an answer cut at `max_ms`, so the provider asks for it as soon as the last piece has played; a `speak` with it while a floor is asked marks that ask. | 1 s |
 | `stop` | hub | `{call, reason}` → `{}`. | 2 s |
 
 The brain:
