@@ -78,6 +78,7 @@ turns = [0]
 def turn(kind, text=""):
     with asking:
         turns[0] += 1
+        log({"turn_sent": turns[0], "at": time.time()})
         answer = asks.call("service_call", {"service": "voice-brain", "method": "turn",
             "args": {"call": CALL, "turn": turns[0], "kind": kind, "text": text}})
         answer["turn"] = turns[0]
@@ -128,7 +129,7 @@ while True:
             result = {"topic": "topic-1"}
         serving.call("service_reply", {"call": event["call"], "result": result})
     log({"service": taken["service"], "method": taken["method"], "args": taken["args"],
-         "caller": taken["caller"]})
+         "caller": taken["caller"], "at": time.time()})
     if taken["method"] == "speak":
         threading.Thread(target=floor, daemon=True).start()
 '''
