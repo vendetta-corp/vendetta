@@ -36,18 +36,22 @@ html,body{margin:0;background:var(--paper);color:var(--ink);font:20px/1.35 Plex,
 @keyframes fill{to{width:100%}}
 
 /* the three apps, drawn simply */
-.client{position:absolute;top:300px;width:196px;text-align:center}
+.client{position:absolute;top:300px;width:150px;text-align:center}
 .client .lab{font-size:22px;margin-top:12px}
 .dev{margin:0 auto;border:3px solid var(--rule-2);background:var(--term);padding:14px 12px;display:flex;flex-direction:column;gap:11px}
 .dev u{display:flex;align-items:center;gap:8px;text-decoration:none}
 .dev u i{width:11px;height:11px;border-radius:50%;flex:none}
 .dev u.sub{margin-left:20px;position:relative}.dev u.sub::before{content:"";position:absolute;left:-14px;top:-10px;width:9px;height:15px;border-left:2px solid var(--rule-2);border-bottom:2px solid var(--rule-2);border-bottom-left-radius:4px}
 .dev u b{height:8px;border-radius:4px;background:var(--rule-2);flex:1}
-.web .dev{width:196px;height:132px;border-radius:10px;padding-top:28px;position:relative}
+.web .dev{width:150px;height:132px;border-radius:10px;padding-top:28px;position:relative}
 .web .dev::before{content:"";position:absolute;left:10px;top:9px;width:34px;height:8px;border-radius:4px;background:var(--rule-2)}
 .iphone .dev{width:84px;height:150px;border-radius:18px;padding:20px 10px}
-.tty .dev{width:196px;height:132px;border-radius:10px;font:20px Mono,monospace;color:var(--ink-2);justify-content:center;align-items:flex-start;padding-left:18px}
-#c-web{left:30px}#c-phone{left:262px;top:290px}#c-tty{left:494px}
+.tg .dev{width:84px;height:150px;border-radius:18px;padding:12px 8px;gap:8px;background:oklch(20% 0.02 240)}
+.tg .tgl{width:24px;height:24px;margin-bottom:2px}
+.tg em{display:block;height:15px;width:72%;border-radius:8px 8px 8px 2px;background:oklch(32% 0.02 240)}
+.tg em.o{align-self:flex-end;width:58%;border-radius:8px 8px 2px 8px;background:oklch(52% 0.11 240)}
+.tty .dev{width:150px;height:132px;border-radius:10px;font:20px Mono,monospace;color:var(--ink-2);justify-content:center;align-items:flex-start;padding-left:18px}
+#c-web{left:25px}#c-phone{left:210px;width:120px;top:290px}#c-tg{left:390px;width:120px;top:290px}#c-tty{left:545px}
 [data-cur="1"] #c-web .dev,[data-cur="2"] #c-phone .dev,[data-cur="3"] #c-tty .dev{border-color:var(--ink)}
 
 /* close-ups of each app, over a scrim */
@@ -184,7 +188,7 @@ svg.wires g{transition:opacity .6s}
   <div class="cap"><div class="chap" id="chap"></div><p id="text"></p><div class="nav"><button id="prev" aria-label="Previous">‹</button><div class="bars" id="bars"></div><button id="next" aria-label="Next">›</button></div></div>
 
   <svg class="wires" viewBox="0 0 720 1280">
-    <path d="M128 434V500M360 452V500M592 434V500M128 500H592"/>
+    <path d="M100 434V500M270 452V500M450 452V500M620 434V500M100 500H620"/>
     <g class="direct"><path d="M185 500V746"/><path class="laptop-w" d="M535 500V746"/></g>
     <g class="via"><path d="M360 500V560M360 678V712M185 712H535M185 712V746M535 712V746"/></g>
     <g class="vm-w"><path d="M150 619H15V1050H30M15 1050V1184H30"/><path class="dash" d="M185 973V1000"/></g><g class="sb-w"><path class="dash" d="M535 951V1000"/></g>
@@ -194,6 +198,7 @@ svg.wires g{transition:opacity .6s}
 
   <div class="client web" id="c-web"><div class="dev"><u><i style="background:var(--live)"></i><b></b></u><u class="sub"><i style="background:var(--ask)"></i><b></b></u><u class="sub"><i style="background:var(--ready)"></i><b style="flex:.6"></b></u></div><div class="lab">Web</div></div>
   <div class="client iphone" id="c-phone"><div class="dev"><u><i style="background:var(--live)"></i><b></b></u><u class="sub"><i style="background:var(--alarm)"></i><b></b></u><u class="sub"><i style="background:var(--ready)"></i><b></b></u></div><div class="lab">iPhone</div></div>
+  <div class="client tg" id="c-tg" data-tip="telegram"><div class="dev"><svg class="tgl" viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="#2AABEE"/><path d="M5.4 11.8l11.1-4.3c.5-.2 1 .1.8.9l-1.9 8.9c-.1.6-.5.8-1 .5l-2.8-2.1-1.4 1.3c-.2.2-.3.3-.6.3l.2-2.9 5.3-4.8c.2-.2 0-.3-.3-.1l-6.6 4.1-2.8-.9c-.6-.2-.6-.6.1-.9z" fill="#fff"/></svg><em></em><em class="o"></em><em></em></div><div class="lab">Telegram</div></div>
   <div class="client tty" id="c-tty"><div class="dev">&gt;_</div><div class="lab">Terminal</div></div>
 
   <div id="coord" data-tip="coord"><h4><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="9" cy="9" r="2.5"/><circle cx="3" cy="3" r="1.6"/><circle cx="15" cy="3" r="1.6"/><circle cx="3" cy="15" r="1.6"/><circle cx="15" cy="15" r="1.6"/><path d="M4.2 4.2l3 3M13.8 4.2l-3 3M4.2 13.8l3-3M13.8 13.8l-3-3"/></svg>Coordinator</h4></div>
@@ -221,14 +226,14 @@ svg.wires g{transition:opacity .6s}
   <div class="key" id="k1" data-tip="keys"><i class="lg c" data-tip="claude"></i><i class="lg x" data-tip="codex"></i><i class="lg g" data-tip="git"></i><span class="own">logins</span><span class="shared">shared credentials</span></div>
   <div class="key" id="k2" data-tip="keys"><i class="lg c" data-tip="claude"></i><i class="lg x" data-tip="codex"></i><i class="lg g" data-tip="git"></i><span class="own">logins</span><span class="shared">shared credentials</span></div>
 
-  <div class="msg" id="m1" style="offset-path:path('M360 380V500V619V712H185V800')">Fix reconnect backoff</div>
-  <div class="msg kchip" id="m-secret" style="offset-path:path('M185 790V712H360V440')"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="5" cy="8" r="3"/><path d="M8 8h7M12 8v3M14.5 8v2"/></svg>GitHub PAT?</div>
+  <div class="msg" id="m1" style="offset-path:path('M270 380V500H360V619V712H185V800')">Fix reconnect backoff</div>
+  <div class="msg kchip" id="m-secret" style="offset-path:path('M185 790V712H360V500H270V440')"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="5" cy="8" r="3"/><path d="M8 8h7M12 8v3M14.5 8v2"/></svg>GitHub PAT?</div>
   <div class="msg kchip" id="m-key" style="offset-path:path('M290 735C250 700 180 740 150 790')"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="5" cy="8" r="3"/><path d="M8 8h7M12 8v3M14.5 8v2"/></svg></div>
-  <div class="msg" id="m-task" style="offset-path:path('M128 440V500H360V712H185V890')">Task: staging keys</div>
-  <div class="msg diff" id="m-diff" style="offset-path:path('M185 800V712H360V440')"><b>+48</b> <i>−12</i> · 3 files</div>
-  <div class="msg" id="m-mark" style="offset-path:path('M360 440V712H185V800')">Note: cap from config</div>
-  <div class="msg" id="m-team" style="offset-path:path('M360 440V500V619V712H535V790')">Team: ship Apple Pay</div>
-  <div class="msg" id="m2" style="offset-path:path('M128 380V500H360V619V712H535V800')">Use dark shots</div>
+  <div class="msg" id="m-task" style="offset-path:path('M100 440V500H360V712H185V890')">Task: staging keys</div>
+  <div class="msg diff" id="m-diff" style="offset-path:path('M185 800V712H360V500H270V440')"><b>+48</b> <i>−12</i> · 3 files</div>
+  <div class="msg" id="m-mark" style="offset-path:path('M270 440V500H360V712H185V800')">Note: cap from config</div>
+  <div class="msg" id="m-team" style="offset-path:path('M450 452V500H360V619V712H535V790')">Team: ship Apple Pay</div>
+  <div class="msg" id="m2" style="offset-path:path('M100 380V500H360V619V712H535V800')">Use dark shots</div>
 
   <div class="vm" id="vm2" data-tip="vm"><b><span class="d" style="background:var(--live)"></span>VM<span class="tag">provisioned</span></b><span>worker · full Linux</span><div class="vrow"><i class="lg x" data-tip="agent-codex"></i>load tests</div></div>
   <div class="vm" id="vm1" data-tip="microvm"><b><span class="d" style="background:var(--live)"></span>micro VM<span class="tag">provisioned</span></b><span>worker · boots in a second</span><div class="vrow"><i class="lg c" data-tip="agent-claude"></i>fuzz parser</div></div>
@@ -248,7 +253,7 @@ svg.wires g{transition:opacity .6s}
 </div></div>
 <script>
 const scenes = [
-  { name: "Apps", ms: 3000, text: "Web, iPhone and terminal all reach your machine." },
+  { name: "Apps", ms: 3000, text: "Web, iPhone, Telegram and terminal all reach your machine." },
   { name: "Web", ms: 3200, text: "On the web, every agent with its team, and its chat beside it." },
   { name: "iPhone", ms: 3400, text: "On your iPhone, managers with their teams, and what needs you first." },
   { name: "Terminal", ms: 5600, text: "In the terminal, your agents beside their chat, or Claude Code itself." },
@@ -349,7 +354,7 @@ function go(i) {
 
 // A steady stream of dots: each leaves its origin on its own beat and runs the whole way
 // to where it is going. With a coordinator, dots end in it, and it sends its own on to the machines.
-const origins = [[128, 434], [360, 452], [592, 434]];
+const origins = [[100, 434], [270, 452], [450, 452], [620, 434]];
 let n = 0;
 function spawn(d, len) {
   const p = document.createElement("span");
@@ -360,7 +365,7 @@ function spawn(d, len) {
 function tick() {
   n++;
   const coord = cur >= 5;
-  const [ox, oy] = origins[n % 3];
+  const [ox, oy] = origins[n % 4];
   if (!coord) {
     const ms = cur >= 4 ? [185, 535] : [185], mx = ms[(n >> 1) % ms.length];
     spawn(`M${ox} ${oy}V500H${mx}V746`, (500 - oy) + Math.abs(mx - ox) + 246);

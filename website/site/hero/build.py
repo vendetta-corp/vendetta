@@ -53,7 +53,8 @@ def parts(file):
 
 
 TIPS = {
-    "coord": ["Coordinator", "Runs on an always-on host you pick. It links your workers and your apps, sends each request to the worker its agent runs on, and holds the shared credentials."],
+    "coord": ["Coordinator", "Runs on an always-on host you pick. It links your workers and your apps, sends each request to the worker its agent runs on, and holds the shared credentials. Each way in, the apps' connection, Telegram or Discord, is a transport plugin."],
+    "telegram": ["Telegram · transport plugin", "Talk to your agents from a Telegram chat: replies, questions and approvals arrive there. Discord works the same way, and the apps reach Vendetta through a transport plugin too."],
     "desk": ["Worker", "Any Linux or macOS machine running Vendetta. Its agents work on your files there, in its own terminals."],
     "laptop": ["Worker", "Your laptop joins like any other machine. Its agents keep running while you answer them from the phone or the web."],
     "own": ["This machine's logins", "Without a coordinator, each worker's agents use the Claude, Codex and git logins on that machine."],
@@ -175,7 +176,7 @@ HOT_P = HOT + r'''
 [data-cur="1"] .skip,[data-cur="2"] .skip,[data-cur="3"] .skip,.zs .skip,.zd .skip{opacity:1}
 '''
 HOT_JS_D = r'''
-for (const el of R.querySelectorAll('.label, #coord, .machine .screen, .vm, #sb, .key, .person, .vault, .sbadge')) {
+for (const el of R.querySelectorAll('#tg, .label, #coord, .machine .screen, .vm, #sb, .key, .person, .vault, .sbadge')) {
   const h = document.createElement("span"); h.className = "hot"; el.append(h);
 }
 stg.addEventListener("click", e => { if (cur === 1 && !e.target.closest("#term")) go(2); });

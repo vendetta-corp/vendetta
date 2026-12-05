@@ -35,9 +35,16 @@ html,body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.4 Plex,s
 #term .tabs .t1,.claude #term .tabs .t2{background:var(--rule-2);color:var(--ink)}
 .claude #term .tabs .t1{background:none;color:var(--muted)}
 .s1:not(.s2) #term{transform:scale(1.12);z-index:5;box-shadow:0 0 0 1px var(--ink-2),0 30px 80px oklch(5% 0 0/.7)}
-.s1:not(.s2) #web,.s1:not(.s2) #phone{opacity:.35}
+.s1:not(.s2) #web,.s1:not(.s2) #phone,.s1:not(.s2) #tg{opacity:.35}
 #phone{position:absolute;left:1100px;top:12px;width:112px;border:5px solid oklch(28% 0.006 264);border-radius:22px;overflow:hidden;background:#000;box-shadow:0 18px 50px oklch(5% 0 0/.6)}
 #phone img{display:block;width:100%}
+#tg{position:absolute;left:965px;top:12px;width:112px;height:243px;border:5px solid oklch(28% 0.006 264);border-radius:22px;overflow:hidden;background:oklch(20% 0.02 240);box-shadow:0 18px 50px oklch(5% 0 0/.6);display:flex;flex-direction:column;font-size:8.5px;line-height:1.3}
+#tg .tgh{display:flex;align-items:center;gap:5px;padding:16px 8px 6px;background:oklch(24% 0.02 240);font-weight:500;font-size:9.5px;color:var(--ink)}
+#tg .tgl{width:15px;height:15px;flex:none}
+#tg .tgc{flex:1;display:flex;flex-direction:column;justify-content:flex-end;gap:5px;padding:8px 6px}
+#tg p{margin:0;padding:4px 6px;border-radius:8px 8px 8px 2px;background:oklch(30% 0.02 240);color:var(--ink-2);max-width:86%}
+#tg p.o{align-self:flex-end;border-radius:8px 8px 2px 8px;background:oklch(52% 0.11 240);color:#fff}
+#tg small{display:block;color:var(--ready);font-size:7.5px}
 .label{position:absolute;font-size:12px;color:var(--muted);white-space:nowrap}
 
 /* wires */
@@ -180,7 +187,7 @@ svg.wires g{transition:opacity .6s}
 </style></head><body>
 <div class="stage" id="stage">
   <svg class="wires" viewBox="0 0 1280 800">
-    <path d="M220 262V290M640 256V290M1156 265V290M220 290H1156"/>
+    <path d="M220 262V290M640 256V290M1021 265V290M1156 265V290M220 290H1156"/>
     <g class="direct"><path d="M420 290V446"/><path class="laptop-w" d="M860 290V446"/></g>
     <g class="via"><path d="M640 290V312M640 404V424M420 424H860M420 424V446M860 424V446"/></g>
     <g class="vm-w"><path d="M490 358H152V446M152 536V556"/><path class="dash" d="M305 486H265M305 580H265"/></g><g class="sb-w"><path class="dash" d="M420 623V640"/></g>
@@ -193,8 +200,10 @@ svg.wires g{transition:opacity .6s}
     <div class="shots"><img class="tui" src="q-tui2.jpg" alt=""><img class="claude" src="q-claude.jpg" alt=""></div></div>
   <div id="phone"><img src="q-ios.jpg" alt=""></div>
   <div class="label" style="left:40px;top:266px">Web app</div>
-  <div class="label" style="left:450px;top:262px">Terminal</div>
+  <div class="label" style="left:460px;top:262px">Terminal</div>
   <div class="label" style="left:1100px;top:270px">iPhone</div>
+  <div id="tg" data-tip="telegram"><div class="tgh"><svg class="tgl" viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="#2AABEE"/><path d="M5.4 11.8l11.1-4.3c.5-.2 1 .1.8.9l-1.9 8.9c-.1.6-.5.8-1 .5l-2.8-2.1-1.4 1.3c-.2.2-.3.3-.6.3l.2-2.9 5.3-4.8c.2-.2 0-.3-.3-.1l-6.6 4.1-2.8-.9c-.6-.2-.6-.6.1-.9z" fill="#fff"/></svg>Vendetta</div><div class="tgc"><p><small>release notes v1.2</small>v1.2 is out. Notes are on the release page.</p><p class="o">Thanks!</p><p><small>App Store screenshots</small>Light set done. Dark too?</p></div></div>
+  <div class="label" style="left:965px;top:270px">Telegram</div>
 
   <div id="coord" data-tip="coord"><h4><svg class="hub" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="9" cy="9" r="2.5"/><circle cx="3" cy="3" r="1.6"/><circle cx="15" cy="3" r="1.6"/><circle cx="3" cy="15" r="1.6"/><circle cx="15" cy="15" r="1.6"/><path d="M4.2 4.2l3 3M13.8 4.2l-3 3M4.2 13.8l3-3M13.8 13.8l-3-3"/></svg>Coordinator</h4><p>routes requests, links workers, shares credentials</p></div>
 
@@ -229,7 +238,7 @@ svg.wires g{transition:opacity .6s}
   <div class="msg" id="m-mark" style="offset-path:path('M220 262V290H640V424H420V478')">Note: take the cap from config</div>
   <div class="fcard" id="fs"><img src="z-secret.jpg" alt=""></div>
   <div class="fcard" id="fd"><img src="f-diff.jpg" alt=""></div>
-  <div class="msg" id="m-team" style="offset-path:path('M1156 262V290H640V358V424H860V470')">Ship Apple Pay with a team</div>
+  <div class="msg" id="m-team" style="offset-path:path('M1021 262V290H640V358V424H860V470')">Ship Apple Pay with a team</div>
   <div class="msg" id="m2" style="offset-path:path('M220 262V290H640V358V424H860V478')">Use the dark screenshots</div>
 
   <div class="vm" id="vm2" data-tip="vm"><b><span class="d" style="background:var(--live)"></span>VM<span class="tag">provisioned</span></b><span>worker · full Linux · 8 GB</span><div class="vrow"><i class="lg x" data-tip="agent-codex"></i>load tests</div></div>
@@ -246,7 +255,7 @@ svg.wires g{transition:opacity .6s}
 </div>
 <script>
 const scenes = [
-  { name: "Apps", ms: 3400, text: "The web app, the iPhone app and the terminal all reach your worker, with managers and their teams in one tree." },
+  { name: "Apps", ms: 3400, text: "The web app, the iPhone app, Telegram and the terminal all reach your worker, with managers and their teams in one tree." },
   { name: "Terminal", ms: 4000, text: "In the terminal, switch between the chat and Claude Code itself." },
   { name: "Machines", ms: 3600, text: "Add your laptop. Each machine runs Claude and Codex agents with its own logins." },
   { name: "Coordinator", ms: 4000, text: "A coordinator sits over your workers and shares your Claude and git credentials with them." },
@@ -343,7 +352,7 @@ function go(i) {
   speedUp();
   if (holds.size) hold();
 }
-const pulses = document.getElementById("pulses"), origins = [[220, 262], [640, 256], [1156, 265]];
+const pulses = document.getElementById("pulses"), origins = [[220, 262], [640, 256], [1021, 265], [1156, 265]];
 let n = 0, cur = 0;
 function spawn(d, len) {
   const p = document.createElement("span");
@@ -353,7 +362,7 @@ function spawn(d, len) {
 }
 function tick() {
   n++;
-  const coord = cur >= 3, [ox, oy] = origins[n % 3];
+  const coord = cur >= 3, [ox, oy] = origins[n % 4];
   if (!coord) {
     const ms = cur >= 2 ? [420, 860] : [420], mx = ms[(n >> 1) % ms.length];
     spawn(`M${ox} ${oy}V290H${mx}V446`, (290 - oy) + Math.abs(mx - ox) + 156);
