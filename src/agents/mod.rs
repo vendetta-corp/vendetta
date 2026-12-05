@@ -16,6 +16,7 @@ pub(crate) mod harness;
 pub(crate) mod harness_link;
 pub(crate) mod harness_plugins;
 pub(crate) mod harnesses;
+pub(crate) mod held;
 pub(crate) mod hooks;
 pub(crate) mod interactive;
 pub(crate) mod kept;

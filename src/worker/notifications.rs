@@ -581,6 +581,8 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
     crate::agents::limit_resume::start(config.tmux_socket())?;
     // A refused login renewed since, and `[harnesses] restart_stale_when_idle`.
     crate::agents::restarts::start(config.tmux_socket())?;
+    // First messages and briefs the last worker held and never sent.
+    crate::agents::held::recover();
     // Private folders `vendetta secret exec` left when killed.
     vendetta_secrets::sweep::start()?;
     // Project files' declared agents and schedules, kept running and in step.
