@@ -315,6 +315,19 @@ describe("VoiceCall", () => {
     expect(t.socket.sent).toEqual([nudgeText(NONCE)]);
   });
 
+  it("stops waiting for an answer the provider says will not come", async () => {
+    const t = setup();
+    await t.call.start();
+    t.call.voice({ session: "s1", phase: "live" });
+    t.events().transcript("owner", "go ahead");
+    t.nudge(NONCE, "s1", { continue: true });
+    t.advance(1000);
+    expect(t.socket.sent).toEqual([]);
+    t.call.provider({ session: "s1", event: { kind: "unanswered" } });
+    t.advance(100);
+    expect(t.socket.sent).toEqual([nudgeText(NONCE)]);
+  });
+
   it("does not wait on a nudge's own transcript", async () => {
     const t = setup();
     await t.call.start();

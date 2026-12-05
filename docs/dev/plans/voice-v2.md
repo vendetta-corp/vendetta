@@ -268,7 +268,7 @@ the same protocol needs no client code; one with a new protocol adds one client 
 
 | Kind | Fields | Provider events (`voice_provider`) | Client events |
 |---|---|---|---|
-| `elevenlabs-websocket` | `url` (signed `wss://`) | `{kind: "nudge", nonce, continue?}` | `{kind: "nudged", nonce}` |
+| `elevenlabs-websocket` | `url` (signed `wss://`) | `{kind: "nudge", nonce, continue?}`, `{kind: "unanswered"}` | `{kind: "nudged", nonce}` |
 | `elevenlabs-webrtc` (later) | `token` | same | same |
 
 The nudge rules move into the ElevenLabs client module unchanged from v1: send
@@ -279,7 +279,9 @@ any of its last four the nudge's turn: up to three times once the client sent it
 for as long as the client holds it (a long answer playing). A `continue` nudge, the rest
 of an answer cut at the bound, skips the 0.5 s of quiet: it goes once the piece before
 it has played and the owner is not speaking. A nudge out and not yet sent becomes one
-when its nonce comes again with `continue`.
+when its nonce comes again with `continue`. A turn the provider closes without a word
+(cut at the bound, ended empty, or silence) sends `unanswered`: the client's 6 s wait for
+its answer ends.
 
 ## Config
 

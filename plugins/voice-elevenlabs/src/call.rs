@@ -59,6 +59,13 @@ struct Open {
     started: Instant,
     /// The owner's, and no word of its answer yet.
     thinking: bool,
+    /// Some of its words went upstream.
+    spoke: bool,
+}
+
+/// A turn closed without a word: the client stops waiting for its answer.
+fn unanswered() -> Value {
+    json!({"event": {"kind": "unanswered"}})
 }
 
 /// The nudge out for the brain's floor.
@@ -247,6 +254,7 @@ impl Call {
             if was_thinking {
                 self.post_hub("phase", json!({"thinking": false}));
             }
+            self.post_hub("event", unanswered());
             return;
         };
         let thinking = kind == "owner";
@@ -254,6 +262,7 @@ impl Call {
             turn: event_id,
             started: Instant::now(),
             thinking,
+            spoke: false,
         });
         drop(state);
         if thinking != was_thinking {
@@ -279,13 +288,14 @@ impl Call {
             return json!({"stale": true});
         }
         let answered = !text.is_empty() || last;
-        let thinking = match state.open.as_mut() {
+        let (thinking, wordless) = match state.open.as_mut() {
             Some(open) if open.turn == turn => {
                 let was = open.thinking && answered;
                 if answered {
                     open.thinking = false;
                 }
-                was
+                open.spoke |= !text.is_empty();
+                (was, last && !open.spoke)
             }
             _ => return json!({"stale": true}),
         };
@@ -303,6 +313,9 @@ impl Call {
         drop(state);
         if thinking {
             self.post_hub("phase", json!({"thinking": false}));
+        }
+        if wordless {
+            self.post_hub("event", unanswered());
         }
         json!({})
     }
@@ -360,12 +373,14 @@ impl Call {
             return;
         }
         let mut phase = None;
+        let mut wordless = false;
         if let Some(open) = state
             .open
             .as_ref()
             .filter(|open| now.duration_since(open.started) >= turn_limit())
         {
             let (turn, thinking) = (open.turn, open.thinking);
+            wordless = !open.spoke;
             Self::write(&state, final_frame(turn));
             state.open = None;
             state.cut = Some(turn);
@@ -396,6 +411,9 @@ impl Call {
         drop(state);
         if let Some(thinking) = phase {
             self.post_hub("phase", json!({"thinking": thinking}));
+        }
+        if wordless {
+            self.post_hub("event", unanswered());
         }
         if let Some((nonce, continues)) = asked {
             self.post_hub("event", nudge_event(&nonce, continues));
