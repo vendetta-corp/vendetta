@@ -132,6 +132,9 @@ test("shows loaders, never empty states, until history, the overview, schedules,
 test("shows a resumed conversation starting in history and its chat before Vendetta answers", async ({ page }) => {
   await open(page, "#/", {}, { "agents.resume": 1500 });
   await fetch(`${MOCK}/exit?topic=t5`);
+  // It has unread replies, so it stays listed until read.
+  await row(page, "Product photos").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Mark as read" }).click();
   await expect(row(page, "Product photos")).toHaveCount(0);
   await page.getByRole("radio", { name: "History" }).click();
   const entry = page.locator(".row--history", { hasText: "Product photos" });
