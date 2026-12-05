@@ -2557,8 +2557,11 @@ public struct WireFeatures: Codable, Equatable, Sendable {
 	/// The server takes the `live` frame and shows Live Activities through
 	/// APNs (`[plugins.app.apns]` set).
 	public let live_activities: Bool?
+	/// A voice call can start: `[plugins.app.voice]` names a provider and a
+	/// brain. Only the admin's devices get it.
+	public let voice_conversation: Bool?
 
-	public init(personal_hub: Bool, narration: Bool, narration_rewrite: Bool, transcription: Bool?, voice_max_seconds: UInt32, web_push_key: String?, admin: Bool?, live_activities: Bool?) {
+	public init(personal_hub: Bool, narration: Bool, narration_rewrite: Bool, transcription: Bool?, voice_max_seconds: UInt32, web_push_key: String?, admin: Bool?, live_activities: Bool?, voice_conversation: Bool?) {
 		self.personal_hub = personal_hub
 		self.narration = narration
 		self.narration_rewrite = narration_rewrite
@@ -2567,6 +2570,125 @@ public struct WireFeatures: Codable, Equatable, Sendable {
 		self.web_push_key = web_push_key
 		self.admin = admin
 		self.live_activities = live_activities
+		self.voice_conversation = voice_conversation
+	}
+}
+
+/// `voice_start`: opens a voice call; one at a time per owner.
+public struct WireVoiceCallStart: Codable, Equatable, Sendable {
+	public let request: String
+	/// The agent's chat; absent for the Master.
+	public let topic: String?
+	/// The transport kinds the client implements, most preferred first.
+	public let transports: [String]
+
+	public init(request: String, topic: String?, transports: [String]) {
+		self.request = request
+		self.topic = topic
+		self.transports = transports
+	}
+}
+
+/// The reply to `voice_start`.
+public struct WireVoiceCallStarted: Codable, Equatable, Sendable {
+	public let request: String
+	public let ok: Bool
+	public let session: String?
+	/// `kind`, one of the client's `transports`, and that kind's fields.
+	public let transport: [String: JSON]?
+	/// When an unused transport stops working.
+	public let expires_ms: Int64?
+	public let message: String?
+
+	public init(request: String, ok: Bool, session: String?, transport: [String: JSON]?, expires_ms: Int64?, message: String?) {
+		self.request = request
+		self.ok = ok
+		self.session = session
+		self.transport = transport
+		self.expires_ms = expires_ms
+		self.message = message
+	}
+}
+
+/// Where a voice call is.
+public enum WireVoiceCallPhase: String, Codable, Equatable, Sendable {
+	/// Waiting for the voice provider's side to connect.
+	case connecting
+	case live
+	/// A turn is open and unanswered.
+	case thinking
+	case ended
+}
+
+/// Why a voice call ended.
+public enum WireVoiceCallEnd: String, Codable, Equatable, Sendable {
+	/// `voice_stop`.
+	case stopped
+	/// The call reached its longest.
+	case limit
+	/// The device's connection dropped, or the provider's side never connected.
+	case connection
+	/// The voice provider ended it or went away.
+	case provider
+	/// The brain ended it or went away.
+	case brain
+	/// It could not start.
+	case refused
+	/// A newer `voice_start` from the owner.
+	case replaced
+	/// The brain hung up when asked to.
+	case hangup
+}
+
+/// The `voice` event: a call's phase, focus, or focused agent changed.
+public struct WireVoiceCall: Codable, Equatable, Sendable {
+	public let session: String
+	public let phase: WireVoiceCallPhase
+	/// The focused agent's chat; absent for the Master.
+	public let topic: String?
+	/// That agent's state, as in `topics`.
+	public let agent: WireTopicState?
+	/// Set when `phase` is `ended`.
+	public let reason: WireVoiceCallEnd?
+
+	public init(session: String, phase: WireVoiceCallPhase, topic: String?, agent: WireTopicState?, reason: WireVoiceCallEnd?) {
+		self.session = session
+		self.phase = phase
+		self.topic = topic
+		self.agent = agent
+		self.reason = reason
+	}
+}
+
+/// `voice_focus`: talk about another agent, or the Master when `topic` is absent.
+public struct WireVoiceCallFocus: Codable, Equatable, Sendable {
+	public let session: String
+	public let topic: String?
+
+	public init(session: String, topic: String?) {
+		self.session = session
+		self.topic = topic
+	}
+}
+
+/// `voice_provider`, both ways: an event between the voice provider and the
+/// client's transport module, as its transport kind defines it; at most 4 KiB.
+public struct WireVoiceCallProvider: Codable, Equatable, Sendable {
+	public let session: String
+	public let event: [String: JSON]
+
+	public init(session: String, event: [String: JSON]) {
+		self.session = session
+		self.event = event
+	}
+}
+
+/// `voice_stop`: ends the call.
+public struct WireVoiceCallStop: Codable, Equatable, Sendable {
+	public let session: String
+
+	public init(session: String) {
+		self.session = session
 	}
 }
 

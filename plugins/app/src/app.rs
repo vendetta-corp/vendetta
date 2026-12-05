@@ -680,6 +680,7 @@ mod state;
 mod submit;
 mod topics;
 mod transport;
+mod voice;
 mod wakers;
 pub(crate) use wakers::{Wakers, drain as drain_waker};
 

@@ -40,7 +40,8 @@ wire_types! {
     SandboxProjectState, SandboxOrigin, SandboxState, Declared, ProjectFile, PendingItem,
     FileSchedule, ProjectFileState, DeclaredAgent, DeclaredState, TopicWorker, AgentSandbox,
     Refusal, Topic, TopicBackground, Pin, HomePin, Home, ToolCall, Subagent, SubagentStatus,
-    Avatar, QueueItem, Queue, Features, Harness, HarnessLogo, Harnesses, Snapshot,
+    Avatar, QueueItem, Queue, Features, VoiceCallPhase, VoiceCallEnd, VoiceCallStart,
+    VoiceCallStarted, VoiceCall, VoiceCallFocus, VoiceCallProvider, VoiceCallStop, Harness, HarnessLogo, Harnesses, Snapshot,
     WorkerAddress, WorkerState, Older, OlderResult, Welcome, HistoryEntry, ProjectChoices,
     ProjectChoice, ProjectPlace, PlaceKind, ProjectRefusal, ProjectCheckout, StaleBuild, TopicCheckout,
     LaunchChoice, LaunchProvider, LaunchModel, AgentChoiceChange, TeamChoices, UploadKind,
@@ -96,6 +97,10 @@ pub const REQUESTS: &[&str] = &[
     "upload_cancel",
     "upload_chunk",
     "upload_start",
+    "voice_focus",
+    "voice_provider",
+    "voice_start",
+    "voice_stop",
     "web_push_subscribe",
     "web_push_unsubscribe",
 ];
@@ -132,6 +137,10 @@ fn request(name: &str) -> Option<fn(&mut SchemaGenerator) -> Value> {
         "ui_keys" => of::<UiKeys>(),
         "ui_action" => of::<UiAction>(),
         "notes" => of::<NotesRequest>(),
+        "voice_start" => of::<VoiceCallStart>(),
+        "voice_focus" => of::<VoiceCallFocus>(),
+        "voice_provider" => of::<VoiceCallProvider>(),
+        "voice_stop" => of::<VoiceCallStop>(),
         "agents" | "schedule" | "task" | "people" | "sharing" | "projects" | "hosts" | "shares"
         | "jobs" => of::<ActionRequest>(),
         _ => return None,
@@ -187,6 +196,7 @@ fn replies() -> Vec<Frame> {
         ("shares_result", of::<ActionResult>()),
         ("jobs_result", of::<ActionResult>()),
         ("notes_result", of::<ActionResult>()),
+        ("voice_started", of::<VoiceCallStarted>()),
     ]
 }
 

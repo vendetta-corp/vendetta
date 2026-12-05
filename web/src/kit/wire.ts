@@ -1580,6 +1580,70 @@ export interface Features {
 	 * APNs (`[plugins.app.apns]` set).
 	 */
 	live_activities?: boolean;
+	/**
+	 * A voice call can start: `[plugins.app.voice]` names a provider and a
+	 * brain. Only the admin's devices get it.
+	 */
+	voice_conversation?: boolean;
+}
+
+/** `voice_start`: opens a voice call; one at a time per owner. */
+export interface VoiceCallStart {
+	request: string;
+	/** The agent's chat; absent for the Master. */
+	topic?: string;
+	/** The transport kinds the client implements, most preferred first. */
+	transports: string[];
+}
+
+/** The reply to `voice_start`. */
+export interface VoiceCallStarted {
+	request: string;
+	ok: boolean;
+	session?: string;
+	/** `kind`, one of the client's `transports`, and that kind's fields. */
+	transport?: Record<string, unknown>;
+	/** When an unused transport stops working. */
+	expires_ms?: number;
+	message?: string;
+}
+
+/** Where a voice call is. */
+export type VoiceCallPhase = "connecting" | "live" | "thinking" | "ended";
+
+/** Why a voice call ended. */
+export type VoiceCallEnd = "stopped" | "limit" | "connection" | "provider" | "brain" | "refused" | "replaced" | "hangup";
+
+/** The `voice` event: a call's phase, focus, or focused agent changed. */
+export interface VoiceCall {
+	session: string;
+	phase: VoiceCallPhase;
+	/** The focused agent's chat; absent for the Master. */
+	topic?: string;
+	/** That agent's state, as in `topics`. */
+	agent?: TopicState;
+	/** Set when `phase` is `ended`. */
+	reason?: VoiceCallEnd;
+}
+
+/** `voice_focus`: talk about another agent, or the Master when `topic` is absent. */
+export interface VoiceCallFocus {
+	session: string;
+	topic?: string;
+}
+
+/**
+ * `voice_provider`, both ways: an event between the voice provider and the
+ * client's transport module, as its transport kind defines it; at most 4 KiB.
+ */
+export interface VoiceCallProvider {
+	session: string;
+	event: Record<string, unknown>;
+}
+
+/** `voice_stop`: ends the call. */
+export interface VoiceCallStop {
+	session: string;
 }
 
 /**
