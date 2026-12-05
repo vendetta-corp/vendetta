@@ -67,9 +67,9 @@ TIPS = {
     "task": ["Task", "A to-do in one of your projects. Send it to an agent and it gets to work on it; this one came from the web app."],
     "agent-claude": ["Claude Code agent", "Vendetta follows its state, questions and approvals, so you can answer it from the web, your phone or the terminal."],
     "agent-codex": ["Codex agent", "Followed the same way as Claude Code. It signs in with its worker's own Codex login."],
-    "vm": ["VM · provisioned worker", "A full VM a worker makes on its own machine with one command. It joins the coordinator by itself and runs agents and sandboxes."],
-    "microvm": ["micro VM · provisioned worker", "Starts in seconds and runs agents. Made and joined the same way, and cheap to throw away."],
-    "sandbox": ["Sandbox", "A project's agents run on a private clone, never your checkout, in a container, a full VM or a micro VM that boots in about 2 s. They reach Claude and git through the proxies, so no token is inside."],
+    "vm": ["VM · provisioned worker", "A full VM a worker makes on its own machine with one command. It joins the coordinator by itself and runs agents and sandboxes. Provisioners are plugins: add your own for another kind of machine."],
+    "microvm": ["micro VM · provisioned worker", "Starts in seconds and runs agents. Made and joined the same way, and cheap to throw away. Its provisioner is a plugin, like every other."],
+    "sandbox": ["Sandbox · provisioned", "A project's agents run on a private clone, never your checkout, in a container, a full VM or a micro VM that boots in about 2 s. A provisioner plugin makes each one: Docker, Podman, VMs and SSH hosts ship with Vendetta, and you can write your own. Agents reach Claude and git through the proxies, so no token is inside."],
     "ana": ["Shared with Ana", "Ana works in this sandbox project from her own Vendetta: she reads, prompts, answers and starts its agents. Stopping and deleting stay with you."],
     "boris": ["Shared with Boris", "People you share with get the whole sandbox project. Your machines, your other projects and your credentials stay yours."],
 }
