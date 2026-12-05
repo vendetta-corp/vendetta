@@ -1,6 +1,7 @@
 import VendettaKit
 import SwiftUI
 import UIKit
+import os
 
 /// A chat. Where one chat can take another's place, it is shown with `.id(topic)`:
 /// its scroll view, tracker, and window are its own, never the last chat's.
@@ -48,6 +49,23 @@ struct ChatView: View {
         }
         return max(count, 2)
     }
+    /// When the oldest row always laid out was sent: the first the chat opened on.
+    /// Rows from it on are laid out eagerly, those above lazily; nil until the
+    /// chat has rows, when the opening's all are.
+    @State private var eagerFrom: Int64?
+    /// Rows always laid out at most, while the reader follows the newest: past it,
+    /// only the newest `eagerKept` are.
+    static let eagerMost = 40
+    static let eagerKept = 20
+    /// A new list for the chat, after its lazy stack left the screen blank (`PullTracker.rebuild`).
+    @State private var listGeneration = 0
+
+    /// Where the rows always laid out start among `rows`: the first sent at or after `from`.
+    static func eagerStart(_ rows: [ChatRow], from: Int64?) -> Int {
+        guard let from else { return 0 }
+        return rows.firstIndex { $0.messages[0].ts >= from } ?? rows.count
+    }
+
     /// Laying out the rest of the first page; meanwhile the chat stays at its end.
     @State private var growing = true
     @State private var confirmStop = false
@@ -207,57 +225,30 @@ struct ChatView: View {
                     let places = Approvals.places(rows.map { row in
                         if case .message(let message) = row { message.approval != nil } else { false }
                     })
-                    ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                        let start = row.messages[0]
-                        if index == 0 || !Calendar.current.isDate(rows[index - 1].messages.last!.date, inSameDayAs: start.date) {
-                            DayHeader(date: start.date)
+                    let context = RowsContext(
+                        rows: rows, messages: messages, byId: byId, found: found, threads: threads, places: places,
+                        working: working, interruptMarks: interruptMarks)
+                    let numbered = Array(rows.enumerated())
+                    let eager = Self.eagerStart(rows, from: eagerFrom)
+                    ForEach(numbered[..<eager], id: \.element.id) { index, row in
+                        chatRow(index, row, context, proxy: proxy)
+                    }
+                    // The newest rows are always laid out, those the chat opened on and every
+                    // one since: whatever offset SwiftUI's lazy stack goes by at the end, the
+                    // rows there are drawn, and a chat at its end is never blank.
+                    VStack(spacing: 2) {
+                        ForEach(numbered[eager...], id: \.element.id) { index, row in
+                            chatRow(index, row, context, proxy: proxy)
                         }
-                        switch row {
-                        case .message(let message):
-                            let first = index == 0 || !Self.sameRun(rows[index - 1], row)
-                            let last = index == rows.count - 1 || !Self.sameRun(row, rows[index + 1])
-                            messageRow(
-                                message, first: first, last: last, latest: message.id == messages.last?.id,
-                                byId: byId, found: found, proxy: proxy, thread: threads[message.id], place: places[index])
-                        case .responses(let run):
-                            let active = index == working
-                            if unfolded.contains(row.id) {
-                                FoldedResponses(run: run, active: active, open: true) {
-                                    puller.holdPlace()
-                                    withAnimation(.quietMotion) { _ = unfolded.remove(row.id) }
-                                }
-                                .padding(.top, 8)
-                                .chatPlace(row.id, puller)
-                                .id(row.id)
-                                ForEach(Array(run.enumerated()), id: \.element.id) { offset, message in
-                                    let last = offset == run.count - 1 || !Self.sameRun(message, run[offset + 1])
-                                    messageRow(
-                                        message, first: false, last: last, latest: message.id == messages.last?.id,
-                                        byId: byId, found: found, proxy: proxy)
-                                }
-                            } else {
-                                FoldedResponses(run: run, active: active, open: false) {
-                                    puller.holdPlace()
-                                    withAnimation(.quietMotion) { _ = unfolded.insert(row.id) }
-                                }
-                                .padding(.top, 8)
-                                .chatPlace(row.id, puller)
-                                .id(row.id)
-                            }
-                        }
-                        // Where an app interrupted the turn, kept with the chat for every device.
-                        if Self.marked(row, interruptMarks) {
+                        // This device ended the turn: said under its last message, until a newer one
+                        // or until the server marks that message itself.
+                        if let topic, let at = model.interrupted[topic], !messages.contains(where: { $0.date > at }),
+                            !lastMarked
+                        {
                             InterruptedMark()
                         }
+                        Color.clear.frame(height: 1).id("bottom")
                     }
-                    // This device ended the turn: said under its last message, until a newer one
-                    // or until the server marks that message itself.
-                    if let topic, let at = model.interrupted[topic], !messages.contains(where: { $0.date > at }),
-                        !lastMarked
-                    {
-                        InterruptedMark()
-                    }
-                    Color.clear.frame(height: 1).id("bottom")
                 }
                 // On the stack, which stays laid out wherever the reader scrolls.
                 .background(ScrollViewProbe { puller.attach($0) })
@@ -267,18 +258,32 @@ struct ChatView: View {
                 .coordinateSpace(name: PullTracker.space)
             }
             .chatAnchor()
+            .id(listGeneration)
             .background { Quiet.paper.ignoresSafeArea() }
             .environment(\.chatScroll, puller)
             .onAppear {
                 puller.reveal = { id in
                     if let id { proxy.scrollTo(id, anchor: .top) } else { proxy.scrollTo("bottom", anchor: .bottom) }
                 }
+                puller.rebuild = {
+                    listGeneration += 1
+                    puller.follow(settling: 1)
+                }
                 if growing { puller.growingAbove = true }
                 settle(proxy)
                 grow()
             }
             .onChange(of: model.referenceTarget?.id, initial: true) { _, _ in reveal(proxy) }
-            .onChange(of: rows.isEmpty, initial: true) { _, empty in puller.holdsRows = !empty }
+            .onChange(of: rows.isEmpty, initial: true) { _, empty in
+                puller.holdsRows = !empty
+                if eagerFrom == nil, let first = rows.first { eagerFrom = first.messages[0].ts }
+            }
+            .onChange(of: rows.count) { _, count in
+                // A chat followed for long keeps only its newest rows always laid out.
+                if puller.following, count - Self.eagerStart(rows, from: eagerFrom) > Self.eagerMost {
+                    eagerFrom = rows[count - Self.eagerKept].messages[0].ts
+                }
+            }
             .onChange(of: puller.nearTop) { _, near in
                 if near { loadOlder() }
             }
@@ -548,6 +553,63 @@ struct ChatView: View {
         .onChange(of: foldResponses) { _, _ in unfolded = [] }
         .environment(\.hidesToolCalls, !showToolCalls)
         .sensoryFeedback(.impact(weight: .light), trigger: messages.last?.id)
+    }
+
+    /// What a chat's rows share as each is drawn.
+    struct RowsContext {
+        let rows: [ChatRow]
+        let messages: [Message]
+        let byId: [String: Message]
+        let found: [String]
+        let threads: [String: QuestionThread]
+        let places: [GroupPlace]
+        let working: Int?
+        let interruptMarks: Set<String>
+    }
+
+    /// The `index`th row, with a day header above it where the day changes.
+    @ViewBuilder func chatRow(_ index: Int, _ row: ChatRow, _ c: RowsContext, proxy: ScrollViewProxy) -> some View {
+        let start = row.messages[0]
+        if index == 0 || !Calendar.current.isDate(c.rows[index - 1].messages.last!.date, inSameDayAs: start.date) {
+            DayHeader(date: start.date)
+        }
+        switch row {
+        case .message(let message):
+            let first = index == 0 || !Self.sameRun(c.rows[index - 1], row)
+            let last = index == c.rows.count - 1 || !Self.sameRun(row, c.rows[index + 1])
+            messageRow(
+                message, first: first, last: last, latest: message.id == c.messages.last?.id,
+                byId: c.byId, found: c.found, proxy: proxy, thread: c.threads[message.id], place: c.places[index])
+        case .responses(let run):
+            let active = index == c.working
+            if unfolded.contains(row.id) {
+                FoldedResponses(run: run, active: active, open: true) {
+                    puller.holdPlace()
+                    withAnimation(.quietMotion) { _ = unfolded.remove(row.id) }
+                }
+                .padding(.top, 8)
+                .chatPlace(row.id, puller)
+                .id(row.id)
+                ForEach(Array(run.enumerated()), id: \.element.id) { offset, message in
+                    let last = offset == run.count - 1 || !Self.sameRun(message, run[offset + 1])
+                    messageRow(
+                        message, first: false, last: last, latest: message.id == c.messages.last?.id,
+                        byId: c.byId, found: c.found, proxy: proxy)
+                }
+            } else {
+                FoldedResponses(run: run, active: active, open: false) {
+                    puller.holdPlace()
+                    withAnimation(.quietMotion) { _ = unfolded.insert(row.id) }
+                }
+                .padding(.top, 8)
+                .chatPlace(row.id, puller)
+                .id(row.id)
+            }
+        }
+        // Where an app interrupted the turn, kept with the chat for every device.
+        if Self.marked(row, c.interruptMarks) {
+            InterruptedMark()
+        }
     }
 
     func messageRow(
@@ -1399,9 +1461,24 @@ final class PullTracker {
     @ObservationIgnored private var changed = Date.distantPast
     @ObservationIgnored private var verifying: Task<Void, Never>?
     static let rest: TimeInterval = 0.25
+    /// Builds the chat's list anew, opening at its end (ChatView): a chat still blank
+    /// after a reveal has a lazy stack that lays out rows nowhere near what shows.
+    @ObservationIgnored var rebuild: (() -> Void)?
+    /// Rebuilds since the chat last showed rows, and when the last was.
+    @ObservationIgnored private var rebuilds = 0
+    @ObservationIgnored private var rebuiltAt = Date.distantPast
+    static let rebuildsMost = 3
+    static let rebuildEvery: TimeInterval = 2
+    static let log = Logger(subsystem: "dev.gngeorgiev.vendetta", category: "chat")
 
     func attach(_ scroll: UIScrollView) {
         guard scroll !== scrollView else { return }
+        // A rebuilt list: what the last one laid out is gone with it.
+        if scrollView != nil {
+            rows = [:]
+            reportedRows = [:]
+            anchor = nil
+        }
         scrollView = scroll
         attached = true
         observation = scroll.observe(\.contentOffset, options: [.new]) { [weak self] scroll, _ in
@@ -1420,6 +1497,8 @@ final class PullTracker {
             guard change.oldValue?.height != change.newValue?.height else { return }
             MainActor.assumeIsolated { self?.laidOut(scroll, added: 0) }
         }
+        // Checked at rest, rows or none.
+        settled()
     }
 
     /// What the layout under way reported, taken in together once it ends
@@ -1727,6 +1806,22 @@ final class PullTracker {
     func verify() {
         guard blank() else {
             revealing = 0
+            rebuilds = 0
+            return
+        }
+        // Checked again until it shows rows, a reveal or rebuild moving it or not.
+        defer { if revealing < 3 || rebuilds < Self.rebuildsMost { recheck() } }
+        // Still blank after a reveal: a new list, which opens at the end.
+        if revealing > 0, rebuilds < Self.rebuildsMost, let rebuild, let scroll = scrollView {
+            guard Date.now.timeIntervalSince(rebuiltAt) >= Self.rebuildEvery else { return }
+            rebuilds += 1
+            rebuiltAt = .now
+            revealing = 0
+            Self.log.error(
+                "blank chat rebuilt (\(self.rebuilds)): offset \(scroll.contentOffset.y) size \(scroll.contentSize.height) height \(scroll.bounds.height) rows \(self.rows.count) following \(self.following)")
+            anchor = nil
+            following = true
+            rebuild()
             return
         }
         guard revealing < 3 else { return }
@@ -1747,6 +1842,11 @@ final class PullTracker {
         }
         reveal?(nil)
         keepEnd()
+    }
+
+    /// A blank chat checked once more after a while at rest.
+    private func recheck() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.rest) { [weak self] in self?.settled() }
     }
 
     private func update(_ scroll: UIScrollView) {
