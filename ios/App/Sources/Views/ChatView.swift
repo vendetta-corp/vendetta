@@ -2,6 +2,8 @@ import VendettaKit
 import SwiftUI
 import UIKit
 
+/// A chat. Where one chat can take another's place, it is shown with `.id(topic)`:
+/// its scroll view, tracker, and window are its own, never the last chat's.
 struct ChatView: View {
     @Environment(AppModel.self) private var model
     let topic: String?
@@ -1292,8 +1294,21 @@ struct PullUpToRefresh: ViewModifier {
 /// offsets and dragging state are what the system's own pull to refresh
 /// reads; on a phone SwiftUI's scroll callbacks never reported a pull here,
 /// and its anchors left the view short of the end as rows and bars settled.
+///
+/// It never moves the view while SwiftUI lays the chat out. The lazy stack
+/// lays out the rows around the offset SwiftUI knows of, and an offset set from
+/// inside its layout (the content's size, insets and bounds changing, rows
+/// reporting where they lie) it may never hear of: it then lays out rows where
+/// the chat is not, and the screen stays blank. What the layout reports is
+/// taken in once the layout has ended (`afterLayout`), and any move it calls
+/// for is made then, as the reader's own scrolling is, which SwiftUI always hears of.
 @MainActor @Observable
 final class PullTracker {
+    /// Runs `work` once the layout under way has ended: on the main queue's
+    /// next turn, after the run loop's layout and commit.
+    @ObservationIgnored var afterLayout: (@escaping () -> Void) -> Void = { work in
+        DispatchQueue.main.async(execute: work)
+    }
     /// How far the content is pulled up past where it rests.
     private(set) var pull: CGFloat = 0
     private(set) var attached = false
@@ -1385,11 +1400,69 @@ final class PullTracker {
         // The bars below, the keyboard and the window move the end too.
         insetObservation = scroll.observe(\.contentInset, options: [.old, .new]) { [weak self] scroll, change in
             guard change.oldValue?.bottom != change.newValue?.bottom else { return }
-            MainActor.assumeIsolated { self?.keepPlace(scroll, added: 0) }
+            MainActor.assumeIsolated { self?.laidOut(scroll, added: 0) }
         }
         boundsObservation = scroll.observe(\.bounds, options: [.old, .new]) { [weak self] scroll, change in
             guard change.oldValue?.height != change.newValue?.height else { return }
-            MainActor.assumeIsolated { self?.keepPlace(scroll, added: 0) }
+            MainActor.assumeIsolated { self?.laidOut(scroll, added: 0) }
+        }
+    }
+
+    /// What the layout under way reported, taken in together once it ends
+    /// (`takeIn`): where rows were laid out, nil for those no longer laid out;
+    /// how much the content grew; whether the content or the view changed size.
+    @ObservationIgnored private var reportedRows: [String: CGRect?] = [:]
+    @ObservationIgnored private var reportedAdded: CGFloat = 0
+    @ObservationIgnored private var reportedSize = false
+    @ObservationIgnored private var takingIn = false
+
+    /// The content or the view changed size, as SwiftUI lays the chat out.
+    private func laidOut(_ scroll: UIScrollView, added: CGFloat) {
+        reportedAdded += added
+        reportedSize = true
+        reported()
+    }
+
+    private func reported() {
+        guard !takingIn else { return }
+        takingIn = true
+        afterLayout { [weak self] in self?.takeIn() }
+    }
+
+    /// Takes in what the layout reported, once it has ended: a change of size
+    /// first, against the rows where they were, then the rows where they lie
+    /// now, and the row the reader reads kept in place.
+    private func takeIn() {
+        takingIn = false
+        let changes = reportedRows, added = reportedAdded, resized = reportedSize
+        reportedRows = [:]
+        reportedAdded = 0
+        reportedSize = false
+        guard let scroll = scrollView else {
+            for (id, frame) in changes { rows[id] = frame }
+            return
+        }
+        // The anchor laid out again: where it lies now, after whatever changed above it.
+        var moved = false
+        if let id = anchor?.id, case .some(.some) = changes[id] { moved = true }
+        if resized { keepPlace(scroll, added: added, laidOut: moved) }
+        for (id, frame) in changes { rows[id] = frame }
+        guard !changes.isEmpty else { return }
+        layingOutUntil = .now.addingTimeInterval(0.3)
+        settled()
+        // The anchor no longer laid out: the next top row is, unless older rows
+        // laid out above, at the offset they had, pushed it out of the lazy
+        // stack's reach: it is still what the reader reads.
+        if let id = anchor?.id, case .some(.none) = changes[id], !growingAbove {
+            anchor = nil
+            mark(scroll)
+        }
+        if moved {
+            // Rows above settling from their estimated heights move the anchor while the
+            // reader scrolls too: what they read stays under their finger.
+            hold(scroll, moving: true)
+        } else if anchor == nil {
+            mark(scroll)
         }
     }
 
@@ -1402,7 +1475,7 @@ final class PullTracker {
         let new = scroll.contentSize.height
         let added = new - (knownHeight ?? new)
         knownHeight = new
-        if added != 0 { keepPlace(scroll, added: added) }
+        if added != 0 { laidOut(scroll, added: added) }
     }
 
     /// The row the reader opens or closes grows or shrinks below what shows;
@@ -1418,29 +1491,17 @@ final class PullTracker {
         movingUntil = .now.addingTimeInterval(0.6)
     }
 
-    /// A row laid out at `frame` in the content: scrolled up, the anchor
-    /// row moving takes what shows with it.
+    /// A row laid out at `frame` in the content, as SwiftUI lays it out:
+    /// scrolled up, the anchor row moving takes what shows with it.
     func placed(_ id: String, _ frame: CGRect) {
-        rows[id] = frame
-        layingOutUntil = .now.addingTimeInterval(0.3)
-        settled()
-        guard let scroll = scrollView else { return }
-        // Rows above settling from their estimated heights move the anchor while the
-        // reader scrolls too: what they read stays under their finger.
-        if anchor?.id == id { hold(scroll, moving: true) } else if anchor == nil { mark(scroll) }
+        reportedRows[id] = frame
+        reported()
     }
 
     /// A row no longer laid out; if it was the anchor, the next top row is.
     func removed(_ id: String) {
-        rows[id] = nil
-        settled()
-        // Older rows laid out above, at the offset they had, push it out of the
-        // lazy stack's reach: it is still what the reader reads.
-        if anchor?.id == id, growingAbove { return }
-        if anchor?.id == id {
-            anchor = nil
-            if let scroll = scrollView { mark(scroll) }
-        }
+        reportedRows[id] = .some(nil)
+        reported()
     }
 
     /// The row at the top of what shows becomes the anchor, while scrolled up.
@@ -1495,11 +1556,14 @@ final class PullTracker {
         following = true
         guard let scroll = scrollView else { return }
         if animated, !scroll.isDragging, Self.end(of: scroll) > -scroll.adjustedContentInset.top {
-            let end = Self.end(of: scroll)
-            animating = (end, .now.addingTimeInterval(0.6))
             // Once it lands, the end as rows laid out on the way left it.
             settlingUntil = max(settlingUntil, .now.addingTimeInterval(0.6 + settling))
-            scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: end), animated: true)
+            afterLayout { [weak self, weak scroll] in
+                guard let self, let scroll, self.following, !scroll.isDragging else { return }
+                let end = Self.end(of: scroll)
+                self.animating = (end, .now.addingTimeInterval(0.6))
+                scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: end), animated: true)
+            }
         } else {
             settlingUntil = max(settlingUntil, .now.addingTimeInterval(settling))
             keepEnd()
@@ -1509,20 +1573,28 @@ final class PullTracker {
     /// A following chat at its very end, now and again once what is laying
     /// out with it has settled, whatever else placed it meanwhile.
     func keepEnd() {
-        guard let scroll = scrollView else { return }
-        place(scroll)
-        DispatchQueue.main.async { [weak self, weak scroll] in
-            if let self, let scroll { self.place(scroll) }
+        guard scrollView != nil else { return }
+        afterLayout { [weak self] in
+            guard let self, let scroll = self.scrollView else { return }
+            self.place(scroll)
+            DispatchQueue.main.async { [weak self, weak scroll] in
+                if let self, let scroll { self.place(scroll) }
+            }
         }
+    }
+
+    /// Whether a following chat is away from its end, to be moved there.
+    private func awayFromEnd(_ scroll: UIScrollView) -> Bool {
+        let end = Self.end(of: scroll)
+        // A chat shorter than the screen rests where it is.
+        return following && !placing && !scroll.isDragging && !scroll.isDecelerating && Date.now >= heldUntil
+            && end > -scroll.adjustedContentInset.top && !Self.at(end, scroll)
     }
 
     /// Whether it moved a following chat to its end.
     @discardableResult private func place(_ scroll: UIScrollView) -> Bool {
         let end = Self.end(of: scroll)
-        // A chat shorter than the screen rests where it is.
-        guard following, !placing, !scroll.isDragging, !scroll.isDecelerating, Date.now >= heldUntil,
-            end > -scroll.adjustedContentInset.top, !Self.at(end, scroll)
-        else { return false }
+        guard awayFromEnd(scroll) else { return false }
         placing = true
         defer { placing = false }
         if let animating, Date.now < animating.until {
@@ -1557,7 +1629,8 @@ final class PullTracker {
     /// As rows, bars and the screen change size a following chat stays at its
     /// end; content laid out above while `growingAbove` leaves what shows in
     /// place for a reader who scrolled away.
-    private func keepPlace(_ scroll: UIScrollView, added: CGFloat) {
+    /// `laidOut`: the anchor row was laid out again with the change, where it lies now.
+    private func keepPlace(_ scroll: UIScrollView, added: CGFloat, laidOut: Bool = false) {
         let end = Self.end(of: scroll)
         let moving = scroll.isDragging || scroll.isDecelerating
         layingOutUntil = .now.addingTimeInterval(0.3)
@@ -1572,7 +1645,7 @@ final class PullTracker {
             settlingUntil = max(settlingUntil, .now.addingTimeInterval(0.5))
             keepEnd()
         } else if growingAbove && added != 0, let anchor {
-            if Self.unmoved(anchor, rows[anchor.id], scroll) {
+            if !laidOut && Self.unmoved(anchor, rows[anchor.id], scroll) {
                 // Rows came above and the anchor is not laid out where they put it
                 // yet: everything below moved down by what they added.
                 for (id, frame) in rows { rows[id] = frame.offsetBy(dx: 0, dy: added) }
@@ -1668,7 +1741,12 @@ final class PullTracker {
         // Moving it there reported its own update. Following, nothing rests past
         // the end, as a scroll to an end that has since moved up would leave it.
         let past = scroll.contentOffset.y > Self.end(of: scroll) + 1 && !scroll.isDragging && !scroll.isDecelerating
-        if (Date.now < settlingUntil || past) && place(scroll) { return }
+        if (Date.now < settlingUntil || past) && awayFromEnd(scroll) {
+            afterLayout { [weak self, weak scroll] in
+                if let self, let scroll { self.place(scroll) }
+            }
+            return
+        }
         let beyond = scroll.contentOffset.y + scroll.bounds.height - scroll.adjustedContentInset.bottom
             - scroll.contentSize.height
         // Only the reader's own scrolling changes what they follow.
@@ -1679,7 +1757,13 @@ final class PullTracker {
             // The reader or the app moved it: hold where it went. Moved as the
             // content lays out, it goes back.
             let reader = scroll.isDragging || scroll.isDecelerating || Date.now < movingUntil
-            if !reader && anchor != nil && Date.now < layingOutUntil { hold(scroll) } else { mark(scroll) }
+            if !reader && anchor != nil && Date.now < layingOutUntil {
+                afterLayout { [weak self, weak scroll] in
+                    if let self, let scroll { self.hold(scroll) }
+                }
+            } else {
+                mark(scroll)
+            }
         }
         if !scroll.isDragging && !scroll.isDecelerating { resting = max(0, beyond) }
         let pulled = max(0, beyond - resting)
@@ -1879,6 +1963,7 @@ struct JumpButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Jump to latest")
+        .accessibilityIdentifier("jump-to-latest")
     }
 }
 
