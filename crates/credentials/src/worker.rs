@@ -153,9 +153,17 @@ impl Connection {
             ensure!(!stop.load(Ordering::Relaxed), "Credential lookup cancelled");
             let left = deadline.saturating_duration_since(Instant::now());
             ensure!(!left.is_zero(), "Credential lookup timed out");
-            self.reader
+            match self
+                .reader
                 .get_ref()
-                .set_read_timeout(Some(left.min(SLICE)))?;
+                .set_read_timeout(Some(left.min(SLICE)))
+            {
+                // macOS refuses socket options once the worker has closed its end:
+                // reads then return what it sent, then the end, bounded by the
+                // timeout set before.
+                Err(error) if error.kind() != ErrorKind::InvalidInput => return Err(error.into()),
+                _ => {}
+            }
             let limit = (MAX_ANSWER + 1 - line.len()) as u64;
             match (&mut self.reader).take(limit).read_until(b'\n', &mut line) {
                 Ok(0) => bail!("The Vendetta worker closed the connection"),
