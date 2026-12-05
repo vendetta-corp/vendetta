@@ -7,13 +7,13 @@ runs without session persistence, and the test's folders are removed.
 
 Claude runs on your own login: the owned worker keeps a Claude folder of its
 own, and only the model process, through a wrapper `[harnesses.claude]
-command` names, reads yours. The ElevenLabs half (espeak turns over the
-WebSocket, end of speech to first audio) needs the provider and hub plugins
-and the key; until they are built it is skipped.
+command` names, reads yours. The ElevenLabs half, a real call through Funnel
+(tests/voice_live_call.py), runs only with the key; without it, it is skipped.
 
 Usage, after cargo build --profile itest --locked (the brain, harness-claude,
-harness-omp, terminal-tmux):
-tests/voice_live.py [--model sonnet] [--effort low]
+harness-omp, terminal-tmux, voice-elevenlabs, tailscale):
+vendetta secret exec --file VENDETTA_TEST_ELEVENLABS_KEY_FILE="pass://Agent Infrastructure/ElevenLabs API key (voice: TTS, STT)/API key" -- \
+  tests/voice_live.py [--half brain|elevenlabs] [--model sonnet] [--effort low]
 """
 import argparse
 import json
@@ -30,11 +30,11 @@ import owned_worker  # noqa: E402
 import team_relay  # noqa: E402
 import tmux_control  # noqa: E402
 import voice_brain  # noqa: E402
+import voice_live_call  # noqa: E402
 
 BINARY = tmux_control.BINARY
 BRAIN = BINARY.with_name('vendetta-voice-brain')
 CLAUDE = BINARY.with_name('vendetta-harness-claude')
-PROVIDER = BINARY.with_name('vendetta-voice-elevenlabs')
 CALL = 'decafbad' * 4
 wait_for = team_relay.wait_for
 
@@ -68,11 +68,22 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--model', default=None, help='the brain\'s model; its default without')
     parser.add_argument('--effort', default=None)
+    parser.add_argument('--half', choices=('brain', 'elevenlabs'), default=None, help='only this half')
+    parser.add_argument('--dry-run', action='store_true',
+                        help='the ElevenLabs half without the key or ElevenLabs (tests/voice_live_call.py)')
     args = parser.parse_args()
+    if args.half != 'elevenlabs':
+        brain_half(args)
+    if args.half != 'brain':
+        voice_live_call.run(dry=args.dry_run)
+    return 0
+
+
+def brain_half(args):
     claude = shutil.which('claude')
     if not claude:
         print('SKIP no claude on PATH')
-        return 0
+        return
     for binary in (BINARY, BRAIN, CLAUDE):
         assert binary.is_file(), f'Build it first: {binary}'
     with tempfile.TemporaryDirectory(prefix='vt-vl-') as temporary:
@@ -201,11 +212,6 @@ command = {json.dumps([sys.executable, str(temp / 'stand.py'), str(temp), CALL])
             subprocess.run([*tmux, 'kill-server'], env=env, capture_output=True, timeout=10)
             tmux_control.cleanup_servers(socket, env)
             shutil.rmtree(temp, ignore_errors=True)
-    if PROVIDER.is_file():
-        print('SKIP the ElevenLabs half: not written yet (tasks B and D add the call path)')
-    else:
-        print('SKIP the ElevenLabs half: no provider plugin built')
-    return 0
 
 
 if __name__ == '__main__':
