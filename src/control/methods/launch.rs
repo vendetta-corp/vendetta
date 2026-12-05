@@ -466,7 +466,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
             Ok(key) => control.first_prompt(&receipt, key, prompt, provider, images),
             Err(error) => (
                 String::new(),
-                super::FirstPrompt::NotSent(format!(
+                super::Handoff::NotSent(format!(
                     "The agent's process is unknown, so the first message was not sent: {error:#}"
                 )),
             ),
@@ -492,6 +492,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         prompted: None,
         prompt_error: None,
         prompt_held: false,
+        brief_held: false,
         manager: false,
         briefed: None,
         brief_error: None,
@@ -505,9 +506,9 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
             launched.conversation_key = Some(conversation);
         }
         match sent {
-            super::FirstPrompt::Sent => launched.prompted = Some(true),
-            super::FirstPrompt::Held => launched.prompt_held = true,
-            super::FirstPrompt::NotSent(why) => {
+            super::Handoff::Sent => launched.prompted = Some(true),
+            super::Handoff::Held => launched.prompt_held = true,
+            super::Handoff::NotSent(why) => {
                 launched.prompted = Some(false);
                 launched.prompt_error = Some(why);
             }
@@ -516,8 +517,14 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     if let Some((conversation, briefed)) = briefing {
         launched.manager = true;
         launched.conversation_key = Some(conversation);
-        launched.briefed = Some(briefed.is_ok());
-        launched.brief_error = briefed.err();
+        match briefed {
+            super::Handoff::Sent => launched.briefed = Some(true),
+            super::Handoff::Held => launched.brief_held = true,
+            super::Handoff::NotSent(why) => {
+                launched.briefed = Some(false);
+                launched.brief_error = Some(why);
+            }
+        }
     }
     Ok(serde_json::to_value(Created::Launched(Box::new(
         Launched::Managed(Box::new(launched)),
