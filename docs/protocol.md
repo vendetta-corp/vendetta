@@ -1527,7 +1527,7 @@ The brain:
 | Method | From | Args → result | Deadline |
 |---|---|---|---|
 | `open` | hub | `{call, provider, conversation_key}` (null: the Master) → `{}` once its model runs. | 10 s |
-| `turn` | provider | `{call, turn, kind: "owner"\|"floor", text}` → `{}` at once; the answer comes as `say` calls ending with `final`. `turn` increases; a new one ends the last. | 1 s |
+| `turn` | provider | `{call, turn, kind: "owner"\|"floor", text, max_ms?}` → `{}` at once; the answer comes as `say` calls ending with `final`. `turn` increases; a new one ends the last. `max_ms`: how long after the call the provider takes the turn's words; the brain ends the turn before it at a sentence and asks for the floor to speak the rest. | 1 s |
 | `focus` | hub | `{call, conversation_key}` → `{}`: the owner picked another chat. | 2 s |
 | `close` | hub | `{call}` → `{}`. | 2 s |
 

@@ -13,7 +13,7 @@ command` names, reads yours. The ElevenLabs half, a real call through Funnel
 Usage, after cargo build --profile itest --locked (the brain, harness-claude,
 harness-omp, terminal-tmux, voice-elevenlabs, tailscale):
 vendetta secret exec --file VENDETTA_TEST_ELEVENLABS_KEY_FILE="pass://Agent Infrastructure/ElevenLabs API key (voice: TTS, STT)/API key" -- \
-  tests/voice_live.py [--half brain|elevenlabs] [--model sonnet] [--effort low]
+  tests/voice_live.py [--half brain|elevenlabs] [--model sonnet] [--effort low] [--turn-ms 4000]
 """
 import argparse
 import json
@@ -71,11 +71,13 @@ def main():
     parser.add_argument('--half', choices=('brain', 'elevenlabs'), default=None, help='only this half')
     parser.add_argument('--dry-run', action='store_true',
                         help='the ElevenLabs half without the key or ElevenLabs (tests/voice_live_call.py)')
+    parser.add_argument('--turn-ms', type=int, default=None,
+                        help='the provider\'s turn bound, shorter than its 40 s, so the read-out is cut')
     args = parser.parse_args()
     if args.half != 'elevenlabs':
         brain_half(args)
     if args.half != 'brain':
-        voice_live_call.run(dry=args.dry_run)
+        voice_live_call.run(dry=args.dry_run, turn_ms=args.turn_ms)
     return 0
 
 

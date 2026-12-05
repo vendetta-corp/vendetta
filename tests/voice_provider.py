@@ -352,7 +352,7 @@ def main():
                   'and only its signed upstream goes live')
 
             upstream.turn(1, 'hello')
-            assert brain.got('turn') == {'call': call, 'turn': 1, 'kind': 'owner', 'text': 'hello'}
+            assert brain.got('turn') == {'call': call, 'turn': 1, 'kind': 'owner', 'text': 'hello', 'max_ms': TURN_MS}
             assert upstream.spoken(1) == 'Hi there.'
             assert hub.got('phase', 1) == {'call': call, 'thinking': True}
             assert hub.got('phase', 2) == {'call': call, 'thinking': False}
@@ -383,7 +383,7 @@ def main():
             assert nudge['kind'] == 'nudge' and len(nudge['nonce']) == 32, nudge
             assert hub.run('voice-elevenlabs', 'client', {'call': call, 'event': {'kind': 'nudged', 'nonce': nudge['nonce']}}) == {}
             upstream.turn(5, f'⟦vt {nudge["nonce"]}⟧')
-            assert brain.got('turn', 4) == {'call': call, 'turn': 5, 'kind': 'floor', 'text': ''}
+            assert brain.got('turn', 4) == {'call': call, 'turn': 5, 'kind': 'floor', 'text': '', 'max_ms': TURN_MS}
             assert upstream.spoken(5) == 'Floor words.'
             print('PASS the brain\'s speak is a nudge whose turn is the brain\'s floor')
 
