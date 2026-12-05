@@ -459,6 +459,10 @@ mod tests {
         server: &std::path::Path,
     ) -> (u32, UnixStream) {
         let (client, near_end) = UnixStream::pair().unwrap();
+        // Before any cut: macOS refuses socket options once the peer is gone.
+        client
+            .set_read_timeout(Some(Duration::from_secs(30)))
+            .unwrap();
         let s = opener.open().unwrap();
         acceptor.accept(s).unwrap();
         opener.start(s, near_end);
@@ -585,9 +589,6 @@ mod tests {
         pair.near.shut_all();
         pair.far.shut_all();
         for client in &clients {
-            client
-                .set_read_timeout(Some(Duration::from_secs(5)))
-                .unwrap();
             let mut rest = Vec::new();
             assert_eq!((&*client).read_to_end(&mut rest).unwrap(), 0);
         }
@@ -601,23 +602,20 @@ mod tests {
         let pair = pair();
         let (s, client) = connect_from(&pair.near, &pair.far, &server);
         pair.far.shut(s, Some("gone".into()), true);
-        client
-            .set_read_timeout(Some(Duration::from_secs(5)))
-            .unwrap();
         let mut rest = Vec::new();
         assert_eq!((&client).read_to_end(&mut rest).unwrap(), 0);
         wait_until("near shut", || pair.near.is_empty());
         // Opened near, never connected far: the far end says so.
         let (client, near_end) = UnixStream::pair().unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(30)))
+            .unwrap();
         let s = pair.near.open().unwrap();
         pair.near.start(s, near_end);
         (pair.far.send)(Pipe::Shut {
             s,
             error: Some("No such socket".into()),
         });
-        client
-            .set_read_timeout(Some(Duration::from_secs(5)))
-            .unwrap();
         assert_eq!((&client).read_to_end(&mut rest).unwrap(), 0);
     }
 
