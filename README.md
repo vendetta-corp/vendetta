@@ -108,7 +108,8 @@ anywhere else shows there too. [The apps](https://docs.vendetta.sh/using/apps/)
 
 Hold the mic and say what you want; the transcript sits under your voice note. Tap
 Listen on any reply to hear it read aloud, or use voice mode for a hands-free
-conversation. When an agent sends a video, a photo, or an audio file, mark the frame,
+conversation. With voice calls set up, you talk an agent's work over in real time, and
+the call sends it work only when you say so. When an agent sends a video, a photo, or an audio file, mark the frame,
 the region, or the moment that's wrong, with a typed or spoken note, and change a line
 of a video's narration to your exact words. Above the message box, a line shows the
 command the agent is running and the step it's on.
@@ -367,7 +368,8 @@ prompts. [Without a terminal](https://docs.vendetta.sh/using/chooser/#without-a-
 
 **What leaves my host?**
 Nothing, until you turn something on. Telegram and Discord see what those chats show, a
-transcription provider gets your voice notes, and ntfy and push get alert text. The apps
+transcription provider gets your voice notes, ElevenLabs hears voice calls, and ntfy and
+push get alert text. The apps
 connect to your own host.
 
 **An agent shows as unknown. Why?**

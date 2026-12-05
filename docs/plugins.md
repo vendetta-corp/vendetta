@@ -18,7 +18,9 @@ plugin can ask but never decide.
 | `terminal-tmux` | tmux as a terminal: chooser, panes, launches, shortcuts, and [tab labels](hud.md#agent-titles-in-tmux-tabs) | `[plugins.terminal-tmux]` | [Terminals](terminals.md#tmux) |
 | `terminal-kitty` | Kitty as a terminal: chooser, panes, launches, shortcuts | `[plugins.terminal-kitty]` | [Terminals](terminals.md#kitty) |
 | `shortcuts` | Desktop-wide keys on Hyprland and macOS, for actions Vendetta and its plugins offer by name; brings windows forward for the worker (`focus_window`) | `[plugins.shortcuts]` and its `keys` | [Anywhere on the desktop](terminals.md#anywhere-on-the-desktop) |
-| `speech` | Speech to text for voice notes and dictation, and the voice the apps read replies in | `[plugins.speech]`, with its `transcription` and `narration` tables | [Voice](voice.md) |
+| `speech` | Speech to text for voice notes and dictation, and the voice the apps read replies in | `[plugins.speech]`, with its `transcription` and `narration` tables | [Voice](voice.md#transcription) |
+| `voice-elevenlabs` | Hears and speaks in [voice calls](voice.md#voice-calls), through an ElevenLabs Speech Engine on your account | `[plugins.voice-elevenlabs]`, named in `[plugins.app.voice] provider` | [Voice calls](voice.md#voice-calls) |
+| `voice-brain` | Decides what a voice call says and sends the agent, with a model on your Claude login | `[plugins.voice-brain]`, named in `[plugins.app.voice] brain` | [Voice calls](voice.md#voice-calls) |
 | `dictation` | Push-to-talk into the focused agent or window | `[plugins.dictation]`, with keys for its actions in `[plugins.shortcuts]` | [Dictation](voice.md#dictation) |
 | `desktop-alerts` | Alerts as desktop notifications: `notify-send` on Linux, Notification Center on macOS | `[plugins.desktop-alerts]` | [Notifications](notifications.md#desktop-alerts) |
 | `ntfy` | Alerts on your phone through an [ntfy](https://ntfy.sh) topic | `[plugins.ntfy] url` | [Notifications](notifications.md#ntfy) |

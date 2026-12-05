@@ -53,7 +53,7 @@ value.
 
 Every setting that takes a token as `{ env = … }` or `{ command = [...] }` also takes a
 reference: Telegram's and Discord's tokens, the APNs key, webhooks' secrets, the Claude
-proxy's git hosts, speech, and ntfy.
+proxy's git hosts, speech, the voice call provider, and ntfy.
 
 ```toml
 [plugins.telegram]

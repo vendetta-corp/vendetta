@@ -62,7 +62,7 @@ transcribe voice, which [voice marks](#voice-in-marks) need, and `voice_max_seco
 the most voice one send carries, a voice note or all of a marked send's clips
 together; clients stop recording there and send; `web_push_key`, while
 [Web Push](#web-push) is on; `admin`: this device's person is the admin, whose devices
-manage [people](#people)), `harnesses` (below), `groups`, `topics`, each chat's
+manage [people](#people); `voice_conversation`: a [voice call](#voice-conversation) can start), `harnesses` (below), `groups`, `topics`, each chat's
 20 newest `messages`, `older`, `root_read`, `queues`, `progress` (each chat's [Progress](#progress),
 absent when none has one), `workers` (below), and `home` (the [Home Screen pins](#home-screen-pins),
 absent when there are none); `welcome` carries the same `epoch`,
@@ -525,6 +525,10 @@ with each step's strip and an item reply's prompt.
 | `queue {request, topic, action, id?, text?, index?}` | `queue_result {request, ok, id?}` and a `queue` event |
 | `narrate {request, text}` | `narration_part {request, index, mime, data, length}` per piece, then `narration_result {request, ok, parts?, message?}` |
 | `transcribe {request, voice:{mime, data}}` | `transcribe_result {request, ok, text?, message?}` (see [Transcribing](#transcribing)) |
+| `voice_start {request, topic?, transports}` | `voice_started {request, ok, session?, transport?, expires_ms?, message?}`, then `voice` events (see [Voice conversation](#voice-conversation)) |
+| `voice_focus {session, topic?}` | a `voice` event |
+| `voice_provider {session, event}` | none |
+| `voice_stop {session}` | `voice {session, phase:"ended", reason:"stopped"}` |
 | `agents {request, action, args?}` | later `agents_result` |
 | `page {request, action, args}` | `page_result {request, ok, data?, message?}` |
 | `timer {request, action:"cancel", id}` | `timer_result {request, ok, message?}`, then an `edit` |
@@ -1360,6 +1364,48 @@ renders as a live agent row: state glyph, title, project colour, and what it doe
 (its running progress line, else its last reply's opening, else its state), kept
 current from the client's own state. A hash the client does not know stays a plain
 link. Speech skips those lines. Elsewhere the reply renders as any other.
+
+### Voice conversation
+
+A spoken call with a partner who knows what the focused agent has been doing. A voice
+provider hears the owner and speaks; a brain decides what is said and may act on the
+agent. The client streams audio straight to the provider; audio never passes through
+Vendetta. It needs `features.voice_conversation`, which only the admin's devices get,
+while `[plugins.app.voice]` names a provider and a brain.
+
+`voice_start {request, topic?, transports}` opens a call about `topic`'s agent, or the
+Master's when absent. `transports` lists the transport kinds the client implements,
+most preferred first. The owner has one call at a time: a new one ends the last
+(`replaced`). The reply is `voice_started {request, ok, session, transport, expires_ms}`:
+`transport` is `{kind, ...}`, the first kind in the client's order the provider serves,
+with that kind's fields; the client connects before `expires_ms`. Refused, `ok` is false
+with `message`.
+
+| Kind | Fields | Provider events | Client events |
+|---|---|---|---|
+| `elevenlabs-websocket` | `url`: the signed `wss://` URL | `{kind: "nudge", nonce}` | `{kind: "nudged", nonce}` |
+
+Then `voice {session, phase, topic?, agent?, reason?}` follows each change:
+
+- `phase`: `connecting` until the provider's side connects, `live`, `thinking` while a
+  turn is open and unanswered, `ended` with `reason`: `stopped`, `limit`, `connection`
+  (the device's connection dropped, or the provider's side never connected),
+  `provider`, `brain`, `refused`, `replaced`, or `hangup`.
+- `topic`: the focused chat, absent for the Master; `agent`: its state, as in `topics`.
+
+`voice_focus {session, topic?}` moves the call to another chat's agent, or the Master's.
+`voice_provider {session, event}` carries a transport module's event to the provider,
+and the provider's to the client, each a JSON object of at most 4 KiB its kind defines.
+`voice_stop {session}` ends the call. Listening, hearing, and speaking are the client's
+own, from its transport. Nothing is kept or replayed: a dropped connection ends the call.
+
+Only what the brain sends an agent reaches a chat, as a prompt labelled Voice.
+
+**`elevenlabs-websocket` nudges.** The provider speaks first by a nudge: on
+`{kind: "nudge", nonce}` the client sends ElevenLabs `{"type":"user_message",
+"text":"⟦vt NONCE⟧"}` once both sides have been quiet for 0.5 s and the phase is not
+`thinking`, after the last turn's answer starts (at most 6 s), one at a time, and drops a
+nudge older than 30 s; then it answers `{kind: "nudged", nonce}`.
 
 ### Narration
 
