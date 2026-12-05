@@ -134,8 +134,10 @@ changed since (state, new progress, plan changes, a new reply, a question), then
 
 - `[owner] WORDS`: the owner's turn.
 - `[floor] REASON`: the brain asked for the floor: `finished`, `question`, `progress`,
-  `failed ACTION: WHY`, `continue` (rest of a cut answer).
-- `[focus] NAME`: a switch, followed by that agent's full context block.
+  `failed ACTION: WHY`. The rest of an answer the turn bound cut is spoken on a floor as it
+  was written, without the model.
+- `[focus] NAME`: a switch, followed by that agent's full context block; the model says
+  one short line ("Now on NAME; it's doing X.") on the next floor.
 
 At open and at each focus change the model gets the full block; the warm-up carries the
 first one, so the first owner turn is already cached.
@@ -289,7 +291,7 @@ voice = "JBFqnCBsd6RMkjVDRZzb"
 # eagerness = "normal"          # patient | normal | eager
 
 [plugins.voice-brain]
-# harness = "claude"            # any harness with `talks`
+# model_harness = "claude"      # any harness with `talks`; `harness` is the worker's own key
 # model = "sonnet"
 # effort = "low"
 # progress_seconds = 45         # 15–300
