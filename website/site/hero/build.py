@@ -92,7 +92,9 @@ DESK_CSS = """
 #pk-phone{border:0;border-radius:44px;background:none}#pk-phone img{height:670px}
 #pk-term{width:1240px}
 .pkbar{height:34px;background:var(--paper-3);display:flex;align-items:center;padding:0 12px;font:13px Mono,monospace;color:var(--muted)}
-.pkbar .sw{margin-left:auto;display:flex;gap:2px}.pkbar b{font-weight:400;padding:2px 10px;border-radius:4px}
+.pkbar .sw{margin-left:auto;display:flex;gap:2px}.pkbar button{font:inherit;color:inherit;background:none;border:0;padding:3px 12px;border-radius:4px;cursor:pointer}.pkbar button:hover{color:var(--ink)}
+.pkx{position:absolute;top:16px;right:16px;width:40px;height:40px;border-radius:50%;border:1px solid var(--rule-2);background:var(--paper-3);color:var(--ink);font:24px/1 inherit;cursor:pointer;display:none}.peek.pinned .pkx{display:block}.pkx:hover{background:var(--rule-2)}
+.peek.pinned .pk{cursor:default}
 .pkbar .t1,.peek.claude .pkbar .t2{background:var(--ink);color:var(--paper)}.peek.claude .pkbar .t1{background:none;color:var(--muted)}
 .pkshots{position:relative;height:544px}
 .pkshots img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;object-position:left top;transition:opacity .4s}
@@ -133,13 +135,14 @@ function showPop(el, px, py) {
   pop.style.left = left + "px";
   pop.style.top = (up ? y - gap - h : y + gap) + "px";
   pop.style.setProperty("--cx", Math.max(18, Math.min(x - left, w - 18)) + "px");
-  pop.classList.add("on"); popOn = el; pause();
+  pop.classList.add("on"); popOn = el; pause("pop");
 }
-function hidePop() { if (!popOn) return; pop.classList.remove("on"); popOn = null; resume(); }
+function hidePop() { if (!popOn) return; pop.classList.remove("on"); popOn = null; resume("pop"); }
 const tipAt = e => { const el = e.target.closest("[data-tip]"); return el && getComputedStyle(el).opacity !== "0" ? el : null; };
 '''
 POP_JS_D = r'''
 stg.addEventListener("mousemove", e => {
+  if (R.getElementById("peek").classList.contains("on")) return;
   const el = tipAt(e);
   if (el && el !== popOn) showPop(el, e.clientX, e.clientY);
   else if (!el && popOn) hidePop();
@@ -190,28 +193,43 @@ DESK_HTML = f"""
   <div class="peek" id="peek">
     <div class="pk" id="pk-web"><img data-src="web-full" alt="The web app: managers with their teams in the sidebar"></div>
     <div class="pk" id="pk-phone"><img data-src="ios-full" alt="The iPhone app: a manager with its team"></div>
-    <div class="pk" id="pk-term"><div class="pkbar">~/vendetta<span class="sw"><b class="t1">chat</b><b class="t2">claude</b></span></div>
+    <div class="pk" id="pk-term"><div class="pkbar">~/vendetta<span class="sw"><button class="t1" data-v="chat">chat</button><button class="t2" data-v="claude">claude</button></span></div>
       <div class="pkshots"><img class="tui" data-src="tty-full" alt="The chooser: agents on the left, the chat on the right"><img class="claude" data-src="claude-full" alt="Claude Code in the same terminal"></div></div>
-    <div class="pknote" id="pknote">Move away to keep playing · click to keep it open</div>
+    <button class="pkx" id="pkx" aria-label="Close">×</button>
+    <div class="pknote" id="pknote">Click to keep it open</div>
   </div>
   <div class="pop" id="pop"></div>
 """
 DESK_JS = """
-const peek = R.getElementById("peek");
-let pinned = false, flip;
+const peek = R.getElementById("peek"), note = R.getElementById("pknote");
+let pinned = false, cool = false;
+// After a pinned view closes, previews wait until the mouse is off the apps.
+R.getElementById("stage").addEventListener("mousemove", e => { if (cool && !e.target.closest("#web,#term,#phone")) cool = false; });
 function open(k) {
-  peek.dataset.k = k; peek.classList.add("on"); peek.classList.remove("claude"); pause();
-  clearInterval(flip);
-  if (k === "term") flip = setInterval(() => peek.classList.toggle("claude"), 2600);
+  if (peek.classList.contains("on") && peek.dataset.k === k) return;
+  hidePop();
+  peek.dataset.k = k; peek.classList.add("on"); peek.classList.remove("claude"); pause("peek");
 }
-function close() { if (pinned) return; peek.classList.remove("on", "claude"); clearInterval(flip); resume(); }
+function shut() {
+  if (pinned) cool = true;
+  pinned = false; peek.classList.remove("on", "claude", "pinned"); note.textContent = "Click to keep it open"; resume("peek");
+}
 for (const k of ["web", "term", "phone"]) {
   const el = R.getElementById(k);
-  el.addEventListener("mouseenter", () => open(k));
-  el.addEventListener("mouseleave", close);
-  el.addEventListener("click", () => { pinned = true; peek.classList.add("pinned"); R.getElementById("pknote").textContent = "Click anywhere to close"; open(k); });
+  el.addEventListener("mouseenter", () => { if (!cool) open(k); });
+  el.addEventListener("mouseleave", () => { if (!pinned && !cool) shut(); });
+  el.addEventListener("click", e => {
+    e.stopPropagation(); open(k); pinned = true; peek.classList.add("pinned");
+    note.textContent = k === "term" ? "Switch between the chat and Claude · Esc or click outside to close" : "Esc or click outside to close";
+  });
 }
-peek.addEventListener("click", () => { pinned = false; peek.classList.remove("pinned"); R.getElementById("pknote").textContent = "Move away to keep playing · click to keep it open"; close(); });
+// A pinned view closes from its button, Esc, or a click beside it; clicks never reach the stage.
+peek.addEventListener("click", e => { e.stopPropagation(); if (pinned && !e.target.closest(".pk")) shut(); });
+R.getElementById("pkx").addEventListener("click", e => { e.stopPropagation(); shut(); });
+document.addEventListener("keydown", e => { if (e.key === "Escape" && peek.classList.contains("on")) shut(); });
+document.addEventListener("click", e => { if (pinned && !e.composedPath().includes(peek)) shut(); });
+for (const b of R.querySelectorAll(".pkbar button"))
+  b.addEventListener("click", e => { e.stopPropagation(); peek.classList.toggle("claude", b.dataset.v === "claude"); });
 """
 
 PHONE_CSS = """
@@ -220,7 +238,7 @@ PHONE_CSS = """
 .zoom{pointer-events:none}
 [data-cur="1"] #zw,[data-cur="2"] #zp,[data-cur="3"] #zt{pointer-events:auto}
 .hint{position:absolute;right:44px;top:50px;font-size:20px;color:var(--muted);z-index:21}
-.viewer{position:fixed;inset:0;z-index:100;background:var(--paper);display:none;flex-direction:column;font:16px Plex,system-ui,sans-serif}
+.viewer{position:fixed;inset:0;z-index:2147483000;background:var(--paper);display:none;flex-direction:column;font:16px Plex,system-ui,sans-serif}
 .viewer.on{display:flex}
 .vbar{height:56px;flex:none;display:flex;align-items:center;gap:8px;padding:0 6px 0 16px;border-bottom:1px solid var(--rule);font-size:17px}
 .vsw{margin-left:auto;display:none;background:var(--term);border-radius:9px;padding:3px}
@@ -247,16 +265,20 @@ const IM = {{
   tty: [IMGS["tty-full"], "1700px", "Terminal"],
   claude: [IMGS["claude-full"], "900px", "Terminal"],
 }};
-const V = R.getElementById("viewer"), vimg = R.getElementById("vimg"), vs = R.getElementById("vs"), vh = R.getElementById("vh");
+// The viewer lives in its own root on <body>: inside the page's layout, a transformed
+// ancestor would trap it under the site's sticky header.
+const VR = document.body.appendChild(document.createElement("div")).attachShadow({{ mode: "open" }});
+VR.append(R.querySelector("style").cloneNode(true), R.getElementById("viewer"));
+const V = VR.getElementById("viewer"), vimg = VR.getElementById("vimg"), vs = VR.getElementById("vs"), vh = VR.getElementById("vh");
 function show(k) {{
   const [src, w, t] = IM[k];
-  vimg.src = src; vimg.style.width = w; R.getElementById("vt").textContent = t; vs.scrollTo(0, 0);
-  R.querySelectorAll(".vsw button").forEach(b => b.classList.toggle("on", b.dataset.v === k));
+  vimg.src = src; vimg.style.width = w; VR.getElementById("vt").textContent = t; vs.scrollTo(0, 0);
+  VR.querySelectorAll(".vsw button").forEach(b => b.classList.toggle("on", b.dataset.v === k));
   vh.style.opacity = k === "phone" ? 0 : 1; setTimeout(() => vh.style.opacity = 0, 2600);
 }}
-function openV(k) {{ V.className = "viewer on" + (k === "tty" ? " tty" : ""); show(k); pause(); }}
-R.getElementById("vx").addEventListener("click", () => {{ V.className = "viewer"; resume(); }});
-R.querySelectorAll(".vsw button").forEach(b => b.addEventListener("click", () => show(b.dataset.v)));
+function openV(k) {{ V.className = "viewer on" + (k === "tty" ? " tty" : ""); show(k); pause("viewer"); }}
+VR.getElementById("vx").addEventListener("click", e => {{ e.stopPropagation(); V.className = "viewer"; resume("viewer"); }});
+VR.querySelectorAll(".vsw button").forEach(b => b.addEventListener("click", () => show(b.dataset.v)));
 for (const [id, k] of [["c-web", "web"], ["c-phone", "phone"], ["c-tty", "tty"], ["zw", "web"], ["zp", "phone"], ["zt", "tty"]])
   R.getElementById(id).addEventListener("click", () => openV(k));
 """
