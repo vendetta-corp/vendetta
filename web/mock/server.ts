@@ -31,6 +31,7 @@ import { commandApproval, commandFeed, commandLog, handleCommand, handleTranscri
 import { handleUi, resetUi, sendUi, uiRoute } from "./ui";
 import { secretCardRoute } from "./secrets";
 import { progressRoute, resetProgress } from "./progress";
+import { elevenLabsClose, elevenLabsMessage, elevenLabsOpen, handleVoice, resetVoice, voiceDropped, voiceRoute, voiceUpgrade } from "./voice";
 import { crowdedRoute } from "./rows";
 import { handleUploadCancel, handleUploadChunk, handleUploadStart, resetUploads, uploadsRoute } from "./uploads";
 function emptyWorld() {
@@ -119,6 +120,7 @@ function reset() {
   Object.assign(startedBy, INITIAL_STARTED_BY);
   resetUi();
   resetCommand();
+  resetVoice();
   restartLog();
   for (const ws of sockets) ws.close();
 }
@@ -127,6 +129,7 @@ function handle(ws: any, frame: J) {
   if (handlePush(frame, (text) => out(ws, text))) return;
   if (sharing.handle(ws, frame)) return;
   if (handleUi(ws, frame)) return;
+  if (handleVoice(ws, frame)) return;
   switch (frame.type) {
     case "ping":
       return out(ws, JSON.stringify({ type: "pong" }));
@@ -251,6 +254,8 @@ Bun.serve({
     }
     const ui = uiRoute(url);
     if (ui) return ui;
+    const voice = voiceRoute(request, url) ?? voiceUpgrade(request, server);
+    if (voice || url.pathname.startsWith("/elevenlabs/")) return voice;
     const provided = connections.route(url);
     if (provided) return provided;
     const marked = marks.route(url);
@@ -699,13 +704,17 @@ Bun.serve({
   },
   websocket: {
     maxPayloadLength: 48 * 1024 * 1024,
-    open(ws) {
+    open(ws: any) {
+      if (ws.data.elevenlabs) return elevenLabsOpen(ws);
       sockets.add(ws);
     },
-    close(ws) {
+    close(ws: any) {
+      if (ws.data.elevenlabs) return elevenLabsClose(ws);
       sockets.delete(ws);
+      voiceDropped(ws);
     },
     message(ws: any, raw) {
+      if (ws.data.elevenlabs) return elevenLabsMessage(ws, String(raw));
       if (silent(ws)) return;
       let frame: J;
       try {

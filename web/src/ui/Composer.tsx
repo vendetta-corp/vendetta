@@ -9,7 +9,7 @@ import type { Message } from "../kit/models";
 import type { NotePerson } from "../kit/wire";
 import { clock } from "../kit/time";
 import { Recorder, type VoiceNote } from "../model/recorder";
-import { type Outgoing, type ProgressReply, type ReplyTarget, store, useApp } from "../model/store";
+import { type Outgoing, type ProgressReply, type ReplyTarget, store, useApp, voiceModeOn } from "../model/store";
 import { MAX_UPLOAD, MAX_UPLOADS, uploads, videoMime } from "../model/upload";
 import { COMMAND_LIST, CommandPicker, commandOption } from "./Commands";
 import { Button, Dialog, Menu, Spinner, cx, mod, useMenu } from "./common";
@@ -117,7 +117,7 @@ export function AttachmentTray({ attachments, onRemove, onEdit }: { attachments:
 
 /** Talk instead of typing: voice mode, beside the field. */
 export function ComposerModes({ topic, compact }: { topic?: string; compact?: boolean }) {
-  const voiceOn = useApp((s) => s.state.transcription);
+  const voiceOn = useApp(voiceModeOn);
   if (!voiceOn) return null;
   return (
     <div className={cx("modes", compact && "modes--compact")}>
@@ -472,6 +472,7 @@ export function Composer({
   const recording = useApp(() => recorder.active);
   const limit = useApp(() => recorder.limitReached);
   const voiceOn = useApp((s) => s.state.transcription);
+  const talkOn = useApp(voiceModeOn);
   const field = useRef<RichFieldHandle>(null);
   const files = useRef<HTMLInputElement>(null);
   const photos = useRef<HTMLInputElement>(null);
@@ -759,7 +760,7 @@ export function Composer({
         />
       )}
       {/* Voice mode, a chip above the field, leaving the field its width; while a turn runs it is on the working line. */}
-      {!running && !queuing && !simple && !recording && voiceOn && (
+      {!running && !queuing && !simple && !recording && talkOn && (
         <div className="modes composer__modes">
           <button type="button" className="q-chip composer__voice" onClick={() => store.startVoiceMode(topic)} title="Talk with the agent and hear its replies">
             <AudioLines size={13} aria-hidden />
