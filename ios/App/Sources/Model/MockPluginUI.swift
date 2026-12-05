@@ -322,6 +322,13 @@ extension MockSocket {
             "on": ["navigate": ["new_agent": [:]]],
         ]
         var notices: [JSON] = []
+        // A worker an install left on its old build (MUX_REPLACED_WORKER), as plugins/dashboard words it.
+        if ProcessInfo.processInfo.environment["MUX_REPLACED_WORKER"] != nil {
+            nodes["notice:worker"] = [
+                "kind": "notice", "kicker": "Restart the worker", "text": "It still runs the old build", "tone": "alarm",
+            ]
+            notices.append("notice:worker")
+        }
         let problems = ["failed": "Last run failed", "uncertain": "Last run uncertain", "recovery": "Needs recovery"]
         for schedule in overview["schedules"]["problems"].array ?? [] {
             let id = schedule["id"].string ?? ""

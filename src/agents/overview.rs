@@ -128,6 +128,7 @@ pub(crate) fn build(
         }),
         tasks,
         project_files: Vec::new(),
+        replaced_binary: None,
     }
 }
 

@@ -35,6 +35,10 @@ pub struct Dashboard {
     /// Untrusted and invalid project files, and those with items waiting
     /// for the owner's approval.
     pub project_files: Vec<FileSummary>,
+    /// The worker's binary, when an install has since replaced it: it runs
+    /// the build before, until it is restarted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaced_binary: Option<String>,
 }
 
 /// An agent as the overview shows it.
