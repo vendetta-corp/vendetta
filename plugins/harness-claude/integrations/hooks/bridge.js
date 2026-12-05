@@ -1552,13 +1552,29 @@ export class NativeBridge {
     const entry = this.tools.get(e.requestId);
     if (entry?.wire) entry.visible = sameValue(e.props.questions, entry.input.questions);
   }
+  // A main-loop call Claude runs, past its permission check and whatever an
+  // ask led to (a dialog, auto mode's review): its turn runs, and it takes
+  // queued prompts again unless a dialog stays shown. True when that changed.
+  toolRuns(id) {
+    const entry = this.tools.get(id);
+    if (!entry) return false;
+    const changed = entry.checking === true || (this.state === 'unknown' && this.currentTurn !== null);
+    entry.checking = false;
+    if (this.state === 'unknown' && this.currentTurn !== null) this.state = 'running';
+    return changed;
+  }
   async finishTool(api, e, result, failed, epoch) {
     this.asks.delete(e.tool_use_id);
     if (epoch !== this.epoch) return;
     const entry = this.tools.get(e.tool_use_id);
     this.tools.delete(e.tool_use_id);
     if (failed) this.state = 'unknown';
-    else this.tasks.observe(e, result);
+    else {
+      this.tasks.observe(e, result);
+      // A call that ran to its end leaves its turn running, whatever its
+      // permission check left (a dialog answered in the terminal).
+      if (this.state === 'unknown' && this.currentTurn !== null) this.state = 'running';
+    }
     if (entry?.remote) {
       const { command, result: expected, socket } = entry.remote;
       if (this.pending === command) this.pending = null;

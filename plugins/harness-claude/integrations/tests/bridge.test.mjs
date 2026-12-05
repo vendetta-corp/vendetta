@@ -770,7 +770,7 @@ test('a running tool takes queued prompts once its check allows it, and a prompt
   }
 });
 
-test('other ask checks still block remote input', { timeout: 2000 }, async () => {
+test('an ask for the person blocks remote input until its call ends, its turn running after', { timeout: 2000 }, async () => {
   const harness = await nativeHookHarness();
   const local = deferred();
   let call;
@@ -781,13 +781,62 @@ test('other ask checks still block remote input', { timeout: 2000 }, async () =>
     call = harness.invoke('tool.call', e, () => local.promise);
     // An ordinary running tool accepts a queued prompt until its permission check asks.
     await harness.stateWhere(state => harness.states.length > before && state.state === 'running' && state.can_submit);
-    await harness.invoke('tool.check', { tool: 'Bash', tool_use_id: 'tool-2', input: {} }, async () => ({ decision: 'ask' }));
+    await harness.invoke('tool.check', { tool: 'Bash', tool_use_id: 'tool-2', input: {}, approver: 'person' }, async () => ({ decision: 'ask' }));
     assert.equal((await harness.stateWhere(state => state.state === 'unknown')).can_submit, false);
+    // Answered in the terminal, the call runs and ends; the model goes on (#225).
+    local.resolve({ result: 'ok' });
+    await call;
+    const after = harness.states.at(-1);
+    assert.equal(after.state, 'running');
+    assert.equal(after.can_submit, true);
   } finally {
     local.resolve({ result: 'ok' });
     if (call) await call.catch(() => {});
     await harness.close();
   }
+});
+
+test('a call that runs after its ask, as auto mode reviews it, reads running through the run; a refused one once it ends (#225)', { timeout: 2000 }, async () => {
+  for (const decision of ['ask', 'deny']) {
+    const harness = await nativeHookHarness();
+    const local = deferred();
+    let call;
+    try {
+      await harness.invoke('turn.start', { turnId: 'turn', text: 'run' }, async () => ({ turnId: 'turn' }));
+      const started = harness.states.length;
+      call = harness.invoke('tool.call', { tool: 'Bash', tool_use_id: 'tool-4', command: 'make' }, () => local.promise);
+      await harness.stateWhere(state => harness.states.length > started && state.state === 'running' && state.can_submit);
+      // Auto mode's check reads as an ask for the person; its classifier decides after.
+      await harness.invoke('tool.check', { tool: 'Bash', tool_use_id: 'tool-4', input: {}, approver: 'person' }, async () => ({ decision }));
+      assert.equal((await harness.stateWhere(state => state.state === 'unknown')).can_submit, false, decision);
+      if (decision === 'ask') {
+        const before = harness.states.length;
+        await harness.invoke('tool.run', { tool: 'Bash', tool_use_id: 'tool-4', command: 'make' }, async () => ({ text: '' }));
+        const running = await harness.stateWhere(state => harness.states.length > before && state.state === 'running');
+        assert.equal(running.can_submit, true);
+      }
+      local.resolve({ result: decision === 'ask' ? 'built' : 'refused' });
+      await call;
+      assert.equal(harness.states.at(-1).state, 'running', decision);
+    } finally {
+      local.resolve({ result: 'built' });
+      if (call) await call.catch(() => {});
+      await harness.close();
+    }
+  }
+});
+
+test('a subagent\'s call running, or one the main loop does not know, changes nothing', { timeout: 2000 }, async () => {
+  const harness = await nativeHookHarness();
+  try {
+    await harness.invoke('turn.start', { turnId: 'turn', text: 'run' }, async () => ({ turnId: 'turn' }));
+    await harness.stateWhere(state => state.state === 'running');
+    const before = harness.states.length;
+    await harness.invoke('tool.run', { tool: 'Bash', tool_use_id: 'child-run', agentId: 'child' }, async () => ({ text: '' }));
+    await harness.invoke('tool.run', { tool: 'Bash', tool_use_id: 'stranger' }, async () => ({ text: '' }));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(harness.states.length, before);
+  } finally { await harness.close(); }
 });
 
 const permission = async (harness, { id, agent, tool = 'Bash', input = { command: 'rm -f sheets/*' }, approver = 'person', decision }) => {
