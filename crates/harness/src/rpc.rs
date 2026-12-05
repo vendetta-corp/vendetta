@@ -64,6 +64,7 @@ pub enum Request {
     Prepare { cwd: PathBuf },
     Commands(CommandsRequest),
     CompleteCommand(CompleteRequest),
+    TalkCommand(TalkRequest),
     MasterCommand(MasterRequest),
 }
 
@@ -103,6 +104,7 @@ impl Request {
             Self::Prepare { .. } => "prepare",
             Self::Commands(_) => "commands",
             Self::CompleteCommand(_) => "complete_command",
+            Self::TalkCommand(_) => "talk_command",
             Self::MasterCommand(_) => "master_command",
         }
     }
@@ -141,6 +143,8 @@ impl Request {
             Self::Commands(_) => limits(256 * KIB, 512 * KIB, 2),
             // A prompt of a reply at most narration reads, sent back as stdin.
             Self::CompleteCommand(_) => limits(256 * KIB, 512 * KIB, 2),
+            // The model process's instructions, which go in its argv.
+            Self::TalkCommand(_) => limits(64 * KIB, 128 * KIB, 2),
             // Writing its launcher first, if it changed.
             Self::MasterCommand(_) => limits(64 * KIB, 64 * KIB, 5),
         }
@@ -350,6 +354,7 @@ pub fn answer(harness: &dyn Harness, request: Request) -> Result<Value> {
         Request::Prepare { cwd } => json(harness.prepare(&cwd)?),
         Request::Commands(request) => json(harness.commands(&request)?),
         Request::CompleteCommand(request) => json(harness.complete_command(&request)?),
+        Request::TalkCommand(request) => json(harness.talk_command(&request)?),
         Request::MasterCommand(request) => json(harness.master_command(&request)?),
     }
 }
@@ -593,6 +598,9 @@ macro_rules! by_requests {
         }
         fn master_command(&self, request: &MasterRequest) -> Result<MasterCommand> {
             self.call(&Request::MasterCommand(request.clone()))
+        }
+        fn talk_command(&self, request: &TalkRequest) -> Result<TalkCommand> {
+            self.call(&Request::TalkCommand(request.clone()))
         }
     };
 }

@@ -34,7 +34,7 @@ pub(crate) fn run(arguments: &[String]) -> Result<()> {
 }
 
 /// The program the worker runs Claude through, a JSON argv, else claude.
-fn program(configured: Option<String>) -> Result<Vec<String>> {
+pub(crate) fn program(configured: Option<String>) -> Result<Vec<String>> {
     let Some(configured) = configured else {
         return Ok(vec!["claude".to_owned()]);
     };
@@ -50,7 +50,24 @@ fn program(configured: Option<String>) -> Result<Vec<String>> {
 /// Claude's print mode, streamed, with none of the user's settings, tools,
 /// MCP servers, or slash commands, then `complete`'s `--model` and `--effort`.
 fn claude_arguments(arguments: &[String]) -> Result<Vec<String>> {
-    let mut claude: Vec<String> = [
+    let mut claude = print_mode();
+    let mut arguments = arguments.iter();
+    while let Some(flag) = arguments.next() {
+        let value = arguments
+            .next()
+            .with_context(|| format!("{flag} needs a value"))?;
+        match flag.as_str() {
+            "--model" | "--effort" => claude.extend([flag.clone(), value.clone()]),
+            _ => bail!("Unknown option {flag}: complete takes --model and --effort"),
+        }
+    }
+    Ok(claude)
+}
+
+/// Claude's print mode, streamed as it is written, with none of the user's
+/// settings, tools, MCP servers, slash commands, or sessions.
+pub(crate) fn print_mode() -> Vec<String> {
+    [
         "-p",
         "--no-session-persistence",
         "--tools",
@@ -66,18 +83,7 @@ fn claude_arguments(arguments: &[String]) -> Result<Vec<String>> {
         "--include-partial-messages",
     ]
     .map(str::to_owned)
-    .into();
-    let mut arguments = arguments.iter();
-    while let Some(flag) = arguments.next() {
-        let value = arguments
-            .next()
-            .with_context(|| format!("{flag} needs a value"))?;
-        match flag.as_str() {
-            "--model" | "--effort" => claude.extend([flag.clone(), value.clone()]),
-            _ => bail!("Unknown option {flag}: complete takes --model and --effort"),
-        }
-    }
-    Ok(claude)
+    .into()
 }
 
 /// Each text delta of Claude's stream-json `events`, written to `out` as it comes.
@@ -101,7 +107,7 @@ fn print_text(events: impl Read, out: &mut impl Write) -> Result<()> {
 }
 
 /// The answer text a stream-json event adds, if any.
-fn delta(line: &str) -> Option<String> {
+pub(crate) fn delta(line: &str) -> Option<String> {
     let event: serde_json::Value = serde_json::from_str(line).ok()?;
     let delta = &event["event"]["delta"];
     (event["type"] == "stream_event" && delta["type"] == "text_delta")

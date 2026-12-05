@@ -35,6 +35,11 @@ fn harness_call(control: &mut Control, name: &str, arguments: Value) -> Result<V
     {
         complete.program = crate::agents::harnesses::program(harness, std::path::Path::new("/"))?;
     }
+    if let vendetta_harness::rpc::Request::TalkCommand(talk) = &mut request
+        && crate::agents::harnesses::configured(harness)
+    {
+        talk.program = crate::agents::harnesses::program(harness, std::path::Path::new("/"))?;
+    }
     let link = crate::agents::harness_link::held(harness)?;
     let answer = HarnessAnswer(vendetta_harness::rpc::answer(link.get(), request)?);
     Ok(serde_json::to_value(answer)?)

@@ -109,6 +109,22 @@ pub fn run(plugin: &'static dyn Plugin, fixtures: &Fixtures<'_>) {
         );
     }
 
+    if declaration.has(vendetta_protocol::Capability::Talks) {
+        let system = "Answer in one short sentence.";
+        let command = Served::new(plugin)
+            .talk_command(&crate::wire::TalkRequest {
+                system: system.into(),
+                effort: Some("low".into()),
+                model: None,
+                ..Default::default()
+            })
+            .unwrap_or_else(|error| panic!("{id} declares talks but gives no command: {error:#}"));
+        assert!(
+            command.argv.iter().any(|arg| arg.contains(system)),
+            "{id}'s talk_command must carry the instructions"
+        );
+    }
+
     if let Some(extension) = plugin.extension().unwrap() {
         assert!(!extension.files.is_empty(), "{id}'s extension has no files");
         assert!(
