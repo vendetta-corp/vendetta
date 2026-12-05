@@ -2578,22 +2578,37 @@ fn record_live(declared: &Declared, agent: &Value) -> Result<()> {
     {
         return Ok(());
     }
-    let (folder, id) = (declared.folder.clone(), declared.id.clone());
     file::update(|store| {
-        if let Some(found) = find(store, &folder, &id) {
-            found.starting = None;
-            if let Some(process) = process {
-                found.process_key = Some(process.to_owned());
-            }
-            if let Some(conversation) = conversation {
-                found.conversation_key = Some(conversation.to_owned());
-            }
-            if let Some(session) = session {
-                found.session_id = Some(session.to_owned());
-            }
-        }
+        record_seen(store, declared, process, conversation, session);
         Ok(())
     })
+}
+
+/// Records the keys a listing showed on `seen`'s binding, only while it is
+/// as the pass saw it: the owner may have closed it, deleted its
+/// conversation, or restarted it since the listing, and the next pass
+/// decides from what is then.
+fn record_seen(
+    store: &mut file::Store,
+    seen: &Declared,
+    process: Option<&str>,
+    conversation: Option<&str>,
+    session: Option<&str>,
+) -> bool {
+    let Some(found) = find(store, &seen.folder, &seen.id).filter(|found| **found == *seen) else {
+        return false;
+    };
+    found.starting = None;
+    if let Some(process) = process {
+        found.process_key = Some(process.to_owned());
+    }
+    if let Some(conversation) = conversation {
+        found.conversation_key = Some(conversation.to_owned());
+    }
+    if let Some(session) = session {
+        found.session_id = Some(session.to_owned());
+    }
+    true
 }
 
 /// Bindings for one folder's checked file: new agents get one, changed
@@ -2993,6 +3008,50 @@ mod tests {
             };
             assert!(claim_start(&mut store, &seen, 9, &trust).is_none());
             assert!(store.agents[0].starting.is_none());
+        }
+    }
+
+    #[test]
+    fn a_listed_agent_is_recorded_only_while_its_binding_is_as_seen() {
+        let seen = bound("/r/shop", Some("s1"));
+        let mut store = file::Store {
+            agents: vec![seen.clone()],
+        };
+        assert!(record_seen(
+            &mut store,
+            &seen,
+            Some("p1"),
+            Some("c1"),
+            Some("s1")
+        ));
+        assert_eq!(store.agents[0].conversation_key.as_deref(), Some("c1"));
+        assert_eq!(store.agents[0].process_key.as_deref(), Some("p1"));
+        // Deleted, closed, or started again since the listing: as it is now.
+        let listed = store.agents[0].clone();
+        for change in [
+            |agent: &mut Declared| {
+                agent.paused = true;
+                agent.conversation_key = None;
+                agent.process_key = None;
+                agent.session_id = None;
+            },
+            |agent: &mut Declared| agent.paused = true,
+            |agent: &mut Declared| agent.starting = Some(9),
+        ] {
+            let mut agent = listed.clone();
+            change(&mut agent);
+            let now = agent.clone();
+            let mut store = file::Store {
+                agents: vec![agent],
+            };
+            assert!(!record_seen(
+                &mut store,
+                &listed,
+                Some("p2"),
+                Some("c2"),
+                Some("s2")
+            ));
+            assert_eq!(store.agents[0], now);
         }
     }
 
