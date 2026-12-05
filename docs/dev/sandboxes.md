@@ -27,7 +27,10 @@ Read with people.md, which points here. File notes for sandboxes (`src/people/sa
   provisioner's `build_command` the `guest` stage, and a host image goes through the host
   contract's `build_command` (`Runtime::host_image`), its other image calls the sandbox ones. A local build's context and install hash follow its `cli::Target`: `guest` adds the
   installed `vendetta-guest`, `host` also `vendetta-provision-podman`; the sandbox's files are
-  unchanged, so are its tags. `runtimes.rs`: `sandbox_runtimes`.
+  unchanged, so are its tags. Currency is the install's, never the running worker's: once an
+  install replaces the worker's binary, a pulled image is judged by the installed `vendetta`'s
+  sources (its hidden `sandbox image sources`), and a person's build by the installed file's
+  hash (`sharing::installed_build`). `runtimes.rs`: `sandbox_runtimes`.
 - A clone and inbox are bound at their paths here. Where this host's home is the image's
   (`/home/agent`, a host VM's), they land in the sandbox's state volume: `cli.rs`
   `make_mount_points` makes them there as the image's user first, since the runtime would

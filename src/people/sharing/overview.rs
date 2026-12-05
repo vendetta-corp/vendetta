@@ -432,7 +432,7 @@ fn overview(control: &mut Control) -> Result<wire::AdminOverview> {
     let (my_projects, my_states) = my_projects(control, &shares.given);
     let registry = crate::people::members::registry::Store::peek(&state)?;
     let tailnet = crate::plugins::tailnet::status();
-    let mine = crate::people::sharing::build();
+    let mine = crate::people::sharing::installed_build();
     let mut people = Vec::new();
     for instance in &registry.instances {
         let name = &instance.name;
