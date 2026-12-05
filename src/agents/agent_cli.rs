@@ -258,7 +258,8 @@ pub(crate) enum Command {
         #[arg(long, requires = "project", conflicts_with_all = ["manager", "placement", "profile"])]
         person: Option<String>,
         /// A first message for the new agent, sent once it takes input, which
-        /// create waits for (up to 30 s); "-" reads stdin. A manager's is --task.
+        /// create waits for (up to 30 s; still starting, it is held and sent
+        /// later); "-" reads stdin. A manager's is --task.
         #[arg(long, conflicts_with_all = ["manager", "person"])]
         prompt: Option<String>,
         /// Delete the conversation once it has been idle for

@@ -374,6 +374,19 @@ fn claimed_origin(origin: &crate::agents::prompts::Origin) -> Result<()> {
 const MAX_TEAM_CALL: usize = 64;
 /// How long a new manager has to take its brief.
 const BRIEF_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long `create_agent` waits for a new agent to take its first message
+/// before it holds it (`VENDETTA_TEST_FIRST_PROMPT_MS`).
+const FIRST_PROMPT_WAIT: Duration = Duration::from_secs(30);
+/// How often a held first message's agent is looked at.
+const HELD_FIRST_CHECK: Duration = Duration::from_secs(1);
+
+/// What became of a new agent's first message at its launch.
+pub(super) enum FirstPrompt {
+    Sent,
+    /// Still starting: held, and sent once it takes input.
+    Held,
+    NotSent(String),
+}
 
 /// Each conversation as a manager's brief lists it, from `list_agents` and
 /// `list_history` results; `unknown` when neither has it.
@@ -1375,12 +1388,13 @@ impl Control {
     /// Waits for an agent it just launched to take input. Its listed id and
     /// conversation key once it does, the key following the agent the pane
     /// shows (a team kept by the started key follows it, renamed); else the
-    /// last key and why not, after `BRIEF_TIMEOUT`. `who` names it in reasons.
+    /// last key and why not, after `wait`. `who` names it in reasons.
     fn await_input(
         &mut self,
         receipt: &crate::terminals::terminal::LaunchReceipt,
         started: &str,
         who: &str,
+        wait: Duration,
     ) -> (String, std::result::Result<String, String>) {
         let location = receipt.location();
         let pane = location
@@ -1388,7 +1402,7 @@ impl Control {
             .rsplit_once('.')
             .map(|(_, pane)| pane.to_owned())
             .unwrap_or_default();
-        let deadline = Instant::now() + BRIEF_TIMEOUT;
+        let deadline = Instant::now() + wait;
         let mut key = started.to_owned();
         let mut reason = format!("The {who} did not start in time");
         loop {
@@ -1456,7 +1470,7 @@ impl Control {
         members: &[String],
         task: Option<&str>,
     ) -> (String, std::result::Result<(), String>) {
-        let (key, ready) = self.await_input(receipt, started, "manager");
+        let (key, ready) = self.await_input(receipt, started, "manager", BRIEF_TIMEOUT);
         if let Err(reason) = ready {
             return (key, Err(format!("{reason}; no brief was sent")));
         }
@@ -1488,28 +1502,93 @@ impl Control {
 
     /// Waits for an agent it just launched to take input, then sends it the
     /// caller's first prompt once, through `send_message`'s guards, as the
-    /// caller would. Its conversation key, and whether it took the prompt or
-    /// why not. Never retried.
+    /// caller would. One still starting when the wait ends, its process
+    /// running, has it held and sent once it takes input (`hold_first`).
+    /// Its conversation key, and what became of the prompt. Never sent twice.
     fn first_prompt(
         &mut self,
         receipt: &crate::terminals::terminal::LaunchReceipt,
         started: &str,
         prompt: &str,
         provider: &str,
-        images: &[vendetta_media::Image],
-    ) -> (String, std::result::Result<(), String>) {
-        let (key, ready) = self.await_input(receipt, started, "agent");
+        images: Vec<vendetta_media::Image>,
+    ) -> (String, FirstPrompt) {
+        let wait = crate::worker::timer("FIRST_PROMPT", FIRST_PROMPT_WAIT);
+        let (key, ready) = self.await_input(receipt, started, "agent", wait);
         let id = match ready {
             Ok(id) => id,
             Err(reason) => {
+                if process_gone(started).is_ok_and(|(gone, _)| !gone) {
+                    let location = receipt.location();
+                    let pane = location
+                        .target
+                        .rsplit_once('.')
+                        .map(|(_, pane)| (location.server.clone(), pane.to_owned()));
+                    self.hold_first(started, pane, prompt, images);
+                    return (key, FirstPrompt::Held);
+                }
                 return (
                     key,
-                    Err(format!("{reason}; the first message was not sent")),
+                    FirstPrompt::NotSent(format!("{reason}; the first message was not sent")),
                 );
             }
         };
-        let sent = self.send_first(&id, prompt, provider, images);
-        (key, sent)
+        match self.send_first(&id, prompt, provider, &images) {
+            Ok(()) => (key, FirstPrompt::Sent),
+            Err(reason) => (key, FirstPrompt::NotSent(reason)),
+        }
+    }
+
+    /// Sends a new agent's first message, as this caller would, once the
+    /// agent takes input, on a thread of its own, as `create_agent` returns:
+    /// held in memory while its process runs, through dialogs the owner
+    /// answers in its terminal, never sent twice. One that exits first, or
+    /// refuses it, gets a note saying it was not sent.
+    fn hold_first(
+        &mut self,
+        started: &str,
+        pane: Option<(String, String)>,
+        prompt: &str,
+        images: Vec<vendetta_media::Image>,
+    ) {
+        use vendetta_protocol::rpc::launch::FirstOutcome;
+        let origin = self.prompt_origin(None);
+        let terminals = self.terminals.clone();
+        let key = started.to_owned();
+        let prompt = prompt.to_owned();
+        let spawned = thread::Builder::new()
+            .name("first-prompt".into())
+            .spawn(move || {
+                let mut control = Control::new(terminals).local_only();
+                control.sending_as = Some(origin);
+                let pane = pane
+                    .as_ref()
+                    .map(|(server, pane)| (server.as_str(), pane.as_str()));
+                loop {
+                    let delivered =
+                        control.deliver_first(&key, pane, Some(&prompt), &images, Duration::ZERO);
+                    let why = match delivered.outcome {
+                        FirstOutcome::Sent | FirstOutcome::Ready => return,
+                        FirstOutcome::Waiting | FirstOutcome::NeedsYou => {
+                            thread::sleep(HELD_FIRST_CHECK);
+                            continue;
+                        }
+                        FirstOutcome::Refused | FirstOutcome::Gone => delivered
+                            .reason
+                            .unwrap_or_else(|| "it did not take it".into()),
+                    };
+                    let conversation = delivered.conversation_key.unwrap_or(key);
+                    eprintln!("A new agent's first message was not sent: {why}");
+                    crate::agents::annotations::worker_note(
+                        &conversation,
+                        &format!("Its first message was not sent: {why}"),
+                    );
+                    return;
+                }
+            });
+        if let Err(error) = spawned {
+            eprintln!("A new agent's first message was not held: {error}");
+        }
     }
 
     /// Sends a new agent its first message once, through `send_message`'s
