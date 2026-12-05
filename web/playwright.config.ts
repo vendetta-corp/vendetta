@@ -44,6 +44,9 @@ export default defineConfig({
         browserName: "chromium",
         launchOptions: {
           executablePath: process.env.CHROME ?? "/usr/bin/google-chrome-stable",
+          // Without the session bus Chrome cannot ask systemd for a scope of its own in app.slice,
+          // so it stays in tests/slot's vendetta_tests.slice with its cap.
+          env: { ...process.env, DBUS_SESSION_BUS_ADDRESS: "disabled:" },
           args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required"],
         },
       },

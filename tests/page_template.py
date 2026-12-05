@@ -72,7 +72,10 @@ def template():
 def run(chrome, page, profile):
     dom = subprocess.run([chrome, '--headless=new', '--disable-gpu', f'--user-data-dir={profile}',
                           '--no-first-run', '--virtual-time-budget=10000', '--dump-dom', page.as_uri()],
-                         capture_output=True, text=True, timeout=60, check=True).stdout
+                         capture_output=True, text=True, timeout=60, check=True,
+                         # No session bus: Chrome would move itself into a systemd scope of its own,
+                         # out of tests/slot's slice.
+                         env={**os.environ, 'DBUS_SESSION_BUS_ADDRESS': 'disabled:'}).stdout
     found = re.search(r'<pre id="result">(.*?)</pre>', dom, re.S)
     assert found, dom[-2000:]
     return json.loads(html.unescape(found.group(1)))

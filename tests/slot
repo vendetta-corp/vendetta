@@ -30,7 +30,9 @@ set -u
 # Every check runs in the user's vendetta_tests.slice, at a quarter of the CPU and IO weight of
 # the agents and the desktop beside it and never more than half the cores in all, so a host
 # full of tests stays responsive and a runaway test meets the slice's memory cap instead of the
-# agents. VENDETTA_SLICE=0 runs bare.
+# agents. VENDETTA_SLICE=0 runs bare. A check must not leave the slice: Chrome runs without the
+# session bus, over which it would start a systemd scope of its own, and Podman containers name
+# --cgroup-parent=vendetta_tests.slice when VENDETTA_IN_SLICE is set.
 # The host's cores, counted outside the slice, where nproc already reads its quota.
 export VENDETTA_CORES=${VENDETTA_CORES:-$(nproc)}
 if [ -z "${VENDETTA_IN_SLICE:-}" ] && [ "${VENDETTA_SLICE:-1}" != 0 ] && command -v systemd-run >/dev/null \
