@@ -344,11 +344,22 @@ pub(super) fn content(payload: &Value) -> Result<Content> {
 /// None when nothing of the owner's own text is left. Text sent from a page
 /// comes with the page's title.
 pub(super) fn owner_text(prompt: &str) -> Option<(String, Option<String>)> {
-    const CURRENT: &str = "\n\nCurrent message:\n";
+    // An empty current message can reach here without its final newline.
+    const CURRENT: &str = "\n\nCurrent message:";
     let prompt = crate::app::without_marker(prompt);
-    let prompt = prompt
-        .rfind(CURRENT)
-        .map_or(prompt, |at| &prompt[at + CURRENT.len()..]);
+    let prompt = match prompt.rfind(CURRENT) {
+        Some(at)
+            if matches!(
+                prompt[at + CURRENT.len()..].chars().next(),
+                None | Some('\n')
+            ) =>
+        {
+            prompt[at + CURRENT.len()..]
+                .strip_prefix('\n')
+                .unwrap_or("")
+        }
+        _ => prompt,
+    };
     let (page, prompt) = match from_page(prompt) {
         Some((title, text)) => (Some(title), text),
         None => (None, prompt),
