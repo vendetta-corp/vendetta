@@ -531,6 +531,8 @@ extension MockSocket {
             "transcription": .bool(
                 ProcessInfo.processInfo.environment["MUX_NO_TRANSCRIPTION"] == nil
                     && !ProcessInfo.processInfo.arguments.contains("-UITestNoTranscription")),
+            // MUX_VOICE_CONVERSATION: voice mode is a call (MockVoiceCall).
+            "voice_conversation": .bool(MockVoiceCall.on),
         ]
         var queues: [JSON] = MockSocket.queues.map { topic, items in
             ["topic": .string(topic), "items": .array(items.map(JSON.object)), "paused": false]

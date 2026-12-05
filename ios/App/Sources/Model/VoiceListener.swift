@@ -269,6 +269,28 @@ final class SpeechListener: VoiceInput {
         VoiceRecorder.deactivateSession()
     }
 
+    /// The session a conversation holds: recording and playing at once,
+    /// out of the speaker unless headphones are on.
+    static func activateVoiceChat() throws {
+        let audio = AVAudioSession.sharedInstance()
+        try audio.setCategory(
+            .playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetooth, .allowBluetoothA2DP])
+        try audio.setActive(true)
+    }
+
+    static func usable(_ format: AVAudioFormat) -> Bool {
+        format.sampleRate > 0 && format.channelCount > 0 && format.commonFormat == .pcmFormatFloat32
+    }
+
+    /// The phone's voice processing on the microphone, which takes its own
+    /// playback out of what it hears; off again where it leaves no usable format.
+    static func cancelEcho(_ input: AVAudioInputNode) {
+        #if !targetEnvironment(simulator)
+            try? input.setVoiceProcessingEnabled(true)
+            if !usable(input.outputFormat(forBus: 0)) { try? input.setVoiceProcessingEnabled(false) }
+        #endif
+    }
+
     /// The on-device recognizer, in the phone's language, else in English:
     /// only whether words were said matters, not which. Nil without
     /// permission or an on-device model.
@@ -293,23 +315,12 @@ final class SpeechListener: VoiceInput {
     /// Starts the microphone for the conversation; false when it cannot.
     private func open() -> Bool {
         do {
-            let audio = AVAudioSession.sharedInstance()
-            try audio.setCategory(
-                .playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetooth, .allowBluetoothA2DP])
-            try audio.setActive(true)
+            try Self.activateVoiceChat()
             let engine = AVAudioEngine()
             let input = engine.inputNode
-            func usable(_ format: AVAudioFormat) -> Bool {
-                format.sampleRate > 0 && format.channelCount > 0 && format.commonFormat == .pcmFormatFloat32
-            }
-            #if !targetEnvironment(simulator)
-                if cancelsEcho {
-                    try? input.setVoiceProcessingEnabled(true)
-                    if !usable(input.outputFormat(forBus: 0)) { try? input.setVoiceProcessingEnabled(false) }
-                }
-            #endif
+            if cancelsEcho { Self.cancelEcho(input) }
             let format = input.outputFormat(forBus: 0)
-            guard usable(format) else { return false }
+            guard Self.usable(format) else { return false }
             let tap = MicTap(rate: format.sampleRate)
             input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in tap.take(buffer) }
             engine.prepare()

@@ -507,6 +507,12 @@ final class AppModel {
     let speaker = Speaker()
     /// Hands-free conversation with one chat, while it is on.
     private(set) var voiceMode: VoiceMode?
+    /// A voice call, while it is on.
+    private(set) var voiceCall: VoiceCall?
+    /// `features.voice_conversation`: voice mode starts a call.
+    private(set) var voiceConversation = false
+    /// The transport kinds a call offers, most preferred first; the mock's under the mock.
+    @ObservationIgnored var voiceTransports: [any VoiceTransportModule] = [ElevenLabsModule()]
     /// Command mode: the open line to the Master, while it is on.
     var command: CommandMode?
     /// How long a voice note may run, in seconds: Vendetta's limit as it last
@@ -1119,6 +1125,8 @@ final class AppModel {
                 updateBadge()
                 scheduleSave()
             }
+            // A dropped connection ended the call on the server.
+            voiceCall?.dropped()
             // Replies to fetches on the old connection will not arrive.
             for id in Array(blobWaiters.keys) { failFetch(id) }
             failMedia()
@@ -1169,6 +1177,7 @@ final class AppModel {
             if takeUi(event) || takePageState(event) { continue }
             receiveUploadStatus(event)
             observeInspection(event)
+            takeVoice(event)
             if let (request, grant) = MediaGrant.parse(event, endpoint: server) { settleMedia(request, grant) }
         }
         // Applied in place; only what the engine says changed redraws, so a
@@ -1233,6 +1242,7 @@ final class AppModel {
         // A snapshot, a resumed connection's welcome, and a features event each
         // say whether the server takes the `live` frame.
         if let latest = events.last(where: { ["snapshot", "welcome", "features"].contains($0["type"].string ?? "") }) {
+            voiceConversation = latest["features"]["voice_conversation"].bool == true
             let supported = latest["features"]["live_activities"].bool == true
             let turnedOn = supported && !liveSupported
             liveSupported = supported
@@ -2379,12 +2389,17 @@ final class AppModel {
 
     // MARK: Voice mode
 
-    /// `input` stands in for the microphone in tests.
+    /// Voice mode can start: a call, or turns transcribed.
+    var voiceModeOn: Bool { voiceConversation || listing.transcription }
+
+    /// `input` stands in for the microphone in tests. Where Vendetta offers calls, a call.
     func startVoiceMode(topic: String?, input: (any VoiceInput)? = nil) {
+        if voiceConversation, input == nil { return startVoiceCall(topic: topic) }
         // Nothing would transcribe what was said.
         guard state.transcription else { return }
         // Talking to one agent ends the open line.
         if command != nil { leaveCommand() }
+        endVoiceCall()
         voiceMode?.end()
         let mode = VoiceMode(topic: topic, model: self, speaker: speaker, input: input)
         voiceMode = mode
@@ -2394,6 +2409,63 @@ final class AppModel {
     func endVoiceMode() {
         voiceMode?.end()
         voiceMode = nil
+        endVoiceCall()
+    }
+
+    // MARK: Voice calls
+
+    /// A call about `topic`'s agent, the Master's when it is the Master's chat.
+    func startVoiceCall(topic: String?) {
+        if command != nil { leaveCommand() }
+        voiceMode?.end()
+        voiceMode = nil
+        speaker.stop()
+        voiceCall?.stop()
+        let host = VoiceCallHost(
+            request: { [weak self] fields in await self?.request(fields, timeout: 20) ?? .failed("") },
+            send: { [weak self] frame in self?.send(frame) },
+            toast: { [weak self] text, error in self?.toast = Toast(text: text, isError: error) },
+            ended: { [weak self] ended in
+                guard let self, self.voiceCall === ended else { return }
+                self.voiceCall = nil
+            })
+        let master = topic.map { listing.topics[$0]?.master == true } ?? true
+        let call = VoiceCall(topic: master ? nil : topic, host: host, modules: voiceTransports)
+        voiceCall = call
+        Task { await call.start() }
+    }
+
+    func endVoiceCall() {
+        voiceCall?.stop()
+        voiceCall = nil
+    }
+
+    /// The chat the call is about: the Master's for the Master.
+    var voiceCallTopic: String? {
+        guard let call = voiceCall else { return nil }
+        return call.topic ?? state.tree(filter: "").master?.id
+    }
+
+    /// The call talks to this chat.
+    func callTalks(to topic: String?) -> Bool {
+        guard let call = voiceCall else { return false }
+        if call.topic == nil { return topic == nil || listing.topics[topic ?? ""]?.master == true }
+        return call.topic == topic
+    }
+
+    /// `voice_started` settles its request; `voice` and `voice_provider` go to the call.
+    private func takeVoice(_ event: JSON) {
+        switch event["type"].string {
+        case "voice_started":
+            guard let request = event["request"].string else { return }
+            settle(request, event["ok"].bool == true ? .done(event) : .failed(event["message"].string ?? "Vendetta didn't start the conversation."))
+        case "voice":
+            if let voice = try? event.decode(WireVoiceCall.self) { voiceCall?.voice(voice) }
+        case "voice_provider":
+            if let provider = try? event.decode(WireVoiceCallProvider.self) { voiceCall?.provider(provider) }
+        default:
+            break
+        }
     }
 
     // MARK: Requests
