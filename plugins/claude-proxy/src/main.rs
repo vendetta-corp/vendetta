@@ -178,6 +178,7 @@ impl Live {
 struct Shared {
     upstream: vendetta_git_proxy::http::Upstream,
     login: Arc<token::Login>,
+    policy: Arc<vendetta_claude_proxy::policy::Policy>,
     slots: Arc<Slots>,
 }
 
@@ -192,9 +193,10 @@ fn start(target: Target, shared: &Arc<Shared>, last_used: u64) -> Live {
     };
     let mut errors = Vec::new();
     if target.claude {
-        let (upstream, login, stats, id) = (
+        let (upstream, login, policy, stats, id) = (
             shared.upstream.clone(),
             shared.login.clone(),
+            shared.policy.clone(),
             live.stats.clone(),
             target.id.clone(),
         );
@@ -206,6 +208,7 @@ fn start(target: Target, shared: &Arc<Shared>, last_used: u64) -> Live {
                 upstream: upstream.clone(),
                 login: login.clone(),
                 stats: stats.clone(),
+                policy: policy.clone(),
             };
             if let Err(error) = forward::serve(stream, &context) {
                 quiet_error(&context.id, &error);
@@ -401,6 +404,7 @@ fn run() -> Result<()> {
     let shared = Arc::new(Shared {
         upstream,
         login: login.clone(),
+        policy: Arc::default(),
         slots: Slots::new(if vendetta_claude_proxy::on_coordinator() {
             COORDINATOR_LIMITS
         } else {
@@ -619,6 +623,7 @@ mod tests {
                 "/bin/false".into(),
                 None,
             )),
+            policy: Arc::default(),
             slots: Slots::new(CLAUDE_LIMITS),
         });
         let target = Target {
