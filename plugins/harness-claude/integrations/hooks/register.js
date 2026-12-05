@@ -426,12 +426,19 @@ export const register = on => {
       // An allowed call takes queued prompts again: told now, not at the next heartbeat.
       if (result.decision === 'allow') { entry.checking = false; void bridge.publish(api); }
       // A root question asks through its own dialog, which is remote input, not an approval.
+      // Any other ask or refusal reads unknown until the call runs (`tool.run`) or ends.
       const question = e.tool === 'AskUserQuestion' && result.decision === 'ask' &&
         bridge.tools.get(e.tool_use_id)?.wire;
       if (result.decision !== 'allow' && !question) { bridge.state = 'unknown'; void bridge.publish(api); }
       return result;
     }
     catch (error) { bridge.state = 'unknown'; void bridge.publish(api); throw error; }
+  });
+  // The main loop's call runs: its check, and the dialog or auto mode's
+  // review of an ask, are behind it, and its turn runs (#225).
+  on('tool.run', async ($, e, next) => {
+    if (e.agentId === undefined && bridge.toolRuns(e.tool_use_id)) void bridge.publish(nativeApi($));
+    return next(e);
   });
   // Observed: the dialog is the owner's, in the terminal or, for the main
   // loop's call, from Vendetta (bridge.approve).
