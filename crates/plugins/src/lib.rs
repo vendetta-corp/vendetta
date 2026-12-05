@@ -214,7 +214,7 @@ const KEYS: Manifest = Manifest {
     ..HOST_ONLY
 };
 
-const SHIPPED: [(&str, Manifest); 33] = [
+const SHIPPED: [(&str, Manifest); 34] = [
     (
         APP,
         Manifest {
