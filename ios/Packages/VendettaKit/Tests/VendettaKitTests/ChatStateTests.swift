@@ -685,6 +685,20 @@ final class ChatStateTests: XCTestCase {
         XCTAssertNil(state.messages["t1"]?.first { $0.clientId == "c3" })
     }
 
+    /// A chat whose agent exited is hidden from the list unasked: its unread
+    /// adds nothing to the app badge, as the server's badge counts it, while
+    /// its own row still counts it; the Master's counts even exited.
+    func testAChatWhoseAgentExitedAddsNoUnread() {
+        var state = loaded()
+        XCTAssertEqual(state.totalUnread, 2)
+        _ = state.apply(snapshot(topics: [
+            topic("t1", "tests", "exited", group: "g1"), topic("t2", "docs", "approval", group: "g1"),
+            topic("t3", "cart", "idle", group: "g2"), topic("tm", "Master", "idle", group: "g9", master: true),
+        ]))
+        XCTAssertEqual(state.unread("t1"), 1)
+        XCTAssertEqual(state.totalUnread, 1)
+    }
+
     func testReadMarkersAndUnreadCounts() {
         var state = loaded()
         XCTAssertEqual(state.unread("t1"), 1)

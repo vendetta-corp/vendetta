@@ -100,10 +100,22 @@ extension TreeSection {
 }
 
 /// Unread messages over several chats, as a project row, a team, or the app
-/// badge counts them: a muted chat notifies no one, so it adds nothing. Its
-/// own row still shows its own count.
+/// badge counts them: a muted chat notifies no one, and a chat whose agent
+/// exited waits on no one, so neither adds anything. Its own row still shows
+/// its own count.
 public enum UnreadTotal {
     public static func of(_ chats: [(unread: Int, muted: Bool)]) -> Int {
         chats.reduce(0) { $0 + ($1.muted ? 0 : $1.unread) }
+    }
+
+    /// The chats' unread, `unread` counting each by its ID, as the server's badge counts it.
+    public static func of(_ topics: some Sequence<Topic>, unread: (String) -> Int) -> Int {
+        of(topics.map { (counts($0) ? unread($0.id) : 0, false) })
+    }
+
+    /// Whether a chat adds its unread to a total: not muted, and listed with
+    /// exited agents hidden (the Master and a new agent's start always are).
+    public static func counts(_ topic: Topic) -> Bool {
+        !topic.muted && (topic.state != .exited || topic.master || topic.start != nil)
     }
 }
