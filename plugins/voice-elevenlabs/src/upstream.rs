@@ -288,13 +288,15 @@ fn serve(
                 let Some(event_id) = message["event_id"].as_u64() else {
                     continue;
                 };
-                // The whole history comes each time; the turn is its last user entry.
-                let text = message["user_transcript"]
+                // The whole history comes each time, oldest first.
+                let users: Vec<&str> = message["user_transcript"]
                     .as_array()
-                    .and_then(|turns| turns.iter().rev().find(|turn| turn["role"] == "user"))
-                    .and_then(|turn| turn["content"].as_str())
-                    .unwrap_or_default();
-                call.heard(event_id, text);
+                    .into_iter()
+                    .flatten()
+                    .filter(|turn| turn["role"] == "user")
+                    .filter_map(|turn| turn["content"].as_str())
+                    .collect();
+                call.heard(event_id, &users);
             }
             // An error's message may quote what was said: never logged.
             "close" | "error" => {

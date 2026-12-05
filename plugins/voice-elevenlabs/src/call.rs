@@ -6,7 +6,7 @@
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex, MutexGuard, mpsc::Sender},
     time::{Duration, Instant},
 };
@@ -107,6 +107,8 @@ struct Inner {
     /// The turn the bound closed, whose `say`s are `cut`.
     cut: Option<u64>,
     nudge: Option<Nudge>,
+    /// The nudge nonces the history held at the last turn.
+    seen: HashSet<String>,
 }
 
 /// What a new call is.
@@ -199,20 +201,33 @@ impl Call {
         self.end(Some(if limit { "limit" } else { "upstream" }));
     }
 
-    /// A finished user turn from ElevenLabs. An `event_id` no newer than the
-    /// newest turn's is stale or a repeat, already being answered: dropped. A
-    /// newer one is a barge-in: the turn before goes unanswered. "..." (the
-    /// owner stayed quiet) ends unspoken; a nudge's `⟦vt NONCE⟧` is the brain's
-    /// floor turn, or silence for a nonce not out.
-    pub(crate) fn heard(&self, event_id: u64, text: &str) {
+    /// A finished user turn from ElevenLabs, with the history's user entries,
+    /// oldest first: the newest is the owner's words. An `event_id` no newer
+    /// than the newest turn's is stale or a repeat, already being answered:
+    /// dropped. A newer one is a barge-in: the turn before goes unanswered.
+    /// "..." (the owner stayed quiet) ends unspoken. A nudge's `⟦vt NONCE⟧`
+    /// new to the history is the turn, wherever it stands (after an unanswered
+    /// owner turn it goes before it): the brain's floor turn, or silence for a
+    /// nonce not out.
+    pub(crate) fn heard(&self, event_id: u64, users: &[impl AsRef<str>]) {
+        let text = users.last().map_or("", AsRef::as_ref);
         let mut state = self.lock();
+        let nonces: Vec<String> = users
+            .iter()
+            .filter_map(|user| nonce_of(user.as_ref()))
+            .collect();
+        let fresh = nonces
+            .iter()
+            .rfind(|nonce| !state.seen.contains(*nonce))
+            .cloned();
+        state.seen.extend(nonces);
         if state.ended || event_id <= state.turn {
             return;
         }
         state.turn = event_id;
         state.cut = None;
         let was_thinking = state.open.take().is_some_and(|open| open.thinking);
-        let kind = match nonce_of(text) {
+        let kind = match fresh.or_else(|| nonce_of(text)) {
             Some(nonce)
                 if state
                     .nudge
