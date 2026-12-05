@@ -38,18 +38,16 @@ pub(crate) enum Next {
 }
 
 /// What of `pending` goes at `now`: all of it until the sentences start,
-/// then up to its last sentence end; at the end, the turn ends there, or at
-/// its last word without one.
-pub(crate) fn next(bound: Option<Bound>, pending: &str, now: Instant) -> Next {
+/// then up to its last sentence end; at the end, the turn ends there. Without
+/// one it ends where the words sent did (`whole`: at a sentence end), or, in
+/// the middle of a sentence, at the last word.
+pub(crate) fn next(bound: Option<Bound>, pending: &str, whole: bool, now: Instant) -> Next {
     let Some(bound) = bound.filter(|bound| now >= bound.sentences) else {
         return Next::Send(pending.len());
     };
     if now >= bound.end {
-        return Next::End(
-            sentence_end(pending)
-                .or_else(|| word_end(pending))
-                .unwrap_or(0),
-        );
+        let word = || (!whole).then(|| word_end(pending)).flatten();
+        return Next::End(sentence_end(pending).or_else(word).unwrap_or(0));
     }
     match sentence_end(pending) {
         Some(end) => Next::Send(end),
@@ -80,6 +78,15 @@ fn sentence_end(text: &str) -> Option<usize> {
     end.filter(|&end| text[..end].chars().any(char::is_alphanumeric))
 }
 
+/// Whether words sent ending with `text` end a sentence.
+pub(crate) fn ends_sentence(text: &str) -> bool {
+    let text = text.trim_end_matches([' ', '\t']);
+    text.ends_with('\n')
+        || text
+            .trim_end_matches(['"', '\'', '”', '’', ')', ']'])
+            .ends_with(['.', '!', '?', '…'])
+}
+
 /// Where the last whole word in `text` ends: at its last space.
 fn word_end(text: &str) -> Option<usize> {
     text.trim_end()
@@ -105,15 +112,22 @@ mod tests {
         assert_eq!(sentence_end(". leading"), None);
         assert_eq!(word_end("half a sente"), Some(6));
         assert_eq!(word_end("word"), None);
+        assert!(
+            ends_sentence("Done.") && ends_sentence("He said \"no.\" ") && ends_sentence("A:\n")
+        );
+        assert!(!ends_sentence("half a") && !ends_sentence("list:"));
     }
 
     #[test]
     fn far_from_the_bound_everything_goes() {
         let start = Instant::now();
         let bound = Bound::new(start, MAX);
-        assert_eq!(next(None, "half a sen", start + MAX), Next::Send(10));
+        assert_eq!(next(None, "half a sen", false, start + MAX), Next::Send(10));
         let early = start + Duration::from_secs(34);
-        assert_eq!(next(Some(bound), "half a sen", early), Next::Send(10));
+        assert_eq!(
+            next(Some(bound), "half a sen", false, early),
+            Next::Send(10)
+        );
     }
 
     #[test]
@@ -121,16 +135,24 @@ mod tests {
         let start = Instant::now();
         let bound = Bound::new(start, MAX);
         let near = start + Duration::from_secs(36);
-        assert_eq!(next(Some(bound), "Done. And then", near), Next::Send(5));
         assert_eq!(
-            next(Some(bound), "and then", near),
+            next(Some(bound), "Done. And then", false, near),
+            Next::Send(5)
+        );
+        assert_eq!(
+            next(Some(bound), "and then", false, near),
             Next::Hold(start + Duration::from_secs(39))
         );
         let end = start + Duration::from_secs(39);
-        assert_eq!(next(Some(bound), "Done. And then", end), Next::End(5));
-        // Without a sentence, at a word; without words, nothing.
-        assert_eq!(next(Some(bound), "and then the", end), Next::End(8));
-        assert_eq!(next(Some(bound), "", end), Next::End(0));
+        assert_eq!(
+            next(Some(bound), "Done. And then", false, end),
+            Next::End(5)
+        );
+        // Without a sentence, where the words sent ended a sentence...
+        assert_eq!(next(Some(bound), " And then the", true, end), Next::End(0));
+        // ...or, in the middle of one, at a word; without words, nothing.
+        assert_eq!(next(Some(bound), "and then the", false, end), Next::End(8));
+        assert_eq!(next(Some(bound), "", false, end), Next::End(0));
     }
 
     #[test]
@@ -138,8 +160,11 @@ mod tests {
         let start = Instant::now();
         let bound = Bound::new(start, Duration::from_secs(2));
         let at = |millis| start + Duration::from_millis(millis);
-        assert_eq!(next(Some(bound), "a b", at(900)), Next::Send(3));
-        assert_eq!(next(Some(bound), "a b", at(1000)), Next::Hold(at(1500)));
-        assert_eq!(next(Some(bound), "a b", at(1500)), Next::End(1));
+        assert_eq!(next(Some(bound), "a b", false, at(900)), Next::Send(3));
+        assert_eq!(
+            next(Some(bound), "a b", false, at(1000)),
+            Next::Hold(at(1500))
+        );
+        assert_eq!(next(Some(bound), "a b", false, at(1500)), Next::End(1));
     }
 }

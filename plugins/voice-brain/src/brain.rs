@@ -129,6 +129,8 @@ struct Say {
     spoken: usize,
     /// The provider's bound on the turn, if it has one.
     bound: Option<Bound>,
+    /// The words sent end a sentence, or none were.
+    whole: bool,
 }
 
 impl Say {
@@ -136,6 +138,7 @@ impl Say {
         Self {
             turn,
             bound,
+            whole: true,
             ..Self::default()
         }
     }
@@ -494,7 +497,7 @@ impl Brain {
                         let next = if say.last {
                             Next::Send(say.text.len())
                         } else {
-                            split::next(say.bound, &say.text, now)
+                            split::next(say.bound, &say.text, say.whole, now)
                         };
                         let since = say
                             .sent_at
@@ -509,6 +512,9 @@ impl Brain {
                                 say.sent_at = Some(now);
                                 let text: String = say.text.drain(..end).collect();
                                 say.spoken += text.chars().count();
+                                if !text.is_empty() {
+                                    say.whole = split::ends_sentence(&text);
+                                }
                                 break (provider, say.turn, text, say.last);
                             }
                             Next::End(end) => {
