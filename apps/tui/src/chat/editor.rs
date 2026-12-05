@@ -46,7 +46,8 @@ mod tests {
 
     #[test]
     fn the_editor_gets_the_draft_and_its_file_goes() {
-        let script = "f() { [ \"$(stat -c %a \"$1\")\" = 600 ] && printf 'line one\\nline two\\n' > \"$1\"; }; f";
+        // Its mode by find, which BSD and GNU read alike, unlike stat.
+        let script = "f() { [ -n \"$(find \"$1\" -perm 600)\" ] && printf 'line one\\nline two\\n' > \"$1\"; }; f";
         let edited = edit_with(script, "first").unwrap();
         assert_eq!(edited.as_deref(), Some("line one\nline two"));
         assert!(!attach::folder("edit").exists());
