@@ -31,6 +31,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import git_proxy  # noqa: E402
+from fixtures import reaper  # noqa: E402
 import owned_worker  # noqa: E402
 from sandboxes import (BINARY, GIT_TOKEN, RELAY, Owner, git_fixture, sandbox_agents, proxy_fixture,  # noqa: E402
                       run, wait)
@@ -134,7 +135,7 @@ def main():
     name = 'demo'
     container = prefix + name
     # Unix socket paths are short: the remote and the runtime folder stay in /tmp.
-    short = Path(tempfile.mkdtemp(prefix='vtb-', dir='/tmp'))
+    short = Path(tempfile.mkdtemp(prefix='vt-b-', dir='/tmp'))
     scratch = Path(tempfile.mkdtemp(prefix='vt-ms-', dir=os.environ.get('VENDETTA_TEST_TMP')))
     runtime_dir = short / 'run'
     runtime_dir.mkdir(mode=0o700)
@@ -489,9 +490,16 @@ listen = "{relay_socket}"
             volumes = remote.podman('volume', 'ls', '--format', '{{.Name}}').stdout.split()
             assert not [volume for volume in volumes if volume.startswith(prefix)], volumes
             print('PASS remove --purge keeps unfetched work unless forced, then empties the remote')
+        # Its workers are gone; the masters they reached the remote through stay, as ssh keeps
+        # them, unless ended: their titles carry no test's token for the runner to find.
+        ended, stopped = reaper.end_ssh_masters(short)
+        assert ended, 'no SSH master reached the remote'
+        assert not stopped, f'SSH masters ssh -O exit did not end: {stopped}'
+        print('PASS the SSH masters the workers kept end with the test')
         assert ssh_tree() == before, 'the test changed ~/.ssh'
         print('PASS nothing was written to ~/.ssh')
     finally:
+        reaper.end_ssh_masters(short)
         if remote is not None:
             names = remote.podman('ps', '-a', '--format', '{{.Names}}', check=False).stdout.split()
             for owned in names:

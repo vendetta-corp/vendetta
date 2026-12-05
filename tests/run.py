@@ -302,9 +302,10 @@ def record(timing):
 
 
 def sweep():
-    """Stops fixture tmux servers of tests killed elsewhere, whose /tmp/vendetta-* or /tmp/vt-* folder is gone."""
+    """Stops fixture tmux servers and SSH masters of tests killed elsewhere, whose /tmp/vendetta-* or
+    /tmp/vt-* folder is gone."""
     for pid, socket in reaper.sweep():
-        print(f'(stopped orphaned fixture tmux server {pid}: {socket})', flush=True)
+        print(f'(stopped orphaned fixture process {pid}: {socket})', flush=True)
 
 
 def expected(timings_path=None):
