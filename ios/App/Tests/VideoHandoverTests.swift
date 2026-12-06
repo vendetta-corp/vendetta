@@ -14,13 +14,14 @@ final class VideoHandoverTests: XCTestCase {
     var directory: URL!
     /// The models a test made: their kept-copy downloads end with it.
     var models: [AppModel] = []
+    /// Its model's server, which counts the media requests this test made.
+    let server = MockServer()
 
     override func setUp() {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         // The repository's tiny video, one second of H.264.
         MockSocket.mediaURL = TestFiles.url("media/tiny.mp4").absoluteString
         MockSocket.mediaRequests = 0
-        MockSocket.mediaAsks = [:]
     }
 
     override func tearDown() {
@@ -32,7 +33,7 @@ final class VideoHandoverTests: XCTestCase {
 
     func online() async -> AppModel {
         let model = AppModel(
-            factory: MockServer(),
+            factory: server,
             keychain: MemoryCredentialStore(StoredCredentials(server: URL(string: "wss://mock.invalid/v1")!, token: MockServer.token, device: "d")),
             persistence: StatePersistence(url: directory.appendingPathComponent("state.json")),
             blobs: BlobCache(directory: directory.appendingPathComponent("blobs"), kept: directory.appendingPathComponent("kept")))
@@ -63,7 +64,7 @@ final class VideoHandoverTests: XCTestCase {
         // Playing in place.
         let tile = VideoPlayback(blob: intro)
         await tile.start(model: model, play: true)
-        XCTAssertEqual(MockSocket.mediaAsks[intro.id], 1)
+        XCTAssertEqual(server.asked(intro.id), 1)
         let player = tile.player
         let item = try XCTUnwrap(player.currentItem)
         tile.seek(to: 0.5, exact: true)
@@ -74,7 +75,7 @@ final class VideoHandoverTests: XCTestCase {
         // The page starts it as a page does: nothing is loaded, asked for, or replaced.
         try await XCTUnwrap(viewer.players[intro.id]).start(model: model, at: 0.5, play: true)
         XCTAssertEqual(tile.loads, 1)
-        XCTAssertEqual(MockSocket.mediaAsks[intro.id], 1, "no new media request for it")
+        XCTAssertEqual(server.asked(intro.id), 1, "no new media request for it")
         XCTAssertTrue(tile.player === player)
         XCTAssertTrue(player.currentItem === item)
         XCTAssertEqual(tile.time, 0.5, accuracy: 0.05)
@@ -101,7 +102,7 @@ final class VideoHandoverTests: XCTestCase {
         XCTAssertTrue(tile.player === player)
         XCTAssertTrue(player.currentItem === item)
         XCTAssertEqual(tile.loads, 1)
-        XCTAssertEqual(MockSocket.mediaAsks[intro.id], 1, "no new media request for it")
+        XCTAssertEqual(server.asked(intro.id), 1, "no new media request for it")
         // The copy kept beside it downloads once, from the same URL.
         XCTAssertEqual(model.videoCache.fetches[intro.id], 1)
     }
@@ -114,7 +115,7 @@ final class VideoHandoverTests: XCTestCase {
         await tile.start(model: model, at: 0, play: true)
         await tapped.value
         XCTAssertEqual(tile.loads, 1)
-        XCTAssertEqual(MockSocket.mediaAsks[intro.id], 1)
+        XCTAssertEqual(server.asked(intro.id), 1)
     }
 
     func testAStopDuringALoadLeavesNothingBehind() async throws {
@@ -137,7 +138,7 @@ final class VideoHandoverTests: XCTestCase {
         // The viewer opening on a video the tile already streams asks for no new URL.
         let second = VideoPlayback(blob: intro)
         await second.start(model: model)
-        XCTAssertEqual(MockSocket.mediaAsks[intro.id], 1)
+        XCTAssertEqual(server.asked(intro.id), 1)
         XCTAssertNotNil(second.asset)
     }
 }

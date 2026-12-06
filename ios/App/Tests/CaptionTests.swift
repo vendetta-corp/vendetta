@@ -14,11 +14,12 @@ import XCTest
 final class CaptionTests: XCTestCase {
     var directory: URL!
     var models: [AppModel] = []
+    /// Its model's server, which counts the media requests this test made.
+    let server = MockServer()
 
     override func setUp() {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        MockSocket.mediaAsks = [:]
     }
 
     override func tearDown() {
@@ -34,7 +35,7 @@ final class CaptionTests: XCTestCase {
 
     func online() async -> AppModel {
         let model = AppModel(
-            factory: MockServer(),
+            factory: server,
             keychain: MemoryCredentialStore(StoredCredentials(server: URL(string: "wss://mock.invalid/v1")!, token: MockServer.token, device: "d")),
             persistence: StatePersistence(url: directory.appendingPathComponent("state.json")),
             blobs: BlobCache(directory: directory.appendingPathComponent("blobs"), kept: directory.appendingPathComponent("kept")))
@@ -57,7 +58,7 @@ final class CaptionTests: XCTestCase {
         // Off by default: nothing drawn, nothing asked for.
         XCTAssertNil(store.chosen(video))
         XCTAssertNil(CaptionOverlay.text(store, video: video, time: 1))
-        XCTAssertNil(MockSocket.mediaAsks[narration.id])
+        XCTAssertNil(server.asked(narration.id))
 
         // Turned on: the track loads once through media, and its cue at the play head shows.
         store.choose(narration, for: video)
@@ -67,14 +68,14 @@ final class CaptionTests: XCTestCase {
         XCTAssertEqual(CaptionOverlay.text(store, video: video, time: 2.5), "Scroll the comments\non any post.")
         XCTAssertEqual(CaptionOverlay.text(store, video: video, time: 5), "Tom & Jerry <3")
         _ = await store.load(narration, model: model)
-        XCTAssertEqual(MockSocket.mediaAsks[narration.id], 1)
+        XCTAssertEqual(server.asked(narration.id), 1)
 
         // The choice stays for that video on this device, and the copy on disk needs no request.
         let again = SubtitleStore(directory: directory.appendingPathComponent("subtitles"), defaults: defaults)
         XCTAssertEqual(again.chosen(video)?.id, narration.id)
         XCTAssertNil(again.chosen(Blob(id: "m-other", mime: "video/mp4", size: 1, subtitles: [narration])), "per video")
         _ = await again.load(narration, model: model)
-        XCTAssertEqual(MockSocket.mediaAsks[narration.id], 1)
+        XCTAssertEqual(server.asked(narration.id), 1)
 
         // Off again.
         store.choose(nil, for: video)
