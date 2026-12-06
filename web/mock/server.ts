@@ -192,7 +192,7 @@ if (process.env.MOCK_DEMO) {
 }
 if (process.env.MOCK_WORLD) {
   const arrange = (await import(resolve(process.env.MOCK_WORLD))).default;
-  await arrange({ custom, world: await import("./world"), engine: await import("./engine"), questions: await import("./questions"), media: await import("./media"), subs: await import("./subs"), diff: await import("./diff"), base: await import("./base") });
+  await arrange({ custom, world: await import("./world"), engine: await import("./engine"), questions: await import("./questions"), media: await import("./media"), subs: await import("./subs"), diff: await import("./diff"), base: await import("./base"), load: (name: string) => import(`./${name}.ts`) });
   // The world's projects are its groups.
   resetProjects(groups.filter((g) => g.name !== "Chats").map((g) => ({ name: g.name, cwd: `/home/me/projects/${g.name}` })));
 }
