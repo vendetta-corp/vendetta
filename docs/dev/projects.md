@@ -3,6 +3,7 @@
 Rules for projects as records across places (Forgejo #40): `crates/protocol/src/rpc/projects.rs`
 (the wire types), `src/control/methods/projects.rs` (`list_projects`, `project_set`), and
 what joins agents, checkouts, and the project file to a record.
+The project file's reconciler, state, and identity: [project-file.md](project-file.md).
 
 - `src/projects/identity.rs`: the checkout a folder is in and its repository's id, read
   from `.git`, `commondir`, and `config`, never by running git. A remote naming another
