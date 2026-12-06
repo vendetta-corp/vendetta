@@ -49,7 +49,11 @@ const current = (href: string) => (path === href ? "page" : undefined);
     <meta name="twitter:title" content={title} />
     <meta name="twitter:description" content={description} />
     <meta name="twitter:image" content={ogImage} />
-    <script is:inline>document.documentElement.classList.add("js");</script>
+    <script is:inline>
+      document.documentElement.classList.add("js");
+      // A light or dark choice made with the header's button; without one, the system's.
+      try { const m = localStorage.getItem("mode"); if (m === "light" || m === "dark") document.documentElement.dataset.mode = m; } catch {}
+    </script>
   </head>
   <body>
     <header class="nav">
@@ -61,6 +65,10 @@ const current = (href: string) => (path === href ? "page" : undefined);
           </nav>
         )}
         <span class="nav-space"></span>
+        <button type="button" class="nav-mode" data-mode-toggle aria-label="Switch to light mode" title="Switch to light mode">
+          <svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2" /><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6" /></svg>
+          <svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z" /></svg>
+        </button>
         {!bare && <a class="btn" href="/install">Install</a>}
         {!bare && (
           <details class="nav-menu">
@@ -101,6 +109,38 @@ const current = (href: string) => (path === href ? "page" : undefined);
     </dialog>
     <script>
       const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+
+      // Light or dark: the header's button picks one and remembers it; until then, the system's.
+      // Screenshots with a light take swap with it, as does the browser's bar colour.
+      const root = document.documentElement;
+      const systemLight = matchMedia("(prefers-color-scheme: light)");
+      const isLight = () => (root.dataset.mode ? root.dataset.mode === "light" : systemLight.matches);
+      const LIGHT = "(prefers-color-scheme: light)";
+      const applyMode = () => {
+        const mode = root.dataset.mode;
+        for (const source of document.querySelectorAll<HTMLSourceElement>("source[data-light], source[media='" + LIGHT + "']")) {
+          source.dataset.light = "";
+          source.media = mode ? (mode === "light" ? "all" : "not all") : LIGHT;
+        }
+        for (const meta of document.querySelectorAll<HTMLMetaElement>("meta[name=theme-color]")) {
+          meta.dataset.color ??= meta.content;
+          meta.content = mode ? (mode === "light" ? "#fcfcfd" : "#0e0f11") : meta.dataset.color;
+        }
+        const next = isLight() ? "dark" : "light";
+        for (const button of document.querySelectorAll<HTMLButtonElement>("[data-mode-toggle]")) {
+          button.setAttribute("aria-label", `Switch to ${next} mode`);
+          button.title = `Switch to ${next} mode`;
+        }
+      };
+      for (const button of document.querySelectorAll<HTMLButtonElement>("[data-mode-toggle]")) {
+        button.addEventListener("click", () => {
+          root.dataset.mode = isLight() ? "dark" : "light";
+          try { localStorage.setItem("mode", root.dataset.mode); } catch {}
+          applyMode();
+        });
+      }
+      systemLight.addEventListener("change", applyMode);
+      applyMode();
 
       // The nav gets its hairline once the page has scrolled.
       const nav = document.querySelector(".nav");
@@ -199,7 +239,7 @@ const current = (href: string) => (path === href ? "page" : undefined);
         if (!data.zoomSrc || dialog.open) return;
         if (data.zoom === "still") {
           const image = document.createElement("img");
-          image.src = (matchMedia("(prefers-color-scheme: light)").matches && data.zoomLight) || data.zoomSrc;
+          image.src = (isLight() && data.zoomLight) || data.zoomSrc;
           image.alt = data.zoomAlt ?? "";
           shown = image;
         } else {
