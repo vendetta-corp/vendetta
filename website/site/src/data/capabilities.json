@@ -84,8 +84,8 @@
        "how": "Telegram topic title `?` question, `⚠` approval"
       },
       "desktop": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "partial",
+       "how": "HUD notification says what the agent asks; click opens it"
       },
       "cli": {
        "level": "partial",
@@ -201,11 +201,11 @@
       },
       "chat": {
        "level": "partial",
-       "how": "Discord: a category per project. Telegram: unknown"
+       "how": "Discord: a category per project. Telegram: a topic per conversation, not grouped"
       },
       "desktop": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "no",
+       "how": "Not offered here."
       },
       "cli": {
        "level": "partial",
@@ -260,16 +260,16 @@
        "how": "Alt+r selected chat, Alt+Shift+R every chat"
       },
       "chat": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "no",
+       "how": "Not offered here."
       },
       "desktop": {
        "level": "no",
        "how": "Not offered here."
       },
       "cli": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "no",
+       "how": "Not offered here."
       }
      }
     },
@@ -298,8 +298,8 @@
        "how": "Not offered here."
       },
       "cli": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "no",
+       "how": "Not offered here."
       }
      }
     }
@@ -363,8 +363,8 @@
        "how": "Not offered here."
       },
       "cli": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "full",
+       "how": "`answer` with `custom_input` where the item allows it"
       }
      }
     },
@@ -430,7 +430,7 @@
     },
     {
      "name": "Answer Claude's own terminal prompts",
-     "summary": "Model-switch offers, usage-credit consent, MCP forms, and pickers open in Claude's terminal come as cards.",
+     "summary": "Model-switch offers, usage-credit consent, MCP forms, pickers, and dialogs open in Claude's terminal come as cards.",
      "clients": {
       "ios": {
        "level": "full",
@@ -441,8 +441,8 @@
        "how": "Question card with the dialog's options and Cancel (Esc), or Dismiss / Leave it"
       },
       "tui": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "full",
+       "how": "Card in the chat; a number picks an option, Cancel sends Esc"
       },
       "chat": {
        "level": "full",
@@ -453,8 +453,8 @@
        "how": "Not offered here."
       },
       "cli": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "partial",
+       "how": "`send` refuses while one is open; `agent read` shows it"
       }
      }
     },
@@ -501,8 +501,8 @@
        "how": "Buttons go, the card says why"
       },
       "tui": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "full",
+       "how": "Buttons go, the card says why"
       },
       "chat": {
        "level": "partial",
@@ -627,7 +627,7 @@
       },
       "tui": {
        "level": "full",
-       "how": "Ctrl+Enter queues; Q opens the queue to edit, reorder, remove, clear, resume"
+       "how": "Ctrl+Enter queues; Q opens the queue to edit, reorder, remove, resume, requeue what a restart dropped"
       },
       "chat": {
        "level": "partial",
@@ -638,8 +638,8 @@
        "how": "Not offered here."
       },
       "cli": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "no",
+       "how": "Not offered here."
       }
      }
     },
@@ -660,16 +660,16 @@
        "how": "`.` on your message: Send now or Cancel"
       },
       "chat": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "no",
+       "how": "Not offered here."
       },
       "desktop": {
        "level": "no",
        "how": "Not offered here."
       },
       "cli": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "no",
+       "how": "Not offered here."
       }
      }
     },
@@ -687,7 +687,7 @@
       },
       "tui": {
        "level": "full",
-       "how": "`.` on a message, Reply"
+       "how": "`y`, or `.` on a message, Reply"
       },
       "chat": {
        "level": "full",
@@ -698,8 +698,8 @@
        "how": "Not offered here."
       },
       "cli": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "no",
+       "how": "Not offered here."
       }
      }
     },
@@ -776,12 +776,12 @@
        "how": "Typing `/` suggests the agent's commands, skills, MCP prompts, and Vendetta's"
       },
       "tui": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "full",
+       "how": "`/` in the message box lists the chat's commands"
       },
       "chat": {
        "level": "full",
-       "how": "/help /status /usage /read /progress /queue /stop /delete /photo /new /mute /keep; others go to the provider"
+       "how": "/help /agents /status /usage /read /progress /queue /stop /delete /photo /new /mute /keep; Claude's panel commands answered in the chat; others go to the provider"
       },
       "desktop": {
        "level": "no",
@@ -810,8 +810,8 @@
        "how": "`@` names an agent or open task; `@Photo 2` an attachment"
       },
       "chat": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "no",
+       "how": "Not offered here."
       },
       "desktop": {
        "level": "no",
@@ -960,8 +960,8 @@
        "how": "`R` in the tree or overview; F2 in Chats"
       },
       "chat": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "no",
+       "how": "Not offered here."
       },
       "desktop": {
        "level": "no",
@@ -998,8 +998,8 @@
        "how": "Not offered here."
       },
       "cli": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "no",
+       "how": "Not offered here."
       }
      }
     },
@@ -1038,20 +1038,20 @@
      "summary": "Mention a person in a shared chat to write a note only the people see, never the agent.",
      "clients": {
       "ios": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "full",
+       "how": "`@` a person in a shared chat makes the message a note for them"
       },
       "web": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "full",
+       "how": "`@` a person in a shared chat makes the message a note for them"
       },
       "tui": {
        "level": "full",
        "how": "`@` a person in a shared chat makes the message a note for them"
       },
       "chat": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "partial",
+       "how": "Notes others write are posted in the topic as plain text"
       },
       "desktop": {
        "level": "no",
@@ -1129,6 +1129,36 @@
      }
     },
     {
+     "name": "Background work",
+     "summary": "A turn that ends while its subagents, background tasks, or commands run reads running until they end.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Working line reads 'Background · 2 jobs · 12m'"
+      },
+      "web": {
+       "level": "full",
+       "how": "Working line reads 'Background · 2 jobs · 12m'"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Chats row reads 'Background · 2 jobs · 12m'"
+      },
+      "chat": {
+       "level": "partial",
+       "how": "Topic stays running; you hear it finished only when the work ends"
+      },
+      "desktop": {
+       "level": "partial",
+       "how": "HUD lists it running"
+      },
+      "cli": {
+       "level": "partial",
+       "how": "`agent list` state stays running"
+      }
+     }
+    },
+    {
      "name": "Progress plan (todos)",
      "summary": "The agent's todo list: done of total, the item in progress, and per-change lines.",
      "clients": {
@@ -1149,8 +1179,8 @@
        "how": "`Progress 0/5` message with items, short change lines edited in place; `/progress`"
       },
       "desktop": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "no",
+       "how": "Not offered here."
       },
       "cli": {
        "level": "full",
@@ -1175,16 +1205,16 @@
        "how": "Not drawn in the chooser"
       },
       "chat": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "no",
+       "how": "Not offered here."
       },
       "desktop": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "no",
+       "how": "Not offered here."
       },
       "cli": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "no",
+       "how": "Not offered here."
       }
      }
     },
@@ -1309,6 +1339,36 @@
      }
     },
     {
+     "name": "Usage limits and expired logins",
+     "summary": "An agent stopped by its plan's limit reads limited with when it resets; a Claude whose login was refused reads Login expired and restarts once the login is renewed.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Row and overview card read the limit and its reset time, or Login expired; a note in the chat when it restarts"
+      },
+      "web": {
+       "level": "full",
+       "how": "Row, chat header, and detail column read the limit and its reset time, or Login expired"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Chats row reads 'Usage limit'; `!` in history lists limits"
+      },
+      "chat": {
+       "level": "partial",
+       "how": "One alert in the topic; a note when it restarts on a renewed login"
+      },
+      "desktop": {
+       "level": "partial",
+       "how": "One alert on the HUD, desktop alerts, and ntfy"
+      },
+      "cli": {
+       "level": "full",
+       "how": "`agent list` detail ('Usage limit reached · resets 14:20'); `[harnesses] resume_after_limit` continues it after the reset"
+      }
+     }
+    },
+    {
      "name": "See the agent's terminal",
      "summary": "A copy of the agent's terminal screen, or the live pane.",
      "clients": {
@@ -1351,8 +1411,8 @@
        "how": "Bar above the composer with Retry"
       },
       "tui": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "partial",
+       "how": "Row reads 'Starting…'; what you write is queued until it takes input"
       },
       "chat": {
        "level": "partial",
@@ -1373,12 +1433,12 @@
      "summary": "Say when an agent's status reporting has gone quiet.",
      "clients": {
       "ios": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "full",
+       "how": "Row and chat say 'Status stale for 3h'"
       },
       "web": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "full",
+       "how": "Row and chat say 'Status stale for 3h'"
       },
       "tui": {
        "level": "full",
@@ -1403,8 +1463,8 @@
      "summary": "Status, terminal, Progress, queue, and photos beside a chat.",
      "clients": {
       "ios": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "partial",
+       "how": "No column; Usage & Context, View terminal, and the plan from the chat's menu and working line"
       },
       "web": {
        "level": "full",
@@ -1480,8 +1540,8 @@
        "how": "Place in the new-agent dialog, ←/→ with OS, tags, checkout or clone"
       },
       "chat": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "no",
+       "how": "The picker starts on the project's default place"
       },
       "desktop": {
        "level": "no",
@@ -1510,8 +1570,8 @@
        "how": "Alt+. → Ephemeral; ⧖ icon"
       },
       "chat": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "no",
+       "how": "Not offered here."
       },
       "desktop": {
        "level": "no",
@@ -1600,16 +1660,16 @@
        "how": "Ctrl+r; history and preview show 'update available'"
       },
       "chat": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "no",
+       "how": "Not offered here."
       },
       "desktop": {
        "level": "no",
        "how": "Not offered here."
       },
       "cli": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "full",
+       "how": "`vendetta agent restart KEY [--force]`; `[harnesses] restart_stale_when_idle` does it after 10 idle minutes"
       }
      }
     },
@@ -1678,12 +1738,12 @@
      "summary": "Delete conversations stopped longer than a set time.",
      "clients": {
       "ios": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "partial",
+       "how": "History rows say when they go ('deletes in 2d')"
       },
       "web": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "partial",
+       "how": "Chat and history rows say when they go ('deletes in 2d')"
       },
       "tui": {
        "level": "partial",
@@ -1720,16 +1780,16 @@
        "how": "In Usage & context, `m` and `e`"
       },
       "chat": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "no",
+       "how": "Not offered here."
       },
       "desktop": {
        "level": "no",
        "how": "Not offered here."
       },
       "cli": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "no",
+       "how": "Not offered here."
       }
      }
     },
@@ -1738,16 +1798,16 @@
      "summary": "Start omp or Claude with a named profile of tools and skills.",
      "clients": {
       "ios": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "no",
+       "how": "Not offered here."
       },
       "web": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "no",
+       "how": "Not offered here."
       },
       "tui": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "full",
+       "how": "Profile in the `n` form for omp or Claude"
       },
       "chat": {
        "level": "full",
@@ -1875,8 +1935,8 @@
        "how": "Tag agents and `n`; with none tagged `n` asks Agent or Manager"
       },
       "chat": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "no",
+       "how": "Not offered here."
       },
       "desktop": {
        "level": "no",
@@ -1935,8 +1995,8 @@
        "how": "`m` adds a manager to tagged agents; `M` removes from teams; `'` hops to the manager"
       },
       "chat": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "no",
+       "how": "Not offered here."
       },
       "desktop": {
        "level": "no",
@@ -2105,15 +2165,15 @@
     },
     {
      "name": "Voice calls",
-     "summary": "A real-time spoken conversation about one agent's work; it sends work only when you say so.",
+     "summary": "A real-time spoken conversation about one agent's work, on the admin's devices; it sends work only when you say so.",
      "clients": {
       "ios": {
        "level": "full",
-       "how": "Voice mode starts a call; Talk To picks agent or Master; small bar when you leave"
+       "how": "Voice mode starts a call; Talk To picks agent or Master; Mute, End; a small bar in other chats"
       },
       "web": {
        "level": "full",
-       "how": "Same, in the browser"
+       "how": "Voice mode starts a call; say another agent's name or 'Master'; Esc ends"
       },
       "tui": {
        "level": "no",
@@ -2313,8 +2373,8 @@
        "how": "Not offered here."
       },
       "cli": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "no",
+       "how": "`agent image` sends images only"
       }
      }
     },
@@ -2391,8 +2451,8 @@
        "how": "Captions menu in the player"
       },
       "tui": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "no",
+       "how": "Not offered here."
       },
       "chat": {
        "level": "no",
@@ -2421,8 +2481,8 @@
        "how": "Same cue list with a frame at each cue"
       },
       "tui": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "no",
+       "how": "Not offered here."
       },
       "chat": {
        "level": "no",
@@ -2636,8 +2696,8 @@
        "how": "Pinned pages above the messages"
       },
       "tui": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "no",
+       "how": "Not offered here."
       },
       "chat": {
        "level": "no",
@@ -2689,7 +2749,7 @@
      "clients": {
       "ios": {
        "level": "full",
-       "how": "Apps page: In use, Marketplace"
+       "how": "Apps page: In use, Marketplace, Sources; Preview"
       },
       "web": {
        "level": "full",
@@ -2718,16 +2778,16 @@
      "summary": "Send an agent a draft telling it to use an app, or start one with it.",
      "clients": {
       "ios": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "full",
+       "how": "Send to an agent; New agent with it"
       },
       "web": {
        "level": "full",
        "how": "Send to an agent; New agent with it"
       },
       "tui": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "full",
+       "how": "Send to an agent or New agent with it on the Apps tab"
       },
       "chat": {
        "level": "no",
@@ -2748,16 +2808,16 @@
      "summary": "Add sources of apps and review each before agents use it.",
      "clients": {
       "ios": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "full",
+       "how": "Sources tab: Add source, Refresh, Review each app, Remove; Allow on an app's page"
       },
       "web": {
        "level": "full",
        "how": "Sources tab: Add source, Refresh, Review each app, Remove; Allow on an app's page"
       },
       "tui": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "full",
+       "how": "Sources on the Apps tab: Add source, Refresh, Review each app, Remove"
       },
       "chat": {
        "level": "no",
@@ -2778,12 +2838,12 @@
      "summary": "Turn a folder or a chat's page into an app.",
      "clients": {
       "ios": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "partial",
+       "how": "Save as app on a page drafts the ask in its chat; Remove one from its page"
       },
       "web": {
        "level": "partial",
-       "how": "Remove one from its page"
+       "how": "Save as app on a page drafts the ask in its chat; Remove one from its page"
       },
       "tui": {
        "level": "no",
@@ -2911,8 +2971,8 @@
        "how": "Threads move or show outdated"
       },
       "tui": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "full",
+       "how": "Threads drawn on their lines, marked outdated"
       },
       "chat": {
        "level": "no",
@@ -2941,8 +3001,8 @@
        "how": "Issues page in the sidebar; filters, search"
       },
       "tui": {
-       "level": "partial",
-       "how": "Plugin page tab beside the overview (`g` + its letter)"
+       "level": "full",
+       "how": "Issues tab beside the overview (`g` + its letter); filters, search"
       },
       "chat": {
        "level": "no",
@@ -2953,8 +3013,8 @@
        "how": "Not offered here."
       },
       "cli": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "no",
+       "how": "Not offered here."
       }
      }
     },
@@ -2971,8 +3031,8 @@
        "how": "Item opens with New agent, Send to agent, Copy link, Open"
       },
       "tui": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "full",
+       "how": "Item's New agent, Send to agent, Copy link on the Issues tab"
       },
       "chat": {
        "level": "no",
@@ -3070,8 +3130,8 @@
        "how": "`s` new for the selection; editor's When field shows how it reads and the next run"
       },
       "chat": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "no",
+       "how": "Not offered here."
       },
       "desktop": {
        "level": "no",
@@ -3228,8 +3288,8 @@
        "how": "Not offered here."
       },
       "cli": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "partial",
+       "how": "`vendetta project status`, `check`, `adopt`; trusting is the chooser's or the apps'"
       }
      }
     }
@@ -3259,8 +3319,8 @@
        "how": "Posted in the topic or channel"
       },
       "desktop": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "no",
+       "how": "Not offered here."
       },
       "cli": {
        "level": "full",
@@ -3405,8 +3465,8 @@
        "how": "Not offered here."
       },
       "chat": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "no",
+       "how": "Not offered here."
       },
       "desktop": {
        "level": "no",
@@ -3415,6 +3475,66 @@
       "cli": {
        "level": "no",
        "how": "Not offered here."
+      }
+     }
+    },
+    {
+     "name": "Quiet notes",
+     "summary": "Notes the worker writes in a chat, such as 'Reloaded to pick up new tools', show there but never sound, push, or count as unread.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Shown in the chat; no push, not unread"
+      },
+      "web": {
+       "level": "full",
+       "how": "Shown in the chat; no notification, not unread"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Shown in the chat, not counted unread"
+      },
+      "chat": {
+       "level": "full",
+       "how": "Sent silently"
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    },
+    {
+     "name": "Restart the worker notice",
+     "summary": "When an install replaced the binary a running worker uses, you are told to restart it.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Restart the worker notice on the overview"
+      },
+      "web": {
+       "level": "full",
+       "how": "Restart the worker notice on the overview"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Notice on the overview (`w`)"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta notify status` says so"
       }
      }
     },
@@ -3835,16 +3955,16 @@
        "how": "`⇄` rows; preview read-only; Alt+v its chat; Enter resumes; `n` starts"
       },
       "chat": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "partial",
+       "how": "Its chats are listed as `project · person`"
       },
       "desktop": {
        "level": "no",
        "how": "Not offered here."
       },
       "cli": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "partial",
+       "how": "`agent create --person NAME` starts one in it"
       }
      }
     },
@@ -3891,8 +4011,8 @@
        "how": "Settings → Connections"
       },
       "tui": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "no",
+       "how": "Not offered here."
       },
       "chat": {
        "level": "no",
@@ -3948,12 +4068,12 @@
      "summary": "Sign a sandbox project into its own Claude login.",
      "clients": {
       "ios": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "no",
+       "how": "Sharing picks where a target's Claude login comes from; signing in needs the CLI"
       },
       "web": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "no",
+       "how": "Sharing picks where a target's Claude login comes from; signing in needs the CLI"
       },
       "tui": {
        "level": "no",
@@ -4016,8 +4136,8 @@
        "how": "Settings → Fleet → Hosts"
       },
       "tui": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "no",
+       "how": "Not offered here."
       },
       "chat": {
        "level": "no",
@@ -4058,8 +4178,8 @@
        "how": "Not offered here."
       },
       "cli": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "no",
+       "how": "Not offered here."
       }
      }
     },
@@ -4163,8 +4283,8 @@
      "summary": "A few letters of a chat or project name, last used first.",
      "clients": {
       "ios": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "partial",
+       "how": "Search field's Titles scope"
       },
       "web": {
        "level": "full",
@@ -4441,8 +4561,8 @@
        "how": "Settings"
       },
       "tui": {
-       "level": "unknown",
-       "how": "Not confirmed in docs or code."
+       "level": "partial",
+       "how": "`icons = auto|nerd|text`; project colours from `Y`"
       },
       "chat": {
        "level": "no",
