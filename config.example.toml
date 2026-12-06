@@ -623,7 +623,7 @@ enabled = true
 # Archives survive restarts on the same tmux socket, within seven-day retention.
 max_entries = 200
 # Keep only selected lifecycle activities in the list.
-events = ["started", "working", "input", "approval", "completed", "interrupted", "stopped", "error", "detected"]
+events = ["started", "working", "input", "approval", "completed", "limited", "interrupted", "stopped", "error", "detected"]
 
 [teams]
 # A manager told of a member's finished turn, question, or error in a team update,
@@ -738,6 +738,7 @@ toggle_branch = ["Space"]
 search = ["/"]
 jump = ["f"]
 switcher = ["Ctrl+k"]
+chats = ["Ctrl+g"] # switch between the agents and the chats, as the apps show them
 other_place = ["'"] # on a member in another project than its manager: to its manager, and from beneath it back to its own project
 help = ["?"]
 preview = ["v"]
