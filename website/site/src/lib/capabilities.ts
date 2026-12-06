@@ -1,5 +1,5 @@
 // What Vendetta does, by capability, and how each app does each: the inventory in
-// src/data/capabilities.json, merged into the eight groups the site shows.
+// src/data/capabilities.json, merged into the groups the site shows.
 import data from "../data/capabilities.json";
 
 export type Level = "full" | "partial" | "no" | "unknown";
@@ -21,7 +21,8 @@ const merge: [string, string, string[]][] = [
   ["Questions and chat", "Answer, approve, and talk to any agent.", ["Questions and approvals", "Chatting with agents"]],
   ["Running agents and teams", "Start, stop, resume; managers, teams, the Master.", ["Starting, stopping, and resuming agents", "Master, managers, and teams"]],
   ["Voice, photos, and video", "Talk, listen, and mark photos, video, and audio.", ["Voice", "Photos, videos, audio, and marks"]],
-  ["Changes, pages, and apps", "Review diffs, issues, pull requests, and pages.", ["Changes, issues, and pull requests", "Pages and apps"]],
+  ["Pages and apps", "Pages agents make for you, and apps you or they pick from a marketplace.", ["Pages and apps"]],
+  ["Code changes and issues", "Review an agent's diffs, comment on lines, start work from issues.", ["Changes, issues, and pull requests"]],
   ["Schedules and alerts", "Tasks, schedules, webhooks, and what pings you.", ["Tasks, schedules, and webhooks", "Alerts and notifications"]],
   ["Passwords and sharing", "Secrets you approve, and people you share with.", ["Passwords and secrets", "People and sharing"]],
   ["Machines, plugins, and keys", "Sandboxes, hosts, plugins, settings, shortcuts.", ["Places, sandboxes, hosts, and plugins", "Navigation, keys, and settings"]],

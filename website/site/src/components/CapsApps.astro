@@ -64,8 +64,8 @@ const where: Record<string, string> = {
           <figure class="pv">
             {[...pics.values()].map((s, n) => (
               <picture data-pic={s.slug} class={s.frame} hidden={n !== 0}>
-                {s.light && <source media="(prefers-color-scheme: light)" srcset={s.light} sizes="320px" />}
-                <img srcset={s.dark} sizes="320px" alt={s.alt} loading="lazy" decoding="async" />
+                {s.light && <source media="(prefers-color-scheme: light)" srcset={s.light} sizes="400px" />}
+                <img srcset={s.dark} sizes="400px" alt={s.alt} loading="lazy" decoding="async" />
               </picture>
             ))}
             <figcaption></figcaption>
@@ -111,7 +111,10 @@ const where: Record<string, string> = {
       const group = (k: number) => {
         groups.forEach((g, j) => g.setAttribute("aria-current", String(j === k)));
         lists.forEach((l, j) => (l.hidden = j !== k));
-        if (!narrow.matches) show(lists[k].querySelector<HTMLElement>("li[data-shot]"));
+        const first = lists[k].querySelector<HTMLElement>("li[data-shot]");
+        // A group with no screenshot shows none, rather than the last group's.
+        if (fig && !narrow.matches) fig.classList.toggle("empty", !first);
+        if (!narrow.matches) show(first);
       };
       groups.forEach((g, k) => {
         g.addEventListener("mouseenter", () => group(k));
@@ -172,7 +175,7 @@ const where: Record<string, string> = {
   }
   .panel {
     display: grid;
-    grid-template-columns: 14rem minmax(0, 1fr) 320px;
+    grid-template-columns: 13rem minmax(0, 1fr) 400px;
     grid-template-areas: "head head pv" "nav list pv";
     grid-template-rows: auto 1fr;
     column-gap: 36px;
@@ -371,6 +374,9 @@ const where: Record<string, string> = {
     background: var(--color-paper);
     box-shadow: 0 0 0 1px var(--color-rule-2), 0 24px 50px -24px rgb(0 0 0 / 0.6);
     animation: fade 0.25s ease-out;
+  }
+  .pv.empty {
+    visibility: hidden;
   }
   .pv picture[hidden] {
     display: none;
