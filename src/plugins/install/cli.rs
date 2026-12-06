@@ -1,7 +1,7 @@
 //! `vendetta plugin`: install a plugin from a Git repository, list, update,
 //! switch on or off, and remove those installed, and search the index.
 
-use super::{Record, Reviewed, index, source::Source};
+use super::{Record, Reviewed, first_party, index, source::Source};
 use anyhow::{Context, Result, bail};
 use clap::Subcommand;
 use serde_json::json;
@@ -9,11 +9,14 @@ use std::path::{Path, PathBuf};
 
 #[derive(Subcommand)]
 pub enum Command {
-    /// Fetch a plugin, show what it asks for, and once you confirm, build it
-    /// and add its table to your config, off until you turn it on.
+    /// Add one of Vendetta's own plugins (a name such as `telegram`), built
+    /// from your checkout at Vendetta's commit; or fetch someone's plugin, show
+    /// what it asks for, and once you confirm, build it and add its table to
+    /// your config, off until you turn it on.
     Install {
-        /// OWNER/REPO[/FOLDER] on GitHub, HOST/OWNER/REPO[/FOLDER], or a git
-        /// URL or path with //FOLDER after it.
+        /// One of Vendetta's own (`telegram`, `sandboxes`, ...), OWNER/REPO[/FOLDER]
+        /// on GitHub, HOST/OWNER/REPO[/FOLDER], or a git URL or path with
+        /// //FOLDER after it.
         source: String,
         /// A branch or tag; the default branch when not given.
         #[arg(long = "ref")]
@@ -38,7 +41,8 @@ pub enum Command {
         #[arg(long)]
         yes: bool,
     },
-    /// Remove an installed plugin: its table and its folder.
+    /// Remove an installed plugin: its table and its folder. One of
+    /// Vendetta's own loses its binaries; its table stays.
     Remove {
         name: String,
         #[arg(long)]
@@ -148,6 +152,28 @@ pub fn run(command: Command, config: Option<PathBuf>) -> Result<()> {
             Ok(())
         }
         Command::Update { name, check, yes } => update(name.as_deref(), check, yes, &config_path),
+        Command::Remove { name, yes }
+            if super::record(&name)?.is_none() && first_party::group_of(&name).is_some() =>
+        {
+            let (groups, _) = first_party::resolve(std::slice::from_ref(&name))?;
+            let names: Vec<_> = groups.iter().map(|g| g.name.as_str()).collect();
+            if !confirm(
+                &format!(
+                    "Remove {}? Its settings stay in your config.",
+                    names.join(", ")
+                ),
+                yes,
+            )? {
+                bail!("Not removed");
+            }
+            let removed = first_party::remove(&groups)?;
+            if removed.is_empty() {
+                println!("{} was not installed", names.join(", "));
+            } else {
+                println!("Removed {}", removed.join(", "));
+            }
+            Ok(())
+        }
         Command::Remove { name, yes } => {
             super::record(&name)?.with_context(|| {
                 format!("{name} was not installed with `vendetta plugin install`")
@@ -200,6 +226,9 @@ pub fn run(command: Command, config: Option<PathBuf>) -> Result<()> {
 }
 
 fn install(source: &str, git_ref: Option<&str>, yes: bool, config_path: &Path) -> Result<()> {
+    if !source.contains(['/', ':']) && first_party::group_of(source).is_some() {
+        return install_own(source, yes);
+    }
     let source = Source::parse(source, git_ref)?;
     eprintln!("Fetching {}", source.url);
     let reviewed = super::review(&source, false)?;
@@ -282,5 +311,42 @@ fn update(name: Option<&str>, check: bool, yes: bool, config_path: &Path) -> Res
     if failed {
         bail!("Some plugins were not updated");
     }
+    Ok(())
+}
+
+/// One of Vendetta's own plugin groups, built from the checkout Vendetta was installed from.
+fn install_own(name: &str, yes: bool) -> Result<()> {
+    let (groups, added, source) = first_party::plan(&[name.to_owned()])?;
+    for line in &added {
+        eprintln!("Adding {line}.");
+    }
+    let wanted: Vec<_> = groups
+        .iter()
+        .filter(|g| !first_party::installed(g))
+        .collect();
+    if wanted.is_empty() {
+        let names: Vec<_> = groups.iter().map(|g| g.name.as_str()).collect();
+        println!("{} is installed", names.join(", "));
+        return Ok(());
+    }
+    for group in &wanted {
+        eprintln!("{}: {}", group.name, group.label);
+    }
+    let names: Vec<_> = wanted.iter().map(|g| g.name.as_str()).collect();
+    if !confirm(
+        &format!("Build {} in {}?", names.join(", "), source.display()),
+        yes,
+    )? {
+        bail!("Not installed");
+    }
+    let wanted: Vec<_> = wanted.into_iter().cloned().collect();
+    let skipped = first_party::install(&wanted, &source, false)?;
+    for name in skipped {
+        eprintln!("{name} is built only on macOS, or on Linux with GTK 4 and gtk4-layer-shell.");
+    }
+    println!(
+        "Installed {}. Turn each on in your config: https://docs.vendetta.sh/running/plugins/",
+        names.join(", ")
+    );
     Ok(())
 }
