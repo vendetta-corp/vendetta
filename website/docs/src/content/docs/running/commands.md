@@ -3437,6 +3437,7 @@ Options:
       --focus <FOCUS>      Initially focus the tree (the projects, in the projects view) or activity history (overrides [tui] focus) [possible values: tree, history]
       --overview           Open on the overview dashboard; leaving it closes the chooser
       --chats              Open on the Chats view (overrides [tui] start)
+      --picker             Run as a picker, as the popup binding does: Enter on an agent does [tui] picker_enter, not [tui] enter
       --profile <PROFILE>  Apply [tui.profiles.NAME] over [tui] (overrides [tui] profile)
 ```
 
@@ -3454,6 +3455,7 @@ Options:
       --focus <FOCUS>      Initially focus the tree (the projects, in the projects view) or activity history (overrides [tui] focus) [possible values: tree, history]
       --overview           Open on the overview dashboard; leaving it closes the chooser
       --chats              Open on the Chats view (overrides [tui] start)
+      --picker             Run as a picker, as the popup binding does: Enter on an agent does [tui] picker_enter, not [tui] enter
       --profile <PROFILE>  Apply [tui.profiles.NAME] over [tui] (overrides [tui] profile)
 ```
 
@@ -3471,5 +3473,6 @@ Options:
       --focus <FOCUS>      Initially focus the tree (the projects, in the projects view) or activity history (overrides [tui] focus) [possible values: tree, history]
       --overview           Open on the overview dashboard; leaving it closes the chooser
       --chats              Open on the Chats view (overrides [tui] start)
+      --picker             Run as a picker, as the popup binding does: Enter on an agent does [tui] picker_enter, not [tui] enter
       --profile <PROFILE>  Apply [tui.profiles.NAME] over [tui] (overrides [tui] profile)
 ```

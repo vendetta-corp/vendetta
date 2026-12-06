@@ -537,10 +537,19 @@ impl Tmux {
     }
 
     /// Size an agent pane to `width`×`height` for a preview: its owned Agents
-    /// window zoomed on it and sized so, never a window any client shows or
-    /// one whose size is set by hand. The size holds only until a client shows
-    /// the window again, which sizes it to that client as ever.
-    pub fn fit(&self, location: &TerminalRef, width: u16, height: u16) -> Result<()> {
+    /// window zoomed on it and sized so, never a window another client shows or
+    /// one whose size is set by hand. A window no client shows keeps that size
+    /// until a client shows it again, which sizes it to that client as ever.
+    /// One only `viewport`, the chooser's own client, shows keeps it until
+    /// [`Tmux::unfit`], which puts back what this recorded first (owner,
+    /// 2026-12-06).
+    pub fn fit(
+        &self,
+        viewport: Option<&str>,
+        location: &TerminalRef,
+        width: u16,
+        height: u16,
+    ) -> Result<()> {
         ensure!(
             (FIT_MIN.0..=FIT_MAX).contains(&width) && (FIT_MIN.1..=FIT_MAX).contains(&height),
             "Preview size out of range"
@@ -557,7 +566,13 @@ impl Tmux {
             "-p",
             "-t",
             pane,
-            "#{window_id}\t#{@vendetta_agents}\t#{window_zoomed_flag}\t#{pane_active}\t#{pane_width}\t#{pane_height}",
+            "#{window_id}\t#{@vendetta_agents}\t#{window_zoomed_flag}\t#{pane_active}\t#{pane_width}\t#{pane_height}\t#{@vendetta_fit_restore}",
+            ";",
+            "display-message",
+            "-p",
+            "-t",
+            window,
+            "active\t#{pane_id}\t#{window_zoomed_flag}",
             ";",
             "show-options",
             "-wq",
@@ -567,22 +582,43 @@ impl Tmux {
             ";",
             "list-clients",
             "-F",
-            "client\t#{window_id}",
+            "client\t#{window_id}\t#{client_name}",
         ])?;
         let mut lines = state.lines();
         let fields: Vec<&str> = lines.next().unwrap_or_default().split('\t').collect();
-        let [found, owner, zoomed, active, pane_width, pane_height] = fields[..] else {
+        let [
+            found,
+            owner,
+            zoomed,
+            active,
+            pane_width,
+            pane_height,
+            restore,
+        ] = fields[..]
+        else {
             bail!("Unreadable pane state");
         };
         let mut manual = false;
-        let mut shown = false;
+        let mut by_viewport = false;
+        let mut by_another = false;
+        let mut was = None;
         for line in lines {
-            match line.split_once('\t') {
-                Some(("client", id)) => shown |= id == window,
+            match line.split('\t').collect::<Vec<_>>()[..] {
+                ["client", id, name] if id == window => {
+                    if viewport == Some(name) {
+                        by_viewport = true;
+                    } else {
+                        by_another = true;
+                    }
+                }
+                ["client", ..] => {}
+                ["active", id, zoomed] => was = Some(format!("{id} {zoomed}")),
                 _ => manual |= line.starts_with("window-size"),
             }
         }
-        if found != window || !managed::valid_owner(owner) || manual || shown {
+        // A size this held for the chooser is its own, not one set by hand.
+        let held = !restore.is_empty();
+        if found != window || !managed::valid_owner(owner) || (manual && !held) || by_another {
             return Ok(());
         }
         if zoomed == "1"
@@ -593,7 +629,7 @@ impl Tmux {
             return Ok(());
         }
         let (width, height) = (width.to_string(), height.to_string());
-        physical.call(&[
+        let mut args = vec![
             "select-pane",
             "-Z",
             "-t",
@@ -604,7 +640,10 @@ impl Tmux {
             "-t",
             pane,
             "#{!=:#{window_zoomed_flag},1}",
-            &queue(&["resize-pane", "-Z", "-t", pane]),
+        ];
+        let zoom = queue(&["resize-pane", "-Z", "-t", pane]);
+        args.push(&zoom);
+        args.extend([
             ";",
             "resize-window",
             "-t",
@@ -613,15 +652,81 @@ impl Tmux {
             &width,
             "-y",
             &height,
-            ";",
+        ]);
+        let was = was.unwrap_or_default();
+        if by_viewport {
+            // Held while the chooser shows it; what to put back, recorded once.
+            if !held {
+                args.extend([
+                    ";",
+                    "set-option",
+                    "-w",
+                    "-t",
+                    window,
+                    "@vendetta_fit_restore",
+                    &was,
+                ]);
+            }
+        } else {
             // resize-window leaves the size set by hand; a client showing the
             // window again sizes it as before.
+            args.extend([";", "set-option", "-wu", "-t", window, "window-size"]);
+        }
+        physical.call(&args)?;
+        Ok(())
+    }
+
+    /// Puts back a window [`Tmux::fit`] held for the chooser's own client: sized
+    /// to its clients again and, with `rezoom`, zoomed on the pane it was zoomed
+    /// on, or unzoomed as it was. A window it never held is left as it is.
+    pub fn unfit(&self, location: &TerminalRef, rezoom: bool) -> Result<()> {
+        let (_, window, _) = vendetta_terminal::split_target(&location.target)?;
+        let window = window.context("Name a window to put back")?;
+        ensure!(exact_id(window, '@'), "Name a window by its ID");
+        let physical = Self::at(location)?;
+        let restore = physical.call(&[
+            "show-options",
+            "-wqv",
+            "-t",
+            window,
+            "@vendetta_fit_restore",
+        ])?;
+        let restore = restore.trim();
+        if restore.is_empty() {
+            return Ok(());
+        }
+        let mut args = vec![
+            "set-option",
+            "-wu",
+            "-t",
+            window,
+            "@vendetta_fit_restore",
+            ";",
             "set-option",
             "-wu",
             "-t",
             window,
             "window-size",
-        ])?;
+        ];
+        let (pane, zoomed) = restore.split_once(' ').unwrap_or((restore, "0"));
+        let unzoom;
+        if rezoom && exact_id(pane, '%') {
+            // select-pane -Z keeps the zoom, now on that pane; unzoomed before, it goes.
+            args.extend([";", "select-pane", "-Z", "-t", pane]);
+            if zoomed != "1" {
+                unzoom = queue(&["resize-pane", "-Z", "-t", pane]);
+                args.extend([
+                    ";",
+                    "if-shell",
+                    "-F",
+                    "-t",
+                    pane,
+                    "#{window_zoomed_flag}",
+                    &unzoom,
+                ]);
+            }
+        }
+        physical.call(&args)?;
         Ok(())
     }
 
@@ -1269,7 +1374,7 @@ mod tests {
             .2
             .unwrap()
             .to_owned();
-        tmux.fit(&agent, 120, 30).unwrap();
+        tmux.fit(None, &agent, 120, 30).unwrap();
         let fitted = size(&pane);
         let local = tmux
             .call(&["show-options", "-wq", "-t", &pane, "window-size"])
@@ -1282,13 +1387,13 @@ mod tests {
             .unwrap()
             .to_owned();
         let before = size(&other_pane);
-        tmux.fit(&other, 120, 30).unwrap();
+        tmux.fit(None, &other, 120, 30).unwrap();
         let ordinary = size(&other_pane);
         // A size set by hand stays the owner's.
         run(&["resize-window", "-t", "work:0", "-x", "150", "-y", "40"]);
-        tmux.fit(&agent, 100, 20).unwrap();
+        tmux.fit(None, &agent, 100, 20).unwrap();
         let manual = size(&pane);
-        assert!(tmux.fit(&agent, 5, 2).is_err());
+        assert!(tmux.fit(None, &agent, 5, 2).is_err());
         let _ = tmux.command().arg("kill-server").status();
         assert_eq!(fitted, "120x30 1 120x30");
         assert!(local.trim().is_empty(), "{local}");

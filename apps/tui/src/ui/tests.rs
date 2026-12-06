@@ -4946,7 +4946,7 @@ fn records_fixture() -> App {
 }
 
 #[test]
-fn headers_are_records_and_a_projects_checkouts_list_their_own_rows() {
+fn headers_are_records_and_a_projects_agents_list_beneath_it_in_any_checkout() {
     let mut app = records_fixture();
     let sessions: Vec<_> = app
         .rows
@@ -4965,19 +4965,24 @@ fn headers_are_records_and_a_projects_checkouts_list_their_own_rows() {
             .label
             .clone()
     };
-    assert_eq!(parent(&app, "main"), "repo");
-    assert_eq!(parent(&app, "feature"), "repo");
-    assert_eq!(parent(&app, "Feature work"), "feature");
-    assert_eq!(parent(&app, "1: Agent task"), "main");
+    // No row for a checkout or worktree: every agent sits beneath its project,
+    // as the apps list them.
+    assert_eq!(parent(&app, "Feature work"), "repo");
+    assert_eq!(parent(&app, "1: Agent task"), "repo");
     assert_eq!(parent(&app, "Dotfiles"), "Chats");
-    // A checkout's row shows its folder, never "exited".
+    assert!(
+        !app.rows
+            .iter()
+            .any(|row| row.label == "main" || row.label == "feature")
+    );
     let screen = rendered(&mut app, 120, 40);
     assert!(!screen.contains("exited"), "{screen}");
-    assert!(
-        screen
-            .lines()
-            .any(|line| line.contains(" feature ") && line.contains("/r/wt/feature")),
-        "{screen}"
+    // Enter on the worktree's agent opens its pane, as on any other.
+    app.selected = row_of(&app, "Feature work");
+    let terminals = &crate::terminal::tests::terminals("/unused".into());
+    assert_eq!(
+        app.open_selected(terminals).map(|target| target.target),
+        Some("$2:@7".to_owned())
     );
     // A new agent from the worktree's pane starts in its record.
     app.selected = row_of(&app, "Feature work");
@@ -4987,7 +4992,6 @@ fn headers_are_records_and_a_projects_checkouts_list_their_own_rows() {
     );
     // Its New agent dialog pre-fills the main checkout, where the worker
     // starts it, never the worktree that agent runs in.
-    let terminals = &crate::terminal::tests::terminals("/unused".into());
     let n = Event::Key(crossterm::event::KeyEvent::new(
         KeyCode::Char('n'),
         KeyModifiers::empty(),
@@ -5008,21 +5012,7 @@ fn headers_are_records_and_a_projects_checkouts_list_their_own_rows() {
     app.teams.set_projects(projects);
     app.rebuild();
     assert!(app.rows[app.selected].label.contains("Feature work"));
-    assert_eq!(parent(&app, "Feature work"), "feature");
-    // A checkout folds like any other row.
-    let key = app.rows[row_of(&app, "feature")].key.clone();
-    app.set_expanded(key, false);
-    app.rebuild();
-    assert!(
-        !app.rows
-            .iter()
-            .any(|row| row.label.contains("Feature work"))
-    );
-    // One checkout lists its rows beneath the project itself.
-    app.panes.retain(|pane| pane.session_name != "feature");
-    app.rebuild();
-    assert!(!app.rows.iter().any(|row| row.label == "main"));
-    assert_eq!(parent(&app, "1: Agent task"), "repo");
+    assert_eq!(parent(&app, "Feature work"), "repo");
 }
 
 #[test]
@@ -5186,7 +5176,7 @@ fn an_agent_row_shows_its_folder_and_branch_where_it_has_room() {
         "{wide}"
     );
     assert!(
-        line(&wide, "Agent task").contains("~/projects/vendetta · main"),
+        line(&wide, "1: Agent task").contains("~/projects/vendetta · main"),
         "{wide}"
     );
     let dotfiles = line(&wide, "0: Dotfiles");
@@ -5664,4 +5654,35 @@ fn ctrl_g_from_an_open_chat_selects_its_agent_in_the_projects_view() {
     );
     let text = rendered(&mut app, 200, 50);
     assert!(text.contains("beta · tabs / panes"), "{text}");
+}
+
+#[test]
+fn enter_opens_an_agents_chat_in_the_full_chooser_and_its_pane_in_a_picker() {
+    let terminals = &crate::terminal::tests::terminals("/unused".into());
+    let enter = |app: &mut App| {
+        keys::event(
+            app,
+            Event::Key(crossterm::event::KeyEvent::new(
+                KeyCode::Enter,
+                KeyModifiers::empty(),
+            )),
+            terminals,
+            &None,
+        )
+        .unwrap()
+    };
+    // The full chooser: its chat, the message box taking the keys.
+    let mut app = chat_panel_fixture(crate::config::PreviewShow::Terminal);
+    assert!(!app.chat_panel_shown());
+    assert!(matches!(enter(&mut app), Flow::Stay));
+    assert!(app.chat_panel_shown());
+    assert!(app.chat_typing);
+    // A picker, `picker_enter` being `pane` by default: its pane, as a jump.
+    let mut app = chat_panel_fixture(crate::config::PreviewShow::Terminal);
+    app.config.enter = app.config.picker_enter;
+    match enter(&mut app) {
+        Flow::Exit(Some(target)) => assert_eq!(target.target, "$1"),
+        _ => panic!("Enter in a picker did not jump"),
+    }
+    assert!(!app.chat_typing);
 }

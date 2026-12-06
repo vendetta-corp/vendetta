@@ -6,10 +6,14 @@ integrations/binaries.txt in exactly one group.
 
 Run: python3 tests/install_plugins.py
 """
+import functools
+import hashlib
+import http.server
 import os
 from pathlib import Path
 import subprocess
 import tempfile
+import threading
 
 ROOT = Path(__file__).resolve().parents[1]
 GROUPS = ROOT / "integrations/plugins.txt"
@@ -137,6 +141,52 @@ def picker():
     assert "No plugin nope" in out.stderr, out.stderr
 
 
+class Quiet(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+
+def release():
+    # A release packed by scripts/release/pack.sh from stand-in binaries, served over HTTP:
+    # the groups asked for are downloaded and checked; a changed archive is refused.
+    target = sh('release_target').stdout.strip()
+    with tempfile.TemporaryDirectory(prefix='vendetta-release-') as temporary:
+        root = Path(temporary)
+        built = root / 'built'
+        built.mkdir()
+        for name, group in groups().items():
+            for entry in group['bin']:
+                (built / entry).write_text(f'#!/bin/sh\necho {entry}\n')
+        served = root / 'served'
+        packed = subprocess.run(['bash', str(ROOT / 'scripts/release/pack.sh'), 'binaries', str(served), target,
+                                 str(built)], capture_output=True, text=True)
+        assert packed.returncode == 0, packed.stderr
+        archives = sorted(path.name for path in served.iterdir())
+        assert f'vendetta-core-{target}.tar.gz' in archives and f'vendetta-telegram-{target}.tar.gz' in archives
+        (served / 'SHA256SUMS').write_text(''.join(
+            f'{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n' for path in sorted(served.iterdir())))
+        handler = functools.partial(Quiet, directory=str(served))
+        server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            env = {'VENDETTA_RELEASE_URL': f'http://127.0.0.1:{server.server_address[1]}', 'TMPDIR': str(root)}
+            folder = Path(sh('download_binaries v0 core telegram', env=env).stdout.strip())
+            have = sorted(path.name for path in folder.iterdir())
+            assert 'vendetta' in have and 'vendetta-telegram' in have and 'vendetta-harness-claude' in have, have
+            assert 'vendetta-discord' not in have and 'vendetta-master-autostart' not in have, have
+            # A group with nothing built for this host is passed over.
+            (served / 'SHA256SUMS').write_text(
+                (served / 'SHA256SUMS').read_text().replace(f'vendetta-discord-{target}', 'elsewhere'))
+            folder = Path(sh('download_binaries v0 discord', env=env).stdout.strip())
+            assert list(folder.iterdir()) == [], list(folder.iterdir())
+            archive = served / f'vendetta-telegram-{target}.tar.gz'
+            archive.write_bytes(archive.read_bytes() + b'changed')
+            out = sh('download_binaries v0 telegram', env=env, success=False)
+            assert 'does not match' in out.stderr, out.stderr
+        finally:
+            server.shutdown()
+
+
 def main():
     every_binary_in_one_group()
     defaults_detect()
@@ -144,6 +194,7 @@ def main():
     entries()
     removal_and_record()
     picker()
+    release()
     print("PASS install.sh plugin groups")
 
 

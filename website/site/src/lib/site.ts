@@ -11,8 +11,10 @@ export const SOURCE_URL = "https://github.com/vendetta-corp/vendetta";
 
 export const docs = (slug: string) => `${DOCS_URL}/${slug}/`;
 
-export const INSTALL_COMMANDS = `git clone ${SOURCE_URL}
-cd vendetta && bash install.sh
+/** The one-line install: integrations/get.sh, served as /install.sh. */
+export const INSTALL_SCRIPT = "curl -fsSL https://vendetta.sh/install.sh | bash";
+
+export const INSTALL_COMMANDS = `${INSTALL_SCRIPT}
 vendetta notify start
 vendetta tui`;
 

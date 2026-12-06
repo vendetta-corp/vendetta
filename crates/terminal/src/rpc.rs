@@ -85,9 +85,15 @@ pub enum Request {
         zoomed: bool,
     },
     Fit {
+        #[serde(default)]
+        viewport: Option<String>,
         location: TerminalRef,
         width: u16,
         height: u16,
+    },
+    Unfit {
+        location: TerminalRef,
+        rezoom: bool,
     },
     CreateSession {
         name: String,
@@ -286,10 +292,12 @@ pub fn answer(backend: &dyn Backend, request: Request) -> Result<Value> {
             zoomed,
         } => json(backend.zoom(viewport.as_deref(), &location, zoomed)?),
         Request::Fit {
+            viewport,
             location,
             width,
             height,
-        } => json(backend.fit(&location, width, height)?),
+        } => json(backend.fit(viewport.as_deref(), &location, width, height)?),
+        Request::Unfit { location, rezoom } => json(backend.unfit(&location, rezoom)?),
         Request::CreateSession { name, cwd } => json(backend.create_session(&name, &cwd)?),
         Request::Rename {
             scope,
@@ -520,11 +528,25 @@ impl Backend for Remote {
         })
     }
 
-    fn fit(&self, location: &TerminalRef, width: u16, height: u16) -> Result<()> {
+    fn fit(
+        &self,
+        viewport: Option<&str>,
+        location: &TerminalRef,
+        width: u16,
+        height: u16,
+    ) -> Result<()> {
         self.call(&Request::Fit {
+            viewport: viewport.map(str::to_owned),
             location: location.clone(),
             width,
             height,
+        })
+    }
+
+    fn unfit(&self, location: &TerminalRef, rezoom: bool) -> Result<()> {
+        self.call(&Request::Unfit {
+            location: location.clone(),
+            rezoom,
         })
     }
 

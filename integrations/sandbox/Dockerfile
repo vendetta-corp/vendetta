@@ -3,11 +3,11 @@
 #   vendetta-terminal-tmux, vendetta-diff and vendetta-apps (whose `vendetta diff` and
 #   `vendetta apps` ask the host), and
 #   vendetta-harness-claude (the Claude Mod's helper) into the build context (BINARIES=context).
-# - CI (.forgejo/workflows/sandbox-image.yml) builds them from the commit
+# - CI (.github/workflows/sandbox-image.yml) builds them from the commit
 #   (BINARIES=source, REVISION=<commit>, SOURCES=<sources.sh's hash>) and
 #   publishes the image as :latest.
 # Both pass UID, GID, CLAUDE_VERSION, and the CLAUDE_PROXY arguments as needed.
-# Only the stage BINARIES names is built (BuildKit, Buildah, kaniko --skip-unused-stages).
+# Only the stage BINARIES names is built (BuildKit, Buildah).
 # `--target guest` and `--target host` build the VM images (docs/dev/plans/vms.md); their
 # context adds vendetta-guest, and the host's vendetta-provision-podman. With no target,
 # the last stage is the sandbox.
