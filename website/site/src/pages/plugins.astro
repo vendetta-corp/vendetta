@@ -1,7 +1,7 @@
 ---
 import Text from "../layouts/Text.astro";
 import Code from "../components/Code.astro";
-import { docs } from "../lib/site";
+import { docs, SOURCE_URL } from "../lib/site";
 // The public index `vendetta plugin search` and the apps read, served beside this page.
 import index from "../../public/plugins.json";
 
@@ -15,8 +15,7 @@ const plugins = [...index.plugins].sort((a, b) => a.name.localeCompare(b.name));
 >
   {plugins.length === 0 && (
     <p class="none">
-      None are listed yet. Install one straight from its repository with
-      <code>vendetta plugin install OWNER/REPO</code>, or publish your own below.
+      None are listed yet. Install one straight from its repository with <code>vendetta plugin install OWNER/REPO</code>, or publish your own below.
     </p>
   )}
   {plugins.map((plugin) => (
@@ -30,11 +29,7 @@ const plugins = [...index.plugins].sort((a, b) => a.name.localeCompare(b.name));
   <section>
     <h2>Publish yours</h2>
     <p>
-      Add a <code>vendetta-plugin.toml</code> beside your plugin, tag the repository
-      <code>vendetta-plugin</code>, and open a pull request adding it to
-      <code>website/site/public/plugins.json</code>.
-      <a class="link" href={`${docs("running/plugins")}#publishing-a-plugin`}>Publishing a plugin</a>
-      has the manifest's keys.
+      Add a <code>vendetta-plugin.toml</code> beside your plugin, give the repository the topic <code>vendetta-plugin</code>, and open a pull request adding it to <a class="link" href={`${SOURCE_URL}/blob/main/website/site/public/plugins.json`}><code>website/site/public/plugins.json</code></a>. <a class="link" href={`${docs("building/plugin-reference")}#publishing-a-plugin`}>Publishing a plugin</a> has the manifest's keys.
     </p>
   </section>
 </Text>
