@@ -50,6 +50,15 @@ html,body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.4 Plex,s
 /* wires */
 svg.wires{position:absolute;inset:0;width:1280px;height:800px;overflow:visible}
 svg.wires path{fill:none;stroke:var(--rule-2);stroke-width:1.2}
+svg.wires marker path{fill:var(--ready);stroke:none}
+svg.wires .rel{stroke:var(--ready);stroke-width:1.6;stroke-dasharray:5 4;animation:flow 1.2s linear infinite}
+svg.wires .out{stroke:var(--alarm);stroke-width:1.6}
+@keyframes flow{to{stroke-dashoffset:-9}}
+.relw,.rellab{opacity:0;transition:opacity .6s}.s5 .relw,.s5 .rellab{opacity:1}
+.sbrel,.sblab{opacity:0;transition:opacity .6s}.s10 .sbrel,.s10 .sblab{opacity:1}
+.rellab,.sblab{position:absolute;white-space:nowrap;font-size:11px;z-index:6;pointer-events:none}
+.rellab{transform:translateX(-50%);color:var(--ready);background:var(--paper);padding:1px 6px;border:1px solid color-mix(in oklab,var(--ready) 45%,transparent);border-radius:10px}
+.sblab.in{color:var(--ready)}.sblab.no{color:var(--alarm)}
 svg.wires .dash{stroke-dasharray:4 4}
 svg.wires g{transition:opacity .6s}
 .s3 .direct{opacity:0}
@@ -195,11 +204,13 @@ svg.wires g{transition:opacity .6s}
 .vrow{display:flex;align-items:center;gap:8px;margin-top:8px;padding-top:7px;border-top:1px solid var(--rule)}
 </style></head><body>
 <div class="stage" id="stage">
-  <svg class="wires" viewBox="0 0 1280 800">
+  <svg class="wires" viewBox="0 0 1280 800"><defs><marker id="arr" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L8 4L0 8z"/></marker></defs>
     <path d="M220 262V290M640 256V290M1021 265V290M1156 265V290M220 290H1156"/>
     <g class="direct"><path d="M420 290V446"/><path class="laptop-w" d="M860 290V446"/></g>
     <g class="via"><path d="M640 290V312M640 404V424M420 424H860M420 424V446M860 424V446"/></g>
     <g class="vm-w"><path d="M490 358H152V446M152 536V556"/><path class="dash" d="M305 486H265M305 580H265"/></g><g class="sb-w"><path class="dash" d="M420 623V640"/></g>
+    <g class="relw"><path class="rel" d="M420 446V432H632V404M648 404V432H860V446" marker-start="url(#arr)" marker-end="url(#arr)"/></g>
+    <g class="sbrel"><path class="rel" d="M420 600V636" marker-end="url(#arr)"/><path class="out" d="M305 700H278M272 694l12 12M284 694l-12 12"/></g>
     <g class="share-w"><path d="M535 672H552V653H575M552 672V707H575"/></g>
   </svg>
   <div id="pulses"></div>
@@ -254,7 +265,9 @@ svg.wires g{transition:opacity .6s}
   <div class="msg" id="m-ask" style="offset-path:path('M860 470V424H648V372H632V424H420V478')">Lead → reconnect backoff: is the retry cap configurable?</div>
   <div class="msg" id="m-in" style="offset-path:path('M860 470V424H648V372H632V424H420V655')">Lead → rate limiting: use the shared limiter</div>
   <div class="msg" id="m-out" style="offset-path:path('M480 705V648')">message out</div>
-  <div class="sbno" style="left:540px;top:640px;font-size:11px">✕ a sandbox can't message out</div>
+<div class="rellab" style="left:640px;top:407px">agent ↔ agent</div>
+  <div class="sblab in" style="left:428px;top:616px">messages in</div>
+  <div class="sblab no" style="left:150px;top:712px">✕ its agents can't message out</div>
   <div class="msg" id="m2" style="offset-path:path('M220 262V290H640V358V424H860V478')">Use the dark screenshots</div>
 
   <div class="vm" id="vm2" data-tip="vm"><b><span class="d" style="background:var(--live)"></span>VM<span class="tag">provisioned</span></b><span>worker · full Linux · 8 GB</span><div class="vrow"><i class="lg x" data-tip="agent-codex"></i>load tests</div></div>
