@@ -61,7 +61,7 @@ chooser = "alt+s"
 
 ````md
 ```console
-$ vendetta instance add ani
+$ vendetta people connect ani
 pairing    7K2M-Q9
 ```
 ````
