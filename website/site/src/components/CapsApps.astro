@@ -17,11 +17,11 @@ const byName = new Map(all.map((c) => [c.name, c]));
 const top = main
   .map(([name, blurb, items]) => ({
     name, blurb,
-    items: items.flatMap(([n, app]) => {
+    items: items.flatMap(([n, app, plug]) => {
       const c = byName.get(n);
       if (!c) throw new Error(`main capabilities: no capability "${n}"`);
       const s = shot(n, app);
-      return s ? [{ c, s, app }] : [];
+      return s ? [{ c, s, app, plug }] : [];
     }),
   }))
   .filter((g) => g.items.length);
@@ -39,11 +39,17 @@ const where: Record<string, string> = {
           <h4>{g.name}</h4>
           <p class="blurb">{g.blurb}</p>
           <ul>
-            {g.items.map(({ c, s, app }) => (
+            {g.items.map(({ c, s, app, plug }) => (
               <li data-shot={s.slug} data-on={apps.find((a) => a.key === app)!.name} tabindex="0">
                 <i class="hot" aria-hidden="true"></i>
                 <b>{c.name}</b>
                 <span set:html={code(c.summary)} />
+                {plug && (
+                  <span class="plug" title="You pick which one">
+                    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 1.5v3M10 1.5v3M4 4.5h8v3a4 4 0 0 1-8 0zM8 11.5v3" /></svg>
+                    {plug}
+                  </span>
+                )}
                 <small>{on(c)}</small>
               </li>
             ))}
@@ -225,6 +231,26 @@ const where: Record<string, string> = {
   }
   .tg .blurb {
     margin: 2px 0 10px;
+  }
+  li .plug {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    margin-top: 4px;
+    font-size: 0.8125rem;
+    line-height: 1.45;
+    color: var(--color-ink-2);
+  }
+  .plug svg {
+    flex: none;
+    width: 12px;
+    height: 12px;
+    transform: translateY(1px);
+    fill: none;
+    stroke: var(--tone);
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
   }
   li small {
     grid-column: 2;
