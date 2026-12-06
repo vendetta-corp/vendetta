@@ -1,0 +1,11 @@
+{
+  "slug": "apps-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/apps-focus-dark.png",
+  "srcLight": "/media/apps-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "Apps: the marketplace by source, Vendetta's own apps and the ones you made, each with a preview and its version",
+  "frame": "browser"
+}

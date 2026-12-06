@@ -22,7 +22,7 @@ export function clear(m: Mock) {
   w.groups.length = 0;
   for (const k of Object.keys(w.topics)) if (k !== "master") delete w.topics[k];
   w.messages.length = 0;
-  for (const bag of [w.drafts, w.todos, w.startedBy, w.providers, w.queues, w.machines]) for (const k of Object.keys(bag)) delete bag[k];
+  for (const bag of [w.drafts, w.todos, w.startedBy, w.providers, w.queues, w.machines, w.sandboxes]) for (const k of Object.keys(bag ?? {})) delete bag[k];
   w.demoEnded.length = 0;
   w.projectFiles.length = 0;
   w.setTasks([]);

@@ -1,0 +1,11 @@
+{
+  "slug": "overview-filter-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/overview-filter-focus-dark.png",
+  "srcLight": "/media/overview-filter-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "The overview filtered by provider: Any provider, Claude, Codex, or OMP, beside the project and team filters",
+  "frame": "browser"
+}

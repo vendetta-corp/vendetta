@@ -1,0 +1,11 @@
+{
+  "slug": "command-mode-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/command-mode-focus-dark.png",
+  "srcLight": "/media/command-mode-focus-light.png",
+  "width": 1840,
+  "height": 1240,
+  "alt": "Command mode: the Master listens, with the last question and its answer in large type, and Mute, Repeat, and End",
+  "frame": "browser"
+}

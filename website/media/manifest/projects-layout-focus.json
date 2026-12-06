@@ -1,0 +1,11 @@
+{
+  "slug": "projects-layout-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/projects-layout-focus-dark.png",
+  "srcLight": "/media/projects-layout-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "The Projects layout: projects in the sidebar with their state counts, and the northwind project's page beside it",
+  "frame": "browser"
+}

@@ -1,0 +1,11 @@
+{
+  "slug": "pick-place-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/pick-place-focus-dark.png",
+  "srcLight": "/media/pick-place-focus-light.png",
+  "width": 1680,
+  "height": 1260,
+  "alt": "Where a new agent runs: the list of places for the northwind project, this host first, then other hosts and their checkouts",
+  "frame": "browser"
+}

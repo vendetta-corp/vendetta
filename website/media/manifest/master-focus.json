@@ -1,0 +1,11 @@
+{
+  "slug": "master-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/master-focus-dark.png",
+  "srcLight": "/media/master-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "The Master's chat: a question about the whole company and its answer across the teams",
+  "frame": "browser"
+}

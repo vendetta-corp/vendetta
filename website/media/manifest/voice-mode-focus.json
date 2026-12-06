@@ -1,0 +1,11 @@
+{
+  "slug": "voice-mode-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/voice-mode-focus-dark.png",
+  "srcLight": "/media/voice-mode-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "Voice mode in a chat: a sheet with the microphone, Speak now, and Send now",
+  "frame": "browser"
+}

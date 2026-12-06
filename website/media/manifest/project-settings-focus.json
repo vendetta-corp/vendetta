@@ -1,0 +1,11 @@
+{
+  "slug": "project-settings-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/project-settings-focus-dark.png",
+  "srcLight": "/media/project-settings-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "A project's settings: its name, colour, and default place",
+  "frame": "browser"
+}

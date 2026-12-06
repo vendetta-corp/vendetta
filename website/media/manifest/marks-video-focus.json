@@ -1,0 +1,11 @@
+{
+  "slug": "marks-video-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/marks-video-focus-dark.png",
+  "srcLight": "/media/marks-video-focus-light.png",
+  "width": 1840,
+  "height": 1240,
+  "alt": "Marking a video an agent sent: the frame, its timeline, Box and Highlight to draw on a frame, and its narration cues to edit",
+  "frame": "browser"
+}

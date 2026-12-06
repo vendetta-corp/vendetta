@@ -1,0 +1,11 @@
+{
+  "slug": "limits-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/limits-focus-dark.png",
+  "srcLight": "/media/limits-focus-light.png",
+  "width": 2318,
+  "height": 1520,
+  "alt": "An agent at its usage limit: the chat header says when it resets, and the detail column shows its model, context, and the 5-hour and weekly limits",
+  "frame": "browser"
+}

@@ -1,0 +1,11 @@
+{
+  "slug": "add-person-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/add-person-focus-dark.png",
+  "srcLight": "/media/add-person-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "Adding a person: their name, and what they get to start with: Claude, Git, voice, and their own Master",
+  "frame": "browser"
+}

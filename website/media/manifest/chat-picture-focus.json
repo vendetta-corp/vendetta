@@ -1,0 +1,11 @@
+{
+  "slug": "chat-picture-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/chat-picture-focus-dark.png",
+  "srcLight": "/media/chat-picture-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "Choosing a chat's picture: its initials now, emoji to pick from, any other emoji, or an uploaded image",
+  "frame": "browser"
+}

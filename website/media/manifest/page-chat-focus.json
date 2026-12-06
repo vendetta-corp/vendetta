@@ -1,0 +1,11 @@
+{
+  "slug": "page-chat-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/page-chat-focus-dark.png",
+  "srcLight": "/media/page-chat-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "A page an agent made, live inside its chat: three ways to price the team plan, each with a Choose button that answers the agent",
+  "frame": "browser"
+}

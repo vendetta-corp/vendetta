@@ -1,0 +1,11 @@
+{
+  "slug": "drafts-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/drafts-focus-dark.png",
+  "srcLight": "/media/drafts-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "A draft left in a chat: its row in the sidebar reads Draft with the start of what was typed",
+  "frame": "browser"
+}

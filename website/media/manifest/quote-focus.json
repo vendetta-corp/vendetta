@@ -1,0 +1,11 @@
+{
+  "slug": "quote-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/quote-focus-dark.png",
+  "srcLight": "/media/quote-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "Replying to one message: the agent's reply quoted above the message box, and the answer typed under it",
+  "frame": "browser"
+}
