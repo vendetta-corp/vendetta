@@ -23,36 +23,38 @@ const phone = TESTFLIGHT_URL
   ? `The <a class="link" href="${TESTFLIGHT_URL}">iPhone app on TestFlight</a>, or any browser`
   : "The iPhone app on TestFlight, or any browser";
 
+// The guide's file, word for word (docs guides/leads-and-teams).
 const companyFile = `[agents.chief]
 name = "Chief of staff"
 manager = true
+brief = """
+You run Northwind's recurring work through three leads. Collect their reports,
+tell me what needs a decision, and keep the rest moving.
+"""
 
 [agents.eng]
 name = "Engineering lead"
 manager = "chief"
+brief = "You lead engineering for the booking tool. Your team is the backend agent."
 
-[agents.api]
-name = "API"
+[agents.backend]
+name = "Backend"
 manager = "eng"
+brief = "You own the booking API in api/."
 
 [agents.growth]
 name = "Growth lead"
 manager = "chief"
-
-[agents.pricing]
-name = "Pricing page"
-manager = "growth"
+brief = "You own pricing and the landing page."
 
 [agents.support]
 name = "Support lead"
 manager = "chief"
-
-[agents.inbox]
-name = "Inbox triage"
-manager = "support"
+brief = "You triage the support inbox."
 
 [schedules.monday]
 cron = "0 8 * * 1"
+timezone = "Europe/Berlin"
 agent = "chief"
 prompt = "Collect last week's work from each lead and report."`;
 
@@ -60,9 +62,9 @@ export const usecases: UseCase[] = [
   {
     id: "developers",
     label: "For developers",
-    title: "Vendetta for developers: run eight agents and answer them from the train",
+    title: "Vendetta for developers: run agents in every project and answer them from the train",
     description: "Vendetta lists every coding agent across your projects by what it needs. The ones that wait for you reach your phone.",
-    h1: "Run eight agents and answer them from the train",
+    h1: "Run agents in every project and answer them from the train",
     sub: "Vendetta lists every agent across your projects by what it needs. The ones that wait for you reach your phone.",
     film: "film-developers",
     beats: [
@@ -76,7 +78,7 @@ export const usecases: UseCase[] = [
     ],
     needs: [
       ["A computer that stays on", "Linux or macOS"],
-      ["The agents you already use", "Claude Code, Codex, omp, OpenCode, Gemini CLI"],
+      ["The agents you already use", "Claude Code, Codex, omp, OpenCode, Gemini CLI. Codex and Gemini CLI take prompts from the phone when they run in tmux or Kitty."],
       ["A phone", phone],
     ],
     guide: { slug: "guides/several-agents", label: "Run several agents and answer them from your phone" },
@@ -91,8 +93,8 @@ export const usecases: UseCase[] = [
     sub: "Declare a lead for each part of the business in one file. Each lead runs its own agents and reports up. You read one message on Monday and answer what only you can.",
     film: "film-founders",
     beats: [
-      { title: "Write the file", text: "<code>vendetta.toml</code> in the project names a lead for each part of the business, and the schedule that asks for a report." },
-      { title: "Trust it", text: "Nothing in the file runs until you trust its folder. Only you can, from the app or the chooser." },
+      { title: "Write the file", text: "<code>vendetta.toml</code> in the project names a lead for each part of the business with its brief, and the schedule that asks for a report. Push it to the default branch." },
+      { title: "Trust it", text: "Nothing in the file runs until you trust the project. Only you can, from the app or the chooser." },
       { title: "Watch the team start", slug: "team-tree", text: "The overview draws the chief, the leads under it, and each lead's agents, with a line from every agent to the ones it started." },
       { title: "Get Monday's report", text: "At 08:00 on Monday the chief collects last week's work from each lead and sends you one message, with links into each lead's reply." },
       { title: "Choose on a page", slug: "page-pinned", text: "A lead can answer with a page that compares options. Pick one on the page and your choice goes back to it." },
@@ -102,13 +104,13 @@ export const usecases: UseCase[] = [
     note: "These are the coding agents you already know, given briefs. They are good at work that lives in files and repositories: code, docs, site copy, reports, support drafts.",
     needs: [
       ["A computer that stays on", "Linux or macOS"],
-      ["The agents you already use", "With your own logins. Vendetta brings no agent of its own."],
+      ["The agents you already use", "omp, Codex, or Claude Code, with your own logins. Vendetta brings no agent of its own."],
       ["A phone", phone],
     ],
     guide: { slug: "guides/leads-and-teams", label: "Run a company's recurring work with leads and teams" },
     close: {
       title: "The whole structure is one file",
-      text: "A chief, three leads with a member each, and the Monday schedule.",
+      text: "A chief, three leads, a member under engineering, and the Monday schedule.",
       code: companyFile,
       lang: "text",
       file: "vendetta.toml",
@@ -131,14 +133,14 @@ export const usecases: UseCase[] = [
     ],
     note: "A shared project's agents run in a sandbox on your computer, and sandboxes run Claude Code only.",
     needs: [
-      ["One computer that stays on", "Yours. Linux or macOS, with rootless Podman for the sandboxes."],
+      ["One computer that stays on", "Yours. Linux, with rootless Podman for the sandboxes."],
       ["A way for your friends to reach it", "Each friend installs Tailscale on their phone and signs in. Invite them to your tailnet, or share the machine with them."],
       ["A Claude account", "Yours runs the shared project's agents, so your friends' prompts count against your plan. Their own projects can use their own account."],
     ],
     guide: { slug: "guides/share-with-a-friend", label: "Share a project with a friend" },
     close: {
       title: "Adding a person is one command, or one screen in the app",
-      code: "vendetta instance add tom\nvendetta instance add rui",
+      code: 'vendetta people add tom --display-name "Tom"\nvendetta people add rui --display-name "Rui"',
       lang: "sh",
     },
   },
@@ -152,7 +154,7 @@ export const usecases: UseCase[] = [
     film: "film-families",
     beats: [
       { title: "Add them in Settings", slug: "add-person", text: "Add the person you live with under Sharing. Their app opens in Simple mode: their chats, by project, and nothing about models or providers." },
-      { title: "Share the list", slug: "share-project", text: "Make a project for the groceries and share it. It shows in their app as a chat." },
+      { title: "Share the list", slug: "share-project", text: "Make a project for the groceries, share it, and give its agent the skill for pages. It shows in their app as a chat." },
       { title: "Say what you need", slug: "voice-note", text: "A voice note is enough: \"we're out of olive oil and I need lemons for Saturday\". The agent updates the list." },
       { title: "Tick it at the shop", slug: "page-pinned", text: "The list is a checklist page, pinned in the chat. Tick things as they go in the basket. Your ticks stay on your own phone, so tell the agent what you bought and it updates the list for both of you." },
       { title: "Get asked on Friday", text: "Every Friday at 17:00 a schedule starts an agent in the shared project. It reads the list and asks you both if you need anything for the weekend." },
@@ -160,11 +162,11 @@ export const usecases: UseCase[] = [
     note: "A shared project's agents run in a sandbox on your computer, and sandboxes run Claude Code only.",
     needs: [
       ["Who installs what", "You install Vendetta. They install Tailscale and accept your invite, then open a link and enter a code."],
-      ["A computer that stays on", "Yours. Linux or macOS, with rootless Podman for the sandboxes."],
+      ["A computer that stays on", "Yours. Linux, with rootless Podman for the sandboxes."],
       ["Their phone", `${phone}.`],
     ],
     guide: { slug: "guides/family-list", label: "Add a family member and share a list" },
-    close: { title: "You add them. They never see a terminal.", code: "vendetta instance add ani", lang: "sh" },
+    close: { title: "You add them. They never see a terminal.", code: 'vendetta people add ani --display-name "Ani"', lang: "sh" },
     after: { href: "/invited", label: "What the person you invite reads" },
   },
   {
