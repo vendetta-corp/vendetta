@@ -90,6 +90,52 @@ impl State {
         }
     }
 
+    /// This endpoint's read marker of each chat the fleet names alike, by its
+    /// `fleet_key`: what a linked worker's app passes on to the coordinator's.
+    /// None while this worker's id is unknown, since its own chats' keys name it.
+    pub(crate) fn fleet_reads(&self) -> Option<vendetta_protocol::app_reads::Reads> {
+        self.worker_id.as_ref()?;
+        Some(
+            self.persisted
+                .topics
+                .values()
+                .filter(|meta| meta.read > 0)
+                .filter_map(|meta| Some((self.topic_fleet_key(&meta.id)?, meta.read)))
+                .collect(),
+        )
+    }
+
+    /// Takes the fleet's read markers, on the coordinator's own app: each chat
+    /// a key names reads up to that moment and what reached it within
+    /// [`RELAY_LAG_MS`] after, never past what landed here. One save and one
+    /// clear for all.
+    pub(crate) fn take_fleet_reads(
+        &mut self,
+        reads: &vendetta_protocol::app_reads::Reads,
+    ) -> Result<()> {
+        // Never past the newest ID minted here: every later message's is higher.
+        let newest = self.persisted.last_id;
+        let marks: Vec<(Option<String>, u64)> = self
+            .persisted
+            .topics
+            .values()
+            .filter(|meta| !meta.deleted)
+            .filter_map(|meta| {
+                let marker = reads.get(&self.topic_fleet_key(&meta.id)?)?;
+                let upto = marker.saturating_add(RELAY_LAG_MS * 1000).min(newest);
+                // Only a chat it reads something in: devices hear of nothing else.
+                let covers = meta.unread.iter().any(|id| *id > meta.read && *id <= upto);
+                covers.then(|| (Some(meta.id.clone()), upto))
+            })
+            .collect();
+        self.mark_reads(&marks)
+    }
+
+    /// The file beside the chats' named `name`.
+    pub(crate) fn beside(&self, name: &str) -> std::path::PathBuf {
+        self.directory.join(name)
+    }
+
     /// Tells every device that these notices are done: each removes them,
     /// and the badge shows what is unread now.
     pub(crate) fn clear_notices(&self, clear: Vec<crate::apns::Cleared>) {
@@ -102,6 +148,10 @@ impl State {
         }
     }
 }
+
+/// How long after a worker's copy of a message the coordinator's may land: a
+/// read passed on covers what reached the coordinator that soon after.
+pub(crate) const RELAY_LAG_MS: u64 = 2_000;
 
 /// Whether a message counts as unread once past its chat's read marker, as
 /// the apps count it: an agent's, not a history copy, a worker's note, or a

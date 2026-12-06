@@ -313,6 +313,11 @@ pub enum Own {
         #[serde(default)]
         web_push: Option<serde_json::Value>,
     },
+    /// A linked worker's app's read markers by `fleet_key`, whole, at link and
+    /// whenever they change: the coordinator's app reads its chats up to them.
+    Reads {
+        reads: vendetta_protocol::app_reads::Reads,
+    },
     /// On a worker's link: every synced credential's version, when any changed.
     Credentials {
         versions: Vec<(String, u64)>,

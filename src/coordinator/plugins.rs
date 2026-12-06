@@ -302,6 +302,25 @@ pub fn relay(stream: UnixStream, plugin: &str, coordinator: &Coordinator) -> Res
 }
 
 /// Where the coordinator's app keeps its paired devices and web push key.
+/// Takes a linked worker's app's read markers into the fleet's, beside the
+/// app's chats, the newest of each kept: the app reads its chats up to them.
+pub fn take_reads(given: &vendetta_protocol::app_reads::Reads) -> Result<()> {
+    use vendetta_protocol::app_reads::{FLEET, merge, read, write};
+    // One worker's link at a time: each merges into what the last wrote.
+    static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _writing = WRITING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let directory = notifications();
+    vendetta_protocol::private_state_directory(&directory)?;
+    let path = directory.join(FLEET);
+    let mut reads = read(&path);
+    if merge(&mut reads, given) {
+        write(&path, &reads)?;
+    }
+    Ok(())
+}
+
 fn notifications() -> PathBuf {
     state_home().join("vendetta/notifications")
 }
