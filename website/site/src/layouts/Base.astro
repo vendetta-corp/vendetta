@@ -5,7 +5,7 @@ import "../styles/global.css";
 import plex400 from "../../../shared/fonts/ibm-plex-sans-latin-400-normal.woff2?url";
 import plex500 from "../../../shared/fonts/ibm-plex-sans-latin-500-normal.woff2?url";
 import Logo from "../components/Logo.astro";
-import { SITE_URL, GITHUB_URL, nav, footer, githubStars } from "../lib/site";
+import { SITE_URL, nav, footer } from "../lib/site";
 
 interface Props {
   title: string;
@@ -20,7 +20,6 @@ const path = Astro.url.pathname.replace(/(^|\/)index\.html$/, "/").replace(/\.ht
 const canonical = new URL(path, SITE_URL).href;
 const ogName = path === "/" ? "home" : path.slice(1).replace(/\//g, "-");
 const ogImage = new URL(`/og/${ogName}.png`, SITE_URL).href;
-const stars = await githubStars();
 const current = (href: string) => (path === href ? "page" : undefined);
 ---
 <!doctype html>
@@ -59,7 +58,6 @@ const current = (href: string) => (path === href ? "page" : undefined);
         {!bare && (
           <nav class="nav-links" aria-label="Main">
             {nav.map((item) => <a href={item.href} aria-current={current(item.href)}>{item.label}</a>)}
-            <a href={GITHUB_URL}>GitHub{stars && <Fragment> <span class="mono">{stars}</span></Fragment>}</a>
           </nav>
         )}
         <span class="nav-space"></span>
@@ -71,7 +69,6 @@ const current = (href: string) => (path === href ? "page" : undefined);
               {nav.map((item) => <a href={item.href}>{item.label}</a>)}
               <a href="/tour">Tour</a>
               <a href="/pricing">Pricing</a>
-              <a href={GITHUB_URL}>Source on GitHub</a>
             </nav>
           </details>
         )}

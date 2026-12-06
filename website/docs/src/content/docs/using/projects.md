@@ -1,7 +1,6 @@
 ---
 title: "Projects"
 description: "A project is a repository."
-editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/projects.md"
 lastUpdated: 2026-12-06
 lead: false
 ---

@@ -1,7 +1,6 @@
 ---
 title: "Install"
 description: "Vendetta runs on Linux, and on macOS 13 or newer."
-editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/install.md"
 lastUpdated: 2026-12-06
 lead: false
 ---

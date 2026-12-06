@@ -5,16 +5,15 @@
 //
 // Each page gets front matter (the title from its first heading, the description from
 // its first sentence), links between product pages become links between slugs, links to
-// files that aren't published point at the repository, images are copied to
+// files that aren't published become their repository path as code, images are copied to
 // src/assets/product, the owner's host names become example ones, and the pages in EMBEDS
 // get one capture under the title; docs/schema/ is copied to public/schema/. The script prints
 // what it wrote and which links it couldn't place; it never prints a host name.
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { hostname, userInfo } from "node:os";
 import { dirname, join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { REPO, REPO_BRANCH } from "../src/consts";
 
 const docs = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const repo = resolve(docs, process.env.VENDETTA_REPO ?? "../..");
@@ -49,8 +48,10 @@ const PAGES: Record<string, string> = {
   "project-file.md": "running/project-file",
   "configuration.md": "running/configuration",
   "terminals.md": "running/terminals",
-  "terminal-protocol.md": "running/terminal-protocol",
   "plugins.md": "running/plugins",
+  "plugin-authoring.md": "building/plugin-reference",
+  "terminal-protocol.md": "building/terminal-protocol",
+  "dictation-frontend.md": "building/dictation-frontend",
   "protocol.md": "building/protocol",
   "app-protocol.md": "building/app-protocol",
 };
@@ -118,8 +119,6 @@ function scrub(text: string): string {
   );
   for (const owner of names.owners) {
     const name = escapeRegExp(owner);
-    // The owner's forge: the product's clone address is the public repository's.
-    out = out.replace(new RegExp(`https://git\\.${name}\\.dev/${name}/vendetta(\\.git)?(?![\\w-])`, "gi"), `${REPO}$1`);
     out = out.replace(new RegExp(`(?<![A-Za-z0-9])${name}(?![A-Za-z0-9])`, "gi"), "example");
   }
   for (const host of names.hosts) {
@@ -144,8 +143,13 @@ type Unplaced = { page: string; target: string; why: string };
 const unplaced: Unplaced[] = [];
 const images = new Set<string>();
 
+/** A file of the repository that no page publishes: its path, shown as code. */
+type RepoFile = { file: string };
+/** Stands in for a repository file's link until its label is read. */
+const REPO_FILE = "vendetta-repo-file:";
+
 /** Where a link in a product page points once the page is published here. */
-function placeLink(target: string, page: string, dropped: Map<string, string>): string {
+function placeLink(target: string, page: string, dropped: Map<string, string>): string | RepoFile {
   if (/^[a-z][a-z0-9+.-]*:/i.test(target) || target.startsWith("//")) return target;
   if (target.startsWith("#")) {
     return target.slice(1) === dropped.get(page) ? "#_top" : target;
@@ -169,8 +173,34 @@ function placeLink(target: string, page: string, dropped: Map<string, string>): 
     unplaced.push({ page, target, why: "no such file in the product repository" });
     return target;
   }
-  const kind = statSync(join(repo, inRepo)).isDirectory() ? "tree" : "blob";
-  return `${REPO}/${kind}/${REPO_BRANCH}/${inRepo}${fragment ? `#${fragment}` : ""}`;
+  return { file: inRepo };
+}
+
+/** A link to a repository file becomes its label, with the path beside it unless the label is the path. */
+function repoFileText(label: string, file: string): string {
+  const bare = label.replace(/`/g, "");
+  if (bare === file || file.endsWith(`/${bare}`)) return `\`${file}\``;
+  return `${label} (\`${file}\`)`;
+}
+
+/** Runs `change` on each line outside fenced code. */
+function outsideFences(markdown: string, change: (line: string) => string): string {
+  let fence: string | undefined;
+  return markdown
+    .split("\n")
+    .map((line) => {
+      const mark = /^\s*(```+|~~~+)/.exec(line)?.[1];
+      if (fence) {
+        if (mark && mark.startsWith(fence) && line.trim() === mark) fence = undefined;
+        return line;
+      }
+      if (mark) {
+        fence = mark;
+        return line;
+      }
+      return change(line);
+    })
+    .join("\n");
 }
 
 /** Runs `change` on the text outside fenced code and inline code. */
@@ -227,12 +257,14 @@ function firstSentence(body: string): string {
   return sentence.length > 200 ? `${sentence.slice(0, 197).replace(/\s+\S*$/, "")}…` : sentence;
 }
 
+// The author date of the last commit that changed docs/FILE, which a rebase keeps; today
+// while the file has changes not committed yet, the date its commit will carry.
 function lastChange(file: string): string | undefined {
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
   try {
-    const date = execFileSync("git", ["-C", repo, "log", "-1", "--format=%cs", "--", `docs/${file}`], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
+    if (git("status", "--porcelain", "--", `docs/${file}`) !== "") return new Date().toLocaleDateString("sv-SE");
+    const date = git("log", "-1", "--format=%as", "--", `docs/${file}`);
     return /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : undefined;
   } catch {
     return undefined;
@@ -260,17 +292,27 @@ function render(file: string, parts: { title: string; body: string }, dropped: M
   let body = htmlImages(parts.body);
   body = outsideCode(body, (text) =>
     text
-      .replace(/(\]\()([^)\s]+)((?:\s+"[^"]*")?\))/g, (_whole, open: string, target: string, close: string) =>
-        `${open}${placeLink(target, file, dropped)}${close}`,
-      )
-      .replace(/^(\[[^\]]+\]:\s*)(\S+)/, (_whole, label: string, target: string) => `${label}${placeLink(target, file, dropped)}`),
+      .replace(/(\]\()([^)\s]+)((?:\s+"[^"]*")?\))/g, (_whole, open: string, target: string, close: string) => {
+        const placed = placeLink(target, file, dropped);
+        return `${open}${typeof placed === "string" ? placed : `${REPO_FILE}${placed.file}`}${close}`;
+      })
+      .replace(/^(\[[^\]]+\]:\s*)(\S+)/, (whole, label: string, target: string) => {
+        const placed = placeLink(target, file, dropped);
+        return typeof placed === "string" ? `${label}${placed}` : whole;
+      }),
+  );
+  // Links to repository files, now that their labels can be read whole (inline code included).
+  body = outsideFences(body, (line) =>
+    line.replace(
+      new RegExp(`\\[((?:[^\\[\\]]|\\[[^\\]]*\\])*)\\]\\(${REPO_FILE}([^)\\s]+)\\)`, "g"),
+      (_whole, label: string, path: string) => repoFileText(label, path),
+    ),
   );
   body = scrub(body);
   const front = [
     "---",
     `title: ${JSON.stringify(scrub(parts.title))}`,
     `description: ${JSON.stringify(scrub(firstSentence(parts.body)))}`,
-    `editUrl: ${JSON.stringify(`${REPO}/edit/${REPO_BRANCH}/docs/${file}`)}`,
     ...(lastChange(file) ? [`lastUpdated: ${lastChange(file)}`] : []),
     "lead: false",
     "---",

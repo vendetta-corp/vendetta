@@ -3,7 +3,7 @@ title: Write a client
 description: Connect to the app endpoint, pair a device, list chats, send a prompt, and receive replies, in about seventy lines of JavaScript.
 ---
 
-This page is for anyone building another client of Vendetta's :term[app endpoint]: a watch app, a desktop widget, a bot of your own. It covers the first hour; [App protocol](/building/app-protocol/) is the full contract.
+Another client of Vendetta's :term[app endpoint], such as a watch app, a desktop widget, or a bot of your own, from the first connection to a reply. [App protocol](/building/app-protocol/) is the full contract.
 
 The web client and the iPhone app are clients of the same endpoint, so anything they do, yours can.
 
@@ -139,7 +139,7 @@ Each topic is one agent's chat:
 | --- | --- |
 | `id` | What requests name the chat by |
 | `title` | The agent's name |
-| `state` | `running`, `idle`, `question`, `approval`, `starting`, `unknown`, or `exited` |
+| `state` | `running`, `idle`, `question`, `approval`, `starting`, `team_working` (an idle manager whose team still works), `limited` (its usage limit ran out), `unknown`, or `exited` |
 | `group` | Its project |
 | `master`, `manager` | Whether it is the Master, or leads a team |
 | `muted`, `kept`, `ephemeral` | What the owner set on it |
@@ -182,6 +182,9 @@ A question arrives as a message with `format: "question"` and `buttons`. Answer 
 - Photos, videos, audio, and uploads: [Photos, videos, and audio](/building/app-protocol/#photos-videos-and-audio).
 - Starting, stopping, and resuming agents: the `agents` request, under [Agents](/building/app-protocol/#agents).
 - Schedules, tasks, and the queue: their sections in the same page.
+- Voice calls with an agent: [Voice conversation](/building/app-protocol/#voice-conversation).
+- Older history, and skipping messages the client already holds: `older` and `known` in [Synchronization](/building/app-protocol/#synchronization).
+- The machine-readable contract: `vendetta api schema --app --json`, published at [/schema/app.schema.json](/schema/app.schema.json): every request and its reply as JSON Schema.
 - Types: `crates/app-wire/src/lib.rs` defines every payload and generates the web client's `web/src/kit/wire.ts` and the iOS kit's `Wire.swift`.
 - Fixtures: `fixtures/app/` holds frame sequences with the state a client must reach.
 - A scripted endpoint to develop against: `bun mock/server.ts` in `web/`.

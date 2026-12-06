@@ -68,7 +68,7 @@ export const groups: Group[] = [
   {
     dir: "running",
     label: "Running it",
-    line: "For whoever administers it: publishing, people, sandboxes, several hosts, upgrades, security.",
+    line: "Publishing, people, sandboxes, several hosts, upgrades, security.",
     pages: [
       ["requirements", "Requirements and platforms"],
       ["publish", "Publish the apps privately"],
@@ -81,8 +81,7 @@ export const groups: Group[] = [
       ["configuration", "Configuration reference"],
       ["commands", "Command reference"],
       ["terminals", "Terminals: tmux, Kitty"],
-      ["terminal-protocol", "Terminal protocol"],
-      ["plugins", "Plugins that ship"],
+      ["plugins", "Plugins"],
       ["upgrade", "Upgrade"],
       ["backup", "Back up and move"],
       ["run-at-login", "Run at login"],
@@ -97,9 +96,12 @@ export const groups: Group[] = [
     pages: [
       ["architecture", "Architecture"],
       ["write-a-plugin", "Write a plugin"],
+      ["plugin-reference", "Plugin reference"],
       ["plugin-ui", "Plugin UI"],
-      ["protocol", "Plugin protocol"],
+      ["protocol", "Control protocol"],
       ["app-protocol", "App protocol"],
+      ["terminal-protocol", "Terminal protocol"],
+      ["dictation-frontend", "Dictation frontends"],
       ["write-a-client", "Write a client"],
       ["agent-skills", "Agent skills"],
       ["contribute", "Contribute"],

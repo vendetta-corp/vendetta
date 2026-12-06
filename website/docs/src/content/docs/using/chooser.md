@@ -1,7 +1,6 @@
 ---
 title: "The chooser"
 description: "The chooser is Vendetta's screen in your terminal."
-editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/chooser.md"
 lastUpdated: 2026-12-06
 lead: false
 ---
