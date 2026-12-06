@@ -547,7 +547,16 @@ pub fn installed_harness_ids(plugins: &Plugins) -> Vec<String> {
 
 /// The plugins the worker runs: enabled, and serving more than commands.
 pub fn enabled_plugins(plugins: &Plugins) -> impl Iterator<Item = (&String, &Plugin)> {
-    enabled_where(plugins, present).filter(|(name, _)| serves(plugins, name))
+    enabled_plugins_where(plugins, present)
+}
+
+/// [`enabled_plugins`], with `exists` saying whether a shipped plugin's binary is here:
+/// for tests outside this crate, which have none beside them.
+pub fn enabled_plugins_where(
+    plugins: &Plugins,
+    exists: impl Fn(&Path) -> bool + Copy,
+) -> impl Iterator<Item = (&String, &Plugin)> {
+    enabled_where(plugins, exists).filter(|(name, _)| serves(plugins, name))
 }
 
 /// Whether a shipped plugin's binary is here. Unit tests have none beside them, so

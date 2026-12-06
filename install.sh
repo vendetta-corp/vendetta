@@ -632,7 +632,9 @@ main() {
     release="$(obtain_binaries "${packages[@]}")"
     local notes skipped
     notes="$(mktemp)" skipped="$(mktemp)"
-    trap 'rm -f -- "$notes" "$skipped"' EXIT
+    # Expanded now: the locals are gone by the time the script exits.
+    # shellcheck disable=SC2064
+    trap "rm -f -- $(printf '%q %q' "$notes" "$skipped")" EXIT
     export NOTES="$notes" SKIPPED="$skipped"
     mkdir -p "$bin" "${XDG_CONFIG_HOME:-$HOME/.config}/vendetta"
     install_binaries integrations/binaries.txt "$bin" "$release" "${names[*]}"

@@ -2612,7 +2612,7 @@ vendetta plugin [OPTIONS] <COMMAND>
 
 ### `vendetta plugin install`
 
-Fetch a plugin, show what it asks for, and once you confirm, build it and add its table to your config, off until you turn it on
+Add one of Vendetta's own plugins (a name such as `telegram`), built from your checkout at Vendetta's commit; or fetch someone's plugin, show what it asks for, and once you confirm, build it and add its table to your config, off until you turn it on
 
 ```text
 vendetta plugin install [OPTIONS] <SOURCE>
@@ -2620,7 +2620,7 @@ vendetta plugin install [OPTIONS] <SOURCE>
 
 ```text
 Arguments:
-  <SOURCE>  OWNER/REPO[/FOLDER] on GitHub, HOST/OWNER/REPO[/FOLDER], or a git URL or path with //FOLDER after it
+  <SOURCE>  One of Vendetta's own (`telegram`, `sandboxes`, ...), OWNER/REPO[/FOLDER] on GitHub, HOST/OWNER/REPO[/FOLDER], or a git URL or path with //FOLDER after it
 ```
 
 ```text
@@ -2663,7 +2663,7 @@ Options:
 
 ### `vendetta plugin remove`
 
-Remove an installed plugin: its table and its folder
+Remove an installed plugin: its table and its folder. One of Vendetta's own loses its binaries; its table stays
 
 ```text
 vendetta plugin remove [OPTIONS] <NAME>
