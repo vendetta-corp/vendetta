@@ -15,13 +15,14 @@ final class MarkedFrameTests: XCTestCase {
     var source: URL!
     var size = 0
     var models: [AppModel] = []
+    /// Its model's server, which counts the media requests this test made.
+    let server = MockServer()
 
     override func setUp() {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         source = TestFiles.url("media/tiny.mp4")
         size = ((try? FileManager.default.attributesOfItem(atPath: source.path))?[.size] as? NSNumber).map { Int($0.int64Value) } ?? 0
         MockSocket.mediaURL = source.absoluteString
-        MockSocket.mediaAsks = [:]
         MarkedFrames.clear()
     }
 
@@ -35,7 +36,7 @@ final class MarkedFrameTests: XCTestCase {
 
     func online() async -> AppModel {
         let model = AppModel(
-            factory: MockServer(),
+            factory: server,
             keychain: MemoryCredentialStore(StoredCredentials(server: URL(string: "wss://mock.invalid/v1")!, token: MockServer.token, device: "d")),
             persistence: StatePersistence(url: directory.appendingPathComponent("state.json")),
             blobs: BlobCache(directory: directory.appendingPathComponent("blobs"), kept: directory.appendingPathComponent("kept")))
@@ -71,7 +72,7 @@ final class MarkedFrameTests: XCTestCase {
         let model = await online()
         let outcomes = await loadAll(blob, model)
         XCTAssertEqual(outcomes.filter(loaded).count, times.count, "every marked frame loads")
-        XCTAssertEqual(MockSocket.mediaAsks[blob.id], 1, "one media request")
+        XCTAssertEqual(server.asked(blob.id), 1, "one media request")
         XCTAssertEqual(MarkedFrames.opened[blob.id], 1, "one asset for all its marks")
     }
 
@@ -94,7 +95,7 @@ final class MarkedFrameTests: XCTestCase {
         try? FileManager.default.copyItem(at: source, to: target)
         let outcomes = await loadAll(blob, model)
         XCTAssertEqual(outcomes.filter(loaded).count, times.count)
-        XCTAssertNil(MockSocket.mediaAsks[blob.id], "no media request")
+        XCTAssertNil(server.asked(blob.id), "no media request")
     }
 
     func testAFrameThatCantBeReadOffersRetryAndOnlyAGoneVideoSaysSo() async {

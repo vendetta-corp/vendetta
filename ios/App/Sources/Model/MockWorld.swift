@@ -92,8 +92,6 @@ extension MockSocket {
         "m-sub-narration": "intro.narration.vtt", "m-sub-onscreen": "intro.onscreen.vtt",
     ]
     nonisolated(unsafe) static var mediaRequests = 0
-    /// `media` requests by blob, for tests.
-    nonisolated(unsafe) static var mediaAsks: [String: Int] = [:]
     /// The one video tests serve for every video, in place of MUX_MEDIA.
     nonisolated(unsafe) static var mediaURL: String?
     /// Marked sends as they came, and switches tests use to refuse them.
