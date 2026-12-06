@@ -43,7 +43,7 @@ const where: Record<string, string> = {
               <li data-shot={s.slug} data-on={apps.find((a) => a.key === app)!.name} tabindex="0">
                 <i class="hot" aria-hidden="true"></i>
                 <b>{c.name}</b>
-                <span>{c.summary}</span>
+                <span set:html={code(c.summary)} />
                 <small>{on(c)}</small>
               </li>
             ))}
