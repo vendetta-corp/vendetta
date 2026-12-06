@@ -1536,6 +1536,12 @@ needs = "Chrome, or Playwright's Chromium"
 note = "The build downloads the site's videos from R2 (website/README.md, \"Media\"); `bun run check:media` lists captures pages ask for that aren't made yet."
 
 [[test]]
+run = "cd website/docs && VENDETTA_BIN=../../target/itest/vendetta bun scripts/commands.ts --check"
+paths = ["src/**/*.rs", "crates/plugins/src/lib.rs", "apps/tui/src/**/*.rs", "plugins/{app,apps,diff,telegram,discord,claude-proxy,git-proxy}/src/**/*.rs", "website/docs/scripts/commands.ts", "website/docs/src/content/docs/running/commands.md"]
+before = ["itest"]
+note = "Fails when running/commands.md differs from the binary's --help, in a world of its own with no worker: rerun the command without --check and commit the page."
+
+[[test]]
 run = "cd website/docs && bun run check:sync && bun run build && bun run check:links"
 paths = ["website/docs/**", "website/shared/**", "website/media/manifest/**", "docs/*.md", "docs/images/**", "docs/schema/**"]
 before = ["website-docs"]
