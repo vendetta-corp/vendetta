@@ -87,11 +87,14 @@ impl App {
     }
 
     /// Enter on a live agent opens its chat, `[tui] enter` (or, as a picker,
-    /// `picker_enter`) being `chat`; anything else opens as before.
+    /// `picker_enter`) being `chat`; anything else opens as before. An agent
+    /// another person shares runs on their host, its chat in the apps: Enter
+    /// says so instead.
     pub(super) fn enter_opens_chat(&self) -> bool {
         self.config.enter == crate::config::Enter::Chat
             && self.config.preview.enabled
             && !self.opens_agents()
+            && self.selected_received().is_none()
             && !self.selected_entry().is_some_and(|entry| entry.exited)
             && self
                 .selected_conversation()
