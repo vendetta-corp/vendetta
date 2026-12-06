@@ -490,10 +490,11 @@ final class VendettaUITests: XCTestCase {
     }
 
     /// The paired mock with a long chat of tall replies, `t-long` (`MUX_LONG_CHAT`), its newest "Status 59".
-    func launchLongChat() -> XCUIApplication {
+    func launchLongChat(shape: String = "") -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-UITestScenario", "paired"]
         app.launchEnvironment["MUX_LONG_CHAT"] = "60"
+        app.launchEnvironment["MUX_LONG_SHAPE"] = shape
         app.launch()
         launched = app
         return app
@@ -514,6 +515,40 @@ final class VendettaUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'My team is empty'"))
             .allElementsBoundByIndex.contains { $0.exists && $0.isHittable }, "\(step): the newest reply's end shows")
         XCTAssertFalse(element(app, "jump-to-latest").exists, "\(step): at the end, no jump button")
+    }
+
+    /// The chat's frame probe (`PullTracker.frames`): "away committed N shown M most X".
+    func framesAway(_ app: XCUIApplication) -> (committed: Int, shown: Int, label: String) {
+        let probe = app.staticTexts["chat-frames"]
+        XCTAssertTrue(probe.waitForExistence(timeout: 5), "the chat's frame probe")
+        let label = probe.label
+        let numbers = label.split(separator: " ").compactMap { Int($0) }
+        return (numbers.first ?? -1, numbers.dropFirst().first ?? -1, label)
+    }
+
+    /// Opened, the chat shows its final layout: no frame, committed or shown, has a
+    /// chat following its newest message anywhere but at its end once it got there,
+    /// while the rest of its first page lays out above.
+    func opensWithoutAJump(_ app: XCUIApplication, _ step: String) {
+        atNewest(app, step)
+        // The first page grows above from 450 ms after the chat shows.
+        Thread.sleep(forTimeInterval: 2.5)
+        let frames = framesAway(app)
+        XCTAssertEqual(frames.committed, 0, "\(step): \(frames.label)")
+        XCTAssertEqual(frames.shown, 0, "\(step): \(frames.label)")
+    }
+
+    /// A long chat of design turns (a voice note, tool rows, two images, a Markdown reply)
+    /// opens on its newest message and stays there, frame by frame, as the rest of its first
+    /// page lays out above it: for a frame the screen showed rows far above (#244).
+    func testALongChatOpensWithoutAJump() {
+        continueAfterFailure = true
+        let app = launchLongChat(shape: "turns")
+        openChat(app, "topic-t-long")
+        opensWithoutAJump(app, "opened")
+        back(app)
+        openChat(app, "topic-t-long")
+        opensWithoutAJump(app, "reopened")
     }
 
     /// On Apple's SwiftUI, a long chat of tall replies opens on its newest message, again after
