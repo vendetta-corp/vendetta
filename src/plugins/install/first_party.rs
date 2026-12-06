@@ -126,8 +126,10 @@ fn bin_folder() -> Result<PathBuf> {
 
 /// Whether `condition` holds on this host.
 fn holds(condition: &str) -> bool {
+    // A release's Linux builds have none: those build from source alone.
     let layer_shell = || {
         cfg!(target_os = "linux")
+            && read_record(&record_path()).is_ok_and(|record| record.release.is_none())
             && std::process::Command::new("pkg-config")
                 .args(["--exists", "gtk4", "gtk4-layer-shell-0"])
                 .status()
@@ -154,8 +156,11 @@ pub fn installed(group: &Group) -> bool {
 #[derive(Debug, Default, PartialEq)]
 pub struct InstallRecord {
     pub plugins: Vec<String>,
+    /// The checkout built from, or the release kit installed from.
     pub source: Option<PathBuf>,
     pub revision: Option<String>,
+    /// The release installed, whose archives a plugin is downloaded from.
+    pub release: Option<String>,
 }
 
 pub fn record_path() -> PathBuf {
@@ -185,6 +190,7 @@ fn read_record(path: &Path) -> Result<InstallRecord> {
             .collect(),
         source: string("source").map(PathBuf::from),
         revision: string("revision"),
+        release: string("release"),
     })
 }
 
@@ -196,6 +202,9 @@ fn write_record(path: &Path, record: &InstallRecord) -> Result<()> {
     }
     if let Some(revision) = &record.revision {
         table.insert("revision".into(), revision.clone().into());
+    }
+    if let Some(release) = &record.release {
+        table.insert("release".into(), release.clone().into());
     }
     let text = format!(
         "# What install.sh built, which a rerun builds again; `vendetta plugin install` and\n\
@@ -265,6 +274,14 @@ fn checkout(record: &InstallRecord, groups: &[Group]) -> Result<PathBuf> {
         .source
         .clone()
         .ok_or_else(|| rerun(format!("{} names no checkout", record_path().display())))?;
+    if record.release.is_some() {
+        ensure!(
+            source.join("install.sh").is_file(),
+            "{} is gone: install Vendetta again with curl -fsSL https://vendetta.sh/install.sh | bash",
+            source.display()
+        );
+        return Ok(source);
+    }
     let revision = record
         .revision
         .clone()
@@ -334,7 +351,12 @@ pub fn install(groups: &[Group], source: &Path, quiet: bool) -> Result<Vec<Strin
             }
         }
     }
-    if !packages.is_empty() {
+    let release_tag = read_record(&record_path())?.release;
+    let downloaded = match &release_tag {
+        Some(tag) => Some(download(source, tag, groups, quiet)?),
+        None => None,
+    };
+    if downloaded.is_none() && !packages.is_empty() {
         let mut argv = vec![
             "cargo".to_owned(),
             "build".into(),
@@ -349,11 +371,23 @@ pub fn install(groups: &[Group], source: &Path, quiet: bool) -> Result<Vec<Strin
         }
         super::run(&argv, Some(source), super::BUILD_TIME, quiet)?;
     }
-    let release = release_folder(source)?;
+    let release = match &downloaded {
+        Some(folder) => folder.clone(),
+        None => release_folder(source)?,
+    };
     for name in &binaries {
         let built = release.join(name);
+        // A binary listed `from=` comes from the checkout or kit, not the build.
+        let built = if built.is_file() {
+            built
+        } else {
+            from_repository(source, name).unwrap_or(built)
+        };
         ensure!(built.is_file(), "The build made no {}", built.display());
         place(&built, &bin.join(name))?;
+    }
+    if let Some(folder) = &downloaded {
+        let _ = std::fs::remove_dir_all(folder);
     }
     if groups
         .iter()
@@ -382,6 +416,56 @@ pub fn install(groups: &[Group], source: &Path, quiet: bool) -> Result<Vec<Strin
         .sort_by_key(|name| order.iter().position(|o| o == name));
     write_record(&path, &record)?;
     Ok(skipped)
+}
+
+/// Downloads release `tag`'s archives of `groups` for this host with the kit's
+/// install.sh (`download_binaries`), checked against the release's SHA256SUMS: the folder
+/// they are unpacked in.
+fn download(kit: &Path, tag: &str, groups: &[Group], quiet: bool) -> Result<PathBuf> {
+    if !quiet {
+        eprintln!(
+            "Downloading {} from release {tag}",
+            groups
+                .iter()
+                .map(|g| g.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
+    let output = std::process::Command::new("bash")
+        .arg("-c")
+        .arg(r#"source ./install.sh; download_binaries "$@""#)
+        .arg("download")
+        .arg(tag)
+        .args(groups.iter().map(|g| g.name.as_str()))
+        .env("VENDETTA_RELEASE", tag)
+        .current_dir(kit)
+        .stderr(if quiet {
+            std::process::Stdio::null()
+        } else {
+            std::process::Stdio::inherit()
+        })
+        .output()
+        .context("Run install.sh's download_binaries")?;
+    ensure!(output.status.success(), "Downloading release {tag} failed");
+    let folder = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    ensure!(
+        !folder.is_empty(),
+        "Downloading release {tag} named no folder"
+    );
+    Ok(PathBuf::from(folder))
+}
+
+/// The file binaries.txt installs `name` from (`from=PATH`) in `source`, if it names one.
+fn from_repository(source: &Path, name: &str) -> Option<PathBuf> {
+    let list = std::fs::read_to_string(source.join("integrations/binaries.txt")).ok()?;
+    list.lines().find_map(|line| {
+        let mut words = line.split_whitespace();
+        (words.next() == Some("bin") && words.next() == Some(name))
+            .then(|| words.find_map(|word| word.strip_prefix("from=")))
+            .flatten()
+            .map(|path| source.join(path))
+    })
 }
 
 /// Where cargo put release builds for `source`, as `cargo metadata` says.
@@ -554,14 +638,20 @@ mod tests {
             plugins: vec!["app".into(), "telegram".into()],
             source: Some(PathBuf::from("/src/with \"quote\"")),
             revision: Some("abc123".into()),
+            release: None,
         };
         write_record(&path, &record).unwrap();
         assert_eq!(read_record(&path).unwrap(), record);
-        // What install.sh writes reads the same.
-        std::fs::write(&path, "plugins = \"app,telegram\"\nsource = \"/src\"\n").unwrap();
+        // What install.sh writes reads the same, a release's too.
+        std::fs::write(
+            &path,
+            "plugins = \"app,telegram\"\nsource = \"/kit\"\nrelease = \"v1.2.0\"\n",
+        )
+        .unwrap();
         let read = read_record(&path).unwrap();
         assert_eq!(read.plugins, ["app", "telegram"]);
         assert_eq!(read.revision, None);
+        assert_eq!(read.release.as_deref(), Some("v1.2.0"));
     }
 
     #[test]
@@ -580,12 +670,25 @@ mod tests {
             plugins: vec![],
             source: Some(PathBuf::from("/nonexistent/vendetta")),
             revision: Some("abc".into()),
+            release: None,
         };
         assert!(
             checkout(&gone, &groups)
                 .unwrap_err()
                 .to_string()
                 .contains("is gone")
+        );
+        // A release's kit that is gone says how to install again.
+        let kit = InstallRecord {
+            release: Some("v1.2.0".into()),
+            revision: None,
+            ..gone
+        };
+        assert!(
+            checkout(&kit, &groups)
+                .unwrap_err()
+                .to_string()
+                .contains("vendetta.sh/install.sh")
         );
     }
 }

@@ -74,22 +74,20 @@ Another agent program is one more plugin:
 
 ## Install
 
-You need Linux or macOS and a [Rust toolchain](https://rustup.rs). tmux is optional, and
-the Linux build needs a few [development libraries](https://docs.vendetta.sh/start/install/).
+On Linux (x86_64, arm64) or a Mac with Apple silicon:
 
 ```sh
-git clone https://github.com/vendetta-corp/vendetta
-cd vendetta
-bash install.sh
+curl -fsSL https://vendetta.sh/install.sh | bash
 vendetta notify start   # the worker everything talks to
 vendetta tui            # the chooser
 ```
 
-`install.sh` asks which plugins to build (the app, Telegram, voice, and your terminal
-are picked; `--yes` takes those), puts the binaries in `~/.local/bin`, with `vt` as a
-short name for `vendetta`, and hooks up each agent program it finds without touching
-your other settings. Restart agents that were already running. Add a plugin later with
-`vendetta plugin install NAME`.
+It downloads the latest release and asks which plugins you want (the app, Telegram,
+voice, and your terminal are picked), puts the binaries in `~/.local/bin`, with `vt` as a
+short name for `vendetta`, and hooks up each agent program it finds without touching your
+other settings. Restart agents that were already running. Add a plugin later with
+`vendetta plugin install NAME`. To build from source instead, clone this repository and
+run `bash install.sh` ([what it needs](https://docs.vendetta.sh/start/install/#from-source)).
 
 Then [connect your phone or browser](https://docs.vendetta.sh/start/connect/) and
 [start your first agent](https://docs.vendetta.sh/start/first-agent/). The iPhone app is
