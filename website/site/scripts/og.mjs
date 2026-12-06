@@ -21,6 +21,7 @@ const pages = {
   privacy: "Privacy",
   licence: "Licence",
   changelog: "Changes",
+  plugins: "Plugins for Vendetta",
   404: "Remote control for the agents on your computer",
 };
 

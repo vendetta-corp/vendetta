@@ -2,6 +2,7 @@
 import type { APIRoute } from "astro";
 import { SITE_URL } from "../lib/site";
 import { usecases } from "../data/usecases";
+import { plugins } from "../lib/plugins";
 
 const paths = [
   "/",
@@ -11,6 +12,7 @@ const paths = [
   "/security",
   "/press",
   "/plugins",
+  ...plugins.map((plugin) => `/plugins/${plugin.slug}`),
   "/changelog",
   "/privacy",
   "/licence",
