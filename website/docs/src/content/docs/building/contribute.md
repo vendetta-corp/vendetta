@@ -13,7 +13,7 @@ You need Linux or macOS and a stable Rust toolchain. The rest depends on what yo
 | --- | --- |
 | Building on Linux | A C toolchain, pkg-config, clang, and the ALSA and PipeWire development files |
 | The web client | Bun, Rust's `wasm32-unknown-unknown` target, and `wasm-bindgen-cli` at the version `crates/kit/Cargo.toml` pins |
-| The HUD and the Hyprland dictation frontend | GTK 4.20+ and gtk4-layer-shell |
+| The HUD and the Hyprland dictation frontend | GTK 4.20+ and gtk4-layer-shell 1.3+ |
 | The terminal tests | tmux 3.3+ |
 
 Run every build and test through `tests/slot`, which every checkout on the host shares:

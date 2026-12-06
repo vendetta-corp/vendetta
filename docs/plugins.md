@@ -58,7 +58,7 @@ Removing a group leaves what it needs (`dictation` keeps `speech`), and is refus
 an installed group needs it: remove `voice-calls` before `app`. The core stays.
 
 Settings → Plugins in the apps lists them too, each with Install or Remove. On Linux,
-`hud` is built only when GTK 4 and gtk4-layer-shell are installed.
+`hud` installs only when GTK 4.20 and gtk4-layer-shell 1.3 or newer are installed.
 
 Two more programs in `plugins/` belong to dictation, and the worker does not supervise
 them: `vendetta-dictation-hyprland`, which the dictation plugin starts for each
