@@ -1,0 +1,11 @@
+{
+  "slug": "comments-follow-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/comments-follow-focus-dark.png",
+  "srcLight": "/media/comments-follow-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "Review threads on revision 2 of a change: one followed its line to where the code moved, one made on r1 is marked outdated",
+  "frame": "browser"
+}

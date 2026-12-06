@@ -1,0 +1,11 @@
+{
+  "slug": "voice-call-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/voice-call-focus-dark.png",
+  "srcLight": "/media/voice-call-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "A voice call about the Engineering lead's work: it listens, and the working line above shows what the agent is doing",
+  "frame": "browser"
+}

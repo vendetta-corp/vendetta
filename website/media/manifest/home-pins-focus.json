@@ -1,0 +1,11 @@
+{
+  "slug": "home-pins-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/home-pins-focus-dark.png",
+  "srcLight": "/media/home-pins-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "Settings, Home Screen: the pages and apps pinned to open full screen as their own web apps",
+  "frame": "browser"
+}

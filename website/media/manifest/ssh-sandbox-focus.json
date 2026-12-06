@@ -1,0 +1,11 @@
+{
+  "slug": "ssh-sandbox-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/ssh-sandbox-focus-dark.png",
+  "srcLight": "/media/ssh-sandbox-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "A new sandbox project made on another host: Runs on lab, one of the hosts in the config",
+  "frame": "browser"
+}

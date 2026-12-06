@@ -1,0 +1,11 @@
+{
+  "slug": "unanswerable-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/unanswerable-focus-dark.png",
+  "srcLight": "/media/unanswerable-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "A question that can no longer be answered: its buttons are gone and the card says the agent restarted; nothing was sent",
+  "frame": "browser"
+}
