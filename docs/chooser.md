@@ -404,13 +404,39 @@ letter's case is its Shift, and Mod is Ctrl. Moving through a chat acts only out
 message box, so Ctrl+U still edits there. A key another chat action takes is refused, and
 so is 1–9.
 
-| Action | Moves | Default |
+| Action | Does | Default |
 |---|---|---|
-| `scrollUp`, `scrollDown` | a page | PageUp, PageDown |
-| `halfPageUp`, `halfPageDown` | half a page | none |
-| `lineUp`, `lineDown` | a line | none |
-| `top`, `bottom` | to the oldest or newest message | Home, End |
-| `selectPrevious`, `selectNext` | to the previous or next message | Up and k, Down and j |
+| `overview`, `tasks`, `calendar`, `schedules`, `sharing`, `settings` | Go to that screen | o, t, c, r, e, s |
+| `master`, `chats`, `history` | Go to the Master, Chats, History | m, l, h |
+| `tree`, `projects` | The Tree or Projects layout | u, p |
+| `goToPage` | A plugin page: then its letter | g |
+| `back` | Back | Backspace, Alt+Left |
+| `searchChats` | Search chats | / |
+| `switcher` | Jump to a chat by name | Ctrl+k |
+| `toggleView` | Switcher or Chats | Ctrl+g |
+| `newAgent`, `selectAgents` | New agent / select agents | n, x |
+| `talkToMaster` | Talk to Master | v |
+| `markAllRead`, `markRead` | Mark every chat / this chat as read | R, Alt+r |
+| `nextChat`, `previousChat` | The next / previous chat | Alt+Down and J, Alt+Up and K |
+| `nextWaiting`, `previousWaiting` | The next / previous chat needing you | Alt+Shift+Down and Tab, Alt+Shift+Up and Shift+Tab |
+| `focusComposer` | The message box | Enter |
+| `sendDraft` | Send the draft from outside the box | Shift+Enter, Ctrl+s |
+| `closeChat` | Close the chat | Esc |
+| `chatActions` | The chat's actions | Alt+. |
+| `openPane` | The chat's terminal pane | Ctrl+o |
+| `stop` | Stop the agent; again, force stop | Ctrl+x |
+| `queue` | The chat's queue | Q |
+| `reply` | Reply to the selected message | y |
+| `messageActions`, `copyMessage` | The message's actions / copy it | ., C |
+| `findInChat` | Find in this chat | f |
+| `attachFile`, `pasteImage` | Attach a file / the clipboard's image or files | Ctrl+f, Ctrl+v |
+| `retryHistory` | Load again what failed | Ctrl+r |
+| `selectPrevious`, `selectNext` | The previous / next message | Up and k, Down and j |
+| `scrollUp`, `scrollDown` | Scroll a page | PageUp, PageDown |
+| `halfPageUp`, `halfPageDown` | Scroll half a page | none |
+| `lineUp`, `lineDown` | Scroll a line | none |
+| `top`, `bottom` | The oldest / newest message | Home, End |
+| `cheatSheet` | The keys | ? |
 
 ```toml
 [tui.keys.chat]
