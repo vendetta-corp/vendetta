@@ -1453,7 +1453,9 @@ theirs. A sandbox calls out to no worker, and no person calls another.
 The far worker runs only a method whose `remote` names the caller, `host` or `admin`
 (`service_refused` otherwise), as its own call: `caller` is `{kind: "worker", on_behalf:
 "host"}` or `{…, on_behalf: "admin"}`. `deadline_ms`, 10 000 when none, bounds it there
-as any call; the link waits 5 s longer. `args` are at most 23 MiB. A call is written
+as any call; the link waits 5 s longer. A sandbox the worker has not looked at yet, or
+whose link has not said hello yet, as right after the worker starts, is waited for up to
+half the deadline first, and the far worker gets what is left. `args` are at most 23 MiB. A call is written
 once and never resent: when a link ends after it, the caller gets `service_uncertain` (it
 may have run) and the far worker cancels it. Other errors: `sandbox_unknown`,
 `person_unknown`, `sandbox_unreachable`, `peer_unreachable`, and the far side's own.

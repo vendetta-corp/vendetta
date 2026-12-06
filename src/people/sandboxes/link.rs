@@ -363,6 +363,9 @@ impl Known {
 pub struct Link {
     pub sandbox: Sandbox,
     known: Mutex<Known>,
+    /// Whether the host has read its state once: before that, `known` is
+    /// only where it starts.
+    read: AtomicBool,
     conn: Mutex<Option<Arc<Conn>>>,
     /// When the reporter may be started again, after one ended.
     retry: Mutex<Backoff>,
@@ -430,6 +433,7 @@ impl Link {
                 error: None,
                 image: String::new(),
             }),
+            read: AtomicBool::new(false),
             conn: Mutex::new(None),
             retry: Mutex::default(),
             snapshot: Mutex::default(),
@@ -685,6 +689,9 @@ impl Link {
         let name = &self.sandbox.name;
         match known.state {
             Some(SandboxState::Stopped) => bail!("sandbox_stopped: {name} is stopped"),
+            None if !self.read.load(Ordering::Acquire) => {
+                bail!("sandbox_unreachable: {name}'s state is not read yet")
+            }
             None => {
                 bail!(
                     "sandbox_stopped: {name} was never finished: finish creating it, or remove it"
@@ -703,6 +710,25 @@ impl Link {
                 "sandbox_updating: {name} is being updated onto Vendetta's new image; \
                  try again once it runs"
             ),
+        }
+    }
+
+    /// Whether its state is still being learned: the host has not read it
+    /// yet, or its new link has not said hello.
+    fn settling(&self) -> bool {
+        !self.read.load(Ordering::Acquire)
+            || self.conn.lock().unwrap().as_ref().is_some_and(|conn| {
+                !conn.closed.load(Ordering::Acquire) && conn.hello.lock().unwrap().is_none()
+            })
+    }
+
+    /// Waits up to `timeout` while its state is still being learned, as
+    /// right after the worker starts, so a call then meets the sandbox as it
+    /// is rather than as nothing read yet.
+    pub fn settle(&self, timeout: Duration) {
+        let deadline = Instant::now() + timeout;
+        while self.settling() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(50));
         }
     }
 
@@ -775,6 +801,7 @@ impl Link {
             *current = known;
             changed
         };
+        self.read.store(true, Ordering::Release);
         if changed {
             links.publish_all(&[Event::Sandboxes, Event::Agents, Event::History]);
         }
@@ -1297,6 +1324,10 @@ pub fn start(config: Option<PathBuf>, publish: Publish) -> Arc<Links> {
     if LINKS.set(links.clone()).is_err() {
         return LINKS.get().cloned().unwrap();
     }
+    // Linked before plugins start, so a call to every sandbox finds each.
+    if let Ok(settings) = links.settings() {
+        links.table(&settings);
+    }
     let supervisor = links.clone();
     thread::Builder::new()
         .name("sandboxes".into())
@@ -1338,6 +1369,28 @@ impl Links {
 
     pub fn settings(&self) -> Result<Settings> {
         super::settings(self.config.clone())
+    }
+
+    /// Links each configured sandbox, and lets go of the rest: the
+    /// configured sandboxes.
+    fn table(&self, settings: &Settings) -> Vec<Sandbox> {
+        let configured = super::configured(settings, &vendetta_protocol::state_directory());
+        let mut links = self.links.lock().unwrap();
+        links.retain(|name, link| {
+            let keep = configured
+                .iter()
+                .any(|sandbox| sandbox.name == *name && *sandbox == link.sandbox);
+            if !keep {
+                link.drop_conn();
+            }
+            keep
+        });
+        for sandbox in &configured {
+            links
+                .entry(sandbox.name.clone())
+                .or_insert_with(|| Arc::new(Link::new(sandbox.clone())));
+        }
+        configured
     }
 
     fn supervise(self: Arc<Self>) {
@@ -1408,29 +1461,11 @@ impl Links {
     }
 
     fn poll(self: &Arc<Self>, settings: &Settings) {
-        let state = vendetta_protocol::state_directory();
-        let instance = super::instance(&state);
-        let configured = super::configured(settings, &state);
-        {
-            let mut links = self.links.lock().unwrap();
-            links.retain(|name, link| {
-                let keep = configured
-                    .iter()
-                    .any(|sandbox| sandbox.name == *name && *sandbox == link.sandbox);
-                if !keep {
-                    link.drop_conn();
-                }
-                keep
-            });
-            for sandbox in &configured {
-                links
-                    .entry(sandbox.name.clone())
-                    .or_insert_with(|| Arc::new(Link::new(sandbox.clone())));
-            }
-        }
+        let configured = self.table(settings);
         if configured.is_empty() {
             return;
         }
+        let instance = super::instance(&vendetta_protocol::state_directory());
         // Instructions changed in the config reach each made sandbox's next sessions.
         for sandbox in configured
             .iter()
@@ -1760,6 +1795,54 @@ for line in sys.stdin:
         }
         // A hello alone is no working link: the wait keeps doubling.
         assert_eq!(waits, [2, 4, 8]);
+    }
+
+    #[test]
+    fn a_sandbox_not_read_yet_is_waited_for_and_never_called_unfinished() {
+        let links = Arc::new(Links {
+            links: Mutex::default(),
+            publish: Box::new(|_| {}),
+            config: None,
+        });
+        let link = Arc::new(Link::new(sandbox("m")));
+        let error = link
+            .call("x", json!({}), Duration::from_secs(1))
+            .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("sandbox_unreachable: m's state is not read yet"),
+            "{error:#}"
+        );
+        // The worker's first look comes while a call waits: the call meets it.
+        let (reader, writer) = (link.clone(), link.clone());
+        let looked = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(200));
+            writer.set(
+                &links,
+                Known {
+                    state: Some(SandboxState::Stopped),
+                    error: None,
+                    image: String::new(),
+                },
+            );
+        });
+        let started = Instant::now();
+        reader.settle(Duration::from_secs(5));
+        assert!(started.elapsed() < Duration::from_secs(4));
+        looked.join().unwrap();
+        let error = link
+            .call("x", json!({}), Duration::from_secs(1))
+            .unwrap_err();
+        assert!(format!("{error:#}").contains("m is stopped"), "{error:#}");
+        // Once read, an absent container is unfinished, and nothing waits.
+        let made = Arc::new(Link::new(sandbox("n")));
+        made.read.store(true, Ordering::Release);
+        let started = Instant::now();
+        made.settle(Duration::from_secs(5));
+        assert!(started.elapsed() < Duration::from_secs(1));
+        let error = made
+            .call("x", json!({}), Duration::from_secs(1))
+            .unwrap_err();
+        assert!(format!("{error:#}").contains("never finished"), "{error:#}");
     }
 
     /// A reporter that never reads or writes.
