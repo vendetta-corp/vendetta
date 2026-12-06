@@ -8,6 +8,7 @@
 #   replace.txt   --replace-text rules for file contents
 #   messages.txt  --replace-message rules for commit messages
 #   strip.txt     blob IDs to drop (--strip-blobs-with-ids)
+#   paths.txt     optional; paths left out of every commit (--invert-paths --paths-from-file)
 #   gate.txt      extended regexes, one per line, that must not appear in what is published
 #   gitleaks.toml gitleaks config for the new commits
 #   last          "<private commit> <public commit>" of the last publish
@@ -53,7 +54,9 @@ git clone -q --no-local --single-branch --branch "$ref" "$source_repo" "$work" 2
   || git clone -q --no-local "$source_repo" "$work"
 git -C "$work" checkout -q -B main "origin/$ref"
 private=$(git -C "$work" rev-parse HEAD)
-if ! log=$(git -C "$work" filter-repo --force \
+drop=()
+[ ! -s "$state/paths.txt" ] || drop=(--invert-paths --paths-from-file "$state/paths.txt")
+if ! log=$(git -C "$work" filter-repo --force "${drop[@]}" \
   --replace-text "$state/replace.txt" --replace-message "$state/messages.txt" \
   --strip-blobs-with-ids "$state/strip.txt" 2>&1); then
   echo "$log" >&2
