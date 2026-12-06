@@ -324,6 +324,9 @@ enum Operation {
     Withdraw {
         prompt: String,
     },
+    /// The Mod's posts are refused until Claude loads its organization policy:
+    /// told by a process the Mod starts (`bridge-note`), which is not refused.
+    PolicyWait,
 }
 struct Pending {
     id: String,
@@ -396,7 +399,13 @@ struct Host {
     /// even when the Mod does not name it, as a reloaded Mod knows nothing of
     /// the turn that started it.
     shells: Vec<String>,
+    /// Since when the Mod waits on Claude's organization policy, which refuses
+    /// its posts until it loads; ends at the Mod's next state (#255).
+    policy_wait: Option<Instant>,
 }
+
+/// How long the wait is told, at most: Claude retries the fetch for less.
+const POLICY_WAIT_FOR: Duration = Duration::from_secs(120);
 
 /// The background shells Claude runs for the session `root`, by task id: its
 /// child processes whose output goes to `tasks/<id>.output`, as Claude names it.
@@ -1134,6 +1143,10 @@ impl Host {
             .map(|_| vendetta_protocol::AuthFailed {
                 login_renewed: login_renewed(&self.identity.process_start),
             });
+        let waiting = state == State::Unknown
+            && self
+                .policy_wait
+                .is_some_and(|since| since.elapsed() < POLICY_WAIT_FOR);
         let detail = native::detail(
             ID,
             match state {
@@ -1195,6 +1208,7 @@ impl Host {
             limit_resets_ms,
             auth_failed,
             background_since_ms: None,
+            policy_wait: waiting,
         };
         // As shown: a stale record's last state never lets an idle stop through
         // while background work runs.
@@ -1254,6 +1268,8 @@ impl Host {
         }
         match path {
             "/state" => {
+                // The Mod reached this helper: the policy has loaded.
+                self.policy_wait = None;
                 let mut snapshot = Snapshot::read(bytes)?;
                 ensure!(
                     snapshot.v == 1
@@ -1396,6 +1412,9 @@ impl Host {
             EXTERNAL_LIMIT,
         )?;
         let request: External = serde_json::from_slice(&bytes)?;
+        if matches!(request.op, Operation::PolicyWait) {
+            return self.policy_waits(request, stream);
+        }
         let mut response = self.response();
         let result = self.operation(request, &mut response);
         match result {
@@ -1439,12 +1458,31 @@ impl Host {
         }
         Ok(())
     }
+    /// The Mod's note that Claude refuses its posts until its policy loads, from
+    /// a process it started: a child of this helper's Claude, never another's.
+    fn policy_waits(&mut self, request: External, mut stream: UnixStream) -> Result<()> {
+        ensure!(
+            request.v == 1 && request.identity == self.identity,
+            "Stale interactive identity"
+        );
+        ensure!(
+            parent(peer(&stream)?.0)? == self.identity.pid,
+            "Policy note from another process"
+        );
+        // Each note holds the wait a while longer; a new one shows at once.
+        if self.policy_wait.replace(Instant::now()).is_none() {
+            self.persist()?;
+        }
+        respond_external(&mut stream, &json!({"v": 1, "ok": true}));
+        Ok(())
+    }
     fn operation(&self, request: External, response: &mut Value) -> Result<Option<Value>> {
         ensure!(
             request.v == 1 && request.identity == self.identity,
             "Stale interactive identity"
         );
         match request.op {
+            Operation::PolicyWait => bail!("Invalid external route"),
             Operation::Inspect => {
                 response["deliveries"] = json!(
                     self.deliveries
@@ -1731,6 +1769,51 @@ fn wake_deadline(host: &Host, health: Instant) -> Instant {
     deadline
 }
 
+/// `bridge-note`: the Mod tells its helper that Claude refuses its posts until
+/// the organization policy loads. Started by the Mod, as `bridge` is, it says so
+/// on the helper's external socket, which Claude's policy does not gate.
+pub(crate) fn note() -> Result<()> {
+    #[derive(Deserialize)]
+    struct Note {
+        v: u8,
+        session_id: String,
+    }
+    let root = parent(std::process::id())?;
+    let start = vendetta_protocol::process::process_start(root);
+    verify_self(root, &start)?;
+    let mut stdin = std::io::stdin().lock();
+    let bytes = read_line(
+        &mut DeadlineReader {
+            reader: &mut stdin,
+            deadline: Instant::now() + Duration::from_secs(3),
+        },
+        4 * 1024,
+    )?;
+    let note: Note =
+        serde_json::from_slice(&bytes).map_err(|_| anyhow::anyhow!("Invalid bridge note"))?;
+    ensure!(
+        note.v == 1 && valid_session(&note.session_id),
+        "Invalid bridge note"
+    );
+    let socket = native::directory()?.join(format!("claude-{root}-{start}.sock"));
+    let mut stream = UnixStream::connect(socket)?;
+    stream.set_read_timeout(Some(IO_TIME))?;
+    stream.set_write_timeout(Some(IO_TIME))?;
+    let request = json!({"v": 1, "op": "policy_wait", "identity": {
+        "provider": ID, "pid": root, "process_start": start, "session_id": note.session_id}});
+    stream.write_all(format!("{request}\n").as_bytes())?;
+    let answer = read_line(
+        &mut std::io::BufReader::new(DeadlineReader {
+            reader: &mut stream,
+            deadline: Instant::now() + IO_TIME,
+        }),
+        4 * 1024,
+    )?;
+    let answer: Value = serde_json::from_slice(&answer)?;
+    ensure!(answer["ok"] == true, "The helper refused the note");
+    Ok(())
+}
+
 pub(crate) fn run() -> Result<()> {
     let root = parent(std::process::id())?;
     let start = vendetta_protocol::process::process_start(root);
@@ -1795,6 +1878,7 @@ pub(crate) fn run() -> Result<()> {
         deliveries: VecDeque::new(),
         serving: HashMap::new(),
         shells: Vec::new(),
+        policy_wait: None,
     };
     let earlier = earlier_records(&hooks, ID, root, &start, &host.hook);
     host.observed = carried(&earlier, root, &start);

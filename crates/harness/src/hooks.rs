@@ -95,6 +95,7 @@ pub fn observe(plugin: &dyn Plugin, raw: &[u8]) -> Result<Option<HookRecord>> {
         limit_resets_ms: None,
         auth_failed: None,
         background_since_ms: None,
+        policy_wait: false,
     }))
 }
 

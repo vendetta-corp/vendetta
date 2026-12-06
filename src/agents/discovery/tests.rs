@@ -395,3 +395,22 @@ fn a_limited_agent_says_when_its_limit_resets_and_reads_idle_once_it_has() {
     );
     assert_eq!(running.limit_resets_ms, None);
 }
+
+#[test]
+fn an_unknown_agent_waiting_on_claudes_policy_says_so() {
+    let record = |state: &str, wait: bool| -> vendetta_harness::status::HookRecord {
+        serde_json::from_value(serde_json::json!({
+            "provider": "claude", "pid": 1, "process_start": "1", "session_id": "s",
+            "state": state, "detail": format!("claude-native-{state}"), "updated_ms": 0,
+            "policy_wait": wait,
+        }))
+        .unwrap()
+    };
+    assert_eq!(hook_detail(&record("unknown", true)), POLICY_WAIT);
+    assert_eq!(
+        hook_detail(&record("unknown", false)),
+        "claude-native-unknown"
+    );
+    // Only while unknown: a state the Mod reported stands.
+    assert_eq!(hook_detail(&record("idle", true)), "claude-native-idle");
+}
