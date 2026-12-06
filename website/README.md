@@ -110,7 +110,6 @@ cd ../docs && bun run build && ../site/node_modules/.bin/wrangler pages deploy d
 ```
 
 The docs build syncs pages from the repository's `docs/`; commit the synced changes it makes.
-The waitlist KV namespace `WAITLIST` (`fbe9e2743f49456f9623827a1e06ff98`) is bound in
-`site/wrangler.toml`. DNS for vendetta.sh is on Cloudflare: `@` and `www` are CNAMEs to
+DNS for vendetta.sh is on Cloudflare: `@` and `www` are CNAMEs to
 `vendetta-site.pages.dev`, `docs` to `vendetta-docs-93c.pages.dev`, and a redirect rule
 sends www to the apex.
