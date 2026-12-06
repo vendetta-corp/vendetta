@@ -95,11 +95,63 @@ fn install_sandbox_skills(config: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Claude's folder: `CLAUDE_CONFIG_DIR`, else `~/.claude`.
+fn claude_folder() -> Result<PathBuf> {
+    Ok(
+        match std::env::var_os("CLAUDE_CONFIG_DIR").filter(|value| !value.is_empty()) {
+            Some(path) => PathBuf::from(path),
+            None => {
+                PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?).join(".claude")
+            }
+        },
+    )
+}
+
+/// Takes the Mod out of Claude's folder, and any observer hook an older install left in
+/// its settings. Claude's other plugins, hooks, and settings stay.
+pub(crate) fn uninstall() -> Result<()> {
+    let removed = uninstall_from(&claude_folder()?)?;
+    if removed.is_empty() {
+        println!("Vendetta's Claude integration is not installed.");
+    }
+    for path in removed {
+        println!("Removed {}.", path.display());
+    }
+    Ok(())
+}
+
+pub(super) fn uninstall_from(config: &Path) -> Result<Vec<PathBuf>> {
+    let mut removed = Vec::new();
+    let destination = config.join("skills/vendetta");
+    let manifest = destination.join(".claude-plugin/plugin.json");
+    if manifest.exists() {
+        let current: Value = serde_json::from_slice(&fs::read(&manifest)?)?;
+        ensure!(
+            current["name"] == "vendetta",
+            "Refusing to remove an unrelated Claude plugin at {}",
+            destination.display()
+        );
+        fs::remove_dir_all(&destination)?;
+        removed.push(destination);
+    }
+    let settings_path = config.join("settings.json");
+    if let Ok(raw) = fs::read_to_string(&settings_path) {
+        let mut parsed: Value =
+            serde_json::from_str(&raw).context("Claude settings must contain strict JSON")?;
+        if remove_observers(&mut parsed)? {
+            vendetta_harness::install_extension_file(
+                &settings_path,
+                &format!("{}\n", serde_json::to_string_pretty(&parsed)?),
+                None,
+            )?;
+            removed.push(settings_path);
+        }
+    }
+    Ok(removed)
+}
+
 pub(crate) fn install() -> Result<()> {
-    let config = match std::env::var_os("CLAUDE_CONFIG_DIR").filter(|value| !value.is_empty()) {
-        Some(path) => PathBuf::from(path),
-        None => PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?).join(".claude"),
-    };
+    let config = claude_folder()?;
     let destination = install_into(Path::new("claude"), &config, &std::env::current_exe()?)?;
     if std::env::var_os("VENDETTA_SANDBOX").is_some() {
         install_sandbox_skills(&config)?;
@@ -218,6 +270,48 @@ fn remove_observers(settings: &mut Value) -> Result<bool> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn uninstall_takes_out_the_mod_and_its_observers_and_keeps_the_rest() {
+        let config = tempfile::tempdir().unwrap();
+        let mod_folder = config.path().join("skills/vendetta/.claude-plugin");
+        fs::create_dir_all(&mod_folder).unwrap();
+        fs::write(mod_folder.join("plugin.json"), r#"{"name": "vendetta"}"#).unwrap();
+        let other = config.path().join("skills/other");
+        fs::create_dir_all(&other).unwrap();
+        let theirs = json!({"type": "command", "command": "echo theirs"});
+        let ours = json!({"type": "command", "command": "'/home/me/.local/bin/vendetta' hook --provider claude >/dev/null 2>&1 || true"});
+        fs::write(
+            config.path().join("settings.json"),
+            json!({"model": "x", "hooks": {"Stop": [{"hooks": [theirs, ours]}]}}).to_string(),
+        )
+        .unwrap();
+        let removed = uninstall_from(config.path()).unwrap();
+        assert_eq!(removed.len(), 2, "{removed:?}");
+        assert!(!config.path().join("skills/vendetta").exists());
+        assert!(other.exists());
+        let settings: Value =
+            serde_json::from_slice(&fs::read(config.path().join("settings.json")).unwrap())
+                .unwrap();
+        assert_eq!(settings["model"], "x");
+        assert_eq!(settings["hooks"]["Stop"][0]["hooks"], json!([theirs]));
+        // Again: nothing is left to take out.
+        assert!(uninstall_from(config.path()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn uninstall_refuses_a_plugin_of_the_name_that_is_not_ours() {
+        let config = tempfile::tempdir().unwrap();
+        let mod_folder = config.path().join("skills/vendetta/.claude-plugin");
+        fs::create_dir_all(&mod_folder).unwrap();
+        fs::write(
+            mod_folder.join("plugin.json"),
+            r#"{"name": "someone-else"}"#,
+        )
+        .unwrap();
+        assert!(uninstall_from(config.path()).is_err());
+        assert!(mod_folder.exists());
+    }
 
     #[test]
     fn the_sandbox_images_claude_loads_the_mod() {

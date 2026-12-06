@@ -1,6 +1,6 @@
 ---
 title: "Install"
-description: "Vendetta runs on Linux, and on macOS 13 or newer."
+description: "Vendetta runs on Linux (x8664 and arm64) and on macOS 13 or newer (Apple silicon)."
 lastUpdated: 2026-12-06
 lead: false
 ---
@@ -9,20 +9,36 @@ lead: false
 
 ## Requirements
 
-Vendetta runs on Linux, and on macOS 13 or newer. It builds with a stable Rust
-toolchain. The rest depends on what you use:
+Vendetta runs on Linux (x86_64 and arm64) and on macOS 13 or newer (Apple silicon). The
+rest depends on how you install and the plugins you pick:
 
 | For | You need |
 | --- | --- |
-| Building on Linux | A C toolchain, pkg-config, clang, and the ALSA and PipeWire development files (dictation links them) |
+| Installing a release | curl and tar; on Linux, glibc 2.36 or newer (Debian 12, Ubuntu 23.04, or newer) |
+| Dictation and speech, on Linux | ALSA and PipeWire: their libraries for a release, their development files from source |
 | tmux panes, previews, and managed agents | tmux 3.3+; 3.5+ for `extended-keys-format`. Tested with 3.5a and 3.8. On macOS, tmux from Homebrew |
-| The web client | [Bun](https://bun.sh), Rust's `wasm32-unknown-unknown` target, and `wasm-bindgen-cli` at the version `crates/kit/Cargo.toml` pins, at install time; binaryen's `wasm-opt` makes it smaller |
-| The Hyprland HUD and dictation frontend | GTK 4.20+ and gtk4-layer-shell |
+| Building from source | A stable Rust toolchain; on Linux, a C toolchain, pkg-config, and clang |
+| The web client, from source | [Bun](https://bun.sh), Rust's `wasm32-unknown-unknown` target, and `wasm-bindgen-cli` at the version `crates/kit/Cargo.toml` pins, at install time; binaryen's `wasm-opt` makes it smaller. A release has it built |
+| The Hyprland HUD and dictation frontend | From source: GTK 4.20+ and gtk4-layer-shell |
 | Icons | A Nerd Font, optional; every glyph has a text fallback |
 
 ## Install
 
-Clone the repository and run its install script:
+Install the latest release:
+
+```sh
+curl -fsSL https://vendetta.sh/install.sh | bash
+```
+
+It downloads the release's kit, checks it against the release's `SHA256SUMS`, keeps it in
+`~/.local/share/vendetta/kit`, and runs its `install.sh`, which asks which plugins to
+download. Arguments after `bash -s --` go to `install.sh`
+(`curl -fsSL https://vendetta.sh/install.sh | bash -s -- --plugins app,tmux --yes`), and
+`VENDETTA_VERSION=v0.1.0` installs another release. Run it again to update.
+
+### From source
+
+Clone the repository and run its install script, which builds what you pick:
 
 ```sh
 git clone https://github.com/vendetta-corp/vendetta
@@ -30,17 +46,53 @@ cd vendetta
 bash install.sh
 ```
 
-`install.sh` builds everything and:
+The Hyprland HUD and dictation frontend come only this way.
 
-- puts every binary in `integrations/binaries.txt` into `~/.local/bin`, with `vt` as a
-  short name for `vendetta`; `vendetta-hud` too on macOS and on Linux with GTK layer
-  shell, and `vendetta-dictation-hyprland` on the latter;
+### Choose plugins
+
+At a terminal, `install.sh` lists the plugins, with these on:
+
+- **app**: the iPhone and web apps
+- **telegram**
+- **tui**: the chooser
+- **overview**: the apps' Overview
+- **speech**: voice notes and reading replies aloud
+- **dictation**, with its hotkey
+- **tmux**, when tmux is installed, and **kitty**, when you run the installer in Kitty
+
+Press Enter to install those, or type names or numbers to switch some first. The rest
+(Discord, the HUD, voice calls, sandboxes and people, Tailscale, GitHub, forges, Proton
+Pass, ntfy, webhooks, Personal Hub) stay off until you pick them. A group that needs
+another adds it and says so. The core always comes: the worker, every agent harness,
+desktop alerts, scopes, changes, the marketplace, and resources.
+
+```sh
+bash install.sh --yes                       # the defaults, without asking
+bash install.sh --plugins app,discord,tmux  # exactly these
+bash install.sh --all                       # every plugin
+```
+
+A rerun starts from your last choice, kept in `~/.config/vendetta/install.toml`, and
+removes the binaries of groups you drop; their settings stay in your config. Add or
+remove one later with `vendetta plugin install NAME` and `vendetta plugin remove NAME`
+([Plugins](/running/plugins/#plugins-that-ship-with-vendetta)): on a release install it is
+downloaded from the same release; from source, built from the same checkout while it is
+at the commit Vendetta was built from.
+
+### What it does
+
+`install.sh` builds the core and the plugins you chose, then:
+
+- puts their binaries into `~/.local/bin`, with `vt` as a short name for `vendetta`;
+  `vendetta-hud` only on macOS and on Linux with GTK layer shell, and
+  `vendetta-dictation-hyprland` only on the latter;
 - creates `~/.config/vendetta/config.toml`, `master-prompt.md`, and `manager-prompt.md`
   when they are absent;
 - installs each provider's integration, keeping your settings and backing up any provider
   file it replaces; a provider that is missing or too old is skipped with a note;
-- builds the web client when Bun and `wasm-bindgen` are installed, and installs the
-  official [apps](/using/marketplace/);
+- builds the web client with the app plugin, when Bun and `wasm-bindgen` are installed
+  (otherwise it says what to install at the end), and installs the official
+  [apps](/using/marketplace/);
 - installs the `vendetta`, `vendetta-pages`, and `vendetta-alerts` agent skills into
   `~/.agents/skills`, linked from `~/.claude/skills` and `~/.codex/skills` when those exist;
 - runs the scheduler at login: a systemd user service on Linux, a launchd agent on macOS,
@@ -53,8 +105,9 @@ The skills tell an agent what reaches you away from the terminal: images, questi
 voice and quoted messages, pages, alerts, timers, and follow-ups it schedules. Claude's
 Mod and the omp extension point each root session at the `vendetta` skill.
 
-Put `~/.local/bin` on your `PATH`, then start the worker. The chooser, the apps, and
-every plugin get their agents from it:
+Put `~/.local/bin` on your `PATH`. On Linux, the installer offers to run the worker as
+its systemd user unit, now and at each login; the chooser, the apps, and every plugin
+get their agents from it. Otherwise, start it yourself:
 
 ```sh
 vendetta notify start
@@ -88,9 +141,13 @@ unknown and it takes no remote input. Codex falls back to its rollout files.
 - **Gemini** has no cancel or error hook: an interrupted Gemini keeps its last state
   until its next event.
 
+`vendetta uninstall NAME` takes one out again: its hooks, extension, or Mod. The
+provider's other hooks and settings stay.
+
 ## Upgrading
 
-Rerun `install.sh`. It restarts the scheduler, and on macOS the worker. Then:
+Rerun the install command, or from source `install.sh` after a `git pull`. It restarts the
+scheduler, and on macOS the worker. Then:
 
 - on Linux, restart the worker;
 - restart omp and OpenCode agents to load their new integrations; Claude Code reloads
@@ -99,6 +156,23 @@ Rerun `install.sh`. It restarts the scheduler, and on macOS the worker. Then:
 
 Gemini's hooks use the new binary on their next event. To update other hosts from this
 one, see [Upgrade](https://docs.vendetta.sh/running/upgrade/).
+
+## Uninstalling
+
+Remove one plugin group with `vendetta plugin remove NAME` (or `vendetta plugin uninstall
+NAME`): its binaries and data go, its settings stay. Remove Vendetta with the
+`install.sh` you installed with, the release's kit or your checkout's:
+
+```sh
+bash ~/.local/share/vendetta/kit/install.sh --uninstall   # asks first; --yes doesn't
+bash install.sh --uninstall --purge                       # from a checkout; also deletes your config, chats, and state
+```
+
+It stops the worker and scheduler, removes their services, the `vendetta://` handler, the
+skills, every binary, the web client, and each provider's integration, leaving the
+provider's other hooks and settings. Without `--purge`, `~/.config/vendetta`,
+`~/.local/share/vendetta`, and `~/.local/state/vendetta` stay, so a later install picks up
+your config and chats. Agents that are running keep running until you stop them.
 
 ## macOS
 

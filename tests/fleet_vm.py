@@ -483,7 +483,7 @@ credentials = "{home / 'no-credentials.json'}"
         started = time.monotonic()
         # The cargo target outlives the VM through CARGO_TARGET_DIR, as an owner's may be set:
         # install.sh installs from where cargo built.
-        installed = vm.ssh(f'cd ~/vendetta && {path} CARGO_TARGET_DIR=/cache/owner/target bash install.sh',
+        installed = vm.ssh(f'cd ~/vendetta && {path} CARGO_TARGET_DIR=/cache/owner/target bash install.sh --all',
                            timeout=BUILD_S, check=False)
         (scratch / 'install.log').write_text(installed.stdout + installed.stderr)
         assert installed.returncode == 0, f'install.sh failed:\n{installed.stdout[-3000:]}\n{installed.stderr[-5000:]}'
@@ -663,6 +663,31 @@ EOF''')
         assert done.returncode == 0, f'agent create after reinstall failed:\n{done.stdout}\n{done.stderr}'
         answered(key_of(json.loads(done.stdout)), 'VM-PONG-reinstalled')
         print('PASS the Mod removed with rm -rf ~/.claude/skills/vendetta, reinstalled, and a new agent answers')
+
+        # Uninstall: Vendetta's pieces go, the owner's own hooks and config stay; --purge takes the rest.
+        vm.ssh('''python3 - <<'EOF'
+import json, pathlib
+path = pathlib.Path.home() / '.codex/hooks.json'
+value = json.loads(path.read_text())
+value['hooks'].setdefault('Stop', []).append({'hooks': [{'type': 'command', 'command': 'echo owners-own'}]})
+path.write_text(json.dumps(value))
+EOF''')
+        removed = vm.ssh('cd ~/vendetta && bash install.sh --uninstall --yes', check=False, timeout=180)
+        assert removed.returncode == 0, f'install.sh --uninstall failed:\n{removed.stdout}\n{removed.stderr}'
+        left = vm.ssh('ls ~/.local/bin | grep ^vendetta; ls ~/.config/systemd/user | grep ^vendetta; '
+                      'ls -d ~/.claude/skills/vendetta ~/.agents/skills/vendetta* ~/.omp/agent/extensions/vendetta.ts '
+                      '~/.config/opencode/plugins/vendetta.ts ~/.local/share/applications/vendetta-open.desktop '
+                      '~/.config/vendetta/install.toml 2>/dev/null; true').stdout.split()
+        assert not left, f'install.sh --uninstall left {left}\n{removed.stdout}'
+        hooks = vm.ssh('cat ~/.codex/hooks.json').stdout
+        assert 'owners-own' in hooks and "' hook" not in hooks, hooks
+        active = vm.ssh('systemctl --user is-active vendetta-notify.service', check=False).stdout.strip()
+        assert active != 'active', active
+        vm.ssh('test -f ~/.config/vendetta/config.toml && test -d ~/.local/state/vendetta')
+        purged = vm.ssh('cd ~/vendetta && bash install.sh --uninstall --purge --yes', check=False, timeout=120)
+        assert purged.returncode == 0, f'install.sh --uninstall --purge failed:\n{purged.stdout}\n{purged.stderr}'
+        vm.ssh('! test -e ~/.config/vendetta && ! test -e ~/.local/state/vendetta && ! test -e ~/.local/share/vendetta')
+        print('PASS install.sh --uninstall takes out Vendetta and keeps the owner\'s hooks and config; --purge the rest')
 
         refusals = shim_log()
         assert not refusals, f'GNU-only calls the macOS shim refused:\n{refusals}'

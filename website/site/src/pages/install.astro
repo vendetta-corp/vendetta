@@ -2,15 +2,13 @@
 import Base from "../layouts/Base.astro";
 import Path from "../components/Path.astro";
 import Section from "../components/Section.astro";
-import { TESTFLIGHT_URL, SOURCE_URL, docs } from "../lib/site";
+import Code from "../components/Code.astro";
+import { TESTFLIGHT_URL, SOURCE_URL, INSTALL_SCRIPT, docs } from "../lib/site";
 
 const needs: [string, string][] = [
-  ["A computer", "Linux, or macOS 13 or newer. It should stay on while you're away."],
-  ["Rust", "A stable toolchain. Vendetta is built from source."],
-  ["To build on Linux", "A C toolchain, pkg-config, clang, and the ALSA and PipeWire development files."],
+  ["A computer", "Linux on x86_64 or arm64 (Debian 12, Ubuntu 23.04, or newer), or a Mac with Apple silicon on macOS 13 or newer. It should stay on while you're away."],
   ["A provider you already use", "Claude Code, Codex, omp, OpenCode, or Gemini CLI, with its own login."],
   ["tmux", "Optional. 3.3 or newer adds pane navigation, live previews, and managed agents."],
-  ["The web client", "Optional. Bun, Rust's <code>wasm32-unknown-unknown</code> target, and <code>wasm-bindgen-cli</code>. Without them the installer skips it."],
   ["Tailscale", "Optional. The easiest way to reach your computer from your phone; the steps below use it."],
   ["qrencode", "Optional. Pairing prints a QR code with it, a link and a code without."],
   ["A phone to pair", TESTFLIGHT_URL ? `The <a class="link" href="${TESTFLIGHT_URL}">iPhone app on TestFlight</a> (iOS 17 or newer, listed as “Vendetta Terminal”), or any browser.` : "The iPhone app on TestFlight (iOS 17 or newer), or any browser."],
@@ -18,9 +16,9 @@ const needs: [string, string][] = [
 
 const steps = [
   {
-    title: "Build and install",
-    text: `Clone <a class="link" href="${SOURCE_URL}">the repository</a> and run <code>install.sh</code>. It puts the binaries in <code>~/.local/bin</code>, with <code>vt</code> as a short name, and hooks up each provider it finds, keeping your settings and backing up any file it replaces. The first build takes about 3 minutes on an 8-core desktop. Put that folder on your <code>PATH</code>.`,
-    code: `git clone ${SOURCE_URL}\ncd vendetta && bash install.sh`,
+    title: "Install",
+    text: `It downloads the latest release and asks which plugins you want, with the usual ones picked. It puts the binaries in <code>~/.local/bin</code>, with <code>vt</code> as a short name, and hooks up each provider it finds, keeping your settings and backing up any file it replaces. Put that folder on your <code>PATH</code>.`,
+    code: INSTALL_SCRIPT,
   },
   {
     title: "Start the worker",
@@ -52,12 +50,12 @@ const steps = [
 ---
 <Base
   title="Install Vendetta"
-  description="Install Vendetta from source on Linux or macOS: what you need, the commands, pairing your phone, and starting your first agent."
+  description="Install Vendetta on Linux or macOS with one command, or from source: what you need, the commands, pairing your phone, and starting your first agent."
 >
   <section class="page-head">
     <div class="col">
       <h1 class="rise">Install Vendetta</h1>
-      <p class="lead rise" style="--i:1">Linux or macOS, a Rust toolchain, a provider you already use, and a phone to pair.</p>
+      <p class="lead rise" style="--i:1">Linux or macOS, a provider you already use, and a phone to pair.</p>
     </div>
   </section>
 
@@ -71,6 +69,21 @@ const steps = [
 
   <Section title="From source to first agent">
     <Path slot="visual" steps={steps} compact />
+  </Section>
+
+  <Section title="From source">
+    <div slot="visual" class="prose next">
+      <p>Build it yourself with a stable Rust toolchain; on Linux also a C toolchain, pkg-config, clang, and the ALSA and PipeWire development files. The web client needs Bun, Rust's <code>wasm32-unknown-unknown</code> target, and <code>wasm-bindgen-cli</code>; without them the installer skips it. Building every plugin takes about 3 minutes on an 8-core desktop. The Hyprland HUD comes only this way.</p>
+      <Code lang="sh" code={`git clone ${SOURCE_URL}\ncd vendetta && bash install.sh`} />
+      <p><a class="link" href={`${docs("start/install")}#from-source`}>Building from source</a></p>
+    </div>
+  </Section>
+
+  <Section title="Removing it">
+    <div slot="visual" class="prose next">
+      <p>Take out one plugin with <code>vendetta plugin remove NAME</code>. Remove Vendetta with <code>bash ~/.local/share/vendetta/kit/install.sh --uninstall</code>, or from your checkout <code>bash install.sh --uninstall</code>: the services, binaries, and each provider's hooks go, and your config and chats stay. Add <code>--purge</code> to delete those too.</p>
+      <p><a class="link" href={`${docs("start/install")}#uninstalling`}>What it removes</a></p>
+    </div>
   </Section>
 
   <Section title="Where to go next">

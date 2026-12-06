@@ -1,6 +1,6 @@
 #!/bin/sh
 # Prints the hash of what the sandbox image is built from at HEAD: the git ids
-# of these paths. install.sh and CI (.forgejo/workflows/sandbox-image.yml, whose
+# of these paths. install.sh and CI (.github/workflows/sandbox-image.yml, whose
 # `paths` list them too) compute it the same way; a pulled image is this
 # install's when the hashes match.
 set -eu

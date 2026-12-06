@@ -5,3 +5,4 @@ dist
 .media-report.json
 public/m
 functions/media/sizes.json
+public/install.sh
