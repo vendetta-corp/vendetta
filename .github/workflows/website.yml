@@ -1,0 +1,63 @@
+# Builds vendetta.sh and docs.vendetta.sh when they or the docs they copy change, and
+# checks them. It deploys nothing: both are uploaded by hand (website/README.md, "Deploying").
+name: website
+on:
+  push:
+    branches: [main]
+    paths:
+      - website/**
+      - docs/*.md
+      - docs/images/**
+      - tests/large_files.mjs
+      - .github/workflows/website.yml
+  pull_request:
+    paths:
+      - website/**
+      - docs/*.md
+      - docs/images/**
+      - tests/large_files.mjs
+      - .github/workflows/website.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: website-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          # The docs sync dates each copied page by its last commit.
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+      - name: No large files in git
+        run: node tests/large_files.mjs
+      - name: Media in R2 matches the lock
+        working-directory: website
+        run: node scripts/media.mjs check --remote
+      - name: Build the site
+        working-directory: website/site
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+      - name: Media every page asks for
+        # Some captures are not made yet (website/site/TODO.md): listed without failing the run.
+        working-directory: website/site
+        continue-on-error: true
+        run: node scripts/check-media.mjs
+      # Synced docs pages (`bun run check:sync`) and phone overflow (`check:overflow`) are
+      # checked locally by tests/run.py.
+      - name: Build the docs
+        working-directory: website/docs
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+      - name: Links in the docs
+        working-directory: website/docs
+        run: bun run check:links

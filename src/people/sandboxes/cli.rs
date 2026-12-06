@@ -2613,7 +2613,7 @@ mod tests {
         assert_eq!(context.image_name(), "vendetta-sandbox-guest");
         assert_eq!(
             context.registry(),
-            "git.example.com/gngeorgiev/vendetta-sandbox-guest"
+            "ghcr.io/vendetta-corp/vendetta-sandbox-guest"
         );
         assert!(tag_prefix(&context, "abc").starts_with("vendetta-sandbox-guest:"));
         let container = Sandboxes {
@@ -2723,7 +2723,7 @@ mod tests {
     #[test]
     fn ci_builds_the_image_when_its_sources_change() {
         let script = include_str!("../../../integrations/sandbox/sources.sh");
-        let workflow = include_str!("../../../.forgejo/workflows/sandbox-image.yml");
+        let workflow = include_str!("../../../.github/workflows/sandbox-image.yml");
         let list = script
             .split("for path in ")
             .nth(1)

@@ -423,7 +423,7 @@ mod tests {
     use std::io::{BufRead, BufReader, Read};
 
     /// The process's open descriptors where this test is alone in it: under
-    /// nextest, on Linux. Else none counted: `cargo test` (the Mac runner's)
+    /// nextest, on Linux. Else none counted: `cargo test` (on a Mac)
     /// runs this crate's tests side by side in one process, whose descriptors
     /// move the count; the listener's own counts are checked there.
     fn open_files() -> usize {

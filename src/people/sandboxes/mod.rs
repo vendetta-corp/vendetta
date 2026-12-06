@@ -176,7 +176,7 @@ impl Default for Settings {
             runtime: "docker".into(),
             runtime_path: None,
             image: "vendetta-sandbox".into(),
-            registry: "git.example.com/gngeorgiev/vendetta-sandbox".into(),
+            registry: "ghcr.io/vendetta-corp/vendetta-sandbox".into(),
             memory: "2g".into(),
             cpus: None,
             pids: None,
