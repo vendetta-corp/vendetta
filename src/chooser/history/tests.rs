@@ -1036,6 +1036,7 @@ fn a_restarted_worker_journals_no_hook_record_the_history_already_holds() {
         limit_resets_ms: None,
         auth_failed: None,
         background_since_ms: None,
+        policy_wait: false,
     };
     let entries = || -> usize {
         let raw = fs::read(dir.join(format!("hook-gemini-{}-8.json", u32::MAX - 1))).unwrap();
@@ -1088,6 +1089,7 @@ fn an_exited_agents_hook_record_is_placed_where_its_hook_ran() {
         limit_resets_ms: None,
         auth_failed: None,
         background_since_ms: None,
+        policy_wait: false,
     };
     record_hook_in(&dir, &record).unwrap();
     let raw = fs::read(dir.join(format!("hook-gemini-{}-9.json", u32::MAX - 2))).unwrap();
