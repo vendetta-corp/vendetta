@@ -1308,6 +1308,19 @@ pub fn obtain(context: &Sandboxes, claude: Option<&str>) -> Result<()> {
     }
 }
 
+/// People's image: CI's when it is this install's, else built here. An install
+/// CI never published, such as one built from a private tree, has none to pull,
+/// and `people update` would otherwise stop there.
+pub fn obtain_for_people(context: &Sandboxes) -> Result<()> {
+    if !pulls(context, None) {
+        return build(context, None);
+    }
+    pull(context).or_else(|error| {
+        println!("{error:#}\nBuilding it here instead.");
+        build(context, None)
+    })
+}
+
 /// Pulls CI's `:latest` and uses it only when it was built from this
 /// install's image sources: the same commit, or one that changed none of them.
 fn pull(context: &Sandboxes) -> Result<()> {
