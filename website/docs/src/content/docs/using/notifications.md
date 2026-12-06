@@ -34,7 +34,8 @@ such as the systemd journal. To run it at login, see
 [Run at login](https://docs.vendetta.sh/running/run-at-login/).
 
 When an install replaces the binary a running worker uses, `notify status`, the
-[overview](/using/overview/), and the apps say **Restart the worker** until you do.
+[overview](/using/overview/), the apps, and the chooser say **Restart the worker** until
+you do.
 
 Where alerts go:
 
