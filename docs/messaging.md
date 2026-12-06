@@ -2,14 +2,13 @@
 
 Messaging gives each conversation its own Telegram topic or Discord channel. The
 `vendetta-telegram` and `vendetta-discord` plugins are supervised by the notification
-worker, each on its own, so there is no other daemon to run. They handle all six
+worker, each on its own, so there is no other daemon to run. They handle all five
 providers, in tmux or in any other terminal. Only the configured owner can send input.
 The `vendetta-app` plugin serves the [iOS and web apps](apps.md) with the same
 routing; most of the commands and behavior below apply to them too.
 
 ```sh
-vendetta notify start
-vendetta notify status   # plugins: telegram=running
+vendetta notify status   # plugins: telegram=running, discord=running
 ```
 
 ## Telegram setup
@@ -31,14 +30,16 @@ A token `command` runs as a literal argv, with no shell, within 8 seconds. Unloc
 your password manager before starting the worker. Tokens are kept only in memory.
 Stop any other poller for the same bot.
 
-**New conversations.** Message an unbound topic to open a picker, then:
+Saving the table starts the plugin, or restarts it when it changed; it reads the token
+as it starts.
 
-1. Choose **New chat** (a conversation in Chats, in a folder of its own), a project
-   (Chats first, then recently active), or type a project name or path.
-2. Choose a provider the worker launches (`[harnesses]`), and for omp or Claude a
-   profile, then press **Start**. It starts in the worker's launch terminal (`[launch] terminal`).
-3. Once the agent is identified, choose whether your first message becomes its
-   prompt.
+**New conversations.** Message an unbound topic to open a picker:
+
+- choose **New chat** (a conversation in Chats, in a folder of its own), a project
+  (Chats first, then recently active), or type a project name or path;
+- choose a provider the worker launches (`[harnesses]`), and for omp or Claude a profile,
+  then press **Start**; it starts in the worker's launch terminal (`[launch] terminal`);
+- once the agent is identified, choose whether your first message becomes its prompt.
 
 `/session` starts another conversation from an existing Telegram chat, and `/cancel`
 leaves the picker. Optional profiles:
@@ -72,12 +73,12 @@ exact conversation.
 
 ## Discord setup
 
-1. In the [Developer Portal](https://discord.com/developers/applications), create a
-   bot with **Message Content Intent**.
-2. Create a private category: deny View Channel to `@everyone` and allow it for you
-   and the bot. Add a `#control` channel inside it with synced permissions.
-3. Grant the bot Manage Channels, View Channel, Read Message History, Send
-   Messages, Attach Files, Embed Links, and Pin Messages.
+- In the [Developer Portal](https://discord.com/developers/applications), create a bot
+  with **Message Content Intent**.
+- Create a private category: deny View Channel to `@everyone` and allow it for you and
+  the bot. Add a `#control` channel inside it with synced permissions.
+- Grant the bot Manage Channels, View Channel, Read Message History, Send Messages,
+  Attach Files, Embed Links, and Pin Messages.
 
 ```toml
 [plugins.discord]
@@ -146,23 +147,21 @@ Other slash commands go to the provider literally. Claude's built-ins that open 
   The app always receives readable reasoning, marked as thinking, and the tool
   call lines; each device's Show Thinking and Show Tool Calls settings show or
   hide them.
-- **Progress** is the agent's todo list, from its harness's todo tool (omp and
-  Claude) or `vendetta agent plan` (any agent). When the agent makes a plan, the chat
-  gets it once in full, `Progress 0/5` and each item; each change after that posts one
-  short line, such as `Progress 2/5 · ✓ Fix login · ▶ Tests · + Docs`, edited in
-  place while it is the newest message. Items can link to the agent or reply doing
-  them and to the change holding their work. These messages notify no one. In the app,
-  the bar above the message box shows the plan while the agent has one, done, total,
-  and the item in progress; tap it for every item, and reply to an item as to a message.
-  Finished calls are not kept.
+- **Progress** is the agent's todo list. When the agent makes a plan, the chat gets it
+  once in full, `Progress 0/5` and each item; each change after that posts one short
+  line, such as `Progress 2/5 · ✓ Fix login · ▶ Tests · + Docs`, edited in place while
+  it is the newest message. These messages notify no one
+  ([Progress](https://docs.vendetta.sh/using/progress/)).
 
 - **Questions** from omp, Claude, and OpenCode appear as buttons, with multi-select,
   custom answers, and cancel. For a custom answer, reply to the question, or
   choose **Other / custom**: the app puts your message box in reply to the card,
   Telegram opens a reply, and Discord posts a prompt to reply to. A message sent
   while a question is open waits, shown Waiting in the app and said so in Telegram
-  and Discord, and goes once the question is answered or cancelled. A receipt confirms what was accepted. Answering locally removes the
-  buttons. Permission dialogs are never offered remotely.
+  and Discord, and goes once the question is answered or cancelled. A receipt confirms
+  what was accepted. Answering locally removes the buttons.
+- **Approvals** are never offered in Telegram or Discord: answer a permission dialog in
+  the terminal, or a Claude Code one in the [apps](apps.md#questions-and-approvals).
 - **Claude's own prompts** in its terminal, such as its offer to switch models after a
   flagged message, its usage-credit consent, or an MCP server's request, come to every
   chat as a question card when Claude runs in a tmux pane: pick an
@@ -223,14 +222,10 @@ Other slash commands go to the provider literally. Claude's built-ins that open 
   the link goes to the web client when `[plugins.app] public_url` is set,
   and is shown as its label alone without it.
 
-**Muted agents** keep their topics current, but nothing they send makes a sound:
-Telegram delivers silently, Discord suppresses notifications, and the app sends no
-push and leaves them out of its badge. Their alerts still sound, and so does a team
-member's approval, which only you can answer. Agents a manager
-starts are muted, and the manager tells you what matters. The manager's own turns
-that its team's updates start go the same way, reply and progress, unless it flags
-one for you; their questions and approvals still notify. `/mute` and `/unmute` in
-an agent's topic change it, as do `vendetta agent mute` and the chooser.
+**Muted agents** keep their topics current, but Telegram delivers their messages
+silently and Discord suppresses their notifications; `/mute` and `/unmute` in a topic
+change it ([Muted agents](notifications.md#muted-agents)). Worker notes in a topic are
+always silent ([Quiet notes](notifications.md#quiet-notes)).
 
 **Secret requests**: when an agent asks for a password or token
 ([`vendetta secret`](protocol.md#secrets)), its topic gets a card naming the agent, the
@@ -261,20 +256,13 @@ max_seconds = 900  # 60–1800: one voice note, or all of an app send's voice
 
 ## Stopping and deleting
 
-- `/stop`, crashes, and the idle timeout keep the conversation and topic. A new
-  message restores the conversation.
-- `/delete` (after **Yes, delete** on Telegram and in the app) or `x`/`X` in the
-  chooser (after you confirm) SIGTERMs the exact agent once. After it has exited, its topic is deleted. The
-  chooser's confirmation lists every affected conversation and topic.
-- A deleted conversation you resume later, from a terminal or the history, gets a
-  new topic and app chat; the deleted ones never come back.
-- With `[auto_delete]` on, a conversation stopped longer than its `after` is
-  deleted the same way, topic and app chat included, unless it is kept (`/keep`,
-  `vendetta agent keep`, the chooser, or the apps' Keep). Its files stay.
-- An ephemeral conversation is stopped and deleted the same way once idle for
-  `[auto_delete] ephemeral_after` (30 minutes by default), auto-delete on or not.
-- Deleting a topic in Telegram itself does not stop the agent, because the Bot API
-  reports no such event.
+- `/stop`, crashes, and the [idle timeout](agents.md#idle-timeout) keep the conversation
+  and topic. A new message restores the conversation.
+- `/delete` (after **Yes, delete** on Telegram) SIGTERMs the exact agent once; after it
+  has exited, its topic is deleted. Auto-delete and ephemeral chats delete topics the same
+  way ([Keeping and deleting](agents.md#keeping-and-deleting)).
+- Deleting a topic in Telegram itself does not stop the agent: the Bot API reports no
+  such event.
 
 ## Uncertain operations
 

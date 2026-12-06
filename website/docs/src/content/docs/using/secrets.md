@@ -2,7 +2,7 @@
 title: "Secrets"
 description: "Agents and Vendetta's own plugins can use passwords and tokens from your password manager."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/secrets.md"
-lastUpdated: 2026-12-05
+lastUpdated: 2026-12-06
 lead: false
 ---
 
@@ -118,6 +118,7 @@ answers expires after 10 minutes. From a terminal:
 ```sh
 vendetta secret requests                     # open cards
 vendetta secret decide ID --allow --scope once
+vendetta secret decide ID --allow --scope project --minutes 120   # 480 by default
 vendetta secret decide ID --deny
 ```
 
@@ -153,6 +154,7 @@ The `vendetta` skill teaches agents these:
 
 ```sh
 vendetta secret search github
+vendetta secret request "pass://Agents/GitHub PAT" --reason "publish v1.2"   # ask ahead
 vendetta secret exec --env GH_TOKEN="pass://Agents/GitHub PAT" -- gh release create v1.2
 vendetta secret exec --stdin pass://Agents/npm/token -- npm login --auth-type=legacy
 vendetta secret exec --file KUBECONFIG=pass://Agents/k8s/config -- kubectl get pods
@@ -161,25 +163,27 @@ vendetta secret save --vault Agents --title "CI token" --from -- ./mint-token.sh
 
 `exec` hands the value to the command in an environment variable, on stdin, or in a
 private file removed when it ends, and replaces it with `[secret]` in what the command
-prints. `save` puts a new token in your vault without the agent seeing it.
+prints. While you have not decided, `exec` and `request` exit 75 with the request;
+`request --request ID` picks up the decision later. `save` puts a new token in your vault
+without the agent seeing it.
 
-## Filling a page in Brave
+## Filling a page in a browser
 
-Agents that drive your Brave through brave-mcp sign in with `type_secret`: brave-mcp
-types the password, username, or current TOTP code into the page, and the agent gets
-only "filled". Turn it on once:
+A browser tool an agent drives can sign in for it without the agent seeing the value: the
+tool types the password, username, or current TOTP code into the page, and the agent gets
+only "filled". The agent hands it a token naming itself (`vendetta secret caller`). Name
+the tools you allow, as systemd user units, or on macOS the labels of launchd jobs, whose
+process or what it starts may fill:
 
 ```toml
 [secrets]
-fillers = ["brave-mcp.service"]
+fillers = ["browser-tool.service"]
 ```
 
-Fillers are systemd user units; on macOS, the labels of your launchd jobs
-(`fillers = ["dev.example.brave-mcp"]`), whose process or what it starts may fill. Then
-confirm it (`vendetta secret confirm`, or Settings → Secrets). The page must be on
-a site the item's URLs list: `https://accounts.google.com` matches an item for
-`https://workspace.google.com`, a look-alike domain gets nothing. Each fill takes the
-same grants and cards as `exec`, and the audit shows `type_secret on ORIGIN`.
+Then confirm it (`vendetta secret confirm`, or Settings → Secrets). The page must be on a
+site the item's URLs list: `https://accounts.google.com` matches an item for
+`https://workspace.google.com`, a look-alike domain gets nothing. Each fill takes the same
+grants and cards as `exec`, and the audit shows `type_secret on ORIGIN`.
 
 Your own `vendetta secret exec`, in a terminal you see, needs no card in the vaults agents
 see and is audited as yours; in any other vault it shows you a card first. A script or
@@ -191,23 +195,12 @@ An agent in a sandbox project runs `vendetta secret` as anywhere else. Its sandb
 holds no vault: the call goes to the host the project belongs to, which shows the
 card and hands the value back into the command alone.
 
-Share passwords from Sharing, or with `vendetta share`:
+To share passwords with a person or one of your sandbox projects, see
+[People](/running/people/); shared items still ask before each read, on the card of whoever owns
+the project.
 
-```sh
-vendetta share ana --vault "pass://Team"            # the whole vault
-vendetta share ana --item "pass://Home/Wi-Fi"       # one item
-vendetta share shop --item "pass://Deploy/npm"      # one of your sandbox projects
-vendetta share ana --vault "pass://Team" --off
-```
-
-What you share with a person reaches every project they made; a project gets its own
-shares on top. Agents see what is shared without a card, and still ask before each read.
-
-- In your own projects, whoever started the agent, you approve.
-- In a person's own projects they approve, on their Vendetta; you never get their cards.
-- Saves go only into a vault shared whole, each after a card.
-- Your audit lists every read and save of what you share, with the person's name. Your
-  account name stays with you.
+A credential your other workers need, such as a Claude login, syncs through your
+coordinator with `vendetta secret sync` ([Coordinator](/running/coordinator/)).
 
 ## Limits
 

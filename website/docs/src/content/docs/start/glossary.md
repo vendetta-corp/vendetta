@@ -69,6 +69,21 @@ default.
 
 **Kept.** A conversation marked so auto-delete never removes it.
 
+**Held prompt.** A message Vendetta accepted that waits until the agent takes input, as for a
+new agent that is still starting. Its mark reads Waiting until the agent reads it.
+
+**Restart.** Stopping an agent and resuming its conversation on the provider build a new launch
+gets now, after you update the provider.
+
+**Stale status.** An agent whose integration stopped reporting reads unknown, with how long:
+"status stale for 3h".
+
+**Unread.** Replies in a chat you have not opened or marked read. Every device follows, and
+the app badge counts every unmuted chat's.
+
+**Quiet note.** A note Vendetta writes in a chat, such as "Reloaded to pick up new tools". It
+shows, but alerts nobody and never counts as unread.
+
 **Muted.** An agent whose turns, questions, and approvals notify nobody. Its own alerts and
 timers still sound. Agents a manager starts begin muted.
 
@@ -215,9 +230,17 @@ longer than 15 minutes, the default limit, is cut there and its first part sent.
 **Listen.** Having one reply read aloud in the apps.
 
 **Voice mode.** A hands-free conversation with one agent in the apps: it sends what you say when you
-pause, reads the reply aloud, and listens again.
+pause, reads the reply aloud, and listens again. With voice calls set up, it starts a
+call on the admin's devices instead.
+
+**Voice call.** A spoken conversation in the apps about one agent's work. The voice knows the
+agent's recent prompts, replies, plan, and open question; it sends the agent work only when you
+ask or agree.
 
 **Talk to Master.** Voice mode with the Master's chat, started from any screen.
+
+**Command mode.** An open voice line to the Master: you talk, it answers aloud, and between your
+turns it tells you what your agents did.
 
 **Dictation.** Speaking at your desk into the focused agent or window, through a desktop key.
 
@@ -231,8 +254,8 @@ account.
 **Person.** Someone the admin adds. They get a Vendetta of their own on the same host, with
 their own chats and paired devices. The command line is `vendetta people`.
 
-**Sandbox.** A project's isolated environment: a Docker or Podman container that runs the
-project's agents on a private clone of it. It runs on this host or on an SSH host.
+**Sandbox.** A project's isolated environment: a Docker or Podman container, or a VM, that runs
+the project's agents on a private clone of it. It runs on this host or on an SSH host.
 
 **Coordinator.** A small service on one always-on host that links your workers: it enrolls
 them, keeps the projects, schedules, and teams they share, and updates them together. Agents

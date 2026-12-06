@@ -106,7 +106,8 @@ agent, and its card moves to **Working**.
 
 An agent you start this way asks before it runs a command. That request is an
 :term[approval], and you answer it on the same card: <kbd>1</kbd> approves and
-<kbd>2</kbd> denies.
+<kbd>2</kbd> denies. A Claude Code approval also shows in the iPhone and web apps, with
+**Allow once** and **Deny**.
 
 A question with several parts opens in the agent's pane instead; <kbd>Enter</kbd> on
 the card takes you there.

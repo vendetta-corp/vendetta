@@ -56,7 +56,7 @@ On the project's screen choose **Share** (on iPhone, **Share…** in the project
 menu), pick Ani, and confirm. Or:
 
 ```sh
-vendetta share project groceries --with ani
+vendetta share groceries --with ani
 ```
 
 The project shows up in her app with your name on it.
@@ -151,8 +151,8 @@ keep the host on.
 
 ## Stop sharing, or remove her
 
-Open **Share** on the project and remove her, or `vendetta share remove ID` (IDs are
-in `vendetta share list`). The project's chats leave her devices at once.
+Open **Share** on the project and remove her, or `vendetta share groceries --with ani --off`
+(`vendetta share --list` lists every share). The project's chats leave her devices at once.
 
 **Remove** on her row in People, or `vendetta people remove ani`, lists what goes
 and asks you to type her name: her Vendetta, her own projects, her chats, and her
