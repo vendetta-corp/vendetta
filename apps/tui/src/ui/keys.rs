@@ -771,6 +771,7 @@ fn handle(
                 app.wake.clone(),
             ));
         }
+        Some(Action::Confirm) if app.enter_opens_chat() => app.open_chat_panel(),
         Some(Action::Confirm) => {
             if let Some(target) = app.open_selected(terminals) {
                 return Ok(Flow::Exit(Some(target)));

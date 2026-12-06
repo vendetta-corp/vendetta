@@ -116,6 +116,10 @@ struct Cli {
     /// Open on the Chats view (overrides [tui] start).
     #[arg(long, global = true)]
     chats: bool,
+    /// Run as a picker, as the popup binding does: Enter on an agent does
+    /// [tui] picker_enter, not [tui] enter.
+    #[arg(long, global = true)]
+    picker: bool,
     /// Apply [tui.profiles.NAME] over [tui] (overrides [tui] profile).
     #[arg(long, global = true)]
     profile: Option<String>,
@@ -151,6 +155,9 @@ fn main() -> Result<()> {
     let mut config = config::Config::load(cli.config.clone(), cli.profile.as_deref())?;
     if let Some(focus) = cli.focus {
         config.focus = focus;
+    }
+    if cli.picker {
+        config.enter = config.picker_enter;
     }
     let chats = cli.chats || config.start == config::Start::Chats;
     ui::run(terminals, cli.client, config, cli.overview, chats)

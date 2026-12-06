@@ -86,6 +86,34 @@ impl App {
         }
     }
 
+    /// Enter on a live agent opens its chat, `[tui] enter` (or, as a picker,
+    /// `picker_enter`) being `chat`; anything else opens as before.
+    pub(super) fn enter_opens_chat(&self) -> bool {
+        self.config.enter == crate::config::Enter::Chat
+            && self.config.preview.enabled
+            && !self.opens_agents()
+            && !self.selected_entry().is_some_and(|entry| entry.exited)
+            && self
+                .selected_conversation()
+                .is_some_and(|key| !key.is_empty())
+    }
+
+    /// Opens the selected agent's chat in the preview, its message box
+    /// taking the keys once the chat is listed.
+    pub(super) fn open_chat_panel(&mut self) {
+        if !self.chat_panel_shown() {
+            self.chat_panel = true;
+            self.chat_typing = false;
+            self.interaction = None;
+            self.chat_panel_key = None;
+            self.follow_chat_panel();
+        }
+        if let Some(chats) = self.chats.as_mut().filter(|chats| chats.open().is_some()) {
+            chats.write();
+            self.chat_typing = true;
+        }
+    }
+
     /// Shift+Enter on the preview's chat: its message box takes the keys.
     pub(super) fn enter_chat_panel(&mut self) {
         match self.chats.as_mut().filter(|chats| chats.open().is_some()) {

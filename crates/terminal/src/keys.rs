@@ -223,6 +223,8 @@ pub fn chooser_args(
         ChooserView::History => args.extend(["--focus".to_owned(), "history".to_owned()]),
         ChooserView::Overview => args.push("--overview".to_owned()),
     }
+    // Opened by a binding: Enter does what a picker's does.
+    args.push("--picker".to_owned());
     args
 }
 
@@ -269,16 +271,24 @@ mod tests {
                 "--client",
                 "/dev/pts/1",
                 "--focus",
-                "history"
+                "history",
+                "--picker"
             ]
         );
         assert_eq!(
             chooser_command(&program, ChooserView::Overview, None, None),
-            ["/bin/vendetta", "--config", "/c", "tui", "--overview"]
+            [
+                "/bin/vendetta",
+                "--config",
+                "/c",
+                "tui",
+                "--overview",
+                "--picker"
+            ]
         );
         assert_eq!(
             chooser_args(ChooserView::Tree, None, None, Some("/c")),
-            ["--config", "/c"]
+            ["--config", "/c", "--picker"]
         );
         assert_eq!(
             ChooserView::of_action("history"),
