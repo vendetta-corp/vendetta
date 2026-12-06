@@ -40,8 +40,8 @@ const label: Record<Level, string> = { full: "Yes", partial: "Partly", no: "No",
         {clients.map(([, name]) => <span>{name}</span>)}
       </div>
       {g.capabilities.map((c) => (
-        <div class="cap">
-          <div class="cap-name"><b>{c.name}</b><span set:html={code(c.summary)} /></div>
+        <div class="cap" tabindex="0" role="button" aria-expanded="false">
+          <div class="cap-name"><b>{c.name}</b><span set:html={code(c.summary)} /><em class="more">How</em></div>
           {clients.map(([key, name]) => {
             const cell = c.clients[key] ?? { level: "unknown", how: "" };
             return (
@@ -99,6 +99,12 @@ const label: Record<Level, string> = { full: "Yes", partial: "Partly", no: "No",
       root.addEventListener("mouseleave", () => (leave = window.setTimeout(() => pick(-1), 350)));
       root.addEventListener("mouseenter", () => clearTimeout(leave));
     }
+    // A capability opens to say how each app does it.
+    for (const cap of root.querySelectorAll<HTMLElement>(".cap")) {
+      const toggle = () => cap.setAttribute("aria-expanded", String(cap.getAttribute("aria-expanded") !== "true"));
+      cap.addEventListener("click", toggle);
+      cap.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } });
+    }
     document.addEventListener("keydown", (e) => e.key === "Escape" && pick(-1));
     document.addEventListener("click", (e) => { if (!root.contains(e.target as Node)) pick(-1); });
   }
@@ -140,14 +146,14 @@ const label: Record<Level, string> = { full: "Yes", partial: "Partly", no: "No",
     display: flex;
     align-items: center;
     gap: 8px;
-    min-height: 40px;
-    padding: 0 14px;
+    min-height: 32px;
+    padding: 0 12px;
     border: 1px solid var(--color-rule);
     border-radius: 999px;
     background: var(--color-paper);
     color: var(--color-ink-2);
     font: inherit;
-    font-size: var(--s-ui);
+    font-size: var(--s-small);
     white-space: nowrap;
     cursor: pointer;
   }
@@ -182,12 +188,44 @@ const label: Record<Level, string> = { full: "Yes", partial: "Partly", no: "No",
   }
   .cap {
     border-bottom: 1px solid var(--color-rule);
+    cursor: pointer;
+  }
+  .cap:hover {
+    background: var(--color-hover);
+  }
+  .cap:focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: -2px;
+  }
+  .cap .how {
+    display: none;
+  }
+  .cap[aria-expanded="true"] .how {
+    display: block;
+  }
+  .cap:not([aria-expanded="true"]) .cell {
+    display: grid;
+    place-items: center;
+  }
+  .cap:not([aria-expanded="true"]) .mark {
+    margin: 0;
+  }
+  .more {
+    font-style: normal;
+    font-size: var(--s-small);
+    color: var(--color-muted);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    margin-top: 2px;
+  }
+  .cap[aria-expanded="true"] .more {
+    display: none;
   }
   .cap:last-child {
     border-bottom: 0;
   }
   .cap-name {
-    padding: 12px;
+    padding: 10px 12px;
     display: flex;
     flex-direction: column;
     gap: 2px;
@@ -201,7 +239,7 @@ const label: Record<Level, string> = { full: "Yes", partial: "Partly", no: "No",
     color: var(--color-muted);
   }
   .cell {
-    padding: 12px;
+    padding: 10px 12px;
     font-size: 0.8125rem;
     line-height: 1.4;
     color: var(--color-ink-2);
@@ -263,9 +301,25 @@ const label: Record<Level, string> = { full: "Yes", partial: "Partly", no: "No",
       padding: 4px 12px;
       border-left: 0;
     }
-    .cell.no,
-    .cell.unknown {
+    .cap .cell.no,
+    .cap .cell.unknown {
       display: none;
+    }
+    .cap:not([aria-expanded="true"]) {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 12px;
+      padding: 0 12px 12px;
+    }
+    .cap:not([aria-expanded="true"]) .cap-name {
+      flex-basis: 100%;
+      padding: 10px 0 2px;
+    }
+    .cap:not([aria-expanded="true"]) .cell:not(.no):not(.unknown) {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      padding: 0;
     }
     .mark {
       margin: 0;
