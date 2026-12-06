@@ -82,6 +82,7 @@ fn write_statuses(id: &ProviderId, agents: &[Watched]) {
             limit_resets_ms: None,
             auth_failed: None,
             background_since_ms: None,
+            policy_wait: false,
         }
         .write(&vendetta_protocol::state_directory());
     }

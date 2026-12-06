@@ -297,6 +297,10 @@ export function commandList(list) {
 
 // A final reply's `vendetta://` links that open nothing, as the worker finds
 // them: the whole check takes at most LINKS_MS, past which the reply passes.
+// Claude's refusal of a plugin's fetch while its organization policy loads.
+const POLICY_REFUSED = /organization'?s policy/i;
+// How often the Mod tells its helper it still waits on the policy, at most.
+const POLICY_NOTE_MS = 20000;
 const LINKS_MS = 3000;
 const MAX_LINKS_OUT = 65536;
 export async function brokenLinks(api, text) {
@@ -810,13 +814,39 @@ export class NativeBridge {
       ...(this.authFailed && !this.suspended ? { auth_failed: true } : {}) };
   }
   async post(api, socket, path, body) {
-    const response = await api.http.fetch(`http://localhost/${path}`, {
-      socketPath: socket, method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-    });
+    let response;
+    try {
+      response = await api.http.fetch(`http://localhost/${path}`, {
+        socketPath: socket, method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      });
+    } catch (error) {
+      if (POLICY_REFUSED.test(String(error?.message ?? error))) void this.notePolicy(api);
+      throw error;
+    }
     if (!response.ok || response.text.length > 262144) throw new Error('Bridge unavailable');
     const data = JSON.parse(response.text);
     if (data.v !== 1) throw new Error('Bridge version mismatch');
     return data;
+  }
+  // Claude refuses these posts until its organization policy loads: the
+  // helper hears of it from a process, which the policy does not gate, and
+  // shows the agent waiting on it rather than unknown (#255).
+  async notePolicy(api) {
+    if (!this.session || this.noting) return;
+    let now;
+    try { now = Math.floor(await api.clock.now()); } catch { return; }
+    if (this.notedPolicyAt && now - this.notedPolicyAt < POLICY_NOTE_MS) return;
+    this.noting = true;
+    this.notedPolicyAt = now;
+    let child;
+    try {
+      child = api.process.spawn({ argv: [executable, 'bridge-note'], input: JSON.stringify({ v: 1, session_id: this.session }) + '\n' });
+      for await (const _ of child) { /* Its output says nothing the Mod needs. */ }
+    } catch { /* Unknown stays unknown. */ }
+    finally {
+      this.noting = false;
+      void child?.return?.().catch(() => {});
+    }
   }
   publish(api) {
     if (!this.socket || !this.session || !this.cwd) return Promise.resolve();

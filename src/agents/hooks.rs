@@ -96,6 +96,7 @@ fn load_paths(
             hook.activity = None;
             hook.question_pending = None;
             hook.detail = "Its native integration is unavailable".into();
+            hook.policy_wait = false;
             hook.stale = true;
         }
         records.push(hook);

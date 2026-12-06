@@ -2531,3 +2531,30 @@ test('an info-only panel is answered in the chat and never run; a panel is refus
   assert.deepEqual(ran, []);
   assert.equal(bridge.pending, null);
 });
+
+test('a post Claude refuses until its organization policy loads tells the helper, at most every 20 s', async () => {
+  const { bridge, $ } = fixture();
+  let now = 1000;
+  $.clock = { now: async () => now };
+  const notes = [];
+  $.process = { spawn: async function* ({ argv, input }) { notes.push({ argv, input: JSON.parse(input) }); } };
+  $.http.fetch = async () => { throw new Error("Couldn't verify your organization's policy for network access from plugins"); };
+  await bridge.publish($);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(notes.length, 1);
+  assert.equal(notes[0].argv[1], 'bridge-note');
+  assert.deepEqual(notes[0].input, { v: 1, session_id: 'session' });
+  await bridge.publish($);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(notes.length, 1);
+  now += 20000;
+  await bridge.publish($);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(notes.length, 2);
+  // Any other failure tells nothing.
+  now += 20000;
+  $.http.fetch = async () => { throw new Error('connect ENOENT'); };
+  await bridge.publish($);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(notes.length, 2);
+});

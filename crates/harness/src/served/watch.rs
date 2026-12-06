@@ -114,6 +114,7 @@ impl Reader {
             limit_resets_ms: status.limit_resets_ms,
             auth_failed: None,
             background_since_ms: None,
+            policy_wait: false,
         };
         if record.write(directory).is_ok() {
             self.written = Some(status);
