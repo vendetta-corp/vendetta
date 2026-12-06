@@ -21,6 +21,7 @@ vendetta tui`;
 export const nav = [
   { href: "/use-cases", label: "Use cases" },
   { href: "/#features", label: "Features" },
+  { href: "/plugins", label: "Plugins" },
   { href: DOCS_URL, label: "Docs" },
 ];
 
