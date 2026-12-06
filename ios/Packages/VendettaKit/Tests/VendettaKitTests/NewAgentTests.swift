@@ -404,36 +404,6 @@ final class NewAgentTests: XCTestCase {
         XCTAssertFalse(ProjectSession.list(Self.records)[0].picksPlace)
     }
 
-    /// A project's chats group by checkout, a team with its head, each
-    /// headed by its branch; one checkout needs no heading.
-    func testChatsGroupByCheckout() {
-        func row(
-            _ id: String, _ path: String?, place: String = "host", branch: String? = nil, team: [TreeRow] = []
-        ) -> TreeRow {
-            let checkout = path.map {
-                WireTopicCheckout(place: place, path: $0, name: ($0 as NSString).lastPathComponent, branch: branch, cwd: nil)
-            }
-            return TreeRow(topic: Topic(id: id, title: id, checkout: checkout), team: team)
-        }
-        let member = row("m", "/w/shop-wt/fix", branch: "fix")
-        let groups = CheckoutGroup.of([
-            row("a", "/w/shop", branch: "main", team: [member]), row("b", "/w/shop-wt/fix", branch: "fix"), row("c", "/w/shop", branch: "main"),
-            row("d", "/w/shop", place: "gpu", branch: "fix"), row("e", nil),
-        ])
-        // Two groups with one branch name their folders too; a place away from here follows.
-        XCTAssertEqual(groups.map(\.title), ["main", "fix · fix", "fix · shop · gpu", "Other"])
-        XCTAssertEqual(groups.map { $0.rows.map(\.id) }, [["a", "c"], ["b"], ["d"], ["e"]])
-        // No branch known: the folder, as before.
-        let folders = CheckoutGroup.of([row("a", "/w/shop"), row("b", "/w/shop-wt/fix"), row("c", "/w/shop", place: "gpu")])
-        XCTAssertEqual(folders.map(\.title), ["shop", "fix", "shop · gpu"])
-        // Two clones both on main.
-        let clones = CheckoutGroup.of([row("a", "/w/shop", branch: "main"), row("b", "/x/shop2", branch: "main")])
-        XCTAssertEqual(clones.map(\.title), ["main · shop", "main · shop2"])
-        let one = CheckoutGroup.of([row("a", "/w/shop", branch: "main"), row("c", "/w/shop", branch: "main")])
-        XCTAssertEqual(one.map(\.title), [nil])
-        XCTAssertEqual(CheckoutGroup.of([]), [])
-    }
-
     /// A chat row's checkout line: its folder, cut from the start a folder
     /// at a time, and its branch whole.
     func testCheckoutLine() {

@@ -93,7 +93,8 @@ These rules are the owner's: change them only when asked, and add new ones here,
   Recover a missing cwd only from exact validated session metadata;
   never guess unrecorded project/window locations.
 - Tab and Shift+Tab select the next and previous project headers, wrapping among
-  filtered sessions and skipping their tabs and panes. Enter opens the selection.
+  filtered sessions and skipping their tabs and panes. Enter opens the
+  selection, an agent per `[tui] enter`, or `picker_enter` under `--picker`.
 - Provider badges and status icons accompany titles. Session rows in the tree show one
   status icon per agent in tab/pane order, without provider labels or counts.
 - Every displayed jump hint works directly. Reserve command keys from hint
@@ -111,9 +112,8 @@ These rules are the owner's: change them only when asked, and add new ones here,
   belongs to that terminal. The configured entry key toggles back to navigation;
   it and the additional return key stay local. Preserve list
   selection, reject closed/restarted targets, clean up temporary paste buffers,
-  and resize only an agent's pane in its owned Agents window that no client shows
-  and whose size is not set by hand: zoomed on it and sized to the preview, until
-  a client shows the window again. Compact interaction uses the full content area.
+  and fit only an owned Agents window not sized by hand, zoomed on the agent; one
+  its client shows is restored after (owner, 12-06). Compact interaction uses the full content area.
   Keep its configurable frame rate independent of agent scanning; don't add input
   polling or capture time to the frame interval. Pause capture when hidden or in help.
   Keep prompt/footer rows beneath the cursor visible when following near the bottom.

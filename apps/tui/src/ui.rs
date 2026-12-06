@@ -59,7 +59,6 @@ pub(crate) const MEMBER: Color = Color::Rgb(176, 140, 168);
 /// Row key suffix for a session's folded group of finished one-time schedules.
 const PAST_SCHEDULES: &str = "\x1fpast-schedules";
 /// What follows a project's key in its checkouts' rows' keys.
-const CHECKOUT: &str = "\x1fcheckout:";
 /// The key of the Master's own header, above Chats: its tabs and exited
 /// conversations, which the worker marks `master`, whatever session holds them.
 const MASTER_GROUP: &str = "master";
@@ -971,6 +970,12 @@ struct App {
     preview_area: Rect,
     /// The pane and size the preview last asked its host to fit, and when.
     preview_fit: Option<(TerminalRef, u16, u16, Instant)>,
+    /// The chooser's own viewport, which may show a window the preview sizes.
+    viewport: Option<String>,
+    /// The pane whose window the preview may hold sized while this viewport
+    /// shows it: put back as the preview leaves that window and as the chooser
+    /// closes ([`event_loop::Unfit`]).
+    held_fit: std::rc::Rc<std::cell::RefCell<Option<TerminalRef>>>,
     preview_pane: Option<TerminalRef>,
     /// The previewed sandbox agent's handle on the chooser's connection.
     /// A sandbox agent's screen, captured off this thread.
@@ -1388,6 +1393,8 @@ impl App {
             preview_scroll: Scroll::default(),
             preview_area: Rect::default(),
             preview_fit: None,
+            viewport: None,
+            held_fit: Default::default(),
             preview_pane: None,
             sandbox_screens: None,
             preview_time: Instant::now() - Duration::from_secs(10),
@@ -1648,22 +1655,6 @@ impl App {
             .map_or(pane.project(), |record| record.record.name.as_str())
     }
 
-    /// The checkout or worktree a pane's agent, else its folder, is in.
-    fn pane_checkout(&self, pane: &Pane) -> Option<CheckoutRef> {
-        pane.agents
-            .iter()
-            .find_map(|agent| {
-                self.teams
-                    .agent_record(agent)
-                    .and_then(|(_, checkout)| checkout)
-            })
-            .or_else(|| {
-                self.teams
-                    .record_at(&pane.cwd)
-                    .map(|(_, checkout)| checkout)
-            })
-    }
-
     /// The project a history entry is listed under: its record's name, else
     /// the session or folder it recorded.
     fn entry_project<'a>(&'a self, entry: &'a vendetta_protocol::history::Entry) -> &'a str {
@@ -1869,7 +1860,7 @@ impl App {
             && let Some(row) = self
                 .rows
                 .get(self.selected)
-                .filter(|row| row.key.ends_with(PAST_SCHEDULES) || row.key.contains(CHECKOUT))
+                .filter(|row| row.key.ends_with(PAST_SCHEDULES))
         {
             let key = row.key.clone();
             let expanded = self.is_expanded(&key);

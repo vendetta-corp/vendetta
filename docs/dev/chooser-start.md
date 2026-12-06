@@ -40,9 +40,9 @@ These rules are the owner's: change them only when asked, and add new ones here.
   else its session's name; a tmux session never names the project. An agent in no
   repository is in Chats, whatever session shows it (owner, 2026-11-28); a pane with no
   agent outside every checkout stays under its session. The header opens the
-  session named like the project, else the one it shows from. A project whose rows are in
-  more than one checkout lists each checkout's rows beneath a row of its own
-  (`CHECKOUT` in the key), open unless folded; with one, beneath the project itself.
+  session named like the project, else the one it shows from. A project's rows are
+  listed beneath it whatever checkout or worktree each runs in, with no row for a
+  checkout, as the apps list them (owner, 2026-12-06).
   `list_projects` is read beside `list_agents` and kept in the snapshot. The wire's agent
   and history entry do not carry `project_id` and `checkout`; the chooser reads them from
   the replies (`Teams::read_projects`).

@@ -175,26 +175,6 @@ impl App {
         }
         units.sort_by_cached_key(|unit| {
             let row = &unit[0];
-            // A checkout ranks by the rows beneath it.
-            if row.key.contains(CHECKOUT) {
-                let latest = unit
-                    .iter()
-                    .flat_map(|row| row_agents(row, &self.panes, &self.unplaced))
-                    .map(|agent| agent.updated_ms)
-                    .max();
-                return match latest {
-                    Some(latest) => (1, -latest),
-                    None => (
-                        3,
-                        -unit
-                            .iter()
-                            .filter_map(|row| row.archive)
-                            .map(|archive| self.history[archive].updated_ms)
-                            .max()
-                            .unwrap_or(0),
-                    ),
-                };
-            }
             if row.key.starts_with(crate::project_file_ui::FILE_ROW_PREFIX) {
                 (-1, 0)
             } else if row.key.starts_with("cron:") || row.key.ends_with(PAST_SCHEDULES) {
@@ -236,10 +216,6 @@ impl App {
                         .is_some_and(|file| file.opens_by_default())
                 });
         }
-        // A project's checkouts are open unless folded.
-        if key.contains(CHECKOUT) {
-            return !self.query.is_empty() || self.expanded.get(key).copied().unwrap_or(true);
-        }
         let session = !key.contains('\x1f');
         // The projects view lists a project's agents apart from it.
         if session && self.projects_view() {
@@ -263,29 +239,6 @@ impl App {
             .panes
             .iter()
             .map(|pane| self.pane_project(pane).to_owned())
-            .collect();
-        // The checkout or worktree each pane, agent outside tmux, and history
-        // entry is in, by place and path.
-        let pane_checkouts: Vec<Option<(String, String)>> = self
-            .panes
-            .iter()
-            .map(|pane| self.pane_checkout(pane).map(|c| (c.place, c.path)))
-            .collect();
-        let hostless_checkouts: Vec<Option<(String, String)>> = self
-            .unplaced
-            .iter()
-            .map(|agent| {
-                let (_, checkout) = self.teams.agent_record(agent)?;
-                checkout.map(|c| (c.place, c.path))
-            })
-            .collect();
-        let entry_checkouts: Vec<Option<(String, String)>> = self
-            .history
-            .iter()
-            .map(|entry| {
-                let (_, checkout) = self.teams.entry_record(entry)?;
-                checkout.map(|c| (c.place, c.path))
-            })
             .collect();
         let entry_projects: Vec<String> = self
             .history
@@ -740,65 +693,12 @@ impl App {
                     }
                 }
             }
-            // A project in several checkouts lists each one's rows beneath
-            // a row of its own; one in a single checkout, beneath itself.
-            let mut checkouts: Vec<(String, String)> = members
-                .iter()
-                .filter_map(|i| pane_checkouts[*i].clone())
-                .chain(
-                    hostless
-                        .get(&session)
-                        .into_iter()
-                        .flatten()
-                        .filter(|index| !moved_hostless.contains(index))
-                        .filter_map(|index| hostless_checkouts[*index].clone()),
-                )
-                .chain(
-                    archives
-                        .get(&session)
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|(_, archive)| entry_checkouts[*archive].clone()),
-                )
-                .collect();
-            checkouts.sort();
-            checkouts.dedup();
-            let grouped = checkouts.len() > 1;
-            let groups: Vec<Option<(String, String)>> = if grouped {
-                std::iter::once(None)
-                    .chain(checkouts.into_iter().map(Some))
-                    .collect()
-            } else {
-                vec![None]
-            };
-            for group in groups {
-                // Rows in no checkout stay beneath the project itself.
-                let in_group =
-                    |checkout: Option<&(String, String)>| !grouped || checkout == group.as_ref();
-                let parent = match &group {
-                    None => session.clone(),
-                    Some((place, path)) => {
-                        let key = format!("{session}{CHECKOUT}{place}:{path}");
-                        rows.push(Row {
-                            key: key.clone(),
-                            parent: Some(session.clone()),
-                            kind: Kind::Window,
-                            pane: None,
-                            archive: None,
-                            members: vec![],
-                            agents: vec![],
-                            label: checkout_label(place, path),
-                        });
-                        if !self.is_expanded(&key) {
-                            continue;
-                        }
-                        key
-                    }
-                };
+            // A project's agents are listed beneath it, whatever checkout or
+            // worktree each runs in, as the apps list them.
+            {
+                let parent = session.clone();
                 for &index in hostless.get(&session).into_iter().flatten() {
-                    if moved_hostless.contains(&index)
-                        || !in_group(hostless_checkouts[index].as_ref())
-                    {
+                    if moved_hostless.contains(&index) {
                         continue;
                     }
                     let agent = &self.unplaced[index];
@@ -832,10 +732,7 @@ impl App {
                 }
                 let mut windows: std::collections::BTreeMap<(u32, String), Vec<usize>> =
                     std::collections::BTreeMap::new();
-                for &i in members
-                    .iter()
-                    .filter(|i| in_group(pane_checkouts[**i].as_ref()))
-                {
+                for &i in &members {
                     windows
                         .entry((
                             self.panes[i].window_index,
@@ -849,7 +746,6 @@ impl App {
                     .into_iter()
                     .flatten()
                     .copied()
-                    .filter(|(_, archive)| in_group(entry_checkouts[*archive].as_ref()))
                     .collect();
                 for (index, _) in &entries {
                     windows.entry((*index, String::new())).or_default();
@@ -1743,18 +1639,4 @@ pub(super) struct TeamFold {
 pub(super) enum Anchor {
     Pane(usize),
     Hostless(usize),
-}
-
-/// A checkout's row: its folder's name, after its place when that is not
-/// this worker.
-pub(super) fn checkout_label(place: &str, path: &str) -> String {
-    let name = std::path::Path::new(path)
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or(path);
-    if place == vendetta_protocol::rpc::projects::HOST {
-        name.to_owned()
-    } else {
-        format!("{place} · {name}")
-    }
 }
