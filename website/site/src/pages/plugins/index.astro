@@ -1,0 +1,227 @@
+---
+import Base from "../../layouts/Base.astro";
+import Code from "../../components/Code.astro";
+import Arrow from "../../components/Arrow.astro";
+import { docs, SOURCE_URL } from "../../lib/site";
+import { srcset } from "../../lib/media";
+import { CATEGORIES, AVAILABILITY, plugins, shots } from "../../lib/plugins";
+// The public index `vendetta plugin search` and the apps read, served beside this page.
+import index from "../../../public/plugins.json";
+
+const page = Astro.url.pathname;
+const published = [...index.plugins].sort((a, b) => a.name.localeCompare(b.name));
+const sections = CATEGORIES.map((category) => ({
+  category,
+  id: category.toLowerCase().replace(/[^a-z]+/g, "-"),
+  plugins: plugins.filter((p) => p.category === category).sort((a, b) => a.title.localeCompare(b.title)),
+})).filter((s) => s.plugins.length > 0);
+const thumb = (p: (typeof plugins)[number]) => {
+  const m = shots(p, page)[0];
+  if (!m) return undefined;
+  const src = m.kind === "still" ? m.src : (m.poster ?? m.src);
+  return { src, srcset: srcset(src), alt: m.alt, phone: m.frame === "phone" };
+};
+---
+<Base title="Plugins: Vendetta" description="Every plugin that ships with Vendetta: what it does, what it needs, and how to install it.">
+  <section class="page-head">
+    <div class="col">
+      <h1 class="rise">Plugins</h1>
+      <p class="lead rise" style="--i:1">
+        The worker, the agent harnesses, and the pages everyone uses come with every install. The rest you pick when you install, or add later with one command.
+      </p>
+      <nav class="jump rise" style="--i:2" aria-label="Kinds of plugin">
+        {sections.map((s) => <a href={`#${s.id}`}>{s.category}</a>)}
+        <a href="#from-other-people">From other people</a>
+      </nav>
+    </div>
+  </section>
+
+  {sections.map((s) => (
+    <section class="kind col wide" id={s.id}>
+      <h2>{s.category}</h2>
+      <ul class="cards">
+        {s.plugins.map((p) => {
+          const t = thumb(p);
+          return (
+            <li>
+              <a class="card" href={`/plugins/${p.slug}`}>
+                <span class:list={["shot", t?.phone && "tall"]}>
+                  {t ? (
+                    <img src={t.src} srcset={t.srcset} sizes="(max-width: 760px) 92vw, 380px" alt="" loading="lazy" decoding="async" />
+                  ) : (
+                    <span class="mark mono" aria-hidden="true">{p.group?.mode === "always" ? <><span class="dim"># in every install</span></> : <><span class="dim">$</span> {p.group ? `vendetta plugin install ${p.group.name}` : `open "Vendetta Dictation.app"`}<span class="cur" /></>}</span>
+                  )}
+                </span>
+                <span class="text">
+                  <span class="name">{p.title}</span>
+                  <span class="summary">{p.summary}</span>
+                  <span class="meta mono">
+                    {p.group ? AVAILABILITY[p.group.mode] : "Its own install"}
+                    {p.platforms.length === 1 && <> · {p.platforms[0] === "macos" ? "macOS" : "Linux"} only</>}
+                  </span>
+                </span>
+              </a>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  ))}
+
+  <section class="kind col" id="from-other-people">
+    <h2>From other people</h2>
+    <p>
+      Plugins people publish in their own Git repositories. Before you install one, Vendetta shows what it asks for, and it stays off until you turn it on. Each runs as you, so install only those you trust.
+    </p>
+    {published.length === 0 && (
+      <p class="none">None are listed yet. Install one straight from its repository with <code>vendetta plugin install OWNER/REPO</code>.</p>
+    )}
+    {published.map((plugin) => (
+      <div class="published">
+        <h3>{plugin.name}</h3>
+        <p>{plugin.description}</p>
+        {plugin.tags.length > 0 && <p class="mono muted">{plugin.tags.join(" · ")}</p>}
+        <Code lang="sh" code={`vendetta plugin install ${plugin.source}`} />
+      </div>
+    ))}
+    <h3>Publish yours</h3>
+    <p>
+      Add a <code>vendetta-plugin.toml</code> beside your plugin, give the repository the topic <code>vendetta-plugin</code>, and open a pull request adding it to <a class="link" href={`${SOURCE_URL}/blob/main/website/site/public/plugins.json`}><code>website/site/public/plugins.json</code></a>.
+    </p>
+    <p><a class="more" href={docs("building/write-a-plugin")}>Write a plugin<Arrow /></a></p>
+  </section>
+</Base>
+
+<style>
+  .jump {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 28px;
+  }
+  .jump a {
+    padding: 6px 12px;
+    border: 1px solid var(--color-rule-2);
+    border-radius: 999px;
+    color: var(--color-ink-2);
+    font-size: var(--s-small);
+    text-decoration: none;
+  }
+  .jump a:hover {
+    background: var(--color-hover);
+    color: var(--color-ink);
+  }
+  .kind {
+    margin-top: var(--s-section);
+    scroll-margin-top: calc(var(--s-nav) + 16px);
+  }
+  .kind h2 {
+    font-size: var(--s-h2);
+    margin: 0 0 20px;
+  }
+  .cards {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    gap: var(--s-gap);
+  }
+  .card {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    border: 1px solid var(--color-rule);
+    border-radius: var(--radius-card, 12px);
+    overflow: hidden;
+    color: inherit;
+    text-decoration: none;
+    background: var(--color-paper);
+    transition: border-color 150ms ease-out, transform 150ms ease-out;
+  }
+  .card:hover {
+    border-color: var(--color-rule-2);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .card:hover {
+      transform: translateY(-2px);
+    }
+  }
+  .shot {
+    display: block;
+    aspect-ratio: 16 / 9;
+    background: var(--color-paper-2);
+    border-bottom: 1px solid var(--color-rule);
+    overflow: hidden;
+    position: relative;
+  }
+  .shot img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: top left;
+    display: block;
+  }
+  /* A phone capture stands in the middle, its top showing. */
+  .shot.tall img {
+    width: 46%;
+    margin: 14px auto 0;
+    height: auto;
+    border: 5px solid oklch(22% 0.004 264);
+    border-bottom: 0;
+    border-radius: 26px 26px 0 0;
+  }
+  .mark {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    padding: 0 22px;
+    background: var(--s-film-screen);
+    color: oklch(92% 0.004 264);
+    font-size: 0.8125rem;
+  }
+  .mark .dim {
+    color: var(--s-film-muted);
+    margin-right: 8px;
+  }
+  .mark .cur {
+    display: inline-block;
+    width: 0.55em;
+    height: 1.1em;
+    margin-left: 4px;
+    background: var(--s-cursor);
+    vertical-align: -0.2em;
+  }
+  .text {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 16px 18px 18px;
+    flex: 1;
+  }
+  .name {
+    font-weight: 500;
+    font-size: var(--s-h3);
+  }
+  .summary {
+    color: var(--color-ink-2);
+    font-size: var(--s-ui);
+    flex: 1;
+  }
+  .meta {
+    margin-top: 6px;
+    color: var(--color-muted);
+    font-size: 0.75rem;
+  }
+  #from-other-people h3 {
+    margin-top: 32px;
+  }
+  #from-other-people p {
+    margin-top: 12px;
+    color: var(--color-ink-2);
+  }
+  .published {
+    margin-top: 24px;
+  }
+</style>

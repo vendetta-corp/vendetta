@@ -1543,7 +1543,7 @@ paths = ["website/**"]
 
 [[test]]
 run = "cd website/site && bun run build && bun run check:overflow"
-paths = ["website/site/**", "website/shared/**", "website/media/manifest/**", "website/media.lock.json", "website/scripts/**"]
+paths = ["website/site/**", "website/shared/**", "website/media/manifest/**", "website/media.lock.json", "website/scripts/**", "plugins/*/PLUGIN.md", "apps/tui/PLUGIN.md", "integrations/plugins.txt", "website/docs/scripts/sync.ts"]
 before = ["website-site"]
 needs = "Chrome, or Playwright's Chromium"
 note = "The build downloads the site's videos from R2 (website/README.md, \"Media\"); `bun run check:media` lists captures pages ask for that aren't made yet."
