@@ -58,8 +58,11 @@ table stays. Add or remove a group later:
 
 ```sh
 vendetta plugin install discord     # built from your checkout, at Vendetta's commit
-vendetta plugin remove discord      # its binaries go; its settings stay
+vendetta plugin remove discord      # its binaries and data go; its settings stay
 ```
+
+Removing a group leaves what it needs (`dictation` keeps `speech`), and is refused while
+an installed group needs it: remove `voice-calls` before `app`. The core stays.
 
 Settings → Plugins in the apps lists them too, each with Install or Remove. On Linux,
 `hud` is built only when GTK 4 and gtk4-layer-shell are installed.

@@ -116,6 +116,9 @@ unknown and it takes no remote input. Codex falls back to its rollout files.
 - **Gemini** has no cancel or error hook: an interrupted Gemini keeps its last state
   until its next event.
 
+`vendetta uninstall NAME` takes one out again: its hooks, extension, or Mod. The
+provider's other hooks and settings stay.
+
 ## Upgrading
 
 Rerun `install.sh`. It restarts the scheduler, and on macOS the worker. Then:
@@ -127,6 +130,22 @@ Rerun `install.sh`. It restarts the scheduler, and on macOS the worker. Then:
 
 Gemini's hooks use the new binary on their next event. To update other hosts from this
 one, see [Upgrade](https://docs.vendetta.sh/running/upgrade/).
+
+## Uninstalling
+
+Remove one plugin group with `vendetta plugin remove NAME` (or `vendetta plugin uninstall
+NAME`): its binaries and data go, its settings stay. Remove Vendetta from its checkout:
+
+```sh
+bash install.sh --uninstall            # asks first; --yes doesn't
+bash install.sh --uninstall --purge    # also deletes your config, chats, and state
+```
+
+It stops the worker and scheduler, removes their services, the `vendetta://` handler, the
+skills, every binary, the web client, and each provider's integration, leaving the
+provider's other hooks and settings. Without `--purge`, `~/.config/vendetta`,
+`~/.local/share/vendetta`, and `~/.local/state/vendetta` stay, so a later install picks up
+your config and chats. Agents that are running keep running until you stop them.
 
 ## macOS
 

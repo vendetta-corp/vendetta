@@ -560,29 +560,122 @@ offer_worker_service() (
     printf 'Started vendetta-notify.service; it runs at each login.\n'
 )
 
+# Takes out everything an install placed: the providers' integrations, the services, the
+# vendetta:// handler, the skills, the binaries, and the web client and apps. Your config,
+# chats, and state stay unless PURGE is set. Asks first unless YES is set.
+uninstall() (
+    set -euo pipefail
+    local purge="$1" yes="$2" bin="$HOME/.local/bin" system
+    local config="${XDG_CONFIG_HOME:-$HOME/.config}/vendetta"
+    local data="${XDG_DATA_HOME:-$HOME/.local/share}/vendetta"
+    local state="${XDG_STATE_HOME:-$HOME/.local/state}/vendetta"
+    local cache="${XDG_CACHE_HOME:-$HOME/.cache}/vendetta"
+    system="$(uname -s)"
+    if [[ -z "$yes" ]]; then
+        if [[ -n "$purge" ]]; then
+            printf 'Remove Vendetta, and delete your config, chats, and state (%s, %s, %s)? [y/N] ' "$config" "$data" "$state"
+        else
+            printf 'Remove Vendetta? Your config, chats, and state stay. [y/N] '
+        fi
+        local answer=""
+        read -r answer || true
+        [[ "$answer" == [yY]* ]] || { printf 'Not removed.\n'; return 1; }
+    fi
+    # The worker first, so nothing restarts what goes.
+    if [[ -x "$bin/vendetta" ]]; then
+        "$bin/vendetta" notify stop >/dev/null 2>&1 || true
+        "$bin/vendetta" schedule stop >/dev/null 2>&1 || true
+    fi
+    local name
+    if [[ "$system" == Darwin ]]; then
+        for name in notify schedule coordinator auth-broker; do
+            launchctl bootout "gui/$(id -u)/dev.vendetta.$name" >/dev/null 2>&1 || true
+            rm -f -- "$HOME/Library/LaunchAgents/dev.vendetta.$name.plist"
+        done
+    else
+        local units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user" reload=""
+        for name in notify schedule coordinator auth-broker; do
+            if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
+                systemctl --user disable --now "vendetta-$name.service" >/dev/null 2>&1 || true
+                reload=1
+            fi
+            rm -f -- "$units/vendetta-$name.service"
+        done
+        [[ -z "$reload" ]] || systemctl --user daemon-reload
+        local applications="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+        rm -f -- "$applications/vendetta-open.desktop"
+    fi
+    # Each provider's hooks, extension, or Mod; the provider's own settings stay.
+    local id
+    for id in claude codex omp opencode gemini; do
+        [[ -x "$bin/vendetta-harness-$id" ]] || continue
+        "$bin/vendetta-harness-$id" uninstall || printf 'Could not remove the %s integration: vendetta-harness-%s uninstall\n' "$id" "$id" >&2
+    done
+    # The skills, and the links to them in each agent's skills folder.
+    local skill link
+    for skill in vendetta vendetta-pages vendetta-alerts; do
+        for link in "$HOME/.claude/skills/$skill" "$HOME/.codex/skills/$skill"; do
+            if [[ -L "$link" && "$(readlink -- "$link")" == "$HOME/.agents/skills/$skill" ]]; then
+                rm -f -- "$link"
+            fi
+        done
+        rm -rf -- "${HOME:?}/.agents/skills/$skill"
+    done
+    # Every binary an install puts beside vendetta, then vendetta.
+    local kind entry rest
+    while read -r kind entry rest; do
+        [[ "$kind" == bin && "$entry" != vendetta ]] || continue
+        rm -f -- "$bin/$entry"
+    done <integrations/binaries.txt
+    rm -f -- "$bin/vendetta-host-tmux" "$bin/vendetta-host-kitty" "$bin/vendetta"
+    rm -rf -- "${data:?}/web" "${data:?}/marketplace/vendetta"
+    rm -f -- "$config/install.toml"
+    if [[ -n "$purge" ]]; then
+        rm -rf -- "${config:?}" "${data:?}" "${state:?}" "${cache:?}"
+        printf 'Removed Vendetta and its config, chats, and state.\n'
+    else
+        printf 'Removed Vendetta. Your config (%s) and chats and state (%s, %s) stay; bash install.sh --uninstall --purge deletes them.\n' \
+            "$config" "$data" "$state"
+    fi
+    printf 'Agents that were running keep running until you stop them.\n'
+)
+
 usage() {
     printf '%s\n' 'Usage: install.sh [--plugins a,b,c | --all] [--yes]' \
+        '       install.sh --uninstall [--purge] [--yes]' \
         '  --plugins LIST  install exactly these plugin groups (and what they need)' \
         '  --all           install every plugin group' \
         '  --yes           take the defaults without asking' \
+        '  --uninstall     remove Vendetta: services, binaries, and each provider'"'"'s integration' \
+        '  --purge         with --uninstall, delete your config, chats, and state too' \
         'At a terminal it asks which plugins to install; a rerun starts from the last choice.'
 }
 
 main() {
     set -euo pipefail
-    local project_dir config_path plugins="" all="" yes="" asked=""
+    local project_dir config_path plugins="" all="" yes="" asked="" remove="" purge=""
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --plugins) [[ $# -ge 2 ]] || { usage >&2; return 2; }; plugins="$2" asked=1; shift 2 ;;
             --plugins=*) plugins="${1#--plugins=}" asked=1; shift ;;
             --all) all=1; shift ;;
             --yes|-y) yes=1; shift ;;
+            --uninstall) remove=1; shift ;;
+            --purge) purge=1; shift ;;
             -h|--help) usage; return 0 ;;
             *) printf 'Unknown option %s\n' "$1" >&2; usage >&2; return 2 ;;
         esac
     done
     project_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
     cd "$project_dir"
+    if [[ -n "$purge" && -z "$remove" ]]; then
+        printf -- '--purge goes with --uninstall\n' >&2
+        return 2
+    fi
+    if [[ -n "$remove" ]]; then
+        uninstall "$purge" "$yes"
+        return
+    fi
     local groups=integrations/plugins.txt bin="$HOME/.local/bin" record
     record="$(install_record)"
     local interactive=""
@@ -632,7 +725,9 @@ main() {
     release="$(obtain_binaries "${packages[@]}")"
     local notes skipped
     notes="$(mktemp)" skipped="$(mktemp)"
-    trap 'rm -f -- "$notes" "$skipped"' EXIT
+    # Expanded now: the locals are gone by the time the script exits.
+    # shellcheck disable=SC2064
+    trap "rm -f -- $(printf '%q %q' "$notes" "$skipped")" EXIT
     export NOTES="$notes" SKIPPED="$skipped"
     mkdir -p "$bin" "${XDG_CONFIG_HOME:-$HOME/.config}/vendetta"
     install_binaries integrations/binaries.txt "$bin" "$release" "${names[*]}"

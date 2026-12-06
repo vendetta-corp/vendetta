@@ -43,6 +43,7 @@ pub enum Command {
     },
     /// Remove an installed plugin: its table and its folder. One of
     /// Vendetta's own loses its binaries; its table stays.
+    #[command(visible_alias = "uninstall")]
     Remove {
         name: String,
         #[arg(long)]
@@ -155,7 +156,7 @@ pub fn run(command: Command, config: Option<PathBuf>) -> Result<()> {
         Command::Remove { name, yes }
             if super::record(&name)?.is_none() && first_party::group_of(&name).is_some() =>
         {
-            let (groups, _) = first_party::resolve(std::slice::from_ref(&name))?;
+            let groups = first_party::to_remove(std::slice::from_ref(&name))?;
             let names: Vec<_> = groups.iter().map(|g| g.name.as_str()).collect();
             if !confirm(
                 &format!(

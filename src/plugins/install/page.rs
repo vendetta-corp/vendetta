@@ -585,7 +585,11 @@ pub fn act(action: &str, args: &Value, fields: &Value) -> Result<Value> {
         "install_own" | "remove_own" => {
             let name = text_arg(args, "name")?.to_owned();
             let install = action == "install_own";
-            let (groups, _) = super::first_party::resolve(std::slice::from_ref(&name))?;
+            let groups = if install {
+                super::first_party::resolve(std::slice::from_ref(&name))?.0
+            } else {
+                super::first_party::to_remove(std::slice::from_ref(&name))?
+            };
             let source = if install {
                 Some(super::first_party::plan(std::slice::from_ref(&name))?.2)
             } else {
