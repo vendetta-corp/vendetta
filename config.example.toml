@@ -618,6 +618,7 @@ show = "terminal"
 # [tui.profiles.picker]
 # [tui.profiles.chats]
 # exit_on_jump = false
+# enter = "pane"
 # preview.show = "chat"
 
 [tui.history]
