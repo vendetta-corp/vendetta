@@ -57,7 +57,7 @@ export function createProviders() {
   function contributions(): J[] {
     const list: J[] = none ? [] : providers.map((p, order) => ({ plugin: p.plugin, id: p.page, slot: "connections", label: p.name, order, on: { page: p.page } }));
     const acme = of("acme", "acme");
-    if (!none && acme?.state.status === "connected") list.push({ plugin: "acme", id: "acme-source", slot: "new_project", label: "Copy from Acme Code", on: { action: "list" } });
+    if (!none && acme?.state.status === "connected") list.push({ plugin: "acme", id: "acme-source", slot: "new_project", label: `Copy from ${acme.name}`, on: { action: "list" } });
     return list;
   }
 

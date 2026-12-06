@@ -266,6 +266,11 @@ const held = new Map<string, { rev: number; title: string; root: string; nodes: 
 let lastContributions = "";
 
 function build(plugin: string, page: string) {
+  const built = builtPage(plugin, page);
+  return built && custom.pageFilter ? custom.pageFilter(plugin, page, built) : built;
+}
+
+function builtPage(plugin: string, page: string) {
   // The diff plugin builds its pages on request.
   const world = custom.page?.(plugin, page);
   if (world) return world;

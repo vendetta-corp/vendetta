@@ -47,7 +47,7 @@ const index = JSON.parse(read("index.json")) as { apps: Omit<App, "source" | "no
 const OFFICIAL: App[] = index.apps.map((a) => ({ ...a, source: "vendetta", notes: read(`${a.id}/AGENT.md`) }));
 
 const sha = (n: number) => n.toString(16).padStart(8, "0").repeat(8);
-const LOCAL: (App & { chat: string; added: number })[] = [
+const LOCAL: (App & { chat?: string; added?: number })[] = [
   {
     source: "local",
     id: "stretches",
@@ -187,6 +187,31 @@ export function resetApps() {
   // As the plugin keeps them: a preview of every app that may run.
   previews = new Set();
   for (const s of sources) for (const a of s.apps) if (runs(s, a)) writePreview(s, a);
+}
+
+/**
+ * A world from outside (mock/custom.ts): its own apps of yours, an added source of its own,
+ * its chats, and the apps in use in them (official apps, a page each with its starting state).
+ */
+export function arrangeApps(next: { local?: (App & { chat?: string })[]; added?: { name: string; url: string; apps: Omit<App, "source">[] }; chats?: typeof CHATS; instances?: Instance[] }) {
+  if (next.local) INITIAL_SOURCES.splice(1, 1, { name: "local", trust: "local", apps: next.local.map((a) => ({ ...a, source: "local" })) });
+  if (next.added) {
+    const { name, url, apps } = next.added;
+    INITIAL_SOURCES.splice(2, 2, { name, trust: "added", url, fetched: 3 * hour, review: true, apps: apps.map((a) => ({ ...a, source: name })) });
+  }
+  if (next.chats) {
+    for (const k of Object.keys(CHATS)) delete CHATS[k];
+    Object.assign(CHATS, next.chats);
+  }
+  if (next.instances) {
+    INITIAL_INSTANCES.splice(0, INITIAL_INSTANCES.length, ...next.instances);
+    for (const page of Object.keys(PAGES)) if (!next.instances.some((i) => i.page === page)) delete PAGES[page];
+    for (const i of next.instances) {
+      const id = i.app.slice("vendetta/".length);
+      PAGES[i.page] ??= { html: () => assemble(id), state: () => JSON.parse(read(`${id}/state.json`)) };
+    }
+  }
+  resetApps();
 }
 
 /** The apps whose preview page is written. */
