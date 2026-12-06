@@ -729,6 +729,8 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
                             .iter()
                             .filter(|work| work["serving"] != true)
                             .count(),
+                        // A host agent: the host's mutes say.
+                        muted: false,
                     };
                     // A turn told its managers while background work runs holds back
                     // nothing: the owner hears of it once that work ends.
@@ -752,6 +754,8 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
             let (master, pane) = listed.map_or((false, String::new()), |listed| {
                 (listed.master, listed.pane.clone())
             });
+            // Muted as its own worker routed it, or as the host lists it.
+            let muted = entry.route.muted || listed.is_some_and(|listed| listed.muted);
             let happened = Happened {
                 process: entry.process_key.clone(),
                 key: entry.conversation_key.clone(),
@@ -767,6 +771,7 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
                 updated_ms: entry.at_ms,
                 expiry: EXPIRY,
                 background: 0,
+                muted,
             };
             if router.route(happened, &mut awaiting) {
                 transitions.alerted(
@@ -817,6 +822,7 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
                     updated_ms: alert.updated_ms,
                     expiry: EXPIRY,
                     background: alert.background,
+                    muted: alert.muted,
                 },
                 &mut awaiting,
             );
@@ -1177,6 +1183,8 @@ struct Observed {
     quiet: bool,
     /// A finished turn's background work still running.
     background: usize,
+    /// A sandbox's agent its sandbox mutes, as the listing says (#262).
+    muted: bool,
 }
 
 /// Due alerts held until a plugin that shows agents' replies, the app, shows
@@ -1339,6 +1347,7 @@ impl Transitions {
                             } else {
                                 0
                             },
+                            muted: muted_there(agent),
                         },
                     ));
                 }
@@ -1362,6 +1371,7 @@ impl Transitions {
                     updated_ms: 0,
                     quiet: false,
                     background: 0,
+                    muted: muted_there(agent),
                 },
             );
         }
@@ -1716,6 +1726,15 @@ fn process_gone(process: &str) -> bool {
     })
 }
 
+/// A sandbox's agent its sandbox mutes, as the host's listing shows it. A
+/// host agent's mute is the host's mutes' to say, current at each event.
+fn muted_there(agent: &serde_json::Value) -> bool {
+    agent["muted"] == true
+        && agent["process_key"]
+            .as_str()
+            .is_some_and(|process| vendetta_protocol::sandbox_identity(process).is_some())
+}
+
 /// What an agent did that may alert: its finished turn, question, approval,
 /// or error, or for its manager alone, its exit.
 struct Happened<'a> {
@@ -1738,6 +1757,10 @@ struct Happened<'a> {
     /// A finished turn's background work still running, servers aside: only
     /// its managers hear of it now; the owner when that work ends.
     background: usize,
+    /// Muted where it runs: a sandbox's agent its sandbox mutes, which the
+    /// host's mutes do not hold (an owner's mute of one in no host team is
+    /// the sandbox's, #262).
+    muted: bool,
 }
 
 /// An alert for the owner: what the HUD shows and what is held for the
@@ -1781,7 +1804,8 @@ impl Router<'_> {
             return false;
         }
         let mutes = crate::agents::mutes::current();
-        let muted = crate::agents::mutes::muted(&mutes, &happened.key, &happened.process);
+        let muted =
+            happened.muted || crate::agents::mutes::muted(&mutes, &happened.key, &happened.process);
         let managers: Vec<String> = if muted {
             let teams = crate::agents::teams::current();
             let mut managers = teams.managers_of(&happened.key);
