@@ -135,7 +135,7 @@ and rows with icons, colors, and a command to run on click. See
 [hud-sections.md](/using/hud-sections/). The HUD takes up to 20 sections, with unique names,
 and `interval_seconds` defaults to 30.
 
-`./install.sh` builds it when GTK 4 and gtk4-layer-shell are installed; restart
+The install offers it when GTK 4.20 and gtk4-layer-shell 1.3 or newer are installed (a release also needs glibc 2.42); restart
 the worker after enabling it. The to-do section lists unfinished tasks that are not
 snoozed and refreshes when the hub changes. To minimize from a key:
 

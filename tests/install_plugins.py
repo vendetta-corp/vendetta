@@ -155,14 +155,16 @@ def release():
         built = root / 'built'
         built.mkdir()
         for name, group in groups().items():
-            for entry in group['bin']:
+            # Discord has nothing built for this host.
+            for entry in group['bin'] if name != 'discord' else []:
                 (built / entry).write_text(f'#!/bin/sh\necho {entry}\n')
         served = root / 'served'
         packed = subprocess.run(['bash', str(ROOT / 'scripts/release/pack.sh'), 'binaries', str(served), target,
                                  str(built)], capture_output=True, text=True)
         assert packed.returncode == 0, packed.stderr
+        # Two archives: the core, and every other group in a folder of its own.
         archives = sorted(path.name for path in served.iterdir())
-        assert f'vendetta-core-{target}.tar.gz' in archives and f'vendetta-telegram-{target}.tar.gz' in archives
+        assert archives == [f'vendetta-core-{target}.tar.gz', f'vendetta-plugins-{target}.tar.gz'], archives
         (served / 'SHA256SUMS').write_text(''.join(
             f'{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n' for path in sorted(served.iterdir())))
         handler = functools.partial(Quiet, directory=str(served))
@@ -174,12 +176,14 @@ def release():
             have = sorted(path.name for path in folder.iterdir())
             assert 'vendetta' in have and 'vendetta-telegram' in have and 'vendetta-harness-claude' in have, have
             assert 'vendetta-discord' not in have and 'vendetta-master-autostart' not in have, have
+            assert 'vendetta-dashboard' not in have and 'plugins' not in have, have
+            # A plugin alone needs no core.
+            folder = Path(sh('download_binaries v0 overview', env=env).stdout.strip())
+            assert sorted(path.name for path in folder.iterdir()) == ['vendetta-dashboard'], list(folder.iterdir())
             # A group with nothing built for this host is passed over.
-            (served / 'SHA256SUMS').write_text(
-                (served / 'SHA256SUMS').read_text().replace(f'vendetta-discord-{target}', 'elsewhere'))
             folder = Path(sh('download_binaries v0 discord', env=env).stdout.strip())
             assert list(folder.iterdir()) == [], list(folder.iterdir())
-            archive = served / f'vendetta-telegram-{target}.tar.gz'
+            archive = served / f'vendetta-plugins-{target}.tar.gz'
             archive.write_bytes(archive.read_bytes() + b'changed')
             out = sh('download_binaries v0 telegram', env=env, success=False)
             assert 'does not match' in out.stderr, out.stderr
