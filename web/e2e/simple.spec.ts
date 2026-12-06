@@ -73,6 +73,19 @@ for (const size of sizes) {
       await shot(page, "home");
     });
 
+    test(`a worker an install left on its old build asks for a restart over the chats (${size.name})`, async ({ page }) => {
+      await open(page, "#/", ["/ui?replaced=1"]);
+      const banner = page.getByRole("status").filter({ hasText: "Restart the worker: it runs the old build" });
+      await expect(banner).toBeVisible();
+      await press(banner);
+      await expect(page.getByRole("dialog", { name: "Restart the worker" })).toContainText("systemctl --user restart vendetta-notify");
+      await page.keyboard.press("Escape");
+      await shot(page, "worker-outdated");
+      // Restarted: the server's next features take it away, with no reconnect.
+      expect((await fetch(`${MOCK}/ui?replaced=0`)).ok).toBe(true);
+      await expect(banner).toHaveCount(0);
+    });
+
     test(`a chat whose agent is not running looks like any other, opens, and takes a message (${size.name})`, async ({ page }) => {
       await open(page);
       const home = page.locator(".sidebar");

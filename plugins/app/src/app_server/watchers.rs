@@ -357,6 +357,10 @@ pub(super) fn watch_voice(shared: Arc<Shared>) -> Result<()> {
                         client.as_deref().is_some_and(tasks_served_by),
                         Ordering::Relaxed,
                     );
+                    shared.worker_outdated.store(
+                        client.as_deref().is_some_and(worker_outdated),
+                        Ordering::Relaxed,
+                    );
                     let offered = client.as_deref().and_then(crate::narration::offered_by);
                     let mut narrator = shared.narrator.lock().unwrap();
                     match (offered, narrator.is_some()) {
@@ -386,6 +390,18 @@ pub(super) fn watch_voice(shared: Arc<Shared>) -> Result<()> {
             }
         })?;
     Ok(())
+}
+
+/// Whether the worker says an install has replaced the binary it runs; a
+/// worker that cannot say is taken as current.
+fn worker_outdated(client: &vendetta_protocol::Client) -> bool {
+    client
+        .call_timeout("worker_status", json!({}), CALL_TIMEOUT)
+        .is_ok_and(|status| {
+            status["replaced_binary"]
+                .as_str()
+                .is_some_and(|path| !path.is_empty())
+        })
 }
 
 /// How often the devices in command mode are compared with what the worker holds.

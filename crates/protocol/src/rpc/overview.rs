@@ -11,6 +11,22 @@ pub struct Overview {}
 
 request!(Overview = "overview" => Dashboard);
 
+/// What the worker runs: whether an install has since replaced its binary.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkerStatus {}
+
+request!(WorkerStatus = "worker_status" => WorkerState);
+
+/// What `worker_status` answers.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct WorkerState {
+    /// The worker's binary, when an install has since replaced it: it runs
+    /// the build before until restarted. The admin's worker only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaced_binary: Option<String>,
+}
+
 /// Every kept project colour; a live project without one takes one first.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]

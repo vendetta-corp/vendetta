@@ -160,6 +160,7 @@ pub fn typed_methods() -> Vec<Typed> {
         typed::<rpc::schedules::UpdateSchedule>(),
         typed::<rpc::agents::WaitForAgent>(),
         typed::<rpc::desktop::WindowViewports>(),
+        typed::<rpc::overview::WorkerStatus>(),
         pair::<NoArguments, s::StatusAnswer>(s::SECRET_STATUS),
         pair::<s::SecretSearchArgs, s::SecretSearchAnswer>(s::SECRET_SEARCH),
         pair::<s::SecretRequestArgs, s::SecretRequestAnswer>(s::SECRET_REQUEST),

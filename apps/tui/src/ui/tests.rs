@@ -3416,6 +3416,31 @@ fn a_compact_chooser_says_why_the_worker_is_unavailable() {
 }
 
 #[test]
+fn a_worker_on_a_replaced_build_asks_for_a_restart_wide_and_compact() {
+    let mut app = App::new(Config {
+        view: View::All,
+        icons: crate::config::Icons::Text,
+        ..tree()
+    });
+    app.panes = panes();
+    app.rebuild();
+    app.worker_outdated = true;
+    let wide = rendered(&mut app, 160, 44);
+    assert!(
+        wide.contains("Restart the worker: it runs the old build"),
+        "{wide}"
+    );
+    let compact = rendered(&mut app, 60, 20);
+    assert!(compact.contains("Restart the worker"), "{compact}");
+    // Unavailable says so first.
+    app.worker_error = Some("The Vendetta worker is not running".into());
+    assert!(!rendered(&mut app, 160, 44).contains("Restart the worker"));
+    app.worker_error = None;
+    app.worker_outdated = false;
+    assert!(!rendered(&mut app, 160, 44).contains("Restart the worker"));
+}
+
+#[test]
 fn compact_visibility_small_heights_queries_errors_and_forced_modes() {
     let mut app = App::new(Config {
         view: View::All,
