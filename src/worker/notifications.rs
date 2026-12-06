@@ -727,6 +727,42 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
                 },
             )?;
         }
+        // Sandboxes' agents, as their own workers saw them: routed here, as
+        // hook records are, so a turn shorter than a listing is not missed.
+        for entry in crate::people::sandboxes::link::take_activity() {
+            if !sandbox_budget.allow(&entry.process_key, Instant::now()) {
+                eprintln!("A sandbox's alerts exceed their budget; one was dropped");
+                continue;
+            }
+            // As the host lists it: whether it is a person's Master, its pane.
+            let listed = transitions.listed.get(&entry.process_key);
+            let (master, pane) = listed.map_or((false, String::new()), |listed| {
+                (listed.master, listed.pane.clone())
+            });
+            let happened = Happened {
+                process: entry.process_key.clone(),
+                key: entry.conversation_key.clone(),
+                provider: &entry.provider,
+                activity: sandbox_activity(entry.kind),
+                title: &entry.title,
+                project: &entry.project,
+                master,
+                pane: &pane,
+                session: "",
+                session_file: None,
+                detail: &entry.text,
+                updated_ms: entry.at_ms,
+                expiry: EXPIRY,
+                background: 0,
+            };
+            if router.route(happened, &mut awaiting) {
+                transitions.alerted(
+                    Some(chat_link(&entry.conversation_key)),
+                    Instant::now(),
+                    entry.at_ms,
+                );
+            }
+        }
         for listing in listings.iter().flat_map(Receiver::try_iter) {
             transitions.observe(&listing, Instant::now());
         }
@@ -1522,6 +1558,8 @@ fn display_title(title: &str) -> String {
 const REPLY_CHARS: usize = 400;
 /// How long an alert waits for its reply's text; past it, it goes without.
 const REPLY_WAIT: Duration = Duration::from_secs(2);
+/// How long a sandbox agent's reply is read through its link, at most.
+const SANDBOX_REPLY_WAIT: Duration = Duration::from_secs(4);
 
 /// A conversation's newest final reply, when its exact transcript ends with
 /// one written in the last few minutes.
@@ -1645,6 +1683,19 @@ impl SandboxBudget {
 }
 
 /// Whether the process a process key names has ended.
+/// What a sandbox's activity entry says happened.
+fn sandbox_activity(kind: vendetta_protocol::rpc::activity::ActivityKind) -> Activity {
+    use vendetta_protocol::rpc::activity::ActivityKind;
+    match kind {
+        ActivityKind::Finished => Activity::Completed,
+        ActivityKind::Question => Activity::Input,
+        ActivityKind::Approval => Activity::Approval,
+        ActivityKind::Error => Activity::Error,
+        ActivityKind::Limited => Activity::Limited,
+        ActivityKind::Exited => Activity::Stopped,
+    }
+}
+
 fn process_gone(process: &str) -> bool {
     vendetta_protocol::process_identity(process).is_some_and(|(boot, _, pid, start)| {
         boot != vendetta_ui_common::process::boot_id()
@@ -1769,7 +1820,16 @@ impl Router<'_> {
                 || activity.is_some()
         };
         let reply = (happened.activity == Activity::Completed && read)
-            .then(|| last_final(happened.provider, happened.session, happened.session_file))
+            .then(
+                || match vendetta_protocol::sandbox_identity(&happened.process) {
+                    // A sandbox's transcript is read through its link.
+                    Some(_) => crate::people::sandboxes::route::last_reply(
+                        &happened.process,
+                        SANDBOX_REPLY_WAIT,
+                    ),
+                    None => last_final(happened.provider, happened.session, happened.session_file),
+                },
+            )
             .flatten();
         let (reply, anchor) =
             reply.map_or((None, String::new()), |(text, anchor)| (Some(text), anchor));
