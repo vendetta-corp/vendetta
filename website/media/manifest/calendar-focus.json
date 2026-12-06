@@ -1,0 +1,11 @@
+{
+  "slug": "calendar-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/calendar-focus-dark.png",
+  "srcLight": "/media/calendar-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "Tasks on a week's calendar: scheduled tasks at their times and deadlines on their days",
+  "frame": "browser"
+}

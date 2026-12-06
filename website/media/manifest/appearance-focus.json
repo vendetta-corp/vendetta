@@ -1,0 +1,11 @@
+{
+  "slug": "appearance-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/appearance-focus-dark.png",
+  "srcLight": "/media/appearance-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "Settings, Appearance: system, light, or dark, the app colour, and matching project colours",
+  "frame": "browser"
+}

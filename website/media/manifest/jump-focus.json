@@ -1,0 +1,11 @@
+{
+  "slug": "jump-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/jump-focus-dark.png",
+  "srcLight": "/media/jump-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "Jumping to a chat by name: Ctrl+K opens a list that narrows as you type",
+  "frame": "browser"
+}

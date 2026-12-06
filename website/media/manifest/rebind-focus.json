@@ -1,0 +1,11 @@
+{
+  "slug": "rebind-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/rebind-focus-dark.png",
+  "srcLight": "/media/rebind-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "Settings, Shortcuts: each shortcut with its key, Change and Clear, and Reset all",
+  "frame": "browser"
+}

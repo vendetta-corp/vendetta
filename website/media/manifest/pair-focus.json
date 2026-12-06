@@ -1,0 +1,11 @@
+{
+  "slug": "pair-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/pair-focus-dark.png",
+  "srcLight": "/media/pair-focus-light.png",
+  "width": 1840,
+  "height": 1240,
+  "alt": "Pairing a browser: the server's address and the code from the worker",
+  "frame": "browser"
+}

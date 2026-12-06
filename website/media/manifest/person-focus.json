@@ -1,0 +1,11 @@
+{
+  "slug": "person-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/person-focus-dark.png",
+  "srcLight": "/media/person-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "One person's page: their address with Connect a device, the projects they and you share, their own Master, and what they get",
+  "frame": "browser"
+}

@@ -1,0 +1,11 @@
+{
+  "slug": "shortcuts-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/shortcuts-focus-dark.png",
+  "srcLight": "/media/shortcuts-focus-light.png",
+  "width": 2000,
+  "height": 1400,
+  "alt": "Keyboard shortcuts: a key for every screen, chat action, and list row",
+  "frame": "browser"
+}

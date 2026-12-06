@@ -1,0 +1,11 @@
+{
+  "slug": "team-model-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/team-model-focus-dark.png",
+  "srcLight": "/media/team-model-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "Team model and effort: what the agents a manager starts run on, per provider, with the server's default",
+  "frame": "browser"
+}

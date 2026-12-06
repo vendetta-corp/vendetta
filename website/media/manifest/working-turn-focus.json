@@ -1,0 +1,11 @@
+{
+  "slug": "working-turn-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/working-turn-focus-dark.png",
+  "srcLight": "/media/working-turn-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "A turn in progress: the agent's replies, its thinking set apart, the tool calls it made, the working line with how long it has worked, and three subagents with what each is doing",
+  "frame": "browser"
+}

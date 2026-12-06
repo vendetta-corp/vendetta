@@ -57,7 +57,7 @@ export default function friends(m: Mock) {
   t.agent("tm2", "Waypoint import", "running", "g-trail", "claude", { tools: [{ name: "Bash", detail: "python tools/gpx_merge.py data/gpx/*.gpx" }] });
   t.agent("tm3", "Offline tiles", "question", "g-trail", "claude");
   t.agent("bn1", "October trip report", "idle", "g-blog", "claude");
-  for (const id of ["tm1", "tm2", "tm3"]) w.machines[id] = { name: "trail-maps", state: "running" };
+  for (const id of ["tm1", "tm2", "tm3"]) (w.machines ?? w.sandboxes)[id] = { name: "trail-maps", state: "running" };
 
   said("master", 70, "owner", "Who used trail-maps today?");
   said("master", 69, "agent", "Tom asked for a change to day 2 of the Rila loop an hour ago, and Rui added a waypoint and asked for offline maps. **Offline tiles** is waiting on a question about how much to keep.");

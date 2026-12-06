@@ -1,0 +1,11 @@
+{
+  "slug": "agent-photo-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/agent-photo-focus-dark.png",
+  "srcLight": "/media/agent-photo-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "A screenshot an agent sent in its chat, the checkout it built, with its note under it",
+  "frame": "browser"
+}

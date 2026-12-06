@@ -1,0 +1,11 @@
+{
+  "slug": "question-steps-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/question-steps-focus-dark.png",
+  "srcLight": "/media/question-steps-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "A question in two steps: 1 of 2, which customers move first, with a recommended option, Other / custom, and a note",
+  "frame": "browser"
+}

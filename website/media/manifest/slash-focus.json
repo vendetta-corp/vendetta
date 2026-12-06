@@ -1,0 +1,11 @@
+{
+  "slug": "slash-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/slash-focus-dark.png",
+  "srcLight": "/media/slash-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "Typing / in the message box lists the agent's slash commands and Vendetta's own, each with what it does",
+  "frame": "browser"
+}

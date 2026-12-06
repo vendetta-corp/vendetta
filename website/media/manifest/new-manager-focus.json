@@ -1,0 +1,11 @@
+{
+  "slug": "new-manager-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/new-manager-focus-dark.png",
+  "srcLight": "/media/new-manager-focus-light.png",
+  "width": 1680,
+  "height": 1260,
+  "alt": "The new agent composer set to start a manager: its request, and the team's provider, model, and effort under it",
+  "frame": "browser"
+}

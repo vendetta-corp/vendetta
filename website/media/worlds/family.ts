@@ -43,7 +43,7 @@ export default function family(m: Mock) {
   t.project("g-house", "house-papers");
   t.agent("gr1", "Shopping list", "idle", "g-groc", "claude", { created_ms: now - 9 * 24 * hour });
   t.agent("hp1", "Boiler warranty", "idle", "g-house", "claude", { created_ms: now - 2 * 24 * hour });
-  w.machines.gr1 = { name: "groceries", state: "running" };
+  (w.machines ?? w.sandboxes).gr1 = { name: "groceries", state: "running" };
   const ani = (via: J = { kind: "app" }) => ({ origin: { kind: "person", name: "Ani", via } });
 
   said("master", 400, "owner", "Is the grocery list up to date?");
