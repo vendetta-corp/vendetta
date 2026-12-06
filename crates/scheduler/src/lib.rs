@@ -237,7 +237,9 @@ pub struct ScheduleArgs {
     /// it has none.
     #[arg(long = "project", value_name = "ID")]
     pub project_id: Option<String>,
-    /// `host` or a sandbox.
+    /// Where it runs: `host` (this worker) or a sandbox, or, with a
+    /// coordinator, another worker or one of its sandboxes (`WORKER`,
+    /// `WORKER/SANDBOX`).
     #[arg(long, requires = "project_id")]
     pub place: Option<String>,
     /// A folder inside the checkout.

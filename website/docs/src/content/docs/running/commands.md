@@ -946,7 +946,7 @@ Options:
       --tmux-session <TMUX_SESSION>  The project (tmux session) whose Agents tab it opens in
       --prompt <PROMPT>              What the agent is told, sent literally
       --project <ID>                 Run in this project's checkout instead (`vendetta project list` shows ids): on `--place`, else its default place, cloned there first when it has none
-      --place <PLACE>                `host` or a sandbox
+      --place <PLACE>                Where it runs: `host` (this worker) or a sandbox, or, with a coordinator, another worker or one of its sandboxes (`WORKER`, `WORKER/SANDBOX`)
       --subdir <SUBDIR>              A folder inside the checkout
       --host <HOST>                  The host of [hosts] a run makes the project's own sandbox place on, when it has none yet
 ```
@@ -976,7 +976,7 @@ Options:
       --tmux-session <TMUX_SESSION>  The project (tmux session) whose Agents tab it opens in
       --prompt <PROMPT>              What the agent is told, sent literally
       --project <ID>                 Run in this project's checkout instead (`vendetta project list` shows ids): on `--place`, else its default place, cloned there first when it has none
-      --place <PLACE>                `host` or a sandbox
+      --place <PLACE>                Where it runs: `host` (this worker) or a sandbox, or, with a coordinator, another worker or one of its sandboxes (`WORKER`, `WORKER/SANDBOX`)
       --subdir <SUBDIR>              A folder inside the checkout
       --host <HOST>                  The host of [hosts] a run makes the project's own sandbox place on, when it has none yet
 ```
