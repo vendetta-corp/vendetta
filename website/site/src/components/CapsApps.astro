@@ -1,7 +1,13 @@
 ---
-// Variant C: a tile per app; hovering one lists everything it does, by group.
-import { groups, apps, cell, has } from "../lib/capabilities";
+// Variant C: a tile per app. Hovering one opens what that app does: its groups on the left,
+// and the chosen group's capabilities on the right, each said as it works on that app.
+import { groups, apps, cell, has, code } from "../lib/capabilities";
 const count = (k: string) => groups.reduce((n, g) => n + g.capabilities.filter((c) => has(c, k)).length, 0);
+// What no other app does: the CLI aside, which reaches almost everything as commands.
+const only = (k: string) =>
+  groups.flatMap((g) => g.capabilities).filter((c) => has(c, k) && apps.every((a) => a.key === k || a.key === "cli" || !has(c, a.key)));
+const where = (a: { key: string; name: string }) =>
+  ({ ios: "On the iPhone", web: "On the web", tui: "In the terminal", chat: "In Telegram and Discord", desktop: "On the desktop", cli: "From the CLI" })[a.key] ?? a.name;
 ---
 <div class="m c" data-menu>
   <div class="apps">
@@ -12,28 +18,57 @@ const count = (k: string) => groups.reduce((n, g) => n + g.capabilities.filter((
     ))}
   </div>
   <div class="m-drop" hidden>
-    {apps.map((a, i) => (
-      <div class="m-panel" data-panel={i} hidden>
-        <p class="lede">What {a.name === "CLI" ? "the CLI" : a.name === "Desktop" ? "the desktop" : a.name} does</p>
-        <div class="cols">
-          {groups.map((g) => {
-            const items = g.capabilities.filter((c) => has(c, a.key));
-            return items.length > 0 && (
-              <section>
-                <h4>{g.name}</h4>
-                <ul>
+    {apps.map((a, i) => {
+      const mine = groups.map((g) => ({ g, items: g.capabilities.filter((c) => has(c, a.key)) })).filter((x) => x.items.length);
+      const solo = only(a.key);
+      return (
+        <div class="m-panel" data-panel={i} hidden data-app-panel>
+          <header>
+            <b>{where(a)}</b>
+            {solo.length > 0 && <span>Only here: {solo.slice(0, 5).map((c) => c.name).join(", ")}{solo.length > 5 && `, and ${solo.length - 5} more`}</span>}
+          </header>
+          <div class="body">
+            <nav>
+              {mine.map(({ g, items }, k) => (
+                <button type="button" data-g={k} aria-current={k === 0 ? "true" : "false"}>{g.name}<small>{items.length}</small></button>
+              ))}
+            </nav>
+            <div class="lists">
+              {mine.map(({ g, items }, k) => (
+                <ul data-gl={k} hidden={k !== 0}>
+                  <li class="blurb">{g.blurb}</li>
                   {items.map((c) => (
-                    <li title={cell(c, a.key).how}>{c.name}{cell(c, a.key).level === "partial" && <small> partly</small>}</li>
+                    <li>
+                      <b>{c.name}{cell(c, a.key).level === "partial" && <small> · partly</small>}</b>
+                      <span set:html={code(cell(c, a.key).how)} />
+                    </li>
                   ))}
                 </ul>
-              </section>
-            );
-          })}
+              ))}
+            </div>
+          </div>
         </div>
-      </div>
-    ))}
+      );
+    })}
   </div>
 </div>
+
+<script>
+  // Inside an app's panel, hovering or tapping a group shows its list.
+  for (const panel of document.querySelectorAll<HTMLElement>("[data-app-panel]")) {
+    const tabs = [...panel.querySelectorAll<HTMLButtonElement>("[data-g]")];
+    const lists = [...panel.querySelectorAll<HTMLElement>("[data-gl]")];
+    const pick = (k: number) => {
+      tabs.forEach((t, j) => t.setAttribute("aria-current", String(j === k)));
+      lists.forEach((l, j) => (l.hidden = j !== k));
+    };
+    tabs.forEach((t, k) => {
+      t.addEventListener("mouseenter", () => pick(k));
+      t.addEventListener("click", (e) => { e.stopPropagation(); pick(k); });
+    });
+  }
+</script>
+
 <style>
   .apps {
     display: grid;
@@ -69,37 +104,122 @@ const count = (k: string) => groups.reduce((n, g) => n + g.capabilities.filter((
   .app[aria-expanded="true"] {
     border-color: var(--color-ink);
   }
-  .cols {
-    columns: 4 220px;
-    column-gap: 28px;
-    padding: 4px 16px 16px;
+  header {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 14px 18px 12px;
+    border-bottom: 1px solid var(--color-rule);
   }
-  section {
-    break-inside: avoid;
-    margin-bottom: 14px;
-  }
-  h4 {
-    margin: 0 0 4px;
-    font-size: var(--s-small);
+  header b {
     font-weight: 500;
+    color: var(--color-ink);
+  }
+  header span {
+    font-size: var(--s-small);
     color: var(--color-muted);
+  }
+  .body {
+    display: grid;
+    grid-template-columns: 15rem minmax(0, 1fr);
+    min-height: 22rem;
+  }
+  nav {
+    display: flex;
+    flex-direction: column;
+    padding: 8px;
+    border-right: 1px solid var(--color-rule);
+  }
+  nav button {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    text-align: left;
+    padding: 8px 10px;
+    border: 0;
+    border-radius: 8px;
+    background: none;
+    font: inherit;
+    font-size: var(--s-small);
+    color: var(--color-ink-2);
+    cursor: pointer;
+  }
+  nav button small {
+    color: var(--color-muted);
+    font-variant-numeric: tabular-nums;
+  }
+  nav button:hover {
+    background: var(--color-hover);
+  }
+  nav button[aria-current="true"] {
+    background: var(--color-ink);
+    color: var(--color-paper);
+  }
+  nav button[aria-current="true"] small {
+    color: inherit;
+    opacity: 0.7;
   }
   ul {
     list-style: none;
     margin: 0;
-    padding: 0;
+    padding: 6px 18px 16px;
+    columns: 2 300px;
+    column-gap: 32px;
+  }
+  ul[hidden] {
+    display: none;
   }
   li {
-    font-size: var(--s-small);
-    color: var(--color-ink);
-    padding: 2px 0;
+    break-inside: avoid;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--color-rule);
   }
-  li small {
+  li.blurb {
+    column-span: all;
+    border: 0;
+    padding: 6px 0 4px;
+    font-size: var(--s-small);
     color: var(--color-muted);
+  }
+  li b {
+    font-weight: 500;
+    font-size: var(--s-ui);
+    color: var(--color-ink);
+  }
+  li b small {
+    font-weight: 400;
+    color: var(--color-muted);
+  }
+  li span {
+    font-size: 0.8125rem;
+    line-height: 1.45;
+    color: var(--color-muted);
+  }
+  li :global(code) {
+    font-size: 0.92em;
+    overflow-wrap: anywhere;
   }
   @media (max-width: 860px) {
     .apps {
       grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .body {
+      display: block;
+    }
+    nav {
+      flex-direction: row;
+      overflow-x: auto;
+      scrollbar-width: none;
+      border-right: 0;
+      border-bottom: 1px solid var(--color-rule);
+    }
+    nav button {
+      flex: none;
+      white-space: nowrap;
     }
   }
 </style>
