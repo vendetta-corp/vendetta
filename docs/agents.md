@@ -142,6 +142,13 @@ A Claude agent whose login was refused reads *Login expired*. When another sessi
 renewed the shared login since it started, the worker restarts it once and sends the
 refused message again, with a note in its chat; otherwise sign in with `/login`.
 
+## Waiting for the organization policy
+
+Claude holds its Mod's reports until it has loaded your organization's policy, which a
+sandboxed Claude fetches through the Claude proxy each time it starts. Meanwhile the agent
+reads unknown with *Waiting for Claude's organization policy*. If that lasts more than a
+minute, check the proxy and the coordinator.
+
 ## Idle timeout
 
 The worker stops managed omp, Codex, and Claude conversations bound to Telegram or the

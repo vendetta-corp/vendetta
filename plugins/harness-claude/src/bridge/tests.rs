@@ -77,6 +77,7 @@ fn host() -> Host {
         deliveries: VecDeque::new(),
         serving: Default::default(),
         shells: Vec::new(),
+        policy_wait: None,
     }
 }
 #[test]
@@ -1725,4 +1726,56 @@ fn a_command_the_mod_answered_or_refused_carries_its_output() {
         settle("accepted", &"x".repeat(MAX_OUTPUT_CHARS + 1))["output"],
         Value::Null
     );
+}
+#[test]
+fn an_agent_whose_mod_waits_on_the_policy_says_so_until_the_mod_reports() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = host();
+    host.hook = dir.path().join("claude-native-1-1-4000003-1.json");
+    // This test process stands in for the note: the helper's Claude is its parent.
+    host.identity.pid = parent(std::process::id()).unwrap();
+    host.healthy = None;
+    host.persist().unwrap();
+    let record = |host: &Host| -> NativeRecord {
+        serde_json::from_slice(&fs::read(&host.hook).unwrap()).unwrap()
+    };
+    assert!(!record(&host).hook.policy_wait);
+    let note = |host: &mut Host, identity: &Identity| {
+        let (stream, mut client) = UnixStream::pair().unwrap();
+        let request = json!({"v": 1, "op": "policy_wait", "identity": identity});
+        writeln!(client, "{request}").unwrap();
+        let result = host.external(stream);
+        let mut reply = String::new();
+        let _ = std::io::BufRead::read_line(&mut std::io::BufReader::new(client), &mut reply);
+        result.map(|_| reply)
+    };
+
+    // Another Claude's identity is refused, and changes nothing.
+    let mut other = host.identity.clone();
+    other.pid = 1;
+    assert!(note(&mut host, &other).is_err());
+    assert!(host.policy_wait.is_none());
+
+    let identity = host.identity.clone();
+    let reply: Value = serde_json::from_str(&note(&mut host, &identity).unwrap()).unwrap();
+    assert_eq!(reply["ok"], true);
+    let shown = record(&host).hook;
+    assert_eq!((shown.state, shown.policy_wait), (State::Unknown, true));
+    assert_eq!(shown.detail, "claude-native-unknown");
+
+    // A wait told long ago is no longer shown.
+    host.policy_wait = Some(Instant::now() - POLICY_WAIT_FOR);
+    host.persist().unwrap();
+    assert!(!record(&host).hook.policy_wait);
+
+    // The Mod's next state: its posts reach the helper, the wait is over.
+    host.policy_wait = Some(Instant::now());
+    let seq = host.seq + 1;
+    let body = format!(
+        r#"{{"v":1,"seq":{seq},"session_id":"session","cwd":"/tmp","state":"idle","can_submit":true}}"#
+    );
+    host.control("/state", body.as_bytes()).unwrap();
+    assert!(host.policy_wait.is_none());
+    let shown = record(&host).hook;
+    assert_eq!((shown.state, shown.policy_wait), (State::Idle, false));
 }

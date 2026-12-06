@@ -47,6 +47,10 @@ pub struct HookRecord {
     /// starts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth_failed: Option<vendetta_protocol::AuthFailed>,
+    /// While unknown: its Mod's reports are refused until Claude loads the
+    /// organization's policy, so it waits on that, not on a broken integration.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub policy_wait: bool,
     /// While background work keeps its ended turn working: when the turn
     /// ended ([`HookRecord::background_shown`]). The worker's reading, never written.
     #[serde(skip)]
@@ -243,6 +247,7 @@ mod tests {
             limit_resets_ms: None,
             auth_failed: None,
             background_since_ms: None,
+            policy_wait: false,
         };
         let shown = record("Turn complete · ready for you").background_shown();
         assert_eq!(

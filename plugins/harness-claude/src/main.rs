@@ -23,6 +23,8 @@ fn main() -> ExitCode {
                 &format!("{error:#}"),
             )
         }),
+        // The Mod's note that Claude's organization policy holds its posts.
+        Some("bridge-note") => bridge::note(),
         Some("install") => install::install(),
         // The Mod's link check on a final reply (hooks/register.js).
         Some("check-links") => vendetta_harness::native::check_links(),

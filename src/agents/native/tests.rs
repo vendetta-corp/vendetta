@@ -47,6 +47,7 @@ fn record(dir: &Path, helper: u32, state: State, known: Option<Known>, heartbeat
             limit_resets_ms: None,
             auth_failed: None,
             background_since_ms: None,
+            policy_wait: false,
         },
         known,
         replaced: false,

@@ -116,6 +116,21 @@ pub(crate) const LIMITED: &str = "Usage limit reached";
 /// The detail of an agent whose usage limit has reset since its turn ended on it.
 pub(crate) const LIMIT_RESET: &str = "Usage limit reset";
 
+/// The detail of an unknown agent whose Mod Claude holds until it loads the
+/// organization's policy: a sandbox's Claude fetches it through the proxy at
+/// each start.
+pub(crate) const POLICY_WAIT: &str = "Waiting for Claude's organization policy";
+
+/// What a record's agent shows as its detail: an unknown one says when it
+/// waits on the policy.
+fn hook_detail(hook: &vendetta_harness::status::HookRecord) -> String {
+    if hook.policy_wait && hook.state == State::Unknown {
+        POLICY_WAIT.into()
+    } else {
+        hook.detail.clone()
+    }
+}
+
 /// The detail of an agent whose last turn ended on its login refused.
 pub(crate) const LOGIN_REFUSED: &str = "Login expired";
 
@@ -514,7 +529,7 @@ impl Monitor {
                     && hook
                         .question_pending
                         .unwrap_or(hook.activity == Some(crate::chooser::history::Activity::Input));
-                signal.detail = hook.detail.clone();
+                signal.detail = hook_detail(hook);
                 signal.updated_ms = hook.updated_ms;
                 signal.limit_resets_ms = hook.limit_resets_ms;
                 signal.auth_failed = hook.auth_failed;
