@@ -142,7 +142,9 @@ fn answer(shared: &Shared, call: u64) {
         )),
         (Some("reload"), inside) => match from(&taken["caller"], &args["from"], inside) {
             Ok(from) if inside => reload_here(shared, from.as_deref()),
-            Ok(from) => Ok(reload_sandboxes(shared, &json!(from))),
+            Ok(from) => {
+                only(&args["sandboxes"]).map(|only| reload_sandboxes(shared, &json!(from), only))
+            }
             Err(error) => Err(error),
         },
         (Some("status"), true) => Ok(status_here(shared, args)),
@@ -227,19 +229,68 @@ fn status_here(shared: &Shared, args: &Value) -> Value {
     status
 }
 
-/// On a host: every linked sandbox reloads for the admin's request, and its
-/// notes are followed from now on.
-fn reload_sandboxes(shared: &Shared, from: &Value) -> Value {
+/// The most sandboxes a reload may name.
+const MAX_ONLY: usize = 256;
+
+/// The sandboxes a reload names (`sandboxes`), to ask again those an earlier
+/// one did not reach; every sandbox when it names none.
+fn only(names: &Value) -> Result<Option<Vec<String>>> {
+    if names.is_null() {
+        return Ok(None);
+    }
+    let names: Vec<String> = names
+        .as_array()
+        .filter(|names| names.len() <= MAX_ONLY)
+        .and_then(|names| {
+            names
+                .iter()
+                .map(|name| {
+                    name.as_str()
+                        .filter(|name| !name.is_empty())
+                        .map(str::to_owned)
+                })
+                .collect()
+        })
+        .with_context(|| format!("sandboxes is a list of at most {MAX_ONLY} names"))?;
+    Ok(Some(names))
+}
+
+/// On a host: every linked sandbox, or those `only` names, reloads for the
+/// admin's request, and their notes are followed from now on. `unreachable`
+/// names those the request certainly did not reach, to ask again; one it may
+/// have reached is never asked again.
+fn reload_sandboxes(shared: &Shared, from: &Value, only: Option<Vec<String>>) -> Value {
     shared.state.lock().unwrap().follow_until = Some(Instant::now() + FOLLOW);
-    let said = shared.client.call_timeout(
-        "service_call",
-        json!({"service": SERVICE, "method": "reload", "args": {"from": from},
-               "at": {"sandboxes": "all"}, "deadline_ms": 20_000}),
-        Duration::from_secs(30),
-    );
+    let call = &|at: Value| {
+        shared.client.call_timeout(
+            "service_call",
+            json!({"service": SERVICE, "method": "reload", "args": {"from": from},
+                   "at": at, "deadline_ms": 20_000}),
+            Duration::from_secs(30),
+        )
+    };
+    let items = match only {
+        None => results(call(json!({"sandboxes": "all"}))),
+        Some(names) => {
+            std::thread::scope(|scope| {
+                let calls: Vec<_> = names
+                    .iter()
+                    .map(|name| (name, scope.spawn(move || call(json!({"sandbox": name})))))
+                    .collect();
+                calls
+                .into_iter()
+                .map(|(name, call)| match call.join() {
+                    Ok(Ok(result)) => json!({"sandbox": name, "result": result}),
+                    Ok(Err(error)) => json!({"sandbox": name, "error": format!("{error:#}")}),
+                    Err(_) => json!({"sandbox": name, "error": "service_uncertain: the call panicked"}),
+                })
+                .collect()
+            })
+        }
+    };
     let mut sessions = Vec::new();
     let mut unreachable = Vec::new();
-    for item in results(said) {
+    for item in items {
         let sandbox = item["sandbox"].as_str().unwrap_or_default().to_owned();
         match item.get("result") {
             Some(result) => {
@@ -253,11 +304,11 @@ fn reload_sandboxes(shared: &Shared, from: &Value) -> Value {
                 }
             }
             None => {
-                eprintln!(
-                    "vendetta-harness-claude: reloading {sandbox}'s sessions: {}",
-                    item["error"]
-                );
-                unreachable.push(sandbox);
+                let error = item["error"].as_str().unwrap_or_default();
+                eprintln!("vendetta-harness-claude: reloading {sandbox}'s sessions: {error}");
+                if !error.contains("service_uncertain") {
+                    unreachable.push(sandbox);
+                }
             }
         }
     }
@@ -546,6 +597,19 @@ fn save_if_changed(shared: &Shared, kept: &reloader::Kept) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reload_names_the_sandboxes_to_ask_again_or_none() {
+        assert_eq!(only(&Value::Null).unwrap(), None);
+        assert_eq!(
+            only(&json!(["home", "shop"])).unwrap(),
+            Some(vec!["home".to_owned(), "shop".to_owned()])
+        );
+        assert!(only(&json!("home")).is_err());
+        assert!(only(&json!([""])).is_err());
+        assert!(only(&json!([1])).is_err());
+        assert!(only(&json!(vec!["s"; MAX_ONLY + 1])).is_err());
+    }
 
     #[test]
     fn methods_take_the_host_the_admin_and_plugins() {
