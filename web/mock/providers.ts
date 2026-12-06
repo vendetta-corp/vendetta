@@ -41,6 +41,7 @@ function initial(): J[] {
 
 export function createProviders() {
   let providers = initial();
+  let toolsLabel = "Workshop tools";
   /** `/providers/none`: no plugin offers a connection. */
   let none = false;
   /** Called when what is published changed: open pages get their patches. */
@@ -56,7 +57,7 @@ export function createProviders() {
   function contributions(): J[] {
     const list: J[] = none ? [] : providers.map((p, order) => ({ plugin: p.plugin, id: p.page, slot: "connections", label: p.name, order, on: { page: p.page } }));
     const acme = of("acme", "acme");
-    if (!none && acme?.state.status === "connected") list.push({ plugin: "acme", id: "acme-source", slot: "new_project", label: "Copy from Acme Code", on: { action: "list" } });
+    if (!none && acme?.state.status === "connected") list.push({ plugin: "acme", id: "acme-source", slot: "new_project", label: `Copy from ${acme.name}`, on: { action: "list" } });
     return list;
   }
 
@@ -133,5 +134,11 @@ export function createProviders() {
     providers = initial();
     none = false;
   }
-  return { contributions, page, act, owns, route, reset, hooks };
+  /** A world from outside (mock/custom.ts) offers its own connections. */
+  function arrange(list: J[], tools = toolsLabel) {
+    providers = list;
+    toolsLabel = tools;
+    hooks.changed();
+  }
+  return { arrange, contributions, page, act, owns, route, reset, hooks };
 }

@@ -35,6 +35,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import socket as sockets
 import subprocess
 import sys
@@ -171,6 +172,38 @@ def tiny_png():
         return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
     return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', 1, 1, 8, 6, 0, 0, 0))
             + chunk(b'IDAT', zlib.compress(b'\x00\x00\x00\x00\xff')) + chunk(b'IEND', b''))
+
+
+def proxy_pid(worker):
+    """The owned worker's Claude proxy plugin, its child."""
+    # Plugins start from the worker's threads: each task lists its own children.
+    children = set()
+    for task in Path(f'/proc/{worker.pid}/task').iterdir():
+        with contextlib.suppress(OSError):
+            children.update(int(c) for c in (task / 'children').read_text().split())
+    found = []
+    for child in children:
+        with contextlib.suppress(OSError):
+            if Path(f'/proc/{child}/exe').resolve().name == 'vendetta-claude-proxy':
+                found.append(child)
+    assert len(found) <= 1, found
+    return found[0] if found else None
+
+
+def fresh_proxy(worker, client, name):
+    """Restarts the owned worker's Claude proxy, so the policy answer it keeps
+    in memory (#252) is gone and the next start's policy request goes upstream."""
+    stopped = proxy_pid(worker)
+    assert stopped, 'no Claude proxy under the owned worker'
+    os.kill(stopped, signal.SIGTERM)
+    wait(lambda: proxy_pid(worker) not in (None, stopped), 'the Claude proxy to restart', timeout=60)
+
+    def serving():
+        targets = client.call('claude_login')['targets']
+        # `active` too: the last use outlives the restart.
+        return any(t['id'] == f'sandbox:{name}' and t['state'] in ('ready', 'active') for t in targets)
+    wait(serving, lambda: f'the restarted Claude proxy serving {name}: {client.call("claude_login")["targets"]}',
+         timeout=60)
 
 
 def proxy_fixture(scratch):
@@ -558,7 +591,7 @@ listen = "{relay_socket}"
 
         run(['tmux', '-S', str(tmux_socket), '-f', '/dev/null', 'new-session', '-d', '-s', name,
              '-x', '160', '-y', '45', '-c', str(scratch)], env=env)
-        with owned_worker.worker(BINARY, tmux_socket, config, env, scratch / 'worker.log'):
+        with owned_worker.worker(BINARY, tmux_socket, config, env, scratch / 'worker.log') as worker:
             client = owned_worker.Control(env)
             owner = Owner(relay_socket)
             sandboxes = wait(lambda: [m for m in owner.call('list_sandboxes')['sandboxes']
@@ -816,6 +849,7 @@ listen = "{relay_socket}"
             # Claude lets its Mod reach the helper only once its organization's policy has loaded
             # through the proxy (#240): until then the agent reads unknown. Held past create's
             # wait, the first message is held and goes, once, as soon as the agent takes input.
+            fresh_proxy(worker, client, name)
             (scratch / 'policy-hold').write_text(str(time.time() + 45))
             held = owner.call('create_agent', {'project': name, 'provider': 'claude', 'cwd': str(repo),
                                                'prompt': 'held first hello'}, timeout=240)
@@ -845,6 +879,7 @@ listen = "{relay_socket}"
             print('PASS an agent still unknown when create\'s wait ends gets its first message once it takes input')
 
             # A manager still unknown then has its brief held the same way (#250).
+            fresh_proxy(worker, client, name)
             (scratch / 'policy-hold').write_text(str(time.time() + 45))
             lead = owner.call('create_agent', {'project': name, 'provider': 'claude', 'cwd': str(repo),
                                                'manager': True, 'task': 'held manager task'}, timeout=240)
