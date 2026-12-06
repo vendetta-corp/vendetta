@@ -2,7 +2,7 @@
 import Text from "../layouts/Text.astro";
 import Code from "../components/Code.astro";
 import Glyph from "../components/Glyph.astro";
-import { CONTACT_EMAIL, docs } from "../lib/site";
+import { CONTACT_EMAIL, SOURCE_URL, docs } from "../lib/site";
 
 const outbound: [string, string, string][] = [
   ["Your agents' own traffic", "Their providers, as before, with their own logins. Two differences: Claude's Mod titles a session a Vendetta prompt started with Claude's small model, and Claude in a sandbox reaches Anthropic only through the proxy.", "Running the agent"],
@@ -86,12 +86,11 @@ const outbound: [string, string, string][] = [
   </ul>
   <p><a class="link" href={docs("running/people")}>People</a> and <a class="link" href={docs("running/security")}>the security page in the docs</a> have the details.</p>
 
-  {CONTACT_EMAIL && (
-    <Fragment>
-      <h2>Reporting a vulnerability</h2>
-      <p>Write to <a class="link" href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>. Please don't open a public issue for it.</p>
-    </Fragment>
-  )}
+  <h2>Reporting a vulnerability</h2>
+  {CONTACT_EMAIL
+    ? <p>Write to <a class="link" href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>. Please don't open a public issue for it.</p>
+    : <p>Report it privately through the repository's <a class="link" href={`${SOURCE_URL}/security/advisories/new`}>security advisories</a>. Please don't open a public issue for it.</p>}
+
 </Text>
 
 <style>

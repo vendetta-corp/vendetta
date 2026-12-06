@@ -7,8 +7,6 @@ const paths = [
   "/",
   ...usecases.map((usecase) => `/${usecase.id}`),
   "/use-cases",
-  "/features",
-  "/tour",
   "/install",
   "/security",
   "/press",

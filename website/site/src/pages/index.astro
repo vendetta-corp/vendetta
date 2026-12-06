@@ -6,11 +6,8 @@ import Close from "../components/Close.astro";
 import HeroMap from "../components/HeroMap.astro";
 import CapsApps from "../components/CapsApps.astro";
 import Arrow from "../components/Arrow.astro";
-import { hasMedia } from "../lib/media";
-import { TESTFLIGHT_URL, SOURCE_URL, docs } from "../lib/site";
+import { TESTFLIGHT_URL, SOURCE_URL, DOCS_URL, docs } from "../lib/site";
 
-const page = Astro.url.pathname;
-const tourFilm = hasMedia("tour", page);
 
 
 const agents = ["Claude Code", "Codex", "omp", "OpenCode", "Gemini CLI"];
@@ -36,7 +33,7 @@ const BUILD_MINUTES = 3;
       <h1 class="rise" style="--i:1">Remote control for the agents on your computer</h1>
       <div class="actions rise" style="--i:2">
         <a class="btn" href="/install">Install Vendetta</a>
-        <a class="more" href="/tour">{tourFilm ? "Watch the tour" : "Watch the clips"}<Arrow /></a>
+        <a class="more" href={DOCS_URL}>Read the docs<Arrow /></a>
       </div>
       <p class="small muted hero-note rise" style="--i:3">
         <a class="link" href={SOURCE_URL}>Free and open source</a>. Linux and macOS. {TESTFLIGHT_URL ? <a class="link" href={TESTFLIGHT_URL}>iPhone app on TestFlight</a> : "iPhone app on TestFlight"}.
