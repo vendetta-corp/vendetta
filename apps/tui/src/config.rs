@@ -14,6 +14,11 @@ pub struct Config {
     /// Whether a jump closes the chooser, as the popup does; off, it shows
     /// the agent and stays, and only Abort closes it.
     pub exit_on_jump: bool,
+    /// What Enter on an agent does in the full chooser.
+    pub enter: Enter,
+    /// What Enter on an agent does when it runs as a picker (`--picker`, as
+    /// the popup binding runs it).
+    pub picker_enter: Enter,
     pub view: View,
     pub focus: Focus,
     pub expand: Expand,
@@ -48,6 +53,8 @@ impl Default for Config {
         Self {
             start: Start::Switcher,
             exit_on_jump: true,
+            enter: Enter::Chat,
+            picker_enter: Enter::Pane,
             view: View::Agents,
             focus: Focus::Tree,
             expand: Expand::Tabs,
@@ -221,6 +228,16 @@ pub enum Start {
     Switcher,
     /// The chats, as the apps show them.
     Chats,
+}
+
+/// What Enter on an agent does.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Enter {
+    /// Its chat opens in the preview, its message box taking the keys.
+    Chat,
+    /// Its own terminal pane is shown, as a jump.
+    Pane,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, clap::ValueEnum)]

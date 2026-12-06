@@ -5655,3 +5655,34 @@ fn ctrl_g_from_an_open_chat_selects_its_agent_in_the_projects_view() {
     let text = rendered(&mut app, 200, 50);
     assert!(text.contains("beta · tabs / panes"), "{text}");
 }
+
+#[test]
+fn enter_opens_an_agents_chat_in_the_full_chooser_and_its_pane_in_a_picker() {
+    let terminals = &crate::terminal::tests::terminals("/unused".into());
+    let enter = |app: &mut App| {
+        keys::event(
+            app,
+            Event::Key(crossterm::event::KeyEvent::new(
+                KeyCode::Enter,
+                KeyModifiers::empty(),
+            )),
+            terminals,
+            &None,
+        )
+        .unwrap()
+    };
+    // The full chooser: its chat, the message box taking the keys.
+    let mut app = chat_panel_fixture(crate::config::PreviewShow::Terminal);
+    assert!(!app.chat_panel_shown());
+    assert!(matches!(enter(&mut app), Flow::Stay));
+    assert!(app.chat_panel_shown());
+    assert!(app.chat_typing);
+    // A picker, `picker_enter` being `pane` by default: its pane, as a jump.
+    let mut app = chat_panel_fixture(crate::config::PreviewShow::Terminal);
+    app.config.enter = app.config.picker_enter;
+    match enter(&mut app) {
+        Flow::Exit(Some(target)) => assert_eq!(target.target, "$1"),
+        _ => panic!("Enter in a picker did not jump"),
+    }
+    assert!(!app.chat_typing);
+}
