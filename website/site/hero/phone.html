@@ -81,6 +81,15 @@ html,body{margin:0;background:var(--paper);color:var(--ink);font:20px/1.35 Plex,
 /* wires */
 svg.wires{position:absolute;inset:0;width:720px;height:1280px;overflow:visible}
 svg.wires path{fill:none;stroke:var(--rule-2);stroke-width:2.5}
+svg.wires marker path{fill:var(--ready);stroke:none}
+svg.wires .rel{stroke:var(--ready);stroke-width:2.8800000000000003;stroke-dasharray:9.0 7.2;animation:flow 1.2s linear infinite}
+svg.wires .out{stroke:var(--alarm);stroke-width:2.8800000000000003}
+@keyframes flow{to{stroke-dashoffset:-16.2}}
+.relw,.rellab{opacity:0;transition:opacity .6s}.s7 .relw,.s7 .rellab{opacity:1}
+.sbrel,.sblab{opacity:0;transition:opacity .6s}.s12 .sbrel,.s12 .sblab{opacity:1}
+.rellab,.sblab{position:absolute;white-space:nowrap;font-size:19.8px;z-index:6;pointer-events:none}
+.rellab{transform:translateX(-50%);color:var(--ready);background:var(--paper);padding:1.8px 10.8px;border:1.8px solid color-mix(in oklab,var(--ready) 45%,transparent);border-radius:18.0px}
+.sblab.in{color:var(--ready)}.sblab.no{color:var(--alarm)}
 svg.wires .dash{stroke-dasharray:7 7}
 svg.wires g{transition:opacity .6s}
 .via,.laptop-w,.vm-w,.sb-w,.share-w{opacity:0}
@@ -196,11 +205,13 @@ svg.wires g{transition:opacity .6s}
 <div class="fit" id="fit"><div class="stage" id="stage">
   <div class="cap"><div class="chap" id="chap"></div><p id="text"></p><div class="nav"><button id="prev" aria-label="Previous">‹</button><div class="bars" id="bars"></div><button id="next" aria-label="Next">›</button></div></div>
 
-  <svg class="wires" viewBox="0 0 720 1280">
+  <svg class="wires" viewBox="0 0 720 1280"><defs><marker id="arr" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L8 4L0 8z"/></marker></defs>
     <path d="M100 434V500M270 452V500M450 452V500M620 434V500M100 500H620"/>
     <g class="direct"><path d="M185 500V746"/><path class="laptop-w" d="M535 500V746"/></g>
     <g class="via"><path d="M360 500V560M360 678V712M185 712H535M185 712V746M535 712V746"/></g>
     <g class="vm-w"><path d="M150 619H15V1050H30M15 1050V1184H30"/><path class="dash" d="M185 973V1000"/></g><g class="sb-w"><path class="dash" d="M535 951V1000"/></g>
+    <g class="relw"><path class="rel" d="M185 746V724H352V678M368 678V724H535V746" marker-start="url(#arr)" marker-end="url(#arr)"/></g>
+    <g class="sbrel"><path class="rel" d="M535 958V996" marker-end="url(#arr)"/><path class="out" d="M620 1000V978M612 962l16 16M628 962l-16 16"/></g>
     <g class="share-w"><path d="M415 1150V1192M575 1150V1192"/></g>
   </svg>
   <div id="pulses"></div>
@@ -248,7 +259,9 @@ svg.wires g{transition:opacity .6s}
   <div class="msg" id="m-ask" style="offset-path:path('M535 790V712H368V640H352V712H185V800')">Lead → reconnect fix: retry cap?</div>
   <div class="msg" id="m-in" style="offset-path:path('M560 790V1010')">Lead → rate limiting</div>
   <div class="msg" id="m-out" style="offset-path:path('M620 1075V1006')">message out</div>
-  <div class="sbno" style="left:440px;top:962px;font-size:18px">✕ can't message out</div>
+<div class="rellab" style="left:360px;top:690px">agent ↔ agent</div>
+  <div class="sblab in" style="left:400px;top:962px">messages in</div>
+  <div class="sblab no" style="left:638px;top:958px">none out</div>
   <div class="msg" id="m2" style="offset-path:path('M100 380V500H360V619V712H535V800')">Use dark shots</div>
 
   <div class="vm" id="vm2" data-tip="vm"><b><span class="d" style="background:var(--live)"></span>VM<span class="tag">provisioned</span></b><span>worker · full Linux</span><div class="vrow"><i class="lg x" data-tip="agent-codex"></i>load tests</div></div>
