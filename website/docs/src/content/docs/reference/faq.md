@@ -3,8 +3,6 @@ title: FAQ
 description: Short answers to what people ask before and after installing Vendetta.
 ---
 
-Short answers for anyone deciding whether Vendetta fits, or working out why it behaves as it does. Each links to the page with the detail.
-
 ## Do I need tmux?
 
 No. Agents in any terminal are listed and can be messaged, stopped, and scheduled, and Claude Code, omp, and OpenCode take prompts natively.
@@ -22,6 +20,8 @@ Nothing, until you turn something on.
 | ntfy or push | Alert text |
 | A password manager plugin | Reads from your vaults, for the commands you allow ([Secrets](/using/secrets/)) |
 | The forges plugin | Your projects' issues and pull requests, read from the hosts you list |
+| Voice calls | Your voice goes from the device to ElevenLabs, and what you say to the call's model on your Claude login. ElevenLabs calls back at a path the Tailscale plugin publishes on the internet with Funnel. |
+| A coordinator | Prompts, replies, and what the apps show, between your hosts over TLS |
 
 The web client and the iPhone app connect to your own host. The app port listens on loopback until you publish it, and every connection needs a paired device. [Security](/running/security/#outbound-connections) lists every connection and what turns it on.
 
@@ -55,7 +55,7 @@ it if the agent wants it to.
 
 ## Are agents sandboxed?
 
-Agents on your host run as you, unsandboxed, with your permissions, and so do plugins. A [sandbox project](/running/sandboxes/)'s agents run in its sandbox, a Docker or Podman container on a private clone, and the sandbox is the boundary.
+Agents on your host run as you, unsandboxed, with your permissions, and so do plugins. A [sandbox project](/running/sandboxes/)'s agents run in its sandbox, a container or a VM on a private clone, and the sandbox is the boundary.
 
 ## Can it run agents on more than one host?
 
@@ -81,19 +81,23 @@ It gets your message as a normal prompt, the same as typing it in its terminal. 
 
 In the apps you can also queue a message for after the agent's turn.
 
+## Can I talk to an agent?
+
+Yes. Voice notes are transcribed and sent as prompts. With voice calls set up, voice mode in the apps starts a call: you talk, a model on your Claude login relays to the agent and tells you how the work goes. See [Voice](/using/voice/#voice-calls).
+
 ## Does a Master have to run?
 
 No. The Master is optional, and nothing else depends on it.
 
 ## An agent shows as unknown. Why?
 
-Its integration isn't loaded. Install it, then restart the agent or trust its hooks. See [Provider integrations](/start/install/#provider-integrations).
+Its integration isn't loaded. Run `vendetta install ID` (`claude`, `codex`, `omp`, `opencode`, or `gemini`), then restart the agent or trust its hooks. See [Troubleshooting](/running/troubleshooting/#an-agent-shows-as-unknown).
 
 ## What does Vendetta store about my conversations?
 
 Its history journals hold states and metadata, never prompts, messages, or tool arguments.
 
-Chat history in the apps is read from each agent's own transcript. The app plugin holds messages in memory only, and keeps private copies of the photos, videos, and audio a chat shows.
+Chat history in the apps is read from each agent's own transcript. Vendetta keeps private copies of the photos, videos, and audio a chat shows. Voice calls keep nothing said.
 
 ## A schedule failed. Will it run again by itself?
 
