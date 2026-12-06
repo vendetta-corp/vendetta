@@ -1,0 +1,37 @@
+#!/bin/bash
+# docker for checks under tests/slot, which puts this folder first on PATH. Docker's daemon
+# runs each container in a cgroup of its own: rootful Docker under system.slice, which a user
+# can neither join nor name as a --cgroup-parent, so the check's cap cannot reach it. `run`,
+# `create`, and `container run|create` get --cpus instead (VENDETTA_TEST_CONTAINER_CPUS, 4),
+# as podman's containers outside the slice do. A command that sets its own CPU limit, or a
+# remote daemon, passes through as it is. Builds pass through too: BuildKit takes no CPU limit
+# from the command line, only from the daemon's own configuration.
+self=$(cd "$(dirname "$0")" && pwd -P)
+real=
+IFS=: read -ra dirs <<<"$PATH"
+for dir in "${dirs[@]}"; do
+  [ -n "$dir" ] && [ "$(cd "$dir" 2>/dev/null && pwd -P)" != "$self" ] && [ -x "$dir/docker" ] && { real=$dir/docker; break; }
+done
+[ -n "$real" ] || { echo "docker: not found on PATH" >&2; exit 127; }
+cpus=${VENDETTA_TEST_CONTAINER_CPUS:-4}
+args=("$@")
+at=-1 value=
+case ${DOCKER_HOST:-unix://} in unix://*) local=1 ;; *) local= ;; esac
+# The subcommand: the first word that is neither a global flag nor a flag's value.
+[ -n "$local" ] && for i in "${!args[@]}"; do
+  case ${args[i]} in
+    -H | --host | --host=* | -c | --context | --context=*) break ;;
+    --*=*) value= ;;
+    -D | --debug | --tls | --tlsverify | -v | --version) value= ;;
+    -*) value=1 ;;
+    run | create) at=$i; break ;;
+    container) case ${args[i + 1]:-} in run | create) at=$((i + 1)) ;; esac; break ;;
+    *) [ -n "$value" ] || break; value= ;;
+  esac
+done
+# One that sets its own CPU limit keeps it.
+for arg in "${args[@]:at+1}"; do
+  case $arg in --cpus | --cpus=* | --cpu-quota | --cpu-quota=* | --cpu-period | --cpu-period=*) at=-1 ;; esac
+done
+[ "$at" -ge 0 ] && args=("${args[@]:0:at+1}" "--cpus=$cpus" "${args[@]:at+1}")
+exec "$real" "${args[@]}"
