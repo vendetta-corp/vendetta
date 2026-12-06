@@ -6,6 +6,7 @@ import { emit, later, out, setState } from "./engine";
 import { placeFor, projectChoices, projectSet, recordById, withProjectId } from "./projects";
 import { todos, startedBy, add, blob, blobs, sentPhotos, day, delays, deletedHistory, deletesAt, demoEnded, effortsOf, ephemeral, details, HARNESSES, empty, failures, groups, imageType, kept, keyOf, LAUNCH_OPTIONS, launches, sandboxOf, sandboxRefusal, sandboxes, masterInHistory, messages, projectFiles, providers, resumed, schedulerRunning, schedules, setSchedules, sharing, shownState, stoppedMs, activeMs, tasks, tasksZone, teamChoices, teamChoiceSets, agentChoices, agentChoiceSets, topics, managerSets, hiddenManagers, deleteRequests } from "./world";
 import { timing } from "./schedules";
+import { custom } from "./custom";
 import { colorList, setColor } from "./colors";
 import { drainQueue, turns } from "./chat";
 import { keptUpload, uploadRefusal } from "./uploads";
@@ -64,6 +65,8 @@ function agentInfo(topic: string, at: number): J {
 
 /** What each fixture agent's own records say, before any `set_choice`. */
 function recordedInfo(topic: string, at: number): J {
+  const world = custom.agentInfo?.(topic, at);
+  if (world) return world;
   const provider = providers[topic] ?? "claude";
   const nothing = { provider, supported: true, as_of_ms: null, model: null, context: null, session: null, limits: [], plan: null, credits: null };
   switch (topic) {
@@ -198,7 +201,7 @@ export function peekOf(e: J): J[] {
     .map((m) => ({ ...m, text: m.responses ? (m.responses.filter((_: string, i: number) => !m.thinking?.includes(i)).at(-1) ?? "") : m.text }))
     .filter((m) => m.text)
     .map((m) => ({ owner: m.from === "owner", response: false, text: String(m.text).replace(/[*`#]/g, "").replace(/\s+/g, " ").trim().slice(0, 400), ts_ms: m.ts }));
-  if (e.state === "running") said.push({ owner: false, response: true, text: "Wiring the ranking into the overview next.", ts_ms: Date.now() });
+  if (e.state === "running") said.push({ owner: false, response: true, text: custom.runningLine?.(e.topic) ?? "Wiring the ranking into the overview next.", ts_ms: Date.now() });
   return said.slice(-3);
 }
 

@@ -7,7 +7,8 @@
 //   /people/fixture            the store's entries and the overview now
 //   /people/address?name=boris&state=live|fix|offline
 //   /people/status?name=cleo&state=online|offline
-import fixture from "../../fixtures/kit/people_overview.json";
+import kitFixture from "../../fixtures/kit/people_overview.json";
+import { custom } from "./custom";
 
 type J = any;
 
@@ -39,6 +40,8 @@ const UPDATE_STEPS = ["image", "units", "folder", "restart", "sandboxes"];
 const REMOVE_STEPS = ["removing", "serve", "sandboxes", "worker", "targets", "folder", "forget"];
 
 export function createPeople(d: PeopleDeps) {
+  /** The fixture, or the world's people in its place. */
+  let fixture: J = kitFixture;
   let entries: { to: string; what: string }[] = [];
   let overview: J;
   /** Item titles and details by `what`, from everything the fixture names. */
@@ -50,6 +53,7 @@ export function createPeople(d: PeopleDeps) {
   let last = "";
 
   function reset() {
+    fixture = custom.people?.(structuredClone(kitFixture)) ?? kitFixture;
     entries = structuredClone(fixture.entries);
     overview = structuredClone(fixture.overview);
     restarts = new Map();
