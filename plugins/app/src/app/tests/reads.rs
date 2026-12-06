@@ -250,3 +250,78 @@ fn a_notice_names_its_chats_fleet_key() {
     assert_eq!(notice.fleet_key, wire.fleet_key);
     assert_eq!(notice.topic.as_deref(), Some(chat.as_str()));
 }
+
+#[test]
+fn a_worker_passes_its_reads_on_and_the_coordinators_app_reads_its_chats_up_to_them() {
+    // A linked worker's app: each chat's marker by the key the fleet names it by.
+    let (_worker_directory, worker, mut worker_app) = hub();
+    let chat = topic(&mut worker_app);
+    let read = worker_app
+        .send_tracked(&chat, &rendered(json!({"text":"Seen there."})))
+        .unwrap();
+    let id = chat.thread.clone().unwrap();
+    assert_eq!(
+        worker.lock().fleet_reads(),
+        None,
+        "its own chats' keys name its worker"
+    );
+    worker.lock().set_worker_id(Some("w1".into()));
+    worker
+        .lock()
+        .persisted
+        .topics
+        .get_mut(&id)
+        .unwrap()
+        .fleet_key = Some("K".into());
+    worker
+        .lock()
+        .mark_reads(&[(Some(id), read.parse().unwrap())])
+        .unwrap();
+    let reads = worker.lock().fleet_reads().unwrap();
+    assert_eq!(reads.get("K"), Some(&read.parse().unwrap()));
+
+    // The coordinator's app holds the same chat, its copies landing a moment later.
+    let (_directory, coordinator, mut app) = hub();
+    let (sender, receiver) = std::sync::mpsc::sync_channel(16);
+    coordinator.lock().push = vec![sender];
+    let same = topic(&mut app);
+    let other = topic(&mut app);
+    let first = app
+        .send_tracked(&same, &rendered(json!({"text":"one"})))
+        .unwrap();
+    let second = app
+        .send_tracked(&same, &rendered(json!({"text":"two"})))
+        .unwrap();
+    app.send(&other, &rendered(json!({"text":"elsewhere"})))
+        .unwrap();
+    while receiver.try_recv().is_ok() {}
+    let same_id = same.thread.clone().unwrap();
+    coordinator
+        .lock()
+        .persisted
+        .topics
+        .get_mut(&same_id)
+        .unwrap()
+        .fleet_key = Some("K".into());
+    assert_eq!(coordinator.lock().unread(), 3);
+    let marker = |id: &str, ms: i64| (id.parse::<u64>().unwrap() as i64 + ms * 1000) as u64;
+
+    // Read well before its copies landed: nothing moves, and no device hears of it.
+    let early = vendetta_protocol::app_reads::Reads::from([("K".into(), marker(&first, -3000))]);
+    coordinator.lock().take_fleet_reads(&early).unwrap();
+    assert_eq!(coordinator.lock().unread(), 3);
+    assert!(receiver.try_recv().is_err());
+    // Read as its last copy landed there, a moment before here: that chat is read,
+    // every device clears it, and the badge counts only the other chat.
+    let seen = vendetta_protocol::app_reads::Reads::from([("K".into(), marker(&second, -1))]);
+    coordinator.lock().take_fleet_reads(&seen).unwrap();
+    assert_eq!(coordinator.lock().unread(), 1);
+    let clear = receiver.try_recv().unwrap();
+    assert!(clear.is_clear());
+    assert_eq!(clear.badge, 1);
+    // A marker past what landed here reads only that: what lands later stays unread.
+    let ahead = vendetta_protocol::app_reads::Reads::from([("K".into(), u64::MAX / 2)]);
+    coordinator.lock().take_fleet_reads(&ahead).unwrap();
+    app.send(&same, &rendered(json!({"text":"later"}))).unwrap();
+    assert_eq!(coordinator.lock().unread(), 2);
+}

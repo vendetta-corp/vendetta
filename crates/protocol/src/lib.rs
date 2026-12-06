@@ -1,6 +1,7 @@
 //! Shared vocabulary between the Vendetta core and its plugins.
 
 pub mod agent;
+pub mod app_reads;
 mod chats;
 mod client;
 mod config;
