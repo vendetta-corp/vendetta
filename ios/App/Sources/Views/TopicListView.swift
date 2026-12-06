@@ -275,15 +275,12 @@ struct TopicListView: View {
                         // Folded teams unfold while the titles filter the list, so matches show.
                         let folds = FoldedTeams(foldedRaw)
                         let filtered = !query.trimmingCharacters(in: .whitespaces).isEmpty
-                        // A project in several checkouts or worktrees shows each under its branch.
-                        ForEach(CheckoutGroup.of(Array(section.rows.prefix(limit)))) { checkout in
-                            if let title = checkout.title { CheckoutCaption(title: title, folder: checkout.name ?? title) }
-                            ForEach(checkout.rows) { row in
-                                // A manager's team beneath it, a sub-manager's beneath that.
-                                ForEach(row.lines(folded: folds, searching: filtered)) { line in
-                                    let team = filtered ? nil : TeamFold(row: line.row, folded: folds.contains(line.row.id)) { fold(line.row.id) }
-                                    chatRow(line.topic, depth: line.depth, ancestors: line.ancestors, team: team, row: line.row)
-                                }
+                        // A project's chats beneath it, whatever checkout or worktree each runs in.
+                        ForEach(Array(section.rows.prefix(limit))) { row in
+                            // A manager's team beneath it, a sub-manager's beneath that.
+                            ForEach(row.lines(folded: folds, searching: filtered)) { line in
+                                let team = filtered ? nil : TeamFold(row: line.row, folded: folds.contains(line.row.id)) { fold(line.row.id) }
+                                chatRow(line.topic, depth: line.depth, ancestors: line.ancestors, team: team, row: line.row)
                             }
                         }
                         if section.rows.count > limit {
@@ -3185,24 +3182,3 @@ struct CheckoutLineText: View {
     }
 }
 
-/// The branch, or folder, of a checkout or worktree whose chats follow, in a
-/// project that runs in more than one; named by its folder.
-struct CheckoutCaption: View {
-    var title: String
-    var folder: String
-
-    var body: some View {
-        HStack(spacing: 5) {
-            Image(systemName: "arrow.triangle.branch").font(.system(size: 10, weight: .semibold)).accessibilityHidden(true)
-            Text(title).lineLimit(1).truncationMode(.middle)
-        }
-        .font(Quiet.Fonts.meta)
-        .foregroundStyle(Quiet.faint)
-        .padding(.leading, Quiet.Metrics.mark + Quiet.Metrics.markGap)
-        .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
-        .listRowInsets(TopicRow.insets)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
-        .accessibilityIdentifier("checkout-\(folder)")
-    }
-}

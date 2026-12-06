@@ -185,6 +185,8 @@ pub fn run(
     }
     let hub_receiver;
     let mut app = App::new(config);
+    app.viewport = viewport.clone();
+    let _unfit = Unfit(terminals.clone(), app.held_fit.clone());
     app.wake = Some(wake_sender.clone());
     // The chooser says it shows, so desktop panels make room, and hears the
     // Master key pressed where it shows.
@@ -1028,7 +1030,8 @@ fn fit_preview(
     size: (u16, u16),
 ) {
     let area = app.preview_area;
-    if area.is_empty() || size == (area.width, area.height) {
+    // The screen's size is rows by columns.
+    if area.is_empty() || size == (area.height, area.width) {
         return;
     }
     if app
@@ -1042,8 +1045,35 @@ fn fit_preview(
     {
         return;
     }
+    // Another window: the one held for the last is put back first.
+    let held = app.held_fit.borrow_mut().replace(pane.clone());
+    if let Some(held) = held.filter(|held| window_of(held) != window_of(pane)) {
+        let _ = terminals.unfit(&held, true);
+    }
     app.preview_fit = Some((pane.clone(), area.width, area.height, Instant::now()));
-    let _ = terminals.fit(pane, area.width, area.height);
+    let _ = terminals.fit(app.viewport.as_deref(), pane, area.width, area.height);
+}
+
+/// The window a pane's location names.
+fn window_of(location: &TerminalRef) -> Option<&str> {
+    vendetta_terminal::split_target(&location.target)
+        .ok()
+        .and_then(|(_, window, _)| window)
+}
+
+/// Puts back the window the preview held sized for the chooser's own viewport
+/// as the chooser closes, however it does: before what it opens is shown.
+pub(super) struct Unfit(
+    Terminals,
+    std::rc::Rc<std::cell::RefCell<Option<TerminalRef>>>,
+);
+
+impl Drop for Unfit {
+    fn drop(&mut self) {
+        if let Some(held) = self.1.borrow_mut().take() {
+            let _ = self.0.unfit(&held, true);
+        }
+    }
 }
 
 fn save_file_open(open: &HashMap<String, bool>) {

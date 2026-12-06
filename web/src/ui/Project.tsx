@@ -1,7 +1,7 @@
-// One project with all of its agents: live chats, by checkout or worktree when they run in
-// more than one, exited chats, and exited conversations to resume, plus its tasks, schedules,
+// One project with all of its agents: live chats, whatever checkout or worktree they run in,
+// exited chats, and exited conversations to resume, plus its tasks, schedules,
 // pin, and settings.
-import { CalendarClock, ChevronDown, Ellipsis, GitBranch, ListChecks, MailOpen, Palette, Pin, PinOff, Plus, Search, SlidersHorizontal } from "lucide-react";
+import { CalendarClock, ChevronDown, Ellipsis, ListChecks, MailOpen, Palette, Pin, PinOff, Plus, Search, SlidersHorizontal } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import * as chat from "../kit/chatState";
 import type { AgentSandbox, Topic } from "../kit/models";
@@ -21,7 +21,6 @@ import { ProjectSharing, useProjectSharing, useSharedStart } from "./Sharing";
 import { usePhone } from "./viewport";
 import { usePullToRefresh } from "./touch";
 import { ProjectSettings } from "./Places";
-import { checkoutGroups } from "../kit/places";
 
 export function Project({ project }: { project: string }) {
   const state = useApp((s) => s.view);
@@ -97,8 +96,6 @@ export function Project({ project }: { project: string }) {
   const shownLive = simple ? flat(simpleShown) : foldTeams(live, foldedTeams);
   const shownExited = simple ? flat([]) : foldTeams(exited, foldedTeams);
   const moreChats = simple && !expanded ? simpleList.hidden.length : 0;
-  // Live agents by checkout; declared agents with no chat yet join the first.
-  const byCheckout = useMemo(() => checkoutGroups(shownLive.rows), [shownLive.rows]);
   // Declared agents no chat shows yet sit among the agents, in their declared teams, as on iOS.
   const chatOfKey = useMemo(() => new Map((history ?? []).flatMap((e) => (e.topic ? [[e.conversationKey, e.topic] as [string, string]] : []))), [history]);
   const placed = simple
@@ -191,20 +188,7 @@ export function Project({ project }: { project: string }) {
             )}
           </nav>
           {!simple && files.map((file) => <ProjectFileCard key={file.folder} file={file} onConfirm={setConfirm} />)}
-          {/* Each checkout or worktree its own section, once there is more than one. */}
-          {!simple && byCheckout.length > 1 &&
-            byCheckout.map((checkout, index) => (
-              <section key={checkout.id} className="project-group" aria-label={checkout.title}>
-                <h2>
-                  <GitBranch size={14} aria-hidden className="project-group__branch" /> {checkout.title} <span className="num muted">{new Set(checkout.rows.map((r) => r.topic.id)).size}</span>
-                </h2>
-                <div className="list">
-                  {checkout.rows.map(row(shownLive.teams))}
-                  {index === 0 && placed.map((p) => (p.kind === "chat" ? null : <DeclaredRow key={`${p.file.folder}#${p.agent.id}`} file={p.file} agent={p.agent} depth={p.depth} onConfirm={setConfirm} />))}
-                </div>
-              </section>
-            ))}
-          {placed.length > 0 && !(!simple && byCheckout.length > 1) && (
+          {placed.length > 0 && (
             <section className="project-group" aria-label={simple ? "Chats" : "Agents"}>
               <h2>
                 {simple ? "Chats" : "Agents"} <span className="num muted">{(simple ? simpleList.shown.length + simpleList.hidden.length : placed.length)}</span>
