@@ -81,8 +81,10 @@ These rules are the owner's (2026-11-28): change them only when asked.
   checkout here ("Run in a Sandbox") takes it over (`registry::take_over`, #161): a record
   that folder leaves with no checkout goes, the sandbox's project taking its name and colour;
   a record with no checkout anywhere whose own container has its own project goes so too
-  (`registry::taken_over`), unless something names it, which is how a coordinator files it,
-  and messaging moves the group named so, ended chats too (router `regroup.rs`). A person's Chats sandbox and an
+  (`registry::taken_over`, before unused records go, or the name goes with them: #185),
+  unless something names it, which is how a coordinator files it,
+  and messaging moves the group named so, ended chats too (router `regroup.rs`). A sandbox's own
+  project numbered after its sandbox (`home-2`) takes the sandbox's name once no record holds it. A person's Chats sandbox and an
   attached sandbox have none.
 - An agent joins by its cwd. A repository's worktrees are checkouts of its one project,
   and surfaces group a project's agents by checkout. A pane's tmux session never names

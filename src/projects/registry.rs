@@ -410,6 +410,38 @@ fn take_over(saved: &mut Saved, id: &str, path: &str, place: &str, now: i64) -> 
     true
 }
 
+/// Gives each sandbox's own project numbered after its sandbox (`home-2` of
+/// sandbox `home`), a number only a record holding the name then gave it,
+/// the sandbox's name once no record holds it. Whether any changed.
+fn sandbox_names(records: &mut [ProjectRecord]) -> bool {
+    let mut changed = false;
+    for index in 0..records.len() {
+        let Some(place) = records[index]
+            .id
+            .strip_prefix("local:")
+            .and_then(|rest| rest.split_once(':'))
+            .map(|(place, _)| place.to_owned())
+            .filter(|place| place != HOST)
+        else {
+            continue;
+        };
+        let numbered = records[index]
+            .name
+            .strip_prefix(place.as_str())
+            .and_then(|rest| rest.strip_prefix('-'))
+            .is_some_and(|n| n.parse::<u32>().is_ok_and(|n| n >= 2));
+        let free = !place.eq_ignore_ascii_case(vendetta_protocol::CHATS)
+            && !records
+                .iter()
+                .any(|record| record.name.eq_ignore_ascii_case(&place));
+        if numbered && free {
+            records[index].name = place;
+            changed = true;
+        }
+    }
+    changed
+}
+
 /// A name no other record has: `base`, else the remote's `owner/repo`, else
 /// numbered.
 fn free_name(saved: &Saved, id: &str, base: &str) -> String {
@@ -619,12 +651,15 @@ fn records_in(
         // Alone, a record nothing names goes; coordinated, the
         // coordinator's records are kept as it holds them.
         if let Some(named) = named.filter(|_| !coordinated) {
+            // The take-over first: an unused record it hands a name to would
+            // otherwise go with its name, leaving the sandbox's `-2` (#185).
+            changed |= !taken_over(&mut saved.projects, &|record, _| named(&record.id)).is_empty();
             let before = saved.projects.len();
             saved
                 .projects
                 .retain(|record| !unused(record) || named(&record.id));
             changed |= saved.projects.len() != before;
-            changed |= !taken_over(&mut saved.projects, &|record, _| named(&record.id)).is_empty();
+            changed |= sandbox_names(&mut saved.projects);
         }
         changed
     })?;
@@ -1958,6 +1993,54 @@ mod tests {
         assert_eq!(by_id("local:api:bbbb").unwrap().name, "api-2");
         assert!(by_id("git:git.example.dev/o/api").is_some());
         assert!(by_id("git:git.example.dev/o/web").is_some());
+    }
+
+    #[test]
+    fn a_sandbox_project_keeps_its_name_when_the_record_it_took_over_was_unused() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = temp.path().canonicalize().unwrap().join("state");
+        let record = |id: &str, name: &str, color: u32, place: Option<&str>| ProjectRecord {
+            id: id.into(),
+            name: name.into(),
+            color,
+            checkouts: place
+                .map(|place| Checkout {
+                    worker: String::new(),
+                    place: place.into(),
+                    path: format!("/s/{place}"),
+                    seen_ms: 5,
+                    state: CheckoutState::Present,
+                    worktree: false,
+                })
+                .into_iter()
+                .collect(),
+            ..ProjectRecord::default()
+        };
+        update_in(&state, |saved| {
+            saved.projects = vec![
+                // The host's record of the folder the sandbox was made from,
+                // a local one with no checkout left: unused.
+                record("local:host:2e60", "sandbox-a", 7, None),
+                record("local:sandbox-a:b99f", "sandbox-a-2", 0, Some("sandbox-a")),
+                // Its old record already gone: the number goes all the same.
+                record("local:sandbox-b:c0de", "sandbox-b-2", 0, Some("sandbox-b")),
+                // A record holding the name keeps it; one the owner named stays.
+                record("git:git.example.dev/o/api", "api", 4, Some("host")),
+                record("local:api:d00d", "api-2", 0, Some("api")),
+                record("local:web:e00e", "Storefront", 0, Some("web")),
+            ];
+            true
+        })
+        .unwrap();
+        let named = |_: &str| false;
+        let records = records_in(&state, 6, None, false, Some(&named), no_temp()).unwrap();
+        let by_id = |id: &str| records.iter().find(|r| r.id == id);
+        assert!(by_id("local:host:2e60").is_none(), "{records:?}");
+        let own = by_id("local:sandbox-a:b99f").unwrap();
+        assert_eq!((own.name.as_str(), own.color), ("sandbox-a", 7));
+        assert_eq!(by_id("local:sandbox-b:c0de").unwrap().name, "sandbox-b");
+        assert_eq!(by_id("local:api:d00d").unwrap().name, "api-2");
+        assert_eq!(by_id("local:web:e00e").unwrap().name, "Storefront");
     }
 
     #[test]
