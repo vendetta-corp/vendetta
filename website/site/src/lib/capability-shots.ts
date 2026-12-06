@@ -112,14 +112,14 @@ const shots: Record<string, Partial<Record<string, string>>> = {
 /** Groups, most used first; within each, the capabilities named here lead, in this order. */
 export const priority: [string, string[]][] = [
   ["Questions and chat", ["Answer an agent's question", "Approve or deny a permission request", "Send a prompt", "Give a custom answer", "Answer approvals by voice", "Queue messages for after the turn", "Interrupt a turn", "Answer Claude's own terminal prompts", "Multi-step questions", "Reply with a quote", "Slash commands", "Mention agents, tasks, and attachments", "Find words in a chat"]],
-  ["Agents and what they do", ["See every agent by project", "Find agents that need you", "Overview dashboard", "Working line", "Replies as they stream", "See the agent's terminal", "Progress plan (todos)", "Subagents", "Usage and context", "Search agents and chats", "Tool calls", "Thinking"]],
+  ["Agents and what they do", ["See every agent by project", "Claude Code, Codex, omp, OpenCode, Gemini CLI", "Find agents that need you", "Overview dashboard", "Working line", "Replies as they stream", "See the agent's terminal", "Progress plan (todos)", "Subagents", "Usage and context", "Search agents and chats", "Tool calls", "Thinking"]],
   ["Running agents and teams", ["Start a new agent", "Talk to the Master", "Start a manager", "See teams under their manager", "Resume an exited conversation", "Stop an agent", "Pick where it runs", "Switch model and effort of a running agent", "Manager relays for muted members", "Command mode"]],
   ["Pages and apps", ["Interactive pages in a chat", "Browse the marketplace", "Make your own app", "Give an app to an agent", "Pin pages", "Home Screen pins", "App sources and review"]],
   ["Code changes and issues", ["Read a diff", "Comment on code", "List an agent's changes", "Issues and pull requests", "Start an agent on an issue", "Comments follow the code"]],
   ["Voice, photos, and video", ["Voice notes", "Voice mode", "Voice calls", "Listen to a reply", "Send photos and files", "Mark up an agent's photo", "Dictation", "Mark frames and segments of a video", "Media from agents", "Edit a photo before sending"]],
   ["Schedules and alerts", ["Alerts", "Push notifications", "Create and edit schedules", "Personal tasks", "Run, pause, and check schedules", "Webhooks", "Timers", "Desktop HUD", "Status Live Activity", "Agent Live Activities", "Follow-ups agents schedule for themselves"]],
-  ["Passwords and sharing", ["Approve a secret request", "Share a project", "Add a person", "Use secrets in commands", "Fill a browser page", "Grants and audit", "Set up vaults", "Sharing list"]],
-  ["Machines, plugins, and keys", ["Sandbox projects", "Fleet of workers", "VM hosts", "Plugin pages and menu items", "Keyboard navigation", "Pair devices", "Settings", "Simple and Advanced", "Resources page"]],
+  ["Passwords and sharing", ["Approve a secret request", "Share a project", "MCP gateway", "Claude and git logins without copies", "Add a person", "Use secrets in commands", "Fill a browser page", "Grants and audit", "Set up vaults", "Sharing list"]],
+  ["Machines, plugins, and keys", ["Sandbox projects", "Fleet of workers", "VM sandboxes", "VM hosts", "Sandboxes on SSH hosts", "Install plugins", "Your own plugins", "Plugin pages and menu items", "Keyboard navigation", "Pair devices", "Settings", "Simple and Advanced", "Resources page"]],
 ];
 
 export const ordered = <G extends { name: string; capabilities: { name: string }[] }>(groups: G[]): G[] =>
