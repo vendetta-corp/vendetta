@@ -98,13 +98,11 @@ The skills tell an agent what reaches you away from the terminal: images, questi
 voice and quoted messages, pages, alerts, timers, and follow-ups it schedules. Claude's
 Mod and the omp extension point each root session at the `vendetta` skill.
 
-Put `~/.local/bin` on your `PATH`. On Linux, the installer offers to run the worker as
-its systemd user unit, now and at each login; the chooser, the apps, and every plugin
-get their agents from it. Otherwise, start it yourself:
-
-```sh
-vendetta notify start
-```
+Put `~/.local/bin` on your `PATH`. The installer starts the worker, which the chooser,
+the apps, and every plugin get their agents from. On Linux it offers to run it as its
+systemd user unit at each login; declined, or without systemd, it runs until the computer
+restarts, and `vendetta notify start` starts it again. On macOS a LaunchAgent runs it at
+each login.
 
 Next, set up your [terminal](terminals.md), or run `vendetta tui` in any terminal.
 
