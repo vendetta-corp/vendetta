@@ -1943,6 +1943,8 @@ pub enum SandboxProjectState {
     Absent,
     /// Being made again on a new image, its volumes kept.
     Updating,
+    /// Not read yet: the worker just started, and says within seconds.
+    Starting,
 }
 
 impl From<Option<SandboxState>> for SandboxProjectState {

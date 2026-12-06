@@ -62,7 +62,7 @@ export function Project({ project }: { project: string }) {
   const folder = useApp((s) => s.projects?.find((p) => p.name === name)?.cwd);
   // A sandbox project: its group says so, or a chat in its sandbox, or the person's list of them.
   const listed = useApp((s) => (sharedBy ? undefined : s.sandbox(name)));
-  const sandbox = group?.sandbox ?? all.find((r) => r.topic.sandbox && !r.topic.shared)?.topic.sandbox ?? (listed && listed.state !== "absent" ? { name: listed.name, state: listed.state } : undefined);
+  const sandbox = group?.sandbox ?? all.find((r) => r.topic.sandbox && !r.topic.shared)?.topic.sandbox ?? (listed && listed.state !== "absent" && listed.state !== "starting" ? { name: listed.name, state: listed.state } : undefined);
   useEffect(() => {
     if (online && !sharedBy) void store.refreshSandboxes();
   }, [online, sharedBy]);
