@@ -234,8 +234,8 @@ worker's own from the others.
 
 ```toml
 [plugins.tailscale]
-# admin = "vendetta-arch"       # your name; default vendetta-HOST; "" serves you by port only
-# prefix = "vendetta-arch-"     # each person's: svc:vendetta-arch-ana; "" serves them by port only
+# admin = "vendetta-workstation"       # your name; default vendetta-HOST; "" serves you by port only
+# prefix = "vendetta-workstation-"     # each person's: svc:vendetta-workstation-ana; "" serves them by port only
 # coordinator = "vendetta-coordinator"  # serve this host's coordinator too; "" by port only
 # tailscale = ["tailscale"]     # run as its operator: sudo tailscale set --operator=$USER, once
 # curl = "curl"                 # checks a name answers
@@ -252,7 +252,7 @@ its own name, port 443 (`tailscale serve --service=svc:NAME`). With `coordinator
 `listen` port the same way, and its app's port as NAME`-app` (`vendetta-coordinator-app`). Every 30 seconds it checks
 that each name answers with an HTTPS request from this host. A Service name belongs to
 the whole tailnet, so the default names carry this host's tailnet name (HOST in
-`HOST.tailnet.ts.net`): `vendetta-arch` and `vendetta-arch-ana` on `arch`.
+`HOST.tailnet.ts.net`): `vendetta-workstation` and `vendetta-workstation-ana` on `workstation`.
 
 A new name answers only once a tailnet admin has defined its Service and approved this
 machine as its host. Until then the address in use stays the port's, and
@@ -261,7 +261,7 @@ says what to do:
 
 - Define each name, once: in the admin console's
   [Services](https://login.tailscale.com/admin/services), Advertise, then Define a
-  Service, with its name (`vendetta-arch`, `vendetta-arch-ana`, …) and the endpoint `tcp:443`. A
+  Service, with its name (`vendetta-workstation`, `vendetta-workstation-ana`, …) and the endpoint `tcp:443`. A
   host's advertisement shows for approval only once its Service is defined.
 - Approve this machine as each name's host there, or add the snippet they show to the
   tailnet policy, once for every current name: its `autoApprovers` approve this
@@ -270,12 +270,12 @@ says what to do:
 ```json
 "autoApprovers": {
   "services": {
-    "svc:vendetta-arch": ["tag:server"],
-    "svc:vendetta-arch-ana": ["tag:server"]
+    "svc:vendetta-workstation": ["tag:server"],
+    "svc:vendetta-workstation-ana": ["tag:server"]
   }
 },
 "grants": [
-  {"src": ["autogroup:member"], "dst": ["svc:vendetta-arch", "svc:vendetta-arch-ana"], "ip": ["tcp:443"]}
+  {"src": ["autogroup:member"], "dst": ["svc:vendetta-workstation", "svc:vendetta-workstation-ana"], "ip": ["tcp:443"]}
 ]
 ```
 
