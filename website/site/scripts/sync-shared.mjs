@@ -1,5 +1,6 @@
 // Copies what the site serves from elsewhere: the logo for the press kit, a square favicon, and
-// the one-line install script (integrations/get.sh) as /install.sh.
+// the one-line install script (integrations/get.sh) as /install.sh. Checks the README carries
+// the install page's agent prompt word for word.
 import fs from "node:fs";
 import path from "node:path";
 
@@ -15,3 +16,9 @@ if (favicon === logo) throw new Error("shared/logo.svg changed shape; update syn
 fs.writeFileSync("public/favicon.svg", favicon);
 
 fs.copyFileSync(path.resolve("../../integrations/get.sh"), "public/install.sh");
+
+const prompt = fs.readFileSync(path.resolve("../shared/agent-install-prompt.txt"), "utf8").trimEnd();
+const readme = fs.readFileSync(path.resolve("../../README.md"), "utf8");
+if (!readme.includes("```text\n" + prompt + "\n```")) {
+  throw new Error("README.md's agent install prompt differs from website/shared/agent-install-prompt.txt; copy it there");
+}

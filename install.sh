@@ -600,8 +600,16 @@ save_record() (
 offer_worker_service() (
     set -euo pipefail
     local ask="$1" binary="$HOME/.local/bin/vendetta" answer
+    # Without the service, the worker still runs: started here for this session.
+    start_now() {
+        if "$binary" notify start >/dev/null 2>&1; then
+            printf 'Started the worker for this session; after a reboot: vendetta notify start\n'
+        else
+            printf 'The worker did not start; run: vendetta notify start\n'
+        fi
+    }
     if ! command -v systemctl >/dev/null 2>&1 || ! systemctl --user show-environment >/dev/null 2>&1; then
-        printf 'Start the worker with: vendetta notify start\n'
+        start_now
         return 0
     fi
     if [[ "$(systemctl --user is-enabled vendetta-notify.service 2>/dev/null)" == enabled ]]; then
@@ -609,12 +617,12 @@ offer_worker_service() (
         return 0
     fi
     if [[ "$ask" == ask ]]; then
-        printf 'Run the worker now and at each login, as vendetta-notify.service? [Y/n] '
+        printf 'Start the worker at each login, as vendetta-notify.service? [Y/n] '
         IFS= read -r answer || answer=n
         [[ -z "$answer" || "$answer" == [Yy]* ]] && ask=yes || ask=no
     fi
     if [[ "$ask" != yes ]]; then
-        printf 'Start the worker with: vendetta notify start\n'
+        start_now
         return 0
     fi
     # A worker `vendetta notify start` began stops, so the unit can own the lock.

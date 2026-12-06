@@ -6,11 +6,10 @@ import Close from "../components/Close.astro";
 import HeroMap from "../components/HeroMap.astro";
 import CapsApps from "../components/CapsApps.astro";
 import Arrow from "../components/Arrow.astro";
+import AgentsStrip from "../components/AgentsStrip.astro";
 import { TESTFLIGHT_URL, SOURCE_URL, DOCS_URL, docs } from "../lib/site";
 
 
-
-const agents = ["Claude Code", "Codex", "omp", "OpenCode", "Gemini CLI"];
 
 // From the security page's outbound connections.
 const outbound = [
@@ -21,8 +20,6 @@ const outbound = [
   ["Your password manager", "Reads in the vaults you gave it"],
   ["Your coordinator", "What the apps show, over TLS, once you join one"],
 ];
-/** A cold `cargo build --release --locked` with eight jobs took 2 min 41 s (2026-12-06). */
-const BUILD_MINUTES = 3;
 ---
 <Base
   title="Vendetta: remote control for the agents on your computer"
@@ -46,11 +43,9 @@ const BUILD_MINUTES = 3;
       <p class="small muted caps-lede">What it does, and on which app</p>
       <CapsApps />
     </div>
-    <div class="col works">
+    <div class="col wide works">
       <p class="small muted" id="works">Works with the agents you already run</p>
-      <ul class="ruled short" style="--n:6" aria-labelledby="works">
-        {agents.map((agent) => <li><span>{agent}</span></li>)}
-      </ul>
+      <AgentsStrip />
     </div>
   </section>
 
@@ -94,7 +89,7 @@ const BUILD_MINUTES = 3;
   </section>
   <Close
     title="Start agents at your desk.<br />Answer them from your phone."
-    text={`You need Linux or macOS and a Rust toolchain. The first build takes about ${BUILD_MINUTES} minutes on an 8-core desktop; everything goes in <code>~/.local/bin</code> and <code>~/.config/vendetta</code>.`}
+    text={`Linux on x86_64 or arm64, or a Mac with Apple silicon. Everything goes in <code>~/.local/bin</code> and <code>~/.config/vendetta</code>.`}
   />
 </Base>
 
@@ -129,12 +124,6 @@ const BUILD_MINUTES = 3;
   }
   .works {
     margin-top: 40px;
-  }
-  .works .ruled {
-    margin-top: 12px;
-  }
-  .works .ruled span {
-    justify-content: center;
   }
   /* Before → after: the terminal as you left it, a line, the chooser over it. */
   .ba {
@@ -239,11 +228,6 @@ const BUILD_MINUTES = 3;
     .hero-film,
     .works {
       margin-top: 28px;
-    }
-  }
-  @media (max-width: 700px) {
-    .works .ruled {
-      grid-template-columns: repeat(3, minmax(0, 1fr));
     }
   }
 </style>
