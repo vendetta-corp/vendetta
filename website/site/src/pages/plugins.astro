@@ -43,7 +43,7 @@ if (shipped.length < 20) throw new Error(`plugins: read only ${shipped.length} s
   ))}
   <section>
     <h2>Ships with Vendetta</h2>
-    <p>Each is off until its table is in your config, apart from the harness of each agent you have installed. <a class="link" href={`${docs("running/plugins")}#plugins-that-ship-with-vendetta`}>How to turn each on</a></p>
+    <p>The worker starts the ones your config turns on, and each agent's harness once that agent is installed. <a class="link" href={`${docs("running/plugins")}#plugins-that-ship-with-vendetta`}>How to turn each on</a></p>
     <dl class="shipped">
       {shipped.map((p) => <div><dt><code>{p.name}</code></dt><dd set:html={p.what} /></div>)}
     </dl>
