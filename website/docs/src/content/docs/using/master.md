@@ -1,7 +1,6 @@
 ---
 title: "Master, managers, and teams"
 description: "vendetta agent lets an agent, or you, control the others: list and read them, send prompts, answer their questions, and launch, resume, interrupt, or stop them."
-editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/master.md"
 lastUpdated: 2026-12-06
 lead: false
 ---

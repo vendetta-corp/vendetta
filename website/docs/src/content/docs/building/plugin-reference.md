@@ -1,6 +1,7 @@
 ---
 title: "Writing a plugin"
 description: "A plugin is a program the worker starts, keeps running, and stops with itself; it reaches Vendetta only through the worker's control socket (Control protocol)."
+lastUpdated: 2026-12-06
 lead: false
 ---
 

@@ -1,7 +1,6 @@
 ---
 title: "iOS and web apps"
 description: "The iPhone app and the web client show the Master and each project's agents as chats: live state, replies as they stream, questions and approvals as cards, voice notes, photos, videos, audio…"
-editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/apps.md"
 lastUpdated: 2026-12-06
 lead: false
 ---

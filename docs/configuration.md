@@ -32,7 +32,7 @@ vendetta config reload   # apply it now and print what changed
 | `[notifications]` | `label`, `include_title`, `include_reply` for desktop and ntfy alerts | off | [Notifications](notifications.md) |
 | `[master]` | The Master: `[master.start]`, session profiles | no Master | [Master](master.md) |
 | `[schedules] keep_finished` | Completed one-time schedules kept, 0 to 1000 | `20` | [Schedules](scheduling.md) |
-| `[auto_delete]` | Delete stopped conversations after a while: `enabled`, `after`, `projects`, `skip_projects`, `ephemeral_after` | off, `"72h"`, ephemeral `"30m"` | [Auto-delete](chooser.md#auto-delete) |
+| `[auto_delete]` | Delete stopped conversations after a while: `enabled`, `after`, `projects`, `skip_projects`, `ephemeral_after` | off, `"72h"`, ephemeral `"30m"` | [Auto-delete](agents.md#auto-delete) |
 | `[teams] remind_after` | Remind a manager, once, of a member's finished turn, question, or error it has not acted on: `"15m"`, `"1h"`, `"30s"`; `"off"` or `"0"` never | `"15m"` | [Managers](master.md#managers) |
 | `[harnesses]` | How this host launches each harness | | [below](#harnesses) |
 | `[launch]` | `terminal`: where launches with no place to follow go (`tmux` or `kitty`). `window`: the argv that opens a terminal window for agents outside tmux and Kitty, `{cwd}` replaced | `"tmux"`, none | [Terminals](terminals.md) |
