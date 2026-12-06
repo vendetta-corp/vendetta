@@ -340,10 +340,11 @@ profile = "picker"
 
 [tui.profiles.chats]
 exit_on_jump = false
+enter = "pane"
 preview.show = "chat"
 ```
 
-With `exit_on_jump = false`, Enter shows the agent and the chooser stays; **q** and Esc
+With `exit_on_jump = false`, a jump shows the agent and the chooser stays; **q** and Esc
 never close it, Ctrl+C does.
 
 ### Rebinding keys

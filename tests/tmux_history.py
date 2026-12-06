@@ -232,7 +232,7 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
             (Path(temp) / "state/vendetta/chooser-snapshot.json").unlink(missing_ok=True)
             config.write_text('tui.view = "all"\nicons = "text"\ntui.refresh_ms = 250\n' + extra + '\n'
                               + owned_worker.TREE_LAYOUT)
-            command = ["env", "XDG_STATE_HOME=" + str(Path(temp) / "state"), str(TUI), "--socket", socket, "--client", client_name, "--config", str(config)]
+            command = ["env", "XDG_STATE_HOME=" + str(Path(temp) / "state"), str(TUI), "--socket", socket, "--client", client_name, "--config", str(config), "--picker"]
             if focus:
                 command.extend(['--focus', focus])
             chooser = tmux("new-window", "-P", "-F", "#{pane_id}", "-t", "chooser-home:", "-n", "chooser", *command)
