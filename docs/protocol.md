@@ -1955,7 +1955,8 @@ The admin's reload: once the plugin delivered or took away a target's gateway, i
 `claude-shared` `reload {from}` on the worker of that target's sandboxes, the admin's own or the
 person's (`at: {person}`), which hands it to every sandbox it links (`at: {sandboxes: "all"}`)
 and follows their notes into its own chats for a day. A person it cannot reach is asked again at
-the next look; a call that may have run is never sent again. Every 15 s the plugin asks each
+the next look, and so is each sandbox it names `unreachable`, with `reload {from, sandboxes}`,
+until it answers; a call that may have run is never sent again. Every 15 s the plugin asks each
 person and the admin's own worker `status {names}` with `share_clash_names`'s names, and reports
 the answers with `share_clashes_report`.
 
@@ -1963,7 +1964,7 @@ The `claude-shared` service (`remote` host and admin; in a sandbox any caller of
 
 | Method | Inside a sandbox | On a host |
 |---|---|---|
-| `reload {from?}` | `{sessions: [{conversation_key, state: "reloading"\|"pending"\|"restart"}]}`: each session that predates the servers waits to reload once idle; one with no Mod connection is told to restart. Finding none, it takes a server delivered within 30 s as this request's. | `{sessions, unreachable: [sandbox]}`, each sandbox's sessions keyed as this worker names them. |
+| `reload {from?, sandboxes?}` | `{sessions: [{conversation_key, state: "reloading"\|"pending"\|"restart"}]}`: each session that predates the servers waits to reload once idle; one with no Mod connection is told to restart. Finding none, it takes a server delivered within 30 s as this request's. | `{sessions, unreachable: [sandbox]}`, each sandbox's sessions keyed as this worker names them: every sandbox it links, or those `sandboxes` names (at most 256). `unreachable` names those the request certainly did not reach; one it may have reached is left out. |
 | `status {after?, names?}` | `{stale, pending, notes}`, its notes after `after`, and with `names` `{skills, mcp}` its own of them (`clashes`). | `{stale, pending, clashes, sandboxes: {NAME: {skills, mcp}}}`: counts as followed, `clashes` empty (a host's Claude folders are the admin's), and each sandbox's own names that answered within three seconds. |
 
 ## Tailscale
