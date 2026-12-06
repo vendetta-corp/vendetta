@@ -51,6 +51,7 @@ const PAGES: Record<string, string> = {
   "plugins.md": "running/plugins",
   "plugin-authoring.md": "building/plugin-reference",
   "terminal-protocol.md": "building/terminal-protocol",
+  "dictation-frontend.md": "building/dictation-frontend",
   "protocol.md": "building/protocol",
   "app-protocol.md": "building/app-protocol",
 };

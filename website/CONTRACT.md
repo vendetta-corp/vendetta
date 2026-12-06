@@ -47,7 +47,7 @@ not edited by hand here. New pages are written in this repo.
 | using/voice-mode, using/marks, using/progress, using/simple-advanced, using/search-keyboard | new |
 | running/people, running/sandboxes, running/coordinator, running/project-file, running/configuration, running/terminals, running/plugins | synced (people.md, sandboxes.md, coordinator.md, project-file.md, configuration.md, terminals.md, plugins.md) |
 | running/requirements, running/publish, running/iphone-app, running/commands, running/upgrade, running/backup, running/run-at-login, running/security, running/troubleshooting | new |
-| building/protocol, building/app-protocol, building/terminal-protocol, building/plugin-reference | synced (protocol.md, app-protocol.md, terminal-protocol.md, plugin-authoring.md) |
+| building/protocol, building/app-protocol, building/terminal-protocol, building/plugin-reference, building/dictation-frontend | synced (protocol.md, app-protocol.md, terminal-protocol.md, plugin-authoring.md, dictation-frontend.md) |
 | building/architecture, building/write-a-plugin, building/plugin-ui, building/write-a-client, building/agent-skills, building/contribute, building/design-rules | new |
 | reference/faq, reference/changelog, reference/licence | new |
 
