@@ -1,0 +1,11 @@
+{
+  "slug": "command-approval-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/command-approval-focus-dark.png",
+  "srcLight": "/media/command-approval-focus-light.png",
+  "width": 1840,
+  "height": 1240,
+  "alt": "Command mode with an approval pinned on top: Allow once or Deny with A or D, or say allow or deny",
+  "frame": "browser"
+}

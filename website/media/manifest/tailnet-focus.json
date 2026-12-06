@@ -1,0 +1,11 @@
+{
+  "slug": "tailnet-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/tailnet-focus-dark.png",
+  "srcLight": "/media/tailnet-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "A person whose address on the tailnet isn't live yet, with Fix, beside their projects and what they get",
+  "frame": "browser"
+}

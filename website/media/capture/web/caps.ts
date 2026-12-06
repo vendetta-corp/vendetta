@@ -3,7 +3,8 @@
 // dark and light. bun media/capture/web/caps.ts [slug-part]
 // DRAFT=DIR shoots each once at 1x into DIR and publishes nothing.
 // Needs the mock of the current product (VENDETTA_WEB, media/README.md).
-import { type Meta, type OpenOptions, type Page, checkLeaks, down, hook, launch, open, still, up } from "./lib";
+import { join } from "node:path";
+import { type Meta, type OpenOptions, type Page, beat, checkLeaks, down, hook, launch, open, still, up } from "./lib";
 
 const only = process.argv[2];
 const draft = process.env.DRAFT;
@@ -24,8 +25,10 @@ const DIALOG: OpenOptions = { w: 1200, h: 700, scale: 2, crop: { x: 140, y: 0, w
 const TALL: OpenOptions = { w: 1200, h: 780, scale: 2, crop: { x: 281, y: 0, w: 919, h: 780 } };
 /** A small window. */
 const SMALL: OpenOptions = { w: 920, h: 620, scale: 2 };
+/** A menu that opens left of the dialog it belongs to. */
+const LEFT: OpenOptions = { w: 1200, h: 700, scale: 2, crop: { x: 100, y: 0, w: 919, h: 700 } };
 
-type Take = { slug: string; world: string; route: string; view: OpenOptions; alt: string; arrange?: (page: Page) => Promise<void> };
+type Take = { slug: string; world: string; route: string; view: OpenOptions; alt: string; prefs?: Record<string, string>; env?: Record<string, string>; arrange?: (page: Page) => Promise<void> };
 
 const field = (page: Page) => page.getByRole("textbox", { name: /^(Message|Your answer|Queue a message)/ }).last();
 const menu = async (page: Page) => {
@@ -163,18 +166,99 @@ const takes: Take[] = [
   // People and sharing (the product's own people, as its mock has them).
   { slug: "sharing-focus", world: "friends", route: "#/people", view: MAIN, alt: "Sharing: you, everyone, and each person with what they get, and the agents and passwords this worker shares" },
   { slug: "person-focus", world: "friends", route: "#/people", view: MAIN, alt: "One person's page: their address with Connect a device, the projects they and you share, their own Master, and what they get",
-    arrange: async (page) => { await page.getByText("Ana", { exact: true }).first().click(); await sleep(800); } },
+    arrange: async (page) => { await page.getByText("Tom", { exact: true }).locator("visible=true").first().click(); await sleep(800); } },
   { slug: "person-sharing-focus", world: "friends", route: "#/people", view: MAIN, alt: "What one person gets: switches for the Claude login, Git, voice, skills, MCP servers, and passwords",
-    arrange: async (page) => { await page.getByText("Ana", { exact: true }).first().click(); await sleep(800); await settingsTo(page, "Sharing"); } },
+    arrange: async (page) => { await page.getByText("Tom", { exact: true }).locator("visible=true").first().click(); await sleep(800); await page.getByText(/^For every project Tom makes/).first().evaluate((el) => el.scrollIntoView({ block: "start" })); await scrollMain(page, -90); } },
   { slug: "add-person-focus", world: "friends", route: "#/people", view: DIALOG, alt: "Adding a person: their name, and what they get to start with: Claude, Git, voice, and their own Master",
-    arrange: async (page) => { await page.getByRole("button", { name: "Add person" }).click(); await sleep(500); await page.getByLabel("Name").fill("Tom"); await sleep(300); } },
+    arrange: async (page) => { await page.getByRole("button", { name: "Add person" }).click(); await sleep(500); await page.getByLabel("Name").fill("Nadia"); await sleep(300); } },
   { slug: "connect-device-focus", world: "friends", route: "#/people", view: DIALOG, alt: "Connecting a person's device: the address and a code to enter, as a QR code and an invite to send",
-    arrange: async (page) => { await page.getByText("Ana", { exact: true }).first().click(); await sleep(600); await page.getByRole("button", { name: /Connect a device/ }).first().click(); await sleep(900); } },
-  { slug: "share-project-focus", world: "friends", route: "#/topic/tm1", view: DIALOG, alt: "Sharing a project from its chat: who it is shared with and who to add",
+    arrange: async (page) => { await page.getByText("Tom", { exact: true }).locator("visible=true").first().click(); await sleep(600); await page.getByRole("button", { name: /Connect a device/ }).first().click(); await sleep(900); } },
+  { slug: "share-project-focus", world: "friends", route: "#/topic/tm1", view: DIALOG, env: { FRIENDS_BEFORE_RUI: "1" }, alt: "Sharing a project from its chat: what they can do in it, and who to add",
     arrange: async (page) => { await page.getByRole("button", { name: /^Share/ }).first().click(); await sleep(800); } },
   { slug: "shared-chat-focus", world: "friends", route: "#/topic/tm1", view: MAIN, alt: "A chat shared with two friends: each one's message is marked with their name, and the agent answers them by name" },
   { slug: "hosts-focus", world: "friends", route: "#/hosts", view: MAIN, alt: "Hosts: this worker's virtual machines with their state and sizes, one open with its actions",
     arrange: async (page) => { await page.getByText("lab", { exact: true }).first().click(); await sleep(800); } },
+
+  // What the agent is doing, more of it.
+  { slug: "background-focus", world: "showcase", route: "#/topic/bg", view: MAIN, alt: "An agent whose turn ended but whose background jobs still run: the working line reads Background, 2 jobs, 12 minutes" },
+  { slug: "startup-focus", world: "showcase", route: "#/topic/tax", view: MAIN, alt: "A new agent that didn't start: the bar above the message box says why, with Retry, and a message typed meanwhile waits in the queue" },
+  { slug: "stale-focus", world: "showcase", route: "#/topic/st", view: SIDE, alt: "An agent whose status went quiet: its row and its chat say Status stale for 3h instead of guessing it is idle" },
+  { slug: "collapse-focus", world: "showcase", route: "#/topic/r1", view: MAIN, alt: "In-between responses folded: the turn so far is one row saying how many there were and what the agent is on now",
+    arrange: async (page) => { await page.evaluate(() => localStorage.setItem("vendetta.foldResponses", "true")); await page.reload(); await sleep(1500); } },
+  { slug: "manager-relay-focus", world: "showcase", route: "#/topic/eng", view: MAIN, alt: "A manager's chat: its muted members' turn ends arrive as a team update, and the manager reads them before it reports" },
+  { slug: "auto-delete-focus", world: "showcase", route: "#/topic/x1", view: SIDE, alt: "History with a stopped conversation open: auto-delete marks it Deletes soon, in its row and its header",
+    arrange: async (page) => { await page.keyboard.press("Escape"); await page.keyboard.press("h"); await sleep(600); await page.getByText("Q3 churn report").first().scrollIntoViewIfNeeded(); } },
+  { slug: "providers-focus", world: "showcase", route: "#/", view: LEFT, alt: "Choosing the provider for a new agent: Claude, Codex, OMP, or OpenCode, each with its mark",
+    arrange: async (page) => { await page.keyboard.press("n"); await sleep(900); await page.getByRole("textbox", { name: "First message" }).click(); await page.keyboard.type("Compare our signup funnel with last month's."); await page.getByRole("button", { name: /^Provider/ }).first().click(); await sleep(600); } },
+
+  // Questions and the chat, more of it.
+  { slug: "unanswerable-focus", world: "showcase", route: "#/topic/s1", view: MAIN, alt: "A question that can no longer be answered: its buttons are gone and the card says the agent restarted; nothing was sent",
+    // The mock keeps the card resolved, so the second theme's take finds no button; both drop the toast.
+    arrange: async (page) => { await beat("unanswerable"); const option = page.getByText("Leave it to me").last(); if (await option.count()) await option.click(); await sleep(1200); await page.locator("[role=status], .toast").first().waitFor({ state: "detached", timeout: 10000 }).catch(() => {}); } },
+  { slug: "command-approval-focus", world: "showcase", route: "#/command", view: SMALL, alt: "Command mode with an approval pinned on top: Allow once or Deny with A or D, or say allow or deny" },
+  { slug: "format-focus", world: "showcase", route: "#/topic/s2", view: MAIN, alt: "The message box with selected text and its format bar: bold, italic, strikethrough, code, link, quote, list, and code block",
+    arrange: async (page) => {
+      await field(page).click();
+      await page.keyboard.type("Link the ");
+      await page.keyboard.press("Control+b"); await page.keyboard.type("Move a booking"); await page.keyboard.press("Control+b");
+      await page.keyboard.type(" page from the confirmation email");
+      await page.keyboard.down("Shift"); for (let i = 0; i < 18; i++) await page.keyboard.press("ArrowLeft"); await page.keyboard.up("Shift");
+      await sleep(600);
+    } },
+  { slug: "chat-link-focus", world: "showcase", route: "#/topic/chief", view: MAIN, alt: "A link from one chat to another: the Chief of staff's message links to the reply in Refund flow that explains the double charge" },
+  { slug: "banner-focus", world: "showcase", route: "#/topic/s2", view: MAIN, prefs: { notifications: "true" }, alt: "A banner at the top for a message in another chat, the Chief of staff's, while you read this one",
+    arrange: async (page) => { await sleep(500); await beat("elsewhere"); await sleep(900); } },
+  { slug: "quiet-note-focus", world: "showcase", route: "#/topic/e2", view: MAIN, alt: "A quiet note in a chat, Reloaded to pick up new tools: shown in grey, with no notification and not counted as unread" },
+  { slug: "pin-chat-focus", world: "showcase", route: "#/topic/chief", view: SIDE, alt: "A chat row's menu with Pin, Mute, Keep, and Mark as read, beside a preview of the chat",
+    arrange: async (page) => { await page.getByText("Chief of staff", { exact: true }).first().click({ button: "right" }); await sleep(500); await page.getByRole("menuitem", { name: "Pin" }).hover(); await sleep(400); } },
+
+  // Voice and photos.
+  { slug: "voice-call-focus", world: "showcase", route: "#/topic/eng", view: MAIN, alt: "A voice call about the Engineering lead's work: it listens, and the working line above shows what the agent is doing",
+    arrange: async (page) => { await beat("calls"); await page.reload(); await sleep(2000); await page.getByRole("button", { name: /Voice mode/ }).first().click(); await sleep(5000); } },
+  { slug: "attach-focus", world: "showcase", route: "#/topic/g1", view: MAIN, alt: "A screenshot attached to the message box, waiting to be sent with the next message",
+    arrange: async (page) => { await page.locator("input[type=file]").first().setInputFiles(join(import.meta.dir, "../../worlds/assets/northwind-checkout.png")); await sleep(1500); } },
+  { slug: "photo-editor-focus", world: "showcase", route: "#/topic/g1", view: SMALL, alt: "The photo editor before sending: pen, rectangle, ellipse, arrow, text, and crop, with colours and sizes",
+    arrange: async (page) => { await page.locator("input[type=file]").first().setInputFiles(join(import.meta.dir, "../../worlds/assets/northwind-checkout.png")); await sleep(1500); await page.locator("[aria-label=Attachments] img").first().click(); await sleep(1500); } },
+
+  // Pages, apps, changes, and schedules, more of them.
+  { slug: "pin-page-focus", world: "showcase", route: "#/topic/growth", view: MAIN, alt: "A page pinned above the chat's messages: Pricing options stays in reach while the chat goes on" },
+  { slug: "home-pins-focus", world: "showcase", route: "#/settings", view: MAIN, alt: "Settings, Home Screen: the pages and apps pinned to open full screen as their own web apps",
+    arrange: async (page) => { await settingsTo(page, "Home Screen"); } },
+  { slug: "give-app-focus", world: "showcase", route: "#/p/apps/apps", view: MAIN, alt: "An app's page: Send to an agent, New agent with it, its preview, and what it does",
+    arrange: async (page) => { await page.getByText("Board", { exact: true }).nth(1).click(); await sleep(1500); } },
+  { slug: "comments-follow-focus", world: "showcase", route: "#/p/diff/changes", view: MAIN, alt: "Review threads on revision 2 of a change: one followed its line to where the code moved, one made on r1 is marked outdated",
+    arrange: async (page) => { await page.getByText("Key charges by the webhook").first().click(); await sleep(1500); } },
+  { slug: "project-file-focus", world: "showcase", route: "#/project/northwind", view: MAIN, alt: "A project's vendetta.toml on its page: trusted, with a new QA lead waiting for Approve, and the schedules it declares" },
+  { slug: "follow-up-focus", world: "showcase", route: "#/schedules", view: MAIN, alt: "A follow-up an agent scheduled for itself: once, today, resuming its own conversation with the prompt it left",
+    arrange: async (page) => { await page.getByText("refund-flow-follow-up").first().click(); await sleep(800); } },
+  { slug: "schedule-target-focus", world: "showcase", route: "#/schedules", view: DIALOG, alt: "A new schedule's agent: a new one each time, the same agent each time, or resuming one conversation by its session",
+    arrange: async (page) => { await page.getByRole("button", { name: /New schedule/ }).click(); await sleep(800); await page.getByRole("radio", { name: "Resume one" }).click().catch(() => page.getByText("Resume one", { exact: true }).click()); await sleep(500); } },
+  { slug: "restart-notice-focus", world: "showcase", route: "#/", view: MAIN, alt: "The overview's notices: a host low on memory and disk, Restart the worker because it still runs the old build, and a project file change",
+    arrange: async (page) => { await hook("/ui?replaced=1"); await sleep(1200); } },
+
+  // Settings, sharing, and machines as the admin.
+  { slug: "resources-focus", world: "showcase", route: "#/p/resources/resources", view: MAIN, alt: "Resources: each host's CPU, memory, and disk, the warnings first, and a host that is unreachable" },
+  { slug: "scopes-focus", world: "showcase", route: "#/p/resources/resources", view: MAIN, alt: "One host open on Resources: its load and disks over 15 minutes, and each agent's CPU and memory by its own scope",
+    arrange: async (page) => { await page.getByText("desk", { exact: true }).nth(3).click(); await sleep(1000); await scrollMain(page, 300); } },
+  { slug: "mcp-gateway-focus", world: "showcase", route: "#/p/vendetta/mcp-gateway", view: MAIN, alt: "The MCP gateway: the servers on this worker and their state, the other workers', and who gets which tools" },
+  { slug: "plugins-focus", world: "showcase", route: "#/p/vendetta/plugins", view: MAIN, alt: "Plugins: one waiting for you to install with what it asks for, the installed ones with a switch, Update, and Remove, and the index's to review" },
+  { slug: "grants-focus", world: "showcase", route: "#/p/vendetta/secrets", view: MAIN, alt: "Secrets: the grants agents hold, each with Revoke, and the activity of every read and save",
+    arrange: async (page) => { await settingsTo(page, "Grants"); } },
+  { slug: "tailnet-focus", world: "showcase", route: "#/people", view: MAIN, alt: "A person whose address on the tailnet isn't live yet, with Fix, beside their projects and what they get",
+    arrange: async (page) => { await page.getByText("Jonas", { exact: true }).first().click(); await sleep(1000); } },
+  { slug: "logins-focus", world: "showcase", route: "#/people", view: MAIN, alt: "What a person gets: your Claude login through the proxy, from this worker, and Git, so no token is copied to them",
+    arrange: async (page) => { await page.getByText("Mira", { exact: true }).first().click(); await sleep(1000); await page.getByText(/^For every project Mira makes/).first().evaluate((el) => el.scrollIntoView({ block: "start" })); await scrollMain(page, -90); } },
+  { slug: "fleet-focus", world: "showcase", route: "#/hosts", view: MAIN, alt: "Hosts across the fleet: each worker of the coordinator, desk and vm, with the VMs it made, and one open",
+    arrange: async (page) => { await beat("fleet"); await page.reload(); await sleep(2500); await page.getByText("lab", { exact: true }).first().click(); await sleep(800); } },
+  { slug: "listening-focus", world: "showcase", route: "#/settings", view: MAIN, alt: "Settings, Listening: replies are read with the server's voice, cached in the browser so a replay is instant",
+    arrange: async (page) => { await settingsTo(page, "Listening"); } },
+
+  // A project shared with you, and new sandbox projects.
+  { slug: "shared-with-you-focus", world: "friends", route: "#/topic/tb1", view: SIDE, alt: "A project Tom shares with you: listed under his name, his own prompts marked From Tom, and your question answered in the same chat" },
+  { slug: "ssh-sandbox-focus", world: "friends", route: "#/topic/tm1", view: DIALOG, alt: "A new sandbox project made on another host: Runs on lab, one of the hosts in the config",
+    arrange: async (page) => { await page.getByText("New project", { exact: true }).first().click(); await sleep(1000); await page.getByLabel("Project name").fill("ski-trips"); await page.locator("dialog select, [role=dialog] select").nth(1).selectOption({ label: "lab" }).catch(async () => { const s = page.locator("select").nth(1); const opts = await s.locator("option").allTextContents(); await s.selectOption({ label: opts.find((o: string) => o.startsWith("lab"))! }); }); await sleep(600); } },
+  { slug: "vm-sandbox-focus", world: "friends", route: "#/topic/tm1", view: DIALOG, alt: "A new sandbox project in a VM: the runtimes this host runs, with the VM's CPUs, memory, and disk",
+    arrange: async (page) => { await page.getByText("New project", { exact: true }).first().click(); await sleep(1000); await page.getByLabel("Project name").fill("ski-trips"); const s = page.locator("select").nth(2); const opts = await s.locator("option").allTextContents(); await s.selectOption({ label: opts.find((o: string) => /^VM/.test(o))! }); await sleep(600); } },
 
   // Video.
   { slug: "marks-video-focus", world: "video", route: "#/topic/lf1", view: SMALL, alt: "Marking a video an agent sent: the frame, its timeline, Box and Highlight to draw on a frame, and its narration cues to edit",
@@ -190,18 +274,18 @@ let world = "";
 for (const take of takes.toSorted((a, b) => a.world.localeCompare(b.world))) {
   if (only && !only.split(",").some((part) => take.slug.includes(part))) continue;
   // A fresh world each time: what one take changed would show in the next.
-  await up((world = take.world));
+  await up((world = take.world), take.env);
   const meta: Meta = { ...web, alt: take.alt };
   try {
     if (draft) {
-      const page = await open(browser, { ...take.view, scale: 1, route: take.route });
+      const page = await open(browser, { ...take.view, scale: 1, route: take.route, prefs: take.prefs });
       try { if (take.arrange) await take.arrange(page); } catch (error) { failed.push(`${take.slug}: ${String(error).slice(0, 200)}`); }
       await page.waitForTimeout(400);
       const c = take.view.crop;
       await page.screenshot({ path: `${draft}/${take.slug}.png`, ...(c ? { clip: { x: c.x, y: c.y, width: c.w, height: c.h } } : {}) });
       await page.context().close();
     } else {
-      await still(browser, take.slug, meta, { ...take.view, route: take.route }, take.arrange);
+      await still(browser, take.slug, meta, { ...take.view, route: take.route, prefs: take.prefs }, take.arrange);
     }
   } catch (error) {
     failed.push(`${take.slug}: ${String(error).slice(0, 200)}`);

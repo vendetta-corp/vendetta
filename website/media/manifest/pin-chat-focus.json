@@ -1,0 +1,11 @@
+{
+  "slug": "pin-chat-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/pin-chat-focus-dark.png",
+  "srcLight": "/media/pin-chat-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "A chat row's menu with Pin, Mute, Keep, and Mark as read, beside a preview of the chat",
+  "frame": "browser"
+}

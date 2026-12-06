@@ -1,0 +1,11 @@
+{
+  "slug": "logins-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/logins-focus-dark.png",
+  "srcLight": "/media/logins-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "What a person gets: your Claude login through the proxy, from this worker, and Git, so no token is copied to them",
+  "frame": "browser"
+}

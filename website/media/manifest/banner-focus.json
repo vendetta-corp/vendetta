@@ -1,0 +1,11 @@
+{
+  "slug": "banner-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/banner-focus-dark.png",
+  "srcLight": "/media/banner-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "A banner at the top for a message in another chat, the Chief of staff's, while you read this one",
+  "frame": "browser"
+}

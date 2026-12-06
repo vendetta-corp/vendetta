@@ -1,0 +1,11 @@
+{
+  "slug": "resources-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/resources-focus-dark.png",
+  "srcLight": "/media/resources-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "Resources: each host's CPU, memory, and disk, the warnings first, and a host that is unreachable",
+  "frame": "browser"
+}

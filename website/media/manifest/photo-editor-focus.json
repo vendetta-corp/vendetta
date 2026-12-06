@@ -1,0 +1,11 @@
+{
+  "slug": "photo-editor-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/photo-editor-focus-dark.png",
+  "srcLight": "/media/photo-editor-focus-light.png",
+  "width": 1840,
+  "height": 1240,
+  "alt": "The photo editor before sending: pen, rectangle, ellipse, arrow, text, and crop, with colours and sizes",
+  "frame": "browser"
+}

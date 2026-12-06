@@ -1,0 +1,11 @@
+{
+  "slug": "scopes-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/scopes-focus-dark.png",
+  "srcLight": "/media/scopes-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "One host open on Resources: its load and disks over 15 minutes, and each agent's CPU and memory by its own scope",
+  "frame": "browser"
+}

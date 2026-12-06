@@ -1,0 +1,11 @@
+{
+  "slug": "fleet-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/fleet-focus-dark.png",
+  "srcLight": "/media/fleet-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "Hosts across the fleet: each worker of the coordinator, desk and vm, with the VMs it made, and one open",
+  "frame": "browser"
+}
