@@ -32,9 +32,11 @@ set -u
 # full of tests stays responsive and a runaway test meets the slice's memory cap instead of the
 # agents. VENDETTA_SLICE=0 runs bare. A check must not leave the slice: Chrome runs without the
 # session bus, over which it would start a systemd scope of its own; `podman` on PATH is
-# tests/fixtures/slice/podman, which starts containers and builds in the slice; micro VMs' units
-# take VENDETTA_TEST_SLICE; units a check starts with systemd-run name --slice; and a libvirt
-# session daemon a check starts stays in its scope, its VMs with it.
+# tests/fixtures/slice/podman, which starts containers and builds in the slice; `docker` there
+# gives containers --cpus, as rootful Docker's cgroups are out of the user's reach (its builds
+# run uncapped); micro VMs' units take VENDETTA_TEST_SLICE; units a check starts with systemd-run
+# name --slice; a libvirt session daemon a check starts stays in its scope, its VMs with it, and
+# `virsh` there moves a VM that one already running elsewhere starts into the slice.
 # The host's cores, counted outside the slice, where nproc already reads its quota.
 export VENDETTA_CORES=${VENDETTA_CORES:-$(nproc)}
 if [ -z "${VENDETTA_IN_SLICE:-}" ] && [ "${VENDETTA_SLICE:-1}" != 0 ] && command -v systemd-run >/dev/null \

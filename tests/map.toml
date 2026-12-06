@@ -71,6 +71,10 @@ run = "python3 tests/slice_podman.py"
 paths = ["tests/fixtures/slice/**", "tests/slice_podman.py"]
 
 [[test]]
+run = "python3 tests/slice_docker_virsh.py"
+paths = ["tests/fixtures/slice/**", "tests/slice_docker_virsh.py"]
+
+[[test]]
 run = "cargo fmt --all --check"
 paths = ["**/*.rs"]
 
