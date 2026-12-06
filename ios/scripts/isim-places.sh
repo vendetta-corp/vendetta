@@ -29,10 +29,10 @@ above() {
   [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ]
 }
 
-home() { until_has checkout-places; look home; to "shot $out/home.png"; }
+home() { until_says Master; look home; to "shot $out/home.png"; }
 checkouts() {
   until_says Master; to "openurl vendetta://project/vendetta"
-  until_has project-checkout-places
+  until_has project-agents
   look "$case_name"; to "shot $out/$case_name.png"
 }
 # A new agent from the project's + on home.
@@ -101,13 +101,12 @@ drive fleet fleet MUX_FLEET_PLACES=1
 drive settings settings
 cases_done
 
-# Home: vendetta's chats under each checkout's branch, shop's (one checkout) under none.
-check has home checkout-vendetta
-check has home checkout-places
-not has home checkout-shop
-# vendetta's screen: a section per checkout, headed by its branch; each row its folder and branch.
-check has checkouts project-checkout-vendetta
-check has checkouts project-checkout-places
+# Home: a project's chats beneath it, with no heading per checkout or worktree.
+not has home checkout-vendetta
+not has home checkout-places
+# vendetta's screen: one section of agents; each row its folder and branch.
+check has checkouts project-agents
+not has checkouts project-checkout-places
 check says checkouts "~/projects/vendetta · main"
 check says checkouts "~/projects/vendetta-wt/places · places"
 check says narrow-checkouts "…/.*chat-router/src · places"

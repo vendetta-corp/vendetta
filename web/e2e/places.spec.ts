@@ -106,11 +106,10 @@ async function checkouts(page: Page, width: string) {
   await fetch(`${MOCK}/checkouts`);
   await page.reload();
   await online(page);
-  // Home: a caption naming each checkout's branch above its chats; a project in one checkout has none.
+  // Home: the project's chats beneath it, with no heading per checkout or worktree.
   const home = page.locator(".sidebar");
-  await expect(home.getByRole("heading", { name: "places" })).toBeInViewport();
-  await expect(home.locator(".checkout-caption")).toHaveCount(2);
-  await expect(home.locator(".checkout-caption", { hasText: "main" })).toBeVisible();
+  await expect(home.locator(".row__where", { hasText: "places · places" }).first()).toBeInViewport();
+  await expect(home.getByRole("heading", { name: "places" })).toHaveCount(0);
   // Each row: its folder and branch, the folder cut from its start on a narrow row, the branch whole.
   const where = home.locator(".row__where", { hasText: "places · places" }).first();
   await expect(where).toHaveAttribute("title", "~/projects/vendetta-wt/places · places");
@@ -119,30 +118,32 @@ async function checkouts(page: Page, width: string) {
   await expect(home.locator(".row__where", { hasText: "vendetta · main" }).first()).toHaveAttribute("title", "~/projects/vendetta · main");
   await atRest(page);
   await page.screenshot({ path: `${SHOTS}/places-home-${width}-${test.info().project.name}.png` });
-  // Its page: a section per checkout, by branch.
+  // Its page: one section of agents, those in the worktree among those on main.
   await page.evaluate(() => (location.hash = "#/project/vendetta"));
-  const places = page.getByRole("region", { name: "places" });
-  await expect(places).toBeVisible();
-  await expect(places.getByRole("heading")).toContainText("places");
-  const main = page.getByRole("region", { name: "main", exact: true });
-  await expect(main).toBeVisible();
-  await expect(main.locator(".row__where").first()).toContainText("vendetta · main");
+  const agents = page.getByRole("region", { name: "Agents", exact: true });
+  await expect(agents).toBeVisible();
+  await expect(page.getByRole("region", { name: "places" })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "main", exact: true })).toHaveCount(0);
+  await expect(agents.locator(".row__where", { hasText: "vendetta · main" }).first()).toBeVisible();
+  // The worktree's rows' folder and branch.
+  const places = agents.locator(".row__where", { hasText: "places · places" });
+  await expect(places.first()).toBeVisible();
   await atRest(page);
   await page.screenshot({ path: `${SHOTS}/places-checkouts-${width}-${test.info().project.name}.png` });
   return { home, places };
 }
 
-test("a project in several checkouts lists each one's chats under its branch, each row with its folder and branch", async ({ page }) => {
-  await checkouts(page, "phone");
+test("a project in several checkouts lists all its chats beneath it, each row with its folder and branch", async ({ page }) => {
+  const { places } = await checkouts(page, "phone");
   // At phone width the worktree's folder fits whole.
-  const head = page.getByRole("region", { name: "places" }).locator(".row__where-head").first();
+  const head = places.locator(".row__where-head").first();
   expect(await head.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
 });
 
 test("a narrow row cuts its folder from its start, never its branch", async ({ page }) => {
   await page.setViewportSize({ width: 300, height: 700 });
   const { places } = await checkouts(page, "narrow");
-  const where = places.locator(".row__where").first();
+  const where = places.first();
   // The folder's head is cut; its last folder, the dot, and the branch are whole and inside the row.
   const head = where.locator(".row__where-head");
   expect(await head.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);

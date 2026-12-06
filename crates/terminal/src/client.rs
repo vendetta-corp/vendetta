@@ -239,9 +239,20 @@ impl Terminals {
 
     /// Size the pane at `location` for a preview of `width`×`height`, where its
     /// terminal may (see [`crate::Backend::fit`]).
-    pub fn fit(&self, location: &TerminalRef, width: u16, height: u16) -> Result<()> {
+    pub fn fit(
+        &self,
+        viewport: Option<&str>,
+        location: &TerminalRef,
+        width: u16,
+        height: u16,
+    ) -> Result<()> {
         self.terminal_of(&location.server)?
-            .fit(location, width, height)
+            .fit(viewport, location, width, height)
+    }
+
+    /// Put back a tab [`Self::fit`] held for `viewport` (see [`crate::Backend::unfit`]).
+    pub fn unfit(&self, location: &TerminalRef, rezoom: bool) -> Result<()> {
+        self.terminal_of(&location.server)?.unfit(location, rezoom)
     }
 
     pub fn screen_at(&self, location: &TerminalRef) -> Result<Screen> {

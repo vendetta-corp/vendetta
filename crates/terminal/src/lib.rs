@@ -243,10 +243,25 @@ pub trait Backend: Send + Sync {
 
     /// Size the pane at `location` to `width`×`height`, alone in its tab, so a
     /// preview of that size shows it whole. Only a tab this terminal owns for
-    /// agents and no viewport shows changes; elsewhere, or on a terminal that cannot
-    /// size a pane, it does nothing.
-    fn fit(&self, location: &TerminalRef, width: u16, height: u16) -> Result<()> {
-        let _ = (location, width, height);
+    /// agents changes, one no viewport shows or only `viewport`, the chooser's
+    /// own, which it holds until [`Backend::unfit`]; elsewhere, or on a terminal
+    /// that cannot size a pane, it does nothing.
+    fn fit(
+        &self,
+        viewport: Option<&str>,
+        location: &TerminalRef,
+        width: u16,
+        height: u16,
+    ) -> Result<()> {
+        let _ = (viewport, location, width, height);
+        Ok(())
+    }
+
+    /// Put back the tab at `location` that [`Backend::fit`] held for the
+    /// chooser's own viewport: sized to its viewports again and, with `rezoom`,
+    /// showing the pane it showed. A tab it never held stays as it is.
+    fn unfit(&self, location: &TerminalRef, rezoom: bool) -> Result<()> {
+        let _ = (location, rezoom);
         Ok(())
     }
 

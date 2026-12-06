@@ -19,6 +19,7 @@ vendetta tui --chats           # open on Chats
 vendetta tui --overview        # open on the overview; leaving it closes the chooser
 vendetta tui --focus history   # or tree
 vendetta tui --profile NAME    # a [tui.profiles.NAME]
+vendetta tui --picker          # as a picker: Enter on an agent goes to its pane ([tui] picker_enter)
 vendetta tui popup             # a popup on the tmux client the binding names
 vendetta tui check             # check [tui] and every profile
 ```
@@ -33,9 +34,8 @@ Master is always first, then **Chats**, which holds every chat outside a project
 history is top right, and a live preview of the selected agent below it.
 
 A project is a repository: its checkouts and worktrees, here, in sandboxes, and on other
-hosts, are one [project](/using/projects/). When its agents run in more than one checkout,
-each checkout gets a row beneath the project, which **Enter** folds. Each agent's row ends
-with its folder and branch, such as `~/projects/api · main`, where the row has room.
+hosts, are one [project](/using/projects/). Its agents are listed beneath it whatever checkout
+or worktree each runs in. Each agent's row ends with its folder and branch, such as `~/projects/api · main`, where the row has room.
 
 **n** starts a new agent in the selected project; its **Place** (←/→) is the project's
 default place, or any other, each shown with its OS, tags, and checkout there
@@ -105,7 +105,7 @@ actions, as the apps' People and Sharing do.
 | ←/→, h/l | Fold/unfold, move to parent/child; from the projects into a project's agents, and back |
 | PageUp/PageDown, Home, End/G | A page, or the first or last row |
 | Tab / Shift+Tab | Next / previous project |
-| Enter | Open the selection; restore an exited conversation; on a project, go into its agents |
+| Enter | On a live agent, open its chat in the preview, ready to write; as a picker, go to its pane (`enter`, `picker_enter`). Restore an exited conversation; on a project, go into its agents |
 | 0–9, aa, ab… | Select a row by its hint (Enter opens) |
 | f | Hint mode |
 | Ctrl+k | Jump to any agent, live or exited, or project by a few letters. Empty, the last ones you went to come first, so Ctrl+k Enter goes back |
@@ -267,6 +267,8 @@ icons = "auto"         # auto, nerd, text; shared with the HUD
 [tui]
 start = "switcher"     # switcher or chats; --chats overrides
 exit_on_jump = true    # false: a jump shows the agent and the chooser stays open
+enter = "chat"         # Enter on an agent: chat (its chat in the preview) or pane (a jump)
+picker_enter = "pane"  # the same as a picker (--picker, as the popup binding runs it)
 # profile = "picker"   # [tui.profiles.NAME] applied over [tui]; --profile overrides
 view = "agents"        # all, agents, or a provider's id: codex, omp, claude, ...
 focus = "tree"         # tree or history; --focus overrides
@@ -338,10 +340,11 @@ profile = "picker"
 
 [tui.profiles.chats]
 exit_on_jump = false
+enter = "pane"
 preview.show = "chat"
 ```
 
-With `exit_on_jump = false`, Enter shows the agent and the chooser stays; **q** and Esc
+With `exit_on_jump = false`, a jump shows the agent and the chooser stays; **q** and Esc
 never close it, Ctrl+C does.
 
 ### Rebinding keys
