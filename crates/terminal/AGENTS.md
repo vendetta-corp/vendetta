@@ -43,7 +43,8 @@ These rules are the owner's: change them only when asked, and add new ones here,
   group itself. A terminal plugin restarting must not read as agents moving or ending.
 - OSC 7501 under tmux: tmux drops it, so `programs.rs` pipes each pane with no pipe
   (`pipe-pane -O -o`) to `vendetta-terminal-tmux tap`, which hands the pipe's descriptor
-  to the plugin and exits: one process reads every pane. Never replace or close a pipe
+  to the plugin and exits: one process reads every pane. Its socket ends `.taps`: a
+  `.sock` there is probed as a terminal (#269). Never replace or close a pipe
   the owner set: the plugin lists its pipes in `$STATE/tmux/program-pipes.json`
   (never a pane option: setting one redraws every client), closes them as it ends,
   and replaces a pipe an earlier plugin left, which tmux keeps until the pane next writes. Never answer the `OSC 7501 ; ?`

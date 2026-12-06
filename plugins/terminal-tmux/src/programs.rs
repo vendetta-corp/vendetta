@@ -58,9 +58,10 @@ impl Programs for Taps {
     }
 }
 
-/// Where taps hand their pipes to this plugin.
+/// Where taps hand their pipes to this plugin: beside the terminals' sockets,
+/// never named like one, as every Vendetta process probes those (#269).
 pub fn socket() -> Result<PathBuf> {
-    vendetta_terminal::rpc::shared_socket("tmux-taps")
+    Ok(vendetta_terminal::rpc::shared_socket("tmux")?.with_extension("taps"))
 }
 
 /// Read every pane of `tmux`'s server until the plugin ends.
@@ -77,10 +78,17 @@ pub fn start(tmux: Tmux) -> Result<Arc<Taps>> {
     std::thread::Builder::new()
         .name("taps-accept".into())
         .spawn(move || {
+            // Said once until it changes: whatever connects may retry.
+            let mut said = String::new();
             for stream in listener.incoming().flatten() {
-                if let Err(error) = accepting.accept(&stream) {
-                    eprintln!("vendetta-terminal-tmux: tap refused: {error:#}");
+                let refused = match accepting.accept(&stream) {
+                    Ok(()) => String::new(),
+                    Err(error) => format!("{error:#}"),
+                };
+                if !refused.is_empty() && refused != said {
+                    eprintln!("vendetta-terminal-tmux: tap refused: {refused}");
                 }
+                said = refused;
             }
         })?;
     let reading = taps.clone();
@@ -503,11 +511,19 @@ mod tests {
     }
 
     #[test]
+    fn the_taps_socket_is_not_one_terminal_discovery_probes() {
+        let path = socket().unwrap();
+        assert_eq!(path.extension().unwrap(), "taps");
+        let terminal = vendetta_terminal::rpc::shared_socket("tmux").unwrap();
+        assert_eq!(path.parent(), terminal.parent());
+    }
+
+    #[test]
     fn the_tap_command_refuses_paths_a_shell_would_split() {
-        let socket = Path::new("/run/user/1/vendetta/terminals/x-tmux-taps.sock");
+        let socket = Path::new("/run/user/1/vendetta/terminals/x-tmux.taps");
         assert_eq!(
             tap_command(Path::new("/usr/bin/vendetta-terminal-tmux"), socket).unwrap(),
-            "exec /usr/bin/vendetta-terminal-tmux tap /run/user/1/vendetta/terminals/x-tmux-taps.sock"
+            "exec /usr/bin/vendetta-terminal-tmux tap /run/user/1/vendetta/terminals/x-tmux.taps"
         );
         assert!(tap_command(Path::new("/tmp/a b/x"), socket).is_err());
         assert!(tap_command(Path::new("/tmp/#{x}"), socket).is_err());
