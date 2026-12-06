@@ -340,7 +340,7 @@ tracks that call it.
 
 - **Owns:** `crates/vm/**`; `integrations/sandbox/Dockerfile` (new `guest` and `host`
   stages after the sandbox stage, which stays as it is); `integrations/sandbox/guest/**`
-  (units, the seed generator, modules-load); `.forgejo/workflows/sandbox-image.yml`;
+  (units, the seed generator, modules-load); `.github/workflows/sandbox-image.yml`;
   `tests/vms_image.py`.
 - **Builds:** the stubs; `vendetta-guest` (a bin in `crates/vm`, built into the guest image,
   not installed on hosts); the guest's boot contract below; CI publishing `-guest` and
@@ -364,7 +364,7 @@ tracks that call it.
     `BINARIES=context` build of `guest` needs `vendetta-guest` in the context, `host` also
     `vendetta-provision-podman` (D's `context_files`). CI publishes
     `vendetta-sandbox-guest:latest` and `vendetta-sandbox-host:latest` beside
-    `vendetta-sandbox:latest` (one kaniko job, a cache repository deleted after).
+    `vendetta-sandbox:latest` (one GitHub Actions job each).
   - The guest keeps no image config: `vendetta-guest install` saves the image's `ENV` to
     `/etc/vendetta-guest/image.json`, which the sandbox unit and every `exec` start from,
     then the seed's `env`, then the hello's. A host's is only `PATH` and `LANG`.
