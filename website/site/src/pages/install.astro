@@ -1,6 +1,6 @@
 ---
 import Base from "../layouts/Base.astro";
-import Path from "../components/Path.astro";
+import InstallWays from "../components/InstallWays.astro";
 import Section from "../components/Section.astro";
 import Code from "../components/Code.astro";
 import { TESTFLIGHT_URL, SOURCE_URL, INSTALL_SCRIPT, docs } from "../lib/site";
@@ -17,13 +17,8 @@ const needs: [string, string][] = [
 const steps = [
   {
     title: "Install",
-    text: `It downloads the latest release and asks which plugins you want, with the usual ones picked. It puts the binaries in <code>~/.local/bin</code>, with <code>vt</code> as a short name, and hooks up each provider it finds, keeping your settings and backing up any file it replaces. Put that folder on your <code>PATH</code>.`,
+    text: `It downloads the latest release and asks which plugins you want, with the usual ones picked. It puts the binaries in <code>~/.local/bin</code>, with <code>vt</code> as a short name, and hooks up each provider it finds, keeping your settings and backing up any file it replaces. Then it starts the worker the chooser, the apps, and every plugin get their agents from, and on Linux offers to start it at each login (macOS always does). Put that folder on your <code>PATH</code>, and restart agents that were already running so they load their integration.`,
     code: INSTALL_SCRIPT,
-  },
-  {
-    title: "Start the worker",
-    text: "The chooser, the apps, and every plugin get their agents from it. Restart any agents that were already running, so they load their integration.",
-    code: "vendetta notify start",
   },
   {
     title: "Open the chooser",
@@ -67,8 +62,8 @@ const steps = [
     </div>
   </Section>
 
-  <Section title="From source to first agent">
-    <Path slot="visual" steps={steps} compact />
+  <Section title="From install to first agent" id="steps">
+    <InstallWays slot="visual" steps={steps} />
   </Section>
 
   <Section title="From source">

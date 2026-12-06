@@ -1,0 +1,492 @@
+---
+// The agents Vendetta works with: a card each, with the provider's mark and how Vendetta joins
+// it. Hovering, focusing, or tapping a card opens what works with that agent and where the
+// docs say more; install.sh sets each one up. Narrow screens stack the cards and open each in place.
+import { marks } from "../lib/agent-marks";
+import { docs } from "../lib/site";
+
+interface Agent {
+  id: string;
+  name: string;
+  via: string;
+  needs?: string;
+  does: string[];
+  note?: string;
+  more: string;
+}
+
+const agents: Agent[] = [
+  {
+    id: "claude",
+    name: "Claude Code",
+    via: "Mod",
+    needs: "2.1.326 or newer",
+    does: [
+      "Live state, background jobs included",
+      "Prompts and slash commands from your phone",
+      "Questions and permission dialogs as buttons",
+      "Sessions titled; temporary API errors retried",
+      "Launched from the chooser, the apps, or a schedule",
+    ],
+    more: docs("using/agents") + "#claude-code",
+  },
+  {
+    id: "codex",
+    name: "Codex",
+    via: "Hooks",
+    does: [
+      "Live state from its hooks, or its rollout files",
+      "Prompts from your phone",
+      "Its conversation and usage in the apps",
+      "Launched from the chooser, the apps, or a schedule",
+    ],
+    note: "Trust the hooks under /hooks in Codex once.",
+    more: docs("start/install") + "#provider-integrations",
+  },
+  {
+    id: "omp",
+    name: "omp",
+    via: "Extension",
+    needs: "18.1.14 or newer for questions",
+    does: [
+      "Live state and its Progress",
+      "Questions, images, and reports answered from your phone",
+      "Its model changed while it runs; follow-ups queued with /queue",
+      "Launched and resumed from the chooser, the apps, or a schedule",
+    ],
+    more: docs("start/install") + "#provider-integrations",
+  },
+  {
+    id: "opencode",
+    name: "OpenCode",
+    via: "Plugin",
+    does: [
+      "Live state",
+      "Questions and images answered from your phone",
+      "Launched and resumed from the chooser, the apps, or a schedule",
+    ],
+    note: "Under opencode attach, the pane shows the process alone.",
+    more: docs("start/install") + "#provider-integrations",
+  },
+  {
+    id: "gemini",
+    name: "Gemini CLI",
+    via: "Hooks",
+    does: [
+      "Live state from its hooks",
+      "Prompts from your phone",
+      "Listed once you start it; Vendetta does not launch it",
+    ],
+    note: "Gemini has no cancel hook: an interrupted one keeps its last state until its next event.",
+    more: docs("start/install") + "#provider-integrations",
+  },
+];
+---
+<ul class="agents" aria-labelledby="works">
+  {agents.map((a, i) => (
+    <li class="agent" data-agent={a.id} data-edge={i >= agents.length - 1 ? "end" : undefined}>
+      <button type="button" class="card" aria-expanded="false" aria-controls={`agent-${a.id}`}>
+        <span class:list={["mark", a.id]} aria-hidden="true">
+          {a.id === "claude" && (
+            <svg viewBox="0 0 24 24"><path fill={marks.claude.color} d={marks.claude.path} /></svg>
+          )}
+          {a.id === "gemini" && (
+            <svg viewBox="0 0 24 24">
+              <defs>
+                <linearGradient id="gemini-mark" x1="0" y1="0" x2="1" y2="1">
+                  {marks.gemini.gradient.map((c, n) => <stop offset={`${(n / (marks.gemini.gradient.length - 1)) * 100}%`} stop-color={c} />)}
+                </linearGradient>
+              </defs>
+              <path fill="url(#gemini-mark)" d={marks.gemini.path} />
+            </svg>
+          )}
+          {a.id === "opencode" && (
+            <svg viewBox="0 0 24 24"><path fill="currentColor" fill-rule="evenodd" d={marks.opencode.path} /></svg>
+          )}
+          {a.id === "codex" && (
+            <svg viewBox="0 0 24 24" class="stroke"><path d="M4.5 6.5 10 12l-5.5 5.5M12.5 18h7" /></svg>
+          )}
+          {a.id === "omp" && (
+            <svg viewBox={marks.omp.viewBox}>
+              <defs>
+                <linearGradient id="omp-mark" x1="0" y1="0" x2="1" y2="1">
+                  {marks.omp.gradient.map((c, n) => <stop offset={`${(n / (marks.omp.gradient.length - 1)) * 100}%`} stop-color={c} />)}
+                </linearGradient>
+              </defs>
+              <path fill="url(#omp-mark)" d={marks.omp.path} />
+            </svg>
+          )}
+        </span>
+        <span class="text">
+          <span class="name">{a.name}</span>
+          <span class="via">{a.via}</span>
+        </span>
+        <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>
+      </button>
+      <div class="pop" id={`agent-${a.id}`} role="region" aria-label={`${a.name} with Vendetta`}>
+        <p class="pop-head">
+          <span>{a.name}, through its {a.via === "Mod" ? "Mod" : a.via.toLowerCase()}</span>
+          {a.needs && <span class="needs">{a.needs}</span>}
+        </p>
+        <ul class="does">
+          {a.does.map((d) => (
+            <li><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.5 3 3 6-7" /></svg><span>{d}</span></li>
+          ))}
+        </ul>
+        {a.note && <p class="note">{a.note}</p>}
+        <a class="pop-more" href={a.more}>Setup and limits</a>
+      </div>
+    </li>
+  ))}
+  <li class="agent own" data-agent="own" data-edge="end">
+    <button type="button" class="card" aria-expanded="false" aria-controls="agent-own">
+      <span class="mark own" aria-hidden="true">
+        <svg viewBox="0 0 24 24" class="stroke"><path d="M12 6v12M6 12h12" /></svg>
+      </span>
+      <span class="text">
+        <span class="name">Your agent</span>
+        <span class="via">Write a plugin</span>
+      </span>
+      <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>
+    </button>
+    <div class="pop" id="agent-own" role="region" aria-label="Another agent, through a plugin">
+      <p class="pop-head"><span>Another agent, through a plugin of your own</span></p>
+      <ul class="does">
+        <li><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4" /></svg><span>A harness plugin tells Vendetta how to find its agents, read their transcripts and usage, and launch them</span></li>
+        <li><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4" /></svg><span>Any language: it speaks JSON over a Unix socket. In Rust, implement <code>Plugin</code> from <code>crates/harness</code></span></li>
+        <li><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4" /></svg><span>Others install it from your repository with <code>vendetta plugin install</code></span></li>
+      </ul>
+      <p class="pop-links">
+        <a class="pop-more" href={docs("building/plugin-reference") + "#writing-a-harness"}>Write a harness</a>
+        <a class="pop-more" href="/plugins">Browse plugins</a>
+      </p>
+    </div>
+  </li>
+</ul>
+<p class="small muted agents-note">Without its integration an agent is still listed and one key away; its state reads unknown.</p>
+
+<script>
+  // Hover opens a card on a pointer that can hover; a tap or click pins it open, and a second
+  // tap, Escape, or a tap elsewhere closes it. One card is open at a time.
+  const cards = [...document.querySelectorAll<HTMLLIElement>(".agents .agent")];
+  const hover = matchMedia("(hover: hover) and (pointer: fine)");
+  let pinned: HTMLLIElement | null = null;
+  const set = (li: HTMLLIElement, open: boolean) => {
+    li.toggleAttribute("data-open", open);
+    li.querySelector("button")!.setAttribute("aria-expanded", String(open));
+  };
+  const close = (except?: HTMLLIElement) => cards.forEach((li) => li !== except && set(li, false));
+  for (const li of cards) {
+    const button = li.querySelector("button")!;
+    button.addEventListener("click", () => {
+      const open = pinned !== li || !li.hasAttribute("data-open");
+      close(li);
+      set(li, open);
+      pinned = open ? li : null;
+    });
+    li.addEventListener("pointerenter", () => {
+      if (!hover.matches || (pinned && pinned !== li)) return;
+      close(li);
+      set(li, true);
+    });
+    li.addEventListener("pointerleave", () => {
+      if (hover.matches && pinned !== li) set(li, false);
+    });
+    li.addEventListener("focusout", (e) => {
+      if (!li.contains(e.relatedTarget as Node) && pinned !== li) set(li, false);
+    });
+    button.addEventListener("focus", () => {
+      if (!pinned && hover.matches && button.matches(":focus-visible")) {
+        close(li);
+        set(li, true);
+      }
+    });
+  }
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    const open = cards.find((li) => li.hasAttribute("data-open"));
+    close();
+    pinned = null;
+    open?.querySelector("button")?.focus();
+  });
+  document.addEventListener("pointerdown", (e) => {
+    if (pinned && !pinned.contains(e.target as Node)) {
+      close();
+      pinned = null;
+    }
+  });
+</script>
+
+<style>
+  .agents {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 8px;
+    margin: 12px 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .agent {
+    position: relative;
+  }
+  .card {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    min-height: 64px;
+    padding: 12px;
+    border: 1px solid var(--color-rule);
+    border-radius: var(--radius-card);
+    background: var(--color-paper-2);
+    color: var(--color-ink);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 150ms ease-out, background-color 150ms ease-out;
+  }
+  .card:hover,
+  .agent[data-open] .card {
+    border-color: var(--color-rule-2);
+    background: color-mix(in oklab, var(--color-paper-2), var(--color-ink) 4%);
+  }
+  .card:focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 2px;
+  }
+  .mark {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 36px;
+    height: 36px;
+    border-radius: 9px;
+    border: 1px solid var(--color-rule);
+    background: var(--color-paper);
+    color: var(--color-ink);
+  }
+  .mark.claude {
+    background: color-mix(in oklab, var(--color-paper), #d97757 14%);
+    border-color: color-mix(in oklab, var(--color-rule), #d97757 30%);
+  }
+  .mark.omp {
+    background: color-mix(in oklab, var(--color-paper), #9362f4 14%);
+    border-color: color-mix(in oklab, var(--color-rule), #9362f4 30%);
+  }
+  .mark.gemini {
+    background: color-mix(in oklab, var(--color-paper), #9177c7 14%);
+    border-color: color-mix(in oklab, var(--color-rule), #9177c7 30%);
+  }
+  .mark.own {
+    border-style: dashed;
+    border-color: var(--color-rule-2);
+    background: transparent;
+    color: var(--color-muted);
+  }
+  .own .card {
+    border-style: dashed;
+    background: transparent;
+  }
+  .own .card:hover,
+  .own[data-open] .card {
+    background: var(--color-hover);
+  }
+  .does code {
+    font-family: var(--font-mono);
+    font-size: 0.8125rem;
+    color: var(--color-ink);
+  }
+  .own .does svg {
+    stroke: var(--color-muted);
+  }
+  .pop-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 20px;
+    margin: 14px 0 0;
+  }
+  .pop-links .pop-more {
+    margin-top: 0;
+  }
+  .mark svg {
+    width: 20px;
+    height: 20px;
+  }
+  .mark.opencode svg {
+    width: 16px;
+    height: 16px;
+  }
+  .mark .stroke {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .text {
+    display: grid;
+    min-width: 0;
+    gap: 2px;
+  }
+  .name {
+    font-size: var(--s-ui);
+    font-weight: 500;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .via {
+    font-size: 0.8125rem;
+    color: var(--color-muted);
+  }
+  .chev {
+    display: none;
+    width: 16px;
+    height: 16px;
+    margin-left: auto;
+    flex: none;
+    fill: none;
+    stroke: var(--color-muted);
+    stroke-width: 1.5;
+    transition: transform 150ms ease-out;
+  }
+  .pop {
+    position: absolute;
+    z-index: 20;
+    top: calc(100% + 8px);
+    left: 0;
+    width: 320px;
+    padding: 16px;
+    border: 1px solid var(--color-rule-2);
+    border-radius: var(--radius-card);
+    background: var(--color-paper-2);
+    box-shadow: 0 12px 32px oklch(0% 0 0 / 0.28);
+    font-size: var(--s-small);
+    color: var(--color-ink-2);
+    opacity: 0;
+    visibility: hidden;
+    transform: translateY(-4px);
+    transition: opacity 140ms ease-out, transform 140ms ease-out, visibility 0s linear 140ms;
+  }
+  .agent[data-edge="end"] .pop {
+    left: auto;
+    right: 0;
+  }
+  .agent[data-open] .pop {
+    opacity: 1;
+    visibility: visible;
+    transform: none;
+    transition: opacity 140ms ease-out, transform 140ms ease-out;
+  }
+  .pop-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 4px 12px;
+    margin: 0;
+    color: var(--color-ink);
+    font-weight: 500;
+  }
+  .needs {
+    font-size: 0.8125rem;
+    font-weight: 400;
+    color: var(--color-muted);
+  }
+  .does {
+    display: grid;
+    gap: 6px;
+    margin: 12px 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .does li {
+    display: grid;
+    grid-template-columns: 16px minmax(0, 1fr);
+    gap: 8px;
+    line-height: 1.45;
+  }
+  .does svg {
+    width: 16px;
+    height: 16px;
+    margin-top: 1px;
+    fill: none;
+    stroke: var(--color-live);
+    stroke-width: 1.75;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .note {
+    margin: 12px 0 0;
+    color: var(--color-muted);
+    line-height: 1.45;
+  }
+  .pop-more {
+    display: inline-block;
+    margin-top: 14px;
+    color: var(--color-ink);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    text-decoration-color: var(--color-rule-2);
+  }
+  .pop-more:hover {
+    text-decoration-color: currentColor;
+  }
+  .agents-note {
+    margin: 12px 0 0;
+  }
+  /* Two rows of three where six would cut the names; the right column's cards open leftward. */
+  @media (min-width: 900px) and (max-width: 1179px) {
+    .agents {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .agent:nth-child(3n) .pop {
+      left: auto;
+      right: 0;
+    }
+  }
+  @media (max-width: 899px) {
+    .agents {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .chev {
+      display: block;
+    }
+    .agent[data-open] .chev {
+      transform: rotate(180deg);
+    }
+    .agent[data-open] .card {
+      transform: none;
+      border-bottom-left-radius: 0;
+      border-bottom-right-radius: 0;
+    }
+    .pop,
+    .agent[data-edge="end"] .pop {
+      position: static;
+      display: none;
+      width: auto;
+      border-top: 0;
+      border-color: var(--color-rule-2);
+      border-top-left-radius: 0;
+      border-top-right-radius: 0;
+      box-shadow: none;
+      opacity: 1;
+      visibility: visible;
+      transform: none;
+      transition: none;
+    }
+    .agent[data-open] .pop {
+      display: block;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .card,
+    .pop,
+    .chev {
+      transition: none;
+    }
+    .agent[data-open] .card {
+      transform: none;
+    }
+  }
+</style>
