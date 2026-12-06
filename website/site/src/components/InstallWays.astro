@@ -1,0 +1,124 @@
+---
+// Two ways to install: the steps for a person, or a prompt for their agent, which installs
+// Vendetta and then sets up the config by asking them. A switch picks one; Human first.
+import Path from "./Path.astro";
+import Code from "./Code.astro";
+import { AGENT_INSTALL_PROMPT } from "../lib/agent-install";
+
+interface Step { title: string; text: string; slug?: string; code?: string; file?: string; lang?: "sh" | "text" }
+interface Props { steps: Step[] }
+const { steps } = Astro.props;
+---
+<div class="ways">
+  <div class="switch" role="tablist" aria-label="Who installs it">
+    <button type="button" role="tab" id="way-human-tab" aria-controls="way-human" aria-selected="true">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="5" r="2.75" /><path d="M2.75 14c.6-2.9 2.7-4.5 5.25-4.5s4.65 1.6 5.25 4.5" /></svg>
+      Human
+    </button>
+    <button type="button" role="tab" id="way-agent-tab" aria-controls="way-agent" aria-selected="false" tabindex="-1">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="3" width="11" height="10" rx="2" /><path d="m5.5 7 1.75 1.5L5.5 10M8.75 10h2" /></svg>
+      Agent
+    </button>
+  </div>
+  <div class="way" id="way-human" role="tabpanel" aria-labelledby="way-human-tab">
+    <Path steps={steps} compact />
+  </div>
+  <div class="way" id="way-agent" role="tabpanel" aria-labelledby="way-agent-tab" hidden>
+    <p class="agent-lede">Paste this into Claude Code, Codex, omp, OpenCode, or Gemini CLI. It installs Vendetta, then sets up your config from the docs, asking you before each change. It never asks for a token in the chat.</p>
+    <Code code={AGENT_INSTALL_PROMPT} class="prompt-code" />
+    <p class="agent-after">Afterwards, restart the agent so it loads Vendetta.</p>
+  </div>
+</div>
+
+<script>
+  for (const ways of document.querySelectorAll<HTMLElement>(".ways")) {
+    const tabs = [...ways.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    const pick = (tab: HTMLButtonElement, focus = false) => {
+      for (const t of tabs) {
+        const on = t === tab;
+        t.setAttribute("aria-selected", String(on));
+        t.tabIndex = on ? 0 : -1;
+        ways.querySelector<HTMLElement>(`#${t.getAttribute("aria-controls")}`)!.hidden = !on;
+      }
+      if (focus) tab.focus();
+    };
+    tabs.forEach((tab, i) => {
+      tab.addEventListener("click", () => pick(tab));
+      tab.addEventListener("keydown", (e) => {
+        const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+        if (step) pick(tabs[(i + step + tabs.length) % tabs.length], true);
+      });
+    });
+    if (location.hash === "#agent") pick(tabs[1]);
+  }
+</script>
+
+<style>
+  .switch {
+    display: inline-flex;
+    gap: 2px;
+    padding: 3px;
+    margin-bottom: 20px;
+    border: 1px solid var(--color-rule);
+    border-radius: var(--radius-card);
+    background: var(--color-paper-2);
+  }
+  .switch button {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 36px;
+    padding: 0 14px;
+    border: 0;
+    border-radius: var(--radius-control);
+    background: transparent;
+    color: var(--color-muted);
+    font: inherit;
+    font-size: var(--s-ui);
+    cursor: pointer;
+    transition: background-color 150ms ease-out, color 150ms ease-out;
+  }
+  .switch button:hover {
+    color: var(--color-ink);
+  }
+  .switch button[aria-selected="true"] {
+    background: var(--color-paper);
+    color: var(--color-ink);
+    box-shadow: 0 0 0 1px var(--color-rule-2);
+  }
+  .switch button:focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 1px;
+  }
+  .switch svg {
+    width: 16px;
+    height: 16px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .agent-lede,
+  .agent-after {
+    margin: 0 0 16px;
+    color: var(--color-ink-2);
+    max-width: 40em;
+  }
+  .agent-after {
+    margin: 16px 0 0;
+    color: var(--color-muted);
+    font-size: var(--s-small);
+  }
+  .ways :global(.prompt-code pre) {
+    max-height: 420px;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .switch button {
+      transition: none;
+    }
+  }
+</style>

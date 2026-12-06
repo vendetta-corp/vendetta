@@ -1,6 +1,6 @@
 ---
 import Base from "../layouts/Base.astro";
-import Path from "../components/Path.astro";
+import InstallWays from "../components/InstallWays.astro";
 import Section from "../components/Section.astro";
 import Code from "../components/Code.astro";
 import { TESTFLIGHT_URL, SOURCE_URL, INSTALL_SCRIPT, docs } from "../lib/site";
@@ -62,8 +62,8 @@ const steps = [
     </div>
   </Section>
 
-  <Section title="From source to first agent">
-    <Path slot="visual" steps={steps} compact />
+  <Section title="From install to first agent" id="steps">
+    <InstallWays slot="visual" steps={steps} />
   </Section>
 
   <Section title="From source">
