@@ -2177,7 +2177,7 @@ it pushes its own again.
 A linked worker also passes on its app's read markers, so a device reading on the worker
 leaves nothing unread on the coordinator's app, whose pushes set the badge. Its app writes
 each chat's marker by `fleet_key` to `app-reads.json` beside its chats whenever they
-change; the worker sends them whole, at link and on every change, as
+change, a chat it deleted marked at its last message, since the coordinator's app keeps it; the worker sends them whole, at link and on every change, as
 `{"reads": {"reads": {FLEET_KEY: MARKER, ...}}}`. A marker is an app message ID, which
 follows the clock, so it names a moment on any endpoint. The coordinator merges them into
 `app-fleet-reads.json` beside its app's chats, keeping each key's newest; its app reads
