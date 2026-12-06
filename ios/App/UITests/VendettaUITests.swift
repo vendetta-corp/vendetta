@@ -365,7 +365,7 @@ final class VendettaUITests: XCTestCase {
         XCTAssertFalse(app.buttons["team-effort-opencode"].exists, "OpenCode takes no effort")
         effort.tap()
         app.buttons["max"].tap()
-        XCTAssertTrue(app.staticTexts["Release lead's Claude agents run on opus, max effort"].waitForExistence(timeout: 5))
+        XCTAssertTrue(toasted(app, "Release lead's Claude agents run on opus, max effort"))
         XCTAssertEqual(effort.value as? String, "max")
         screenshot(app, "team-choices")
         // A model the provider does not take is refused, and the old one stays.
@@ -527,6 +527,12 @@ final class VendettaUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'My team is empty'"))
             .allElementsBoundByIndex.contains { $0.exists && $0.isHittable }, "\(step): the newest reply's end shows")
         XCTAssertFalse(element(app, "jump-to-latest").exists, "\(step): at the end, no jump button")
+    }
+
+    /// Whether the app showed `text` as its newest toast, though it may have gone already.
+    func toasted(_ app: XCUIApplication, _ text: String) -> Bool {
+        app.staticTexts.matching(identifier: "last-toast").matching(NSPredicate(format: "label == %@", text))
+            .firstMatch.waitForExistence(timeout: 5)
     }
 
     /// The chat's frame probe (`PullTracker.frames`): "away committed N shown M most X".
