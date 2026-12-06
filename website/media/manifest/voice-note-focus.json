@@ -1,0 +1,11 @@
+{
+  "slug": "voice-note-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/voice-note-focus-dark.png",
+  "srcLight": "/media/voice-note-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "A voice note sent to an agent with its waveform, length, and transcript, marked accepted, and the agent's reply",
+  "frame": "browser"
+}

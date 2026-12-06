@@ -8,7 +8,7 @@ Markers are from `plan/copy.md`.
 | Item | Where it goes | Now |
 | --- | --- | --- |
 | `[NEED: org]` GitHub organisation | `GITHUB_URL` in `src/lib/site.ts`: install commands, nav, footer, licence link | `github.com/vendetta-sh/vendetta`, per CONTRACT.md |
-| `[NEED: address]` contact address | `CONTACT_EMAIL` in `src/lib/site.ts`: commercial licence on /pricing and /licence, vulnerability reports on /security, removing an address on /privacy, the waitlist error line | Empty. /pricing and /licence point to a GitHub issue; "Reporting a vulnerability" on /security and "Removing your address" on /privacy are left out until it is set, and both pages need them before launch. The waitlist error reads "That didn't save. Try again." |
+| `[NEED: address]` contact address | `CONTACT_EMAIL` in `src/lib/site.ts`: commercial licence on /licence, vulnerability reports on /security | Empty. /licence points to the repository's issues and /security to its private security advisories until it is set. |
 | TestFlight link | `TESTFLIGHT_URL` in `src/lib/site.ts`: hero note, FAQ, /install, /invited, use case pages | Empty. Pages say "on TestFlight" with no link |
 | `[NEED: name or handle]` footer line "Vendetta is built by … and runs the agents that build it." | Footer | Left out. Also `[VERIFY: owner is happy to say this]` |
 | `[NEED: the exact steps, from the played run]` how a friend reaches the host | /friends, "What it needs" | Says what the product docs say: invite them to your tailnet, or share the machine |
@@ -28,15 +28,7 @@ Markers are from `plan/copy.md`.
 
 ## Media
 
-Not captured, so its place shows text only. `bun run check:media` lists the pages.
-
-| Slug | Asked for by | Why it is missing |
-| --- | --- | --- |
-| `share-sheet` | Landing grid of what the apps do (it shows the other eight), /features, /tour | Needs the native iPhone app in the simulator |
-| `live-activity` | /features, /tour | Needs the native iPhone lock screen in the simulator |
-| `telegram` | /features, /tour, /use-cases | Needs a real Telegram account and bot; never drawn |
-| `dictation` | /features, /tour, /use-cases | The dictation card shows on the desktop HUD; there is no capture method for the HUD here (`hud` is the product README's own picture) |
-| `hud-section` | /features, /tour | The same: a custom HUD section needs a HUD running on a lit desktop with a demo section |
+Every capture a page asks for exists. `bun run check:media` lists any that go missing.
 
 Other open items:
 

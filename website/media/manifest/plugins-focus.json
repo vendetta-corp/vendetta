@@ -1,0 +1,11 @@
+{
+  "slug": "plugins-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/plugins-focus-dark.png",
+  "srcLight": "/media/plugins-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "Plugins: one waiting for you to install with what it asks for, the installed ones with a switch, Update, and Remove, and the index's to review",
+  "frame": "browser"
+}

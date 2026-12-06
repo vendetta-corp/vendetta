@@ -1,0 +1,10 @@
+{
+  "slug": "tui-rename",
+  "kind": "still",
+  "surface": "terminal",
+  "src": "/media/tui-rename.png",
+  "width": 2102,
+  "height": 1392,
+  "alt": "Renaming an agent for every client from the chooser",
+  "frame": "terminal"
+}

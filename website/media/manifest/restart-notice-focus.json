@@ -1,0 +1,11 @@
+{
+  "slug": "restart-notice-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/restart-notice-focus-dark.png",
+  "srcLight": "/media/restart-notice-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "The overview's notices: a host low on memory and disk, Restart the worker because it still runs the old build, and a project file change",
+  "frame": "browser"
+}

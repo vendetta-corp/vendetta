@@ -1,0 +1,11 @@
+{
+  "slug": "mcp-gateway-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/mcp-gateway-focus-dark.png",
+  "srcLight": "/media/mcp-gateway-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "The MCP gateway: the servers on this worker and their state, the other workers', and who gets which tools",
+  "frame": "browser"
+}

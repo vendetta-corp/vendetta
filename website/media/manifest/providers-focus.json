@@ -1,0 +1,11 @@
+{
+  "slug": "providers-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/providers-focus-dark.png",
+  "srcLight": "/media/providers-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "Choosing the provider for a new agent: Claude, Codex, OMP, or OpenCode, each with its mark",
+  "frame": "browser"
+}

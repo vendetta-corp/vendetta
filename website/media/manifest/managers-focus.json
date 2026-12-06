@@ -1,0 +1,11 @@
+{
+  "slug": "managers-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/managers-focus-dark.png",
+  "srcLight": "/media/managers-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "Choosing the managers an agent reports to",
+  "frame": "browser"
+}

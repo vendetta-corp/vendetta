@@ -1,0 +1,10 @@
+{
+  "slug": "tui-projects",
+  "kind": "still",
+  "surface": "terminal",
+  "src": "/media/tui-projects.png",
+  "width": 2102,
+  "height": 1392,
+  "alt": "The chooser: projects with their agents' states counted, northwind's agents beneath with each manager over its team, and a live preview of the selected agent's terminal",
+  "frame": "terminal"
+}

@@ -1,0 +1,10 @@
+{
+  "slug": "tui-checkouts",
+  "kind": "still",
+  "surface": "terminal",
+  "src": "/media/tui-checkouts.png",
+  "width": 2102,
+  "height": 1392,
+  "alt": "A project in two checkouts: a row for each, its agents beneath, each row ending with its folder and branch",
+  "frame": "terminal"
+}

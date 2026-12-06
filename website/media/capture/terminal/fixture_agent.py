@@ -90,7 +90,7 @@ bridge = control = None
 sequence = 0
 if provider == 'claude':
     # Claude's state is accepted only from the Mod's helper, a direct child of the provider.
-    bridge = subprocess.Popen([spec['binary'], 'claude-bridge'], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    bridge = subprocess.Popen([str(Path(spec['binary']).with_name('vendetta-harness-claude')), 'bridge'], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               stderr=open(os.environ.get("FIXTURE_BRIDGE_LOG", os.devnull), "w"), text=True)
     bridge.stdin.write(json.dumps(dict(v=1, session_id=spec['session_id'], cwd=os.getcwd())) + '\n')
     bridge.stdin.flush()
@@ -101,10 +101,16 @@ def report():
     global sequence
     if bridge:
         sequence += 1
-        native = {'input': 'idle'}.get(now['state'], now['state'])
+        native = now['state'] if now['question'] else {'input': 'idle'}.get(now['state'], now['state'])
+        # Claude's question reaches the worker as the Mod reports it, with its options.
+        question = None
+        if now['question']:
+            options = spec.get('options') or ['Yes', 'No']
+            question = dict(id=spec['session_id'].replace('-', ''), questions=[dict(
+                id='q1', question=now['detail'], options=[dict(label=label) for label in options], recommended=0)])
         message = json.dumps(dict(v=1, seq=sequence, session_id=spec['session_id'], cwd=os.getcwd(), state=native,
-                                  can_submit=native == 'idle', question=None, todos=None, todos_supported=False,
-                                  tools=[])).encode()
+                                  can_submit=native == 'idle' and not question, question=question, todos=None,
+                                  todos_supported=False, tools=[])).encode()
         try:
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
                 connection.settimeout(2)
@@ -128,10 +134,13 @@ def report():
     scratch.replace(path)
 
 
+import traceback
+sys.excepthook = lambda *e: Path(sys.argv[1] + '.err').write_text(''.join(traceback.format_exception(*e)))
 saved = termios.tcgetattr(0) if spec.get('interactive') else None
 
 
-def stop(*_):
+def stop(*args):
+    Path(sys.argv[1] + '.stopped').write_text(f'{args[0] if args else None} {time.time()}')
     if bridge:
         bridge.kill()
     if saved:
@@ -188,9 +197,16 @@ def read_keys():
 
 
 override = Path(sys.argv[1] + '.state')
+# `spawn` in the spec runs, as this agent's child, once `<spec>.spawn` exists: a command
+# only an agent may run, such as asking for a secret.
+spawn = Path(sys.argv[1] + '.spawn')
+spawned = not spec.get('spawn')
 applied = None
 reported = 0
 while True:
+    if not spawned and spawn.exists():
+        subprocess.Popen(spec['spawn'], stdin=subprocess.DEVNULL, stdout=spawn.with_suffix('.out').open('w'), stderr=subprocess.STDOUT)
+        spawned = True
     if override.exists():
         text = override.read_text()
         if text != applied:

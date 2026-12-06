@@ -1,0 +1,11 @@
+{
+  "slug": "shared-chat-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/shared-chat-focus-dark.png",
+  "srcLight": "/media/shared-chat-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "A chat shared with two friends: each one's message is marked with their name, and the agent answers them by name",
+  "frame": "browser"
+}

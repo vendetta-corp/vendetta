@@ -1,0 +1,10 @@
+{
+  "slug": "tui-new-manager",
+  "kind": "still",
+  "surface": "terminal",
+  "src": "/media/tui-new-manager.png",
+  "width": 2102,
+  "height": 1392,
+  "alt": "A new manager over two tagged agents, with its team's model and effort",
+  "frame": "terminal"
+}

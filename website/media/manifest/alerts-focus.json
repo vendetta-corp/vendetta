@@ -1,0 +1,11 @@
+{
+  "slug": "alerts-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/alerts-focus-dark.png",
+  "srcLight": "/media/alerts-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "An alert from a webhook and a running timer in a chat: the timer counts down to the board call and says when it rings",
+  "frame": "browser"
+}

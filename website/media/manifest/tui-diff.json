@@ -1,0 +1,10 @@
+{
+  "slug": "tui-diff",
+  "kind": "still",
+  "surface": "terminal",
+  "src": "/media/tui-diff.png",
+  "width": 2646,
+  "height": 1392,
+  "alt": "A change's diff in the chooser, one column, by file",
+  "frame": "terminal"
+}

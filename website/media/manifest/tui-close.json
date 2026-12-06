@@ -1,0 +1,10 @@
+{
+  "slug": "tui-close",
+  "kind": "still",
+  "surface": "terminal",
+  "src": "/media/tui-close.png",
+  "width": 2102,
+  "height": 1392,
+  "alt": "Closing an agent in the chooser: what closes and what is deleted, listed first",
+  "frame": "terminal"
+}

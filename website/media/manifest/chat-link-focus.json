@@ -1,0 +1,11 @@
+{
+  "slug": "chat-link-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/chat-link-focus-dark.png",
+  "srcLight": "/media/chat-link-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "A link from one chat to another: the Chief of staff's message links to the reply in Refund flow that explains the double charge",
+  "frame": "browser"
+}

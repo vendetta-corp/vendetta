@@ -1,0 +1,11 @@
+{
+  "slug": "attach-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/attach-focus-dark.png",
+  "srcLight": "/media/attach-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "A screenshot attached to the message box, waiting to be sent with the next message",
+  "frame": "browser"
+}

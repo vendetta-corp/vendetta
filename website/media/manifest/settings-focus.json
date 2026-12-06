@@ -1,0 +1,11 @@
+{
+  "slug": "settings-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/settings-focus-dark.png",
+  "srcLight": "/media/settings-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "Settings: Advanced on, the server this browser is connected to, and the GitHub connection",
+  "frame": "browser"
+}

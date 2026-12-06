@@ -19,12 +19,6 @@ Run these in `site/`.
 
 See [../README.md](../README.md#deploying).
 
-The form posts to `/api/waitlist` (`functions/api/waitlist.ts`), which stores each
-address in the KV namespace bound as `WAITLIST`: the key is the address, the value the
-time it was sent. Read them with `bunx wrangler kv key list --binding WAITLIST`.
-
-To try the function locally: `bunx wrangler pages dev dist --kv WAITLIST`.
-
 ## Media
 
 Pages ask for captures by slug: `<Media slug="question-buttons" />`. The component reads
@@ -55,7 +49,6 @@ one shows its left two thirds.
 | `src/data/` | Use cases, features, FAQ, changelog entries |
 | `src/styles/global.css` | The site's type scale, layout, and components, over `shared/product-tokens.css` |
 | `src/components/` | Media, Split, Path, Code, and the drawn diagrams |
-| `functions/api/waitlist.ts` | The waitlist Pages Function |
 | `functions/media/[[path]].ts` | Answers range requests for videos, which Pages alone serves whole; reads `sizes.json`, written by the build |
 | `TODO.md` | Copy that waits on a fact or a check |
 

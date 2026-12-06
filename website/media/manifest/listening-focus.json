@@ -1,0 +1,11 @@
+{
+  "slug": "listening-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/listening-focus-dark.png",
+  "srcLight": "/media/listening-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "Settings, Listening: replies are read with the server's voice, cached in the browser so a replay is instant",
+  "frame": "browser"
+}

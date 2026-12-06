@@ -10,6 +10,8 @@ const port = Number(process.argv[process.argv.indexOf("--port") + 1]) || 8797;
 const TOKEN = "mock-token";
 const CODE = "MOCKMOCKMOCKMOCKMOCK";
 
+import { resolve } from "node:path";
+import { custom } from "./custom";
 import { handlePush, pushFrames, pushRoute } from "./push";
 import { mediaResult, resetMedia, serveMedia } from "./media";
 import { deaf, hear, linkRequest, refused, resetLink, silent } from "./link";
@@ -188,6 +190,12 @@ if (process.env.MOCK_DEMO) {
   demoWorld();
   resetProjects(groups.filter((g) => g.name !== "Chats").map((g) => ({ name: g.name, cwd: `/home/me/projects/${g.name}` })));
 }
+if (process.env.MOCK_WORLD) {
+  const arrange = (await import(resolve(process.env.MOCK_WORLD))).default;
+  await arrange({ custom, world: await import("./world"), engine: await import("./engine"), questions: await import("./questions"), media: await import("./media"), subs: await import("./subs"), diff: await import("./diff"), base: await import("./base"), load: (name: string) => import(`./${name}.ts`) });
+  // The world's projects are its groups.
+  resetProjects(groups.filter((g) => g.name !== "Chats").map((g) => ({ name: g.name, cwd: `/home/me/projects/${g.name}` })));
+}
 
 Bun.serve({
   port,
@@ -251,6 +259,12 @@ Bun.serve({
     if (url.pathname === "/master-history") {
       setMasterInHistory(true);
       return new Response("listed");
+    }
+    if (url.pathname.startsWith("/beat/")) {
+      // A moment of MOCK_WORLD's world, by name.
+      const beat = custom.beats[url.pathname.slice(6)];
+      if (!beat) return new Response("no such beat", { status: 404 });
+      return request.text().then(async (body) => Response.json((await beat(url.searchParams, body)) ?? null));
     }
     const ui = uiRoute(url);
     if (ui) return ui;
@@ -732,7 +746,7 @@ Bun.serve({
             return ws.close();
           }
           ws.data.authed = true;
-          out(ws, JSON.stringify({ type: "paired", device: "mock-web", token: TOKEN }));
+          out(ws, JSON.stringify({ type: "paired", device: custom.device ?? "mock-web", token: TOKEN }));
           out(ws, JSON.stringify(renumbered(ws, { ...snapshot(), ...fleetFields(ws) })));
           tellLost(ws, out);
           return sendUi(ws);
@@ -741,7 +755,7 @@ Bun.serve({
           ws.data.authed = true;
           const cursor = Number(frame.cursor ?? 0);
           if (frame.epoch === epoch && log.length && cursor >= log[0].seq - 1) {
-            out(ws, JSON.stringify({ type: "welcome", epoch, seq, device: "mock-web", features, harnesses: HARNESSES, ...fleetFields(ws) }));
+            out(ws, JSON.stringify({ type: "welcome", epoch, seq, device: custom.device ?? "mock-web", features, harnesses: HARNESSES, ...fleetFields(ws) }));
             // Missed events come as one batch, like the server's.
             const missed = log.filter((entry) => entry.seq > cursor).map((entry) => entry.frame);
             if (missed.length === 1) out(ws, missed[0]);

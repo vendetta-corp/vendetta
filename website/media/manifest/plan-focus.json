@@ -1,0 +1,11 @@
+{
+  "slug": "plan-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/plan-focus-dark.png",
+  "srcLight": "/media/plan-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "A manager's plan above the message box: what is done, what is under way, and what is next",
+  "frame": "browser"
+}

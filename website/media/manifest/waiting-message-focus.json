@@ -1,0 +1,11 @@
+{
+  "slug": "waiting-message-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/waiting-message-focus-dark.png",
+  "srcLight": "/media/waiting-message-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "A message sent while a question is open waits behind it, marked Waiting, with Cancel",
+  "frame": "browser"
+}

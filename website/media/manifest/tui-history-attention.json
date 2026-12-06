@@ -1,0 +1,10 @@
+{
+  "slug": "tui-history-attention",
+  "kind": "still",
+  "surface": "terminal",
+  "src": "/media/tui-history-attention.png",
+  "width": 2102,
+  "height": 1392,
+  "alt": "The chooser's activity history showing only what agents asked for",
+  "frame": "terminal"
+}

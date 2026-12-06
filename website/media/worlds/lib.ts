@@ -11,6 +11,8 @@ export interface Mock {
   subs: J;
   diff: J;
   base: J;
+  /** The mock's module NAME (web/mock/NAME.ts), for its test hooks. */
+  load: (name: string) => Promise<J>;
 }
 
 export const minute = 60_000;
@@ -22,7 +24,7 @@ export function clear(m: Mock) {
   w.groups.length = 0;
   for (const k of Object.keys(w.topics)) if (k !== "master") delete w.topics[k];
   w.messages.length = 0;
-  for (const bag of [w.drafts, w.todos, w.startedBy, w.providers, w.queues, w.machines]) for (const k of Object.keys(bag)) delete bag[k];
+  for (const bag of [w.drafts, w.todos, w.startedBy, w.providers, w.queues, w.machines, w.sandboxes]) for (const k of Object.keys(bag ?? {})) delete bag[k];
   w.demoEnded.length = 0;
   w.projectFiles.length = 0;
   w.setTasks([]);
@@ -119,4 +121,28 @@ export function usage(m: Mock, context: Record<string, [number, number, number]>
     if (provider === "codex") return { provider, supported: true, as_of_ms: at - 1 * minute, model: { id: "gpt-5.5-codex", name: "GPT-5.5 Codex", provider: null, effort: "high", detail: null }, context: { used, window }, session, limits: limits(codex, at, [220, 120]), plan: "pro", credits: null };
     return { provider, supported: true, as_of_ms: at - 4 * minute, model: { id: "claude-sonnet-5", name: "Sonnet 5", provider: "anthropic", effort: "medium", detail: null }, context: { used, window }, session: { ...session, cost_usd: Math.round(used / 900) / 100 }, limits: [], plan: null, credits: null };
   };
+}
+
+/**
+ * The People and Sharing screens with the world's people: the mock's fixture (fixtures/kit/people_overview.json)
+ * with its names swapped by `words` (whole words, quoted values, and their parts in ids and addresses), and the
+ * people in `drop` gone.
+ */
+export function peopleAs(m: Mock, words: Record<string, string>, drop: string[] = []) {
+  m.custom.people = (fixture: J) => {
+    const f = swapWords(fixture, words);
+    const gone = (name: string) => drop.includes(name);
+    f.entries = f.entries.filter((e: J) => !drop.some((d) => e.to === `person:${d}` || e.to.startsWith(`project:${d}/`)));
+    f.overview.people = f.overview.people.filter((p: J) => !gone(p.name));
+    f.overview.jobs = f.overview.jobs.filter((j: J) => !gone(j.target));
+    for (const d of drop) delete f.connect[d];
+    return f;
+  };
+}
+
+/** Rewrites the words of a built plugin page, as `peopleAs` does the people. */
+export function swapWords<T>(value: T, words: Record<string, string>): T {
+  let text = JSON.stringify(value);
+  for (const [from, to] of Object.entries(words)) text = text.replace(new RegExp(`(?<![A-Za-z])${from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z])`, "g"), to);
+  return JSON.parse(text);
 }

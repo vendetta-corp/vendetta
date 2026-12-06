@@ -2,7 +2,7 @@
 import Base from "../layouts/Base.astro";
 import Path from "../components/Path.astro";
 import Section from "../components/Section.astro";
-import { TESTFLIGHT_URL, docs } from "../lib/site";
+import { TESTFLIGHT_URL, SOURCE_URL, docs } from "../lib/site";
 
 const needs: [string, string][] = [
   ["A computer", "Linux, or macOS 13 or newer. It should stay on while you're away."],
@@ -10,15 +10,17 @@ const needs: [string, string][] = [
   ["To build on Linux", "A C toolchain, pkg-config, clang, and the ALSA and PipeWire development files."],
   ["A provider you already use", "Claude Code, Codex, omp, OpenCode, or Gemini CLI, with its own login."],
   ["tmux", "Optional. 3.3 or newer adds pane navigation, live previews, and managed agents."],
-  ["Bun", "Optional. With it, the installer builds the web client."],
-  ["A phone to pair", TESTFLIGHT_URL ? `The <a class="link" href="${TESTFLIGHT_URL}">iPhone app on TestFlight</a>, or any browser.` : "The iPhone app on TestFlight, or any browser."],
+  ["The web client", "Optional. Bun, Rust's <code>wasm32-unknown-unknown</code> target, and <code>wasm-bindgen-cli</code>. Without them the installer skips it."],
+  ["Tailscale", "Optional. The easiest way to reach your computer from your phone; the steps below use it."],
+  ["qrencode", "Optional. Pairing prints a QR code with it, a link and a code without."],
+  ["A phone to pair", TESTFLIGHT_URL ? `The <a class="link" href="${TESTFLIGHT_URL}">iPhone app on TestFlight</a> (iOS 17 or newer, listed as “Vendetta Terminal”), or any browser.` : "The iPhone app on TestFlight (iOS 17 or newer), or any browser."],
 ];
 
 const steps = [
   {
     title: "Build and install",
-    text: "A public download is coming soon. From a copy of the source, <code>install.sh</code> puts the binaries in <code>~/.local/bin</code>, with <code>vt</code> as a short name, and hooks up each provider it finds without touching your other settings. Put that folder on your <code>PATH</code>.",
-    code: "bash install.sh",
+    text: `Clone <a class="link" href="${SOURCE_URL}">the repository</a> and run <code>install.sh</code>. It puts the binaries in <code>~/.local/bin</code>, with <code>vt</code> as a short name, and hooks up each provider it finds, keeping your settings and backing up any file it replaces. The first build takes about 3 minutes on an 8-core desktop. Put that folder on your <code>PATH</code>.`,
+    code: `git clone ${SOURCE_URL}\ncd vendetta && bash install.sh`,
   },
   {
     title: "Start the worker",
@@ -39,7 +41,7 @@ const steps = [
   },
   {
     title: "Serve it and pair your phone",
-    text: "Scan the QR code in the iPhone app, or open the address in a browser and enter the server and code. A code works once, within 10 minutes.",
+    text: "In the iPhone app, tap Scan pairing code and scan the QR code. In a browser, open the address and type the code; the server is the address you opened. A code works once, within 10 minutes.",
     code: "tailscale serve --bg --https=8743 http://127.0.0.1:8743\nvendetta app pair",
   },
   {

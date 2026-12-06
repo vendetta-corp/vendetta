@@ -1,0 +1,11 @@
+{
+  "slug": "give-app-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/give-app-focus-dark.png",
+  "srcLight": "/media/give-app-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "An app's page: Send to an agent, New agent with it, its preview, and what it does",
+  "frame": "browser"
+}

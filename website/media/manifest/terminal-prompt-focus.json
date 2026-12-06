@@ -1,0 +1,11 @@
+{
+  "slug": "terminal-prompt-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/terminal-prompt-focus-dark.png",
+  "srcLight": "/media/terminal-prompt-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "Claude's own confirmation from its terminal as a card in the chat: make this edit to the invoice template, allow all edits this session, or tell Claude what to do instead",
+  "frame": "browser"
+}

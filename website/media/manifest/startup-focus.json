@@ -1,0 +1,11 @@
+{
+  "slug": "startup-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/startup-focus-dark.png",
+  "srcLight": "/media/startup-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "A new agent that didn't start: the bar above the message box says why, with Retry, and a message typed meanwhile waits in the queue",
+  "frame": "browser"
+}

@@ -1,0 +1,11 @@
+{
+  "slug": "connect-device-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/connect-device-focus-dark.png",
+  "srcLight": "/media/connect-device-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "Connecting a person's device: the address and a code to enter, as a QR code and an invite to send",
+  "frame": "browser"
+}

@@ -2,6 +2,5 @@ User-agent: *
 Allow: /
 Disallow: /api/
 Disallow: /invited
-Disallow: /waitlist-saved
 
 Sitemap: https://vendetta.sh/sitemap.xml

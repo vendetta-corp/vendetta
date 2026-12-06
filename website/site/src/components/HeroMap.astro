@@ -1,0 +1,15 @@
+---
+// The hero's animated map of how Vendetta fits together. The markup is generated: edit
+// hero/stage.html (wide) or hero/phone.html (narrow), then run `python3 hero/build.py`.
+import html from "./hero-map.html?raw";
+---
+<Fragment set:html={html} />
+
+<style is:global>
+  .hero-map {
+    display: block;
+    width: 100%;
+    border-radius: 12px;
+    overflow: hidden;
+  }
+</style>

@@ -1,0 +1,11 @@
+{
+  "slug": "listen-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/listen-focus-dark.png",
+  "srcLight": "/media/listen-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "Listening to a reply: the player bar reads it aloud, with a scrubber, skip back and forward, pause, and speed",
+  "frame": "browser"
+}

@@ -1,0 +1,11 @@
+{
+  "slug": "chat-menu-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/chat-menu-focus-dark.png",
+  "srcLight": "/media/chat-menu-focus-light.png",
+  "width": 1838,
+  "height": 1560,
+  "alt": "A chat's menu: Interrupt, voice mode, search, rename, picture, mute, keep or make ephemeral, the terminal and changes, restart, stop, and delete",
+  "frame": "browser"
+}

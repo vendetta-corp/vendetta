@@ -110,8 +110,23 @@ def serialized_key(kind, *values):
 WORLDS = itertools.count(1)
 
 
+class Cast:
+    """The developer world above, as a cast; northwind.py is the company world's."""
+    PROJECT_PATHS, AGENTS, ENDED, TASKS = PROJECT_PATHS, AGENTS, ENDED, TASKS
+    WORKTREES, ORIGINS = {}, {}
+    PROJECT_NAMES = {'atlas-api': 'atlas-api', 'atlas-web': 'atlas-web', 'infra': 'infra'}
+
+
+def git(folder, *args):
+    subprocess.run(['git', '-c', 'init.defaultBranch=main', '-c', 'user.name=Demo', '-c', 'user.email=demo@example.invalid',
+                    '-c', 'commit.gpgsign=false', *args], cwd=folder, check=True, capture_output=True, text=True,
+                   env={**{k: v for k, v in os.environ.items() if not k.startswith('GIT_')},
+                        'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': '/dev/null'})
+
+
 class World:
-    def __init__(self, *, name='vtcap', extra_config='', agents=AGENTS, tasks=True, foot=True, relay=False, preview_fps=5, host_config=''):
+    def __init__(self, *, name='vtcap', extra_config='', agents=None, tasks=True, foot=True, relay=False, preview_fps=5, host_config='',
+                 cast=Cast, app_url=None, chooser_config=''):
         self.server = f'{name}-{os.getpid()}-{next(WORLDS)}'
         # The chooser runs on a server of its own, as if outside tmux, so the
         # world's server holds nothing but the demo's projects.
@@ -122,7 +137,10 @@ class World:
         self.preview_fps = preview_fps
         self.host_config = host_config
         self.view = None
-        self.agents = agents
+        self.cast = cast
+        self.agents = cast.AGENTS if agents is None else agents
+        self.app_url = app_url
+        self.chooser_config = chooser_config
         self.extra_config = extra_config
         self.tasks = tasks
         self.root = RUN / self.server
@@ -143,14 +161,19 @@ class World:
         (self.root / 'cache').mkdir()
         (self.root / 'vault').mkdir()
         self.config = self.config_home / 'vendetta/config.toml'
-        self.env = {k: v for k, v in os.environ.items() if not k.startswith('VENDETTA')}
+        # Nothing here reaches the owner's password manager or Vendetta.
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith(('VENDETTA', 'PROTON_PASS'))}
         for key in ('TMUX', 'TMUX_PANE', 'NO_COLOR', 'WAYLAND_DISPLAY', 'HYPRLAND_INSTANCE_SIGNATURE', 'DISPLAY',
                     'DBUS_SESSION_BUS_ADDRESS', 'CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT'):
             self.env.pop(key, None)
         self.env.update(TERM='xterm-256color', COLORTERM='truecolor', XDG_STATE_HOME=str(self.state),
                         XDG_CONFIG_HOME=str(self.config_home), XDG_CACHE_HOME=str(self.root / 'cache'),
                         XDG_RUNTIME_DIR=str(self.runtime),
-                        PATH=f'{self.bin}{os.pathsep}{os.environ["PATH"]}', LANG='C.UTF-8', LC_ALL='C.UTF-8')
+                        PATH=f'{self.bin}{os.pathsep}{os.environ["PATH"]}', LANG='C.UTF-8', LC_ALL='C.UTF-8', TZ='UTC')
+        # Under the runtime folder, which capture shows as ~, so the Master's folder reads as it would.
+        self.env['XDG_DATA_HOME'] = str(self.runtime / '.local/share')
+        # The worker's data (the Master's and chats' folders) is the world's own.
+        self.data = owned_worker.own_data(self.env)
         self.panes = {}
         self.worker_cm = None
         self.chooser = None
@@ -164,27 +187,27 @@ class World:
         hub = self.root / 'hub.py'
         shutil.copy(SRC / 'hub_fixture.py', hub)
         hub.chmod(0o700)
-        Path(f'{hub}.tasks.json').write_text(json.dumps(TASKS))
+        Path(f'{hub}.tasks.json').write_text(json.dumps(self.cast.TASKS))
+        Path(f'{hub}.projects.json').write_text(json.dumps(self.cast.PROJECT_NAMES))
         hub_table = (f'[plugins.personal-hub]\nexecutable = {json.dumps(str(hub))}\n'
                      f'vault = {json.dumps(str(self.root / "vault"))}\npoll_seconds = 3600\n') if self.tasks else ''
         self.config.write_text(f'''icons = "nerd"
 [tui]
 view = "agents"
-large_openai_icon = false
-large_pi_icon = false
+large_icons = false
 refresh_ms = 500
 [tui.preview]
 fps = {self.preview_fps}
 min_width = 100
 [tui.compact]
 mode = "never"
-[master]
-project = "hub"
 [plugins.terminal-tmux]
 socket = {json.dumps(self.socket)}
 {self.host_config}
 [plugins.dashboard]
-{hub_table}{self.extra_config}
+[auto_delete]
+enabled = false
+{'[master.start]' + chr(10) if any(a.get('master') for a in self.agents) else ''}{hub_table}{self.extra_config}
 ''')
         if self.relay:
             script = self.root / 'relay.py'
@@ -192,6 +215,35 @@ socket = {json.dumps(self.socket)}
             with self.config.open('a') as file:
                 file.write('[plugins.canvas-relay]\ncommand = '
                            f'{json.dumps([sys.executable, str(script), str(self.runtime / "relay.sock")])}\n')
+
+    def display_path(self, agent):
+        return '~/.local/share/vendetta/master' if agent.get('master') else self.cast.PROJECT_PATHS[agent['project']]
+
+    def folder(self, agent):
+        """The agent's working folder: its project's checkout, a git repository (a folder in
+        none is in Chats), or the Master's own folder."""
+        if agent.get('master'):
+            return owned_worker.master_directory(self.env, make=True)
+        return self.checkout(agent['project'])
+
+    def checkout(self, project):
+        name = self.cast.PROJECT_PATHS[project].rsplit('/', 1)[1]
+        folder = self.projects / name
+        if folder.exists():
+            return folder
+        if project in self.cast.WORKTREES:
+            main, branch = self.cast.WORKTREES[project]
+            git(self.checkout(main), 'worktree', 'add', '-q', '-b', branch, str(folder))
+            return folder
+        folder.mkdir(parents=True)
+        git(folder, 'init', '-q')
+        if project in self.cast.ORIGINS:
+            git(folder, 'remote', 'add', 'origin', self.cast.ORIGINS[project])
+        git(folder, 'commit', '-q', '--allow-empty', '-m', 'start')
+        return folder
+
+    def session_of(self, agent):
+        return owned_worker.CHATS if agent.get('master') else agent['project']
 
     def spec_for(self, agent, session_ids):
         path = self.root / 'specs' / f'{agent["id"]}.json'
@@ -201,14 +253,14 @@ socket = {json.dumps(self.socket)}
             updated_ms=int((self.now - agent['ago']) * 1000), detail=agent.get('detail', ''),
             question=agent.get('question', False), screen=agent.get('screen', agent['id']),
             title_raw=TITLE_PREFIX[agent['provider']] + agent['title'],
-            display_path=PROJECT_PATHS[agent['project']], branch=agent['branch'],
+            display_path=self.display_path(agent), branch=agent['branch'],
             binary=str(BINARY), config=str(self.config), foot=self.foot,
-            interactive=agent.get('interactive', False))))
+            interactive=agent.get('interactive', False), options=agent.get('options'), spawn=agent.get('spawn'))))
         return path
 
     def start_server(self, status=False):
         self.session_ids = {a['id']: str(uuid.uuid5(uuid.NAMESPACE_DNS, 'vendetta-demo-' + a['id'])) for a in self.agents}
-        self.session_ids[ENDED['id']] = str(uuid.uuid5(uuid.NAMESPACE_DNS, 'vendetta-demo-' + ENDED['id']))
+        self.session_ids[self.cast.ENDED['id']] = str(uuid.uuid5(uuid.NAMESPACE_DNS, 'vendetta-demo-' + self.cast.ENDED['id']))
         # A holding session lets options be set before the first project exists.
         self.tmux('-f', '/dev/null', 'new-session', '-d', '-s', 'holding', '-x', '120', '-y', '40', 'sleep 3600')
         self.socket = self.tmux('display-message', '-p', '#{socket_path}')
@@ -230,18 +282,17 @@ socket = {json.dumps(self.socket)}
         cmd = [sys.executable, str(SRC / 'fixture_agent.py')]
         known = set(self.tmux('list-sessions', '-F', '#{session_name}').split('\n'))
         agents = self.agents if agents is None else agents
-        cwd = self.projects
         for agent in agents:
             spec = self.spec_for(agent, self.session_ids)
             w, h = sizes.get(agent['id'], size)
-            project_dir = cwd / PROJECT_PATHS[agent['project']].rsplit('/', 1)[1]
-            project_dir.mkdir(parents=True, exist_ok=True)
-            if agent['project'] not in known:
-                pane = self.tmux('new-session', '-d', '-s', agent['project'], '-n', agent['window'], '-x', str(w), '-y', str(h),
+            project_dir = self.folder(agent)
+            session = self.session_of(agent)
+            if session not in known:
+                pane = self.tmux('new-session', '-d', '-s', session, '-n', agent['window'], '-x', str(w), '-y', str(h),
                                  '-c', str(project_dir), '-P', '-F', '#{pane_id}', *cmd, str(spec))
-                known.add(agent['project'])
+                known.add(session)
             else:
-                pane = self.tmux('new-window', '-d', '-t', agent['project'] + ':', '-n', agent['window'],
+                pane = self.tmux('new-window', '-d', '-t', '=' + session + ':', '-n', agent['window'],
                                  '-c', str(project_dir), '-P', '-F', '#{pane_id}', *cmd, str(spec))
             self.tmux('resize-window', '-t', pane, '-x', str(w), '-y', str(h))
             agent['pane'] = pane
@@ -287,7 +338,31 @@ socket = {json.dumps(self.socket)}
             time.sleep(.08)
         raise AssertionError(f'{message}\n{self.screen() if self.chooser else ""}')
 
+    def key_of(self, agent_id):
+        agent = next(a for a in self.agents if a['id'] == agent_id)
+        return serialized_key('conversation', agent['provider'], self.session_ids[agent_id])
+
+    def write_flags(self):
+        """Teams, mutes, and kept conversations, as the worker saves them."""
+        state = self.state / 'vendetta'
+        def private(name, value):
+            fd = os.open(state / name, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, 'w') as file:
+                file.write(json.dumps(value))
+        managers, joined = {}, itertools.count(1)
+        for agent in self.agents:
+            if agent.get('team'):
+                members = [self.key_of(member) for member in agent['team'] if any(a['id'] == member for a in self.agents)]
+                managers[self.key_of(agent['id'])] = dict(members=members, joined={m: next(joined) for m in members}, briefed=True)
+        if managers:
+            private('teams.json', dict(managers=managers, next=next(joined)))
+        for flag, name in (('muted', 'mutes.json'), ('kept', 'kept.json')):
+            keys = sorted(self.key_of(a['id']) for a in self.agents if a.get(flag))
+            if keys:
+                private(name, keys)
+
     def start_worker(self):
+        self.write_flags()
         self.worker_cm = owned_worker.worker(BINARY, self.socket, self.config, self.env, self.root / 'worker.log')
         return self.worker_cm.__enter__()
 
@@ -346,7 +421,9 @@ time.sleep(3600)
 
     def open_chooser(self, cols, rows, *flags, config=None):
         command = ['env', '-u', 'TMUX', '-u', 'TMUX_PANE', f'XDG_STATE_HOME={self.state}', f'XDG_CONFIG_HOME={self.config_home}',
-                   f'XDG_RUNTIME_DIR={self.runtime}', f'PATH={self.env["PATH"]}', str(BINARY), '--socket', self.socket,
+                   f'XDG_RUNTIME_DIR={self.runtime}', f'XDG_DATA_HOME={self.env["XDG_DATA_HOME"]}', 'TZ=UTC', f'PATH={self.env["PATH"]}',
+                   *([f'VENDETTA_TUI_APP_URL={self.app_url}', 'VENDETTA_TUI_APP_TOKEN=mock-token'] if self.app_url else []),
+                   str(BINARY), '--socket', self.socket,
                    '--config', str(config or self.config), 'tui', *flags]
         self.chooser = self.tmux('new-window', '-P', '-F', '#{pane_id}', '-t', 'holding:', '-n', 'chooser', *command, server=self.outer)
         self.tmux('resize-window', '-t', self.chooser, '-x', str(cols), '-y', str(rows), server=self.outer)
@@ -390,12 +467,13 @@ time.sleep(3600)
         """Two schedules well in the future, and the schedule worker, as Coming up shows them."""
         cwd = self.root / 'projects'
         soon = dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=5)
-        for sid, project, provider, prompt, cron in (
-            ('nightly-audit', 'infra', 'claude', 'Run the nightly dependency audit', f'0 {soon.hour} * * *'),
+        schedules = getattr(self.cast, 'SCHEDULES', (
+            ('nightly-audit', 'infra', 'claude', 'Run the nightly dependency audit', 'soon'),
             ('pr-sweep', 'atlas-api', 'codex', 'Sweep stale PRs and summarize what needs a reviewer', '0 9 * * 1'),
-        ):
-            directory = self.projects / PROJECT_PATHS[project].rsplit('/', 1)[1]
-            directory.mkdir(parents=True, exist_ok=True)
+        ))
+        for sid, project, provider, prompt, cron in schedules:
+            cron = f'0 {soon.hour} * * *' if cron == 'soon' else cron
+            directory = self.checkout(project)
             self.schedule_cli('add', '--id', sid, '--provider', provider, '--cwd', str(directory), '--tmux-session', project,
                               '--prompt', prompt, '--cron', cron, '--new')
         self.schedule_cli('start')
@@ -403,8 +481,8 @@ time.sleep(3600)
 
     def end_agent(self, size=(80, 30)):
         """An agent the worker saw, then saw end."""
-        self.add_agents(sizes={ENDED['id']: size}, agents=[ENDED])
-        pane = self.panes[ENDED['id']]
+        self.add_agents(sizes={self.cast.ENDED['id']: size}, agents=[self.cast.ENDED])
+        pane = self.panes[self.cast.ENDED['id']]
         pid = int(self.tmux('display-message', '-p', '-t', pane, '#{pane_pid}'))
         return pid
 

@@ -1,0 +1,11 @@
+{
+  "slug": "format-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/format-focus-dark.png",
+  "srcLight": "/media/format-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "The message box with selected text and its format bar: bold, italic, strikethrough, code, link, quote, list, and code block",
+  "frame": "browser"
+}

@@ -1,0 +1,11 @@
+{
+  "slug": "grants-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/grants-focus-dark.png",
+  "srcLight": "/media/grants-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "Secrets: the grants agents hold, each with Revoke, and the activity of every read and save",
+  "frame": "browser"
+}

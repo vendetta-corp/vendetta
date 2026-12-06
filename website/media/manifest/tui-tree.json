@@ -1,0 +1,10 @@
+{
+  "slug": "tui-tree",
+  "kind": "still",
+  "surface": "terminal",
+  "src": "/media/tui-tree.png",
+  "width": 2102,
+  "height": 1392,
+  "alt": "The chooser's tree layout: every project's agents in one list with their managers and states, activity history below, and the selected agent's question in the preview",
+  "frame": "terminal"
+}

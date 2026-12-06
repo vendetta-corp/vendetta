@@ -1,0 +1,10 @@
+{
+  "slug": "tui-calendar",
+  "kind": "still",
+  "surface": "terminal",
+  "src": "/media/tui-calendar.png",
+  "width": 2102,
+  "height": 1392,
+  "alt": "The week calendar of personal tasks in the chooser",
+  "frame": "terminal"
+}

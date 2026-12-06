@@ -1,0 +1,11 @@
+{
+  "slug": "follow-up-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/follow-up-focus-dark.png",
+  "srcLight": "/media/follow-up-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "A follow-up an agent scheduled for itself: once, today, resuming its own conversation with the prompt it left",
+  "frame": "browser"
+}

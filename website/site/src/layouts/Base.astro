@@ -49,7 +49,11 @@ const current = (href: string) => (path === href ? "page" : undefined);
     <meta name="twitter:title" content={title} />
     <meta name="twitter:description" content={description} />
     <meta name="twitter:image" content={ogImage} />
-    <script is:inline>document.documentElement.classList.add("js");</script>
+    <script is:inline>
+      document.documentElement.classList.add("js");
+      // A light or dark choice made with the header's button; without one, the system's.
+      try { const m = localStorage.getItem("mode"); if (m === "light" || m === "dark") document.documentElement.dataset.mode = m; } catch {}
+    </script>
   </head>
   <body>
     <header class="nav">
@@ -61,14 +65,16 @@ const current = (href: string) => (path === href ? "page" : undefined);
           </nav>
         )}
         <span class="nav-space"></span>
+        <button type="button" class="nav-mode" data-mode-toggle aria-label="Switch to light mode" title="Switch to light mode">
+          <svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2" /><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6" /></svg>
+          <svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z" /></svg>
+        </button>
         {!bare && <a class="btn" href="/install">Install</a>}
         {!bare && (
           <details class="nav-menu">
             <summary>Menu</summary>
             <nav class="nav-menu-panel" aria-label="Menu">
               {nav.map((item) => <a href={item.href}>{item.label}</a>)}
-              <a href="/tour">Tour</a>
-              <a href="/pricing">Pricing</a>
             </nav>
           </details>
         )}
@@ -101,6 +107,58 @@ const current = (href: string) => (path === href ? "page" : undefined);
     </dialog>
     <script>
       const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+
+      // Back to a page, or reloading it, returns to where you were, once its pictures and the
+      // hero have laid out: the browser's own restore runs before that and lands short.
+      if ("scrollRestoration" in history) history.scrollRestoration = "manual";
+      const spot = `scroll:${location.pathname}`;
+      addEventListener("pagehide", () => {
+        try { sessionStorage.setItem(spot, String(Math.round(scrollY))); } catch {}
+      });
+      const arrival = (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type;
+      const saved = (() => { try { return Number(sessionStorage.getItem(spot)); } catch { return 0; } })();
+      if ((arrival === "back_forward" || arrival === "reload") && saved > 0 && !location.hash) {
+        let moved = false;
+        const mine = () => (moved = true);
+        for (const type of ["wheel", "touchstart", "keydown"]) addEventListener(type, mine, { once: true, passive: true });
+        const go = () => { if (!moved) scrollTo(0, saved); };
+        go();
+        requestAnimationFrame(go);
+        if (document.readyState === "complete") setTimeout(go, 50);
+        else addEventListener("load", () => { go(); setTimeout(go, 150); }, { once: true });
+      }
+
+      // Light or dark: the header's button picks one and remembers it; until then, the system's.
+      // Screenshots with a light take swap with it, as does the browser's bar colour.
+      const root = document.documentElement;
+      const systemLight = matchMedia("(prefers-color-scheme: light)");
+      const isLight = () => (root.dataset.mode ? root.dataset.mode === "light" : systemLight.matches);
+      const LIGHT = "(prefers-color-scheme: light)";
+      const applyMode = () => {
+        const mode = root.dataset.mode;
+        for (const source of document.querySelectorAll<HTMLSourceElement>("source[data-light], source[media='" + LIGHT + "']")) {
+          source.dataset.light = "";
+          source.media = mode ? (mode === "light" ? "all" : "not all") : LIGHT;
+        }
+        for (const meta of document.querySelectorAll<HTMLMetaElement>("meta[name=theme-color]")) {
+          meta.dataset.color ??= meta.content;
+          meta.content = mode ? (mode === "light" ? "#fcfcfd" : "#0e0f11") : meta.dataset.color;
+        }
+        const next = isLight() ? "dark" : "light";
+        for (const button of document.querySelectorAll<HTMLButtonElement>("[data-mode-toggle]")) {
+          button.setAttribute("aria-label", `Switch to ${next} mode`);
+          button.title = `Switch to ${next} mode`;
+        }
+      };
+      for (const button of document.querySelectorAll<HTMLButtonElement>("[data-mode-toggle]")) {
+        button.addEventListener("click", () => {
+          root.dataset.mode = isLight() ? "dark" : "light";
+          try { localStorage.setItem("mode", root.dataset.mode); } catch {}
+          applyMode();
+        });
+      }
+      systemLight.addEventListener("change", applyMode);
+      applyMode();
 
       // The nav gets its hairline once the page has scrolled.
       const nav = document.querySelector(".nav");
@@ -199,7 +257,7 @@ const current = (href: string) => (path === href ? "page" : undefined);
         if (!data.zoomSrc || dialog.open) return;
         if (data.zoom === "still") {
           const image = document.createElement("img");
-          image.src = (matchMedia("(prefers-color-scheme: light)").matches && data.zoomLight) || data.zoomSrc;
+          image.src = (isLight() && data.zoomLight) || data.zoomSrc;
           image.alt = data.zoomAlt ?? "";
           shown = image;
         } else {
@@ -303,31 +361,6 @@ const current = (href: string) => (path === href ? "page" : undefined);
           const target = event.target as HTMLElement;
           if (narrow.matches || target.closest(".media-play") || (target as HTMLVideoElement).controls) return;
           enlarge(box.closest<HTMLElement>(".media")!, box);
-        });
-      }
-
-      // The waitlist form saves without leaving the page.
-      for (const form of document.querySelectorAll<HTMLFormElement>("[data-waitlist]")) {
-        const note = form.querySelector<HTMLElement>(".waitlist-note")!;
-        form.addEventListener("submit", async (event) => {
-          event.preventDefault();
-          const button = form.querySelector("button")!;
-          button.disabled = true;
-          let saved = false;
-          try {
-            const response = await fetch(form.action, {
-              method: "POST",
-              headers: { accept: "application/json" },
-              body: new FormData(form),
-            });
-            saved = response.ok;
-          } catch {}
-          button.disabled = false;
-          note.dataset.state = saved ? "saved" : "error";
-          note.textContent = saved
-            ? "Saved. You'll get one email when the hosted version opens."
-            : "That didn't save. Try again.";
-          if (saved) form.reset();
         });
       }
     </script>

@@ -73,6 +73,9 @@
   --s-film-rule-2: oklch(35% 0.008 264);
   --s-film-muted: oklch(68% 0.008 264);
 }
+:root[data-mode="light"] {
+  --s-cursor: #d6293e;
+}
 @media (prefers-color-scheme: light) {
   :root:not([data-mode]) {
     --s-cursor: #d6293e;
@@ -374,6 +377,13 @@ main {
   .sec-visual .media-phone .phone,
   .path-visual .media-phone .phone {
     width: min(100%, 340px);
+  }
+  /* A step's picture stays a glance, so the steps read as one path. */
+  .path-visual .media-phone .phone {
+    width: min(100%, 240px);
+  }
+  .path-step {
+    padding-bottom: 36px;
   }
 }
 
@@ -724,6 +734,49 @@ html.zoom-open body {
 }
 .nav-space {
   flex: 1;
+}
+/* Light or dark: shows the sun in the dark, the moon in the light. */
+.nav-mode {
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--color-muted);
+  cursor: pointer;
+  transition: color 0.15s, background 0.15s;
+}
+.nav-mode:hover {
+  color: var(--color-ink);
+  background: var(--color-paper-2);
+}
+.nav-mode svg {
+  grid-area: 1 / 1;
+  width: 19px;
+  height: 19px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.nav-mode .moon,
+:root[data-mode="light"] .nav-mode .sun {
+  display: none;
+}
+:root[data-mode="light"] .nav-mode .moon {
+  display: block;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-mode]) .nav-mode .sun {
+    display: none;
+  }
+  :root:not([data-mode]) .nav-mode .moon {
+    display: block;
+  }
 }
 .nav-menu {
   display: none;
@@ -1260,25 +1313,6 @@ table.pairs td:first-child {
 .field::placeholder {
   color: var(--color-muted);
   opacity: 1;
-}
-.waitlist {
-  display: flex;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-.waitlist .field {
-  flex: 1 1 220px;
-  width: auto;
-}
-.waitlist-note {
-  flex-basis: 100%;
-  font-size: var(--s-small);
-  color: var(--color-muted);
-  min-height: 1.5em;
-}
-.waitlist-note[data-state="saved"],
-.waitlist-note[data-state="error"] {
-  color: var(--color-ink);
 }
 /* The closing band: one statement, the command, one button */
 .band {

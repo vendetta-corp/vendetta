@@ -1,0 +1,11 @@
+{
+  "slug": "custom-answer-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/custom-answer-focus-dark.png",
+  "srcLight": "/media/custom-answer-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "Answering a question in your own words: Other / custom opens the message box for the answer",
+  "frame": "browser"
+}

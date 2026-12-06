@@ -15,10 +15,11 @@ toolchain. The rest depends on what you use:
 
 ## Install
 
-A public download and install script are coming soon. From a checkout of the
-repository:
+Clone the repository and run its install script:
 
 ```sh
+git clone https://github.com/vendetta-corp/vendetta
+cd vendetta
 bash install.sh
 ```
 

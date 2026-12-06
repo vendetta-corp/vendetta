@@ -1,0 +1,11 @@
+{
+  "slug": "find-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/find-focus-dark.png",
+  "srcLight": "/media/find-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "Search in a chat: the word refund typed, 2 of 2 matches, the current one outlined",
+  "frame": "browser"
+}

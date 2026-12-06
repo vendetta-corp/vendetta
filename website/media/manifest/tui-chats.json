@@ -1,0 +1,10 @@
+{
+  "slug": "tui-chats",
+  "kind": "still",
+  "surface": "terminal",
+  "src": "/media/tui-chats.png",
+  "width": 2102,
+  "height": 1392,
+  "alt": "Chats in the chooser: the Master, then each project's chats under their managers, with state, unread count, and last words",
+  "frame": "terminal"
+}

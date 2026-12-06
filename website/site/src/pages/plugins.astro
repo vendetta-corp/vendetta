@@ -1,11 +1,26 @@
 ---
 import Text from "../layouts/Text.astro";
+import fs from "node:fs";
+import path from "node:path";
 import Code from "../components/Code.astro";
-import { docs } from "../lib/site";
+import { docs, SOURCE_URL } from "../lib/site";
 // The public index `vendetta plugin search` and the apps read, served beside this page.
 import index from "../../public/plugins.json";
 
 const plugins = [...index.plugins].sort((a, b) => a.name.localeCompare(b.name));
+
+// The plugins that ship, read from the docs' table so the two never differ.
+const doc = fs.readFileSync(path.resolve(process.cwd(), "../docs/src/content/docs/running/plugins.md"), "utf8");
+const table = doc.split("## Plugins that ship with Vendetta")[1]?.split("\n## ")[0] ?? "";
+const plain = (md: string) => md.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/`([^`]+)`/g, "<code>$1</code>");
+const shipped = table
+  .split("\n")
+  .filter((line) => /^\| `[a-z0-9-]+` \|/.test(line))
+  .map((line) => {
+    const [name, what] = line.split(" | ").map((cell) => cell.replace(/^\| /, ""));
+    return { name: name.replace(/`/g, ""), what: plain(what) };
+  });
+if (shipped.length < 20) throw new Error(`plugins: read only ${shipped.length} shipped plugins from the docs`);
 ---
 <Text
   title="Plugins: Vendetta"
@@ -15,8 +30,7 @@ const plugins = [...index.plugins].sort((a, b) => a.name.localeCompare(b.name));
 >
   {plugins.length === 0 && (
     <p class="none">
-      None are listed yet. Install one straight from its repository with
-      <code>vendetta plugin install OWNER/REPO</code>, or publish your own below.
+      None are listed yet. Install one straight from its repository with <code>vendetta plugin install OWNER/REPO</code>, or publish your own below.
     </p>
   )}
   {plugins.map((plugin) => (
@@ -28,17 +42,42 @@ const plugins = [...index.plugins].sort((a, b) => a.name.localeCompare(b.name));
     </section>
   ))}
   <section>
+    <h2>Ships with Vendetta</h2>
+    <p>The worker starts the ones your config turns on, and each agent's harness once that agent is installed. <a class="link" href={`${docs("running/plugins")}#plugins-that-ship-with-vendetta`}>How to turn each on</a></p>
+    <dl class="shipped">
+      {shipped.map((p) => <div><dt><code>{p.name}</code></dt><dd set:html={p.what} /></div>)}
+    </dl>
+  </section>
+  <section>
     <h2>Publish yours</h2>
     <p>
-      Add a <code>vendetta-plugin.toml</code> beside your plugin, tag the repository
-      <code>vendetta-plugin</code>, and open a pull request adding it to
-      <code>website/site/public/plugins.json</code>.
-      <a class="link" href={`${docs("running/plugins")}#publishing-a-plugin`}>Publishing a plugin</a>
-      has the manifest's keys.
+      Add a <code>vendetta-plugin.toml</code> beside your plugin, give the repository the topic <code>vendetta-plugin</code>, and open a pull request adding it to <a class="link" href={`${SOURCE_URL}/blob/main/website/site/public/plugins.json`}><code>website/site/public/plugins.json</code></a>. <a class="link" href={`${docs("building/plugin-reference")}#publishing-a-plugin`}>Publishing a plugin</a> has the manifest's keys.
     </p>
   </section>
 </Text>
 <style>
+  .shipped {
+    margin: 16px 0 0;
+    border-top: 1px solid var(--color-rule);
+  }
+  .shipped div {
+    display: grid;
+    grid-template-columns: 11rem minmax(0, 1fr);
+    gap: 16px;
+    padding: 9px 0;
+    border-bottom: 1px solid var(--color-rule);
+    font-size: var(--s-ui);
+  }
+  .shipped dd {
+    margin: 0;
+    color: var(--color-ink-2);
+  }
+  @media (max-width: 520px) {
+    .shipped div {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 2px;
+    }
+  }
   .none {
     margin-top: 32px;
   }

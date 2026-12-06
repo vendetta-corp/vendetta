@@ -10,6 +10,7 @@ import { type J, sockets } from "./base";
 import { emit, emitted, out } from "./engine";
 import { overview } from "./agents";
 import { connections, features, topics } from "./world";
+import { custom } from "./custom";
 import { diffAction, diffContributions, diffHooks, diffPage, diffRoute, resetDiff } from "./diff";
 import { forgesAction, forgesContributions, forgesPage, forgesRoute, resetForges } from "./forges";
 import { resetSecrets, secretsAct, secretsHooks, secretsPage, secretsRoute, settingsContributions } from "./secrets";
@@ -254,6 +255,7 @@ function listed(): J[] {
     ...settingsContributions(),
     ...toolsContributions(),
     ...resourcesContributions(),
+    ...(custom.contributions?.() ?? []),
   ];
 }
 
@@ -264,7 +266,14 @@ const held = new Map<string, { rev: number; title: string; root: string; nodes: 
 let lastContributions = "";
 
 function build(plugin: string, page: string) {
+  const built = builtPage(plugin, page);
+  return built && custom.pageFilter ? custom.pageFilter(plugin, page, built) : built;
+}
+
+function builtPage(plugin: string, page: string) {
   // The diff plugin builds its pages on request.
+  const world = custom.page?.(plugin, page);
+  if (world) return world;
   if (plugin === "diff") return diffPage(page);
   if (plugin === "forges") return forgesPage(page);
   if (plugin === "apps") return appsPageOf(page);

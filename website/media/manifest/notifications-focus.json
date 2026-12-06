@@ -1,0 +1,11 @@
+{
+  "slug": "notifications-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/notifications-focus-dark.png",
+  "srcLight": "/media/notifications-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "Settings, Notifications and Alerts: desktop and push notifications, alert sounds to try, and alerts in the background",
+  "frame": "browser"
+}
