@@ -17,7 +17,7 @@
 .win{position:absolute;border:1px solid var(--rule-2);border-radius:8px;overflow:hidden;background:var(--term);box-shadow:0 18px 50px oklch(5% 0 0/.55)}
 .win .bar{height:20px;background:var(--paper-3);display:flex;align-items:center;gap:5px;padding:0 8px;font:10px "JetBrains Mono",monospace;color:var(--muted)}
 .win .bar i{width:7px;height:7px;border-radius:50%;background:var(--rule-2)}
-.win .bar span{margin-left:6px}
+.win .bar span{margin-left:6px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .win img{display:block;width:100%}
 #web{left:40px;top:20px;width:360px}
 #term{left:460px;top:20px;width:360px;height:236px}
@@ -254,7 +254,7 @@ svg.wires g{transition:opacity .6s}
   </svg>
   <div id="pulses"></div>
 
-  <div class="win" id="web"><div class="bar"><i></i><i></i><i></i><span>vendetta.sh/app</span></div><img data-src="q-web" alt=""></div>
+  <div class="win" id="web"><div class="bar"><i></i><i></i><i></i><span>workstation.your-tailnet.ts.net:8743</span></div><img data-src="q-web" alt=""></div>
   <div class="win" id="term"><div class="bar"><i></i><i></i><i></i><span>~/vendetta</span><div class="tabs"><b class="t1">chat</b><b class="t2">claude</b></div></div>
     <div class="shots"><img class="tui" data-src="q-tui2" alt=""><img class="claude" data-src="claude-full" alt=""></div></div>
   <div id="phone"><img data-src="q-ios" alt=""></div>
