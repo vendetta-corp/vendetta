@@ -170,16 +170,13 @@ class World:
         self.config.write_text(f'''icons = "nerd"
 [tui]
 view = "agents"
-large_openai_icon = false
-large_pi_icon = false
+large_icons = false
 refresh_ms = 500
 [tui.preview]
 fps = {self.preview_fps}
 min_width = 100
 [tui.compact]
 mode = "never"
-[master]
-project = "hub"
 [plugins.terminal-tmux]
 socket = {json.dumps(self.socket)}
 {self.host_config}
