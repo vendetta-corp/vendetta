@@ -130,7 +130,7 @@ runs.
 **Worker:**
 
 - `install.sh` runs it at login: through
-  [integrations/vendetta-schedule.service](https://github.com/vendetta-sh/vendetta/blob/main/integrations/vendetta-schedule.service)
+  `vendetta-schedule.service`
   on Linux with a systemd user manager, and through launchd on macOS. Those restart it,
   so stop it with `systemctl --user` or `launchctl`; `schedule stop` and the screen's
   **w** only last a few seconds.
