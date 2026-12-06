@@ -990,6 +990,12 @@ fn session_loop(
                 }
                 Ok(())
             }
+            Own::Reads { reads } => {
+                if let Err(error) = super::plugins::take_reads(&reads) {
+                    eprintln!("Coordinator: {name}'s read markers: {error:#}");
+                }
+                Ok(())
+            }
             // A connection to one of its own proxy targets, never another's.
             Own::Connect { s, target, socket } => {
                 match target.strip_prefix("tools:") {

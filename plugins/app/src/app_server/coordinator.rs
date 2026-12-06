@@ -77,6 +77,45 @@ pub(crate) fn fleet_master(
     }
 }
 
+/// A linked worker's app: its read markers, written whenever they change, for
+/// the worker to pass on to the coordinator's app. Whole each time, so one the
+/// coordinator missed goes again with the next.
+#[cfg_attr(test, allow(dead_code))]
+fn tell_reads(state: &crate::app::State, told: &mut Option<vendetta_protocol::app_reads::Reads>) {
+    use vendetta_protocol::app_reads::{OWN, write};
+    let Some(reads) = state.fleet_reads() else {
+        return;
+    };
+    if told.as_ref() == Some(&reads) {
+        return;
+    }
+    match write(&state.beside(OWN), &reads) {
+        Ok(()) => *told = Some(reads),
+        Err(error) => {
+            eprintln!("app: the read markers for the coordinator were not written: {error:#}")
+        }
+    }
+}
+
+/// The coordinator's own app: the fleet's read markers, taken whenever their
+/// file changes.
+#[cfg_attr(test, allow(dead_code))]
+fn take_fleet_reads(
+    state: &mut crate::app::State,
+    taken: &mut Option<(std::time::SystemTime, u64)>,
+) {
+    use vendetta_protocol::app_reads::{FLEET, read, stamp};
+    let path = state.beside(FLEET);
+    let now = stamp(&path);
+    if now.is_none() || now == *taken {
+        return;
+    }
+    match state.take_fleet_reads(&read(&path)) {
+        Ok(()) => *taken = now,
+        Err(error) => eprintln!("app: the fleet's read markers were not taken: {error:#}"),
+    }
+}
+
 #[cfg_attr(test, allow(dead_code))]
 pub(super) fn watch_coordinator(shared: Arc<Shared>) -> Result<()> {
     let own = own_app();
@@ -85,6 +124,10 @@ pub(super) fn watch_coordinator(shared: Arc<Shared>) -> Result<()> {
         .name("app-coordinator".into())
         .spawn(move || {
             let mut client: Option<vendetta_protocol::Client> = None;
+            // The read markers last written for the worker to pass on, and the
+            // fleet's file as last taken.
+            let mut reads_told: Option<vendetta_protocol::app_reads::Reads> = None;
+            let mut fleet_taken = None;
             while !shared.stop.load(Ordering::Acquire) {
                 if client
                     .as_ref()
@@ -132,6 +175,11 @@ pub(super) fn watch_coordinator(shared: Arc<Shared>) -> Result<()> {
                         );
                         state.set_workers(fleet.workers);
                         state.set_own_worker(fleet.relay);
+                    }
+                    if own {
+                        take_fleet_reads(&mut state, &mut fleet_taken);
+                    } else if quiet {
+                        tell_reads(&state, &mut reads_told);
                     }
                 }
                 thread::sleep(every);
