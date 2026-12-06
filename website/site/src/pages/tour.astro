@@ -31,13 +31,13 @@ const clips = shown.flatMap((group) => group.clips.map((clip) => ({ slug: clip.s
   </Section>
 
   {!film && shown.length === 0 && (
-    <Section title="Read what each part does" link={{ href: "/features", label: "All features" }}>
+    <Section title="Read what each part does" link={{ href: "/#features", label: "All features" }}>
       <p>The features page says what each part of Vendetta does, and the use case pages follow five kinds of work from start to finish.</p>
     </Section>
   )}
 
   {shown.length > 0 && (
-    <Section title="Every clip, by capability" wide link={{ href: "/features", label: "What each one does" }}>
+    <Section title="Every clip, by capability" wide link={{ href: "/#features", label: "What each one does" }}>
       <Fragment slot="visual">
         <div class="tabs filter" hidden data-filter>
           <button type="button" aria-pressed="true" data-group="">All</button>

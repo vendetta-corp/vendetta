@@ -19,7 +19,6 @@ const pages = {
   features: "Everything Vendetta does",
   tour: tourFilm ? "Ninety seconds of Vendetta" : "Vendetta in short clips",
   install: "Install Vendetta",
-  pricing: "Free, and you run it",
   security: "What runs where",
   invited: "You've been invited to Vendetta",
   press: "Press kit",

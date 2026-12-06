@@ -10,7 +10,6 @@ const paths = [
   "/features",
   "/tour",
   "/install",
-  "/pricing",
   "/security",
   "/press",
   "/plugins",
