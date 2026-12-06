@@ -8,7 +8,11 @@
 
 use anyhow::{Context, Result, anyhow, ensure};
 use serde_json::{Value, json};
-use std::{sync::atomic::AtomicBool, thread, time::Duration};
+use std::{
+    sync::atomic::AtomicBool,
+    thread,
+    time::{Duration, Instant},
+};
 use vendetta_protocol::{
     At, Remote,
     services::{DEFAULT_DEADLINE, MAX_DEADLINE, MAX_PEOPLE_ARGS, ON_BEHALF_ADMIN, ON_BEHALF_HOST},
@@ -93,7 +97,21 @@ fn sandbox(name: &str, params: Value, wait: Duration) -> Result<Value> {
     let link = sandbox_links()?
         .get_fresh(name)
         .with_context(|| format!("sandbox_unknown: no sandbox {name}"))?;
-    outcome(name, link.call(METHOD, params, wait + LINK_SLACK))
+    outcome(name, settled_call(&link, params, wait))
+}
+
+/// The call, once the link has settled (`Link::settle`) within half the
+/// wait; the far worker gets what is left of it.
+fn settled_call(
+    link: &crate::people::sandboxes::link::Link,
+    mut params: Value,
+    wait: Duration,
+) -> Result<Value> {
+    let started = Instant::now();
+    link.settle(wait / 2);
+    let left = wait.saturating_sub(started.elapsed()).max(wait / 2);
+    params["deadline_ms"] = json!(left.as_millis() as u64);
+    link.call(METHOD, params, left + LINK_SLACK)
 }
 
 /// Every linked sandbox at once, each answered or failed on its own.
@@ -106,10 +124,7 @@ fn every_sandbox(params: Value, wait: Duration) -> Value {
                 let params = params.clone();
                 scope.spawn(move || {
                     let name = &link.sandbox.name;
-                    (
-                        name,
-                        outcome(name, link.call(METHOD, params, wait + LINK_SLACK)),
-                    )
+                    (name, outcome(name, settled_call(link, params, wait)))
                 })
             })
             .collect();
