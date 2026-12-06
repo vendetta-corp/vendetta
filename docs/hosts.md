@@ -23,7 +23,7 @@ sandbox image, or built with `vendetta sandbox image build --local`), `disks`, `
 `enroll`, and `linked`. The worker asks the coordinator for a single-use code for the new
 host and hands it to the VM inside its seed disk, never on a command line or in a log.
 The VM joins with it as `lab`, tagged `gpu`, and the create ends once it links (within 3
-minutes). Sizes default to `[vms]`'s ([sandboxes](sandboxes.md#in-a-vm)). One host is
+minutes). Sizes default to `[vms]`'s ([below](#the-vm-folder)). One host is
 made at a time per worker.
 
 The VM reaches the coordinator at `[coordinator] url`. A coordinator on this machine, on
@@ -55,3 +55,26 @@ devices. Every host counts against
 
 A full VM host runs its sandboxes in its rootless Podman (`[sandboxes] runtime = "podman"`);
 a micro VM host runs none (`runtime = "none"`).
+
+## The VM folder
+
+VM hosts and [VM sandboxes](sandboxes.md#in-a-vm) share one folder and its limits:
+
+```toml
+[vms]
+# dir = "~/.local/share/vendetta/vms"
+# budget = "40G"            # the most the folder may hold, allocated
+# min_free = "30G"          # free space its filesystem keeps; nothing new is made below it
+# images = "podman"         # the container runtime that builds and pulls the images
+# cpus = 2                  # each VM's default vCPUs
+# memory = "2g"             # and RAM
+# disk = "20G"              # and OS disk, thin
+# libvirt = "qemu:///session"
+# cloud_hypervisor = "~/bin/cloud-hypervisor"   # micro VMs' programs, when not on PATH
+# ch_remote = "~/bin/ch-remote"
+# passt = "~/bin/passt"
+```
+
+A create past `budget`, or below `min_free`, is refused `vm_disk_budget`, naming the
+figures. `vendetta vm prune` removes base images no disk uses; `sandbox update-all` does
+too.
