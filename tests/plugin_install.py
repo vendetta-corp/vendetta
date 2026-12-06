@@ -101,6 +101,13 @@ def main():
         found = vendetta('plugin', 'search', 'alerts').stdout
         assert 'alert-log (installed)' in found and 'other' not in found, found
 
+        # Vendetta's own: with no checkout recorded by install.sh, the rerun that adds it.
+        own = vendetta('plugin', 'install', 'discord', '--yes', check=False)
+        assert own.returncode != 0 and 'bash install.sh --plugins discord' in own.stderr, own.stderr
+        # A group that needs another names both.
+        own = vendetta('plugin', 'install', 'voice-calls', '--yes', check=False)
+        assert 'bash install.sh --plugins app,voice-calls' in own.stderr, own.stderr
+
         # The owner's own setting, then on.
         log_file = root / 'alerts.log'
         config.write_text(config.read_text().replace('"~/vendetta-alerts.log"', json.dumps(str(log_file))))
@@ -142,6 +149,9 @@ def main():
             wait_for(lambda: 'index:other' in nodes(), 'the index on the page')
             shown = nodes()
             assert shown['installed:alert-log']['value'] is True, shown['installed:alert-log']
+            # Vendetta's own groups, each with its state (the build's folder holds every binary).
+            assert shown['own']['title'] == "Vendetta's own", shown['own']
+            assert shown['own:discord']['status'] == 'Installed', shown['own:discord']
             assert shown['index:alert-log']['status'] == 'Installed', shown['index:alert-log']
 
             # A new commit, asking for more.
