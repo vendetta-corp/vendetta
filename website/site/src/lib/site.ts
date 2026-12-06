@@ -6,9 +6,13 @@ export const TESTFLIGHT_URL = "https://testflight.apple.com/join/qA6KMEuF";
 /** Empty until there is an address for licence questions and vulnerability reports. */
 export const CONTACT_EMAIL = "";
 
+/** The public repository. */
+export const SOURCE_URL = "https://github.com/vendetta-corp/vendetta";
+
 export const docs = (slug: string) => `${DOCS_URL}/${slug}/`;
 
-export const INSTALL_COMMANDS = `bash install.sh
+export const INSTALL_COMMANDS = `git clone ${SOURCE_URL}
+cd vendetta && bash install.sh
 vendetta notify start
 vendetta tui`;
 
@@ -53,6 +57,7 @@ export const footer = [
   {
     title: "Project",
     links: [
+      { href: SOURCE_URL, label: "Source" },
       { href: "/press", label: "Press" },
       { href: "/privacy", label: "Privacy" },
       { href: "/licence", label: "Licence" },
