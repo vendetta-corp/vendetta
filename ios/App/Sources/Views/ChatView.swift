@@ -1879,7 +1879,7 @@ final class PullTracker {
 
     #if DEBUG
         /// Frames committed, and frames shown at vsync, with a following chat at rest
-        /// away from its end, once it had shown its end; and the most it was away.
+        /// more than a point from its end, once it had shown its end; and the most it was away.
         @ObservationIgnored private var framesAway = (committed: 0, shown: 0)
         @ObservationIgnored private var mostAway: CGFloat = 0
         @ObservationIgnored private var showedEnd = false
@@ -1935,8 +1935,10 @@ final class PullTracker {
             guard end > -scroll.adjustedContentInset.top else { return }
             let away = abs(end - scroll.contentOffset.y)
             if shown { traceFrame(scroll, end: end) }
-            if shown, !showedEnd, away >= 1 { framesBefore += 1 }
-            if away < 1 {
+            // A point off is rounding (a committed frame once read 1.0), not a jump: those
+            // showed rows a screen or more away (#244).
+            if shown, !showedEnd, away > 1 { framesBefore += 1 }
+            if away <= 1 {
                 showedEnd = true
                 return
             }
