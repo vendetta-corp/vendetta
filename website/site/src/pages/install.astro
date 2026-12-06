@@ -2,7 +2,7 @@
 import Base from "../layouts/Base.astro";
 import Path from "../components/Path.astro";
 import Section from "../components/Section.astro";
-import { TESTFLIGHT_URL, docs } from "../lib/site";
+import { TESTFLIGHT_URL, SOURCE_URL, docs } from "../lib/site";
 
 const needs: [string, string][] = [
   ["A computer", "Linux, or macOS 13 or newer. It should stay on while you're away."],
@@ -17,8 +17,8 @@ const needs: [string, string][] = [
 const steps = [
   {
     title: "Build and install",
-    text: "A public download is coming soon. From a copy of the source, <code>install.sh</code> puts the binaries in <code>~/.local/bin</code>, with <code>vt</code> as a short name, and hooks up each provider it finds without touching your other settings. Put that folder on your <code>PATH</code>.",
-    code: "bash install.sh",
+    text: `Clone <a class="link" href="${SOURCE_URL}">the repository</a> and run <code>install.sh</code>. It puts the binaries in <code>~/.local/bin</code>, with <code>vt</code> as a short name, and hooks up each provider it finds, keeping your settings and backing up any file it replaces. Put that folder on your <code>PATH</code>.`,
+    code: `git clone ${SOURCE_URL}\ncd vendetta && bash install.sh`,
   },
   {
     title: "Start the worker",
