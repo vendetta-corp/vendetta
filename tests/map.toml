@@ -1470,7 +1470,7 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/install_plugins.py"
-paths = ["install.sh", "integrations/plugins.txt", "integrations/binaries.txt", "tests/install_plugins.py"]
+paths = ["install.sh", "integrations/plugins.txt", "integrations/binaries.txt", "tests/install_plugins.py", "scripts/release/**", "integrations/get.sh"]
 
 [[test]]
 run = "python3 tests/install_binary.py"

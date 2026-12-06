@@ -1,0 +1,115 @@
+# Builds a release when a tag vX.Y.Z is pushed: every plugin group for Linux x86_64 and arm64
+# and macOS arm64, and the kit install.sh runs from, then publishes them with SHA256SUMS as
+# the tag's GitHub release, which vendetta.sh/install.sh installs (integrations/get.sh).
+name: release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: An existing tag to build and publish
+        required: true
+permissions:
+  contents: write
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+env:
+  TAG: ${{ github.event.inputs.tag || github.ref_name }}
+  BUN_VERSION: 1.4.5
+  WASM_BINDGEN_VERSION: 0.2.128
+jobs:
+  binaries:
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          # Debian 12's glibc (2.36): runs on it and on everything newer.
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-24.04
+            container: debian:bookworm
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-24.04-arm
+            container: debian:bookworm
+          - target: aarch64-apple-darwin
+            runner: macos-14
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.container }}
+    timeout-minutes: 90
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
+    steps:
+      - name: Build tools (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          apt-get update -q
+          apt-get install -y -q --no-install-recommends git ca-certificates curl build-essential pkg-config \
+            clang libasound2-dev libpipewire-0.3-dev
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - name: Rust
+        run: |
+          curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: Build every group that builds here
+        shell: bash
+        run: |
+          git config --global --add safe.directory "$PWD"
+          export VENDETTA_REVISION="$(git rev-parse HEAD)"
+          export VENDETTA_IMAGE_SOURCES="$(sh integrations/sandbox/sources.sh)"
+          # shellcheck disable=SC2046 # one -p PACKAGE pair per package
+          cargo build --release --locked $(bash scripts/release/pack.sh packages)
+      - name: Pack
+        shell: bash
+        run: bash scripts/release/pack.sh binaries out "${{ matrix.target }}" target/release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binaries-${{ matrix.target }}
+          path: out/*.tar.gz
+          if-no-files-found: error
+
+  kit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - name: Rust, wasm32, and wasm-bindgen
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo install wasm-bindgen-cli --version "$WASM_BINDGEN_VERSION" --locked
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - name: Build the web client
+        working-directory: web
+        run: |
+          bun install --frozen-lockfile --ignore-scripts
+          bun run build
+      - name: Pack
+        run: bash scripts/release/pack.sh kit out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kit
+          path: out/vendetta-kit.tar.gz
+          if-no-files-found: error
+
+  publish:
+    needs: [binaries, kit]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Checksums
+        working-directory: assets
+        run: sha256sum -- *.tar.gz > SHA256SUMS
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$TAG" assets/* --repo "$GITHUB_REPOSITORY" --title "Vendetta $TAG" \
+            --notes "Install: \`curl -fsSL https://vendetta.sh/install.sh | bash\`. What changed: https://vendetta.sh/changelog"

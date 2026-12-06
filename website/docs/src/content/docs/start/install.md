@@ -1,6 +1,6 @@
 ---
 title: "Install"
-description: "Vendetta runs on Linux, and on macOS 13 or newer."
+description: "Vendetta runs on Linux (x8664 and arm64) and on macOS 13 or newer (Apple silicon)."
 lastUpdated: 2026-12-06
 lead: false
 ---
@@ -9,21 +9,36 @@ lead: false
 
 ## Requirements
 
-Vendetta runs on Linux, and on macOS 13 or newer. It builds with a stable Rust
-toolchain. The rest depends on the plugins you pick:
+Vendetta runs on Linux (x86_64 and arm64) and on macOS 13 or newer (Apple silicon). The
+rest depends on how you install and the plugins you pick:
 
 | For | You need |
 | --- | --- |
-| Building on Linux | A C toolchain, pkg-config, and clang |
-| Dictation, on Linux | The ALSA and PipeWire development files |
+| Installing a release | curl and tar; on Linux, glibc 2.36 or newer (Debian 12, Ubuntu 23.04, or newer) |
+| Dictation and speech, on Linux | ALSA and PipeWire: their libraries for a release, their development files from source |
 | tmux panes, previews, and managed agents | tmux 3.3+; 3.5+ for `extended-keys-format`. Tested with 3.5a and 3.8. On macOS, tmux from Homebrew |
-| The web client | [Bun](https://bun.sh), Rust's `wasm32-unknown-unknown` target, and `wasm-bindgen-cli` at the version `crates/kit/Cargo.toml` pins, at install time; binaryen's `wasm-opt` makes it smaller |
-| The Hyprland HUD and dictation frontend | GTK 4.20+ and gtk4-layer-shell |
+| Building from source | A stable Rust toolchain; on Linux, a C toolchain, pkg-config, and clang |
+| The web client, from source | [Bun](https://bun.sh), Rust's `wasm32-unknown-unknown` target, and `wasm-bindgen-cli` at the version `crates/kit/Cargo.toml` pins, at install time; binaryen's `wasm-opt` makes it smaller. A release has it built |
+| The Hyprland HUD and dictation frontend | From source: GTK 4.20+ and gtk4-layer-shell |
 | Icons | A Nerd Font, optional; every glyph has a text fallback |
 
 ## Install
 
-Clone the repository and run its install script:
+Install the latest release:
+
+```sh
+curl -fsSL https://vendetta.sh/install.sh | bash
+```
+
+It downloads the release's kit, checks it against the release's `SHA256SUMS`, keeps it in
+`~/.local/share/vendetta/kit`, and runs its `install.sh`, which asks which plugins to
+download. Arguments after `bash -s --` go to `install.sh`
+(`curl -fsSL https://vendetta.sh/install.sh | bash -s -- --plugins app,tmux --yes`), and
+`VENDETTA_VERSION=v0.1.0` installs another release. Run it again to update.
+
+### From source
+
+Clone the repository and run its install script, which builds what you pick:
 
 ```sh
 git clone https://github.com/vendetta-corp/vendetta
@@ -31,9 +46,11 @@ cd vendetta
 bash install.sh
 ```
 
+The Hyprland HUD and dictation frontend come only this way.
+
 ### Choose plugins
 
-At a terminal, `install.sh` lists the plugins it can build, with these on:
+At a terminal, `install.sh` lists the plugins, with these on:
 
 - **app**: the iPhone and web apps
 - **telegram**
@@ -43,7 +60,7 @@ At a terminal, `install.sh` lists the plugins it can build, with these on:
 - **dictation**, with its hotkey
 - **tmux**, when tmux is installed, and **kitty**, when you run the installer in Kitty
 
-Press Enter to build those, or type names or numbers to switch some first. The rest
+Press Enter to install those, or type names or numbers to switch some first. The rest
 (Discord, the HUD, voice calls, sandboxes and people, Tailscale, GitHub, forges, Proton
 Pass, ntfy, webhooks, Personal Hub) stay off until you pick them. A group that needs
 another adds it and says so. The core always comes: the worker, every agent harness,
@@ -58,8 +75,9 @@ bash install.sh --all                       # every plugin
 A rerun starts from your last choice, kept in `~/.config/vendetta/install.toml`, and
 removes the binaries of groups you drop; their settings stay in your config. Add or
 remove one later with `vendetta plugin install NAME` and `vendetta plugin remove NAME`
-([Plugins](/running/plugins/#plugins-that-ship-with-vendetta)), which build from the same
-checkout while it is at the commit Vendetta was built from.
+([Plugins](/running/plugins/#plugins-that-ship-with-vendetta)): on a release install it is
+downloaded from the same release; from source, built from the same checkout while it is
+at the commit Vendetta was built from.
 
 ### What it does
 
@@ -128,7 +146,8 @@ provider's other hooks and settings stay.
 
 ## Upgrading
 
-Rerun `install.sh`. It restarts the scheduler, and on macOS the worker. Then:
+Rerun the install command, or from source `install.sh` after a `git pull`. It restarts the
+scheduler, and on macOS the worker. Then:
 
 - on Linux, restart the worker;
 - restart omp and OpenCode agents to load their new integrations; Claude Code reloads
@@ -141,11 +160,12 @@ one, see [Upgrade](https://docs.vendetta.sh/running/upgrade/).
 ## Uninstalling
 
 Remove one plugin group with `vendetta plugin remove NAME` (or `vendetta plugin uninstall
-NAME`): its binaries and data go, its settings stay. Remove Vendetta from its checkout:
+NAME`): its binaries and data go, its settings stay. Remove Vendetta with the
+`install.sh` you installed with, the release's kit or your checkout's:
 
 ```sh
-bash install.sh --uninstall            # asks first; --yes doesn't
-bash install.sh --uninstall --purge    # also deletes your config, chats, and state
+bash ~/.local/share/vendetta/kit/install.sh --uninstall   # asks first; --yes doesn't
+bash install.sh --uninstall --purge                       # from a checkout; also deletes your config, chats, and state
 ```
 
 It stops the worker and scheduler, removes their services, the `vendetta://` handler, the

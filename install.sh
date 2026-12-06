@@ -238,6 +238,8 @@ web_missing() (
 install_web() (
     set -euo pipefail
     local source="$1" destination="${XDG_DATA_HOME:-$HOME/.local/share}/vendetta/web" staging missing
+    # A release kit holds the client built; a checkout builds it.
+    if [[ -f "$source/package.json" ]]; then
     missing="$(web_missing "$source")"
     if [[ -n "$missing" ]]; then
         if [[ -n "${NOTES:-}" ]]; then
@@ -249,6 +251,7 @@ install_web() (
         return 0
     fi
     (cd -- "$source" && bun install --frozen-lockfile --ignore-scripts >/dev/null && bun run build >/dev/null)
+    fi
     mkdir -p -- "$(dirname -- "$destination")"
     staging="$(mktemp -d -- "${destination}.tmp.XXXXXXXX")"
     trap 'rm -rf -- "$staging"' EXIT
@@ -305,7 +308,9 @@ group_of() {
 # Whether a `when=` condition of LIST holds here.
 condition_holds() {
     case "$1" in
-        layer-shell) [[ "$(uname -s)" != Darwin ]] && pkg-config --exists gtk4 gtk4-layer-shell-0 2>/dev/null ;;
+        # A release's Linux builds have none: those build from source alone.
+        layer-shell) [[ -z "${VENDETTA_RELEASE:-}" && "$(uname -s)" != Darwin ]] \
+            && pkg-config --exists gtk4 gtk4-layer-shell-0 2>/dev/null ;;
         hud) [[ "$(uname -s)" == Darwin ]] || condition_holds layer-shell ;;
         *) return 1 ;;
     esac
@@ -469,6 +474,63 @@ plugin_entries() {
 
 # Puts the binaries of cargo PACKAGES where install_binaries takes them, and prints that folder:
 # built here. A prebuilt release could be fetched here instead.
+# The Rust target this host runs, which names a release's archives; fails on a host
+# no release is built for.
+release_target() {
+    case "$(uname -s)/$(uname -m)" in
+        Linux/x86_64) printf 'x86_64-unknown-linux-gnu\n' ;;
+        Linux/aarch64 | Linux/arm64) printf 'aarch64-unknown-linux-gnu\n' ;;
+        Darwin/arm64) printf 'aarch64-apple-darwin\n' ;;
+        *)
+            printf 'No prebuilt release for %s on %s: install from source (https://docs.vendetta.sh/start/install/)\n' \
+                "$(uname -m)" "$(uname -s)" >&2
+            return 1
+            ;;
+    esac
+}
+
+# Where release TAG's files are: VENDETTA_RELEASE_URL, else its GitHub release.
+release_url() {
+    printf '%s\n' "${VENDETTA_RELEASE_URL:-https://github.com/vendetta-corp/vendetta/releases/download/$1}"
+}
+
+sha256_of() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum -- "$1" | cut -d' ' -f1
+    else
+        shasum -a 256 -- "$1" | cut -d' ' -f1
+    fi
+}
+
+# Downloads release TAG's archive of each GROUP for this host, checks each against the
+# release's SHA256SUMS, and unpacks them into one new folder, which it prints. A group the
+# release has nothing of for this host is passed over.
+download_binaries() (
+    set -euo pipefail
+    local tag="$1" target url folder group file want have
+    shift
+    target="$(release_target)"
+    url="$(release_url "$tag")"
+    folder="$(mktemp -d "${TMPDIR:-/tmp}/vendetta-release.XXXXXXXX")"
+    curl -fsSL --retry 3 -o "$folder/SHA256SUMS" "$url/SHA256SUMS"
+    for group in "$@"; do
+        file="vendetta-$group-$target.tar.gz"
+        want="$(awk -v file="$file" '$2 == file || $2 == "*" file { print $1 }' "$folder/SHA256SUMS")"
+        [[ -n "$want" ]] || continue
+        printf 'Downloading %s\n' "$file" >&2
+        curl -fsSL --retry 3 -o "$folder/$file" "$url/$file"
+        have="$(sha256_of "$folder/$file")"
+        if [[ "$have" != "$want" ]]; then
+            printf '%s does not match the release'"'"'s SHA256SUMS\n' "$file" >&2
+            return 1
+        fi
+        tar -xzf "$folder/$file" -C "$folder"
+        rm -f -- "$folder/$file"
+    done
+    rm -f -- "$folder/SHA256SUMS"
+    printf '%s\n' "$folder"
+)
+
 obtain_binaries() (
     set -euo pipefail
     local package args=()
@@ -513,7 +575,8 @@ record_value() {
     sed -n "s/^$2 = \"\\(.*\\)\"\$/\\1/p" "$1" | sed 's/\\"/"/g; s/\\\\/\\/g' | head -n 1
 }
 
-# Writes the install record FILE: the groups chosen, and the checkout and commit built from.
+# Writes the install record FILE: the groups chosen, and the checkout and commit built from,
+# or the release kit and its tag.
 save_record() (
     set -euo pipefail
     local file="$1" temporary
@@ -526,6 +589,7 @@ save_record() (
         printf 'plugins = %s\n' "$(quote "$2")"
         printf 'source = %s\n' "$(quote "$3")"
         [[ -n "${4:-}" ]] && printf 'revision = %s\n' "$(quote "$4")"
+        [[ -n "${5:-}" ]] && printf 'release = %s\n' "$(quote "$5")"
         true
     } >"$temporary"
     mv -f -- "$temporary" "$file"
@@ -628,7 +692,8 @@ uninstall() (
         rm -f -- "$bin/$entry"
     done <integrations/binaries.txt
     rm -f -- "$bin/vendetta-host-tmux" "$bin/vendetta-host-kitty" "$bin/vendetta"
-    rm -rf -- "${data:?}/web" "${data:?}/marketplace/vendetta"
+    # The release kit too, this script's folder when installed from one: bash has it open.
+    rm -rf -- "${data:?}/web" "${data:?}/marketplace/vendetta" "${data:?}/kit"
     rm -f -- "$config/install.toml"
     if [[ -n "$purge" ]]; then
         rm -rf -- "${config:?}" "${data:?}" "${state:?}" "${cache:?}"
@@ -643,6 +708,7 @@ uninstall() (
 usage() {
     printf '%s\n' 'Usage: install.sh [--plugins a,b,c | --all] [--yes]' \
         '       install.sh --uninstall [--purge] [--yes]' \
+        '  --release TAG   install release TAG'"'"'s archives (what vendetta.sh/install.sh runs)' \
         '  --plugins LIST  install exactly these plugin groups (and what they need)' \
         '  --all           install every plugin group' \
         '  --yes           take the defaults without asking' \
@@ -653,7 +719,7 @@ usage() {
 
 main() {
     set -euo pipefail
-    local project_dir config_path plugins="" all="" yes="" asked="" remove="" purge=""
+    local project_dir config_path plugins="" all="" yes="" asked="" remove="" purge="" tag=""
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --plugins) [[ $# -ge 2 ]] || { usage >&2; return 2; }; plugins="$2" asked=1; shift 2 ;;
@@ -661,6 +727,7 @@ main() {
             --all) all=1; shift ;;
             --yes|-y) yes=1; shift ;;
             --uninstall) remove=1; shift ;;
+            --release) [[ $# -ge 2 ]] || { usage >&2; return 2; }; tag="$2"; shift 2 ;;
             --purge) purge=1; shift ;;
             -h|--help) usage; return 0 ;;
             *) printf 'Unknown option %s\n' "$1" >&2; usage >&2; return 2 ;;
@@ -675,6 +742,11 @@ main() {
     if [[ -n "$remove" ]]; then
         uninstall "$purge" "$yes"
         return
+    fi
+    # From a release: its archives in place of a build.
+    if [[ -n "$tag" ]]; then
+        export VENDETTA_RELEASE="$tag"
+        release_target >/dev/null
     fi
     local groups=integrations/plugins.txt bin="$HOME/.local/bin" record
     record="$(install_record)"
@@ -722,7 +794,14 @@ main() {
         esac
     done < <(plugin_entries "$groups" "$chosen")
     local release
-    release="$(obtain_binaries "${packages[@]}")"
+    if [[ -n "$tag" ]]; then
+        local wanted
+        wanted="$(sed 's/,/ /g' <<<"$chosen")"
+        # shellcheck disable=SC2086 # one word per group
+        release="$(download_binaries "$tag" core $wanted)"
+    else
+        release="$(obtain_binaries "${packages[@]}")"
+    fi
     local notes skipped
     notes="$(mktemp)" skipped="$(mktemp)"
     # Expanded now: the locals are gone by the time the script exits.
@@ -732,11 +811,12 @@ main() {
     mkdir -p "$bin" "${XDG_CONFIG_HOME:-$HOME/.config}/vendetta"
     install_binaries integrations/binaries.txt "$bin" "$release" "${names[*]}"
     install_units integrations/binaries.txt "$bin/vendetta"
+    [[ -z "$tag" ]] || rm -rf -- "${release:?}"
     # The terminal plugins' former names.
     rm -f -- "$bin/vendetta-host-tmux" "$bin/vendetta-host-kitty"
     remove_unchosen "$groups" "$bin" "$chosen"
     if [[ ${#skipped_groups[@]} -gt 0 ]]; then
-        printf '%s is built only on macOS, or on Linux with GTK 4 and gtk4-layer-shell.\n' \
+        printf '%s is built only on macOS, or on Linux with GTK 4 and gtk4-layer-shell from source.\n' \
             "$(printf '%s\n' "${skipped_groups[@]}" | sort -u | paste -sd, - | sed 's/,/, /g')" >>"$notes"
     fi
     if [[ "$(uname -s)" == Darwin ]]; then
@@ -774,7 +854,11 @@ main() {
             printf '%s\n' "${integration#install }" >>"$skipped"
         fi
     done < <(integrations)
-    save_record "$record" "$chosen" "$project_dir" "$head"
+    if [[ -n "$tag" ]]; then
+        save_record "$record" "$chosen" "$project_dir" "" "$tag"
+    else
+        save_record "$record" "$chosen" "$project_dir" "$head"
+    fi
     if [[ -s "$skipped" ]]; then
         printf 'Not set up, as each is missing or too old: %s. Once one is installed: vendetta install NAME\n' \
             "$(sort -u "$skipped" | paste -sd, - | sed 's/,/, /g')" >>"$notes"
