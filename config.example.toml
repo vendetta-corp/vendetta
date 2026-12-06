@@ -554,6 +554,12 @@ start = "switcher"
 # A jump closes the chooser, as a popup does. false: it shows the agent and the
 # chooser stays open; q and Esc never close it, Ctrl+C does.
 exit_on_jump = true
+# What Enter on an agent does: "chat" opens its chat in the preview, its message
+# box taking the keys; "pane" shows its own terminal pane, as a jump.
+enter = "chat"
+# The same, when the chooser runs as a picker (`vendetta tui --picker`, as the
+# popup binding runs it).
+picker_enter = "pane"
 # The profile applied over [tui] ([tui.profiles] below); --profile overrides it.
 # profile = "picker"
 # Initial filter: all, agents, or a provider's id (codex, omp, claude, ...).
@@ -612,6 +618,7 @@ show = "terminal"
 # [tui.profiles.picker]
 # [tui.profiles.chats]
 # exit_on_jump = false
+# enter = "pane"
 # preview.show = "chat"
 
 [tui.history]

@@ -125,8 +125,31 @@ while True:
         wait_for(lambda: 'Preview' not in screen() and 'ANIMATION ' not in screen(), 'preview did not hide')
         tmux('send-keys', '-t', chooser, 'v')
         wait_for(lambda: 'ANIMATION ' in screen(), 'preview did not resume')
-        tmux('send-keys', '-t', chooser, 'q')
         print('PASS animated preview, source dimensions/process, toggle and resume', flush=True)
+
+        # An owned Agents window the chooser's own client shows: sized to the
+        # preview while previewed, put back as the chooser closes.
+        agents = tmux('new-window', '-d', '-t', name + ':', '-n', 'agents-fixture', '-P', '-F', '#{window_id}',
+                      'python3', str(fixture))
+        tmux('split-window', '-d', '-t', agents, 'python3', str(fixture))
+        tmux('set-option', '-w', '-t', agents, '@vendetta_agents', 'v1-0123abcd-0123-4567-89ab-0123456789ab')
+        tmux('select-window', '-t', agents)
+        shown = lambda: tmux('display-message', '-p', '-t', agents,
+                             '#{window_width} #{window_zoomed_flag} #{pane_id} #{@vendetta_fit_restore}')
+        before = shown()
+        assert before.startswith('180 0 '), before
+        tmux('send-keys', '-t', chooser, 'Escape')
+        tmux('send-keys', '-t', chooser, '/')
+        tmux('send-keys', '-t', chooser, '-l', 'agents-fixture')
+        tmux('send-keys', '-t', chooser, 'Enter', 'Home')
+        wait_for(lambda: int(shown().split()[0]) < 180, f'the shown Agents window was not sized to the preview: {shown()}')
+        held = shown()
+        assert held.split()[1] == '1' and held.split()[3:], held
+        tmux('send-keys', '-t', chooser, 'q')
+        wait_for(lambda: chooser not in tmux('list-panes', '-s', '-t', name, '-F', '#{pane_id}').split(),
+                 f'the chooser did not close: {screen()}')
+        wait_for(lambda: shown().split() == before.split(), f'the Agents window was not put back: {shown()} != {before}')
+        print('PASS an Agents window its client shows is sized to the preview, then put back', flush=True)
     finally:
         if host:
             host.__exit__(None, None, None)
