@@ -17,9 +17,8 @@ Its id is `git:` and that remote without the scheme, such as
 `git:git.example.dev/team/api`. Two repositories with the same folder name are two
 projects; the second is named after its remote, such as `else/api`. A pane's folder decides its project, never its tmux session.
 
-Inside a project, the chooser and the iPhone app list its agents beneath it whatever
-checkout or worktree each runs in; the web client heads each checkout's agents with its
-branch once there is more than one. Each agent's row shows its folder and branch, such as
+Inside a project, its agents are listed beneath it whatever checkout or worktree each runs
+in. Each agent's row shows its folder and branch, such as
 `~/projects/vendetta-wt/fix · fix`; on a narrow row the folder is cut from its start.
 An agent started by folder alone opens in its project's tmux session.
 

@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { TreeRow } from "./chatState";
 import { launchProjects, launchWhere } from "./launch";
-import type { Topic } from "./models";
-import { checkoutGroups, createArgs, offersPlaces, placeChip, placeDetail, placeGroups, placeName, placeNote, placeOf, placeStarts, placeStatus, placeTitle, placesOf, rowWhere, shownPlace, startsThere, statusThere } from "./places";
+import { createArgs, offersPlaces, placeChip, placeDetail, placeGroups, placeName, placeNote, placeOf, placeStarts, placeStatus, placeTitle, placesOf, rowWhere, shownPlace, startsThere, statusThere } from "./places";
 import { parseProjects } from "./support";
 import type * as Wire from "./wire";
 
@@ -114,29 +112,6 @@ describe("project records", () => {
     expect(createArgs(shop, "nowhere")).toEqual({ project_id: shop.id });
     expect(createArgs({ name: "soup", cwd: "/p/soup" })).toEqual({ project: "soup", cwd: "/p/soup" });
     expect(launchWhere({ name: "recipes", cwd: "", group: "g-ana", by: "Ana" }, "host")).toEqual({ project: "recipes", cwd: "", group: "g-ana" });
-  });
-
-  it("groups a project's chats by checkout, a team with its head, each headed by its branch; one checkout needs no heading", () => {
-    const row = (id: string, path?: string, place = "host", depth = 0, branch?: string): TreeRow => ({
-      topic: { id, title: id, ...(path ? { checkout: { place, path, name: path.split("/").pop()!, ...(branch ? { branch } : {}) } } : {}) } as Topic,
-      depth,
-    });
-    const groups = checkoutGroups([
-      row("a", "/w/shop", "host", 0, "main"),
-      row("m", "/w/shop-wt/fix", "host", 1, "fix"),
-      row("b", "/w/shop-wt/fix", "host", 0, "fix"),
-      row("c", "/w/shop", "host", 0, "main"),
-      row("d", "/w/shop", "gpu", 0, "fix"),
-      row("e", "/w/notes"),
-      row("f"),
-    ]);
-    // Two groups on one branch name their folders too; with no branch, the folder; with no checkout, Other.
-    expect(groups.map((g) => g.title)).toEqual(["main", "fix · fix", "fix · shop · gpu", "notes", "Other"]);
-    expect(groups.map((g) => g.rows.map((r) => r.topic.id))).toEqual([["a", "m", "c"], ["b"], ["d"], ["e"], ["f"]]);
-    expect(checkoutGroups([row("a", "/w/shop", "host", 0, "main"), row("c", "/w/shop", "host", 0, "main")]).map((g) => g.title)).toEqual([undefined]);
-    // A group's branch is its first chat's that knows it.
-    expect(checkoutGroups([row("a", "/w/shop"), row("b", "/w/shop", "host", 0, "main"), row("c", "/w/fix", "host", 0, "fix")]).map((g) => g.title)).toEqual(["main", "fix"]);
-    expect(checkoutGroups([])).toEqual([]);
   });
 
   it("shows a row's folder as its head and last folder, and its branch", () => {
