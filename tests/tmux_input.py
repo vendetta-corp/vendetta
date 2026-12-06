@@ -211,7 +211,7 @@ with open(sys.argv[1], "ab", buffering=0) as log:
         wire.clear()
         tmux('set-environment', '-t', name, 'XDG_STATE_HOME', str(state))
         popup = subprocess.Popen([str(binary.with_name("vendetta-tui")), '--socket', socket, '--client', client_name,
-                                  '--config', str(config), '--focus', 'history', 'popup'],
+                                  '--config', str(config), '--focus', 'history', '--picker', 'popup'],
                                  env={**env, 'XDG_STATE_HOME': str(state)}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         wait_for(lambda: b'Activity history' in wire, 'popup did not open')
         raw(b'/' + name.encode() + b' Input first\r')

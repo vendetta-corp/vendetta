@@ -138,7 +138,7 @@ with tempfile.TemporaryDirectory(prefix="vt-mf-") as temporary:
         binding = temp / "binding.conf"
         binding.write_text(owned_worker.tmux_bindings(ENV, config))
         tmux("source-file", str(binding))
-        command = shlex.join([str(TUI), "--socket", socket, "--config", str(config)])
+        command = shlex.join([str(TUI), "--socket", socket, "--config", str(config), "--picker"])
         chooser = tmux("new-window", "-P", "-F", "#{pane_id}", "-t", "alpha:", command)
         tmux("switch-client", "-c", first_client, "-t", chooser)
         def screen():
