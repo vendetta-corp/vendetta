@@ -177,8 +177,8 @@ export const main: [string, string, [string, string][]][] = [
   ["Review their work", "Diffs and issues, and marks on the photos and videos agents send.", [
     ["Comment on code", "web"], ["Issues and pull requests", "web"], ["Mark up an agent's photo", "ios"], ["Mark frames and segments of a video", "ios"],
   ]],
-  ["Pages and apps", "Pages agents make for you to tap and fill in, and apps from a marketplace.", [
-    ["Interactive pages in a chat", "web"], ["Browse the marketplace", "web"],
+  ["Pages, apps, and plugins", "Pages agents make for you, apps from a marketplace, and plugins that add their own pages.", [
+    ["Interactive pages in a chat", "web"], ["Browse the marketplace", "web"], ["Install plugins", "web"], ["Your own plugins", "web"],
   ]],
   ["Secrets, people, machines", "Approve each use of a password, share projects, run agents in sandboxes.", [
     ["Approve a secret request", "web"], ["Share a project", "ios"], ["Sandbox projects", "web"], ["Fleet of workers", "web"],
