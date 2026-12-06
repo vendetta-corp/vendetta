@@ -53,6 +53,10 @@ const latest = releases.slice(0, 3);
         Free and open source. Linux and macOS. {TESTFLIGHT_URL ? <a class="link" href={TESTFLIGHT_URL}>iPhone app on TestFlight</a> : "iPhone app on TestFlight"}.
       </p>
     </div>
+    <div class="col wide hero-caps rise" style="--i:3">
+      <p class="small muted caps-lede">What it does, and how each app does it</p>
+      <Capabilities />
+    </div>
     <div class="col wide hero-film rise" style="--i:3">
       <HeroMap />
     </div>
@@ -63,11 +67,6 @@ const latest = releases.slice(0, 3);
       </ul>
     </div>
   </section>
-
-  <Section title="What it does, on every screen." wide>
-    <p>Pick a group to see each thing Vendetta does, and how the iPhone app, the web app, the terminal, Telegram and Discord, the desktop, and the CLI do it.</p>
-    <Capabilities slot="visual" />
-  </Section>
 
   <Section title="Your agents are where you left them." slug="still-agent-terminal" crop="16 / 9">
     <p>They keep running on your computer, in the terminal you started them in, with their own logins and settings.</p>
@@ -133,8 +132,20 @@ const latest = releases.slice(0, 3);
   .hero-note {
     margin-top: 16px;
   }
+  .hero-caps {
+    position: relative;
+    z-index: 30;
+    margin-top: 40px;
+    text-align: center;
+  }
+  .caps-lede {
+    margin: 0 0 12px;
+  }
+  .hero-caps :global(.caps-drop) {
+    text-align: left;
+  }
   .hero-film {
-    margin-top: 48px;
+    margin-top: 32px;
   }
   .works {
     margin-top: 40px;

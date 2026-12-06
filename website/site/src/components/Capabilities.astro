@@ -1,6 +1,6 @@
 ---
-// What Vendetta does, by capability: a row of groups; hovering or tapping one shows its
-// capabilities and how each client does each. Data: src/data/capabilities.json.
+// What Vendetta does, by capability: the hero's row of groups; hovering or tapping one drops
+// its capabilities over the page, with how each client does each. Data: src/data/capabilities.json.
 import data from "../data/capabilities.json";
 
 type Level = "full" | "partial" | "no" | "unknown";
@@ -27,13 +27,14 @@ const label: Record<Level, string> = { full: "Yes", partial: "Partly", no: "No",
 <div class="caps" data-caps>
   <div class="caps-tabs" role="tablist" aria-label="Capabilities">
     {groups.map((g, i) => (
-      <button type="button" role="tab" id={`cap-tab-${i}`} aria-controls={`cap-panel-${i}`} aria-selected={i === 0 ? "true" : "false"} tabindex={i === 0 ? 0 : -1}>
+      <button type="button" role="tab" id={`cap-tab-${i}`} aria-controls={`cap-panel-${i}`} aria-selected="false" tabindex={i === 0 ? 0 : -1}>
         {g.name}<span class="n">{g.capabilities.length}</span>
       </button>
     ))}
   </div>
+  <div class="caps-drop" hidden>
   {groups.map((g, i) => (
-    <div class="caps-panel" role="tabpanel" id={`cap-panel-${i}`} aria-labelledby={`cap-tab-${i}`} hidden={i !== 0}>
+    <div class="caps-panel" role="tabpanel" id={`cap-panel-${i}`} aria-labelledby={`cap-tab-${i}`} hidden>
       <div class="caps-head" aria-hidden="true">
         <span></span>
         {clients.map(([, name]) => <span>{name}</span>)}
@@ -55,6 +56,7 @@ const label: Record<Level, string> = { full: "Yes", partial: "Partly", no: "No",
       ))}
     </div>
   ))}
+  </div>
 </div>
 
 <script>
@@ -63,47 +65,72 @@ const label: Record<Level, string> = { full: "Yes", partial: "Partly", no: "No",
   for (const root of document.querySelectorAll<HTMLElement>("[data-caps]")) {
     const tabs = [...root.querySelectorAll<HTMLButtonElement>("[role=tab]")];
     const panels = [...root.querySelectorAll<HTMLElement>("[role=tabpanel]")];
+    const drop = root.querySelector<HTMLElement>(".caps-drop")!;
+    let open = -1;
     const pick = (i: number, focus = false) => {
+      open = i;
       tabs.forEach((t, k) => {
         t.setAttribute("aria-selected", String(k === i));
-        t.tabIndex = k === i ? 0 : -1;
+        t.tabIndex = k === i || (i < 0 && k === 0) ? 0 : -1;
       });
       panels.forEach((p, k) => (p.hidden = k !== i));
-      if (focus) tabs[i].focus();
+      drop.hidden = i < 0;
+      if (i >= 0) drop.scrollTop = 0;
+      if (focus && i >= 0) tabs[i].focus();
     };
-    let hover: number | undefined;
+    let hover: number | undefined, leave: number | undefined;
+    const fine = matchMedia("(hover: hover) and (pointer: fine)").matches;
     tabs.forEach((t, i) => {
-      t.addEventListener("click", () => pick(i));
+      t.addEventListener("click", () => pick(open === i && !fine ? -1 : i));
       t.addEventListener("mouseenter", () => {
         clearTimeout(hover);
-        hover = window.setTimeout(() => pick(i), 120);
+        hover = window.setTimeout(() => pick(i), open < 0 ? 60 : 140);
       });
       t.addEventListener("mouseleave", () => clearTimeout(hover));
       t.addEventListener("keydown", (e) => {
         const d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
         if (d) {
           e.preventDefault();
-          pick((i + d + tabs.length) % tabs.length, true);
+          pick((Math.max(open, i) + d + tabs.length) % tabs.length, true);
         }
       });
     });
+    if (fine) {
+      root.addEventListener("mouseleave", () => (leave = window.setTimeout(() => pick(-1), 350)));
+      root.addEventListener("mouseenter", () => clearTimeout(leave));
+    }
+    document.addEventListener("keydown", (e) => e.key === "Escape" && pick(-1));
+    document.addEventListener("click", (e) => { if (!root.contains(e.target as Node)) pick(-1); });
   }
 </script>
 
 <style>
   .caps {
     --cols: minmax(0, 1.5fr) repeat(6, minmax(0, 1fr));
-    border: 1px solid var(--color-rule);
-    border-radius: var(--radius-card);
-    overflow: hidden;
+    position: relative;
+    z-index: 20;
   }
   .caps-tabs {
     display: flex;
-    gap: 4px;
-    padding: 8px;
-    overflow-x: auto;
-    scrollbar-width: none;
-    border-bottom: 1px solid var(--color-rule);
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 6px;
+  }
+  .caps-drop {
+    position: absolute;
+    top: calc(100% + 10px);
+    left: 0;
+    right: 0;
+    max-height: min(70vh, 640px);
+    overflow: auto;
+    overscroll-behavior: contain;
+    background: var(--color-paper);
+    border: 1px solid var(--color-rule-2);
+    border-radius: var(--radius-card);
+    box-shadow: 0 24px 60px -12px rgb(0 0 0 / 0.35);
+  }
+  .caps-drop[hidden] {
+    display: none;
   }
   .caps-tabs::-webkit-scrollbar {
     display: none;
@@ -115,9 +142,9 @@ const label: Record<Level, string> = { full: "Yes", partial: "Partly", no: "No",
     gap: 8px;
     min-height: 40px;
     padding: 0 14px;
-    border: 0;
-    border-radius: 8px;
-    background: none;
+    border: 1px solid var(--color-rule);
+    border-radius: 999px;
+    background: var(--color-paper);
     color: var(--color-ink-2);
     font: inherit;
     font-size: var(--s-ui);
@@ -144,6 +171,8 @@ const label: Record<Level, string> = { full: "Yes", partial: "Partly", no: "No",
   .caps-head {
     position: sticky;
     top: 0;
+    z-index: 1;
+    background: var(--color-paper);
     font-size: var(--s-small);
     color: var(--color-muted);
     border-bottom: 1px solid var(--color-rule);
@@ -208,6 +237,17 @@ const label: Record<Level, string> = { full: "Yes", partial: "Partly", no: "No",
     overflow-wrap: anywhere;
   }
   @media (max-width: 860px) {
+    .caps-tabs {
+      flex-wrap: nowrap;
+      justify-content: flex-start;
+      overflow-x: auto;
+      scrollbar-width: none;
+      margin: 0 calc(-1 * var(--s-gutter, 16px));
+      padding: 0 var(--s-gutter, 16px);
+    }
+    .caps-tabs::-webkit-scrollbar {
+      display: none;
+    }
     .caps-head {
       display: none;
     }
