@@ -35,9 +35,10 @@ pub fn run(plugin: &'static dyn Plugin) -> ExitCode {
         Some("install") => std::env::current_exe()
             .map_err(Into::into)
             .and_then(|executable| plugin.install(&executable)),
+        Some("uninstall") => plugin.uninstall(),
         Some("declare") => declare(plugin).map(|json| println!("{json}")),
         Some(other) => Err(anyhow::anyhow!(
-            "Unknown command {other}: run with no argument as a plugin, or hook, install, declare"
+            "Unknown command {other}: run with no argument as a plugin, or hook, install, uninstall, declare"
         )),
     };
     match result {
