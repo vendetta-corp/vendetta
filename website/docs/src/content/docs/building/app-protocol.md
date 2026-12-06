@@ -62,7 +62,7 @@ transcribe voice, which [voice marks](#voice-in-marks) need, and `voice_max_seco
 the most voice one send carries, a voice note or all of a marked send's clips
 together; clients stop recording there and send; `web_push_key`, while
 [Web Push](#web-push) is on; `admin`: this device's person is the admin, whose devices
-manage [people](#people); `voice_conversation`: a [voice call](#voice-conversation) can start), `harnesses` (below), `groups`, `topics`, each chat's
+manage [people](#people); `voice_conversation`: a [voice call](#voice-conversation) can start; `worker_outdated`: the admin's devices only, while the worker still runs a binary an install has since replaced, checked every 10 s: clients show a banner on every screen asking to restart it), `harnesses` (below), `groups`, `topics`, each chat's
 20 newest `messages`, `older`, `root_read`, `queues`, `progress` (each chat's [Progress](#progress),
 absent when none has one), `workers` (below), and `home` (the [Home Screen pins](#home-screen-pins),
 absent when there are none); `welcome` carries the same `epoch`,

@@ -440,6 +440,8 @@ export class AppStore {
   /** A voice call, where the server offers them (`features.voice_conversation`): voice mode then starts one. */
   voiceCall?: VoiceCall;
   voiceConversation = false;
+  /** `features.worker_outdated`: the worker still runs a binary an install replaced, so the chats ask for a restart. */
+  workerOutdated = false;
   /** The transport kinds a call offers, most preferred first; tests replace them. */
   voiceTransports: TransportModule[] = [elevenLabs()];
   /** Command mode: an open line to the Master on this device, since when, and the agent open beside it by chat and conversation hash. */
@@ -1335,6 +1337,7 @@ export class AppStore {
       }
       if (event.type === "upload_status") this.videoUploads.status(event as unknown as Wire.UploadStatus);
       if (event.type === "snapshot" || event.type === "welcome") this.voiceConversation = (event.features as Wire.Features | undefined)?.voice_conversation === true;
+      if (event.type === "snapshot" || event.type === "welcome" || event.type === "features") this.workerOutdated = (event.features as Wire.Features | undefined)?.worker_outdated === true;
       if (event.type === "voice_started") {
         const started = event as unknown as Wire.VoiceCallStarted;
         this.settle(started.request, started.ok ? { kind: "done", value: started } : { kind: "failed", message: started.message ?? "Vendetta didn't start the conversation." });

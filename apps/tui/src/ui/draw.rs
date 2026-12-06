@@ -599,6 +599,7 @@ impl App {
                 u16::from(
                     !self.error.is_empty()
                         || self.worker_error.is_some()
+                        || self.worker_outdated
                         || self.config.layout.error.is_some(),
                 )
             } else {
@@ -651,13 +652,23 @@ impl App {
             header.push(Span::styled(format!("{count}  "), MUTED));
         }
         frame.render_widget(Paragraph::new(Line::from(header)), layout[0]);
-        let problem = self.worker_error.clone().or_else(|| {
-            self.config
-                .layout
-                .error
-                .as_ref()
-                .map(|error| format!("{error}; using the default layout"))
-        });
+        let problem = self
+            .worker_error
+            .clone()
+            .or_else(|| {
+                self.worker_outdated.then(|| {
+                    "Restart the worker: it runs the old build \
+                     (systemctl --user restart vendetta-notify)"
+                        .to_owned()
+                })
+            })
+            .or_else(|| {
+                self.config
+                    .layout
+                    .error
+                    .as_ref()
+                    .map(|error| format!("{error}; using the default layout"))
+            });
         if let Some(error) = problem.as_deref()
             && layout[0].height > 1
         {

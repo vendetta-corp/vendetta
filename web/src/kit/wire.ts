@@ -1590,6 +1590,11 @@ export interface Features {
 	 * brain. Only the admin's devices get it.
 	 */
 	voice_conversation?: boolean;
+	/**
+	 * The worker still runs a binary an install has since replaced: clients
+	 * show a banner asking the owner to restart it. The admin's devices only.
+	 */
+	worker_outdated?: boolean;
 }
 
 /** `voice_start`: opens a voice call; one at a time per owner. */

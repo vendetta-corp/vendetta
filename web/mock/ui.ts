@@ -7,9 +7,9 @@
 // `item`, and its `choice`, as the worker looks it up.
 
 import { type J, sockets } from "./base";
-import { emitted, out } from "./engine";
+import { emit, emitted, out } from "./engine";
 import { overview } from "./agents";
-import { connections, topics } from "./world";
+import { connections, features, topics } from "./world";
 import { diffAction, diffContributions, diffHooks, diffPage, diffRoute, resetDiff } from "./diff";
 import { forgesAction, forgesContributions, forgesPage, forgesRoute, resetForges } from "./forges";
 import { resetSecrets, secretsAct, secretsHooks, secretsPage, secretsRoute, settingsContributions } from "./secrets";
@@ -441,7 +441,13 @@ export function uiRoute(url: URL): Response | undefined {
   if (dashboard) uiWorld.dashboard = dashboard !== "off";
   if (url.searchParams.has("extra")) uiWorld.extra = { required: url.searchParams.has("required") };
   const replaced = url.searchParams.get("replaced");
-  if (replaced) uiWorld.replaced = replaced === "1";
+  if (replaced) {
+    // The Overview's notice and the banner every screen shows, as the dashboard and the app plugin send them.
+    uiWorld.replaced = replaced === "1";
+    if (uiWorld.replaced) features.worker_outdated = true;
+    else delete features.worker_outdated;
+    emit({ type: "features", features });
+  }
   worldChanged();
   return new Response("ok");
 }
