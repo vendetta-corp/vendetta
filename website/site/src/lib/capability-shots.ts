@@ -163,7 +163,29 @@ export const priority: [string, string[]][] = [
   ["Machines, plugins, and keys", ["Sandbox projects", "Fleet of workers", "VM sandboxes", "VM hosts", "Sandboxes on SSH hosts", "Install plugins", "Your own plugins", "Plugin pages and menu items", "Keyboard navigation", "Pair devices", "Settings", "Simple and Advanced", "Resources page"]],
 ];
 
-export const ordered = <G extends { name: string; capabilities: { name: string }[] }>(groups: G[]): G[] =>
+/** The short list the section opens on: groups of its own, each capability shown on the app named. */
+export const main: [string, string, [string, string][]][] = [
+  ["Answer from anywhere", "Questions, approvals, and finished replies reach your phone, browser, or terminal.", [
+    ["Answer an agent's question", "ios"], ["Approve or deny a permission request", "web"], ["Voice mode", "ios"], ["Alerts", "ios"],
+  ]],
+  ["Every agent at a glance", "All your agents by project, and what each one is doing now.", [
+    ["See every agent by project", "tui"], ["Find agents that need you", "web"], ["Working line", "ios"], ["See the agent's terminal", "web"],
+  ]],
+  ["Run a team", "Start agents, put managers over them, and schedule work for later.", [
+    ["Start a new agent", "web"], ["See teams under their manager", "web"], ["Talk to the Master", "web"], ["Create and edit schedules", "web"],
+  ]],
+  ["Review their work", "Diffs and issues, and marks on the photos and videos agents send.", [
+    ["Comment on code", "web"], ["Issues and pull requests", "web"], ["Mark up an agent's photo", "ios"], ["Mark frames and segments of a video", "ios"],
+  ]],
+  ["Pages and apps", "Pages agents make for you to tap and fill in, and apps from a marketplace.", [
+    ["Interactive pages in a chat", "web"], ["Browse the marketplace", "web"],
+  ]],
+  ["Secrets, people, machines", "Approve each use of a password, share projects, run agents in sandboxes.", [
+    ["Approve a secret request", "web"], ["Share a project", "ios"], ["Sandbox projects", "web"], ["Fleet of workers", "web"],
+  ]],
+];
+
+export const ordered =<G extends { name: string; capabilities: { name: string }[] }>(groups: G[]): G[] =>
   priority
     .map(([name, lead]) => {
       const g = groups.find((x) => x.name === name);
