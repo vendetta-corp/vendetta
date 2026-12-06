@@ -61,7 +61,12 @@ Read with people.md, which points here. File notes for sandboxes (`src/people/sa
   ARGV`): the runtime's attach run again whenever the sandbox runs again, a placeholder
   meanwhile; it never ends on its own, so a session it is the only pane of, and the
   owner's client, survive a stop (tmux's `detach-on-destroy`). Its argv keeps the attach's
-  arguments, by which `route.rs` finds it.
+  arguments, by which `route.rs` finds it. Every 2 s it checks for an install that replaced
+  its binary and execs the installed one in place (same pid, pty, argv), handing over the
+  running attach, its child still, or the placeholder (`VENDETTA_ATTACH_PANE_CHILD`); a
+  failed exec keeps the old image. `stale_panes` finds the panes of this state directory
+  still on a replaced binary (builds before this, `machine attach-pane` too) for `notify
+  status`. Test: `tests/attach_pane_install.py`.
 - `src/people/sandboxes/updates.rs`: moving every sandbox onto this install's image, the
   one entry point for it: `vendetta sandbox update-all` (the worker's `sandboxes_update_all`,
   a `sandboxes_update` job running `update-all --run`). Whatever updates a worker (the

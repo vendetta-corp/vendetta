@@ -408,7 +408,8 @@ Claude proxy socket: never another's, a worker's socket, or your files.
   a sandbox badge, and a stopped or unreachable sandbox's agents show that state, dimmed.
 - The pane that shows a sandbox's tmux outlives the sandbox: when it stops, is updated, or
   its SSH host goes away, the pane says so and attaches again once the sandbox runs, so its
-  session and your client stay. `q` closes it.
+  session and your client stay. `q` closes it. After an install it runs the new binary
+  within seconds, still attached.
 - A schedule in a sandbox project starts a new agent in the sandbox, or with `--reuse`
   prompts the conversation its first run started there, resumed once exited and replaced
   only once the sandbox no longer has it. An exact `--session-id` is the host's only.
