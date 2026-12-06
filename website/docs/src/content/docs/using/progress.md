@@ -43,7 +43,7 @@ It shows:
 | omp | Its own todo tool |
 | Any agent | `vendetta agent plan set`, which an agent runs to keep a plan of its own when its provider has no todo tool |
 
-A plan lasts while the agent's process runs that conversation. In Telegram and Discord, `/todo` in the agent's topic prints it.
+A plan lasts while the agent's process runs that conversation. In Telegram and Discord, `/progress` in the agent's topic prints it.
 
 ## What the chat shows of a turn
 
