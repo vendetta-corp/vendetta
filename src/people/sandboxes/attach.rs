@@ -3,19 +3,30 @@
 //! stopped or is being updated, its host rebooted, SSH dropped) it stays as a
 //! placeholder saying so and attaches again once the sandbox runs. The pane
 //! never ends on its own, so a session it is the only pane of, and the
-//! client watching it, stay; `q` closes it.
+//! client watching it, stay; `q` closes it. When an install replaces the
+//! binary it runs, it execs the installed one in place, same pid, terminal,
+//! and argv, handing over the attach still running.
 
 use anyhow::{Context, Result};
 use serde_json::json;
 use std::{
     io::Write,
-    os::fd::AsRawFd,
+    os::{fd::AsRawFd, unix::process::CommandExt},
+    path::{Path, PathBuf},
     process::Command,
     time::{Duration, Instant},
 };
 
 /// How long the attach must have run to count as attached, not refused.
 const SETTLED: Duration = Duration::from_secs(3);
+
+/// What a pane execs into the installed binary with: `PID:MS`, the attach
+/// still running and how long it has, or `WAITING`, the placeholder.
+const HANDOFF_ENV: &str = "VENDETTA_ATTACH_PANE_CHILD";
+const WAITING: &str = "waiting";
+
+/// How often a pane looks for an install that replaced its binary.
+const CHECK: Duration = Duration::from_secs(2);
 
 /// The sandbox's state as the worker lists it; `None` once it is gone.
 fn state(name: &str) -> Option<String> {
@@ -101,12 +112,93 @@ impl Drop for Keys {
     }
 }
 
+/// The runtime's attach, as this process's child.
+struct Attach {
+    pid: libc::pid_t,
+    started: Instant,
+}
+
+impl Attach {
+    fn spawn(program: &str, arguments: &[String]) -> Option<Self> {
+        let child = Command::new(program)
+            .args(arguments)
+            .env_remove(HANDOFF_ENV)
+            .spawn()
+            .ok()?;
+        Some(Self {
+            pid: child.id() as libc::pid_t,
+            started: Instant::now(),
+        })
+    }
+
+    /// `PID:MS`, as `reexec` writes it.
+    fn parse(value: &str) -> Option<Self> {
+        let (pid, ran) = value.split_once(':')?;
+        let ran = Duration::from_millis(ran.parse().ok()?);
+        Some(Self {
+            pid: pid.parse().ok()?,
+            started: Instant::now().checked_sub(ran).unwrap_or_else(Instant::now),
+        })
+    }
+
+    /// Whether it ended (or is no child of ours), reaping it.
+    fn ended(&self) -> bool {
+        let mut status = 0;
+        // SAFETY: waits on our own child without blocking.
+        unsafe { libc::waitpid(self.pid, &mut status, libc::WNOHANG) != 0 }
+    }
+}
+
+/// The installed binary, once an install has replaced the one this runs.
+fn installed() -> Option<PathBuf> {
+    crate::worker::notifications::replaced_binary(std::process::id()).filter(|path| path.is_file())
+}
+
+/// Execs the installed binary with this process's argv, handing it `attach`;
+/// returns only when it could not.
+fn reexec(installed: &Path, attach: Option<&Attach>) -> std::io::Error {
+    let mut arguments = std::env::args_os();
+    let mut command = Command::new(installed);
+    if let Some(first) = arguments.next() {
+        command.arg0(first);
+    }
+    command.args(arguments);
+    match attach {
+        Some(attach) => command.env(
+            HANDOFF_ENV,
+            format!("{}:{}", attach.pid, attach.started.elapsed().as_millis()),
+        ),
+        None => command.env(HANDOFF_ENV, WAITING),
+    };
+    command.exec()
+}
+
 /// Runs `argv` again whenever it ends, while the sandbox is listed.
 pub fn run(name: &str, argv: &[String]) -> Result<()> {
     let (program, arguments) = argv.split_first().context("No attach command")?;
+    // Once an exec failed, this image stays: it tries no more.
+    let mut replaceable = true;
+    // What the image before this one handed over, if any.
+    let handoff = std::env::var(HANDOFF_ENV).ok();
+    let mut waiting = handoff.as_deref() == Some(WAITING);
+    let mut attach = handoff.as_deref().and_then(Attach::parse);
     loop {
-        let started = Instant::now();
-        let _ = Command::new(program).args(arguments).status();
+        let attach_now = if std::mem::take(&mut waiting) {
+            None
+        } else {
+            attach.take().or_else(|| Attach::spawn(program, arguments))
+        };
+        let started = attach_now.as_ref().map_or_else(Instant::now, |a| a.started);
+        if let Some(running) = &attach_now {
+            while !running.ended() {
+                if replaceable && let Some(path) = installed() {
+                    let error = reexec(&path, Some(running));
+                    eprintln!("Running the installed {}: {error}", path.display());
+                    replaceable = false;
+                }
+                std::thread::sleep(CHECK);
+            }
+        }
         let quick = started.elapsed() < SETTLED;
         // Waits until the sandbox runs, saying why, or the owner closes it.
         let mut said = None;
@@ -132,11 +224,54 @@ pub fn run(name: &str, argv: &[String]) -> Result<()> {
                 said = Some(line);
             }
             first = false;
-            if keys.key(Duration::from_secs(2)) == Some(b'q') {
+            if keys.key(CHECK) == Some(b'q') {
                 return Ok(());
+            }
+            if replaceable && let Some(path) = installed() {
+                // The terminal as it was: the next image sets its own mode.
+                drop(keys);
+                let error = reexec(&path, None);
+                eprintln!("Running the installed {}: {error}", path.display());
+                replaceable = false;
+                break;
             }
         }
     }
+}
+
+/// Attach panes of this state directory, any build's (`machine attach-pane`
+/// before the rename), that still run a binary an install has replaced: a
+/// build from before panes exec the installed one. Each pid with its path.
+pub(crate) fn stale_panes() -> Vec<(u32, PathBuf)> {
+    let state = vendetta_protocol::state_directory();
+    let mut found: Vec<(u32, PathBuf)> = vendetta_protocol::process::table()
+        .into_keys()
+        .filter(|pid| {
+            vendetta_protocol::process::command_line(*pid).is_some_and(|line| {
+                let words: Vec<&[u8]> = line.split(|byte| *byte == 0).collect();
+                is_attach_pane(&words)
+            })
+        })
+        .filter(|pid| {
+            vendetta_protocol::process::environment(*pid)
+                .and_then(|environment| vendetta_protocol::state_directory_of(&environment))
+                .is_some_and(|dir| dir == state)
+        })
+        .filter_map(|pid| {
+            crate::worker::notifications::replaced_binary(pid).map(|path| (pid, path))
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+/// Whether a command line is an attach pane's: `vendetta sandbox attach-pane`,
+/// or `machine` as builds before the rename named it.
+fn is_attach_pane(words: &[&[u8]]) -> bool {
+    matches!(
+        words.get(1..3),
+        Some([b"sandbox" | b"machine", b"attach-pane"])
+    )
 }
 
 #[cfg(test)]
@@ -151,5 +286,37 @@ mod tests {
         );
         assert!(sentence("shop", Some("updating")).contains("being updated"));
         assert!(sentence("shop", Some("unreachable")).contains("cannot be reached"));
+    }
+
+    #[test]
+    fn attach_panes_of_either_name_are_found() {
+        let pane = |words: &[&str]| {
+            let words: Vec<&[u8]> = words.iter().map(|word| word.as_bytes()).collect();
+            is_attach_pane(&words)
+        };
+        assert!(pane(&[
+            "/bin/vendetta",
+            "sandbox",
+            "attach-pane",
+            "shop",
+            "--"
+        ]));
+        assert!(pane(&[
+            "/bin/vendetta",
+            "machine",
+            "attach-pane",
+            "shop",
+            "--"
+        ]));
+        assert!(!pane(&["/bin/vendetta", "sandbox", "attach", "shop"]));
+        assert!(!pane(&["/bin/vendetta", "notify", "run"]));
+    }
+
+    #[test]
+    fn a_handed_over_attach_keeps_its_age() {
+        let attach = Attach::parse("4242:5000").unwrap();
+        assert!(Attach::parse("4242").is_none());
+        assert_eq!(attach.pid, 4242);
+        assert!(attach.started.elapsed() >= Duration::from_secs(5));
     }
 }

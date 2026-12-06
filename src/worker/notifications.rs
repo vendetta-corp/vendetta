@@ -424,6 +424,19 @@ fn status(paths: &Paths) -> Result<()> {
                 installed.display()
             );
         }
+        let stale = crate::people::sandboxes::attach::stale_panes();
+        if !stale.is_empty() {
+            let pids: Vec<String> = stale.iter().map(|(pid, _)| pid.to_string()).collect();
+            println!(
+                "{} sandbox attach pane{} (PID {}) run{} a vendetta an install has since \
+                 replaced, from a build that cannot run the installed one in place: close \
+                 each pane and open its sandbox again",
+                stale.len(),
+                if stale.len() == 1 { "" } else { "s" },
+                pids.join(", "),
+                if stale.len() == 1 { "s" } else { "" },
+            );
+        }
         if state.plugins.values().any(|health| health == "unavailable") {
             println!(
                 "A plugin that stays unavailable logs why: see {}, or under a service \
