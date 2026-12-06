@@ -3,7 +3,7 @@ title: Licence
 description: Vendetta is licensed under the GNU Affero General Public License version 3, with a commercial licence available from the author.
 ---
 
-This page says what Vendetta's licence lets you do, for anyone who runs it, changes it, or wants to offer it to others. It summarises; the `LICENSE` file in the repository is the text that binds.
+What Vendetta's licence lets you do, in plain words. It is not legal advice; where this page and the `LICENSE` file differ, the file is right.
 
 ## The licence
 
@@ -36,7 +36,3 @@ If you want to offer a modified Vendetta without publishing your changes, that i
 ## No warranty
 
 The licence provides the software as it is, with no warranty, to the extent the law allows.
-
-## What this page is not
-
-It is a summary in plain words, not legal advice, and it changes nothing in the licence. Where the two differ, the `LICENSE` file is right.

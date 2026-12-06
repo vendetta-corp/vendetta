@@ -55,7 +55,7 @@ The command is `vendetta`, or `vt` for short.
 | --- | --- |
 | You cycle through panes looking for the agent that stopped to ask something. | One key shows every agent's state, and one more jumps to it. |
 | An agent sits on a question for an hour because you stepped away. | The question reaches your phone as buttons, and your answer goes to that exact process. |
-| Agents start other agents, and you lose track of what came from where. | The overview draws each project as a frame, with a line from every agent to the ones it launched. |
+| Agents start other agents, and you lose track of what came from where. | Each manager's team shows beneath it, and every card names its manager. |
 | Resuming means digging up session IDs and the right directory. | Ended conversations stay listed, and Enter restores the exact one in a new pane. |
 | Cron pipes prompts into panes and hopes. | Schedules record every run, and a failed or uncertain one stops until you check it. |
 
@@ -63,14 +63,14 @@ The command is `vendetta`, or `vt` for short.
 
 | Provider | Live state from | Replies in chat | Questions as buttons | Start and resume |
 | --- | --- | --- | --- | --- |
-| [Claude Code](https://code.claude.com) 2.1.296+ | Native Mod | From its transcript | Yes | Yes |
+| [Claude Code](https://code.claude.com) 2.1.326+ | Native Mod | From its transcript | Yes | Yes |
 | [Codex](https://github.com/openai/codex) | Hooks, or its rollout files | From its transcript | No | Yes |
 | [omp](https://omp.sh) | Extension | From its transcript | Yes | Yes |
 | [OpenCode](https://opencode.ai) | Plugin | Terminal snapshot | Yes | Yes |
 | [Gemini CLI](https://github.com/google-gemini/gemini-cli) | Hooks | Terminal snapshot | No | Listed when you start it |
 
 Each is a harness plugin that ships with Vendetta. Another agent program is one more
-plugin: [Writing a harness](https://docs.vendetta.sh/running/plugins/#writing-a-harness).
+plugin: [Writing a harness](https://docs.vendetta.sh/building/plugin-reference/#writing-a-harness).
 
 ## What you get
 
@@ -249,8 +249,7 @@ from your desk, and you want it all on your own host.
 
 - **A coding agent.** It brings none of its own. You bring the providers and their logins.
 - **A hosted service.** There is no account or cloud. What leaves your host is what you
-  turn on: a messaging bot, a transcription provider, a push service. A hosted version is
-  planned; today you run it yourself.
+  turn on: a messaging bot, a transcription provider, a push service.
 - **A sandbox for every agent.** Agents on your host run as you, unsandboxed; a sandbox
   project's agents run in its sandbox. See [Safety](#safety).
 - **A replacement for your agents' UIs.** Their terminals stay as they are.
@@ -260,9 +259,9 @@ from your desk, and you want it all on your own host.
 You need Linux or macOS and a [Rust toolchain](https://rustup.rs). tmux is optional, and
 the Linux build needs a few [development libraries](https://docs.vendetta.sh/start/install/).
 
+A public download and install script are coming soon. From a checkout of the repository:
+
 ```sh
-git clone https://github.com/vendetta-sh/vendetta.git
-cd vendetta
 bash install.sh
 vendetta notify start   # the worker everything talks to
 ```
@@ -284,10 +283,11 @@ public_url = "wss://workstation.your-tailnet.ts.net:8743/v1"
 ```
 
 ```sh
-vendetta notify stop && vendetta notify start
 tailscale serve --bg --https=8743 http://127.0.0.1:8743
 vendetta app pair
 ```
+
+Saving the config starts the app plugin; the worker applies changes by itself.
 
 Scan the QR code in the iPhone app, or open `https://workstation.your-tailnet.ts.net:8743/`
 and enter the server and code. The iPhone app is on TestFlight:
@@ -326,25 +326,12 @@ and enter the server and code. The iPhone app is on TestFlight:
 
 ## Safety
 
-- **Approvals are yours alone.** A Claude Code session's permission dialog shows Allow
-  once and Deny in the iPhone and web apps, and you answer it there or at the terminal.
-  Claude's own prompts, such as its model switch after a flagged message, come there
-  as a question card. Telegram, Discord, agents, the Master, and schedules never
-  answer either.
-- **Agents Vendetta starts ask for approval.** Each provider uses its own approval
-  mode, and Codex's sandbox stays on. Agents in a [sandbox](https://docs.vendetta.sh/running/sandboxes/) run without
-  prompts, inside it. To run host agents without asking (YOLO), set
-  [their arguments](https://docs.vendetta.sh/using/agents/#launch-arguments). Agents you start by hand keep
-  their own settings.
-- **Nothing uncertain is repeated.** If a prompt, launch, or deletion may or may not have
-  happened, Vendetta says so and leaves it. A failed schedule stays stopped until you check.
-- **Input goes to one exact process.** Each is pinned and revalidated, so a stale button
-  can't reach a replacement agent. Terminal output is treated as untrusted.
-- **Nothing listens on the network by default.** The app port is on loopback until you
-  publish it, every connection needs a paired device, and only the owner you configure
-  can talk to the bots. Bot chats are not end-to-end encrypted.
-- **History holds no conversations.** Journals keep states and metadata, never prompts,
-  messages, or tool arguments.
+Only you answer approvals: at the terminal, or for Claude Code in the iPhone and web
+apps; bots, agents, the Master, and schedules never do. Agents Vendetta starts on your
+host ask before they run commands, and a sandbox project's agents run inside its
+sandbox. Input goes to one exact process, nothing uncertain is repeated, nothing listens
+on the network until you publish it, and history holds no conversations.
+[Security](https://docs.vendetta.sh/running/security/) has the details.
 
 ## Documentation
 
@@ -391,8 +378,7 @@ the turn, and a refused message is never replayed later.
 ## Contributing
 
 [CONTRIBUTING.md](CONTRIBUTING.md) has the checks, and [AGENTS.md](AGENTS.md) the map and
-the rules every change keeps. Report a bug or ask a question in the
-[issues](https://github.com/vendetta-sh/vendetta/issues).
+the rules every change keeps.
 
 ## License
 

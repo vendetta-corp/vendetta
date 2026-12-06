@@ -212,7 +212,10 @@ test("a strip appearing or going keeps what the reader sees in place when scroll
   await expect(card.locator("iframe")).toBeAttached();
   await expect(card.locator(".page-frame__loading")).toHaveCount(0);
   const scroller = page.locator(".chat__scroll");
-  await scroller.evaluate((el) => (el.scrollTop = el.scrollHeight / 2));
+  // Halfway through what scrolls, not the content: the chat is short, and half its
+  // height leaves the reader at the end, which follows the end as the strip goes.
+  await scroller.evaluate((el) => (el.scrollTop = (el.scrollHeight - el.clientHeight) / 2));
+  expect(await scroller.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeGreaterThan(200);
   const paragraph = page.locator(".md p", { hasText: "Paragraph 15:" });
   // Late content (the page card, fonts, replies to requests sent on connecting) settles first:
   // measure once the paragraph has stayed put for half a second, not one poll's tick.

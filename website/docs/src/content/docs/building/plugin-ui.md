@@ -3,11 +3,9 @@ title: Plugin UI
 description: The slots, pages, and node kinds a plugin publishes, and what the web client, the iPhone app, and the chooser draw for each.
 ---
 
-This page is for plugin authors who want a button or a page in the apps. It lists what a plugin can publish and how each client draws it.
-
 A plugin publishes UI as data. The apps draw it with their own pieces, and none of the plugin's code, HTML, or script reaches a device. Every kind is drawable without a browser: layouts are rows, columns, and pages; colours are tones; text is plain.
 
-[Write a plugin](/building/write-a-plugin/) publishes a first page. The methods are in [Plugin protocol](/building/protocol/#plugin-ui), and the frames the apps receive are in [App protocol](/building/app-protocol/#plugin-ui).
+[Write a plugin](/building/write-a-plugin/) publishes a first page. The methods are in [Control protocol](/building/protocol/#plugin-ui), and the frames the apps receive are in [App protocol](/building/app-protocol/#plugin-ui).
 
 ## How it flows
 
@@ -49,8 +47,10 @@ A :term[slot] is a place that takes contributions. An app skips a contribution f
 | Field | Meaning |
 | --- | --- |
 | `id`, `slot`, `label` | Required. `id` and `slot` are lowercase words; `label` is one line of up to 64 characters. |
-| `icon` | `{symbol}`: a provider's symbol, or `grid`, `plus`, `team`, `list`, `bell`. Any other draws as `box`. |
+| `icon` | `{symbol}`: a provider's symbol, or `grid`, `plus`, `team`, `list`, `bell`, `check`, `image`, `table`, `form`, `chart`, `cards`, `calendar`, `columns`, `utensils`, `calculator`. Any other draws as `box`. |
 | `badge` | A count the plugin keeps current. |
+| `status` | `nav` only. `{text, tone?}`, at most 12 characters, drawn where the count goes; `ask` or `alarm` adds a dot. Drawn instead of `badge`. |
+| `key` | `nav` only. The letter the page's keyboard shortcut asks for; the worker gives another of the label's when that one is taken. |
 | `home` | `nav` only. The desktop's main area shows this page when no chat is open. The first such contribution wins. |
 | `modes` | `simple`, `advanced`; both when absent. |
 | `order` | Sorts within a slot, then by id. |
@@ -73,7 +73,7 @@ A :term[slot] is a place that takes contributions. An app skips a contribution f
 
 A `draft` fills the first message of New agent. `forward` lists the live agents to pick from, then opens the one picked with the draft in its composer. The app follows both itself.
 
-A `row` may carry `actions`, `[{label, icon?, on}]`: its own menu, a trailing ⋯ in the iPhone and web apps, a long press on iOS too, and <kbd>a</kbd> or a right-click in the chooser.
+A `row` may carry `actions`, `[{label, icon?, on, aria?}]`: its own menu, a trailing ⋯ in the iPhone and web apps, a long press on iOS too, and <kbd>a</kbd> or a right-click in the chooser.
 
 A `settings` contribution opens a settings page: a `header` and `section`s of `toggle_row`s (a switch with `on`, or a plain row with `status`), `button`s, notes, and read-only `list`s. `locked: true` draws a switch disabled with its `status` saying why, and `ask` is asked before a switch flips or an action runs.
 
@@ -98,6 +98,7 @@ Every node has a `kind`. A layout has `children`, a list of keys. Any node may a
 | `label` | Its accessible name |
 | `show` | `wide` or `narrow`: draw it only at that width |
 | `facets`, `search` | What the page's filter and query match it on |
+| `only` | `{FACET: [values]}`: the node passes only while the filter picks one of those values for each such facet |
 | `required` | An app that can't draw this node shows "Update the app to see this page" in place of the page |
 
 ### Limits
@@ -117,12 +118,12 @@ The worker checks these, that every key in `children`, `footer`, and `trailing` 
 
 | Kind | Fields | Draws |
 | --- | --- | --- |
-| `stack` | `axis` (`column`, `row`), `style` (`strip` for a footer bar) | Children in order |
+| `stack` | `axis` (`column`, `row`), `style` (`strip` for a footer bar; `media` for a `page_preview` beside the rest) | Children in order |
 | `lanes` | `open` (a lane's key), `animate: "move"` | `lane` children side by side when wide; when narrow, one lane at a time under tabs with counts |
-| `lane` | `id`, `title`, `tab_title?`, `tab_count?`, `state`, `tone?`, `count`, `empty`, `footer?` | A titled column |
+| `lane` | `id`, `title`, `tab_title?`, `tab_count?` (`false`: no count on its narrow tab), `state` (`question`, `running`, `idle`, `exited`), `tone?`, `count` (`visible`, `none`), `empty`, `footer?` | A titled column |
 | `list` | `title?`, `empty?`, `style?` (`notices`) | Rows. Nothing when empty and no `empty` text is set |
 | `grid` | `min_width`, in characters | Cells, in fewer columns when narrow |
-| `sections`, `section` | `title` | Titled groups |
+| `sections`, `section` | `title`, `collapsed?`, `subtitle?`, `tone?`, `trailing?` (keys, such as compact `meter`s) | Titled groups; `collapsed` shows only the title line until opened on that device |
 | `tabs`, `tab` | `title` | One shown at a time |
 
 ### Elements
@@ -132,13 +133,17 @@ The worker checks these, that every key in `children`, `footer`, and `trailing` 
 | `header` | `title`, `subtitle` (wide only), `search: true` for the page's query field, `search_label?`, `trailing` (keys of buttons) |
 | `text` | `text`, `style` (`title`, `body`, `caption`, `mono`, `kicker`), `tone` |
 | `badge` | `text` or `count`, `tone` |
-| `button` | `label`, `icon`, `style` (`primary`, `secondary`, `ghost`), `on`, `confirm?` (a sentence asked first), `ask?`, `back?` |
-| `row` | `kicker?`, `title?`, `spans?`, `project?`, `tone?`, `on?` |
+| `button` | `label`, `icon`, `style` (`primary`, `secondary`, `ghost`), `on`, `confirm?` (a sentence asked first), `ask?`, `back?` (goes back to the page this one was opened from) |
+| `row` | `kicker?`, `icon?`, `title?`, `spans?`, `text?` (up to two lines under the title), `project?`, `tone?`, `on?`, `actions?`, `media?` (a `page_preview` node's key, drawn on top of a tile) |
+| `page_preview` | `page` (a page an agent wrote), `aspect?` (width over height, 0.25 to 4; a phone's when absent), `label`. Draws the page as it looks, scaled down, with no input. |
 | `notice` | `kicker`, `text`, `tone`, `project?`, `on` |
-| `filter_bar` | `facets: [{id, label, style: chips\|menu, icon?, options: [{value, label, project?, provider?}]}]` |
+| `filter_bar` | `facets: [{id, label, style: chips\|menu\|toggle, icon?, options: [{value, label, project?, provider?}]}]`; `toggle` has one option and draws a switch |
 | `empty` | `title`, `text?` |
-| `agent` | `agent`, `answers?`, `actions?` |
+| `agent` | `agent`, `answers?`, `actions?`, `team?` (keys of its members' `agent` nodes, drawn as a tree under the card) |
 | `usage` | None: the app's usage summary |
+| `meter` | `title`, `value` (0 to 1), `text?`, `caption?`, `tone?`, `style?` (`compact`) |
+| `sparkline` | `title?`, `points` (at most 240 numbers or `null`), `max?`, `style?` (`line`, `bars`), `text?`, `caption?`, `tone?` |
+| `table` | `title?`, `columns: [{label, align?, narrow?}]` (at most 8), `rows: [{cells, tone?}]` (at most 64), `empty?` |
 | `segmented` | `label`, `options: [{label, short?, count?, selected?, on?}]` |
 | `picker` | `label`, `options: [{label, spans?, selected?, on?}]` |
 | `provider`, `toggle_row` | A connection as Connections draws it; a row with a switch |
@@ -205,4 +210,5 @@ An app skips a node of a kind or route it doesn't know, with its subtree. New ki
 | `plugins/dashboard` | The Overview: `lanes`, `agent` cards, a `filter_bar`, notices, and a strip |
 | `plugins/diff` | Changes: `segmented`, `picker`, `file_tree`, diffs, threads, marks, and pages on request |
 | `plugins/github` | A `connections` provider and a `new_project` source |
+| `plugins/resources` | `meter`s, `sparkline`s, and `table`s, and a `nav` entry with a `status` |
 | `tests/plugin_ui.py` | A scripted plugin with a `chat_menu` action, run against a paired device |

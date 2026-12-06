@@ -1,0 +1,40 @@
+#!/bin/bash
+# podman for checks under tests/slot, which puts this folder first on PATH: rootless Podman gives
+# each container (and each build's RUN step) a scope of its own under the user manager's
+# user.slice, out of vendetta_tests.slice and its cap, so `run`, `create`, `container run|create`,
+# `pod create`, and `build` get --cgroup-parent in it. A remote Podman, or a command that names
+# its own cgroups, passes through as it is.
+self=$(cd "$(dirname "$0")" && pwd -P)
+real=
+IFS=: read -ra dirs <<<"$PATH"
+for dir in "${dirs[@]}"; do
+  [ -n "$dir" ] && [ "$(cd "$dir" 2>/dev/null && pwd -P)" != "$self" ] && [ -x "$dir/podman" ] && { real=$dir/podman; break; }
+done
+[ -n "$real" ] || { echo "podman: not found on PATH" >&2; exit 127; }
+slice=${VENDETTA_TEST_SLICE:-vendetta_tests.slice}
+args=("$@")
+at=-1 build= value=
+# The subcommand: the first word that is neither a global flag nor a flag's value.
+[ -z "${CONTAINER_HOST:-}" ] && for i in "${!args[@]}"; do
+  case ${args[i]} in
+    --remote | --remote=* | -r | --url | --url=* | --connection | --connection=* | -c) break ;;
+    --*=*) value= ;;
+    -*) value=1 ;;
+    run | create) at=$i; break ;;
+    build) at=$i build=1; break ;;
+    container | pod) case ${args[i + 1]:-} in run | create) at=$((i + 1)) ;; esac; break ;;
+    image | buildx) case ${args[i + 1]:-} in build) at=$((i + 1)) build=1 ;; esac; break ;;
+    *) [ -n "$value" ] || break; value= ;;
+  esac
+done
+# One that names its own cgroups keeps them.
+for arg in "${args[@]:at+1}"; do
+  case $arg in --cgroup-parent | --cgroup-parent=* | --cgroups | --cgroups=*) at=-1 ;; esac
+done
+if [ "$at" -ge 0 ]; then
+  # A build hands the runtime a systemd cgroup path, slice:prefix:name, one per build.
+  parent=$slice
+  [ -n "$build" ] && parent=$slice:vendetta-build:$$-$RANDOM
+  args=("${args[@]:0:at+1}" "--cgroup-parent=$parent" "${args[@]:at+1}")
+fi
+exec "$real" "${args[@]}"

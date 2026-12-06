@@ -220,6 +220,10 @@ pub struct Managed {
     pub prompted: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt_error: Option<String>,
+    /// Still starting when the launch returned: its first message is held,
+    /// and goes once it takes input while its process runs.
+    #[serde(default, skip_serializing_if = "off")]
+    pub prompt_held: bool,
     /// It is a manager.
     #[serde(default, skip_serializing_if = "off")]
     pub manager: bool,
@@ -228,6 +232,10 @@ pub struct Managed {
     pub briefed: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brief_error: Option<String>,
+    /// Still starting when the launch returned: its brief is held, and goes
+    /// once it takes input while its process runs.
+    #[serde(default, skip_serializing_if = "off")]
+    pub brief_held: bool,
     /// Started on another worker for a manager here: whether it joined the
     /// manager's team.
     #[serde(default, skip_serializing_if = "Option::is_none")]

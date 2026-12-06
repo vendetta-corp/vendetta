@@ -1550,9 +1550,10 @@ impl Chat {
             if id > 0 && id <= read {
                 break;
             }
-            // A Progress card or update counts as read.
+            // A Progress card or update, or a worker's note, counts as read.
             if message.from == Sender::Agent
                 && !message.history
+                && !message.quiet
                 && !matches!(
                     message.format,
                     crate::models::Format::ProgressCard | crate::models::Format::ProgressUpdate

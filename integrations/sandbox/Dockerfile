@@ -32,7 +32,7 @@ FROM binaries-${BINARIES} AS binaries
 FROM debian:trixie-slim AS sandbox
 ARG UID=1000
 ARG GID=1000
-ARG CLAUDE_VERSION=2.1.318
+ARG CLAUDE_VERSION=2.1.337
 # How Claude reaches the admin's Claude proxy (docs/sandboxes.md): socket mode,
 # or a dummy token on a forwarder inside the sandbox.
 ARG CLAUDE_PROXY=socket

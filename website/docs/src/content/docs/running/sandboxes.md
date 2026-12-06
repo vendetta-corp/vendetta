@@ -1,8 +1,7 @@
 ---
 title: "Sandboxes"
 description: "A project can run its agents in a sandbox: one container per project, on a private clone of the project, never your checkout."
-editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/sandboxes.md"
-lastUpdated: 2026-12-04
+lastUpdated: 2026-12-06
 lead: false
 ---
 
@@ -85,7 +84,7 @@ A project file's `on` can ask for a sandbox by name or tag.
 
 A project's sandbox can run on an **SSH host**: another host whose Docker or Podman you
 reach over SSH. It needs no Vendetta: your worker drives it through the `provision-ssh`
-[provisioner](/running/plugins/#writing-a-provisioner), and its agents show beside this
+[provisioner](/building/plugin-reference/#writing-a-provisioner), and its agents show beside this
 host's. For a host that runs Vendetta and agents of its own, link it with a
 [coordinator](/running/coordinator/), or [attach](#attach-to-another-vendettas-sandbox) to one
 of its sandboxes. Name each host once, then add projects to it:
@@ -124,7 +123,7 @@ Everything else works as for a sandbox on this host: agents, the chooser (Enter 
   they change. Claude, git, and your providers' sockets reach it over its link, as on
   this host: no token or key is ever on the SSH host.
 - `fetch` and `update` move branches as bundles over SSH; `fetch` needs the sandbox
-  running. Each connection through the link carries about 5 MB/s at 50 ms.
+  running.
 - On the SSH host, install its runtime and enable its restart yourself if sandboxes should
   come back after it reboots. For rootless Podman on Debian:
 
@@ -167,18 +166,20 @@ vendetta sandbox detach groceries          # forget it here; it keeps running th
 
 | Key | Default | Meaning |
 |---|---|---|
-| `[sandboxes] runtime` | `"docker"` | New projects' runtime: `docker` (rootful), `podman` (rootless), `vm`, or `microvm` ([VMs](#in-a-vm)), the [provisioner](/running/plugins/#writing-a-provisioner) `vendetta-provision-NAME` that makes sandboxes; `none` runs none (a [micro VM host](/running/hosts/)'s). A project keeps the one it was added with. |
-| `[vms]` | | Both VM kinds' folder, disk budget, and default sizes: [VMs](#in-a-vm). |
+| `[sandboxes] runtime` | `"docker"` | New projects' runtime: `docker` (rootful), `podman` (rootless), `vm`, or `microvm` ([VMs](#in-a-vm)), the [provisioner](/building/plugin-reference/#writing-a-provisioner) `vendetta-provision-NAME` that makes sandboxes; `none` runs none (a [micro VM host](/running/hosts/)'s). A project keeps the one it was added with. |
+| `[vms]` | | Both VM kinds' folder, disk budget, and default sizes: [The VM folder](/running/hosts/#the-vm-folder). |
 | `[sandboxes] runtime_path` | found on `PATH` | The runtime's CLI, which the provisioner runs. |
 | `[hosts.NAME]` | none | An [SSH host](#on-another-host): `ssh`, `runtime`, `runtime_path`, `ssh_config`, and `tags`, its sandboxes' tags; `vendetta = true` (and `vendetta_path`) for one whose own Vendetta's sandboxes are [attached to](#attach-to-another-vendettas-sandbox). |
 | `[worker] tags` | `[]` | This host's tags, as a place agents run. |
 | `[sandboxes] image` | `"vendetta-sandbox"` | Local image name; builds are tagged with the Vendetta version, pulls with the commit. |
-| `[sandboxes] registry` | `"git.example.dev/example/vendetta-sandbox"` | Where CI publishes the image as `:latest`. `""` builds it locally. |
+| `[sandboxes] registry` | your registry | Where CI publishes the image as `:latest`. `""` builds it locally. |
+| `[sandboxes] cpus`, `pids` | unlimited | Each sandbox's CPUs and processes. |
+| `[sandboxes] max_projects` | unlimited | The most sandbox projects. |
 | `[sandboxes] memory` | `"2g"` | Each sandbox's memory limit. A sandbox is never unlimited. Each idle Claude takes about 200 MiB. |
 | `[sandboxes] prefix` | `"vendetta-"` | Prefix of container and volume names. |
 | `[sandboxes] claude_proxy` | `"socket"` | How Claude reaches the Claude proxy: `socket`, or `token` for a Claude version whose socket mode broke. |
 | `[sandboxes] checkouts` | `"~/projects"` | Where new and cloned sandbox projects are made. |
-| `[sandboxes] instructions` | `""` | Instructions every agent in your sandbox projects and people's follows, as Claude's managed `CLAUDE.md` (read-only at `/etc/claude-code`). A change reaches each sandbox's next session, people's after `vendetta people update`. A sandbox made before this setting existed needs `recreate` once. A person's Master gets none. |
+| `[sandboxes] instructions` | `""` | Instructions every agent in your sandbox projects and people's follows, as Claude's managed `CLAUDE.md` (read-only at `/etc/claude-code`). A change reaches each sandbox's next session, people's after `vendetta people update`. A person's Master gets none. |
 
 A name is typed as you like: capitals, spaces, and other characters fold into the
 sandbox's name, `a-z 0-9 _ . -`, lowercase, with one `-` for each run of anything else,
@@ -203,7 +204,7 @@ project already has it, which the refusal names.
 | `vendetta sandbox status [NAME] [--json]` | State (as your worker reads it while it runs, with why a sandbox cannot be reached), image (current only when it is what this install builds), memory, link, agents, and unfetched branches. |
 | `vendetta sandbox login NAME` | Runs `claude` inside, for `/login`: only for a project that does not have your Claude ([sharing](/running/people/#sharing)). |
 | `vendetta sandbox fetch NAME` | Brings the sandbox's branches into your repo as `refs/remotes/sandbox/*`. |
-| `vendetta sandbox update NAME [REF]` | Sends your `REF` (default: your current branch) into the sandbox. |
+| `vendetta sandbox update NAME [REF]` | Sends your `REF` (default: your current branch) into the sandbox, as `refs/remotes/owner/*`. |
 | `vendetta sandbox shell NAME` | A shell in the clone. |
 | `vendetta sandbox runtimes` | What a new project can run on here: the container runtime, `vm`, and `microvm`, each available or why not, VMs' default sizes, and the disk budget. |
 
@@ -253,7 +254,8 @@ mode (`ANTHROPIC_UNIX_SOCKET`, with `CLAUDE_CODE_OAUTH_TOKEN=ssh-placeholder` an
 `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, set in the image), sends no credential, and
 contacts nothing else. The proxy adds your current token and forwards only Claude's model
 requests (`/v1/messages`, `count_tokens`, `/v1/models`, and your account's policy) to
-Anthropic, streamed. Everything else is refused.
+Anthropic, streamed. Your account's policy is kept for a day, refreshed once it is 10 minutes old,
+so a sandbox's Claude starts without waiting on it. Everything else is refused.
 
 - Agents in a sandbox use your plan's limits, and the proxy counts what each sandbox
   used, but they never see your token.
@@ -264,8 +266,6 @@ Anthropic, streamed. Everything else is refused.
   use, requests, tokens, and whose login it takes (this worker's or, joined, the
   [coordinator's](/running/coordinator/#where-each-claude-login-comes-from)). The apps show the
   same in Settings, Claude Login.
-- A sandbox made before the proxy keeps its old `/login` until you run
-  `vendetta sandbox recreate NAME --stop`, which also deletes that copy.
 - `sandbox image build` checks that the image's Claude still works with the proxy: its
   Claude, with no network, must answer through a stand-in socket. If a Claude version
   breaks socket mode, the build fails and says so. Build with an older `--claude`, or set
@@ -294,13 +294,10 @@ Git LFS included.
 - Agents in a sandbox clone, fetch, and push every repo your login can, as you. A host with
   `push = false` takes clones and fetches only.
 - A sandbox made with the git login has its clone's `origin` set to your repo's own
-  remote when that remote is on one of the hosts, so agents can `git push origin`. An older
-  sandbox's `origin` stays your repo's path.
+  remote when that remote is on one of the hosts, so agents can `git push origin`.
 - `vendetta git-proxy status` counts each sandbox's git requests and refusals.
 - Without the plugin, git in a sandbox has no login for those hosts. It needs no Claude
   proxy, nor the Claude proxy it.
-- A sandbox made before the git proxy had its own plugin gets `/run/vendetta-git` with
-  `vendetta sandbox image build` (or `refresh`) and `vendetta sandbox recreate NAME`.
 
 ## Skills and MCP servers
 
@@ -312,7 +309,7 @@ A sandbox's Claude loads the plugin of the skills and MCP tools on its project's
 [Sharing list](/running/people/#sharing), from `/run/vendetta-claude/shared`
 ([plugins](/running/plugins/#skills-and-mcp-tools-you-share)): one MCP server, `vendetta`, lists
 the tools picked for it, and their servers run on the host, never inside. A sandbox's own
-skill or server of the same name wins: the shared one is left out of that sandbox. A sandbox made before this gets it at `recreate`.
+skill or server of the same name wins: the shared one is left out of that sandbox.
 
 What agents add themselves stays when the sandbox is recreated: `claude mcp add`
 (user and local scope), `~/.claude/skills`, and installed plugins live in the Claude
@@ -339,8 +336,8 @@ shell prompt that shows git status is enough.
 
 ## Inside the image
 
-Debian, tmux, git, a pinned Claude Code with its autoupdater off, and Vendetta's worker
-and tmux terminal plugin, all root's in `/usr/local/bin`. The worker runs inside with the Claude Mod.
+Debian, tmux, git, a pinned Claude Code with its autoupdater off, and Vendetta's worker,
+tmux plugin, changes and apps plugins, and Claude harness, all root's in `/usr/local/bin`. The worker runs inside with the Claude Mod.
 There is no sudo, so agents cannot become root inside.
 
 It also holds what Playwright's `install-deps chromium` installs on Debian 13 (Chromium's
@@ -366,17 +363,7 @@ target, from CI as `-guest` beside the sandbox image, or built with `image build
 `vendetta sandbox runtimes` lists which runtimes run here, and why one does not; so do the
 apps' "New Sandbox Project".
 
-```toml
-[vms]                     # both VM kinds, sandboxes and hosts
-# dir = "~/.local/share/vendetta/vms"
-# budget = "40G"          # bytes the folder may hold
-# min_free = "30G"        # free on its filesystem, or nothing new is made
-# images = "podman"       # the container runtime that builds and pulls the images
-# cpus = 2
-# memory = "2g"
-# disk = "20G"            # each VM's OS disk, thin
-# libvirt = "qemu:///session"
-```
+Their folder, disk budget, and default sizes are `[vms]` ([The VM folder](/running/hosts/#the-vm-folder)).
 
 What differs from a container sandbox:
 
@@ -385,9 +372,7 @@ What differs from a container sandbox:
 - The link, the attach pane, and shells reach it over vsock through its guest agent, never
   its network, which reaches the internet only. Your Claude and git logins stay outside.
 - `--memory` is its RAM, `--cpus` its vCPUs, `--disk` the cap on its OS disk. Every VM
-  counts against `[vms] budget`; a create past it, or below `min_free`, is refused
-  `vm_disk_budget`, naming the figures. `vendetta vm prune` removes base images no VM
-  uses, which `update-all` does too.
+  counts against [`[vms] budget`](/running/hosts/#the-vm-folder).
 - It restarts after a crash, and after a reboot unless you stopped it.
 - People's sandboxes stay in Podman.
 

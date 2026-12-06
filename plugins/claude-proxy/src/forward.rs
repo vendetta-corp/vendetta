@@ -3,7 +3,10 @@
 //! upstream, the response streamed back as it arrives. Claude sends no
 //! credential of its own on the socket; any it sends is dropped.
 
-use crate::token::Login;
+use crate::{
+    policy::{self, Kept, Policy},
+    token::Login,
+};
 use anyhow::Result;
 use serde_json::{Value, json};
 use std::{
@@ -71,7 +74,7 @@ pub fn route(method: &str, target: &str) -> Route {
 
 /// The request's headers as forwarded: the dropped ones gone, the beta
 /// carrying OAuth, then the upstream's host and the admin's token.
-fn rewrite(
+pub(crate) fn rewrite(
     headers: &[(String, Vec<u8>)],
     framing: Framing,
     host: &str,
@@ -120,6 +123,25 @@ fn rewrite(
     out
 }
 
+/// Writes a request head to the upstream.
+pub(crate) fn write_head(
+    upstream: &mut impl Write,
+    method: &str,
+    target: &str,
+    headers: &[(String, Vec<u8>)],
+) -> Result<()> {
+    let mut head = format!("{method} {target} HTTP/1.1\r\n").into_bytes();
+    for (name, value) in headers {
+        head.extend_from_slice(name.as_bytes());
+        head.extend_from_slice(b": ");
+        head.extend_from_slice(value);
+        head.extend_from_slice(b"\r\n");
+    }
+    head.extend_from_slice(b"\r\n");
+    upstream.write_all(&head)?;
+    Ok(())
+}
+
 /// Counters for one target, shared by its connections.
 #[derive(Default)]
 pub struct Stats {
@@ -138,6 +160,7 @@ pub struct Connection {
     pub upstream: Upstream,
     pub login: Arc<Login>,
     pub stats: Arc<Stats>,
+    pub policy: Arc<Policy>,
 }
 
 /// Reads usage from a response as it passes: SSE `message_start` and
@@ -326,6 +349,56 @@ pub fn serve(client: std::os::unix::net::UnixStream, context: &Connection) -> Re
             log(401, 0);
             continue;
         };
+        if request.method == "GET" && path == policy::PATH && request_framing == Framing::None {
+            let kept = context.policy.kept();
+            let answer = match kept {
+                Kept::Fresh(answer) => answer,
+                Kept::Stale(answer) => {
+                    context.policy.refresh(
+                        context.upstream.clone(),
+                        request.headers.clone(),
+                        request.target.clone(),
+                        token.access.clone(),
+                    );
+                    answer
+                }
+                Kept::None => {
+                    context.stats.requests.fetch_add(1, Ordering::Relaxed);
+                    match policy::fetch(
+                        &context.upstream,
+                        &request.headers,
+                        &request.target,
+                        &token.access,
+                    ) {
+                        Ok(answer) => {
+                            let answer = Arc::new(answer);
+                            context.policy.keep(&answer);
+                            answer
+                        }
+                        Err(error) => {
+                            eprintln!("vendetta-claude-proxy: {} upstream: {error:#}", context.id);
+                            respond(
+                                reader.get_mut(),
+                                502,
+                                "Bad Gateway",
+                                "api_error",
+                                "Vendetta's Claude proxy could not reach the API",
+                            )?;
+                            log(502, 0);
+                            continue;
+                        }
+                    }
+                }
+            };
+            drop(token);
+            context
+                .stats
+                .last_used_ms
+                .store(crate::token::now_ms(), Ordering::Relaxed);
+            answer.send(reader.get_mut())?;
+            log(answer.status, answer.body.len() as u64);
+            continue;
+        }
         let upstream = match context.upstream.connect() {
             Ok(upstream) => upstream,
             Err(error) => {
@@ -355,16 +428,12 @@ pub fn serve(client: std::os::unix::net::UnixStream, context: &Connection) -> Re
             &token.access,
         );
         drop(token);
-        let mut head = format!("{} {} HTTP/1.1\r\n", request.method, request.target).into_bytes();
-        for (name, value) in &headers {
-            head.extend_from_slice(name.as_bytes());
-            head.extend_from_slice(b": ");
-            head.extend_from_slice(value);
-            head.extend_from_slice(b"\r\n");
-        }
-        head.extend_from_slice(b"\r\n");
-        upstream.get_mut().write_all(&head)?;
-        drop(head);
+        write_head(
+            upstream.get_mut(),
+            &request.method,
+            &request.target,
+            &headers,
+        )?;
         drop(headers);
         match relay(
             request_framing,

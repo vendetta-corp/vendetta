@@ -9,6 +9,7 @@ mod context;
 mod floor;
 mod link;
 mod model;
+mod split;
 mod tags;
 
 use anyhow::{Result, ensure};

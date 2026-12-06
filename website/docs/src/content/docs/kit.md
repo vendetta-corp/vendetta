@@ -37,9 +37,8 @@ A second paragraph sits under the first.
 
 ```toml title="~/.config/vendetta/config.toml"
 [plugins.terminal-tmux.keys]
-chooser = "alt+s"   # opens the chooser
-refresh_ms = 1000
-enabled = true
+chooser = "alt+s"    # opens the chooser
+overview = "alt+w"   # opens the overview
 ```
 
 ```console
@@ -54,7 +53,7 @@ vendetta notify start   # start the worker
 ```
 
 ```json
-{ "method": "agents.list", "params": { "project": "atlas-api", "limit": 20 } }
+{"type":"request","id":1,"method":"list_agents","params":{}}
 ```
 
 ## Tabs
@@ -62,12 +61,12 @@ vendetta notify start   # start the worker
 ::::tabs
 :::tab[Linux]
 ```sh
-systemctl --user enable --now vendetta
+systemctl --user enable --now vendetta-notify.service
 ```
 :::
 :::tab[macOS]
 ```sh
-launchctl kickstart gui/$UID/sh.vendetta.worker
+launchctl kickstart gui/$(id -u)/dev.vendetta.notify
 ```
 :::
 ::::
@@ -80,7 +79,7 @@ launchctl kickstart gui/$UID/sh.vendetta.worker
 In the app, open Settings, then People, and add a person with the name they'll see.
 
 ```console
-$ vendetta people add ani
+$ vendetta people connect ani
 pairing    7K2M-Q9
 ```
 

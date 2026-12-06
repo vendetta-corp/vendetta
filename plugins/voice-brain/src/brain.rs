@@ -8,6 +8,7 @@ use crate::{
     floor::{Floor, Item},
     link::{Agent, Command, Link},
     model::{Line, Turns},
+    split::{self, Bound, Next},
     tags::{Action, Parser, Piece},
 };
 use anyhow::{Result, anyhow, bail};
@@ -89,7 +90,8 @@ struct Call {
     /// too, as a turn meanwhile may cut it before the model reads it.
     primed: Option<(u64, String)>,
     floor: Floor,
-    floor_asked: bool,
+    /// The floor was asked for; `true`, for a cut answer's rest.
+    floor_asked: Option<bool>,
     speak_failed: Option<Instant>,
     owner_spoke: Option<Instant>,
     running_since: Option<Instant>,
@@ -126,12 +128,18 @@ struct Say {
     sent_at: Option<Instant>,
     /// Characters sent, to time a hang-up after them.
     spoken: usize,
+    /// The provider's bound on the turn, if it has one.
+    bound: Option<Bound>,
+    /// The words sent end a sentence, or none were.
+    whole: bool,
 }
 
 impl Say {
-    fn new(turn: u64) -> Self {
+    fn new(turn: u64, bound: Option<Bound>) -> Self {
         Self {
             turn,
+            bound,
+            whole: true,
             ..Self::default()
         }
     }
@@ -193,12 +201,21 @@ impl Brain {
             "turn" => {
                 let turn = args["turn"].as_u64().ok_or_else(|| code("invalid_turn"))?;
                 let text = args["text"].as_str().unwrap_or_default();
+                let bound = match &args["max_ms"] {
+                    Value::Null => None,
+                    max => Some(
+                        max.as_u64()
+                            .filter(|max| (1..=600_000).contains(max))
+                            .map(|max| Bound::new(Instant::now(), Duration::from_millis(max)))
+                            .ok_or_else(|| code("invalid_max_ms"))?,
+                    ),
+                };
                 let floor = match args["kind"].as_str() {
                     Some("owner") => false,
                     Some("floor") => true,
                     _ => bail!("invalid_kind"),
                 };
-                self.turn(call, turn, floor, text, caller)
+                self.turn(call, turn, floor, text, bound, caller)
             }
             "focus" => {
                 self.check_hub(caller)?;
@@ -273,7 +290,7 @@ impl Brain {
             prime: None,
             primed: None,
             floor: Floor::default(),
-            floor_asked: false,
+            floor_asked: None,
             speak_failed: None,
             owner_spoke: None,
             running_since: None,
@@ -335,6 +352,7 @@ impl Brain {
         turn: u64,
         floor: bool,
         text: &str,
+        bound: Option<Bound>,
         caller: Option<&str>,
     ) -> Result<Value> {
         let mut guard = self.lock();
@@ -352,9 +370,9 @@ impl Brain {
         if let Some(answering) = open.answering.and_then(|id| open.routes.get_mut(&id)) {
             answering.stale = true;
         }
-        open.say = Some(Say::new(turn));
+        open.say = Some(Say::new(turn, bound));
         let line = if floor {
-            open.floor_asked = false;
+            open.floor_asked = None;
             match open.floor.take(open.owner_spoke, now) {
                 None => {
                     // Nothing worth the floor any more: it ends unspoken.
@@ -470,29 +488,52 @@ impl Brain {
                         return;
                     };
                     let provider = open.provider.clone();
-                    if let Some(say) = open.say.as_mut().filter(|say| {
-                        !say.in_flight && !say.closed() && (!say.text.is_empty() || say.last)
-                    }) {
-                        let wait = say
+                    let mut wait = Duration::from_millis(250);
+                    if let Some(say) = open
+                        .say
+                        .as_mut()
+                        .filter(|say| !say.in_flight && !say.closed())
+                    {
+                        let now = Instant::now();
+                        let next = if say.last {
+                            Next::Send(say.text.len())
+                        } else {
+                            split::next(say.bound, &say.text, say.whole, now)
+                        };
+                        let since = say
                             .sent_at
                             .map(|at| SAY_EVERY.saturating_sub(at.elapsed()))
                             .unwrap_or_default();
-                        if wait.is_zero() {
-                            say.in_flight = true;
-                            say.sent_at = Some(Instant::now());
-                            say.spoken += say.text.chars().count();
-                            break (provider, say.turn, std::mem::take(&mut say.text), say.last);
+                        match next {
+                            Next::Hold(until) => wait = until.saturating_duration_since(now),
+                            Next::Send(0) if !say.last => {}
+                            Next::Send(_) | Next::End(_) if !since.is_zero() => wait = since,
+                            Next::Send(end) => {
+                                say.in_flight = true;
+                                say.sent_at = Some(now);
+                                let text: String = say.text.drain(..end).collect();
+                                say.spoken += text.chars().count();
+                                if !text.is_empty() {
+                                    say.whole = split::ends_sentence(&text);
+                                }
+                                break (provider, say.turn, text, say.last);
+                            }
+                            Next::End(end) => {
+                                let rest = say.text.split_off(end);
+                                let text = std::mem::take(&mut say.text);
+                                say.last = true;
+                                say.in_flight = true;
+                                say.sent_at = Some(now);
+                                say.spoken += text.chars().count();
+                                let turn = say.turn;
+                                open.end_at_bound(turn, rest);
+                                break (provider, turn, text, true);
+                            }
                         }
-                        guard = self
-                            .wake
-                            .wait_timeout(guard, wait)
-                            .unwrap_or_else(|e| e.into_inner())
-                            .0;
-                        continue;
                     }
                     guard = self
                         .wake
-                        .wait_timeout(guard, Duration::from_millis(250))
+                        .wait_timeout(guard, wait.max(Duration::from_millis(1)))
                         .unwrap_or_else(|e| e.into_inner())
                         .0;
                 }
@@ -557,15 +598,18 @@ impl Brain {
         self.ask_floor();
     }
 
-    /// Asks the provider for the floor when something waits for it.
+    /// Asks the provider for the floor when something waits for it; for a
+    /// cut answer's rest, as soon as the piece before it has played, again
+    /// if the floor was asked for something else first.
     fn ask_floor(&self) {
-        let (call, provider) = {
+        let (call, provider, continues) = {
             let mut guard = self.lock();
             let Some(open) = guard.as_mut() else {
                 return;
             };
             let now = Instant::now();
-            if open.floor_asked
+            let continues = open.floor.continues();
+            if open.floor_asked.is_some_and(|asked| asked || !continues)
                 || open
                     .speak_failed
                     .is_some_and(|at| now.duration_since(at) < SPEAK_RETRY)
@@ -573,16 +617,19 @@ impl Brain {
             {
                 return;
             }
-            open.floor_asked = true;
-            (open.id.clone(), open.provider.clone())
+            open.floor_asked = Some(continues);
+            (open.id.clone(), open.provider.clone(), continues)
         };
-        let asked = self
-            .link
-            .service(&provider, "speak", json!({"call": call}), SPEAK_DEADLINE);
+        let asked = self.link.service(
+            &provider,
+            "speak",
+            json!({"call": call, "continue": continues}),
+            SPEAK_DEADLINE,
+        );
         if asked.is_err() {
             let mut guard = self.lock();
             if let Some(open) = guard.as_mut().filter(|open| open.id == call) {
-                open.floor_asked = false;
+                open.floor_asked = None;
                 open.speak_failed = Some(Instant::now());
             }
         }
@@ -763,6 +810,25 @@ impl Call {
         if route.cut && !route.rest.trim().is_empty() {
             self.floor
                 .push(Item::Continue(route.rest.trim().to_owned()));
+        }
+    }
+
+    /// The turn ended before the provider's bound: the rest of its answer,
+    /// and what the model writes after, wait for a `continue` floor.
+    fn end_at_bound(&mut self, turn: u64, rest: String) {
+        match self
+            .routes
+            .values_mut()
+            .find(|route| route.turn == Some(turn) && !route.stale)
+        {
+            Some(route) => {
+                route.cut = true;
+                route.rest = rest + &route.rest;
+            }
+            None if !rest.trim().is_empty() => {
+                self.floor.push(Item::Continue(rest.trim().to_owned()))
+            }
+            None => {}
         }
     }
 

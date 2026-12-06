@@ -1787,8 +1787,10 @@ fn app_alerts(hub: &crate::app::Hub) -> Vec<Value> {
 }
 
 #[test]
-fn notes_written_after_start_reach_their_chat_once() {
+fn notes_written_after_start_reach_their_chat_once_quietly() {
     let (_directory, harness, hub, mut router) = app_fixture("idle");
+    let (sender, receiver) = std::sync::mpsc::sync_channel(8);
+    hub.lock().push = vec![sender];
     let inbox = Arc::new(crate::inbox::Inbox::default());
     router.set_inbox(inbox.clone());
     let note = |id: u64, conversation: &str, text: &str| json!({"id": id, "conversation_key": conversation, "text": text});
@@ -1816,6 +1818,11 @@ fn notes_written_after_start_reach_their_chat_once() {
     inbox.push(vendetta_protocol::Event::Notes);
     router.tick().unwrap();
     assert_eq!(said(&hub), ["Reloaded to pick up new tools from Georgi"]);
+    // A quiet line: no push, unread, or badge.
+    let shown = app_messages(&hub);
+    assert_eq!(shown.last().unwrap()["quiet"], true);
+    assert!(receiver.try_recv().is_err());
+    assert_eq!(hub.lock().unread(), 0);
     // Each goes once.
     inbox.push(vendetta_protocol::Event::Notes);
     router.tick().unwrap();

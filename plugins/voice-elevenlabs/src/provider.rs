@@ -116,7 +116,7 @@ impl Provider {
                 let call = self.calls.get(call_id(args)?)?;
                 ensure!(caller == Some(call.brain_plugin.as_str()), "refused");
                 if method == "speak" {
-                    call.speak(now);
+                    call.speak(now, args["continue"] == true);
                     return Ok(json!({}));
                 }
                 let turn = args["turn"].as_u64().context("invalid")?;

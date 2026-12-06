@@ -81,8 +81,14 @@ enum MockFleet {
 
     nonisolated(unsafe) static var on = ProcessInfo.processInfo.environment["MUX_FLEET"] == "1"
     nonisolated(unsafe) static var down = false
-    /// The coordinator's sockets, to close when it goes down.
+    /// The coordinator's sockets, to close when it goes down. Sockets connect off the main
+    /// thread while tests take the coordinator down on it: the list is only touched under `lock`
+    /// (a concurrent change crashed the test host, #245).
     nonisolated(unsafe) private static var coordinator: [Weak] = []
+    private static let lock = NSLock()
+
+    /// The coordinator's open sockets.
+    private static var open: [MockSocket] { lock.withLock { coordinator.compactMap(\.socket) } }
 
     private struct Weak { weak var socket: MockSocket? }
 
@@ -94,9 +100,11 @@ enum MockFleet {
             socket.worker = true
             return true
         }
-        if down { return false }
-        coordinator = coordinator.filter { $0.socket != nil } + [Weak(socket: socket)]
-        return true
+        return lock.withLock {
+            if down { return false }
+            coordinator = coordinator.filter { $0.socket != nil } + [Weak(socket: socket)]
+            return true
+        }
     }
 
     /// The coordinator's other worker, which serves only once desk fails.
@@ -114,7 +122,6 @@ enum MockFleet {
     /// The coordinator hears vm, or no longer does, and says so on its open sockets.
     static func setVmLinked(_ value: Bool) {
         vmLinked = value
-        let open = coordinator.compactMap(\.socket)
         for socket in open { socket.push(["type": "workers", "workers": workers]) }
     }
 
@@ -166,17 +173,20 @@ enum MockFleet {
     /// Its worker lists the chats again: each is told again, with its `fleet_key`.
     static func releaseKeys() {
         keysHeld = false
-        for socket in coordinator.compactMap(\.socket) {
+        for socket in open {
             for topic in socket.snapshot()["topics"].array ?? [] { socket.event(["type": "topic", "topic": topic]) }
         }
     }
 
     static func setDown(_ value: Bool) {
-        if !value && down && lateKeys { keysHeld = true }
-        down = value
-        guard value else { return }
-        for entry in coordinator { entry.socket?.close() }
-        coordinator = []
+        let closing: [MockSocket] = lock.withLock {
+            if !value && down && lateKeys { keysHeld = true }
+            down = value
+            guard value else { return [] }
+            defer { coordinator = [] }
+            return coordinator.compactMap(\.socket)
+        }
+        for socket in closing { socket.close() }
     }
 }
 

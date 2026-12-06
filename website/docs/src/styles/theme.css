@@ -130,14 +130,6 @@ body {
   justify-content: flex-end;
   min-width: 0;
 }
-.vt-github {
-  display: none;
-  color: var(--color-ink-2);
-  text-decoration: none;
-}
-.vt-github:hover {
-  color: var(--color-ink);
-}
 .vt-install {
   display: inline-flex;
   align-items: center;
@@ -191,9 +183,6 @@ site-search button[data-open-modal] svg {
   .vt-search site-search {
     display: block;
     width: min(420px, 100%);
-  }
-  .vt-github {
-    display: block;
   }
   site-search button[data-open-modal] {
     justify-content: space-between;

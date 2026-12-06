@@ -1,11 +1,11 @@
 ---
 title: Write a plugin
-description: Build a working Vendetta plugin in Python that registers, serves a method, adds a page with a button, and reacts to events, then the same in outline for Rust.
+description: Build a working Vendetta plugin in Python that registers, serves a method, adds a page with a button, and reacts to events.
 ---
 
-This page builds a plugin from an empty file, for anyone who wants Vendetta to do something it doesn't ship with. You need Python 3 and a running `vendetta` install.
+A plugin from an empty file to a page in the apps. You need Python 3 and Vendetta installed.
 
-A plugin is a separate program the :term[worker] starts, keeps running, and stops with itself. It talks to Vendetta only through the worker's :term[control socket]: one JSON object per line. Before writing one, check [whether something smaller will do](/running/plugins/#do-you-need-a-plugin).
+A plugin is a separate program the :term[worker] starts, keeps running, and stops with itself. It talks to Vendetta only through the worker's :term[control socket]: one JSON object per line. Before writing one, check [whether something smaller will do](/building/plugin-reference/#do-you-need-one).
 
 ## What it will do
 
@@ -160,7 +160,7 @@ vendetta service call notes list
 vendetta notify stop
 ```
 
-While you work on the file, the worker restarts the plugin when its process exits, a second later, so stop it to load an edit: `pkill -f notes.py`. The plugin's stderr, a Python traceback included, goes to the worker's log, `$XDG_STATE_HOME/vendetta/notifications/worker.log`. A plugin that exited or could not start shows as `notes=unavailable`; [Plugins](/running/plugins/#troubleshooting) lists the causes.
+To load an edit, restart the throwaway worker: `vendetta notify stop`, then `vendetta notify start`. The plugin's stderr, a Python traceback included, goes to the worker's log, `$XDG_STATE_HOME/vendetta/notifications/worker.log`. A plugin that exited or could not start shows as `notes=unavailable`; [Plugin reference](/building/plugin-reference/#troubleshooting) lists the causes.
 
 `vendetta notify status` reports `plugins: notes=running`, `service list` shows `notes` with its two methods, and each call prints the plugin's answer:
 
@@ -186,10 +186,10 @@ The first request on a connection is `hello`:
 
 ```json
 {"type":"request","id":1,"method":"hello","params":{"plugin":"notes","protocol":1}}
-{"type":"response","id":1,"result":{"protocol":1,"tmux_socket":"/tmp/tmux-1000/default"}}
+{"type":"response","id":1,"result":{"protocol":1,"tmux_socket":"/tmp/tmux-1000/default","version":"0.1.0","build":"…"}}
 ```
 
-`plugin` is a label. The worker knows the plugin by its process: the PID and start time of the exact program it started. A wrapper script must `exec` the plugin, or the worker supervises the wrapper and refuses the calls only a supervised plugin may make, `report_health` among them.
+The reply names the worker's version and build. `plugin` is a label. The worker knows the plugin by its process: the PID and start time of the exact program it started. A wrapper script must `exec` the plugin, or the worker supervises the wrapper and refuses the calls only a supervised plugin may make, `report_health` among them.
 
 `report_health {"state": "running"}` tells the worker the plugin is ready. Until then `notify status` shows it as `starting`.
 
@@ -236,9 +236,9 @@ What keeps this correct:
 - Treat `resync` as "events were lost" and reread everything.
 - Events can arrive between a request and its response. `call` above queues them for the main loop.
 
-`list_agents` entries carry `state`: `running`, `input` (a question is open), `approval`, `idle`, or `unknown`.
+`list_agents` entries carry `state`: `running`, `input` (a question is open), `approval`, `limited` (its usage limit ran out), `idle`, or `unknown`.
 
-To act when an agent finishes, asks, needs approval, or fails, subscribe to `notifications` and call the `notifications` method on each event; it returns the alerts newest first. [Plugins](/running/plugins/) has a plugin that writes each one to a file.
+To act when an agent finishes, asks, needs approval, or fails, subscribe to `notifications` and call the `notifications` method on each event; it returns the alerts newest first. [Plugin reference](/building/plugin-reference/#write-one) has a plugin that writes each one to a file.
 
 Every plugin sends `"protocol": 1` in `hello`. The worker refuses any other number, and the number changes only when the protocol breaks older plugins.
 
@@ -253,107 +253,12 @@ command = ["python3", "/path/to/notes.py"]
 
 Every other key in the table is the plugin's own to read from the file `VENDETTA_CONFIG` names. A plugin runs as you, with your permissions.
 
-## Rules worth knowing first
+## Next
 
-- **Never repeat an uncertain request.** If the connection ends or times out after a request was written, the worker may have acted. An error response is a definite answer; a lost connection is not. A command sent with a `request_id` may be asked again under the same ID: the worker runs it at most once.
-- **Start from a baseline.** A plugin restarts whenever the worker does. Treat what exists at start as already handled.
-- **Handles belong to their connection.** An `id` from `list_agents` works only on the connection that listed it. To recognise an agent across restarts, use its `conversation_key`.
-- **Give slow calls their own connection.** A connection answers one request at a time.
-- **Treat agent text as untrusted.** Never run it or render it as markup.
-- **Leave decisions to the person.** No method answers a provider's permission dialog.
-
-[Plugins](/running/plugins/) has the full list, what the worker does for a plugin, the manifest keys, commands a plugin can add to `vendetta`, and troubleshooting. [Plugin protocol](/building/protocol/) has every method and event.
-
-## The same in Rust
-
-`vendetta-protocol` has the client and the wire types, and `vendetta-ui-common` has what a plugin's main loop needs. Neither is on crates.io, so depend on a checkout:
-
-```toml
-[dependencies]
-anyhow = "1"
-serde_json = "1"
-vendetta-protocol = { path = "../vendetta/crates/protocol" }
-vendetta-ui-common = { path = "../vendetta/crates/ui-common" }
-```
-
-The same plugin in outline, with one method and the page:
-
-```rust
-use anyhow::Result;
-use serde_json::{Value, json};
-use std::time::Duration;
-use vendetta_protocol::{Client, Event, Heartbeat, Topic, exit_on_panic};
-use vendetta_ui_common::plugin::watch_termination;
-
-const NAME: &str = "notes";
-
-fn publish(client: &Client, notes: &[String]) -> Result<()> {
-    let mut nodes = json!({
-        "top": {"kind": "list", "empty": "No notes yet", "children": []},
-    });
-    for (index, text) in notes.iter().enumerate() {
-        let key = format!("note:{index}");
-        nodes[&key] = json!({"kind": "row", "title": text});
-        nodes["top"]["children"].as_array_mut().unwrap().push(json!(key));
-    }
-    client.call(
-        "ui_set_page",
-        json!({"page": "notes", "title": "Notes", "root": "top", "nodes": nodes}),
-    )?;
-    client.call(
-        "ui_set_contributions",
-        json!({"contributions": [{"id": "notes", "slot": "nav", "label": "Notes",
-            "icon": {"symbol": "list"}, "badge": notes.len(), "on": {"page": "notes"}}]}),
-    )?;
-    Ok(())
-}
-
-fn main() -> Result<()> {
-    exit_on_panic();
-    watch_termination()?;
-    let client = Client::from_env(NAME)?;
-    client.subscribe(&[Topic::ServiceCalls, Topic::Resync])?;
-    client.call(
-        "set_services",
-        json!({"services": [{"name": NAME, "methods": [{"name": "add", "callers": ["any"]}]}]}),
-    )?;
-    let mut notes: Vec<String> = Vec::new();
-    publish(&client, &notes)?;
-    client.call("report_health", json!({"state": "running"}))?;
-    // Exits the process if the loop stops beating, so the worker restarts it.
-    let heartbeat = Heartbeat::new(NAME, Duration::from_secs(120));
-    // Each turn beats; it ends on the worker's SIGTERM and fails once the connection closes.
-    while heartbeat.running(&client)? {
-        let Some(event) = client.next_event(Duration::from_millis(250))? else {
-            continue;
-        };
-        if let Event::ServiceCall { call, service } = event {
-            if service != NAME {
-                continue;
-            }
-            let taken: Value = client.call("service_take", json!({"call": call}))?;
-            if let Some(text) = taken["args"]["text"].as_str() {
-                notes.push(text.to_owned());
-                publish(&client, &notes)?;
-            }
-            client.call("service_reply", json!({"call": call, "result": {"notes": notes}}))?;
-        }
-    }
-    Ok(())
-}
-```
-
-What the crates add over the raw socket:
-
-| Piece | Does |
-| --- | --- |
-| `Client::from_env` | Connects to `VENDETTA_CONTROL_SOCKET` and sends `hello` |
-| `Client::call`, `call_timeout` | One request and its response; events that arrive meanwhile are kept for `next_event` |
-| `uncertain(&error)` | Says when a failed request may still have happened and must not be repeated |
-| `exit_on_panic` | Exits on a panic in any thread, so the worker restarts the plugin |
-| `Heartbeat` | Exits when the main loop stops beating; `running(&client)` beats, ends the loop on SIGTERM, and fails once the connection closes |
-| `watch_termination`, `terminating` | A flag set on the worker's SIGTERM or when stdin closes |
-| `plugin::Feed` | Connects, subscribes to agent changes, reports `running`, and rereads agents when they change |
-| `plugin::load_config` | Parses the config file the worker named |
+- [Rules for a plugin](/building/plugin-reference/#rules-for-a-plugin): never repeat an uncertain request, start from a baseline, keep handles to their connection, treat agent text as untrusted.
+- [Writing one in Rust](/building/plugin-reference/#writing-one-in-rust): the same loop with `vendetta-protocol` and `vendetta-ui-common`.
+- [Publishing a plugin](/building/plugin-reference/#publishing-a-plugin), so others install it with `vendetta plugin install`.
+- [Plugin UI](/building/plugin-ui/) for every slot and element, and [Control protocol](/building/protocol/) for every method and event.
+- Harnesses, terminals, and provisioners: [Plugin reference](/building/plugin-reference/#writing-a-harness).
 
 `plugins/ntfy` is a small shipped plugin to read, and `plugins/dashboard` is a whole page built from the worker's `overview`.

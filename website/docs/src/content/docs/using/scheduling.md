@@ -1,8 +1,7 @@
 ---
 title: "Scheduling"
 description: "Vendetta can send a prompt on a cron schedule, once at a set time, or on demand, when you run it or a webhook does, without crontab or systemd timers."
-editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/scheduling.md"
-lastUpdated: 2026-12-04
+lastUpdated: 2026-12-06
 lead: false
 ---
 
@@ -87,7 +86,7 @@ vendetta schedule disable --id review   # also: enable, remove
 - `--new` starts a fresh agent (Codex, omp, Claude Code, or OpenCode) in
   the Agents tab of `--tmux-session`.
 - `--project ID` instead of `--cwd` and `--tmux-session` runs in that project's checkout
-  on `--place` (`host` or a sandbox; its default place when you give none), in
+  on `--place` (`host`, a sandbox, or with a coordinator `WORKER` or `WORKER/SANDBOX`; its default place when you give none), in
   `--subdir`, under the project's name; `--host` names the SSH host its own sandbox is
   made on when a run makes it. Each run finds the checkout as it starts. With
   none there yet, the run clones one first, as a job, and waits up to four minutes; a
@@ -130,7 +129,7 @@ runs.
 **Worker:**
 
 - `install.sh` runs it at login: through
-  [integrations/vendetta-schedule.service](https://github.com/vendetta-sh/vendetta/blob/main/integrations/vendetta-schedule.service)
+  `vendetta-schedule.service`
   on Linux with a systemd user manager, and through launchd on macOS. Those restart it,
   so stop it with `systemctl --user` or `launchctl`; `schedule stop` and the screen's
   **w** only last a few seconds.
