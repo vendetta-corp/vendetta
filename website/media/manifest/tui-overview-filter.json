@@ -1,0 +1,10 @@
+{
+  "slug": "tui-overview-filter",
+  "kind": "still",
+  "surface": "terminal",
+  "src": "/media/tui-overview-filter.png",
+  "width": 2646,
+  "height": 1392,
+  "alt": "Filtering the overview by project, provider, and team",
+  "frame": "terminal"
+}

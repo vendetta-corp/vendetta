@@ -1,0 +1,10 @@
+{
+  "slug": "tui-needs-you",
+  "kind": "still",
+  "surface": "terminal",
+  "src": "/media/tui-needs-you.png",
+  "width": 2102,
+  "height": 1392,
+  "alt": "The chooser showing only the agents that need you: two questions and a permission request",
+  "frame": "terminal"
+}

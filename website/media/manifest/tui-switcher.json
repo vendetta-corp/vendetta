@@ -1,0 +1,10 @@
+{
+  "slug": "tui-switcher",
+  "kind": "still",
+  "surface": "terminal",
+  "src": "/media/tui-switcher.png",
+  "width": 2102,
+  "height": 1392,
+  "alt": "Ctrl+K in the chooser: jump to any agent or project by a few letters",
+  "frame": "terminal"
+}

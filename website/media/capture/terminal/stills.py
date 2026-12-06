@@ -384,9 +384,10 @@ SHOTS = {
                      'A change\'s diff in the chooser, one column, by file', cols=150),
     'tui-issues': shot(['w', page('Issues')], ('Issues',), 'Issues and pull requests in the chooser', cols=150),
     'tui-apps': shot(['w', page('Apps')], ('marketplace',), 'Apps in the chooser: those in use and the marketplace', cols=150),
-    'tui-secret-request': shot(['w'], ('Stripe test key',), 'An agent asking for a key from your password manager, '
-                               'on its overview card: a number picks how long it may use it, or denies it', cols=150),
-    'tui-secrets': shot([',', wait('Secrets'), 'Enter'], ('Agents',), 'The Secrets page in the chooser\'s Settings: '
+    'tui-secret-request': shot(['w'], ('Stripe test key',), 'An agent asking for a key from your password manager: '
+                               'the request on its overview card, and a tab of open requests', cols=150),
+    # The Secrets page reads the password managers each minute.
+    'tui-secrets': shot([lambda w: time.sleep(65), ',', wait('Secrets'), 'Enter'], ('Agents',), 'The Secrets page in the chooser\'s Settings: '
                         'vaults, what agents may read, and the grants given'),
     'tui-chats': shot(['C-g'], ('Inbox triage',), 'Chats in the chooser: the Master, then each project\'s chats '
                       'under their managers, with state, unread count, and last words'),
@@ -404,9 +405,9 @@ SHOTS = {
     'tui-chat-find': shot(chat('Refund flow') + ['f', ['webhook']], ('webhook',), 'Finding words in a chat in the chooser'),
     'tui-people': shot(['U', 'Down', 'Down'], ('Dana', 'Git'), 'People in the chooser: each person, what they have '
                        'from you, and their projects'),
-    'tui-close': shot([project('northwind'), pick('Invoice exports'), 'x'], ('Close',),
+    'tui-close': shot([project('northwind'), pick('Invoice expor'), 'x'], ('Close',),
                       'Closing an agent in the chooser: what closes and what is deleted, listed first'),
-    'tui-rename': shot([project('northwind'), pick('Invoice exports'), 'R'], ('Rename',), 'Renaming an agent for '
+    'tui-rename': shot([project('northwind'), pick('Invoice expor'), 'R'], ('Rename',), 'Renaming an agent for '
                        'every client from the chooser'),
     'tui-edit-project': shot([pick('northwind '), 'Y'], ('Colour',), 'Editing a project in the chooser: its name, '
                              'colour, and default place'),
@@ -421,7 +422,7 @@ SHOTS = {
 
 FAILED = []
 # The stand-in password manager's names, as the company's would read.
-STAND_IN = {'fixture@example.invalid': 'ilya@northwind.example', 'Fixture Vault': 'Company vault'}
+STAND_IN = {'fixture@example.invalid': 'Ilya', 'Fixture Vault': 'Company vault'}
 
 
 def stand_in(text):

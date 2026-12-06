@@ -1,0 +1,10 @@
+{
+  "slug": "tui-chat-menu",
+  "kind": "still",
+  "surface": "terminal",
+  "src": "/media/tui-chat-menu.png",
+  "width": 2102,
+  "height": 1392,
+  "alt": "A chat's actions in the chooser: search, interrupt, pin, mute, keep, ephemeral, usage, rename, picture, managers, changes, restart, stop, delete",
+  "frame": "terminal"
+}
