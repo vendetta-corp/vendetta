@@ -124,6 +124,9 @@ struct Shared {
     web_push_key: Option<String>,
     /// APNs is set, so the server shows Live Activities.
     live_activities: bool,
+    /// What each device's Live Activities report last said, so a device
+    /// reporting the same at each connection is logged once.
+    live_said: Mutex<std::collections::HashMap<String, String>>,
     /// This person is the admin, as the worker's `people` last said.
     admin: AtomicBool,
     /// An install has replaced the worker's binary, as its `worker_status`
@@ -269,6 +272,7 @@ pub(crate) fn start(
         )?),
         web_push_key,
         live_activities: settings.apns.is_some(),
+        live_said: Mutex::default(),
         admin: AtomicBool::new(false),
         worker_outdated: AtomicBool::new(false),
         ui: Mutex::new(ui::Ui::default()),

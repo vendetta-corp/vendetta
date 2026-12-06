@@ -262,6 +262,11 @@ fn available() -> bool {
         .is_ok_and(|output| output.status.success())
 }
 
+/// Whether systemd refused `unit` as loaded already: the agent has its scope.
+fn already_scoped(error: &str, unit: &str) -> bool {
+    error.contains(&format!("Unit {unit} was already loaded"))
+}
+
 struct Scopes {
     prefix: String,
     limits: Limits,
@@ -279,7 +284,10 @@ impl Scopes {
         let result = self
             .create(&unit, agent, &tree(agent.pid))
             .or_else(|_| self.create(&unit, agent, &[agent.pid]));
-        if let Err(error) = result {
+        // Its own unit loaded already: a restarted plugin hears of it again.
+        if let Err(error) = result
+            && !already_scoped(&format!("{error:#}"), &unit)
+        {
             eprintln!(
                 "vendetta-scopes: {} agent {} stays outside a scope: {error:#}",
                 agent.provider, agent.pid
@@ -454,6 +462,20 @@ fn run() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_agent_whose_scope_is_loaded_already_is_not_said_outside_one() {
+        let unit = "vendetta-agent-1-2-3.scope";
+        assert!(already_scoped(
+            "Call failed: Unit vendetta-agent-1-2-3.scope was already loaded or has a fragment file.",
+            unit
+        ));
+        assert!(!already_scoped(
+            "Call failed: Unit vendetta-agent-9-2-3.scope was already loaded or has a fragment file.",
+            unit
+        ));
+        assert!(!already_scoped("Call failed: Access denied", unit));
+    }
 
     #[test]
     fn defaults_are_valid_and_bad_limits_are_refused() {
