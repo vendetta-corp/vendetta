@@ -54,6 +54,8 @@ git clone -q --no-local --single-branch --branch "$ref" "$source_repo" "$work" 2
   || git clone -q --no-local "$source_repo" "$work"
 git -C "$work" checkout -q -B main "origin/$ref"
 private=$(git -C "$work" rev-parse HEAD)
+# What the sandbox image is built from (integrations/sandbox/sources.sh), before the rewrite.
+sources=$(sh "$work/integrations/sandbox/sources.sh")
 drop=()
 [ ! -s "$state/paths.txt" ] || drop=(--invert-paths --paths-from-file "$state/paths.txt")
 if ! log=$(git -C "$work" filter-repo --force "${drop[@]}" \
@@ -63,6 +65,11 @@ if ! log=$(git -C "$work" filter-repo --force "${drop[@]}" \
   die "git filter-repo failed"
 fi
 new=$(git -C "$work" rev-parse main)
+# Installs use the image CI publishes only when its sources hash is theirs: the rewrite must
+# leave those paths as they are.
+git -C "$work" checkout -q main
+[ "$(sh "$work/integrations/sandbox/sources.sh")" = "$sources" ] \
+  || die "the rewrite changes what the sandbox image is built from (integrations/sandbox/sources.sh's paths): use the public wording there in main"
 
 published=$(git ls-remote "$remote" refs/heads/main | cut -f1)
 replace=0
