@@ -15,6 +15,12 @@ slugs, and media rules: `CONTRACT.md`; writing docs pages: `docs/WRITING.md`; ca
   `node scripts/media.mjs push` and commit `media.lock.json` and `.gitignore`
   (`README.md`, "Media"). `tests/large_files.mjs` enforces it.
 - Encode videos as H.264, `-preset slower -crf 23 -tune animation -movflags +faststart`.
+- `/plugins` and `/plugins/NAME` are built from each `plugins/*/PLUGIN.md` (and
+  `apps/tui/PLUGIN.md`) and `integrations/plugins.txt` (`site/src/lib/plugins.ts`). A new
+  plugin folder needs a PLUGIN.md: `title`, `summary`, `category` (one of `CATEGORIES`),
+  `platforms`, `docs` (a docs page slug), optional `requires`, `media` (manifest slugs),
+  `turn-on`, and `install` for one no group installs; the body is one paragraph. The build
+  fails on a missing file, key, docs page, or media slug.
 - Copy follows the owner's website rules in `~/AGENTS.md`: no numbered steps, no AI-sounding
   phrasing.
 

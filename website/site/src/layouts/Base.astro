@@ -13,12 +13,14 @@ interface Props {
   /** Only the logo in the nav and no footer columns: for a person who was sent here. */
   bare?: boolean;
   noindex?: boolean;
+  /** The link preview's name in public/og, when not the page's own. */
+  og?: string;
 }
 const { title, description, bare = false, noindex = false } = Astro.props;
 // The build writes install.html; the address is /install.
 const path = Astro.url.pathname.replace(/(^|\/)index\.html$/, "/").replace(/\.html$/, "").replace(/(.)\/$/, "$1");
 const canonical = new URL(path, SITE_URL).href;
-const ogName = path === "/" ? "home" : path.slice(1).replace(/\//g, "-");
+const ogName = Astro.props.og ?? (path === "/" ? "home" : path.slice(1).replace(/\//g, "-"));
 const ogImage = new URL(`/og/${ogName}.png`, SITE_URL).href;
 const current = (href: string) => (path === href ? "page" : undefined);
 ---
