@@ -761,8 +761,10 @@ fn list_sandboxes(links: &Links) -> Result<wire::SandboxList> {
                 }
                 _ => 0,
             };
-            // An attached sandbox's image is its host's business.
+            // An attached sandbox's image is its host's business; one not
+            // read yet has no image to call old.
             let current = link.sandbox.attached
+                || !link.read()
                 || built_for(&link.sandbox).as_ref().is_some_and(|built| {
                     match &link.sandbox.on_host {
                         // A host names its copy its own way.
@@ -777,7 +779,7 @@ fn list_sandboxes(links: &Links) -> Result<wire::SandboxList> {
             );
             wire::SandboxEntry {
                 name: link.sandbox.name.clone(),
-                state: known.state.into(),
+                state: link.listed_state(),
                 project: link.sandbox.name.clone(),
                 repo: link.sandbox.repo.to_string_lossy().into_owned(),
                 image: known.image,

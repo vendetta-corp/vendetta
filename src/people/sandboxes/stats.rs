@@ -62,10 +62,9 @@ pub(crate) fn sandbox_stats(disk: bool) -> Result<wire::SandboxStatsList> {
         .into_iter()
         .flat_map(|(members, found)| {
             members.into_iter().map(move |link| {
-                let known = link.known();
                 let mut entry = wire::SandboxFigures {
                     name: link.sandbox.name.clone(),
-                    state: known.state.into(),
+                    state: link.listed_state(),
                     ..Default::default()
                 };
                 if let Some(stats) = found.get(&link.sandbox.container) {

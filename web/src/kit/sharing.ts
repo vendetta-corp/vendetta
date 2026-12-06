@@ -167,7 +167,7 @@ export function parseConnect(value: unknown): Connect | undefined {
   return { url, code, qr: str(f.qr) ?? url, expires_ms: num(f.expires_ms) ?? 0, invite: str(f.invite) ?? `Open ${url} and enter ${code}.`, ...(fallback ? { fallback_url: fallback } : {}) };
 }
 
-const SANDBOX_STATES: Wire.SandboxProjectState[] = ["running", "stopped", "unreachable", "unavailable", "absent", "updating"];
+const SANDBOX_STATES: Wire.SandboxProjectState[] = ["running", "stopped", "unreachable", "unavailable", "absent", "updating", "starting"];
 const ORIGINS: Wire.SandboxOrigin[] = ["existing", "new", "clone", "attached"];
 
 export function parseSandboxProjects(value: unknown): SandboxProject[] {

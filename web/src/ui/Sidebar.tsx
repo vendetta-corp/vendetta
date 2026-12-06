@@ -202,7 +202,7 @@ function ProjectHeader({ section, summary, collapsed, pinned, onNewAgent }: { se
 
 /** A project in the projects view: its agents by state; it opens to list them. */
 
-const PROJECT_STATUS: Record<chat.ProjectStatus, string> = { building: "building", failed: "not finished", running: "running", stopped: "stopped", unreachable: "unreachable", unavailable: "unavailable", updating: "updating" };
+const PROJECT_STATUS: Record<chat.ProjectStatus, string> = { building: "building", failed: "not finished", running: "running", stopped: "stopped", unreachable: "unreachable", unavailable: "unavailable", updating: "updating", starting: "starting" };
 
 const PROJECT_STATUS_TITLE: Record<chat.ProjectStatus, string> = {
   building: "Its sandbox is being made; agents can start in it once it is ready",
@@ -212,6 +212,7 @@ const PROJECT_STATUS_TITLE: Record<chat.ProjectStatus, string> = {
   unreachable: "Its sandbox cannot be reached",
   unavailable: "The container runtime is not available",
   updating: "Its sandbox is being updated to Vendetta's new version; agents can start in it once it runs",
+  starting: "Vendetta just started and is reading its sandbox's state",
 };
 
 /** How a sandbox project with no agents yet is, beside its name. */

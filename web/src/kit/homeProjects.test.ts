@@ -25,6 +25,9 @@ describe("home's projects without agents", () => {
     // With no create running, as after a restart cut one off, it was never finished: never building for good.
     const none = emptyState();
     expect(withProjects(tree(none), none, [sandbox("half", "absent")]).sections.map((s) => s.status)).toEqual([undefined, "failed"]);
+    // Right after the worker starts, one not read yet reads starting, never unfinished, and has no sandbox mark yet.
+    const starting = withProjects(tree(none), none, [sandbox("half", "starting")]).sections[1];
+    expect([starting.status, starting.group?.sandbox]).toEqual(["starting", undefined]);
     // One being made again on a new image reads updating, though the list meanwhile says absent or unavailable.
     const recreating = { ...emptyState(), jobs: [job("j4", "running", "garden", "sandbox_recreate")] };
     expect(withProjects(tree(recreating), recreating, [sandbox("garden", "absent"), sandbox("shop", "updating")]).sections.map((s) => s.status)).toEqual([undefined, "updating", "updating"]);
