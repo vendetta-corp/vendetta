@@ -1,0 +1,10 @@
+{
+  "slug": "tui-schedules",
+  "kind": "still",
+  "surface": "terminal",
+  "src": "/media/tui-schedules.png",
+  "width": 2102,
+  "height": 1392,
+  "alt": "The chooser's schedules: each with when it runs in words, the next run, its agent, recent runs, and prompt",
+  "frame": "terminal"
+}

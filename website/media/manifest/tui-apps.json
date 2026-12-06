@@ -1,0 +1,10 @@
+{
+  "slug": "tui-apps",
+  "kind": "still",
+  "surface": "terminal",
+  "src": "/media/tui-apps.png",
+  "width": 2646,
+  "height": 1392,
+  "alt": "Apps in the chooser: those in use and the marketplace",
+  "frame": "terminal"
+}

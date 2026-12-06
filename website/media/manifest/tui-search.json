@@ -1,0 +1,10 @@
+{
+  "slug": "tui-search",
+  "kind": "still",
+  "surface": "terminal",
+  "src": "/media/tui-search.png",
+  "width": 2102,
+  "height": 1392,
+  "alt": "Searching the chooser for \"refund\": the agents whose names, folders, or states match",
+  "frame": "terminal"
+}

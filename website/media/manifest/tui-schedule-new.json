@@ -1,0 +1,10 @@
+{
+  "slug": "tui-schedule-new",
+  "kind": "still",
+  "surface": "terminal",
+  "src": "/media/tui-schedule-new.png",
+  "width": 2102,
+  "height": 1392,
+  "alt": "A new schedule in the chooser for the selected agent",
+  "frame": "terminal"
+}

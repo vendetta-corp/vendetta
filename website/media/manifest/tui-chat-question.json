@@ -1,0 +1,10 @@
+{
+  "slug": "tui-chat-question",
+  "kind": "still",
+  "surface": "terminal",
+  "src": "/media/tui-chat-question.png",
+  "width": 2102,
+  "height": 1392,
+  "alt": "An agent's question in the chooser's Chats: a number picks an option, or Other for your own answer",
+  "frame": "terminal"
+}

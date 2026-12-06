@@ -1,0 +1,10 @@
+{
+  "slug": "tui-preview-chat",
+  "kind": "still",
+  "surface": "terminal",
+  "src": "/media/tui-preview-chat.png",
+  "width": 2102,
+  "height": 1392,
+  "alt": "The chooser's preview showing the selected agent's chat, its question answered by number",
+  "frame": "terminal"
+}

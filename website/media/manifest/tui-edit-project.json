@@ -1,0 +1,10 @@
+{
+  "slug": "tui-edit-project",
+  "kind": "still",
+  "surface": "terminal",
+  "src": "/media/tui-edit-project.png",
+  "width": 2102,
+  "height": 1392,
+  "alt": "Editing a project in the chooser: its name, colour, and default place",
+  "frame": "terminal"
+}

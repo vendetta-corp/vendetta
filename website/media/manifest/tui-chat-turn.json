@@ -1,0 +1,10 @@
+{
+  "slug": "tui-chat-turn",
+  "kind": "still",
+  "surface": "terminal",
+  "src": "/media/tui-chat-turn.png",
+  "width": 2102,
+  "height": 1392,
+  "alt": "A working turn in the chooser's Chats: in-between responses folded to one line, the tool running, and the turn's clock",
+  "frame": "terminal"
+}

@@ -1,0 +1,10 @@
+{
+  "slug": "tui-tasks",
+  "kind": "still",
+  "surface": "terminal",
+  "src": "/media/tui-tasks.png",
+  "width": 2102,
+  "height": 1392,
+  "alt": "Personal tasks in the chooser, by project, with priority and dates, and the selected task's details",
+  "frame": "terminal"
+}

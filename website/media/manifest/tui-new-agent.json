@@ -1,0 +1,10 @@
+{
+  "slug": "tui-new-agent",
+  "kind": "still",
+  "surface": "terminal",
+  "src": "/media/tui-new-agent.png",
+  "width": 2102,
+  "height": 1392,
+  "alt": "The new agent dialog: provider, project, the place it runs with its OS and checkout, profile, model, effort, and whether it is an agent or a manager",
+  "frame": "terminal"
+}
