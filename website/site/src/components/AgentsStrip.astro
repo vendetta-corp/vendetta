@@ -84,7 +84,7 @@ const agents: Agent[] = [
 ---
 <ul class="agents" aria-labelledby="works">
   {agents.map((a, i) => (
-    <li class="agent" data-agent={a.id} data-edge={i >= agents.length - 2 ? "end" : undefined}>
+    <li class="agent" data-agent={a.id} data-edge={i >= agents.length - 1 ? "end" : undefined}>
       <button type="button" class="card" aria-expanded="false" aria-controls={`agent-${a.id}`}>
         <span class:list={["mark", a.id]} aria-hidden="true">
           {a.id === "claude" && (
@@ -130,7 +130,7 @@ const agents: Agent[] = [
         </p>
         <ul class="does">
           {a.does.map((d) => (
-            <li><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.5 3 3 6-7" /></svg>{d}</li>
+            <li><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.5 3 3 6-7" /></svg><span>{d}</span></li>
           ))}
         </ul>
         {a.note && <p class="note">{a.note}</p>}
@@ -139,6 +139,30 @@ const agents: Agent[] = [
       </div>
     </li>
   ))}
+  <li class="agent own" data-agent="own" data-edge="end">
+    <button type="button" class="card" aria-expanded="false" aria-controls="agent-own">
+      <span class="mark own" aria-hidden="true">
+        <svg viewBox="0 0 24 24" class="stroke"><path d="M12 6v12M6 12h12" /></svg>
+      </span>
+      <span class="text">
+        <span class="name">Your agent</span>
+        <span class="via">Write a plugin</span>
+      </span>
+      <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>
+    </button>
+    <div class="pop" id="agent-own" role="region" aria-label="Another agent, through a plugin">
+      <p class="pop-head"><span>Another agent, through a plugin of your own</span></p>
+      <ul class="does">
+        <li><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4" /></svg><span>A harness plugin tells Vendetta how to find its agents, read their transcripts and usage, and launch them</span></li>
+        <li><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4" /></svg><span>Any language: it speaks JSON over a Unix socket. In Rust, implement <code>Plugin</code> from <code>crates/harness</code></span></li>
+        <li><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4" /></svg><span>Others install it from your repository with <code>vendetta plugin install</code></span></li>
+      </ul>
+      <p class="pop-links">
+        <a class="pop-more" href={docs("building/plugin-reference") + "#writing-a-harness"}>Write a harness</a>
+        <a class="pop-more" href="/plugins">Browse plugins</a>
+      </p>
+    </div>
+  </li>
 </ul>
 <p class="small muted agents-note">Without its integration an agent is still listed and one key away; its state reads unknown.</p>
 
@@ -197,7 +221,7 @@ const agents: Agent[] = [
 <style>
   .agents {
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(6, minmax(0, 1fr));
     gap: 8px;
     margin: 12px 0 0;
     padding: 0;
@@ -253,6 +277,37 @@ const agents: Agent[] = [
   .mark.gemini {
     background: color-mix(in oklab, var(--color-paper), #9177c7 14%);
     border-color: color-mix(in oklab, var(--color-rule), #9177c7 30%);
+  }
+  .mark.own {
+    border-style: dashed;
+    border-color: var(--color-rule-2);
+    background: transparent;
+    color: var(--color-muted);
+  }
+  .own .card {
+    border-style: dashed;
+    background: transparent;
+  }
+  .own .card:hover,
+  .own[data-open] .card {
+    background: var(--color-hover);
+  }
+  .does code {
+    font-family: var(--font-mono);
+    font-size: 0.8125rem;
+    color: var(--color-ink);
+  }
+  .own .does svg {
+    stroke: var(--color-muted);
+  }
+  .pop-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 20px;
+    margin: 14px 0 0;
+  }
+  .pop-links .pop-more {
+    margin-top: 0;
   }
   .mark svg {
     width: 20px;
@@ -392,6 +447,16 @@ const agents: Agent[] = [
   }
   .agents-note {
     margin: 12px 0 0;
+  }
+  /* Two rows of three where six would cut the names; the right column's cards open leftward. */
+  @media (min-width: 900px) and (max-width: 1179px) {
+    .agents {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .agent:nth-child(3n) .pop {
+      left: auto;
+      right: 0;
+    }
   }
   @media (max-width: 899px) {
     .agents {
