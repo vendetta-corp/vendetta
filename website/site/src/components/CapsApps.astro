@@ -34,9 +34,9 @@ const where: Record<string, string> = {
 <div class="cx" data-cx>
   <section class="panel top" data-main>
     <div class="lists">
-      {top.map((g) => (
-        <div class="tg">
-          <h4>{g.name}</h4>
+      {top.map((g, k) => (
+        <div class:list={["tg", { shut: k > 0 }]} data-tg>
+          <h4><button type="button" aria-expanded={k === 0 ? "true" : "false"} data-tg-h>{g.name}<small>{g.items.length}</small></button></h4>
           <p class="blurb">{g.blurb}</p>
           <ul>
             {g.items.map(({ c, s, app, plug }) => (
@@ -193,8 +193,25 @@ const where: Record<string, string> = {
       });
       for (const li of panel.querySelectorAll<HTMLElement>("li[data-shot]")) {
         li.addEventListener("mouseenter", () => !narrow.matches && show(li));
-        li.addEventListener("focus", () => show(li));
-        li.addEventListener("click", () => show(li));
+        // A tap on the open one closes its screenshot on a phone; a tap on another moves it there.
+        li.addEventListener("focus", () => !narrow.matches && show(li));
+        li.addEventListener("click", () => {
+          if (narrow.matches && li.classList.contains("on")) li.classList.remove("on"), fig?.remove();
+          else show(li);
+        });
+        li.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" || e.key === " ") e.preventDefault(), li.click();
+        });
+      }
+      // On a phone the main list's groups fold; the first starts open.
+      for (const tg of panel.querySelectorAll<HTMLElement>("[data-tg]")) {
+        const head = tg.querySelector<HTMLButtonElement>("[data-tg-h]")!;
+        head.addEventListener("click", () => {
+          if (!narrow.matches) return;
+          const open = tg.classList.toggle("shut") === false;
+          head.setAttribute("aria-expanded", String(open));
+          if (!open && fig && tg.contains(fig)) fig.remove(), tg.querySelector("li.on")?.classList.remove("on");
+        });
       }
       if (!narrow.matches) show(panel.querySelector<HTMLElement>("li[data-shot]"));
       else if (fig) fig.hidden = false, fig.remove();
@@ -222,6 +239,26 @@ const where: Record<string, string> = {
   }
   .tg + .tg {
     margin-top: 26px;
+  }
+  h4 button {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    color: inherit;
+    text-align: left;
+    cursor: default;
+  }
+  h4 small {
+    display: none;
+    font-weight: 400;
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--color-muted);
   }
   h4 {
     margin: 0;
@@ -581,6 +618,44 @@ const where: Record<string, string> = {
     }
   }
   @media (max-width: 860px) {
+    /* The main list's groups fold to their heading. */
+    .tg + .tg {
+      margin-top: 0;
+    }
+    .tg {
+      border-bottom: 1px solid var(--color-rule);
+    }
+    .tg:first-child {
+      border-top: 1px solid var(--color-rule);
+    }
+    h4 button {
+      align-items: center;
+      min-height: 48px;
+      cursor: pointer;
+    }
+    h4 small {
+      display: inline;
+    }
+    h4 button::after {
+      content: "";
+      width: 7px;
+      height: 7px;
+      margin: 0 4px 0 auto;
+      border-right: 1.5px solid var(--color-muted);
+      border-bottom: 1.5px solid var(--color-muted);
+      transform: translateY(-2px) rotate(45deg);
+      transition: transform 0.2s;
+    }
+    .tg:not(.shut) h4 button::after {
+      transform: translateY(2px) rotate(-135deg);
+    }
+    .tg.shut .blurb,
+    .tg.shut ul {
+      display: none;
+    }
+    .tg ul {
+      padding-bottom: 12px;
+    }
     .apps {
       flex-wrap: nowrap;
       justify-content: flex-start;
