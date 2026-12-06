@@ -26,9 +26,8 @@ Master is always first, then **Chats**, which holds every chat outside a project
 history is top right, and a live preview of the selected agent below it.
 
 A project is a repository: its checkouts and worktrees, here, in sandboxes, and on other
-hosts, are one [project](projects.md). When its agents run in more than one checkout,
-each checkout gets a row beneath the project, which **Enter** folds. Each agent's row ends
-with its folder and branch, such as `~/projects/api · main`, where the row has room.
+hosts, are one [project](projects.md). Its agents are listed beneath it whatever checkout
+or worktree each runs in. Each agent's row ends with its folder and branch, such as `~/projects/api · main`, where the row has room.
 
 **n** starts a new agent in the selected project; its **Place** (←/→) is the project's
 default place, or any other, each shown with its OS, tags, and checkout there
