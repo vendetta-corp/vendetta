@@ -590,6 +590,28 @@ fn lifetime_gone(pid: u32, start: &str) -> Result<bool> {
 /// How long a helper waits for the one it replaces to exit.
 const RETIRE_TIME: Duration = Duration::from_secs(2);
 
+/// A reloaded Mod's helper ended this one ([`retire`]).
+static RETIRED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+extern "C" fn on_retire(_: libc::c_int) {
+    RETIRED.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// SIGTERM, the next helper's [`retire`], hands over as an upgrade does: the
+/// state this helper's Mod last reported reads until the next one's reports,
+/// never unknown between them (#273).
+fn hand_over_on_retire() -> Result<()> {
+    // SAFETY: the handler only stores to an atomic, which is signal safe.
+    let previous =
+        unsafe { libc::signal(libc::SIGTERM, on_retire as *const () as libc::sighandler_t) };
+    ensure!(previous != libc::SIG_ERR, "Could not catch SIGTERM");
+    Ok(())
+}
+
+fn retired() -> bool {
+    RETIRED.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 /// Ends helper `pid`, started at `start`, another direct child of this root:
 /// pinned first, so the signal reaches that exact process or none.
 fn retire(pid: u32, start: &str, root: u32) -> Result<()> {
@@ -1079,6 +1101,12 @@ impl Host {
     }
     fn persist(&mut self) -> Result<()> {
         self.write(false)
+    }
+    /// Leaves the state its Mod last reported for the next helper, as this one
+    /// ends on an upgrade or retired by a reloaded Mod's: it reads on meanwhile.
+    fn hand_over(&mut self) {
+        let _ = self.write(true);
+        self.invalidate();
     }
     /// Writes the record; `replaced` as this helper exits on an upgrade, so
     /// the state the Mod last reported stands until the next helper reports.
@@ -1745,6 +1773,9 @@ fn wait_listeners(
         if error.kind() != std::io::ErrorKind::Interrupted {
             return Err(error);
         }
+        if retired() {
+            return Ok(());
+        }
     }
 }
 
@@ -1902,14 +1933,14 @@ pub(crate) fn run() -> Result<()> {
     );
     std::io::stdout().flush()?;
     let executable = Executable::current()?;
+    hand_over_on_retire()?;
     let mut health_deadline = Instant::now();
     loop {
         if Instant::now() >= health_deadline {
             // Upgraded, the Mod starts the next helper once this one ends: what
             // it last reported reads on meanwhile, never unknown.
             if executable.replaced() {
-                let _ = host.write(true);
-                host.invalidate();
+                host.hand_over();
                 return Ok(());
             }
             if verify_self(root, &start).is_err() {
@@ -1927,6 +1958,11 @@ pub(crate) fn run() -> Result<()> {
                 prune(&earlier_records(&hooks, ID, root, &start, &host.hook));
                 prune_deadline = Instant::now() + PRUNE_EVERY;
             }
+        }
+        // Retired by a reloaded Mod's helper, which waits for this one to exit.
+        if retired() {
+            host.hand_over();
+            return Ok(());
         }
         if host.healthy.is_some() && !host.fresh() {
             host.invalidate();

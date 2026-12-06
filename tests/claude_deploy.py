@@ -176,32 +176,57 @@ def main():
             shutil.copy2(BINARY.with_name(binary.name), fresh)
             fresh.replace(binary)
 
-        before = helpers()
-        replace(harness)
-        if old is None:
-            # Read throughout: none reads unknown while its new helper takes over (#200).
-            unknown = []
+        def known(path):
+            try:
+                return json.loads(path.read_text()).get('state') != 'unknown'
+            except FileNotFoundError:
+                return True
 
-            def known(path):
-                try:
-                    return json.loads(path.read_text()).get('state') != 'unknown'
-                except FileNotFoundError:
-                    return True
+        def never_unknown(before, count, what):
+            """Reads every session at 50 ms until `count` new helpers' own records hold
+            what their Mods reported: none may read unknown meanwhile."""
+            unknown = []
 
             def taken_over():
                 now = states()
                 if 'unknown' in now.values():
                     unknown.append(now)
                 fresh = helpers() - before
-                # Until each new helper's own record holds what its Mod reported.
-                reported = len(fresh) >= 3 and all(known(path) for path in fresh)
+                reported = len(fresh) >= count and all(known(path) for path in fresh)
                 return reported and now == running
 
-            wait(taken_over, lambda: f'A session did not read its state on the new helper: {states()}',
-                 timeout=30, every=.05)
-            assert not unknown, f'A session read unknown while its helper was replaced: {unknown}'
+            wait(taken_over, lambda: f'A session did not read its state {what}: {states()}', timeout=30, every=.05)
+            assert not unknown, f'A session read unknown {what}: {unknown}'
+
         before = helpers()
+        replace(harness)
+        if old is None:
+            # None reads unknown while its new helper takes over (#200).
+            never_unknown(before, 3, 'while its helper was replaced')
+        before = helpers()
+        # The idle session's live helper, which its reloaded Mod's helper retires.
+        def live(path):
+            try:
+                return not json.loads(path.read_text()).get('replaced')
+            except FileNotFoundError:
+                return False
+
+        retiring = [path for path in before
+                    if path.name.startswith(f'claude-native-{pids["idle"]}-') and live(path)]
         subprocess.run([str(harness), 'install'], check=True, env=env, capture_output=True)
+        if old is None:
+            # What the retired one last reported reads until the new Mod reports, never
+            # unknown (#273): its record stays, marked for the next helper.
+            def retired():
+                fresh = [path for path in helpers() - before
+                         if path.name.startswith(f'claude-native-{pids["idle"]}-')]
+                return fresh and ([json.loads(path.read_text()) for path in retiring if path.exists()],)
+
+            left, = wait(retired, 'The idle session\'s reloaded Mod started no helper', timeout=30, every=.02)
+            assert len(retiring) == 1, f'The idle session had no single live helper: {retiring}'
+            assert [(record.get('replaced'), record['state']) for record in left] == [(True, 'idle')], \
+                f'The retired helper left no state for the next: {left}'
+            never_unknown(before, 1, 'while its reloaded Mod\'s helper took over')
         wait(lambda: helpers() - before, 'The idle session did not reload its Mod')
         wait(reads(running), f'A session did not read its state after the Mod changed: {states()}', timeout=15)
         replace(installed)

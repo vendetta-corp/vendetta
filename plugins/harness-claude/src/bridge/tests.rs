@@ -1779,3 +1779,34 @@ fn an_agent_whose_mod_waits_on_the_policy_says_so_until_the_mod_reports() {
     let shown = record(&host).hook;
     assert_eq!((shown.state, shown.policy_wait), (State::Idle, false));
 }
+#[test]
+fn a_helper_a_reloaded_mods_helper_retires_hands_over_its_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let control = UnixListener::bind(dir.path().join("control.sock")).unwrap();
+    let external = UnixListener::bind(dir.path().join("external.sock")).unwrap();
+    hand_over_on_retire().unwrap();
+    // The next helper's SIGTERM, to the thread waiting on its listeners.
+    let waiting = unsafe { libc::pthread_self() } as usize;
+    let signal = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(100));
+        unsafe { libc::pthread_kill(waiting as libc::pthread_t, libc::SIGTERM) };
+    });
+    let started = Instant::now();
+    wait_listeners(
+        &control,
+        &external,
+        Instant::now() + Duration::from_secs(30),
+    )
+    .unwrap();
+    signal.join().unwrap();
+    assert!(retired() && started.elapsed() < Duration::from_secs(10));
+
+    // What it leaves: its Mod's last state, marked for the next helper.
+    let mut host = host();
+    host.hook = dir.path().join("claude-native-1-1-4000004-1.json");
+    host.hand_over();
+    let record: NativeRecord = serde_json::from_slice(&fs::read(&host.hook).unwrap()).unwrap();
+    assert!(record.replaced);
+    assert_eq!(record.hook.state, State::Idle);
+    assert!(record.handing_over(chrono::Utc::now().timestamp_millis()));
+}
