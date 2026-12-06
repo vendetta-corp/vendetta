@@ -20,6 +20,10 @@ const platforms = plugin.platforms.map((p) => (p === "macos" ? "macOS" : "Linux"
 const install = !group
   ? plugin.install!.split("; ").join("\n")
   : `vendetta plugin install ${group.name}`;
+// Installed groups that need this one: they go first.
+const neededBy = group
+  ? [...new Map(plugins.filter((p) => p.group?.needs.includes(group.name)).map((p) => [p.group!.name, p])).values()]
+  : [];
 const related = plugins
   .filter((p) => p !== plugin && p.category === plugin.category)
   .sort((a, b) => a.title.localeCompare(b.title));
@@ -76,6 +80,24 @@ const related = plugins
           </>
         ) : (
           <p set:html={inline(plugin.turnOn)} />
+        )}
+      </>
+    )}
+    {group?.mode !== "always" && (
+      <>
+        <h2>Remove it</h2>
+        {group ? (
+          <>
+            <p>
+              Its binaries go and its settings stay in your config, so installing it again picks up where you were.
+              {plugin.siblings.length > 0 && <> {and(plugin.siblings)} go with it.</>}
+              {needs.length > 0 && <> {and(needs.map((p) => p.title))} stays.</>}
+              {neededBy.length > 0 && <> If you have {and(neededBy.map((p) => p.group!.name))}, remove it first: it needs this one.</>}
+            </p>
+            <Code lang="sh" code={`vendetta plugin remove ${group.name}`} />
+          </>
+        ) : (
+          <p>Quit it from the menu bar, then delete it from <code>~/Applications</code>.</p>
         )}
       </>
     )}
