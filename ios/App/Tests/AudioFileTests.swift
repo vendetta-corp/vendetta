@@ -14,11 +14,12 @@ import XCTest
 final class AudioFileTests: XCTestCase {
     var directory: URL!
     var models: [AppModel] = []
+    /// Its model's server, which counts the media requests this test made.
+    let server = MockServer()
     let media = TestFiles.url("media")
 
     override func setUp() {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        MockSocket.mediaAsks = [:]
     }
 
     override func tearDown() {
@@ -33,7 +34,7 @@ final class AudioFileTests: XCTestCase {
 
     func online() async -> AppModel {
         let model = AppModel(
-            factory: MockServer(),
+            factory: server,
             keychain: MemoryCredentialStore(StoredCredentials(server: URL(string: "wss://mock.invalid/v1")!, token: MockServer.token, device: "d")),
             persistence: StatePersistence(url: directory.appendingPathComponent("state.json")),
             blobs: BlobCache(directory: directory.appendingPathComponent("blobs"), kept: directory.appendingPathComponent("kept")))
@@ -57,7 +58,7 @@ final class AudioFileTests: XCTestCase {
         XCTAssertTrue(blob.isAudioFile)
         let first = VideoPlayback(blob: blob)
         await first.start(model: model, play: true)
-        XCTAssertEqual(MockSocket.mediaAsks[blob.id], 1)
+        XCTAssertEqual(server.asked(blob.id), 1)
         XCTAssertTrue(first.playing)
         let kept = await model.videoCache.downloading(blob.id)?.value
         XCTAssertEqual(kept?.pathExtension, "mp3", "named so it decodes")
@@ -65,7 +66,7 @@ final class AudioFileTests: XCTestCase {
         model.mediaGrants = [:]
         let second = VideoPlayback(blob: blob)
         await second.start(model: model, play: true)
-        XCTAssertEqual(MockSocket.mediaAsks[blob.id], 1, "the second play asks for nothing")
+        XCTAssertEqual(server.asked(blob.id), 1, "the second play asks for nothing")
         XCTAssertEqual(second.asset?.url, kept)
         second.stop()
     }
