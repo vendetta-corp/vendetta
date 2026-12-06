@@ -756,3 +756,44 @@ fn a_worker_whose_binary_an_install_replaced_says_so() {
     child.kill().unwrap();
     child.wait().unwrap();
 }
+
+/// #262: an owner's mute of a sandbox agent in no host team is the sandbox's, so the host's
+/// mutes never hold it. The host takes it from the listing for both of its alert paths: the
+/// listing's own alerts, and the sandbox's activity entries (`listed`). A host agent's
+/// listing says nothing the host's mutes do not.
+#[test]
+fn a_sandbox_agent_its_sandbox_mutes_alerts_as_muted_on_the_host() {
+    let start = Instant::now();
+    let inner = vendetta_protocol::process_key("boot", "fixture", 7, "11");
+    let sandboxed = vendetta_protocol::sandbox_key("groceries", &inner).unwrap();
+    let listed = |state: &str, muted: bool| {
+        let mut agents = listing(&[(&sandboxed, state, false, ""), ("host", state, false, "")]);
+        for agent in &mut agents {
+            agent["muted"] = serde_json::json!(muted);
+        }
+        agents
+    };
+    let mut transitions = Transitions::default();
+    transitions.observe(&listed("running", true), start);
+    transitions.observe(&listed("idle", true), start);
+    let due = transitions.due(start + HOLD);
+    let muted = |process: &str| {
+        due.iter()
+            .find(|alert| alert.process == process)
+            .map(|alert| alert.muted)
+    };
+    assert_eq!(muted(&sandboxed), Some(true));
+    assert_eq!(
+        muted("host"),
+        Some(false),
+        "the host's mutes say for a host agent"
+    );
+    assert!(transitions.listed[&sandboxed].muted);
+    assert!(!transitions.listed["host"].muted);
+    // Unmuted in the sandbox: it alerts again.
+    transitions.observe(&listed("running", false), start + HOLD);
+    transitions.observe(&listed("idle", false), start + HOLD);
+    let due = transitions.due(start + HOLD * 2);
+    assert!(due.iter().all(|alert| !alert.muted), "{:?}", kinds(due));
+    assert!(!transitions.listed[&sandboxed].muted);
+}
