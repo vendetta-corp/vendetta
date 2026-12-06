@@ -92,6 +92,8 @@ impl State {
 
     /// This endpoint's read marker of each chat the fleet names alike, by its
     /// `fleet_key`: what a linked worker's app passes on to the coordinator's.
+    /// A deleted chat's is its last message, so the coordinator's, which keeps
+    /// it, counts none of what this one let go.
     /// None while this worker's id is unknown, since its own chats' keys name it.
     pub(crate) fn fleet_reads(&self) -> Option<vendetta_protocol::app_reads::Reads> {
         self.worker_id.as_ref()?;
@@ -99,8 +101,14 @@ impl State {
             self.persisted
                 .topics
                 .values()
-                .filter(|meta| meta.read > 0)
-                .filter_map(|meta| Some((self.topic_fleet_key(&meta.id)?, meta.read)))
+                .filter_map(|meta| {
+                    // A chat deleted here was let go: read up to its last message.
+                    let marker = match meta.unread.last() {
+                        Some(newest) if meta.deleted => meta.read.max(*newest),
+                        _ => meta.read,
+                    };
+                    (marker > 0).then_some((self.topic_fleet_key(&meta.id)?, marker))
+                })
                 .collect(),
         )
     }
