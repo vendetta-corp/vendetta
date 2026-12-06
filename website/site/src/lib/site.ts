@@ -27,7 +27,6 @@ export const footer = [
     title: "Product",
     links: [
       { href: "/#features", label: "Features" },
-      { href: "/tour", label: "Tour" },
       { href: "/install", label: "Install" },
       { href: "/plugins", label: "Plugins" },
       { href: "/changelog", label: "Changelog" },

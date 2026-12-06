@@ -8,7 +8,7 @@ Markers are from `plan/copy.md`.
 | Item | Where it goes | Now |
 | --- | --- | --- |
 | `[NEED: org]` GitHub organisation | `GITHUB_URL` in `src/lib/site.ts`: install commands, nav, footer, licence link | `github.com/vendetta-sh/vendetta`, per CONTRACT.md |
-| `[NEED: address]` contact address | `CONTACT_EMAIL` in `src/lib/site.ts`: commercial licence on /pricing and /licence, vulnerability reports on /security, removing an address on /privacy, the waitlist error line | Empty. /pricing and /licence point to a GitHub issue; "Reporting a vulnerability" on /security and "Removing your address" on /privacy are left out until it is set, and both pages need them before launch. The waitlist error reads "That didn't save. Try again." |
+| `[NEED: address]` contact address | `CONTACT_EMAIL` in `src/lib/site.ts`: commercial licence on /licence, vulnerability reports on /security | Empty. /licence points to the repository's issues and /security to its private security advisories until it is set. |
 | TestFlight link | `TESTFLIGHT_URL` in `src/lib/site.ts`: hero note, FAQ, /install, /invited, use case pages | Empty. Pages say "on TestFlight" with no link |
 | `[NEED: name or handle]` footer line "Vendetta is built by … and runs the agents that build it." | Footer | Left out. Also `[VERIFY: owner is happy to say this]` |
 | `[NEED: the exact steps, from the played run]` how a friend reaches the host | /friends, "What it needs" | Says what the product docs say: invite them to your tailnet, or share the machine |

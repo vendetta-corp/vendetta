@@ -75,7 +75,6 @@ const current = (href: string) => (path === href ? "page" : undefined);
             <summary>Menu</summary>
             <nav class="nav-menu-panel" aria-label="Menu">
               {nav.map((item) => <a href={item.href}>{item.label}</a>)}
-              <a href="/tour">Tour</a>
             </nav>
           </details>
         )}
@@ -362,31 +361,6 @@ const current = (href: string) => (path === href ? "page" : undefined);
           const target = event.target as HTMLElement;
           if (narrow.matches || target.closest(".media-play") || (target as HTMLVideoElement).controls) return;
           enlarge(box.closest<HTMLElement>(".media")!, box);
-        });
-      }
-
-      // The waitlist form saves without leaving the page.
-      for (const form of document.querySelectorAll<HTMLFormElement>("[data-waitlist]")) {
-        const note = form.querySelector<HTMLElement>(".waitlist-note")!;
-        form.addEventListener("submit", async (event) => {
-          event.preventDefault();
-          const button = form.querySelector("button")!;
-          button.disabled = true;
-          let saved = false;
-          try {
-            const response = await fetch(form.action, {
-              method: "POST",
-              headers: { accept: "application/json" },
-              body: new FormData(form),
-            });
-            saved = response.ok;
-          } catch {}
-          button.disabled = false;
-          note.dataset.state = saved ? "saved" : "error";
-          note.textContent = saved
-            ? "Saved. You'll get one email when the hosted version opens."
-            : "That didn't save. Try again.";
-          if (saved) form.reset();
         });
       }
     </script>

@@ -17,7 +17,7 @@
 
 <p align="center">
   <a href="https://vendetta.sh"><strong>Website</strong></a> ·
-  <a href="https://vendetta.sh/tour"><strong>Tour, 90 seconds</strong></a> ·
+  <a href="https://vendetta.sh/#features"><strong>Features</strong></a> ·
   <a href="https://docs.vendetta.sh"><strong>Docs</strong></a> ·
   <a href="#quickstart"><strong>Quickstart</strong></a> ·
   <a href="#what-you-get"><strong>What you get</strong></a> ·
@@ -25,7 +25,7 @@
   <a href="#faq"><strong>FAQ</strong></a>
 </p>
 
-[![One conversation on three screens: an agent's question in the terminal, on an iPhone, and in the browser](docs/images/readme/one-conversation.jpg)](https://vendetta.sh/tour)
+[![One conversation on three screens: an agent's question in the terminal, on an iPhone, and in the browser](docs/images/readme/one-conversation.jpg)](https://vendetta.sh)
 
 Vendetta finds the Claude Code, Codex, omp, OpenCode, and Gemini CLI sessions on
 your host, whether they run in tmux or a plain terminal, and gives each one a chat on
@@ -74,7 +74,7 @@ plugin: [Writing a harness](https://docs.vendetta.sh/building/plugin-reference/#
 
 ## What you get
 
-Every feature, with clips: [vendetta.sh/features](https://vendetta.sh/features).
+Every feature, with screenshots: [vendetta.sh](https://vendetta.sh/#features).
 
 ### Agents by what they need from you
 
