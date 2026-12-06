@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Exercise worker supervision of the real app, Telegram, HUD, and tab plugins on owned
-state, of the example plugin in docs/plugins.md, which holds its only copy, and of harness
+state, of the example plugin in docs/plugin-authoring.md, which holds its only copy, and of harness
 plugins (the harness-echo example of crates/harness).
 
 After cargo build --profile itest --locked and
@@ -142,7 +142,7 @@ def main():
             probe.bind(('127.0.0.1', 0))
             port = probe.getsockname()[1]
         example = root / 'alert-log.py'
-        example.write_text(re.search(r'```python\n(.*?)```', (ROOT / 'docs/plugins.md').read_text(), re.S).group(1))
+        example.write_text(re.search(r'```python\n(.*?)```', (ROOT / 'docs/plugin-authoring.md').read_text(), re.S).group(1))
         alerts = root / 'alerts.log'
         reports = root / 'harness-reports.log'
         config_file = Path(env['XDG_CONFIG_HOME']) / 'vendetta/config.toml'
@@ -204,7 +204,7 @@ def main():
             wait_for(lambda: logged() >= 2, 'The restarted documented plugin did not log the next alert')
             lines = alerts.read_text().splitlines()
             assert len(set(lines)) == len(lines), f'The restarted documented plugin replayed an alert: {lines}'
-            print('PASS the plugin in docs/plugins.md logs alerts and, restarted, logs only new ones')
+            print('PASS the plugin in docs/plugin-authoring.md logs alerts and, restarted, logs only new ones')
 
             presenter = wait_for(lambda: plugin_of(worker.pid, 'hud-kitty'), 'HUD plugin process not found')
             os.kill(presenter, signal.SIGKILL)

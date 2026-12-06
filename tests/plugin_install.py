@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Plugins installed from a Git repository, end to end on owned folders: the
-example plugin (examples/plugins/alert-log, the same script as docs/plugins.md)
+example plugin (examples/plugins/alert-log, the same script as docs/plugin-authoring.md)
 in a local repository's subfolder.
 
 Checks: install is refused without a terminal or --yes; --yes installs it off,
@@ -44,9 +44,9 @@ def git(folder, *args):
 def main():
     assert BINARY.exists(), 'Build first: cargo build --profile itest --locked'
     # The docs' example and the published one are the same script.
-    docs = (ROOT / 'docs/plugins.md').read_text()
+    docs = (ROOT / 'docs/plugin-authoring.md').read_text()
     script = (EXAMPLE / 'alert-log.py').read_text()
-    assert f'```python\n{script}```' in docs, 'examples/plugins/alert-log/alert-log.py differs from docs/plugins.md'
+    assert f'```python\n{script}```' in docs, 'examples/plugins/alert-log/alert-log.py differs from docs/plugin-authoring.md'
 
     with tempfile.TemporaryDirectory(prefix='vt-plugin-', dir='/tmp') as temporary:
         root = Path(temporary)
