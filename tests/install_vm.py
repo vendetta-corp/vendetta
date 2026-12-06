@@ -71,10 +71,15 @@ def main():
             vm.ssh('test -x ~/.cargo/bin/cargo || (curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal)',
                    timeout=900)
             bundle = scratch / 'main.bundle'
-            fleet_vm.run(['git', '-C', str(ROOT), 'bundle', 'create', str(bundle), f'{commit}:refs/heads/main'],
-                         timeout=300)
+            # A bundle takes refs: one of this run's own names the commit while it is made.
+            ref = f'refs/install-vm/{os.getpid()}'
+            fleet_vm.run(['git', '-C', str(ROOT), 'update-ref', ref, commit])
+            try:
+                fleet_vm.run(['git', '-C', str(ROOT), 'bundle', 'create', str(bundle), ref], timeout=300)
+            finally:
+                fleet_vm.run(['git', '-C', str(ROOT), 'update-ref', '-d', ref])
             vm.copy(bundle, '/tmp/vendetta.bundle')
-            vm.ssh('git init -q ~/vendetta && git -C ~/vendetta fetch -q /tmp/vendetta.bundle main '
+            vm.ssh(f'git init -q ~/vendetta && git -C ~/vendetta fetch -q /tmp/vendetta.bundle {ref} '
                    '&& git -C ~/vendetta checkout -q -B main FETCH_HEAD')
         # What installs, reruns, and removes: the release's kit, or the checkout.
         installer = f'VENDETTA_VERSION={options.release} bash ~/get.sh' if options.release else 'bash install.sh'

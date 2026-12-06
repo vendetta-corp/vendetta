@@ -10,8 +10,10 @@ on:
       tag:
         description: An existing tag to build and publish
         required: true
+# Read-only unless a job says otherwise: only publish writes, the release. The workflow uses no
+# repository secrets, only the run's own token, and never prints it. Actions are pinned to commits.
 permissions:
-  contents: write
+  contents: read
 concurrency:
   group: release-${{ github.event.inputs.tag || github.ref_name }}
 env:
@@ -45,8 +47,9 @@ jobs:
           apt-get update -q
           apt-get install -y -q --no-install-recommends git ca-certificates curl build-essential pkg-config \
             clang libasound2-dev libpipewire-0.3-dev
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          persist-credentials: false
           ref: ${{ env.TAG }}
       - name: Rust
         run: |
@@ -63,7 +66,7 @@ jobs:
       - name: Pack
         shell: bash
         run: bash scripts/release/pack.sh binaries out "${{ matrix.target }}" target/release
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: binaries-${{ matrix.target }}
           path: out/*.tar.gz
@@ -73,14 +76,15 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          persist-credentials: false
           ref: ${{ env.TAG }}
       - name: Rust, wasm32, and wasm-bindgen
         run: |
           rustup target add wasm32-unknown-unknown
           cargo install wasm-bindgen-cli --version "$WASM_BINDGEN_VERSION" --locked
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: ${{ env.BUN_VERSION }}
       - name: Build the web client
@@ -90,7 +94,7 @@ jobs:
           bun run build
       - name: Pack
         run: bash scripts/release/pack.sh kit out
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: kit
           path: out/vendetta-kit.tar.gz
@@ -99,8 +103,10 @@ jobs:
   publish:
     needs: [binaries, kit]
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: assets
           merge-multiple: true
