@@ -168,7 +168,7 @@ pub fn record_path() -> PathBuf {
     config.with_file_name("install.toml")
 }
 
-fn read_record(path: &Path) -> Result<InstallRecord> {
+pub(crate) fn read_record(path: &Path) -> Result<InstallRecord> {
     let Ok(text) = std::fs::read_to_string(path) else {
         return Ok(InstallRecord::default());
     };

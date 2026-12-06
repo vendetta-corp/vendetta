@@ -336,6 +336,10 @@ pub struct Built {
     pub revision: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sources: Option<String>,
+    /// Built here from binaries compiled from the install's checkout, as CI
+    /// builds them: current, as a pulled one is, while its sources are the install's.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub compiled: bool,
 }
 
 /// The commit this install was built from and the hash of its image's sources
@@ -1162,7 +1166,13 @@ fn built_matches(
     sources: Option<&str>,
 ) -> Result<bool> {
     if let Some(pulled) = &built.sources {
-        return Ok(Some(pulled.as_str()) == sources && pulls(context, None));
+        let ours = Some(pulled.as_str()) == sources;
+        if built.compiled {
+            // Built for the proxy's mode then: the tag's last part says which.
+            let token = context.settings.claude_proxy == super::ProxyMode::Token;
+            return Ok(ours && built.tag.ends_with("-token") == token);
+        }
+        return Ok(ours && pulls(context, None));
     }
     let expected = tag_prefix(context, hash);
     // The proxy's mode is the tag's last part: an image of the other mode is stale.
@@ -1312,6 +1322,10 @@ pub fn obtain(context: &Sandboxes, claude: Option<&str>) -> Result<()> {
 /// CI never published, such as one built from a private tree, has none to pull,
 /// and `people update` would otherwise stop there.
 pub fn obtain_for_people(context: &Sandboxes) -> Result<()> {
+    if image_current(context)? {
+        println!("People's sandbox image is this install's");
+        return Ok(());
+    }
     if !pulls(context, None) {
         return build(context, None);
     }
@@ -1363,15 +1377,23 @@ fn pull(context: &Sandboxes) -> Result<()> {
     let tag = format!("{}:{}", context.image_name(), short(sources));
     context.runtime.image_tag(&latest, &tag)?;
     verify(context, &tag, None)?;
-    record(context, &tag, Some((found.clone(), sources.to_owned())))?;
+    record(
+        context,
+        &tag,
+        Some((found.clone(), sources.to_owned())),
+        false,
+    )?;
     println!("Pulled {latest} (commit {}) as {tag}", short(&found));
     Ok(())
 }
 
 /// Writes the build context's files for `target`, and returns a tag naming
 /// them: the install's for that target.
-fn build_context(directory: &Path, target: Target) -> Result<String> {
-    let files = context_files(target)?;
+fn build_context(directory: &Path, target: Target, compiled: Option<&Path>) -> Result<String> {
+    let files = match compiled {
+        Some(vendetta) => context_files_of(vendetta, target)?,
+        None => context_files(target)?,
+    };
     private_directory(directory)?;
     for (name, bytes) in &files {
         let path = directory.join(name);
@@ -1391,11 +1413,162 @@ pub fn build(context: &Sandboxes, claude: Option<&str>) -> Result<()> {
     if crate::people::person::is_person() {
         bail!("image_unavailable: the admin builds people's sandbox image: vendetta people update");
     }
+    let error = match build_with(context, claude, None) {
+        Ok(()) => return Ok(()),
+        Err(error) => error,
+    };
+    // A host with a newer glibc than the image's Debian builds binaries the image cannot run.
+    if !format!("{error:#}").contains(DOES_NOT_RUN) {
+        return Err(error);
+    }
+    let Some(source) = install_source()? else {
+        return Err(error.context(
+            "No clean checkout of this install's commit to compile them from (install.sh's install.toml)",
+        ));
+    };
+    println!(
+        "{error:#}\nCompiling them from {} in the image's Rust base instead.",
+        source.display()
+    );
+    let compiled = compile(context, &source)?;
+    build_with(context, claude, Some(&compiled))
+}
+
+const DOES_NOT_RUN: &str = "vendetta does not run in the image";
+
+/// The cargo home and target a compile keeps between builds, so the next is incremental.
+const CARGO_VOLUME: &str = "vendetta-sandbox-cargo";
+
+/// The install's own checkout at this build's commit, unchanged, as install.sh
+/// recorded it: what the image's binaries can be compiled from.
+fn install_source() -> Result<Option<PathBuf>> {
+    let Some(revision) = REVISION else {
+        return Ok(None);
+    };
+    let record = crate::plugins::install::first_party::read_record(
+        &crate::plugins::install::first_party::record_path(),
+    )?;
+    let Some(source) = record
+        .source
+        .filter(|_| record.revision.as_deref() == Some(revision))
+    else {
+        return Ok(None);
+    };
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(&source)
+            .args(args)
+            .output()
+            .ok()
+            .filter(|output| output.status.success())
+            .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    };
+    let ours = git(&["rev-parse", "HEAD"]).as_deref() == Some(revision)
+        && git(&["status", "--porcelain"]).is_some_and(|status| status.is_empty());
+    Ok(ours.then_some(source))
+}
+
+/// The Dockerfile's `build` stage: the Rust image it compiles in and the packages it builds.
+fn build_stage(dockerfile: &str) -> Result<(String, Vec<String>)> {
+    let stage = dockerfile
+        .split("\nFROM ")
+        .skip(1)
+        .find(|stage| {
+            stage
+                .lines()
+                .next()
+                .is_some_and(|line| line.ends_with(" AS build"))
+        })
+        .context("The Dockerfile has no build stage")?;
+    let words: Vec<&str> = stage.split_whitespace().collect();
+    let image = words
+        .first()
+        .context("The build stage names no image")?
+        .to_string();
+    let packages: Vec<String> = words
+        .windows(2)
+        .filter(|pair| pair[0] == "-p")
+        .map(|pair| pair[1].to_owned())
+        .collect();
+    ensure!(
+        packages.iter().any(|package| package == "vendetta"),
+        "The build stage builds no vendetta"
+    );
+    Ok((image, packages))
+}
+
+/// Compiles the image's binaries from `source` in the Dockerfile's Rust image
+/// with the container runtime, its cargo cache in a volume, and returns the
+/// folder's `vendetta`. `CARGO_BUILD_JOBS` caps the compile's jobs and CPUs.
+fn compile(context: &Sandboxes, source: &Path) -> Result<PathBuf> {
+    let name = context.runtime.driver.name.as_str();
+    ensure!(
+        matches!(name, "podman" | "docker"),
+        "Compiling the image's binaries needs Podman or Docker, not {name}"
+    );
+    let program = context
+        .runtime
+        .driver
+        .program
+        .clone()
+        .unwrap_or_else(|| PathBuf::from(name));
+    let (image, packages) = build_stage(DOCKERFILE)?;
+    let out = context.state.join("sandboxes/.compiled");
+    let _ = std::fs::remove_dir_all(&out);
+    private_directory(&out)?;
+    let mut script = String::from("cargo build --release --locked");
+    for package in &packages {
+        script.push_str(&format!(" -p {package}"));
+    }
+    script.push_str(" && cp");
+    for binary in std::iter::once("vendetta").chain(context.target().binaries().iter().copied()) {
+        script.push_str(&format!(" /cache/target/release/{binary}"));
+    }
+    script.push_str(" /out/");
+    if name == "docker" {
+        let (uid, gid) = (vendetta_protocol::process::uid(), unsafe { libc::getgid() });
+        script.push_str(&format!(" && chown -R {uid}:{gid} /out"));
+    }
+    let mut command = std::process::Command::new(program);
+    command.args(["run", "--rm", "--workdir", "/src"]);
+    for (flag, value) in [
+        ("--volume", format!("{CARGO_VOLUME}:/cache")),
+        ("--volume", format!("{}:/src:ro", source.display())),
+        ("--volume", format!("{}:/out", out.display())),
+        ("--env", "CARGO_HOME=/cache/home".into()),
+        ("--env", "CARGO_TARGET_DIR=/cache/target".into()),
+        (
+            "--env",
+            format!("VENDETTA_REVISION={}", REVISION.unwrap_or_default()),
+        ),
+        (
+            "--env",
+            format!("VENDETTA_IMAGE_SOURCES={}", SOURCES.unwrap_or_default()),
+        ),
+    ] {
+        command.arg(flag).arg(value);
+    }
+    if let Ok(jobs) = std::env::var("CARGO_BUILD_JOBS")
+        && jobs.parse::<u32>().is_ok_and(|jobs| jobs > 0)
+    {
+        command.arg("--env").arg(format!("CARGO_BUILD_JOBS={jobs}"));
+        command.arg("--cpus").arg(&jobs);
+    }
+    command.arg(&image).args(["sh", "-c", &script]);
+    let status = command.status()?;
+    ensure!(status.success(), "Compiling the image's binaries failed");
+    Ok(out.join("vendetta"))
+}
+
+/// Builds the image from the installed binaries, or `compiled` (a folder's
+/// `vendetta` and the binaries beside it), and records it.
+fn build_with(context: &Sandboxes, claude: Option<&str>, compiled: Option<&Path>) -> Result<()> {
     let directory = context
         .state
         .join(format!("sandboxes/.build-{}", std::process::id()));
     let result = (|| {
-        let hash = build_context(&directory, context.target())?;
+        let hash = build_context(&directory, context.target(), compiled)?;
         let mode = context.settings.claude_proxy;
         let tag = format!(
             "{}{}{}",
@@ -1419,7 +1592,10 @@ pub fn build(context: &Sandboxes, claude: Option<&str>) -> Result<()> {
             .status()?;
         ensure!(status.success(), "The image build failed");
         verify(context, &tag, claude)?;
-        record(context, &tag, None)?;
+        let labels = compiled
+            .and(REVISION.zip(SOURCES))
+            .map(|(revision, sources)| (revision.to_owned(), sources.to_owned()));
+        record(context, &tag, labels, compiled.is_some())?;
         println!("Built {tag}");
         Ok(())
     })();
@@ -1485,7 +1661,12 @@ fn verify(context: &Sandboxes, tag: &str, claude: Option<&str>) -> Result<()> {
 }
 
 /// Records the image new and recreated sandboxes run.
-fn record(context: &Sandboxes, tag: &str, pulled: Option<(String, String)>) -> Result<()> {
+fn record(
+    context: &Sandboxes,
+    tag: &str,
+    pulled: Option<(String, String)>,
+    compiled: bool,
+) -> Result<()> {
     let id = context
         .runtime
         .image_id(tag)?
@@ -1496,6 +1677,7 @@ fn record(context: &Sandboxes, tag: &str, pulled: Option<(String, String)>) -> R
         id,
         revision,
         sources,
+        compiled,
     };
     write_private(&context.built_path(), &serde_json::to_vec_pretty(&built)?)?;
     Ok(())
@@ -2678,6 +2860,7 @@ mod tests {
             id: "sha256:1".into(),
             revision: None,
             sources: None,
+            compiled: false,
         };
         assert!(built_matches(&context, &built(prefix.clone()), "abc123", None).unwrap());
         assert!(
@@ -2719,6 +2902,7 @@ mod tests {
             id: "sha256:1".into(),
             revision: Some("c1".into()),
             sources: Some("aaaa".into()),
+            compiled: false,
         };
         let current = |context: &Sandboxes, own| built_matches(context, &pulled, "x", own).unwrap();
         assert!(current(&context, Some("aaaa")));
@@ -2731,6 +2915,36 @@ mod tests {
         context.settings.claude_proxy = super::super::ProxyMode::Socket;
         context.settings.registry.clear();
         assert!(!current(&context, Some("aaaa")));
+        // One compiled here from the install's checkout is current without pulling,
+        // for its own sources and the proxy mode it was built for.
+        let compiled = Built {
+            compiled: true,
+            ..pulled.clone()
+        };
+        let current =
+            |context: &Sandboxes, own| built_matches(context, &compiled, "x", own).unwrap();
+        assert!(current(&context, Some("aaaa")));
+        assert!(!current(&context, Some("bbbb")));
+        context.settings.claude_proxy = super::super::ProxyMode::Token;
+        assert!(!current(&context, Some("aaaa")));
+    }
+
+    #[test]
+    fn a_local_compile_builds_what_the_dockerfiles_build_stage_does() {
+        let (image, packages) = build_stage(DOCKERFILE).unwrap();
+        assert!(image.starts_with("docker.io/library/rust:"), "{image}");
+        for package in [
+            "vendetta",
+            "vendetta-terminal-tmux",
+            "vendetta-diff",
+            "vendetta-apps",
+            "vendetta-harness-claude",
+        ] {
+            assert!(
+                packages.iter().any(|p| p == package),
+                "{package} in {packages:?}"
+            );
+        }
     }
 
     #[test]
