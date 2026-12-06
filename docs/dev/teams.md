@@ -60,6 +60,14 @@ These rules are the owner's: change them only when asked, and add new ones here.
   release, or deletion of it from that manager, and no owner prompt) brings that
   manager one reminder team update `[teams] remind_after` later (default 15m, `off`
   never), a newer event replacing it; kept in memory only.
+- A host agent's agents in a sandbox are its muted members, as on the host (owner,
+  2026-12-06, #259): the host keeps that team and its mutes, under the wrapped keys,
+  following a process key to its conversation in the merged listing
+  (`sandboxes/route.rs` `in_host_teams`); calls about it are answered on the host, and
+  their finished turns, questions, errors, and exits reach its managers from the
+  sandbox's own activity feed, which the link reads (`link::take_activity`) and the
+  host routes as hook records, the reply read through the link (`route::last_reply`).
+  A sandbox's own managers lead only agents there.
 - A member's turn that ends while its background work runs reads running, yet its
   managers hear it finished at once, the update naming the jobs still running; the
   worker sees it in the listing's `background` (`Transitions`) or, for omp, in its
@@ -83,6 +91,8 @@ releases fixture agents through an owned worker on an owned tmux server, and
 Mute and manager relay changes also run `python3 tests/team_relay.py`, which has fixture
 members finish, ask, wait on approval, and exit, and checks their managers' notices and the
 owner's HUD notifications.
+A host team with sandbox members also runs `python3 tests/sandboxes.py`, where a host
+agent's agent in an owned sandbox is its member, its turn relayed to it, then released.
 Command feed changes also run `python3 tests/command_feed.py`, which has a scripted plugin put a
 device in command mode on an owned worker and checks a fixture Master gets a top-level agent's
 question within the short window and its finished turn after the batch window, a member's

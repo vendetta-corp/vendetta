@@ -588,7 +588,7 @@ from 1.
 
 | Method | Notes |
 |---|---|
-| `activity {after}` | `{events, lost, seq}`: the entries numbered above `after` (default 0), oldest first, and `seq` the newest entry's number, 0 before any. `lost` is true when entries after `after` are gone, or `after` is above `seq`, as a number from an earlier worker is; `events` then holds every entry left. Supervised plugins only. |
+| `activity {after}` | `{events, lost, seq}`: the entries numbered above `after` (default 0), oldest first, and `seq` the newest entry's number, 0 before any. `lost` is true when entries after `after` are gone, or `after` is above `seq`, as a number from an earlier worker is; `events` then holds every entry left. Supervised plugins only, and inside a sandbox its host's link, which routes its agents' entries on the host. |
 
 Each entry: `{seq, at_ms, kind, conversation_key, process_key, provider, project,
 title, text, anchor, route}`. `kind` is `finished`, `question`, `approval`,
@@ -922,12 +922,16 @@ Every agent method above works for a sandbox agent: the host forwards it to the
 sandbox, after its own caller checks, and the sandbox's worker applies the same guards
 as for its own agents. `list_agents`, `list_history`, `teams`, `prompts` (a sandbox's
 prompt ids are strings, `NAME:<id>`, and their `origin` has no `conversation_key`), and `overview` merge the host's entries with each
-sandbox's. The `alerts` and auto-delete cover the host's own agents only.
+sandbox's. The `alerts` and auto-delete cover the host's own agents only. A sandbox agent's
+finished turns, questions, errors, and exits alert and reach its managers from the host, as
+its own agents' do, read from the sandbox's activity feed.
 
 - `create_agent` in a sandbox project starts the sandbox if it is stopped, starts the
   agent inside it on the sandbox's clone of the project (a `cwd` must be inside the
   clone), and opens the host attach pane if none is open. Its receipt is the sandbox's,
-  keys wrapped, with `sandbox`. A schedule in a sandbox project starts a new agent there
+  keys wrapped, with `sandbox`. An agent of the host's that creates it gets it as a muted
+  member, as on the host (`team`, `muted`, `team_error` as another worker's), and its
+  team's model and effort; `list_agents` lists it with those `managers` and `muted`. A schedule in a sandbox project starts a new agent there
   each run and prompts it, through the worker; `reuse` and exact-session schedules are
   refused (`sandbox_unsupported`).
 - `resume_agent` of a sandbox conversation starts the sandbox if it is stopped. Its
@@ -976,7 +980,7 @@ sentence for people. Nothing was sent to the sandbox, so it is never uncertain:
 | `sandbox_unavailable` | The container runtime cannot be used; nothing starts it. |
 | `sandbox_updating` | The sandbox is being made again on a new image; nothing starts it until it runs. |
 | `sandbox_unsupported` | What sandboxes do not do: `placement: "terminal"`; the Master or a Master project; session profiles (`bind_session_profile`, provider-tagged profiles); a provider the sandbox's image lacks; a reusing or
-exact-session schedule; a team across the boundary (a host manager with sandbox members, or a sandbox manager with host or other sandboxes' members: a manager runs inside the sandbox with members there); a key of one sandbox in a call about another; interactive preview input. |
+exact-session schedule; a sandbox manager with host or other sandboxes' members (a host manager's team, which may hold sandbox agents, is the host's: `create_agent`, `assign_agents`, `release_agents`, `set_managers`, `mute_agents`, and `delete_agent` about it are answered there); an agent changing a sandbox's own teams or mutes; a key of one sandbox in a call about another; interactive preview input. |
 
 A request already written when a sandbox's link ends is **uncertain**, as for any
 connection, and is never repeated. The host never answers it: it ends the caller's

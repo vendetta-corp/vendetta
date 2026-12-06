@@ -4241,7 +4241,13 @@ impl Control {
                 return Ok(result);
             }
             match crate::people::sandboxes::route::route(self, name, &arguments) {
-                Ok(Some(result)) => return Ok(result),
+                Ok(Some(result)) => {
+                    // A manager's act on a sandbox member settles its reminder too.
+                    if ACTS.contains(&name) && !self.relay {
+                        self.acted(&arguments, &result);
+                    }
+                    return Ok(result);
+                }
                 Ok(None) => {}
                 Err(error) => return Err(error),
             }
@@ -4294,10 +4300,14 @@ impl Control {
             return;
         }
         let mut members: Vec<String> = Vec::new();
-        if let Some(id) = arguments["id"].as_str()
-            && let Ok((conversation, process)) = self.identity_keys(id)
-        {
-            members.extend([conversation, process]);
+        if let Some(id) = arguments["id"].as_str() {
+            if let Ok((conversation, process)) = self.identity_keys(id) {
+                members.extend([conversation, process]);
+            } else if let Some(target) = self.sandbox_handles().get(id)
+                && let Some(key) = vendetta_protocol::sandbox_key(&target.sandbox, &target.key)
+            {
+                members.push(key);
+            }
         }
         for key in ["conversation_key", "agent"] {
             if let Some(key) = arguments[key].as_str() {

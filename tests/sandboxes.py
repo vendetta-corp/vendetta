@@ -114,6 +114,32 @@ open(result, "w").write(json.dumps(out))
 '''
 
 
+# A host manager's probe, run as `claude`: it creates an agent in the sandbox,
+# then releases it from its team once the test writes its conversation key to the release file.
+TEAM_PROBE = r'''
+import json, os, socket, sys, time
+result, project, cwd, path, release = sys.argv[1:6]
+connection = socket.socket(socket.AF_UNIX); connection.connect(path)
+stream = connection.makefile()
+counter = [0]
+def call(method, params):
+    counter[0] += 1
+    connection.sendall((json.dumps({"type": "request", "id": counter[0], "method": method,
+                                    "params": params}) + "\n").encode())
+    while True:
+        frame = json.loads(stream.readline())
+        if frame.get("id") == counter[0]:
+            return frame.get("error") or frame.get("result")
+call("hello", {"plugin": "team-probe", "protocol": 1})
+out = {"pid": os.getpid(), "created": call("create_agent", {
+    "project": project, "provider": "claude", "cwd": cwd, "prompt": "hello from the host manager"})}
+open(result + ".tmp", "w").write(json.dumps(out)); os.rename(result + ".tmp", result)
+while not os.path.exists(release):
+    time.sleep(.2)
+out["released"] = call("release_agents", {"agents": [open(release).read()]})
+open(result + ".tmp", "w").write(json.dumps(out)); os.rename(result + ".tmp", result)
+'''
+
 class Owner(owned_worker.Control):
     """A control connection through the relay plugin: the owner's rights."""
 
@@ -846,6 +872,57 @@ listen = "{relay_socket}"
             assert not stale, stale
             print('PASS a schedule in a sandbox project runs a new agent inside, and its exit reads in both listings at once')
 
+            # A host agent's agent in the sandbox is its muted member (#259): listed beneath it, its
+            # finished turn relayed to it with the reply read through the link, and released by it.
+            watcher = Owner(relay_socket)
+            watcher.call('subscribe', {'topics': ['activity']})
+            if not (scratch / 'claude').exists():
+                (scratch / 'claude').symlink_to(sys.executable)
+            team_probe = scratch / 'team_probe.py'
+            team_result = scratch / 'team_probe.json'
+            release = scratch / 'team_release'
+            team_probe.write_text(TEAM_PROBE)
+            run(['tmux', '-S', str(tmux_socket), 'new-window', '-d', '-t', name, '-n', 'team-probe',
+                 f'{scratch / "claude"} {team_probe} {team_result} {name} {repo} '
+                 f'{owned_worker.control_socket(env)} {release}; sleep 120'], env=env)
+            probed = json.loads(wait(lambda: team_result.exists() and team_result.read_text(),
+                                     'the host manager\'s sandbox agent', timeout=300))
+            created = probed['created']
+            assert created.get('team') is True and created.get('muted') is True, probed
+            member_process = created['process_key']
+            assert member_process.startswith(f'vendetta:machine:v1/{len(name)}:{name}/'), created
+            manager = next(a for a in owner.call('list_agents')['agents']
+                           if a['pid'] == probed['pid'])['conversation_key']
+
+            def finished():
+                events = owner.call('activity', {'after': 0})['events']
+                return next((e for e in events if e['process_key'] == member_process
+                             and e['kind'] == 'finished'), None)
+            try:
+                event = wait(finished, 'the sandbox member\'s finished turn in the activity feed', timeout=180)
+            except AssertionError:
+                raise AssertionError(json.dumps({'activity': owner.call('activity', {'after': 0}),
+                                                 'teams': owner.call('teams')})[:6000])
+            assert event['route']['managers'] == [manager] and not event['route']['owner'], event
+            assert 'SYNTHETIC REPLY' in event['text'], event
+            member = next(a for a in sandbox_agents(owner) if a['process_key'] == member_process)
+            assert manager in member['managers'] and member['muted'] is True, member
+            assert member['conversation_key'] in owner.call('teams')['managers'], owner.call('teams')
+            print('PASS a host agent\'s agent in a sandbox is its muted member: listed beneath it, and its finished '
+                  'turn reaches it, not the owner, with the reply read through the link')
+            release.write_text(member['conversation_key'])
+            probed = wait(lambda: (lambda r: 'released' in r and r)(json.loads(team_result.read_text())),
+                          'the host manager\'s release', timeout=60)
+            assert probed['released'].get('released'), probed
+            assert not any(a['process_key'] == member_process and manager in a.get('managers', [])
+                           for a in sandbox_agents(owner)), sandbox_agents(owner)
+            print('PASS the host manager releases its sandbox member')
+            run(['tmux', '-S', str(tmux_socket), 'kill-window', '-t', f'{name}:team-probe'], env=env)
+            run([*inside, 'kill', '-KILL', str(member['sandbox']['pid'])])
+            wait(lambda: not any(a['process_key'] == member_process for a in owner.call('list_agents')['agents']),
+                 'the sandbox member to leave list_agents', timeout=60)
+            watcher.close()
+
             # Claude lets its Mod reach the helper only once its organization's policy has loaded
             # through the proxy (#240): until then the agent reads unknown. Held past create's
             # wait, the first message is held and goes, once, as soon as the agent takes input.
@@ -922,7 +999,8 @@ listen = "{relay_socket}"
             probe = scratch / 'probe.py'
             result = scratch / 'probe.json'
             probe.write_text(PROBE)
-            (scratch / 'claude').symlink_to(sys.executable)
+            if not (scratch / 'claude').exists():
+                (scratch / 'claude').symlink_to(sys.executable)
             run(['tmux', '-S', str(tmux_socket), 'new-window', '-d', '-t', name, '-n', 'probe',
                  f'{scratch / "claude"} {probe} {result} {agent["process_key"]} {owned_worker.control_socket(env)}; sleep 60'],
                 env=env)
@@ -941,6 +1019,7 @@ listen = "{relay_socket}"
             wait(lambda: any(a['process_key'] == agent['process_key'] and a['state'] == 'idle'
                              for a in sandbox_agents(owner)), 'idle after the probe', timeout=120)
             print('PASS a host agent cannot mute a sandbox\'s agents or claim an origin; its prompt is its own')
+
 
             # A frozen reporter never slows the host's listings; the link is replaced.
             frozen = run([*inside, 'pgrep', '-f', 'vendetta sandbox-report']).stdout.split()[0]
