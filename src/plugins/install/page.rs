@@ -57,8 +57,23 @@ pub struct JobView {
     pub update: bool,
 }
 
+/// One of Vendetta's own plugin groups.
+pub struct OwnView {
+    pub name: String,
+    pub label: String,
+    pub installed: bool,
+    /// Building or removing it now; why it failed last.
+    pub busy: bool,
+    pub error: Option<String>,
+}
+
+/// Vendetta's own groups being built or removed, and the last failure of each.
+static OWN: Mutex<Vec<(String, Option<String>)>> = Mutex::new(Vec::new());
+
 /// What the page is built from.
 pub struct Input {
+    /// Vendetta's own plugin groups, but the core.
+    pub own: Vec<OwnView>,
     pub installed: Vec<(Record, bool)>,
     pub jobs: Vec<JobView>,
     pub index: Option<Result<Vec<Entry>, String>>,
@@ -127,7 +142,24 @@ pub fn published() -> Option<(Value, (String, Value))> {
         })
         .collect();
     let index = INDEX.lock().unwrap().as_ref().map(|(_, read)| read.clone());
+    let own_state = OWN.lock().unwrap();
+    let own = super::first_party::groups()
+        .into_iter()
+        .filter(|group| group.default != "always")
+        .map(|group| {
+            let state = own_state.iter().find(|(name, _)| *name == group.name);
+            OwnView {
+                installed: super::first_party::installed(&group),
+                busy: state.is_some_and(|(_, error)| error.is_none()),
+                error: state.and_then(|(_, error)| error.clone()),
+                name: group.name,
+                label: group.label,
+            }
+        })
+        .collect();
+    drop(own_state);
     let input = Input {
+        own,
         installed,
         jobs,
         index,
@@ -220,6 +252,41 @@ pub fn page(input: &Input) -> Value {
         top.push(add(
             "jobs".into(),
             json!({"kind": "section", "title": "To confirm", "children": rows}),
+        ));
+    }
+    // Vendetta's own.
+    let mut rows = Vec::new();
+    for own in &input.own {
+        let mut row = json!({"kind": "toggle_row", "title": own.name, "detail": own.label});
+        if own.busy {
+            row["status"] = json!("Working");
+            row["tone"] = json!("muted");
+        } else if own.installed {
+            row["status"] = json!("Installed");
+            row["tone"] = json!("ok");
+            let remove = json!({"action": "remove_own", "args": {"name": own.name}});
+            row["actions"] = json!([{"label": "Remove", "on": remove,
+                "ask": {"title": format!("Remove {}?", own.name),
+                        "text": "Its binaries are removed; its settings stay in your config.",
+                        "choices": [{"label": "Remove", "style": "destructive", "on": remove}]}}]);
+        } else {
+            let install = json!({"action": "install_own", "args": {"name": own.name}});
+            row["actions"] = json!([{"label": "Install", "on": install,
+                "ask": {"title": format!("Install {}?", own.name),
+                        "text": "It is built from the checkout Vendetta was installed from, at the same commit. This can take a few minutes.",
+                        "choices": [{"label": "Install", "style": "primary", "on": install}]}}]);
+            if let Some(error) = &own.error {
+                row["status"] = json!("Failed");
+                row["tone"] = json!("alarm");
+                row["detail"] = json!(clip(&format!("{} · {error}", own.label), 600));
+            }
+        }
+        rows.push(add(format!("own:{}", own.name), row));
+    }
+    if !rows.is_empty() {
+        top.push(add(
+            "own".into(),
+            json!({"kind": "section", "title": "Vendetta's own", "children": rows}),
         ));
     }
     // Installed.
@@ -515,6 +582,49 @@ pub fn act(action: &str, args: &Value, fields: &Value) -> Result<Value> {
             super::remove(name, &config_path())?;
             Ok(json!({"notice": format!("Removed {name}")}))
         }
+        "install_own" | "remove_own" => {
+            let name = text_arg(args, "name")?.to_owned();
+            let install = action == "install_own";
+            let (groups, _) = super::first_party::resolve(std::slice::from_ref(&name))?;
+            let source = if install {
+                Some(super::first_party::plan(std::slice::from_ref(&name))?.2)
+            } else {
+                None
+            };
+            {
+                let mut own = OWN.lock().unwrap();
+                ensure!(
+                    !own.iter()
+                        .any(|(busy, error)| error.is_none()
+                            && groups.iter().any(|g| &g.name == busy)),
+                    "It is being changed already"
+                );
+                own.retain(|(busy, _)| !groups.iter().any(|g| &g.name == busy));
+                own.extend(groups.iter().map(|g| (g.name.clone(), None)));
+            }
+            std::thread::Builder::new()
+                .name("plugin-own".into())
+                .spawn(move || {
+                    let result = match &source {
+                        Some(source) => {
+                            let wanted: Vec<_> = groups
+                                .iter()
+                                .filter(|g| !super::first_party::installed(g))
+                                .cloned()
+                                .collect();
+                            super::first_party::install(&wanted, source, true).map(|_| ())
+                        }
+                        None => super::first_party::remove(&groups).map(|_| ()),
+                    };
+                    let mut own = OWN.lock().unwrap();
+                    own.retain(|(busy, _)| !groups.iter().any(|g| &g.name == busy));
+                    if let Err(error) = result {
+                        own.push((groups[0].name.clone(), Some(format!("{error:#}"))));
+                    }
+                })?;
+            let verb = if install { "Installing" } else { "Removing" };
+            Ok(json!({"notice": format!("{verb} {name}")}))
+        }
         _ => bail!("ui_unknown: no action {action}"),
     }
 }
@@ -539,6 +649,7 @@ mod tests {
     #[test]
     fn the_page_shows_installed_plugins_what_waits_and_the_index() {
         let input = Input {
+            own: Vec::new(),
             installed: vec![(record("notes"), false)],
             jobs: vec![JobView {
                 id: 3,
@@ -605,6 +716,7 @@ mod tests {
     #[test]
     fn a_failed_index_and_nothing_installed_say_so() {
         let page = page(&Input {
+            own: Vec::new(),
             installed: vec![],
             jobs: vec![],
             index: Some(Err("offline".into())),
@@ -622,6 +734,53 @@ mod tests {
         assert_eq!(
             page["nodes"]["root"]["children"],
             json!(["header", "installed", "index"])
+        );
+    }
+
+    #[test]
+    fn vendettas_own_plugins_show_installed_or_an_install() {
+        let own = |name: &str, installed: bool, busy: bool, error: Option<&str>| OwnView {
+            name: name.into(),
+            label: format!("{name} label"),
+            installed,
+            busy,
+            error: error.map(str::to_owned),
+        };
+        let page = page(&Input {
+            own: vec![
+                own("telegram", true, false, None),
+                own("discord", false, false, None),
+                own("hud", false, true, None),
+                own("tailscale", false, false, Some("no checkout")),
+            ],
+            installed: Vec::new(),
+            jobs: Vec::new(),
+            index: Some(Ok(Vec::new())),
+            index_location: "index".into(),
+        });
+        let node = |key: &str| page["nodes"][key].clone();
+        assert_eq!(node("own")["title"], "Vendetta's own");
+        assert_eq!(node("own:telegram")["status"], "Installed");
+        assert_eq!(
+            node("own:telegram")["actions"][0]["on"]["action"],
+            "remove_own"
+        );
+        assert_eq!(
+            node("own:discord")["actions"][0]["on"]["action"],
+            "install_own"
+        );
+        assert_eq!(
+            node("own:discord")["actions"][0]["on"]["args"]["name"],
+            "discord"
+        );
+        assert_eq!(node("own:hud")["status"], "Working");
+        assert!(node("own:hud")["actions"].is_null());
+        assert_eq!(node("own:tailscale")["status"], "Failed");
+        assert!(
+            node("own:tailscale")["detail"]
+                .as_str()
+                .unwrap()
+                .contains("no checkout")
         );
     }
 }
