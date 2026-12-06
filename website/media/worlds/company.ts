@@ -28,7 +28,7 @@ export default function company(m: Mock) {
   Object.assign(w.details, { question: "Refund the double charge for Harbor Yoga?", approval: "Run stripe refunds create", running: "Working" });
 
   t.project("g-nw", "northwind");
-  const declared = (id: string) => ({ declared: { folder: FOLDER, id, paused: false } });
+  const declared = (id: string) => ({ declared: { folder: FOLDER, id, paused: false, idle_stopped: false } });
   t.agent("chief", "Chief of staff", "idle", "g-nw", "claude", { manager: true, created_ms: now - 20 * 24 * hour, ...declared("chief") });
   t.agent("eng", "Engineering lead", "running", "g-nw", "claude", { manager: true, managers: ["chief"], muted: true, tools: [{ name: "Bash", detail: "vendetta agent team" }], ...declared("eng") });
   t.agent("growth", "Growth lead", "idle", "g-nw", "claude", { manager: true, managers: ["chief"], muted: true, ...declared("growth") });

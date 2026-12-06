@@ -1,0 +1,11 @@
+{
+  "slug": "vm-sandbox-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/vm-sandbox-focus-dark.png",
+  "srcLight": "/media/vm-sandbox-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "A new sandbox project in a VM: the runtimes this host runs, with the VM's CPUs, memory, and disk",
+  "frame": "browser"
+}

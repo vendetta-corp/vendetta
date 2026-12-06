@@ -1,0 +1,10 @@
+{
+  "slug": "tui-chat-usage",
+  "kind": "still",
+  "surface": "terminal",
+  "src": "/media/tui-chat-usage.png",
+  "width": 2102,
+  "height": 1392,
+  "alt": "Usage and context of a running agent in the chooser: model, context, tokens, and plan limits",
+  "frame": "terminal"
+}

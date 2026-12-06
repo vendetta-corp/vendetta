@@ -1,0 +1,11 @@
+{
+  "slug": "manager-relay-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/manager-relay-focus-dark.png",
+  "srcLight": "/media/manager-relay-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "A manager's chat: its muted members' turn ends arrive as a team update, and the manager reads them before it reports",
+  "frame": "browser"
+}

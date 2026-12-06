@@ -1,0 +1,11 @@
+{
+  "slug": "hosts-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/hosts-focus-dark.png",
+  "srcLight": "/media/hosts-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "Hosts: this worker's virtual machines with their state and sizes, one open with its actions",
+  "frame": "browser"
+}

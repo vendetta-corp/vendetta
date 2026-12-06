@@ -1,0 +1,11 @@
+{
+  "slug": "schedule-target-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/schedule-target-focus-dark.png",
+  "srcLight": "/media/schedule-target-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "A new schedule's agent: a new one each time, the same agent each time, or resuming one conversation by its session",
+  "frame": "browser"
+}

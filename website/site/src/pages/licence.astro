@@ -1,6 +1,6 @@
 ---
 import Text from "../layouts/Text.astro";
-import { CONTACT_EMAIL } from "../lib/site";
+import { CONTACT_EMAIL, SOURCE_URL } from "../lib/site";
 ---
 <Text
   title="Licence: Vendetta is AGPL-3.0"
@@ -15,12 +15,11 @@ import { CONTACT_EMAIL } from "../lib/site";
     <li>If you run a changed version as a network service for other people, you publish its source under the same licence.</li>
   </ul>
   <p>Running Vendetta for yourself, your friends, or your family asks nothing more of you.</p>
-  <p>The full text is the <a class="link" href="https://www.gnu.org/licenses/agpl-3.0.html">GNU Affero General Public License, version 3</a>, in the <code>LICENSE</code> file beside the source.</p>
+  <p>The full text is the <a class="link" href="https://www.gnu.org/licenses/agpl-3.0.html">GNU Affero General Public License, version 3</a>, in the <a class="link" href={`${SOURCE_URL}/blob/main/LICENSE`}><code>LICENSE</code></a> file beside the source.</p>
 
   <h2>Commercial licence</h2>
   <p>A commercial licence gives a company the same code without the AGPL's source-sharing condition.
-    {CONTACT_EMAIL ? <Fragment>Write to <a class="link" href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>.</Fragment> : <Fragment>An address to ask about one is coming soon.</Fragment>}
-    <a class="link" href="/pricing">Pricing</a>
+    {CONTACT_EMAIL ? <Fragment>Write to <a class="link" href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>.</Fragment> : <Fragment>Ask about one in an <a class="link" href={`${SOURCE_URL}/issues`}>issue</a>.</Fragment>}
   </p>
 
   <h2>Your agents and their providers</h2>

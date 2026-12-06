@@ -1,0 +1,11 @@
+{
+  "slug": "terminal-view-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/terminal-view-focus-dark.png",
+  "srcLight": "/media/terminal-view-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "A read-only snapshot of a running agent's terminal, opened from its chat, with Refresh",
+  "frame": "browser"
+}

@@ -1,0 +1,11 @@
+{
+  "slug": "auto-delete-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/auto-delete-focus-dark.png",
+  "srcLight": "/media/auto-delete-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "History with a stopped conversation open: auto-delete marks it Deletes soon, in its row and its header",
+  "frame": "browser"
+}

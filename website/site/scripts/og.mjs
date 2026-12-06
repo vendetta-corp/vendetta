@@ -5,8 +5,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-// /tour is headed by its film only once the film exists.
-const tourFilm = fs.existsSync(path.resolve("../media/manifest/tour.json"));
 
 const pages = {
   home: "Remote control for the agents on your computer",
@@ -16,10 +14,7 @@ const pages = {
   families: "A grocery list an agent keeps, on both your phones",
   video: "Edit a video with an agent, and review every cut from your phone",
   "use-cases": "What people do with Vendetta",
-  features: "Everything Vendetta does",
-  tour: tourFilm ? "Ninety seconds of Vendetta" : "Vendetta in short clips",
   install: "Install Vendetta",
-  pricing: "Free, and you run it",
   security: "What runs where",
   invited: "You've been invited to Vendetta",
   press: "Press kit",
@@ -27,7 +22,6 @@ const pages = {
   licence: "Licence",
   changelog: "Changes",
   404: "Remote control for the agents on your computer",
-  "waitlist-saved": "Remote control for the agents on your computer",
 };
 
 const shared = path.resolve("../shared");

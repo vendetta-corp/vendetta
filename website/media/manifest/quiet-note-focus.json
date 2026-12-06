@@ -1,0 +1,11 @@
+{
+  "slug": "quiet-note-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/quiet-note-focus-dark.png",
+  "srcLight": "/media/quiet-note-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "A quiet note in a chat, Reloaded to pick up new tools: shown in grey, with no notification and not counted as unread",
+  "frame": "browser"
+}

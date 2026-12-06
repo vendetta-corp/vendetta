@@ -1,0 +1,10 @@
+{
+  "slug": "tui-issues",
+  "kind": "still",
+  "surface": "terminal",
+  "src": "/media/tui-issues.png",
+  "width": 2646,
+  "height": 1392,
+  "alt": "Issues and pull requests in the chooser",
+  "frame": "terminal"
+}

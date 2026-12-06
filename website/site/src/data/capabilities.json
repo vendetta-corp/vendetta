@@ -1,0 +1,5124 @@
+{
+ "groups": [
+  {
+   "name": "Agent list and status",
+   "capabilities": [
+    {
+     "name": "See every agent by project",
+     "summary": "List all agents, grouped by project, with their live state.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Home screen: Master, Chats, then projects with state counts; tap a project for its chats"
+      },
+      "web": {
+       "level": "full",
+       "how": "Sidebar chat list by project; Tree (U) or Projects (P) layout"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Projects panel with ▶ ○ × counts, the selected project's agents beneath; provider badges and status icons"
+      },
+      "chat": {
+       "level": "partial",
+       "how": "Telegram: a topic per conversation, title starts with its state icon (◌ ▶ ✓ ▷ ? ⚠ ■). Discord: a category per project, a channel per conversation"
+      },
+      "desktop": {
+       "level": "partial",
+       "how": "HUD agents card (running first, team tags); Kitty HUD panel; tmux tab labels with status icons"
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta agent list`, `sessions` (JSON with keys and links)"
+      }
+     }
+    },
+    {
+     "name": "Overview dashboard",
+     "summary": "Agents in four lanes: Needs you, Working, Ready, Ended today, answerable on their cards.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Overview from the round button; lanes are pages you swipe; Coming up lists next runs and today's tasks"
+      },
+      "web": {
+       "level": "full",
+       "how": "Shows when no chat is open (O); ←/→ lanes, ↑/↓ cards, Enter opens chat; usage strip at the bottom"
+      },
+      "tui": {
+       "level": "full",
+       "how": "`w`, or Alt+w popup in tmux; one lane at a time under tabs below 100 columns"
+      },
+      "chat": {
+       "level": "partial",
+       "how": "Discord only: pinned dashboard in #control with filtered, paged views"
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    },
+    {
+     "name": "Find agents that need you",
+     "summary": "Jump to agents waiting on a question, approval, or unread reply.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Needs you lane; the round button shows how many agents need you"
+      },
+      "web": {
+       "level": "full",
+       "how": "Needs you lane; a folded team marks a member waiting"
+      },
+      "tui": {
+       "level": "full",
+       "how": "`!` filter; Alt+Shift+↓/↑ next agent needing you; Tab in Chats opens the next chat that needs you"
+      },
+      "chat": {
+       "level": "partial",
+       "how": "Telegram topic title `?` question, `⚠` approval"
+      },
+      "desktop": {
+       "level": "partial",
+       "how": "HUD notification says what the agent asks; click opens it"
+      },
+      "cli": {
+       "level": "partial",
+       "how": "`vendetta agent list` shows each state; no filter of its own"
+      }
+     }
+    },
+    {
+     "name": "Search agents and chats",
+     "summary": "Find an agent, chat, or project by name, path, provider, or state.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Search field above the chat list: Titles, Messages, All scopes; runs on the device"
+      },
+      "web": {
+       "level": "full",
+       "how": "`/` to the search field (Titles, Messages, All); Ctrl+K (Cmd+K) jumps by name"
+      },
+      "tui": {
+       "level": "full",
+       "how": "`/` search ignoring case and accents; Ctrl+k jumps to any agent or project"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "partial",
+       "how": "`agent list`/`history` JSON to filter yourself"
+      }
+     }
+    },
+    {
+     "name": "Filter the overview",
+     "summary": "Narrow the lanes by project, provider, team, or search.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Filters for project, provider, search"
+      },
+      "web": {
+       "level": "full",
+       "how": "Filters for project, provider, search"
+      },
+      "tui": {
+       "level": "full",
+       "how": "`f` filters, `/` search, `t` All agents vs Top level, `c` cycles provider view in the tree"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    },
+    {
+     "name": "Activity history",
+     "summary": "Exited conversations and recent events, newest first, kept seven days.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "History screen beside Chats"
+      },
+      "web": {
+       "level": "full",
+       "how": "History (H); swipe a row left for Resume, Delete, Keep"
+      },
+      "tui": {
+       "level": "full",
+       "how": "History panel (`g` focuses); `e` hides exited; `!` shows only asks, completions, limits, errors"
+      },
+      "chat": {
+       "level": "partial",
+       "how": "Exited topics stay with their last title"
+      },
+      "desktop": {
+       "level": "partial",
+       "how": "HUD agents card and Kitty HUD list recent agents after running ones"
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta agent history`"
+      }
+     }
+    },
+    {
+     "name": "Projects by repository and checkout",
+     "summary": "A project is a repository; each checkout or worktree gets its own row with folder and branch.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Project screen sections per checkout, headed by branch"
+      },
+      "web": {
+       "level": "full",
+       "how": "Sections per checkout, headed by branch"
+      },
+      "tui": {
+       "level": "full",
+       "how": "A row per checkout under the project; each agent row ends with `folder · branch`"
+      },
+      "chat": {
+       "level": "partial",
+       "how": "Discord: a category per project. Telegram: a topic per conversation, not grouped"
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "partial",
+       "how": "`agent list` carries each agent's folder; `agent options` lists places"
+      }
+     }
+    },
+    {
+     "name": "Edit a project's name, colour, default place",
+     "summary": "Change how a project is named and coloured everywhere and where its agents start.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Project settings"
+      },
+      "web": {
+       "level": "full",
+       "how": "Project settings"
+      },
+      "tui": {
+       "level": "full",
+       "how": "`Y` edits name, colour, default place; `c` on an overview card picks one of 12 colours"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "partial",
+       "how": "`vendetta sandbox project set NAME --tags` for sandbox tags"
+      }
+     }
+    },
+    {
+     "name": "Mark chats read",
+     "summary": "Mark one chat, a manager's team, a project, or everything read on every device.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Mark as Read in a chat's or project's menu; swipe a chat right; several chosen at once"
+      },
+      "web": {
+       "level": "full",
+       "how": "Alt+R marks the chat; Shift+R marks all; swipe right on touch"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Alt+r selected chat, Alt+Shift+R every chat"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    },
+    {
+     "name": "Pin chats",
+     "summary": "Keep chosen chats first in the list.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Swipe a chat left for Pin"
+      },
+      "web": {
+       "level": "full",
+       "how": "Pin from the row's swipe or menu; drag pins by their grip"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Alt+. menu, Pin/Unpin"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    },
+    {
+     "name": "Claude Code, Codex, omp, OpenCode, Gemini CLI",
+     "summary": "Agents of five providers, each reporting its state through an integration Vendetta installs.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Provider badge on each chat; New Agent picks the provider"
+      },
+      "web": {
+       "level": "full",
+       "how": "Provider badge on each chat; New agent (N) picks the provider"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Provider badges in the tree; `n` picks the provider"
+      },
+      "chat": {
+       "level": "full",
+       "how": "The start picker offers each launchable provider"
+      },
+      "desktop": {
+       "level": "partial",
+       "how": "HUD and tmux tab labels show each agent's provider icon"
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta install claude|codex|omp|opencode|gemini`; `agent create --provider`"
+      }
+     }
+    },
+    {
+     "name": "Programs that report their own status",
+     "summary": "A program with no integration that reports its status with OSC 7501 is listed with its state.",
+     "clients": {
+      "ios": {
+       "level": "partial",
+       "how": "Listed with its state; takes no prompts"
+      },
+      "web": {
+       "level": "partial",
+       "how": "Listed with its state; takes no prompts"
+      },
+      "tui": {
+       "level": "partial",
+       "how": "Listed with its state; Kitty reads it, tmux with `program_status`"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "partial",
+       "how": "HUD agents card lists it"
+      },
+      "cli": {
+       "level": "partial",
+       "how": "`vendetta agent list` shows it; `[plugins.terminal-tmux] program_status`"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "Questions and approvals",
+   "capabilities": [
+    {
+     "name": "Answer an agent's question",
+     "summary": "Pick an option of a question asked through the agent's native question tool.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Native question card with option buttons and a recommended option; one-press answers on the overview card"
+      },
+      "web": {
+       "level": "full",
+       "how": "Question card; on the overview 1–3 pick an option of the card in focus"
+      },
+      "tui": {
+       "level": "full",
+       "how": "In an open chat a number picks the option; on the overview 1–9 answer the selected card"
+      },
+      "chat": {
+       "level": "full",
+       "how": "Telegram and Discord inline buttons with multi-select and cancel; a receipt confirms"
+      },
+      "desktop": {
+       "level": "partial",
+       "how": "HUD notification shows what the agent asks; click opens the agent"
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta agent question KEY`, `answer KEY ID JSON`, `--cancel`"
+      }
+     }
+    },
+    {
+     "name": "Give a custom answer",
+     "summary": "Answer in your own words instead of an option.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Other / custom puts the message box in reply to the card"
+      },
+      "web": {
+       "level": "full",
+       "how": "Other / custom puts the message box in reply to the card"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Other / custom puts the answer in the message box under the question"
+      },
+      "chat": {
+       "level": "full",
+       "how": "Telegram: reply to the question; Discord: reply to the prompt it posts"
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`answer` with `custom_input` where the item allows it"
+      }
+     }
+    },
+    {
+     "name": "Multi-step questions",
+     "summary": "Questions with several steps, multi-select, and a review page before sending.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Card steps through each question with a review page"
+      },
+      "web": {
+       "level": "full",
+       "how": "Card steps through each question with a review page"
+      },
+      "tui": {
+       "level": "partial",
+       "how": "Sending a custom answer gives the card's next step the keys"
+      },
+      "chat": {
+       "level": "partial",
+       "how": "Multi-select buttons; a question with more steps opens on its card"
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`answer` takes every step's answers as JSON"
+      }
+     }
+    },
+    {
+     "name": "Approve or deny a permission request",
+     "summary": "Answer Claude Code's permission dialog with the command and reason shown.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Approval card: tool, command or edit, reason, Allow once and Deny"
+      },
+      "web": {
+       "level": "full",
+       "how": "Approval card with Allow once / Deny; a/d on the overview"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Overview card: 1 approves, 2 denies; a digit in the preview's chat presses the button"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Never offered; the chat is told an approval waits"
+      },
+      "desktop": {
+       "level": "partial",
+       "how": "Alerted on the HUD, desktop alerts, and ntfy; not answerable there"
+      },
+      "cli": {
+       "level": "no",
+       "how": "No approval command, by design"
+      }
+     }
+    },
+    {
+     "name": "Answer Claude's own terminal prompts",
+     "summary": "Model-switch offers, usage-credit consent, MCP forms, pickers, and dialogs open in Claude's terminal come as cards.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Question card with the dialog's options and Cancel (Esc), or Dismiss / Leave it"
+      },
+      "web": {
+       "level": "full",
+       "how": "Question card with the dialog's options and Cancel (Esc), or Dismiss / Leave it"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Card in the chat; a number picks an option, Cancel sends Esc"
+      },
+      "chat": {
+       "level": "full",
+       "how": "Question card when Claude runs in tmux; otherwise a 'Claude is asking in its terminal' message"
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "partial",
+       "how": "`send` refuses while one is open; `agent read` shows it"
+      }
+     }
+    },
+    {
+     "name": "Messages wait behind an open question",
+     "summary": "A message sent while a question is open waits and goes once it is answered.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Message marked Waiting, with Cancel"
+      },
+      "web": {
+       "level": "full",
+       "how": "Message marked Waiting, with Cancel"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Delivery status under the message; `.` offers Cancel"
+      },
+      "chat": {
+       "level": "full",
+       "how": "Telegram and Discord say it waits"
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "partial",
+       "how": "`send` refuses while a question is open"
+      }
+     }
+    },
+    {
+     "name": "Cards that can no longer be answered",
+     "summary": "Stale cards lose their buttons and say why.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Buttons go, the card says why (exited, closed in terminal, taken over)"
+      },
+      "web": {
+       "level": "full",
+       "how": "Buttons go, the card says why"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Buttons go, the card says why"
+      },
+      "chat": {
+       "level": "partial",
+       "how": "Answering locally removes the buttons; a question open across a restart is asked again on a new card"
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "partial",
+       "how": "A changed or closed question is refused"
+      }
+     }
+    },
+    {
+     "name": "Answer approvals by voice",
+     "summary": "In command mode, say allow or deny; it reads back and sends after 3 seconds unless cancelled.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Say 'allow'/'deny', read-back, 3 s to say 'cancel'; a question or approval takes the screen with big answers"
+      },
+      "web": {
+       "level": "full",
+       "how": "Pinned cards at the top of command mode; say allow/deny or press A/D; Cancel on the card"
+      },
+      "tui": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "Chatting with agents",
+   "capabilities": [
+    {
+     "name": "Send a prompt",
+     "summary": "Write to an agent while it is idle, ready, or working; never an interrupt.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Composer at the bottom of the chat"
+      },
+      "web": {
+       "level": "full",
+       "how": "Composer; Shift+Enter outside a text box sends the open chat's message"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Chats: Enter to write, Enter to send; Shift+Enter in the preview types into the terminal pane"
+      },
+      "chat": {
+       "level": "full",
+       "how": "Text in the topic or channel goes to its agent; root chat or #control goes to the Master"
+      },
+      "desktop": {
+       "level": "partial",
+       "how": "Dictation sends speech to the focused agent"
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta agent send KEY TEXT` (or stdin), `--require-idle`"
+      }
+     }
+    },
+    {
+     "name": "Delivery status",
+     "summary": "Each message shows Waiting, Read, Cancelled, or Not delivered, with Resend.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Mark under the bubble; Resend beside a Not delivered one"
+      },
+      "web": {
+       "level": "full",
+       "how": "Mark under the bubble; Resend in the message's menu"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Status under You; `.` offers Send again or Discard on a failed one"
+      },
+      "chat": {
+       "level": "partial",
+       "how": "Telegram 👍/👎 reactions and a 'Not delivered' reply; Discord the notice alone"
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`submitted`, `rejected` with reason, exit 2 when uncertain"
+      }
+     }
+    },
+    {
+     "name": "Queue messages for after the turn",
+     "summary": "Hold messages until the agent's turn ends; edit, reorder, or remove them.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Queue up to 50; reorder, edit, remove"
+      },
+      "web": {
+       "level": "full",
+       "how": "Queue up to 50; reorder, edit, remove; also in the column beside the chat"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Ctrl+Enter queues; Q opens the queue to edit, reorder, remove, resume, requeue what a restart dropped"
+      },
+      "chat": {
+       "level": "partial",
+       "how": "`/queue` or `/q`, omp's native queue only"
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    },
+    {
+     "name": "Send now or take back a waiting message",
+     "summary": "Stop the turn so a waiting message goes next, or cancel it before the agent has it.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Send now and Cancel beside a Waiting message (Claude, omp)"
+      },
+      "web": {
+       "level": "full",
+       "how": "Send now and Cancel beside a Waiting message"
+      },
+      "tui": {
+       "level": "full",
+       "how": "`.` on your message: Send now or Cancel"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    },
+    {
+     "name": "Reply with a quote",
+     "summary": "Reply to any message; the agent gets its text as quoted context.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Swipe a message right to reply"
+      },
+      "web": {
+       "level": "full",
+       "how": "Swipe right on touch, or Reply in the message's menu"
+      },
+      "tui": {
+       "level": "full",
+       "how": "`y`, or `.` on a message, Reply"
+      },
+      "chat": {
+       "level": "full",
+       "how": "Reply to a message sends up to 2,000 characters of it (Telegram: the quoted part)"
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    },
+    {
+     "name": "Rich-text composer",
+     "summary": "Bold, italic, code, links, lists, code blocks, written styled and sent as Markdown.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Format menu, Cmd+B/I/E/K, Shift+Cmd+X; expand button opens a full-screen editor"
+      },
+      "web": {
+       "level": "full",
+       "how": "Format bar and the same shortcuts; Cmd+K links selected text"
+      },
+      "tui": {
+       "level": "partial",
+       "how": "Plain text; Alt+e full height; Alt+Shift+E opens $VISUAL/$EDITOR; Ctrl+z undo"
+      },
+      "chat": {
+       "level": "partial",
+       "how": "The platform's own formatting"
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    },
+    {
+     "name": "Drafts",
+     "summary": "A chat's unsent text and attachments stay with it, across restarts.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Draft with attachments kept on the device across relaunch"
+      },
+      "web": {
+       "level": "full",
+       "how": "Draft and unsent attachments kept in the browser"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Draft with its reply and mentions kept across restarts; row says 'Draft:'"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    },
+    {
+     "name": "Slash commands",
+     "summary": "Run the agent's own slash commands and Vendetta's from a chat.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Typing `/` suggests the agent's commands, skills, MCP prompts, and Vendetta's"
+      },
+      "web": {
+       "level": "full",
+       "how": "Typing `/` suggests the agent's commands, skills, MCP prompts, and Vendetta's"
+      },
+      "tui": {
+       "level": "full",
+       "how": "`/` in the message box lists the chat's commands"
+      },
+      "chat": {
+       "level": "full",
+       "how": "/help /agents /status /usage /read /progress /queue /stop /delete /photo /new /mute /keep; Claude's panel commands answered in the chat; others go to the provider"
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta agent commands KEY` lists them"
+      }
+     }
+    },
+    {
+     "name": "Mention agents, tasks, and attachments",
+     "summary": "`@` names another agent, an open task, or an attached photo.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "`@` lists attached photos first (`@Photo 2`), then agents and tasks"
+      },
+      "web": {
+       "level": "full",
+       "how": "`@` lists attached photos, agents, tasks"
+      },
+      "tui": {
+       "level": "full",
+       "how": "`@` names an agent or open task; `@Photo 2` an attachment"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    },
+    {
+     "name": "Links between chats",
+     "summary": "`vendetta://conversation/…` links open a chat at an exact reply.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Tap opens the chat, scrolls to the reply, highlights it"
+      },
+      "web": {
+       "level": "full",
+       "how": "Click opens it; `?conversation=HASH&reply=ANCHOR` addresses"
+      },
+      "tui": {
+       "level": "partial",
+       "how": "Links open on click in terminals with OSC 8"
+      },
+      "chat": {
+       "level": "partial",
+       "how": "Discord links the channel or message; Telegram links the web client when `public_url` is set"
+      },
+      "desktop": {
+       "level": "partial",
+       "how": "`vendetta://` handler opens the agent in your terminal"
+      },
+      "cli": {
+       "level": "full",
+       "how": "`list`/`history` print links; `vendetta open LINK`"
+      }
+     }
+    },
+    {
+     "name": "Find words in a chat",
+     "summary": "Search the messages of one chat.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Search in chat from the chat's menu; Earlier/Later match, Done"
+      },
+      "web": {
+       "level": "full",
+       "how": "Search in chat (menu or header button); Enter older, Shift+Enter newer, Esc closes"
+      },
+      "tui": {
+       "level": "full",
+       "how": "`f` finds words; `n` older, `N` newer"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "partial",
+       "how": "`agent transcript` gives the newest prompts and replies"
+      }
+     }
+    },
+    {
+     "name": "Interrupt a turn",
+     "summary": "End the running turn as Escape would; the agent keeps running.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Interrupt, first in the chat's menu"
+      },
+      "web": {
+       "level": "full",
+       "how": "Interrupt in the chat's menu"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Ctrl+x in Chats or on an overview card"
+      },
+      "chat": {
+       "level": "partial",
+       "how": "Discord: Stop on the status card and `/stop`. Telegram: not offered (its /stop ends the agent)"
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta agent interrupt KEY`"
+      }
+     }
+    },
+    {
+     "name": "Mute an agent",
+     "summary": "Silence an agent everywhere; it still updates and counts unread; its own alerts still sound.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Mute in the chat's or row's menu; struck bell icon"
+      },
+      "web": {
+       "level": "full",
+       "how": "Mute in the menu; struck bell; left out of the tab count"
+      },
+      "tui": {
+       "level": "full",
+       "how": "`d` mutes or unmutes selected or tagged agents; ⊘ icon"
+      },
+      "chat": {
+       "level": "full",
+       "how": "`/mute`, `/unmute`; Telegram delivers silently, Discord suppresses"
+      },
+      "desktop": {
+       "level": "partial",
+       "how": "Muted agents' turns raise no HUD, desktop, or ntfy alerts"
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta agent mute`/`unmute`"
+      }
+     }
+    },
+    {
+     "name": "Rename an agent",
+     "summary": "Give a conversation a name every client shows.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Rename in the chat"
+      },
+      "web": {
+       "level": "full",
+       "how": "Rename in the chat's menu"
+      },
+      "tui": {
+       "level": "full",
+       "how": "`R` in the tree or overview; F2 in Chats"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta agent rename`"
+      }
+     }
+    },
+    {
+     "name": "Chat picture",
+     "summary": "Set a picture for a chat.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Picture in the chat's menu"
+      },
+      "web": {
+       "level": "full",
+       "how": "Picture in the chat's menu"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Alt+. menu, Picture"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    },
+    {
+     "name": "Banners for other chats",
+     "summary": "A new message in another chat shows briefly in the app instead of a system notification.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Banner at the top for 5 s; tap opens, swipe up dismisses"
+      },
+      "web": {
+       "level": "full",
+       "how": "Banner at the top for 5 s"
+      },
+      "tui": {
+       "level": "partial",
+       "how": "Unread counts beside titles in the switcher"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    },
+    {
+     "name": "Notes between people in a shared chat",
+     "summary": "Mention a person in a shared chat to write a note only the people see, never the agent.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "`@` a person in a shared chat makes the message a note for them"
+      },
+      "web": {
+       "level": "full",
+       "how": "`@` a person in a shared chat makes the message a note for them"
+      },
+      "tui": {
+       "level": "full",
+       "how": "`@` a person in a shared chat makes the message a note for them"
+      },
+      "chat": {
+       "level": "partial",
+       "how": "Notes others write are posted in the topic as plain text"
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "What the agent is doing",
+   "capabilities": [
+    {
+     "name": "Replies as they stream",
+     "summary": "See the agent's responses live, the final reply outlined.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Replies stream; final replies outlined"
+      },
+      "web": {
+       "level": "full",
+       "how": "Replies stream; final replies outlined"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Transcript in Chats or the preview; replies as Markdown"
+      },
+      "chat": {
+       "level": "partial",
+       "how": "omp/Codex/Claude replies from transcripts; OpenCode/Gemini as labelled terminal snapshots"
+      },
+      "desktop": {
+       "level": "partial",
+       "how": "HUD notification shows the start of what the agent said"
+      },
+      "cli": {
+       "level": "full",
+       "how": "`agent messages` (by cursor), `agent transcript`"
+      }
+     }
+    },
+    {
+     "name": "Working line",
+     "summary": "While the agent works: elapsed time and the call running now.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Working line above the composer: elapsed time, live tool, `todo 3/7`, current step, queue count; tap to open"
+      },
+      "web": {
+       "level": "full",
+       "how": "Same line; click opens the whole tool call and the plan"
+      },
+      "tui": {
+       "level": "full",
+       "how": "The running turn ends in a working row with its clock"
+      },
+      "chat": {
+       "level": "partial",
+       "how": "One Activity message edited as the agent goes"
+      },
+      "desktop": {
+       "level": "partial",
+       "how": "HUD agents card shows it running"
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta agent progress KEY`"
+      }
+     }
+    },
+    {
+     "name": "Background work",
+     "summary": "A turn that ends while its subagents, background tasks, or commands run reads running until they end.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Working line reads 'Background · 2 jobs · 12m'"
+      },
+      "web": {
+       "level": "full",
+       "how": "Working line reads 'Background · 2 jobs · 12m'"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Chats row reads 'Background · 2 jobs · 12m'"
+      },
+      "chat": {
+       "level": "partial",
+       "how": "Topic stays running; you hear it finished only when the work ends"
+      },
+      "desktop": {
+       "level": "partial",
+       "how": "HUD lists it running"
+      },
+      "cli": {
+       "level": "partial",
+       "how": "`agent list` state stays running"
+      }
+     }
+    },
+    {
+     "name": "Progress plan (todos)",
+     "summary": "The agent's todo list: done of total, the item in progress, and per-change lines.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Progress bar above the composer; tap for every item with its agent, reply, change; reply quotes an item"
+      },
+      "web": {
+       "level": "full",
+       "how": "Same, plus a Plan section beside the chat on wide screens and a bar on overview cards"
+      },
+      "tui": {
+       "level": "partial",
+       "how": "Plan in full in the transcript, then one line per change (✓ ▶ ○ ✗); no bar"
+      },
+      "chat": {
+       "level": "full",
+       "how": "`Progress 0/5` message with items, short change lines edited in place; `/progress`"
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`agent todos`; agents set their own with `agent plan set/clear/show`"
+      }
+     }
+    },
+    {
+     "name": "Subagents",
+     "summary": "The sub-agents an agent runs: task, type, model, current call, and run time.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Shown above the composer while they work; tap for status, start, calls in flight"
+      },
+      "web": {
+       "level": "full",
+       "how": "Shown above the composer; click for details"
+      },
+      "tui": {
+       "level": "no",
+       "how": "Not drawn in the chooser"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    },
+    {
+     "name": "Tool calls",
+     "summary": "Each tool call the agent makes, as a short `⏺ Tool(summary)` line.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Settings → Chats → Show tool calls (Advanced)"
+      },
+      "web": {
+       "level": "full",
+       "how": "Settings → Chats → Show tool calls (Advanced)"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Dim tool-call lines kept together in the transcript"
+      },
+      "chat": {
+       "level": "partial",
+       "how": "`tool_calls = true` under `[plugins.telegram.progress]` / discord"
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`agent progress` includes tool-call lines"
+      }
+     }
+    },
+    {
+     "name": "Thinking",
+     "summary": "The agent's readable reasoning, marked as thinking.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Settings → Chats → Show thinking"
+      },
+      "web": {
+       "level": "full",
+       "how": "Settings → Chats → Show thinking"
+      },
+      "tui": {
+       "level": "partial",
+       "how": "Drawn as a '✻ Thinking' row (off by default)"
+      },
+      "chat": {
+       "level": "partial",
+       "how": "`reasoning = true` quotes it in the Activity message"
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "partial",
+       "how": "`agent progress` content can include reasoning"
+      }
+     }
+    },
+    {
+     "name": "Collapse in-between responses",
+     "summary": "Fold what agents write between your prompt and the final reply into one row.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Settings → Chats → Show in-between responses, also in the chat's menu; always folded in Simple"
+      },
+      "web": {
+       "level": "full",
+       "how": "Same setting and menu item"
+      },
+      "tui": {
+       "level": "full",
+       "how": "In-between responses fold to one line"
+      },
+      "chat": {
+       "level": "partial",
+       "how": "Commentary goes into the single edited Activity message"
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    },
+    {
+     "name": "Usage and context",
+     "summary": "Model, context fullness, session tokens, cost, and plan limits.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Usage & Context in the chat's menu; usage rows on the status Live Activity (no overview strip)"
+      },
+      "web": {
+       "level": "full",
+       "how": "Usage & Context; limits strip on the overview on wide screens"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Alt+. → Usage & context, refreshed every 10 s; `r` reads again"
+      },
+      "chat": {
+       "level": "full",
+       "how": "`/usage`, `/cost`, `/stats`, `/context`"
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta agent info KEY`"
+      }
+     }
+    },
+    {
+     "name": "Usage limits and expired logins",
+     "summary": "An agent stopped by its plan's limit reads limited with when it resets; a Claude whose login was refused reads Login expired and restarts once the login is renewed.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Row and overview card read the limit and its reset time, or Login expired; a note in the chat when it restarts"
+      },
+      "web": {
+       "level": "full",
+       "how": "Row, chat header, and detail column read the limit and its reset time, or Login expired"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Chats row reads 'Usage limit'; `!` in history lists limits"
+      },
+      "chat": {
+       "level": "partial",
+       "how": "One alert in the topic; a note when it restarts on a renewed login"
+      },
+      "desktop": {
+       "level": "partial",
+       "how": "One alert on the HUD, desktop alerts, and ntfy"
+      },
+      "cli": {
+       "level": "full",
+       "how": "`agent list` detail ('Usage limit reached · resets 14:20'); `[harnesses] resume_after_limit` continues it after the reset"
+      }
+     }
+    },
+    {
+     "name": "See the agent's terminal",
+     "summary": "A copy of the agent's terminal screen, or the live pane.",
+     "clients": {
+      "ios": {
+       "level": "partial",
+       "how": "View terminal in the chat's menu: read-only snapshot of the last 200 lines, Refresh"
+      },
+      "web": {
+       "level": "partial",
+       "how": "View terminal: read-only snapshot, Refresh; also in the column beside the chat"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Live preview at 30 fps with colours; Shift+Enter types into the pane; Ctrl+o opens it; remote ones read-only"
+      },
+      "chat": {
+       "level": "partial",
+       "how": "`/read` posts a read-only snapshot"
+      },
+      "desktop": {
+       "level": "partial",
+       "how": "HUD click opens the agent in its terminal"
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta agent read KEY` (up to 2,000 lines), `--check-input`"
+      }
+     }
+    },
+    {
+     "name": "Startup progress",
+     "summary": "While a new agent starts: starting, waiting, a prompt in its terminal, or why it failed.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Bar above the composer with Retry; first message queued"
+      },
+      "web": {
+       "level": "full",
+       "how": "Bar above the composer with Retry"
+      },
+      "tui": {
+       "level": "partial",
+       "how": "Row reads 'Starting…'; what you write is queued until it takes input"
+      },
+      "chat": {
+       "level": "partial",
+       "how": "Telegram topic title `◌` while starting"
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "partial",
+       "how": "`agent wait` up to 30 s for a state"
+      }
+     }
+    },
+    {
+     "name": "Stale status",
+     "summary": "Say when an agent's status reporting has gone quiet.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Row and chat say 'Status stale for 3h'"
+      },
+      "web": {
+       "level": "full",
+       "how": "Row and chat say 'Status stale for 3h'"
+      },
+      "tui": {
+       "level": "full",
+       "how": "History row reads 'status stale for 3h'"
+      },
+      "chat": {
+       "level": "partial",
+       "how": "Telegram title `○` unknown for over 10 s"
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "partial",
+       "how": "State `unknown` in `agent list`"
+      }
+     }
+    },
+    {
+     "name": "Agent detail column",
+     "summary": "Status, terminal, Progress, queue, and photos beside a chat.",
+     "clients": {
+      "ios": {
+       "level": "partial",
+       "how": "No column; Usage & Context, View terminal, and the plan from the chat's menu and working line"
+      },
+      "web": {
+       "level": "full",
+       "how": "Column beside the chat on wide screens; a dialog on narrow ones"
+      },
+      "tui": {
+       "level": "partial",
+       "how": "Title row names agent, state, and place in the preview chat"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "Starting, stopping, and resuming agents",
+   "capabilities": [
+    {
+     "name": "Start a new agent",
+     "summary": "Start an agent with a first message in a project, or in Chats.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "New Agent full-screen composer: project menu, chips for Agent/Manager, provider, model, effort"
+      },
+      "web": {
+       "level": "full",
+       "how": "New agent (N): same composer"
+      },
+      "tui": {
+       "level": "full",
+       "how": "`n` in the selected project; `N` a plain session"
+      },
+      "chat": {
+       "level": "full",
+       "how": "Message an unbound topic: picker for New chat or project, provider, profile, Start; `/session`"
+      },
+      "desktop": {
+       "level": "partial",
+       "how": "`[launch] window` opens a new terminal window for agents started outside tmux/Kitty"
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta agent create [--name --cwd --project --provider --model --effort]`"
+      }
+     }
+    },
+    {
+     "name": "Pick where it runs",
+     "summary": "Start on the project's default place, another sandbox, or another worker.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Place under the project in New Agent"
+      },
+      "web": {
+       "level": "full",
+       "how": "Place under the project in New Agent"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Place in the new-agent dialog, ←/→ with OS, tags, checkout or clone"
+      },
+      "chat": {
+       "level": "no",
+       "how": "The picker starts on the project's default place"
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`agent create --place NAME`; `agent options` lists places"
+      }
+     }
+    },
+    {
+     "name": "Ephemeral chats",
+     "summary": "A chat deleted once idle for a while (30 min by default).",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Flame beside the project menu; Make Ephemeral / Not Ephemeral in the menu"
+      },
+      "web": {
+       "level": "full",
+       "how": "Same flame and menu items"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Alt+. → Ephemeral; ⧖ icon"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`agent create --ephemeral`, `agent ephemeral KEY [--off]`"
+      }
+     }
+    },
+    {
+     "name": "Keep a conversation",
+     "summary": "Protect a conversation from auto-delete.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Keep in the menu or a history row's swipe"
+      },
+      "web": {
+       "level": "full",
+       "how": "Keep in the menu or history swipe"
+      },
+      "tui": {
+       "level": "full",
+       "how": "`P`; ※ icon"
+      },
+      "chat": {
+       "level": "full",
+       "how": "`/keep`, `/unkeep`"
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`agent keep`/`unkeep`"
+      }
+     }
+    },
+    {
+     "name": "Stop an agent",
+     "summary": "End the agent's process; its conversation stays restorable.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Swipe a chat left for Stop"
+      },
+      "web": {
+       "level": "full",
+       "how": "Stop in the menu or swipe"
+      },
+      "tui": {
+       "level": "full",
+       "how": "`S` stops selected or tagged; `S` again after 10 s force stops; overview `S`"
+      },
+      "chat": {
+       "level": "partial",
+       "how": "Telegram `/stop` (SIGTERM); Discord `/stop` only interrupts"
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta agent close KEY`"
+      }
+     }
+    },
+    {
+     "name": "Restart on a newer harness build",
+     "summary": "Stop the process and resume the same conversation on the installed build.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Restart in the chat's menu"
+      },
+      "web": {
+       "level": "full",
+       "how": "Restart in the chat's menu"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Ctrl+r; history and preview show 'update available'"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta agent restart KEY [--force]`; `[harnesses] restart_stale_when_idle` does it after 10 idle minutes"
+      }
+     }
+    },
+    {
+     "name": "Delete an agent",
+     "summary": "Stop it and delete its chat, history, topics, and channels; files stay.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Delete in menus, history, several at once; asks in place, says why it refuses"
+      },
+      "web": {
+       "level": "full",
+       "how": "Delete in menus or swipe left"
+      },
+      "tui": {
+       "level": "full",
+       "how": "`x`/`X` with a confirmation listing what goes; Delete in Chats"
+      },
+      "chat": {
+       "level": "full",
+       "how": "Telegram `/delete` with Yes/No; Discord `/delete` at once"
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta agent delete KEY`"
+      }
+     }
+    },
+    {
+     "name": "Resume an exited conversation",
+     "summary": "Restore the exact conversation in a fresh pane.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Send a message to it, or Resume in History"
+      },
+      "web": {
+       "level": "full",
+       "how": "Resume in History, or send a message"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Enter on an exited row"
+      },
+      "chat": {
+       "level": "full",
+       "how": "A new message in its topic restores it"
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`agent resume`; `send` to an exited conversation resumes it first"
+      }
+     }
+    },
+    {
+     "name": "Auto-delete stopped conversations",
+     "summary": "Delete conversations stopped longer than a set time.",
+     "clients": {
+      "ios": {
+       "level": "partial",
+       "how": "History rows say when they go ('deletes in 2d')"
+      },
+      "web": {
+       "level": "partial",
+       "how": "Chat and history rows say when they go ('deletes in 2d')"
+      },
+      "tui": {
+       "level": "partial",
+       "how": "Exited rows say 'deletes in 2d'"
+      },
+      "chat": {
+       "level": "partial",
+       "how": "Topics and channels go with them"
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`[auto_delete]` config; `agent auto-delete --dry-run`"
+      }
+     }
+    },
+    {
+     "name": "Switch model and effort of a running agent",
+     "summary": "Change a running Claude or omp agent's model or effort.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Usage & Context in the chat"
+      },
+      "web": {
+       "level": "full",
+       "how": "Usage & Context in the chat"
+      },
+      "tui": {
+       "level": "full",
+       "how": "In Usage & context, `m` and `e`"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    },
+    {
+     "name": "Launch profiles",
+     "summary": "Start omp or Claude with a named profile of tools and skills.",
+     "clients": {
+      "ios": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "web": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "tui": {
+       "level": "full",
+       "how": "Profile in the `n` form for omp or Claude"
+      },
+      "chat": {
+       "level": "full",
+       "how": "Picker offers profiles for omp or Claude"
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`agent create` with a profile; `bind-profile`"
+      }
+     }
+    },
+    {
+     "name": "Agents outside tmux and Kitty",
+     "summary": "Agents running in any other terminal are listed and controlled through native channels.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Listed and chattable like any agent"
+      },
+      "web": {
+       "level": "full",
+       "how": "Listed and chattable like any agent"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Listed under their project; Enter raises their window on Hyprland; preview shows details"
+      },
+      "chat": {
+       "level": "full",
+       "how": "Messaging works as in tmux"
+      },
+      "desktop": {
+       "level": "partial",
+       "how": "HUD click brings its own terminal forward"
+      },
+      "cli": {
+       "level": "partial",
+       "how": "send/questions/images work; Codex and Gemini prompts need tmux or Kitty"
+      }
+     }
+    },
+    {
+     "name": "Stop idle agents",
+     "summary": "Agents started from the app or Telegram stop after six idle hours; a message brings the conversation back.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Automatic; a message to the chat restores the conversation"
+      },
+      "web": {
+       "level": "full",
+       "how": "Automatic; a message to the chat restores the conversation"
+      },
+      "tui": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "chat": {
+       "level": "full",
+       "how": "Automatic; `/agents` shows which agents it applies to; a message restores it"
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "partial",
+       "how": "`[plugins.app.idle_timeout]`, `[plugins.telegram.idle_timeout]`; a project file's `idle_stop`"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "Master, managers, and teams",
+   "capabilities": [
+    {
+     "name": "Talk to the Master",
+     "summary": "One trusted agent that coordinates the rest.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Master row first; To Master in New Agent"
+      },
+      "web": {
+       "level": "full",
+       "how": "Master (M); Talk to Master (V)"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Master listed first; Alt+Shift+A selects it"
+      },
+      "chat": {
+       "level": "full",
+       "how": "Telegram root chat / Discord #control goes to the Master and starts it if needed"
+      },
+      "desktop": {
+       "level": "full",
+       "how": "`dictation:master` key; Alt+Shift+A terminal key"
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta master-start`"
+      }
+     }
+    },
+    {
+     "name": "Command mode",
+     "summary": "An open voice line to the Master, which tells you what your agents need.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Headset beside Chats: call-like screen, Mute/Repeat/End, Live Activity on the lock screen"
+      },
+      "web": {
+       "level": "full",
+       "how": "Command (K): full screen; M mutes, R repeats; agent rows open chats beside"
+      },
+      "tui": {
+       "level": "no",
+       "how": "Left out; needs a microphone (apps/tui/src/chat/keymap.rs)"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    },
+    {
+     "name": "Start a manager",
+     "summary": "An agent with a team of other agents, briefed with your request.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Choose chats, then New Manager; or the Manager chip in New Agent"
+      },
+      "web": {
+       "level": "full",
+       "how": "Select agents (X), then New Manager"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Tag agents and `n`; with none tagged `n` asks Agent or Manager"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`agent create --manager --project P --member KEY --task T`"
+      }
+     }
+    },
+    {
+     "name": "Team model and effort",
+     "summary": "The model and effort agents a manager creates run on.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Set at creation; change from the manager's chat"
+      },
+      "web": {
+       "level": "full",
+       "how": "Set at creation; change from the manager's chat"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Team model/effort at creation; `E` changes them per provider"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`agent team-defaults`; `[harnesses.PROVIDER] team`"
+      }
+     }
+    },
+    {
+     "name": "Add or remove managers",
+     "summary": "An agent can have several managers; add, remove, or leave teams.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Managers… in the chat's menu; Remove from Manager"
+      },
+      "web": {
+       "level": "full",
+       "how": "Managers… and Remove from Manager"
+      },
+      "tui": {
+       "level": "full",
+       "how": "`m` adds a manager to tagged agents; `M` removes from teams; `'` hops to the manager"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`agent assign`, `release`, `managers`, `adopt`"
+      }
+     }
+    },
+    {
+     "name": "See teams under their manager",
+     "summary": "Members listed beneath each manager, foldable, with 'also' marks.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Team button folds it; folded shows members waiting"
+      },
+      "web": {
+       "level": "full",
+       "how": "Chevron folds it"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Space folds (`▸3`); `↳ Lead, Docs +1` tags; overview Top level tree"
+      },
+      "chat": {
+       "level": "partial",
+       "how": "Telegram `▷` team working title; Discord Team working and Managed by on status cards"
+      },
+      "desktop": {
+       "level": "partial",
+       "how": "HUD and Kitty HUD show team tags"
+      },
+      "cli": {
+       "level": "full",
+       "how": "`agent team KEY`"
+      }
+     }
+    },
+    {
+     "name": "Manager relays for muted members",
+     "summary": "Muted members' events go to their managers, who tell you what matters.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Manager's flagged replies alert; others stay silent"
+      },
+      "web": {
+       "level": "full",
+       "how": "Same"
+      },
+      "tui": {
+       "level": "partial",
+       "how": "Muted icons; footer says when a manager could not be told"
+      },
+      "chat": {
+       "level": "full",
+       "how": "Manager replies to team updates are silent unless flagged"
+      },
+      "desktop": {
+       "level": "partial",
+       "how": "Member approvals still alert on HUD and ntfy"
+      },
+      "cli": {
+       "level": "full",
+       "how": "`agent notify` flags a reply"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "Voice",
+   "capabilities": [
+    {
+     "name": "Voice notes",
+     "summary": "Record a voice note; it is transcribed and sent as a prompt.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Hold the mic, slide left to cancel, up to lock; transcript under the waveform; failed notes kept with Retry"
+      },
+      "web": {
+       "level": "full",
+       "how": "Record in the composer; a recording left unsent stays in the chat"
+      },
+      "tui": {
+       "level": "no",
+       "how": "No microphone in the terminal"
+      },
+      "chat": {
+       "level": "full",
+       "how": "Telegram and Discord voice notes transcribed; transcript posted back; Retry for an hour"
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    },
+    {
+     "name": "Listen to a reply",
+     "summary": "Any reply read aloud, skipping code, tables, and thinking.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Listen with a player bar: pause, 15 s jumps, up to 2×"
+      },
+      "web": {
+       "level": "full",
+       "how": "Listen with the same player"
+      },
+      "tui": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    },
+    {
+     "name": "Voice mode",
+     "summary": "Hands-free turns: talk, it sends when you stop, reads the reply, listens again.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "On-device speech recognition; sends under a second after you stop; Send Now"
+      },
+      "web": {
+       "level": "full",
+       "how": "In-page Silero VAD; falls back to level detection"
+      },
+      "tui": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    },
+    {
+     "name": "Voice calls",
+     "summary": "A real-time spoken conversation about one agent's work, on the admin's devices; it sends work only when you say so.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Voice mode starts a call; Talk To picks agent or Master; Mute, End; a small bar in other chats"
+      },
+      "web": {
+       "level": "full",
+       "how": "Voice mode starts a call; say another agent's name or 'Master'; Esc ends"
+      },
+      "tui": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    },
+    {
+     "name": "Talk over replies",
+     "summary": "Speaking over a reply stops it and takes your turn.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Settings → Talk Over Replies"
+      },
+      "web": {
+       "level": "full",
+       "how": "On by default; `vendetta.voiceBargeIn` in browser storage turns it off"
+      },
+      "tui": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    },
+    {
+     "name": "Dictation",
+     "summary": "Press a key and talk; the transcript goes to the focused agent, or is pasted.",
+     "clients": {
+      "ios": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "web": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "tui": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "full",
+       "how": "Hyprland: `dictation:toggle`, `dictation:master`, Escape cancels; HUD card shows it. macOS app always pastes"
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta-dictation toggle [--master]`, `start`/`stop`, `status`"
+      }
+     }
+    },
+    {
+     "name": "Kept dictations",
+     "summary": "A failed dictation's recording is kept to send again.",
+     "clients": {
+      "ios": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "web": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "tui": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "full",
+       "how": "HUD card says 'Kept to send again'; `dictation:retry` key"
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta-dictation kept`, `retry [NAME]`, `discard NAME`"
+      }
+     }
+    },
+    {
+     "name": "Choose transcription and narration",
+     "summary": "Pick the speech-to-text and read-aloud providers.",
+     "clients": {
+      "ios": {
+       "level": "partial",
+       "how": "Uses the phone's own voice when no narration is set"
+      },
+      "web": {
+       "level": "partial",
+       "how": "Uses the browser's voice when none is set"
+      },
+      "tui": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`[plugins.speech.transcription]` and `.narration` in config"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "Photos, videos, audio, and marks",
+   "capabilities": [
+    {
+     "name": "Send photos and files",
+     "summary": "Attach images, PDFs, and other files to a message.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Photos, camera, files; up to 256 MB with upload progress, × and Send again"
+      },
+      "web": {
+       "level": "full",
+       "how": "Paste, drag and drop, camera; resumable uploads"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Paste paths or file:// URIs, Ctrl+V clipboard image, Ctrl+F path with Tab completion; chips"
+      },
+      "chat": {
+       "level": "partial",
+       "how": "Telegram photos up to 8 MiB and files up to 20 MiB; Discord one image per message, no files"
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta agent image` up to ten image files"
+      }
+     }
+    },
+    {
+     "name": "Send videos",
+     "summary": "Send videos that you and the agent play and mark.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "From the library or Files; converted to MP4 when needed"
+      },
+      "web": {
+       "level": "full",
+       "how": "From a paste or picker"
+      },
+      "tui": {
+       "level": "partial",
+       "how": "Sent as attachments (🎞), at most 4 large files a message"
+      },
+      "chat": {
+       "level": "partial",
+       "how": "Telegram: as a file path, 20 MiB limit"
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "no",
+       "how": "`agent image` sends images only"
+      }
+     }
+    },
+    {
+     "name": "Media from agents",
+     "summary": "Images, screenshots, videos, and audio files in agent replies.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Inline photos; videos play in place"
+      },
+      "web": {
+       "level": "full",
+       "how": "Inline photos; videos play in place"
+      },
+      "tui": {
+       "level": "partial",
+       "how": "🖼/🎞/📄 markers; Enter opens in the system viewer; photos inline in Kitty"
+      },
+      "chat": {
+       "level": "partial",
+       "how": "Final-answer images and screenshots posted; local videos and audio stay links"
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "partial",
+       "how": "`/photo PATH` from chats; agents link files in replies"
+      }
+     }
+    },
+    {
+     "name": "Media viewer",
+     "summary": "Page through every photo and video of a chat with zoom and playback controls.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Photos and Videos: zoom, filmstrip, frame steps, 0.25–2×, mute, PiP, Share, Save; pinch and swipe"
+      },
+      "web": {
+       "level": "full",
+       "how": "Same viewer; Save offered for videos the browser can't decode"
+      },
+      "tui": {
+       "level": "partial",
+       "how": "System viewer"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    },
+    {
+     "name": "Captions and text tracks",
+     "summary": "Show a video's subtitle tracks.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Captions of the chosen track at the play head"
+      },
+      "web": {
+       "level": "full",
+       "how": "Captions menu in the player"
+      },
+      "tui": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    },
+    {
+     "name": "Edit narration cues",
+     "summary": "Change a video's cue to your wording, remove it, add one, or leave a note.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Cue list beside the video: Change, Remove, Add after, Add at play head, Note; Track switches"
+      },
+      "web": {
+       "level": "full",
+       "how": "Same cue list with a frame at each cue"
+      },
+      "tui": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    },
+    {
+     "name": "Edit a photo before sending",
+     "summary": "Draw on, crop, or rotate an attached photo.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Tap the attachment: pen, rectangle, ellipse, arrow, text, crop, rotate"
+      },
+      "web": {
+       "level": "full",
+       "how": "Photo editor with the same tools"
+      },
+      "tui": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    },
+    {
+     "name": "Mark up an agent's photo",
+     "summary": "Draw boxes and highlights on an agent's image, each with a note; it gets numbered marks.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Mark in the media viewer; typed or spoken notes"
+      },
+      "web": {
+       "level": "full",
+       "how": "Mark in the viewer or the message's menu"
+      },
+      "tui": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    },
+    {
+     "name": "Mark frames and segments of a video",
+     "summary": "Mark a frame, a time, or an In/Out segment, optionally with a box.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Mark in the viewer: filmstrip, frame steps, In and Out"
+      },
+      "web": {
+       "level": "full",
+       "how": "Same"
+      },
+      "tui": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    },
+    {
+     "name": "Mark audio",
+     "summary": "Mark a time or a segment on an audio file's waveform.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Waveform marks in the mark editor"
+      },
+      "web": {
+       "level": "full",
+       "how": "Mark on an audio file"
+      },
+      "tui": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    },
+    {
+     "name": "Share sheet",
+     "summary": "Send files, links, or text from another app to a chat.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Vendetta in the share sheet: up to ten files, 256 MB each, to Master, a recent chat, or New chat"
+      },
+      "web": {
+       "level": "no",
+       "how": "No share target in the web app"
+      },
+      "tui": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "Pages and apps",
+   "capabilities": [
+    {
+     "name": "Interactive pages in a chat",
+     "summary": "Agents answer with an HTML page that can send back and keep its state.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Opens inside the chat; sends show with the page's title"
+      },
+      "web": {
+       "level": "full",
+       "how": "Opens inside the chat; a page link opens it with sending and saving"
+      },
+      "tui": {
+       "level": "partial",
+       "how": "Opens in the browser by its web link"
+      },
+      "chat": {
+       "level": "partial",
+       "how": "Link to the web client"
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta page link FILE`, `page check FILE`"
+      }
+     }
+    },
+    {
+     "name": "Pin pages",
+     "summary": "Keep up to ten pages above a chat's messages.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Pinned pages above the messages"
+      },
+      "web": {
+       "level": "full",
+       "how": "Pinned pages above the messages"
+      },
+      "tui": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    },
+    {
+     "name": "Home Screen pins",
+     "summary": "Put a page or app on the Home Screen, same on every device.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Add to Home Screen; Vendetta Pins widget for Home or Lock Screen with each app's glance line"
+      },
+      "web": {
+       "level": "full",
+       "how": "`/?pin=NAME` installs as its own web app; Settings → Home Screen"
+      },
+      "tui": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    },
+    {
+     "name": "Browse the marketplace",
+     "summary": "Ready-made apps (gym log, checklist, tracker…) agents use instead of writing a page.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Apps page: In use, Marketplace, Sources; Preview"
+      },
+      "web": {
+       "level": "full",
+       "how": "Apps in the menu: In use, Marketplace, Sources; Preview"
+      },
+      "tui": {
+       "level": "partial",
+       "how": "Apps tab beside the overview; an app in use opens in the browser; `o` opens its chat"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta apps list`, `apps use`, `apps state PAGE [--set]`"
+      }
+     }
+    },
+    {
+     "name": "Give an app to an agent",
+     "summary": "Send an agent a draft telling it to use an app, or start one with it.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Send to an agent; New agent with it"
+      },
+      "web": {
+       "level": "full",
+       "how": "Send to an agent; New agent with it"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Send to an agent or New agent with it on the Apps tab"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta apps use SOURCE/ID`"
+      }
+     }
+    },
+    {
+     "name": "App sources and review",
+     "summary": "Add sources of apps and review each before agents use it.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Sources tab: Add source, Refresh, Review each app, Remove; Allow on an app's page"
+      },
+      "web": {
+       "level": "full",
+       "how": "Sources tab: Add source, Refresh, Review each app, Remove; Allow on an app's page"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Sources on the Apps tab: Add source, Refresh, Review each app, Remove"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta apps source add/review/list/remove`"
+      }
+     }
+    },
+    {
+     "name": "Make your own app",
+     "summary": "Turn a folder or a chat's page into an app.",
+     "clients": {
+      "ios": {
+       "level": "partial",
+       "how": "Save as app on a page drafts the ask in its chat; Remove one from its page"
+      },
+      "web": {
+       "level": "partial",
+       "how": "Save as app on a page drafts the ask in its chat; Remove one from its page"
+      },
+      "tui": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`apps new`, `check`, `add [--from-page]`, `index`"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "Changes, issues, and pull requests",
+   "capabilities": [
+    {
+     "name": "List an agent's changes",
+     "summary": "Each branch's committed work as a change, with revisions and merged state.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Changes page; Changes in a chat's menu"
+      },
+      "web": {
+       "level": "full",
+       "how": "Changes in the sidebar (count of open comments); column beside a chat lists that agent's and its team's"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Changes tab beside the overview; card actions `a` → Changes"
+      },
+      "chat": {
+       "level": "partial",
+       "how": "A final reply linking a PR gets the change's link after it"
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta diff list/show/open/update/close/forget`"
+      }
+     }
+    },
+    {
+     "name": "Read a diff",
+     "summary": "Branch vs base, commits, and uncommitted work as unified or side-by-side diffs.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Three views; unified when narrow"
+      },
+      "web": {
+       "level": "full",
+       "how": "Three views; side by side when wide"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Unified, one column; arrows by line, `]`/`[` by file, Enter folds"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta diff show`"
+      }
+     }
+    },
+    {
+     "name": "Comment on code",
+     "summary": "Mark lines, ranges, or files with notes; the agent gets numbered marks.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Select a line or range, or a file's comment button; Send"
+      },
+      "web": {
+       "level": "full",
+       "how": "Same; threads show on lines in any view"
+      },
+      "tui": {
+       "level": "full",
+       "how": "`m` on a line (move for more, `m` again for the note), `m` on a file header; `M` sends"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "partial",
+       "how": "Agents mark comments with `diff addressed`"
+      }
+     }
+    },
+    {
+     "name": "Comments follow the code",
+     "summary": "A thread moves with its line, shows outdated when changed, and moves from uncommitted to the next revision.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Threads move or show outdated"
+      },
+      "web": {
+       "level": "full",
+       "how": "Threads move or show outdated"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Threads drawn on their lines, marked outdated"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    },
+    {
+     "name": "Issues and pull requests",
+     "summary": "Open and recently closed issues and PRs from GitHub, GitLab, and Forgejo for your projects.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Issues page from the round button; filters, search"
+      },
+      "web": {
+       "level": "full",
+       "how": "Issues page in the sidebar; filters, search"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Issues tab beside the overview (`g` + its letter); filters, search"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    },
+    {
+     "name": "Start an agent on an issue",
+     "summary": "New agent with the issue's link, send it to an agent, copy or open the link.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Item opens with New agent, Send to agent, Copy link, Open"
+      },
+      "web": {
+       "level": "full",
+       "how": "Item opens with New agent, Send to agent, Copy link, Open"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Item's New agent, Send to agent, Copy link on the Issues tab"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "Tasks, schedules, and webhooks",
+   "capabilities": [
+    {
+     "name": "Personal tasks",
+     "summary": "Tasks from a plugin such as Personal Hub, personal first then by project.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Tasks from the round button; swipe right Done, left to snooze"
+      },
+      "web": {
+       "level": "full",
+       "how": "Tasks (T); swipe right Done, left snooze to tomorrow"
+      },
+      "tui": {
+       "level": "full",
+       "how": "`p`: d done, o reopen, e edit, s snooze, p priority, u status, c cancel, n new"
+      },
+      "chat": {
+       "level": "partial",
+       "how": "Telegram Master messages list active To-dos; `/progress` in the Master's topic"
+      },
+      "desktop": {
+       "level": "full",
+       "how": "HUD to-do section, overdue first"
+      },
+      "cli": {
+       "level": "partial",
+       "how": "`vendetta service call personal-hub …`, Master only"
+      }
+     }
+    },
+    {
+     "name": "Task calendar",
+     "summary": "A week calendar with whole-day tasks above an hourly timeline.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Tasks screen List/Calendar switch"
+      },
+      "web": {
+       "level": "full",
+       "how": "Calendar (C); swipe to change day"
+      },
+      "tui": {
+       "level": "full",
+       "how": "`C` week calendar; ←/→ day, PgUp/PgDn week, Home today"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    },
+    {
+     "name": "Create and edit schedules",
+     "summary": "Send a prompt on a cron time, once, or on demand.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Schedules screen (also per project)"
+      },
+      "web": {
+       "level": "full",
+       "how": "Schedules (R)"
+      },
+      "tui": {
+       "level": "full",
+       "how": "`s` new for the selection; editor's When field shows how it reads and the next run"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta schedule add/update` with `--cron`, `--at`, `--on-demand`"
+      }
+     }
+    },
+    {
+     "name": "Choose a schedule's target",
+     "summary": "Each run starts a new agent, prompts the same agent, or resumes one exact conversation.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Schedule editor"
+      },
+      "web": {
+       "level": "full",
+       "how": "Schedule editor"
+      },
+      "tui": {
+       "level": "full",
+       "how": "←/→ in the editor pick provider and target"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`--new`, `--reuse`, `--reuse-from KEY`, `--session-id`, `--project --place`"
+      }
+     }
+    },
+    {
+     "name": "Run, pause, and check schedules",
+     "summary": "Run now, pause, acknowledge a failed run, delete, and read its history.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Run now, pause, history with receipts"
+      },
+      "web": {
+       "level": "full",
+       "how": "Run now, pause, history; pull to refresh on touch"
+      },
+      "tui": {
+       "level": "full",
+       "how": "r run now, p pause, a acknowledge, d delete, w start/stop the scheduler"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`schedule run-now`, `disable`/`enable --acknowledge-uncertain`, `history`, `list`"
+      }
+     }
+    },
+    {
+     "name": "Follow-ups agents schedule for themselves",
+     "summary": "An agent schedules a prompt to its own conversation later.",
+     "clients": {
+      "ios": {
+       "level": "partial",
+       "how": "Shows in Schedules"
+      },
+      "web": {
+       "level": "partial",
+       "how": "Shows in Schedules"
+      },
+      "tui": {
+       "level": "partial",
+       "how": "Shows as a schedule row"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta schedule add --at 'tomorrow 09:00' --prompt …`"
+      }
+     }
+    },
+    {
+     "name": "Webhooks",
+     "summary": "A URL that runs a schedule when a service calls it, with signed requests.",
+     "clients": {
+      "ios": {
+       "level": "partial",
+       "how": "Runs show in the schedule's history"
+      },
+      "web": {
+       "level": "partial",
+       "how": "Runs show in the schedule's history"
+      },
+      "tui": {
+       "level": "partial",
+       "how": "Runs show in the schedule's history"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`[plugins.webhooks.hooks.NAME]`; `schedule history` shows `webhook:` runs"
+      }
+     }
+    },
+    {
+     "name": "Project file",
+     "summary": "A `vendetta.toml` declares always-running agents, teams, and schedules once trusted.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Trust and approve from the apps; overview notices"
+      },
+      "web": {
+       "level": "full",
+       "how": "Trust and approve from the apps; overview notices"
+      },
+      "tui": {
+       "level": "full",
+       "how": "`A` trusts it or approves what it added, listing agents and schedules"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "partial",
+       "how": "`vendetta project status`, `check`, `adopt`; trusting is the chooser's or the apps'"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "Alerts and notifications",
+   "capabilities": [
+    {
+     "name": "Alerts",
+     "summary": "An agent sounds an alert now or later, heard even with notifications muted.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "In the chat; banner tinted by its sound for 8 s; time-sensitive push"
+      },
+      "web": {
+       "level": "full",
+       "how": "In the chat and banner; web push when enabled"
+      },
+      "tui": {
+       "level": "partial",
+       "how": "Drawn in the transcript"
+      },
+      "chat": {
+       "level": "partial",
+       "how": "Posted in the topic or channel"
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta alert TEXT [--in|--at] [--sound]`, `--cancel ID`"
+      }
+     }
+    },
+    {
+     "name": "Timers",
+     "summary": "A countdown in the chat, cancellable there.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Countdown in the chat with Cancel"
+      },
+      "web": {
+       "level": "full",
+       "how": "Countdown in the chat with Cancel"
+      },
+      "tui": {
+       "level": "partial",
+       "how": "Running timer drawn in the transcript"
+      },
+      "chat": {
+       "level": "partial",
+       "how": "Posted as an alert"
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta timer 90s [TEXT]`"
+      }
+     }
+    },
+    {
+     "name": "Status Live Activity",
+     "summary": "Lock screen and Dynamic Island: agents needing you, busy projects, usage left.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Always-on status activity; Settings → Notifications → Live Activities"
+      },
+      "web": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "tui": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    },
+    {
+     "name": "Agent Live Activities",
+     "summary": "An agent shows its own activity, such as a training set with a countdown.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Ranks above the status activity; tap opens its chat"
+      },
+      "web": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "tui": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta live start/update/end`"
+      }
+     }
+    },
+    {
+     "name": "Push notifications",
+     "summary": "Alerts when a turn ends, a question or approval waits, or an agent fails.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "APNs push with an Answer action; badge"
+      },
+      "web": {
+       "level": "full",
+       "how": "Desktop notifications while the tab is in the background; Web Push with no tab open"
+      },
+      "tui": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "chat": {
+       "level": "full",
+       "how": "Telegram and Discord's own notifications"
+      },
+      "desktop": {
+       "level": "full",
+       "how": "Desktop alerts (notify-send / Notification Center); HUD notifications card; ntfy to a phone"
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta notify start/status/test/stop`"
+      }
+     }
+    },
+    {
+     "name": "Reading clears notifications",
+     "summary": "Reading a chat or answering removes its notifications and updates the badge.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Notifications removed, badge updated"
+      },
+      "web": {
+       "level": "full",
+       "how": "Closes its own notifications"
+      },
+      "tui": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    },
+    {
+     "name": "Quiet notes",
+     "summary": "Notes the worker writes in a chat, such as 'Reloaded to pick up new tools', show there but never sound, push, or count as unread.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Shown in the chat; no push, not unread"
+      },
+      "web": {
+       "level": "full",
+       "how": "Shown in the chat; no notification, not unread"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Shown in the chat, not counted unread"
+      },
+      "chat": {
+       "level": "full",
+       "how": "Sent silently"
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    },
+    {
+     "name": "Restart the worker notice",
+     "summary": "When an install replaced the binary a running worker uses, you are told to restart it.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Restart the worker notice on the overview"
+      },
+      "web": {
+       "level": "full",
+       "how": "Restart the worker notice on the overview"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Notice on the overview (`w`)"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta notify status` says so"
+      }
+     }
+    },
+    {
+     "name": "Desktop HUD",
+     "summary": "Cards over every window: agents, to-dos, notifications, dictation, your own sections.",
+     "clients": {
+      "ios": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "web": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "tui": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "full",
+       "how": "Hyprland or the macOS app: click opens agent, − minimizes, drag header moves, `vendetta-hud toggle`"
+      },
+      "cli": {
+       "level": "partial",
+       "how": "`vendetta-hud toggle/minimize/restore/reset`"
+      }
+     }
+    },
+    {
+     "name": "Kitty HUD panel",
+     "summary": "A small panel in the active Kitty's corner listing agents.",
+     "clients": {
+      "ios": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "web": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "tui": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "full",
+       "how": "`hud-kitty:toggle` key; hides while the chooser is open"
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta-hud-kitty start/stop/toggle`"
+      }
+     }
+    },
+    {
+     "name": "Agent titles in tmux tabs",
+     "summary": "Tab labels with provider and status icons plus the title.",
+     "clients": {
+      "ios": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "web": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "tui": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "full",
+       "how": "`@vendetta-tab-label` in the window format; works over SSH"
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    },
+    {
+     "name": "Your own HUD sections",
+     "summary": "Any program adds a HUD section by printing JSON lines.",
+     "clients": {
+      "ios": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "web": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "tui": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "full",
+       "how": "`type = \"command\"` section with rows that run a command on click"
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "Passwords and secrets",
+   "capabilities": [
+    {
+     "name": "Approve a secret request",
+     "summary": "An agent asks for a password or token; you choose how long it may read it.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Card: item, reason, command; This session, Once, Project 8 h, Always, Deny; other vault for saves"
+      },
+      "web": {
+       "level": "full",
+       "how": "Same card"
+      },
+      "tui": {
+       "level": "full",
+       "how": "On its overview card: 1 this session, 2 deny, 3 once, 4 project 8 h, 5 always; a tab lists every request"
+      },
+      "chat": {
+       "level": "full",
+       "how": "Card with the same buttons unless `secret_approvals = false`; sounds even when muted"
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta secret requests`, `secret decide ID --allow --scope once` / `--deny`"
+      }
+     }
+    },
+    {
+     "name": "Grants and audit",
+     "summary": "See who may read what, revoke grants, and read every read, save, and decision.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Settings → Secrets: grants with Revoke, Activity"
+      },
+      "web": {
+       "level": "full",
+       "how": "Settings → Secrets: grants with Revoke, Activity"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Settings page rows with Revoke"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`secret grants`, `revoke ID`, `audit`"
+      }
+     }
+    },
+    {
+     "name": "Set up vaults",
+     "summary": "Turn on the password manager, name vaults agents see, confirm config references.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Sharing → Passwords: Turn on Proton Pass, vault switches, Confirm"
+      },
+      "web": {
+       "level": "full",
+       "how": "Sharing → Passwords: Turn on Proton Pass, vault switches, Confirm"
+      },
+      "tui": {
+       "level": "partial",
+       "how": "Settings page switches; YOLO asks first by number"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`[secrets]` config; `secret confirm`, `secret status`"
+      }
+     }
+    },
+    {
+     "name": "Use secrets in commands",
+     "summary": "Agents run commands with a secret in env, stdin, or a file, redacted in output.",
+     "clients": {
+      "ios": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "web": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "tui": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`secret search`, `secret exec --env/--stdin/--file`, `secret save --from`"
+      }
+     }
+    },
+    {
+     "name": "Fill a browser page",
+     "summary": "Agents driving Brave type a password or TOTP without seeing it.",
+     "clients": {
+      "ios": {
+       "level": "partial",
+       "how": "Approval card as for exec"
+      },
+      "web": {
+       "level": "partial",
+       "how": "Approval card as for exec"
+      },
+      "tui": {
+       "level": "partial",
+       "how": "Approval card as for exec"
+      },
+      "chat": {
+       "level": "partial",
+       "how": "Approval card as for exec"
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`[secrets] fillers`, confirmed with `secret confirm`"
+      }
+     }
+    },
+    {
+     "name": "Sync a credential to every worker",
+     "summary": "Give your workers one credential, such as your Claude login, sealed so only they can open it.",
+     "clients": {
+      "ios": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "web": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "tui": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta secret sync add NAME`, `list`, `approve NAME WORKER`, `forget`"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "People and sharing",
+   "capabilities": [
+    {
+     "name": "Add a person",
+     "summary": "A Vendetta of their own on your host, with their own Master and sandboxes.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "People → Add person, each step shown, Retry"
+      },
+      "web": {
+       "level": "full",
+       "how": "People in the sidebar → Add person"
+      },
+      "tui": {
+       "level": "full",
+       "how": "People (`U`) → `a` → Add person, to its Connect card"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta people add NAME [--dry-run]`"
+      }
+     }
+    },
+    {
+     "name": "Connect a person's device",
+     "summary": "Give them an address, a pairing code, a QR, and an invite.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Connect a device on the person's screen"
+      },
+      "web": {
+       "level": "full",
+       "how": "Connect a device"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Connect card; `c` copies the address, `i` the invite"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta people connect NAME`"
+      }
+     }
+    },
+    {
+     "name": "Sharing list",
+     "summary": "Share Claude, Git, Voice, skills, MCP tools, and passwords with everyone, a person, or a project.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Sharing list with switches; items from Everyone dimmed"
+      },
+      "web": {
+       "level": "full",
+       "how": "Sharing list with switches; MCP tool picker"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Sharing switches via `a`: Claude login, skills, MCP servers, passwords"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta share TARGET --claude --git --voice --skill --mcp --tool --vault --item [--off]`"
+      }
+     }
+    },
+    {
+     "name": "Share a project",
+     "summary": "Share a whole sandbox project; both of you prompt, answer, and start agents in it.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Share or stop sharing from the project"
+      },
+      "web": {
+       "level": "full",
+       "how": "Share or stop sharing from the project"
+      },
+      "tui": {
+       "level": "full",
+       "how": "`a` → share a project, stop sharing, leave one shared with you"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta share PROJECT --with NAME`"
+      }
+     }
+    },
+    {
+     "name": "Work in a project shared with you",
+     "summary": "See its agents, prompt them, resume and start agents; stopping and deleting stay with the sharer.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Listed with its sharer; prompts labelled with who sent them"
+      },
+      "web": {
+       "level": "full",
+       "how": "Listed with its sharer"
+      },
+      "tui": {
+       "level": "full",
+       "how": "`⇄` rows; preview read-only; Alt+v its chat; Enter resumes; `n` starts"
+      },
+      "chat": {
+       "level": "partial",
+       "how": "Its chats are listed as `project · person`"
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "partial",
+       "how": "`agent create --person NAME` starts one in it"
+      }
+     }
+    },
+    {
+     "name": "Manage a person",
+     "summary": "Their own Master, rename, update, remove with a plan first.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Person's settings: Their own Master, Update (when older), Remove"
+      },
+      "web": {
+       "level": "full",
+       "how": "Same"
+      },
+      "tui": {
+       "level": "full",
+       "how": "`a` actions: update, own Master, rename, remove"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`people list/rename/update [--master on|off]/remove [--keep-state]`"
+      }
+     }
+    },
+    {
+     "name": "Connections (GitHub)",
+     "summary": "Connect your own GitHub account for repos and git.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Settings → Connections"
+      },
+      "web": {
+       "level": "full",
+       "how": "Settings → Connections"
+      },
+      "tui": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta providers connect github`"
+      }
+     }
+    },
+    {
+     "name": "MCP gateway",
+     "summary": "Your MCP servers and skills reach sandboxes and people through one gateway, tool by tool, from any of your workers.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Settings → MCP gateway: servers, sign-in state, add one by URL; MCP tools picker per Sharing target"
+      },
+      "web": {
+       "level": "full",
+       "how": "Settings → MCP gateway; MCP tools picker per Sharing target"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Settings → MCP gateway; Sharing's MCP tools row opens its tools page"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta tools status`; `vendetta share TARGET --mcp SERVER[@WORKER]`, `--tool SERVER/TOOL`, `--skill NAME`"
+      }
+     }
+    },
+    {
+     "name": "Claude and git logins without copies",
+     "summary": "Sandboxes and people's agents use your Claude and git logins through proxies; no token is copied to them.",
+     "clients": {
+      "ios": {
+       "level": "partial",
+       "how": "Sharing's Claude and Git switches; where a target's Claude login comes from"
+      },
+      "web": {
+       "level": "partial",
+       "how": "Sharing's Claude and Git switches; where a target's Claude login comes from"
+      },
+      "tui": {
+       "level": "partial",
+       "how": "Sharing switches via `a`"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`[plugins.claude-proxy]`, `[plugins.git-proxy.hosts]`; `vendetta claude-proxy status`, `git-proxy status`"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "Places, sandboxes, hosts, and plugins",
+   "capabilities": [
+    {
+     "name": "Sandbox projects",
+     "summary": "Run a project's agents in a container on a private clone; logins served through proxies.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Run in a Sandbox (project settings), New Sandbox Project; Remove lists what goes"
+      },
+      "web": {
+       "level": "full",
+       "how": "Run in a Sandbox, New Sandbox Project"
+      },
+      "tui": {
+       "level": "partial",
+       "how": "Sandbox agents listed with a read-only screen; moving a project into a sandbox from People asks which host"
+      },
+      "chat": {
+       "level": "partial",
+       "how": "Messaging works for sandbox agents"
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta sandbox project add/remove/set/list`, `start/stop/recreate/fetch/update`"
+      }
+     }
+    },
+    {
+     "name": "Sandbox login terminal",
+     "summary": "Sign a sandbox project into its own Claude login.",
+     "clients": {
+      "ios": {
+       "level": "no",
+       "how": "Sharing picks where a target's Claude login comes from; signing in needs the CLI"
+      },
+      "web": {
+       "level": "no",
+       "how": "Sharing picks where a target's Claude login comes from; signing in needs the CLI"
+      },
+      "tui": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta sandbox login NAME`"
+      }
+     }
+    },
+    {
+     "name": "Fleet of workers",
+     "summary": "Join hosts to a coordinator so every client lists and controls all of them.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Sees every worker's agents; 'Direct to NAME' when the coordinator is down; Settings → Fleet"
+      },
+      "web": {
+       "level": "full",
+       "how": "Same"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Chats talks to the coordinator's app; other workers' agents read-only in the preview"
+      },
+      "chat": {
+       "level": "full",
+       "how": "Telegram and Discord list and control every host's agents"
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta coordinator pair/devices/revoke`; fleet update"
+      }
+     }
+    },
+    {
+     "name": "VM hosts",
+     "summary": "Make full or micro VMs that join the coordinator as hosts.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Settings → Fleet → Hosts (admin's devices)"
+      },
+      "web": {
+       "level": "full",
+       "how": "Settings → Fleet → Hosts"
+      },
+      "tui": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta host create/list/start/stop/update/shell/destroy/options`"
+      }
+     }
+    },
+    {
+     "name": "Resources page",
+     "summary": "CPU, memory, disks, network, agents, and sandboxes of each host, with warnings.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Resources page beside Overview"
+      },
+      "web": {
+       "level": "full",
+       "how": "Resources (F) with a live CPU figure in the sidebar"
+      },
+      "tui": {
+       "level": "partial",
+       "how": "Plugin page tab (`g` then F); Overview Hosts row"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    },
+    {
+     "name": "Plugin pages and menu items",
+     "summary": "Plugins add pages and chat-menu items that every client draws natively.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Pages from the round button; plugin items in a chat's menu"
+      },
+      "web": {
+       "level": "full",
+       "how": "Sidebar entries with a letter key; plugin items in a chat's menu"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Tabs beside the overview, `g` + letter; plugin items in Alt+. menu"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta service call SERVICE METHOD`"
+      }
+     }
+    },
+    {
+     "name": "Pair devices",
+     "summary": "Pair a phone, browser, or terminal with the app endpoint.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Scan the QR from `vendetta app pair`"
+      },
+      "web": {
+       "level": "full",
+       "how": "Enter server and code"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Pairs itself as 'Terminal on HOSTNAME' on first Chats"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta app pair`, `app devices`, `app revoke ID`"
+      }
+     }
+    },
+    {
+     "name": "Sandboxes on SSH hosts",
+     "summary": "Run a project's sandbox on another machine's Docker or Podman over SSH, or attach to another Vendetta's sandbox.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "New Sandbox Project offers each host"
+      },
+      "web": {
+       "level": "full",
+       "how": "New Sandbox Project offers each host"
+      },
+      "tui": {
+       "level": "partial",
+       "how": "Their agents listed; Enter opens an `ssh -t` pane on the sandbox"
+      },
+      "chat": {
+       "level": "partial",
+       "how": "Messaging works for their agents"
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`[hosts.NAME] ssh`; `sandbox project add --host`; `sandbox attach`, `detach`"
+      }
+     }
+    },
+    {
+     "name": "VM sandboxes",
+     "summary": "Run a sandbox in a full VM or a micro VM that boots in about 2 seconds, instead of a container.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "New Sandbox Project lists the runtimes this host runs"
+      },
+      "web": {
+       "level": "full",
+       "how": "New Sandbox Project lists the runtimes this host runs"
+      },
+      "tui": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`sandbox project add --runtime vm|microvm`; `sandbox runtimes`; `[vms]` budget"
+      }
+     }
+    },
+    {
+     "name": "Publish on your tailnet",
+     "summary": "The Tailscale plugin serves your app address, and each person's, on your tailnet at a name of its own.",
+     "clients": {
+      "ios": {
+       "level": "partial",
+       "how": "People rows read Address not live yet, with Fix steps"
+      },
+      "web": {
+       "level": "partial",
+       "how": "People rows read Address not live yet, with Fix steps"
+      },
+      "tui": {
+       "level": "partial",
+       "how": "People list reads Address not live yet"
+      },
+      "chat": {
+       "level": "partial",
+       "how": "Pairing links use the tailnet name once it answers"
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`[plugins.tailscale]`; `vendetta people list` shows each address"
+      }
+     }
+    },
+    {
+     "name": "Install plugins",
+     "summary": "Add plugins from a Git repository or the public index, after seeing what each asks for.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Settings → Plugins (Advanced): switch, Update, Remove; Review index plugins"
+      },
+      "web": {
+       "level": "full",
+       "how": "Settings → Plugins (Advanced): switch, Update, Remove; Review index plugins"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Settings tab → Plugins"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta plugin search`, `install`, `list`, `update`, `enable`, `disable`, `remove`"
+      }
+     }
+    },
+    {
+     "name": "Your own plugins",
+     "summary": "A program in any language that adds pages, menu items, `vendetta` commands, alerts, or a terminal.",
+     "clients": {
+      "ios": {
+       "level": "partial",
+       "how": "Draws its pages, settings, and menu items"
+      },
+      "web": {
+       "level": "partial",
+       "how": "Draws its pages, settings, and menu items"
+      },
+      "tui": {
+       "level": "partial",
+       "how": "Draws its pages, settings, and menu items"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "partial",
+       "how": "Its HUD sections and desktop keys"
+      },
+      "cli": {
+       "level": "full",
+       "how": "`[plugins.NAME] command`; its commands run as `vendetta NAME`; `vendetta service call`"
+      }
+     }
+    },
+    {
+     "name": "Your own client",
+     "summary": "Connect any program to the app endpoint: pair, list chats, send prompts, and get replies.",
+     "clients": {
+      "ios": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "web": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "tui": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "partial",
+       "how": "`vendetta app pair` for its code; `vendetta api schema` prints the protocol"
+      }
+     }
+    },
+    {
+     "name": "Agent scopes",
+     "summary": "On Linux each agent runs in its own systemd scope with CPU, IO, and memory limits; what it leaves running stops with it.",
+     "clients": {
+      "ios": {
+       "level": "partial",
+       "how": "Resources page shows each agent's use by its scope"
+      },
+      "web": {
+       "level": "partial",
+       "how": "Resources page shows each agent's use by its scope"
+      },
+      "tui": {
+       "level": "partial",
+       "how": "Resources tab shows each agent's use"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`[plugins.scopes]` with `cpu_weight`, `memory_max`, `tasks_max`"
+      }
+     }
+    },
+    {
+     "name": "Run at login",
+     "summary": "The worker and scheduler start at login and restart after a crash: systemd on Linux, launchd on macOS.",
+     "clients": {
+      "ios": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "web": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "tui": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`systemctl --user enable --now vendetta-notify.service`; `install.sh` sets up the scheduler"
+      }
+     }
+    },
+    {
+     "name": "Upgrade every host",
+     "summary": "Publish a signed release and roll it out to every worker; all go back if one is not healthy. Sandboxes follow.",
+     "clients": {
+      "ios": {
+       "level": "partial",
+       "how": "Sandboxes read updating while they move to the new image"
+      },
+      "web": {
+       "level": "partial",
+       "how": "Sandboxes read updating while they move to the new image"
+      },
+      "tui": {
+       "level": "partial",
+       "how": "Sandboxes read updating"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta release publish`, `coordinator rollout`; `update apply`, `rollback`; `sandbox update-all`"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "Navigation, keys, and settings",
+   "capabilities": [
+    {
+     "name": "Keyboard navigation",
+     "summary": "Move through screens, lists, and chats from the keyboard.",
+     "clients": {
+      "ios": {
+       "level": "partial",
+       "how": "Composer formatting keys (Cmd+B/I/E/K) on a hardware keyboard"
+      },
+      "web": {
+       "level": "full",
+       "how": "A letter per screen (O, C, T, R, E, S, M, L, H, U, P, N, X, V, K); rows 1–9, A1–A9; Alt+Up/Down; Backspace back"
+      },
+      "tui": {
+       "level": "full",
+       "how": "j/k, ←/→, hints 0–9/aa, Tab projects, every action on a key"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "full",
+       "how": "Desktop-wide keys via the shortcuts plugin (Hyprland, macOS)"
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    },
+    {
+     "name": "Jump to a chat by name",
+     "summary": "A few letters of a chat or project name, last used first.",
+     "clients": {
+      "ios": {
+       "level": "partial",
+       "how": "Search field's Titles scope"
+      },
+      "web": {
+       "level": "full",
+       "how": "Ctrl+K / Cmd+K"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Ctrl+k"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    },
+    {
+     "name": "Rebind shortcuts",
+     "summary": "Change, clear, or reset any key.",
+     "clients": {
+      "ios": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "web": {
+       "level": "full",
+       "how": "Settings → Shortcuts, kept per browser"
+      },
+      "tui": {
+       "level": "full",
+       "how": "`[tui.keys]`, `[tui.keys.chat]`"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "full",
+       "how": "`[plugins.terminal-tmux.keys]`, `[plugins.terminal-kitty.keys]`, `[plugins.shortcuts.keys]`"
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    },
+    {
+     "name": "Shortcut help",
+     "summary": "List every key.",
+     "clients": {
+      "ios": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "web": {
+       "level": "full",
+       "how": "`?` outside a text box; shortcut hints column"
+      },
+      "tui": {
+       "level": "full",
+       "how": "`?` everywhere"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`--help` on every command"
+      }
+     }
+    },
+    {
+     "name": "Layouts",
+     "summary": "Arrange lists and panels.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Projects view; iPad split view with list beside chat"
+      },
+      "web": {
+       "level": "full",
+       "how": "Tree (U) or Projects (P) layout; column beside the chat on wide screens"
+      },
+      "tui": {
+       "level": "full",
+       "how": "`[tui.layout]` columns/rows, tree or projects+agents, history, preview"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    },
+    {
+     "name": "Profiles and compact mode",
+     "summary": "Named sets of chooser settings and a compact layout for small terminals.",
+     "clients": {
+      "ios": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "web": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "tui": {
+       "level": "full",
+       "how": "`[tui.profiles.NAME]`, `--profile`, `--chats`; compact below 100×24 down to 20×6"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    },
+    {
+     "name": "Touch gestures",
+     "summary": "Swipe, pull, and drag on touch screens.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Swipe chats, messages, tasks, history rows; pull to refresh; swipe down to close"
+      },
+      "web": {
+       "level": "full",
+       "how": "Same gestures on a touch screen"
+      },
+      "tui": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    },
+    {
+     "name": "Mouse",
+     "summary": "Click, scroll, and right-click.",
+     "clients": {
+      "ios": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "web": {
+       "level": "full",
+       "how": "Menus and buttons"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Wheel scrolls list or preview, click selects; right-click a card for actions"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "partial",
+       "how": "HUD clicks open agents"
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    },
+    {
+     "name": "Settings",
+     "summary": "Vendetta's and each plugin's settings.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Settings from the round button"
+      },
+      "web": {
+       "level": "full",
+       "how": "Settings (S)"
+      },
+      "tui": {
+       "level": "full",
+       "how": "`,` Settings: Vendetta's and each plugin's; Enter flips switches"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`~/.config/vendetta/config.toml`; `vendetta config check`"
+      }
+     }
+    },
+    {
+     "name": "Simple and Advanced",
+     "summary": "Every device starts in Simple; one switch turns on Advanced.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Advanced switch, first row of Settings; Simple keeps Make Ephemeral"
+      },
+      "web": {
+       "level": "full",
+       "how": "Advanced switch, first row of Settings; Simple hides Make Ephemeral"
+      },
+      "tui": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    },
+    {
+     "name": "Appearance",
+     "summary": "Light, dark, or system; an app colour or project colours.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Settings"
+      },
+      "web": {
+       "level": "full",
+       "how": "Settings"
+      },
+      "tui": {
+       "level": "partial",
+       "how": "`icons = auto|nerd|text`; project colours from `Y`"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "partial",
+       "how": "HUD takes Noctalia's colours on Hyprland"
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    },
+    {
+     "name": "Desktop-wide shortcuts",
+     "summary": "Keys anywhere on the desktop for the chooser, overview, Master, dictation.",
+     "clients": {
+      "ios": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "web": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "tui": {
+       "level": "partial",
+       "how": "Opened by them (Alt+s, Alt+w, Alt+Shift+A…)"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "full",
+       "how": "`[plugins.shortcuts.keys]` on Hyprland; macOS app holds global hotkeys"
+      },
+      "cli": {
+       "level": "no",
+       "how": "Not offered here."
+      }
+     }
+    },
+    {
+     "name": "tmux and Kitty",
+     "summary": "Agents run in tmux panes or Kitty windows, with the same keys in both and over SSH.",
+     "clients": {
+      "ios": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "web": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "tui": {
+       "level": "full",
+       "how": "tmux popup or a floating Kitty panel; Kitty and tmux together"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "partial",
+       "how": "Kitty's chooser floats over the desktop"
+      },
+      "cli": {
+       "level": "full",
+       "how": "`[plugins.terminal-tmux]`, `[plugins.terminal-kitty]` and their `keys`"
+      }
+     }
+    },
+    {
+     "name": "Previous agent and the Agents tab",
+     "summary": "Jump back to the last agent, or to a project's Agents tab, one in view or all side by side.",
+     "clients": {
+      "ios": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "web": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "tui": {
+       "level": "full",
+       "how": "Alt+Shift+D previous agent; Alt+A the project's Agents; Alt+Z side by side"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "full",
+       "how": "`vendetta:previous`, `agents`, `layout` in `[plugins.shortcuts.keys]`"
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta last-agent`, `agents-focus`, `agents-layout`"
+      }
+     }
+    }
+   ]
+  }
+ ]
+}

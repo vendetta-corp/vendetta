@@ -1,0 +1,11 @@
+{
+  "slug": "background-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/background-focus-dark.png",
+  "srcLight": "/media/background-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "An agent whose turn ended but whose background jobs still run: the working line reads Background, 2 jobs, 12 minutes",
+  "frame": "browser"
+}

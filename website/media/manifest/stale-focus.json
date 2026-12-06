@@ -1,0 +1,11 @@
+{
+  "slug": "stale-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/stale-focus-dark.png",
+  "srcLight": "/media/stale-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "An agent whose status went quiet: its row and its chat say Status stale for 3h instead of guessing it is idle",
+  "frame": "browser"
+}

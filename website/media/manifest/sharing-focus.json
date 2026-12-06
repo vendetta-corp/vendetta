@@ -1,0 +1,11 @@
+{
+  "slug": "sharing-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/sharing-focus-dark.png",
+  "srcLight": "/media/sharing-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "Sharing: you, everyone, and each person with what they get, and the agents and passwords this worker shares",
+  "frame": "browser"
+}

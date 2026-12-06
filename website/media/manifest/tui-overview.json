@@ -1,0 +1,10 @@
+{
+  "slug": "tui-overview",
+  "kind": "still",
+  "surface": "terminal",
+  "src": "/media/tui-overview.png",
+  "width": 2646,
+  "height": 1392,
+  "alt": "The overview in the chooser: agents as cards in lanes by what they need from you, with the next schedules and today's tasks below",
+  "frame": "terminal"
+}

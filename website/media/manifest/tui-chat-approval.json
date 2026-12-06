@@ -1,0 +1,10 @@
+{
+  "slug": "tui-chat-approval",
+  "kind": "still",
+  "surface": "terminal",
+  "src": "/media/tui-chat-approval.png",
+  "width": 2102,
+  "height": 1392,
+  "alt": "An agent asking to run a database migration, answered by number in the chooser's Chats",
+  "frame": "terminal"
+}

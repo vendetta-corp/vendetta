@@ -1,0 +1,11 @@
+{
+  "slug": "person-sharing-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/person-sharing-focus-dark.png",
+  "srcLight": "/media/person-sharing-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "What one person gets: switches for the Claude login, Git, voice, skills, MCP servers, and passwords",
+  "frame": "browser"
+}

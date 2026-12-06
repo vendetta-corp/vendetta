@@ -1,0 +1,10 @@
+{
+  "slug": "tui-people",
+  "kind": "still",
+  "surface": "terminal",
+  "src": "/media/tui-people.png",
+  "width": 2102,
+  "height": 1392,
+  "alt": "People in the chooser: each person, what they have from you, and their projects",
+  "frame": "terminal"
+}

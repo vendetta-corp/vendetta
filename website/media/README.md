@@ -13,6 +13,7 @@ one manifest per asset to `media/manifest/`. Rules and slugs: [CONTRACT.md](../C
 | Web stills at phone size, the phone takes of desktop captures | `bun media/capture/web/phone.ts [part of a slug]` |
 | Secrets, forges, and the model switcher, desktop and phone | `bun media/capture/web/latest.ts [part of a slug]` |
 | Terminal stills and clips | `python3 media/capture/terminal/run.py [--only slug,slug]` |
+| The chooser's per-capability stills (`tui-*`) | `python3 media/capture/terminal/stills.py [--only slug,slug] [--draft]` |
 | Films | `cd media/films && bun install && bun run render [slug ...]` |
 | Promo | `cd media/films && bun install && bun promo/render.ts` |
 | Use-case films | `cd media/films && bun promo/render.ts --film film-developers` (also `film-founders`, `film-friends`, `film-families`, `film-video`) |
@@ -73,6 +74,16 @@ captures ANSI frames, and draws them on an exact cell grid in headless Chrome.
   by default the worktree's `web/node_modules`), the Symbols Nerd Font, tmux, ffmpeg, and
   Python 3 with Pillow.
 - Scratch in `CAPTURE_SCRATCH` (default `~/.cache/vendetta-site-capture/terminal`).
+
+`stills.py` shoots the chooser on the company world (`northwind.py`: northwind's projects as git
+repositories, one with a worktree, the Master, managers and teams, mutes, schedules, tasks,
+people, a change per branch, the forges plugin's fake issues, the marketplace, and a stand-in
+password manager from the product's `tests/stand_in_secrets.py` with an agent asking for a key).
+Chats and the preview's chat come from the web client's mock on `worlds/showcase.ts` as
+committed, each chat tied to its agent here, on port 8871 (`TUI_MOCK_PORT`), from the checkout
+`VENDETTA_WEB` names (default `~/projects/vendetta-wt/site-media3/web`, which also lends its
+`node_modules`). `--draft` prints each screen as text. Run it with the system Python, which has
+Pillow. After a run, `node scripts/media-sizes.mjs` in `site/` makes the sized copies.
 
 ## Films
 

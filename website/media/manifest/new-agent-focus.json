@@ -1,0 +1,11 @@
+{
+  "slug": "new-agent-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/new-agent-focus-dark.png",
+  "srcLight": "/media/new-agent-focus-light.png",
+  "width": 1680,
+  "height": 1260,
+  "alt": "The new agent composer over the overview: a first message typed, the northwind project, where it runs, and the provider, model, and type under it",
+  "frame": "browser"
+}

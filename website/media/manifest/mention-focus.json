@@ -1,0 +1,11 @@
+{
+  "slug": "mention-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/mention-focus-dark.png",
+  "srcLight": "/media/mention-focus-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "Typing @ in the message box lists agents to mention, each with its project and provider",
+  "frame": "browser"
+}

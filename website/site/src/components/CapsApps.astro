@@ -1,0 +1,699 @@
+---
+// What Vendetta does: the main capabilities first, each with a screenshot of the hovered one. A
+// button opens every capability by app: the apps along the top; under them the chosen
+// app's groups, the chosen group's capabilities as they work on that app, and screenshots.
+// A blinking dot marks those with a screenshot.
+import { groups as source, apps, cell, has, code, type Capability } from "../lib/capabilities";
+import { main, ordered, shot, type Shot } from "../lib/capability-shots";
+
+const groups = ordered(source);
+const count = (k: string) => groups.reduce((n, g) => n + g.capabilities.filter((c) => has(c, k)).length, 0);
+// What no other app does: the CLI aside, which reaches almost everything as commands.
+const only = (k: string) =>
+  groups.flatMap((g) => g.capabilities).filter((c) => has(c, k) && apps.every((a) => a.key === k || a.key === "cli" || !has(c, a.key)));
+const all = groups.flatMap((g) => g.capabilities);
+const byName = new Map(all.map((c) => [c.name, c]));
+// The main list: only capabilities whose screenshot is in the library.
+const top = main
+  .map(([name, blurb, items]) => ({
+    name, blurb,
+    items: items.flatMap(([n, app, plug]) => {
+      const c = byName.get(n);
+      if (!c) throw new Error(`main capabilities: no capability "${n}"`);
+      const s = shot(n, app);
+      return s ? [{ c, s, app, plug }] : [];
+    }),
+  }))
+  .filter((g) => g.items.length);
+const topPics = new Map<string, Shot>(top.flatMap((g) => g.items.map((x) => [x.s.slug, x.s] as const)));
+const on = (c: Capability) => apps.filter((a) => has(c, a.key)).map((a) => a.name).join(" · ");
+const where: Record<string, string> = {
+  ios: "On the iPhone", web: "On the web", tui: "In the terminal", chat: "In Telegram and Discord", desktop: "On the desktop", cli: "From the CLI",
+};
+---
+<div class="cx" data-cx>
+  <section class="panel top" data-main>
+    <div class="lists">
+      {top.map((g, k) => (
+        <div class:list={["tg", { shut: k > 0 }]} data-tg>
+          <h4><button type="button" aria-expanded={k === 0 ? "true" : "false"} data-tg-h>{g.name}<small>{g.items.length}</small></button></h4>
+          <p class="blurb">{g.blurb}</p>
+          <ul>
+            {g.items.map(({ c, s, app, plug }) => (
+              <li data-shot={s.slug} data-on={apps.find((a) => a.key === app)!.name} tabindex="0">
+                <i class="hot" aria-hidden="true"></i>
+                <b>{c.name}</b>
+                <span set:html={code(c.summary)} />
+                {plug && (
+                  <span class="plug" title="You pick which one">
+                    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 1.5v3M10 1.5v3M4 4.5h8v3a4 4 0 0 1-8 0zM8 11.5v3" /></svg>
+                    {plug}
+                  </span>
+                )}
+                <small>{on(c)}</small>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+    </div>
+    <figure class="pv">
+      {[...topPics.values()].map((s, n) => (
+        <picture data-pic={s.slug} class={s.frame} hidden={n !== 0}>
+          {s.light && <source media="(prefers-color-scheme: light)" srcset={s.light} sizes="400px" />}
+          <img srcset={s.dark} sizes="400px" alt={s.alt} loading="lazy" decoding="async" />
+        </picture>
+      ))}
+      <figcaption></figcaption>
+    </figure>
+  </section>
+
+  <div class="all" data-all hidden>
+  <div class="apps" role="tablist" aria-label="Apps">
+    {apps.map((a, i) => (
+      <button type="button" role="tab" data-app={i} aria-selected={i === 0 ? "true" : "false"}>
+        <b>{a.name}</b><span>{count(a.key)}</span>
+      </button>
+    ))}
+  </div>
+
+  {apps.map((a, i) => {
+    const mine = groups.map((g) => ({ g, items: g.capabilities.filter((c) => has(c, a.key)) })).filter((x) => x.items.length);
+    const solo = only(a.key);
+    const pics = new Map<string, Shot>();
+    for (const { items } of mine) for (const c of items) { const s = shot(c.name, a.key); if (s) pics.set(s.slug, s); }
+    return (
+      <section class:list={["panel", { bare: pics.size === 0 }]} data-panel={i} role="tabpanel" hidden={i !== 0}>
+        <header>
+          <h3>{where[a.key] ?? a.name}</h3>
+          <p>{a.blurb}. {count(a.key)} things{solo.length > 0 && <>; only here: {solo.slice(0, 4).map((c) => c.name).join(", ")}{solo.length > 4 && `, and ${solo.length - 4} more`}</>}.</p>
+        </header>
+        <nav>
+          {mine.map(({ g, items }, k) => (
+            <button type="button" data-g={k} aria-current={k === 0 ? "true" : "false"}>
+              <span>{g.name}</span><small>{items.length}</small>
+            </button>
+          ))}
+        </nav>
+        <div class="lists">
+          {mine.map(({ g, items }, k) => (
+            <div data-gl={k} hidden={k !== 0}>
+              <p class="blurb">{g.blurb}</p>
+              <ul>
+                {items.map((c) => {
+                  const s = shot(c.name, a.key);
+                  return (
+                    <li data-shot={s?.slug} tabindex={s ? 0 : undefined}>
+                      {s ? <i class="hot" aria-hidden="true"></i> : <i class="dot" aria-hidden="true"></i>}
+                      <b>{c.name}{cell(c, a.key).level === "partial" && <em>partly</em>}</b>
+                      <span set:html={code(cell(c, a.key).how)} />
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          ))}
+        </div>
+        {pics.size > 0 && (
+          <figure class="pv">
+            {[...pics.values()].map((s, n) => (
+              <picture data-pic={s.slug} class={s.frame} hidden={n !== 0}>
+                {s.light && <source media="(prefers-color-scheme: light)" srcset={s.light} sizes="400px" />}
+                <img srcset={s.dark} sizes="400px" alt={s.alt} loading="lazy" decoding="async" />
+              </picture>
+            ))}
+            <figcaption></figcaption>
+          </figure>
+        )}
+      </section>
+    );
+  })}
+  </div>
+  <button type="button" class="more" data-more aria-expanded="false">
+    <span data-closed>Show all {all.length} features</span><span data-opened hidden>Show the main features</span>
+  </button>
+</div>
+
+<script>
+  // The chosen app, its chosen group, and the screenshot of the hovered (or tapped) capability.
+  for (const root of document.querySelectorAll<HTMLElement>("[data-cx]")) {
+    const tabs = [...root.querySelectorAll<HTMLButtonElement>("[data-app]")];
+    const panels = [...root.querySelectorAll<HTMLElement>("[data-panel]")];
+    const mainPanel = root.querySelector<HTMLElement>("[data-main]")!;
+    const allPanels = root.querySelector<HTMLElement>("[data-all]")!;
+    const more = root.querySelector<HTMLButtonElement>("[data-more]")!;
+    more.addEventListener("click", () => {
+      const open = more.getAttribute("aria-expanded") !== "true";
+      more.setAttribute("aria-expanded", String(open));
+      mainPanel.hidden = open;
+      allPanels.hidden = !open;
+      more.querySelector<HTMLElement>("[data-closed]")!.hidden = open;
+      more.querySelector<HTMLElement>("[data-opened]")!.hidden = !open;
+      if (root.getBoundingClientRect().top < 0) root.scrollIntoView();
+    });
+    const narrow = matchMedia("(max-width: 860px)");
+    tabs.forEach((t, i) => {
+      const pick = () => {
+        tabs.forEach((x, j) => x.setAttribute("aria-selected", String(j === i)));
+        panels.forEach((p, j) => (p.hidden = j !== i));
+      };
+      t.addEventListener("click", pick);
+      t.addEventListener("keydown", (e) => {
+        const d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+        if (d) tabs[(i + d + tabs.length) % tabs.length].click(), tabs[(i + d + tabs.length) % tabs.length].focus();
+      });
+    });
+    for (const panel of [mainPanel, ...panels]) {
+      const groups = [...panel.querySelectorAll<HTMLButtonElement>("[data-g]")];
+      const lists = [...panel.querySelectorAll<HTMLElement>("[data-gl]")];
+      const fig = panel.querySelector<HTMLElement>(".pv");
+      const home = fig?.parentElement;
+      const show = (li: HTMLElement | null | undefined) => {
+        if (!fig || !li?.dataset.shot) return;
+        fig.querySelectorAll<HTMLElement>("[data-pic]").forEach((p) => (p.hidden = p.dataset.pic !== li.dataset.shot));
+        const name = li.querySelector("b")!.firstChild!.textContent;
+        fig.querySelector("figcaption")!.textContent = li.dataset.on ? `${name} · ${li.dataset.on}` : name;
+        panel.querySelectorAll("li.on").forEach((x) => x.classList.remove("on"));
+        li.classList.add("on");
+        // On a phone the screenshot opens under the capability tapped.
+        if (narrow.matches) li.after(fig);
+        else if (fig.parentElement !== home) home!.append(fig);
+      };
+      const group = (k: number) => {
+        groups.forEach((g, j) => g.setAttribute("aria-current", String(j === k)));
+        lists.forEach((l, j) => (l.hidden = j !== k));
+        const first = lists[k].querySelector<HTMLElement>("li[data-shot]");
+        // A group with no screenshot shows none, rather than the last group's.
+        if (fig && !narrow.matches) fig.classList.toggle("empty", !first);
+        if (!narrow.matches) show(first);
+      };
+      groups.forEach((g, k) => {
+        g.addEventListener("mouseenter", () => group(k));
+        g.addEventListener("click", () => group(k));
+      });
+      for (const li of panel.querySelectorAll<HTMLElement>("li[data-shot]")) {
+        li.addEventListener("mouseenter", () => !narrow.matches && show(li));
+        // A tap on the open one closes its screenshot on a phone; a tap on another moves it there.
+        li.addEventListener("focus", () => !narrow.matches && show(li));
+        li.addEventListener("click", () => {
+          if (narrow.matches && li.classList.contains("on")) li.classList.remove("on"), fig?.remove();
+          else show(li);
+        });
+        li.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" || e.key === " ") e.preventDefault(), li.click();
+        });
+      }
+      // On a phone the main list's groups fold; the first starts open.
+      for (const tg of panel.querySelectorAll<HTMLElement>("[data-tg]")) {
+        const head = tg.querySelector<HTMLButtonElement>("[data-tg-h]")!;
+        head.addEventListener("click", () => {
+          if (!narrow.matches) return;
+          const open = tg.classList.toggle("shut") === false;
+          head.setAttribute("aria-expanded", String(open));
+          if (!open && fig && tg.contains(fig)) fig.remove(), tg.querySelector("li.on")?.classList.remove("on");
+        });
+      }
+      if (!narrow.matches) show(panel.querySelector<HTMLElement>("li[data-shot]"));
+      else if (fig) fig.hidden = false, fig.remove();
+      narrow.addEventListener("change", () => { if (!narrow.matches && fig && !fig.isConnected) home!.append(fig); });
+    }
+  }
+</script>
+
+<style>
+  .cx {
+    --tone: var(--tone-ready);
+    text-align: left;
+    scroll-margin-top: calc(var(--s-nav) + 16px);
+  }
+  .all[hidden],
+  .panel.top[hidden] {
+    display: none;
+  }
+  /* The main list: every group open, one screenshot beside them. */
+  .panel.top {
+    grid-template-columns: minmax(0, 1fr) 400px;
+    grid-template-areas: "list pv";
+    grid-template-rows: auto;
+    padding-top: 30px;
+  }
+  .tg + .tg {
+    margin-top: 26px;
+  }
+  h4 button {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    color: inherit;
+    text-align: left;
+    cursor: default;
+  }
+  h4 small {
+    display: none;
+    font-weight: 400;
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--color-muted);
+  }
+  h4 {
+    margin: 0;
+    font-size: var(--s-ui);
+    font-weight: 600;
+    color: var(--color-ink);
+  }
+  .tg .blurb {
+    margin: 2px 0 10px;
+  }
+  li .plug {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    margin-top: 4px;
+    font-size: 0.8125rem;
+    line-height: 1.45;
+    color: var(--color-ink-2);
+  }
+  .plug svg {
+    flex: none;
+    width: 12px;
+    height: 12px;
+    transform: translateY(1px);
+    fill: none;
+    stroke: var(--tone);
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  li small {
+    grid-column: 2;
+    margin-top: 3px;
+    font-size: 0.6875rem;
+    letter-spacing: 0.01em;
+    color: color-mix(in oklab, var(--color-muted) 75%, transparent);
+  }
+  .more {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 22px auto 0;
+    padding: 11px 22px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--color-paper-3);
+    font: inherit;
+    font-size: var(--s-ui);
+    color: var(--color-ink);
+    cursor: pointer;
+    transition: background 0.15s;
+  }
+  .more::after {
+    content: "";
+    width: 7px;
+    height: 7px;
+    border-right: 1.5px solid currentColor;
+    border-bottom: 1.5px solid currentColor;
+    transform: translateY(-2px) rotate(45deg);
+    transition: transform 0.2s;
+  }
+  .more[aria-expanded="true"]::after {
+    transform: translateY(2px) rotate(-135deg);
+  }
+  .more:hover {
+    background: color-mix(in oklab, var(--color-ink) 12%, var(--color-paper-3));
+  }
+  .more [hidden] {
+    display: none;
+  }
+  /* The apps: a row of names over a hairline, the chosen one lifted onto the panel. */
+  .apps {
+    display: flex;
+    gap: 4px;
+    justify-content: center;
+    flex-wrap: wrap;
+    margin-bottom: 18px;
+  }
+  .apps button {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    padding: 9px 16px;
+    border: 0;
+    border-radius: 999px;
+    background: none;
+    font: inherit;
+    color: var(--color-muted);
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s;
+  }
+  .apps b {
+    font-weight: 500;
+  }
+  .apps span {
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+    opacity: 0.75;
+  }
+  .apps button:hover {
+    color: var(--color-ink);
+  }
+  .apps button[aria-selected="true"] {
+    background: var(--color-ink);
+    color: var(--color-paper);
+  }
+  .panel {
+    display: grid;
+    grid-template-columns: 13rem minmax(0, 1fr) 400px;
+    grid-template-areas: "head head pv" "nav list pv";
+    grid-template-rows: auto 1fr;
+    column-gap: 36px;
+    padding: 28px 32px 32px;
+    border-radius: 20px;
+    background:
+      radial-gradient(120% 90% at 100% 0%, color-mix(in oklab, var(--tone) 9%, transparent), transparent 60%),
+      var(--color-paper-2);
+    box-shadow: 0 1px 0 color-mix(in oklab, var(--color-ink) 6%, transparent) inset, 0 30px 80px -40px rgb(0 0 0 / 0.5);
+  }
+  .panel[hidden] {
+    display: none;
+  }
+  .panel.bare {
+    grid-template-columns: 14rem minmax(0, 1fr);
+    grid-template-areas: "head head" "nav list";
+  }
+  header {
+    grid-area: head;
+    margin-bottom: 20px;
+  }
+  h3 {
+    margin: 0;
+    font-size: var(--s-h3);
+    font-weight: 500;
+    color: var(--color-ink);
+  }
+  header p {
+    margin: 4px 0 0;
+    font-size: var(--s-small);
+    color: var(--color-muted);
+  }
+  nav {
+    grid-area: nav;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    align-self: start;
+    position: sticky;
+    top: calc(var(--s-nav) + 16px);
+  }
+  nav button {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 10px;
+    padding: 7px 12px;
+    border: 0;
+    border-radius: 10px;
+    background: none;
+    font: inherit;
+    font-size: var(--s-small);
+    text-align: left;
+    color: var(--color-muted);
+    cursor: pointer;
+  }
+  nav small {
+    font-variant-numeric: tabular-nums;
+    opacity: 0.7;
+  }
+  nav button:hover {
+    color: var(--color-ink);
+  }
+  nav button[aria-current="true"] {
+    background: var(--color-paper-3);
+    color: var(--color-ink);
+  }
+  .lists {
+    grid-area: list;
+    min-width: 0;
+  }
+  [data-gl][hidden] {
+    display: none;
+  }
+  .blurb {
+    margin: 6px 0 12px;
+    font-size: var(--s-small);
+    color: var(--color-muted);
+  }
+  ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    columns: 2 260px;
+    column-gap: 28px;
+  }
+  li {
+    break-inside: avoid;
+    position: relative;
+    display: grid;
+    grid-template-columns: 14px minmax(0, 1fr);
+    column-gap: 8px;
+    padding: 8px 10px 9px 8px;
+    margin: 0 -10px 2px -8px;
+    border-radius: 10px;
+  }
+  li[data-shot] {
+    cursor: pointer;
+  }
+  li[data-shot]:hover,
+  li.on {
+    background: color-mix(in oklab, var(--color-ink) 5%, transparent);
+  }
+  li:focus-visible {
+    outline: 2px solid var(--color-focus);
+  }
+  li b {
+    grid-column: 2;
+    font-weight: 500;
+    font-size: var(--s-ui);
+    color: var(--color-ink);
+  }
+  li em {
+    margin-left: 8px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: var(--color-paper-3);
+    font-style: normal;
+    font-weight: 400;
+    font-size: 0.6875rem;
+    color: var(--color-muted);
+    vertical-align: 2px;
+  }
+  li span {
+    grid-column: 2;
+    font-size: 0.8125rem;
+    line-height: 1.45;
+    color: var(--color-muted);
+  }
+  li :global(code) {
+    font-size: 0.92em;
+    overflow-wrap: anywhere;
+  }
+  /* The hero's attention dot: a screenshot waits behind this one. */
+  .hot,
+  .dot {
+    grid-row: 1;
+    align-self: center;
+    justify-self: center;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+  }
+  .dot {
+    width: 4px;
+    height: 4px;
+    background: var(--color-rule-2);
+  }
+  .hot {
+    position: relative;
+    background: var(--tone);
+    animation: blink 2.6s ease-in-out infinite;
+  }
+  .hot::after {
+    content: "";
+    position: absolute;
+    inset: -4px;
+    border-radius: 50%;
+    border: 1px solid var(--tone);
+    opacity: 0;
+    animation: ring 2.6s ease-out infinite;
+  }
+  li.on .hot {
+    animation: none;
+    opacity: 1;
+  }
+  li.on .hot::after {
+    display: none;
+  }
+  @keyframes blink {
+    0%, 100% { opacity: 0.3; transform: scale(0.8); }
+    50% { opacity: 0.95; transform: scale(1); }
+  }
+  @keyframes ring {
+    0% { opacity: 0.6; transform: scale(0.6); }
+    70%, 100% { opacity: 0; transform: scale(1.6); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .hot, .hot::after { animation: none; opacity: 1; }
+  }
+  /* The screenshot, framed as the device it was taken on. */
+  .pv {
+    grid-area: pv;
+    align-self: start;
+    position: sticky;
+    top: calc(var(--s-nav) + 16px);
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+  }
+  .pv picture {
+    display: block;
+    overflow: hidden;
+    background: var(--color-paper);
+    box-shadow: 0 0 0 1px var(--color-rule-2), 0 24px 50px -24px rgb(0 0 0 / 0.6);
+    animation: fade 0.25s ease-out;
+  }
+  .pv.empty {
+    visibility: hidden;
+  }
+  .pv picture[hidden] {
+    display: none;
+  }
+  .pv picture.phone {
+    width: 250px;
+    border-radius: 30px;
+    box-shadow: 0 0 0 6px var(--color-paper-3), 0 0 0 7px var(--color-rule-2), 0 24px 50px -24px rgb(0 0 0 / 0.6);
+    margin-top: 7px;
+  }
+  .pv picture.terminal,
+  .pv picture.browser,
+  .pv picture.none {
+    width: 100%;
+    border-radius: 10px;
+  }
+  .pv img {
+    display: block;
+    width: 100%;
+    height: auto;
+    max-height: 520px;
+    object-fit: cover;
+    object-position: top;
+  }
+  .pv figcaption {
+    font-size: var(--s-small);
+    color: var(--color-muted);
+    text-align: center;
+  }
+  @keyframes fade {
+    from { opacity: 0; transform: translateY(4px); }
+  }
+  @media (max-width: 1100px) {
+    .panel.top {
+      grid-template-columns: minmax(0, 1fr) 300px;
+    }
+    .panel {
+      grid-template-columns: 12rem minmax(0, 1fr) 260px;
+      column-gap: 24px;
+      padding: 24px;
+    }
+    .pv picture.phone {
+      width: 220px;
+    }
+    ul {
+      columns: 1;
+    }
+  }
+  @media (max-width: 860px) {
+    /* The main list's groups fold to their heading. */
+    .tg + .tg {
+      margin-top: 0;
+    }
+    .tg {
+      border-bottom: 1px solid var(--color-rule);
+    }
+    .tg:first-child {
+      border-top: 1px solid var(--color-rule);
+    }
+    h4 button {
+      align-items: center;
+      min-height: 48px;
+      cursor: pointer;
+    }
+    h4 small {
+      display: inline;
+    }
+    h4 button::after {
+      content: "";
+      width: 7px;
+      height: 7px;
+      margin: 0 4px 0 auto;
+      border-right: 1.5px solid var(--color-muted);
+      border-bottom: 1.5px solid var(--color-muted);
+      transform: translateY(-2px) rotate(45deg);
+      transition: transform 0.2s;
+    }
+    .tg:not(.shut) h4 button::after {
+      transform: translateY(2px) rotate(-135deg);
+    }
+    .tg.shut .blurb,
+    .tg.shut ul {
+      display: none;
+    }
+    .tg ul {
+      padding-bottom: 12px;
+    }
+    .apps {
+      flex-wrap: nowrap;
+      justify-content: flex-start;
+      overflow-x: auto;
+      scrollbar-width: none;
+      margin: 0 calc(-1 * var(--s-gutter)) 14px;
+      padding: 0 var(--s-gutter);
+    }
+    .apps button {
+      flex: none;
+    }
+    .panel,
+    .panel.bare {
+      display: block;
+      padding: 20px 16px 16px;
+      border-radius: 16px;
+    }
+    nav {
+      position: static;
+      flex-direction: row;
+      overflow-x: auto;
+      scrollbar-width: none;
+      margin: 0 -16px 4px;
+      padding: 0 16px;
+    }
+    nav button {
+      flex: none;
+      white-space: nowrap;
+    }
+    li {
+      margin-right: -6px;
+    }
+    .pv {
+      position: static;
+      margin: 6px 0 14px;
+    }
+    .pv picture.phone {
+      width: min(240px, 70%);
+    }
+  }
+</style>

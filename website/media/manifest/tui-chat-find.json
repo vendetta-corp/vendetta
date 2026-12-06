@@ -1,0 +1,10 @@
+{
+  "slug": "tui-chat-find",
+  "kind": "still",
+  "surface": "terminal",
+  "src": "/media/tui-chat-find.png",
+  "width": 2102,
+  "height": 1392,
+  "alt": "Finding words in a chat in the chooser",
+  "frame": "terminal"
+}

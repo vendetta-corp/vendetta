@@ -2,6 +2,7 @@
 
 import { type J, newId, now } from "./base";
 import { later, out } from "./engine";
+import { custom } from "./custom";
 import { keyOf, schedulerRunning, schedules, setSchedulerRunning, setSchedules, tasks } from "./world";
 
 /** The scheduler's next run and cron in words, as its status reports them. */
@@ -9,7 +10,7 @@ export function timing(record: J): J {
   const s = record.schedule;
   const words: Record<string, string> = { "0 9 * * *": "Every day at 09:00", "30 7 * * 1-5": "Weekdays at 07:30", "0 3 * * *": "Every day at 03:00", "0 9 * * 1": "Mondays at 09:00" };
   const next = s.enabled && !record.recovery_needed ? (s.cron ? new Date(now + 3 * 3_600_000).toISOString() : record.last_claimed_at === s.at ? null : s.at) : null;
-  return { ...record, next_run: next, description: s.cron ? words[s.cron] ?? null : null };
+  return { ...record, next_run: next, description: s.cron ? words[s.cron] ?? null : null, ...custom.timing?.(record) };
 }
 
 /** A schedule's config as `create` and `update` take it, stored as the scheduler stores it; or why the scheduler refuses it. */
@@ -60,6 +61,7 @@ export function handleSchedule(ws: any, frame: J) {
       return ok({ next_run: new Date(now + 3_600_000).toISOString(), description: args.cron === "0 9 * * *" ? "Every day at 09:00" : null });
     }
     case "history":
+      if (custom.scheduleHistory?.(args.id)) return ok({ history: custom.scheduleHistory(args.id) });
       return ok({
         history: [
           // A reusing schedule's runs: one a webhook ran, and one that found its agent deleted and started another.
