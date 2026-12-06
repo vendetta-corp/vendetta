@@ -334,7 +334,60 @@ fn by_id(
         args["text"] = json!(attributed(links, &target, &origin, text(&args, "text")));
         return forward(links, &target, method, args).map(Some);
     }
-    forward(links, &target, method, args.clone()).map(Some)
+    let result = forward(links, &target, method, args.clone())?;
+    if matches!(method, "read_agent_messages" | "read_agent_history") {
+        note_read(control, &target, method, &result);
+    }
+    Ok(Some(result))
+}
+
+/// A sandbox member's replies its host manager read, noted as the host's own
+/// reads are, so the relay does not tell it of them again (#261). Only while
+/// some agent of that sandbox is muted: no other read can be a member's.
+fn note_read(control: &mut Control, target: &Target, method: &str, result: &Value) {
+    let anchors = read_anchors(method, result);
+    let muted = crate::agents::mutes::current()
+        .iter()
+        .any(|key| sandbox_identity(key).is_some_and(|(name, _)| name == target.sandbox));
+    if anchors.is_empty() || !muted {
+        return;
+    }
+    control.read_by_manager_routed(|agents| read_member(target, agents), anchors);
+}
+
+/// The final replies' anchors a routed read returned: as the host computes
+/// them for its own reads, over each reply's text, or as the history gives them.
+fn read_anchors(method: &str, result: &Value) -> Vec<String> {
+    let messages = result["messages"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    if method == "read_agent_messages" {
+        messages
+            .iter()
+            .filter_map(|message| message["text"].as_str())
+            .map(vendetta_protocol::reference::reply_anchor)
+            .collect()
+    } else {
+        messages
+            .iter()
+            .filter_map(|message| message["anchor"].as_str().map(str::to_owned))
+            .collect()
+    }
+}
+
+/// The wrapped conversation key of the agent a routed read named: a history
+/// entry's own, a live agent's as the host lists its process.
+fn read_member(target: &Target, agents: &[Value]) -> Option<String> {
+    let key = sandbox_key(&target.sandbox, &target.key)?;
+    if target.history {
+        return Some(key);
+    }
+    agents
+        .iter()
+        .find(|agent| agent["process_key"].as_str() == Some(&key))
+        .and_then(|agent| agent["conversation_key"].as_str())
+        .map(str::to_owned)
 }
 
 /// The keys of the agent or conversation a handle names, wrapped: a live
@@ -2143,5 +2196,48 @@ mod tests {
             cached_entry(kept),
             json!({"title": "t", "exited": true, "detail": ""})
         );
+    }
+
+    /// #261: a host manager's routed read of its sandbox member names the member the relay
+    /// keys its notice by, and the anchors the relay compares, as a read on the host does.
+    #[test]
+    fn a_routed_read_names_the_member_and_anchors_the_relay_knows() {
+        let inner_process = vendetta_protocol::process_key("boot", "claude", 7, "11");
+        let inner_conversation =
+            vendetta_protocol::conversation_key("boot", "claude", 7, "11", "session");
+        let process = sandbox_key("groceries", &inner_process).unwrap();
+        let conversation = sandbox_key("groceries", &inner_conversation).unwrap();
+        let agents = [
+            json!({"process_key": "vendetta:process:v1/x", "conversation_key": "vendetta:conversation:v1/x"}),
+            json!({"process_key": process, "conversation_key": conversation}),
+        ];
+        let live = Target {
+            sandbox: "groceries".into(),
+            key: inner_process.clone(),
+            history: false,
+        };
+        assert_eq!(read_member(&live, &agents), Some(conversation.clone()));
+        // Not listed (gone since): nothing to note.
+        assert_eq!(read_member(&live, &agents[..1]), None);
+        // A history entry's key is its conversation already.
+        let entry = Target {
+            sandbox: "groceries".into(),
+            key: inner_conversation,
+            history: true,
+        };
+        assert_eq!(read_member(&entry, &[]), Some(conversation));
+
+        let read =
+            json!({"messages": [{"id": "1", "text": "Done."}, {"id": "2", "text": "Merged."}]});
+        assert_eq!(
+            read_anchors("read_agent_messages", &read),
+            ["Done.", "Merged."].map(vendetta_protocol::reference::reply_anchor)
+        );
+        let history = json!({"messages": [
+            {"owner": true, "text": "Go", "ts_ms": 1, "key": 1},
+            {"owner": false, "text": "Done.", "ts_ms": 2, "key": 2, "anchor": "a1"},
+        ]});
+        assert_eq!(read_anchors("read_agent_history", &history), ["a1"]);
+        assert!(read_anchors("read_agent_messages", &json!({})).is_empty());
     }
 }

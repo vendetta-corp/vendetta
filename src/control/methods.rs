@@ -1419,6 +1419,40 @@ impl Control {
         }
     }
 
+    /// [`Self::read_by_manager`] for a sandbox agent's replies read through its
+    /// link: `member` finds its wrapped conversation key in the host's listing,
+    /// the one the caller is found in.
+    pub(crate) fn read_by_manager_routed(
+        &mut self,
+        member: impl FnOnce(&[Value]) -> Option<String>,
+        anchors: Vec<String>,
+    ) {
+        let caller = self.caller();
+        let Ok(listing) = self.call("list_agents", json!({})) else {
+            return;
+        };
+        let Some(agents) = listing["agents"].as_array() else {
+            return;
+        };
+        let Some(member) = member(agents) else {
+            return;
+        };
+        if !crate::agents::mutes::current().contains(&member) {
+            return;
+        }
+        let Some(launcher) = crate::worker::alerts::caller(
+            caller,
+            &discovery::processes(),
+            agents,
+            discovery::process_start,
+        ) else {
+            return;
+        };
+        if crate::agents::teams::current().manages(&launcher, &member) {
+            crate::agents::relay::read(&launcher, &member, anchors);
+        }
+    }
+
     /// Waits for an agent it just launched to take input. Its listed id and
     /// conversation key once it does, the key following the agent the pane
     /// shows (a team kept by the started key follows it, renamed); else the
