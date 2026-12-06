@@ -2,24 +2,24 @@
 import Base from "../layouts/Base.astro";
 import Media from "../components/Media.astro";
 import { hasMedia } from "../lib/media";
-import { TESTFLIGHT_URL } from "../lib/site";
-const shots = ["screen-iphone", "still-question-focus"].filter((slug) => hasMedia(slug, Astro.url.pathname));
+import { TESTFLIGHT_URL, docs } from "../lib/site";
+const shots = ["still-question-focus"].filter((slug) => hasMedia(slug, Astro.url.pathname));
 ---
 <Base
   bare
   noindex
   title="You've been invited to Vendetta"
-  description="Someone you know runs Vendetta and has added you. Open their link, enter the code they sent, and you're in."
+  description="Someone you know runs Vendetta and has added you. Join their network, open their link or scan their code, and you're in."
 >
   <section class="page-head">
     <div class="col note">
       <h1 class="rise">You've been invited to Vendetta</h1>
       <div class="big rise" style="--i:1">
-        <p>Someone you know runs Vendetta and has added you. Open their link, enter the code they sent, and you're in.</p>
-        <p>Their computer is private. If they sent you a Tailscale invitation, install the Tailscale app and accept it first, so your phone can reach it.</p>
-        <p>You'll see your chats, grouped by project. Type, or hold the mic and talk, and an agent on their computer does the work. Anything they have shared with you is there too.</p>
-        <p>You don't install anything on a computer. The link opens in your browser, and there is an iPhone app on TestFlight{TESTFLIGHT_URL ? <Fragment>: <a class="link" href={TESTFLIGHT_URL}>get the app</a>.</Fragment> : "."}</p>
-        <p>If the code doesn't work, ask for a new one. Each code works once, within ten minutes.</p>
+        <p>Someone you know runs Vendetta and has added you. They sent you a pairing code, and a QR code or a web address.</p>
+        <p>Their computer is private, so first your phone has to be allowed to reach it. Install the Tailscale app, sign in, and accept the invitation they sent. You do this once.</p>
+        <p>On an iPhone, install Vendetta from TestFlight{TESTFLIGHT_URL ? <Fragment> (<a class="link" href={TESTFLIGHT_URL}>get the app</a>)</Fragment> : ""}, tap Scan pairing code, and point the camera at their QR code. On any other phone or a computer, open the web address and type the code. You don't install anything on a computer.</p>
+        <p>You'll see your chats, grouped by project. Type, attach a photo, or hold the mic and talk if they set up voice, and an agent on their computer does the work.</p>
+        <p>If the code doesn't work, ask for a new one. Each code works once, within ten minutes. <a class="link" href={docs("guides/invited")}>The full guide</a></p>
       </div>
       {shots.length > 0 && <div class="shots">{shots.map((slug) => <Media slug={slug} />)}</div>}
     </div>

@@ -5,14 +5,15 @@ import Glyph from "../components/Glyph.astro";
 import { CONTACT_EMAIL, docs } from "../lib/site";
 
 const outbound: [string, string, string][] = [
-  ["Your agents' own traffic", "Their providers, as before. Vendetta is not in that path.", "Running the agent"],
+  ["Your agents' own traffic", "Their providers, as before, with their own logins. Two differences: Claude's Mod titles a session a Vendetta prompt started with Claude's small model, and Claude in a sandbox reaches Anthropic only through the proxy.", "Running the agent"],
   ["Telegram or Discord bot", "What those chats show. Bot chats are not end-to-end encrypted.", "<code>[plugins.telegram]</code> or <code>[plugins.discord]</code>"],
   ["Voice notes and dictation", "The audio, to the transcription provider you pick. A local command sends nothing.", "<code>[plugins.speech]</code>, its <code>transcription</code> table"],
   ["Replies read aloud", "The reply's text, to the voice provider you pick. A local command or the device's own voice sends nothing.", "<code>[plugins.speech]</code>, its <code>narration</code> table"],
+  ["A rewrite for listening", "Each reply you listen to, to the model that rewrites it, through that provider's CLI.", "<code>[plugins.app.narration.rewrite]</code>"],
   ["Voice calls", "Your voice, from the device straight to ElevenLabs, set to keep no audio or transcript. What you say and the agent's context, to the call's model on your Claude login. ElevenLabs calls back at a public path Funnel publishes.", "<code>[plugins.app.voice]</code>, <code>[plugins.voice-elevenlabs]</code>"],
-  ["iPhone push", "Alert text, to Apple's push service.", "<code>[plugins.app.apns]</code>"],
-  ["Web push", "Alert text, to the browser's push service.", "Push notifications in the web client's Settings"],
-  ["ntfy", "Alert text, to the topic you name.", "<code>[plugins.ntfy] url</code>"],
+  ["iPhone push", "Notice titles, and up to 150 characters of each message unless <code>preview = false</code>; Live Activity contents. To Apple's push service.", "<code>[plugins.app.apns]</code>"],
+  ["Web push", "The same notices, encrypted for that browser, to its push service.", "Push notifications in the web client's Settings"],
+  ["ntfy", "The provider, the event, and your label; the title and the start of the reply only when you opt in. Never prompts or paths.", "<code>[plugins.ntfy] url</code>"],
   ["GitHub", "Requests to GitHub with your own token: your repositories, and git.", "<code>[plugins.github]</code>, then connecting in Settings"],
   ["A password manager plugin", "Reads and saves in the vaults you gave it, for the commands and plugins you allowed.", "<code>[plugins.proton-pass]</code>"],
   ["Forges", "Requests to the hosts you list with your token: your projects' issues and pull requests.", "<code>[plugins.forges]</code> and its <code>hosts</code>"],
@@ -38,6 +39,7 @@ const outbound: [string, string, string][] = [
     <li><b>Nothing listens on the network by default.</b> The app port is on loopback until you publish it, every connection needs a paired device, and only the owner you configure can talk to the bots.</li>
     <li><b>History holds no conversations.</b> Journals keep states and metadata, never prompts, messages, or tool arguments.</li>
     <li><b>Agents on your computer run unsandboxed.</b> They run as you, with your privileges, and agents you start by hand keep their own settings. A sandbox project's agents run in its sandbox.</li>
+    <li><b>Plugins run as you.</b> The worker checks everything a plugin asks it to do, but the plugin's own process has your permissions. Turn on only plugins you trust.</li>
   </ul>
 
   <h2><span class="with-glyph"><Glyph kind="appr" />Approvals</span></h2>
@@ -51,6 +53,8 @@ const outbound: [string, string, string][] = [
     <li><b>Each read waits for you.</b> A card names the agent, the item, its reason, and its command. You choose This session, Once, Project for up to 7 days, Always, or Deny, in the apps, in Telegram or Discord, or in the chooser. A card nobody answers expires after 10 minutes.</li>
     <li><b>A value goes to one command.</b> It arrives in an environment variable, on stdin, or in a private file removed when the command ends. It is never written to the agent's transcript, a chat, a log, or Vendetta's state.</li>
     <li><b>Every read is recorded.</b> The audit names the agent, the item, how it was allowed, and the program that got the value. Grants can be revoked.</li>
+    <li><b>Wider access waits for you.</b> A change that lets agents do more, such as another vault or an allow entry, waits for <code>vendetta secret confirm</code>; one that lets them do less applies at once.</li>
+    <li><b>The Proton Pass token is in your keyring.</b> Any program you run can read it there and reach the vaults it was granted, outside Vendetta's approvals. Grant it only the vaults Vendetta needs.</li>
     <li><b>Approval is the protection.</b> A command that holds a value can still print it in another form if the agent wants it to. Grant what a task needs, for as long as it needs it.</li>
   </ul>
   <p><a class="link" href={docs("using/secrets")}>Secrets</a></p>
