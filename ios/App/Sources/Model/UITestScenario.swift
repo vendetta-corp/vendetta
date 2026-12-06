@@ -194,8 +194,16 @@ final class MockServer: SocketFactory, @unchecked Sendable {
     static let token = "mock-token"
     static let code = "ABCDEFGHJKLMNPQRSTUV"
 
+    /// Media requests through this server's sockets, by blob. A test counts its own model's:
+    /// models of earlier tests live on, and a player of theirs may still ask (#268).
+    private let asksLock = NSLock()
+    private var asks: [String: Int] = [:]
+    func asked(_ blob: String) -> Int? { asksLock.withLock { asks[blob] } }
+    fileprivate func ask(_ blob: String) { asksLock.withLock { asks[blob, default: 0] += 1 } }
+
     func connect(_ url: URL) async throws -> SocketConnection {
         let socket = MockSocket()
+        socket.server = self
         guard MockFleet.admit(url, socket) else { throw SessionError(message: "Unavailable") }
         MockSocket.live = socket
         return socket
@@ -354,6 +362,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     private var closed = false
     /// A connection to a worker directly (MockFleet), not the paired server.
     var worker = false
+    /// The server that made it, which counts its media requests.
+    weak var server: MockServer?
     var seq: UInt64 = 10
     private var nextId: UInt64 = 2_000_000
     /// How many sockets were made before this one: a newer one's model is the one in use.
@@ -992,7 +1002,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             // Videos stream from MUX_MEDIA, an http server with the test videos.
             let blob = frame["blob"].string ?? ""
             let request = frame["request"]
-            Self.mediaAsks[blob, default: 0] += 1
+            server?.ask(blob)
             if blob == "m-vid-gone" {
                 push(["type": "media_result", "request": request, "ok": false, "gone": true, "message": "This video is no longer kept"])
             } else if let file = Self.uploads.file(blob) {

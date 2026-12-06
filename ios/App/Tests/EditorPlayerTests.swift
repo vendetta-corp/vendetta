@@ -19,7 +19,6 @@ final class EditorPlayerTests: XCTestCase {
         // Thirty seconds at 30 fps, silent.
         MockSocket.mediaURL = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("Media/count.mp4").absoluteString
-        MockSocket.mediaAsks = [:]
     }
 
     override func tearDown() {

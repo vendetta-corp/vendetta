@@ -15,6 +15,8 @@ final class VideoCacheTests: XCTestCase {
     var source: URL!
     var size = 0
     var models: [AppModel] = []
+    /// Its model's server, which counts the media requests this test made.
+    let server = MockServer()
 
     /// Counts tries and where each began; `cut` ends each try after that
     /// many bytes, as a dropped connection does, and `failAfter` fails every
@@ -57,7 +59,6 @@ final class VideoCacheTests: XCTestCase {
         source = TestFiles.url("media/tiny.mp4")
         size = ((try? FileManager.default.attributesOfItem(atPath: source.path))?[.size] as? NSNumber).map { Int($0.int64Value) } ?? 0
         MockSocket.mediaURL = source.absoluteString
-        MockSocket.mediaAsks = [:]
     }
 
     override func tearDown() {
@@ -69,7 +70,7 @@ final class VideoCacheTests: XCTestCase {
 
     func online(_ fetcher: Fetcher, cap: Int64 = VideoKeeping.cap) async -> AppModel {
         let model = AppModel(
-            factory: MockServer(),
+            factory: server,
             keychain: MemoryCredentialStore(StoredCredentials(server: URL(string: "wss://mock.invalid/v1")!, token: MockServer.token, device: "d")),
             persistence: StatePersistence(url: directory.appendingPathComponent("state.json")),
             blobs: BlobCache(directory: directory.appendingPathComponent("blobs"), kept: directory.appendingPathComponent("kept")))
@@ -96,7 +97,7 @@ final class VideoCacheTests: XCTestCase {
         let model = await online(fetcher)
         let first = VideoPlayback(blob: blob)
         await first.start(model: model, play: true)
-        XCTAssertEqual(MockSocket.mediaAsks[blob.id], 1)
+        XCTAssertEqual(server.asked(blob.id), 1)
         XCTAssertEqual(first.asset?.url, source, "the first play streams")
         let kept = await model.videoCache.downloading(blob.id)?.value
         XCTAssertEqual(kept, model.videoCache.target(blob))
@@ -107,7 +108,7 @@ final class VideoCacheTests: XCTestCase {
         model.mediaGrants = [:]
         let second = VideoPlayback(blob: blob)
         await second.start(model: model, play: true)
-        XCTAssertEqual(MockSocket.mediaAsks[blob.id], 1, "no media request")
+        XCTAssertEqual(server.asked(blob.id), 1, "no media request")
         XCTAssertEqual(fetcher.downloads, 1, "no download")
         XCTAssertEqual(second.asset?.url, model.videoCache.target(blob))
         XCTAssertNotNil(second.player.currentItem)
@@ -115,7 +116,7 @@ final class VideoCacheTests: XCTestCase {
         // Posters, frames and marked frames read the same copy.
         let url = await model.videoURL(blob)
         XCTAssertEqual(url, model.videoCache.target(blob))
-        XCTAssertEqual(MockSocket.mediaAsks[blob.id], 1)
+        XCTAssertEqual(server.asked(blob.id), 1)
         second.stop()
     }
 
@@ -168,7 +169,7 @@ final class VideoCacheTests: XCTestCase {
         XCTAssertNil(kept)
         XCTAssertNil(model.videoCache.file(blob))
         XCTAssertEqual(fetcher.downloads, VideoKeeping.tries, "stops after its tries")
-        XCTAssertGreaterThan(MockSocket.mediaAsks[blob.id] ?? 0, 1, "asked for a new URL after a failure")
+        XCTAssertGreaterThan(server.asked(blob.id) ?? 0, 1, "asked for a new URL after a failure")
         XCTAssertEqual(files(), [model.videoCache.part(blob).lastPathComponent])
         XCTAssertEqual(playback.asset?.url, source, "still streaming")
         XCTAssertNotNil(playback.player.currentItem)
