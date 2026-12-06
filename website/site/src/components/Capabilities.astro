@@ -1,0 +1,238 @@
+---
+// What Vendetta does, by capability: a row of groups; hovering or tapping one shows its
+// capabilities and how each client does each. Data: src/data/capabilities.json.
+import data from "../data/capabilities.json";
+
+type Level = "full" | "partial" | "no" | "unknown";
+interface Cell { level: Level; how: string }
+interface Capability { name: string; summary: string; clients: Record<string, Cell> }
+interface Group { name: string; capabilities: Capability[] }
+
+const groups = (data as { groups: Group[] }).groups;
+const clients: [string, string][] = [
+  ["ios", "iPhone"],
+  ["web", "Web"],
+  ["tui", "Terminal"],
+  ["chat", "Telegram, Discord"],
+  ["desktop", "Desktop"],
+  ["cli", "CLI"],
+];
+// `code` in the inventory's text shows as code.
+const code = (text: string) =>
+  text
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/`([^`]+)`/g, "<code>$1</code>");
+const label: Record<Level, string> = { full: "Yes", partial: "Partly", no: "No", unknown: "Not yet confirmed" };
+---
+<div class="caps" data-caps>
+  <div class="caps-tabs" role="tablist" aria-label="Capabilities">
+    {groups.map((g, i) => (
+      <button type="button" role="tab" id={`cap-tab-${i}`} aria-controls={`cap-panel-${i}`} aria-selected={i === 0 ? "true" : "false"} tabindex={i === 0 ? 0 : -1}>
+        {g.name}<span class="n">{g.capabilities.length}</span>
+      </button>
+    ))}
+  </div>
+  {groups.map((g, i) => (
+    <div class="caps-panel" role="tabpanel" id={`cap-panel-${i}`} aria-labelledby={`cap-tab-${i}`} hidden={i !== 0}>
+      <div class="caps-head" aria-hidden="true">
+        <span></span>
+        {clients.map(([, name]) => <span>{name}</span>)}
+      </div>
+      {g.capabilities.map((c) => (
+        <div class="cap">
+          <div class="cap-name"><b>{c.name}</b><span set:html={code(c.summary)} /></div>
+          {clients.map(([key, name]) => {
+            const cell = c.clients[key] ?? { level: "unknown", how: "" };
+            return (
+              <div class:list={["cell", cell.level]}>
+                <i class="mark" title={label[cell.level as Level]}></i>
+                <span class="who">{name}</span>
+                <span class="how" set:html={cell.level === "no" ? "" : code(cell.how)} />
+              </div>
+            );
+          })}
+        </div>
+      ))}
+    </div>
+  ))}
+</div>
+
+<script>
+  // Hover (with a moment's grace, so crossing the row does not flick through every group)
+  // or click, tap, and arrow keys pick the group.
+  for (const root of document.querySelectorAll<HTMLElement>("[data-caps]")) {
+    const tabs = [...root.querySelectorAll<HTMLButtonElement>("[role=tab]")];
+    const panels = [...root.querySelectorAll<HTMLElement>("[role=tabpanel]")];
+    const pick = (i: number, focus = false) => {
+      tabs.forEach((t, k) => {
+        t.setAttribute("aria-selected", String(k === i));
+        t.tabIndex = k === i ? 0 : -1;
+      });
+      panels.forEach((p, k) => (p.hidden = k !== i));
+      if (focus) tabs[i].focus();
+    };
+    let hover: number | undefined;
+    tabs.forEach((t, i) => {
+      t.addEventListener("click", () => pick(i));
+      t.addEventListener("mouseenter", () => {
+        clearTimeout(hover);
+        hover = window.setTimeout(() => pick(i), 120);
+      });
+      t.addEventListener("mouseleave", () => clearTimeout(hover));
+      t.addEventListener("keydown", (e) => {
+        const d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+        if (d) {
+          e.preventDefault();
+          pick((i + d + tabs.length) % tabs.length, true);
+        }
+      });
+    });
+  }
+</script>
+
+<style>
+  .caps {
+    --cols: minmax(0, 1.5fr) repeat(6, minmax(0, 1fr));
+    border: 1px solid var(--color-rule);
+    border-radius: var(--radius-card);
+    overflow: hidden;
+  }
+  .caps-tabs {
+    display: flex;
+    gap: 4px;
+    padding: 8px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    border-bottom: 1px solid var(--color-rule);
+  }
+  .caps-tabs::-webkit-scrollbar {
+    display: none;
+  }
+  [role="tab"] {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 40px;
+    padding: 0 14px;
+    border: 0;
+    border-radius: 8px;
+    background: none;
+    color: var(--color-ink-2);
+    font: inherit;
+    font-size: var(--s-ui);
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  [role="tab"]:hover {
+    background: var(--color-hover);
+  }
+  [role="tab"][aria-selected="true"] {
+    background: var(--color-ink);
+    color: var(--color-paper, #fff);
+  }
+  [role="tab"] .n {
+    font-size: var(--s-small);
+    opacity: 0.6;
+    font-variant-numeric: tabular-nums;
+  }
+  .caps-head,
+  .cap {
+    display: grid;
+    grid-template-columns: var(--cols);
+  }
+  .caps-head {
+    position: sticky;
+    top: 0;
+    font-size: var(--s-small);
+    color: var(--color-muted);
+    border-bottom: 1px solid var(--color-rule);
+  }
+  .caps-head span {
+    padding: 10px 12px;
+  }
+  .cap {
+    border-bottom: 1px solid var(--color-rule);
+  }
+  .cap:last-child {
+    border-bottom: 0;
+  }
+  .cap-name {
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .cap-name b {
+    font-weight: 500;
+    color: var(--color-ink);
+  }
+  .cap-name span {
+    font-size: var(--s-small);
+    color: var(--color-muted);
+  }
+  .cell {
+    padding: 12px;
+    font-size: 0.8125rem;
+    line-height: 1.4;
+    color: var(--color-ink-2);
+    border-left: 1px solid var(--color-rule);
+  }
+  .cell.no,
+  .cell.unknown {
+    background: repeating-linear-gradient(135deg, transparent 0 6px, var(--color-hover) 6px 7px);
+  }
+  .mark {
+    display: block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    margin-bottom: 6px;
+    background: var(--color-ink);
+  }
+  .partial .mark {
+    background: linear-gradient(90deg, var(--color-ink) 50%, transparent 50%);
+    box-shadow: inset 0 0 0 1px var(--color-ink);
+  }
+  .no .mark,
+  .unknown .mark {
+    background: none;
+    box-shadow: inset 0 0 0 1px var(--color-muted);
+  }
+  .who {
+    display: none;
+  }
+  .cell :global(code),
+  .cap-name :global(code) {
+    font-size: 0.92em;
+    overflow-wrap: anywhere;
+  }
+  @media (max-width: 860px) {
+    .caps-head {
+      display: none;
+    }
+    .cap {
+      display: block;
+      padding-bottom: 8px;
+    }
+    .cell {
+      display: grid;
+      grid-template-columns: 14px 8.5em minmax(0, 1fr);
+      align-items: baseline;
+      gap: 6px;
+      padding: 4px 12px;
+      border-left: 0;
+    }
+    .cell.no,
+    .cell.unknown {
+      display: none;
+    }
+    .mark {
+      margin: 0;
+    }
+    .who {
+      display: block;
+      color: var(--color-muted);
+    }
+  }
+</style>
