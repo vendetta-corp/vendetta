@@ -74,7 +74,10 @@ Another agent program is one more plugin:
 
 ## Install
 
-On Linux (x86_64, arm64) or a Mac with Apple silicon:
+On Linux (x86_64, arm64) or a Mac with Apple silicon, install it yourself or have your
+agent do it.
+
+**Human:**
 
 ```sh
 curl -fsSL https://vendetta.sh/install.sh | bash
@@ -83,10 +86,37 @@ vendetta tui   # the chooser
 
 It downloads the latest release and asks which plugins you want (the app, Telegram,
 voice, and your terminal are picked), puts the binaries in `~/.local/bin`, with `vt` as a
-short name for `vendetta`, and hooks up each agent program it finds without touching your
-other settings, then starts the worker everything talks to. Restart agents that were already running. Add a plugin later with
-`vendetta plugin install NAME`. To build from source instead, clone this repository and
-run `bash install.sh` ([what it needs](https://docs.vendetta.sh/start/install/#from-source)).
+short name for `vendetta`, hooks up each agent program it finds without touching your
+other settings, then starts the worker everything talks to. Restart agents that were
+already running. Add a plugin later with `vendetta plugin install NAME`. To build from
+source instead, clone this repository and run `bash install.sh`
+([what it needs](https://docs.vendetta.sh/start/install/#from-source)).
+
+**Agent:** paste this into Claude Code, Codex, omp, OpenCode, or Gemini CLI. It installs
+Vendetta, then sets up your config from the docs, asking you before each change, and never
+asks for a token in the chat. Restart the agent afterwards so it loads Vendetta.
+
+```text
+Install Vendetta on this computer and set it up for me. Vendetta lets me watch and answer my coding agents from my phone. Docs: https://docs.vendetta.sh
+
+Before installing:
+- Check this is Linux on x86_64 or arm64, or macOS on Apple silicon, and that Claude Code, Codex, omp, OpenCode, or Gemini CLI is installed. Tell me if not.
+- Show me the plugins (https://docs.vendetta.sh/running/plugins/) and ask which I want. The usual ones are app, telegram, tui, overview, speech, and dictation, plus tmux and kitty when I use them.
+
+Install:
+- Run: curl -fsSL https://vendetta.sh/install.sh | bash -s -- --plugins LIST --yes
+  with LIST the plugins I picked, comma-separated. It starts the worker, and on Linux runs it at each login.
+- Make sure ~/.local/bin is on my PATH, and check with: vendetta notify status
+
+Set it up, asking me before each change:
+- Edit ~/.config/vendetta/config.toml. Its comments and https://docs.vendetta.sh/running/configuration/ say what each key does. Run vendetta config check after each edit; the worker applies a saved config by itself.
+- To reach it from my phone or browser, follow https://docs.vendetta.sh/start/connect/: publish the app's port privately (for example with Tailscale), set [plugins.app] public_url, then run vendetta app pair and show me the code.
+- If I use tmux, ask which key should open the chooser and set it under [plugins.terminal-tmux.keys].
+- For Telegram or Discord, follow https://docs.vendetta.sh/guides/telegram-discord/. Never ask me to paste a token into this chat: point the config at my password manager or an environment variable, or let me write it myself.
+- Run vendetta notify test to send me a test alert.
+
+Finish by telling me what you set up, what I still have to do (such as pairing my phone), and which running agents I should restart so they load Vendetta, you included.
+```
 
 Then [connect your phone or browser](https://docs.vendetta.sh/start/connect/) and
 [start your first agent](https://docs.vendetta.sh/start/first-agent/). The iPhone app is
