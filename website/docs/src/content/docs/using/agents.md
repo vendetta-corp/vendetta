@@ -124,7 +124,30 @@ Claude's own APIs, and bridges its questions and permission dialogs.
 stops the agent and resumes its conversation on the harness build a launch starts now,
 in its project. Messages it still held are sent again once. It asks first, and again when
 the agent is mid-turn or has a question or approval open (`--force` from a shell). An
-agent on an older build reads "Claude 2.1.330 · update available" in the chooser.
+agent on an older build reads "Claude 2.1.330 · update available" in the chooser and the
+apps. The agent keeps its chat, team, and project.
+
+```toml
+[harnesses]
+restart_stale_when_idle = true   # restart one on an older build once idle for 10 minutes
+```
+
+## Usage limits
+
+An agent whose turn ended on its provider's usage limit reads *limited*, with when the
+limit resets where its harness knows (Claude's and Codex's plan windows; omp's errors
+name none), and turns idle once that time has passed. You get one alert when it happens.
+
+```toml
+[harnesses]
+resume_after_limit = true   # prompt it to continue a minute after the reset, once
+```
+
+## Login expired
+
+A Claude agent whose login was refused reads *Login expired*. When another session has
+renewed the shared login since it started, the worker restarts it once and sends the
+refused message again, with a note in its chat; otherwise sign in with `/login`.
 
 ## Idle timeout
 
