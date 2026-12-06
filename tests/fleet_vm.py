@@ -483,7 +483,7 @@ credentials = "{home / 'no-credentials.json'}"
         started = time.monotonic()
         # The cargo target outlives the VM through CARGO_TARGET_DIR, as an owner's may be set:
         # install.sh installs from where cargo built.
-        installed = vm.ssh(f'cd ~/vendetta && {path} CARGO_TARGET_DIR=/cache/owner/target bash install.sh',
+        installed = vm.ssh(f'cd ~/vendetta && {path} CARGO_TARGET_DIR=/cache/owner/target bash install.sh --all',
                            timeout=BUILD_S, check=False)
         (scratch / 'install.log').write_text(installed.stdout + installed.stderr)
         assert installed.returncode == 0, f'install.sh failed:\n{installed.stdout[-3000:]}\n{installed.stderr[-5000:]}'
