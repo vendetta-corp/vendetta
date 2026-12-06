@@ -70,7 +70,7 @@ The command is `vendetta`, or `vt` for short.
 | [Gemini CLI](https://github.com/google-gemini/gemini-cli) | Hooks | Terminal snapshot | No | Listed when you start it |
 
 Each is a harness plugin that ships with Vendetta. Another agent program is one more
-plugin: [Writing a harness](https://docs.vendetta.sh/running/plugins/#writing-a-harness).
+plugin: [Writing a harness](https://docs.vendetta.sh/building/plugin-reference/#writing-a-harness).
 
 ## What you get
 

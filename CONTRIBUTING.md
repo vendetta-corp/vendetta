@@ -1,35 +1,58 @@
 # Contributing
 
-See [AGENTS.md](AGENTS.md) for the map and the rules every change keeps; it points to each
-area's rules and tests. `python3 tests/run.py --changed` lists the checks a change needs.
+[AGENTS.md](AGENTS.md) is the map and holds the rules every change keeps; it names each
+area's rules file. [Contribute](https://docs.vendetta.sh/building/contribute/) has the build,
+the checks, and how changes are committed.
 
-An integration test stops the tmux servers and other processes it starts in `finally`. Importing
-`fixtures` (or `owned_worker`) also stops them when the test dies without running it, as on
-SIGKILL, and `tests/run.py --run` stops what a check leaves behind
-(`tests/fixtures/reaper.py`; `python3 tests/fixtures/reaper.py sweep` stops fixture tmux servers
-whose /tmp/vendetta-* folder is gone).
+Run every build and test through `tests/slot`, which every checkout on the host shares; a
+bare `cargo build`, `test`, or `clippy` is refused in an agent's session.
 
 ```sh
-cargo fmt --all --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
-tests/rust-tests                 # nextest when installed
-bun install --frozen-lockfile --ignore-scripts
-bun test tests/omp.test.ts tests/opencode.test.ts
-cargo build --profile itest --locked   # what the integration tests run
-python3 tests/fixtures/machine_build.py  # and the machine tests, in the image's base
-python3 tests/tmux_smoke.py      # and the other tests/tmux_*.py suites
-python3 tests/hostless_control.py # agents in a plain terminal, no tmux server
-python3 tests/page_template.py   # the pages skill's starter, in headless Chrome
-(cd web && bun install && bun run check && bun run test && bun run e2e)
-ios/scripts/kit-test.sh           # VendettaKit on Linux
-UPDATE_WIRE=1 cargo test -p vendetta-app-wire wire_types    # regenerate client types
-UPDATE_WIRE=1 cargo test -p vendetta-app fixtures     # and fixtures
+python3 tests/run.py --changed main          # the checks the diff from main needs
+python3 tests/run.py --changed main --run    # run them, once, before you report or merge
 ```
 
-The terminal tests run on isolated tmux servers and state directories with synthetic
-model and Bot API endpoints, so they never touch your sessions or agents. For the web
-client, `bun mock/server.ts` and `bunx vite` run it against a scripted endpoint;
-`MOCK_DEMO=1 MOCK_QUIET=1` gives the demo world in these screenshots.
+While you work, test only what you touch:
+
+```sh
+tests/slot cargo check -p CRATE
+tests/slot cargo nextest run -p CRATE NAME
+tests/slot --integration python3 tests/X.py   # the integration test you change
+```
+
+Never run `--all` or the whole suite for one change. Rerun a failure alone; one that then
+passes is a flake to report.
+
+Rust changes:
+
+```sh
+tests/slot cargo fmt --all --check
+tests/slot tests/rust-tests       # nextest when installed, then the doc tests
+tests/slot cargo clippy --workspace --all-targets --locked -- -D warnings
+```
+
+The omp and OpenCode extensions:
+
+```sh
+bun install --frozen-lockfile --ignore-scripts
+tests/slot bun test tests/omp.test.ts tests/opencode.test.ts
+```
+
+The web client: in `web/`, `bun run check`, then `bun run test` and `bun run e2e` through
+`tests/slot`. iOS: `ios/scripts/kit-test.sh` tests VendettaKit on Linux. A wire type change
+regenerates the clients' types and fixtures:
+
+```sh
+UPDATE_WIRE=1 tests/slot cargo test -p vendetta-app-wire wire_types
+UPDATE_WIRE=1 tests/slot cargo test -p vendetta-app fixtures
+```
+
+An integration test runs on its own tmux servers, state folders, and synthetic model and
+Bot API endpoints, so it never touches your sessions or agents. It stops what it starts in
+`finally`; importing `fixtures` (or `owned_worker`) also stops them when the test dies, and
+`python3 tests/fixtures/reaper.py sweep` stops fixture tmux servers whose
+`/tmp/vendetta-*` folder is gone. For the web client, `bun mock/server.ts` and `bunx vite`
+run it against a scripted endpoint; `MOCK_DEMO=1 MOCK_QUIET=1` gives the demo world.
 
 Integration references: [Codex hooks](https://learn.chatgpt.com/docs/hooks),
 [omp extensions](https://github.com/can1357/oh-my-pi/blob/main/docs/extensions.md),
