@@ -12,7 +12,10 @@ record, the worker running; `vendetta plugin install` building a group (and what
 `install.sh --uninstall` leaving nothing of Vendetta's but the config and chats, and
 `--purge` those too. Skipped without /dev/kvm, qemu, or xorriso.
 
-Usage: tests/install_vm.py [--keep]
+With --release TAG, the same from GitHub release TAG, as vendetta.sh/install.sh does
+(integrations/get.sh, at a terminal), with no Rust in the VM: plugins are downloaded.
+
+Usage: tests/install_vm.py [--keep] [--release TAG]
 """
 import argparse
 import os
@@ -39,6 +42,7 @@ DEFAULTS = ['vendetta-app', 'vendetta-telegram', 'vendetta-tui', 'vendetta-dashb
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--keep', action='store_true')
+    parser.add_argument('--release', help='install GitHub release TAG in place of building main')
     options = parser.parse_args()
     sys.stdout.reconfigure(line_buffering=True)
     if not os.access('/dev/kvm', os.R_OK | os.W_OK) or not shutil.which('qemu-system-x86_64') \
@@ -48,25 +52,34 @@ def main():
     # Its own cache disk: the fleet test's keeps a built target, and may be in use.
     fleet_vm.CACHE = Path.home() / '.cache/vendetta-tests/install-vm-cache.qcow2'
     scratch = Path(tempfile.mkdtemp(prefix='viv', dir='/tmp'))
+    print(f'testing {ROOT} at {fleet_vm.run(["git", "-C", str(ROOT), "rev-parse", "--short", "HEAD"]).stdout.strip()}')
     vm = None
     failed = True
     try:
         started = time.monotonic()
         vm = fleet_vm.Vm(scratch)
         print(f'PASS the VM booted and provisioned in {time.monotonic() - started:.0f} s')
-        # The toolchain alone outlives the VM; the build starts from nothing.
-        vm.ssh('mkdir -p /cache/owner/cargo /cache/owner/rustup && rm -rf /cache/owner/cargo/registry '
-               '&& ln -sfn /cache/owner/cargo ~/.cargo && ln -sfn /cache/owner/rustup ~/.rustup')
-        vm.ssh('test -x ~/.cargo/bin/cargo || (curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal)',
-               timeout=900)
-        bundle = scratch / 'main.bundle'
-        clean = not fleet_vm.run(['git', '-C', str(ROOT), 'status', '--porcelain']).stdout.strip()
-        revision = 'HEAD' if clean else 'main'
-        fleet_vm.run(['git', '-C', str(ROOT), 'bundle', 'create', str(bundle), revision], timeout=300)
-        vm.copy(bundle, '/tmp/vendetta.bundle')
-        ref = 'HEAD' if clean else 'refs/heads/main'
-        vm.ssh(f'git init -q ~/vendetta && git -C ~/vendetta fetch -q /tmp/vendetta.bundle {ref} '
-               '&& git -C ~/vendetta checkout -q -B main FETCH_HEAD')
+        if options.release:
+            vm.copy(ROOT / 'integrations/get.sh', 'get.sh')
+            vm.ssh('mkdir -p ~/vendetta')
+        else:
+            # The toolchain alone outlives the VM; the build starts from nothing.
+            vm.ssh('mkdir -p /cache/owner/cargo /cache/owner/rustup && rm -rf /cache/owner/cargo/registry '
+                   '&& ln -sfn /cache/owner/cargo ~/.cargo && ln -sfn /cache/owner/rustup ~/.rustup')
+            vm.ssh('test -x ~/.cargo/bin/cargo || (curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal)',
+                   timeout=900)
+            # This checkout's commit, read now: changes made since are not in it.
+            commit = fleet_vm.run(['git', '-C', str(ROOT), 'rev-parse', 'HEAD']).stdout.strip()
+            bundle = scratch / 'main.bundle'
+            fleet_vm.run(['git', '-C', str(ROOT), 'bundle', 'create', str(bundle), f'{commit}:refs/heads/main'],
+                         timeout=300)
+            vm.copy(bundle, '/tmp/vendetta.bundle')
+            vm.ssh('git init -q ~/vendetta && git -C ~/vendetta fetch -q /tmp/vendetta.bundle main '
+                   '&& git -C ~/vendetta checkout -q -B main FETCH_HEAD')
+        # What installs, reruns, and removes: the release's kit, or the checkout.
+        installer = f'VENDETTA_VERSION={options.release} bash ~/get.sh' if options.release else 'bash install.sh'
+        script = 'bash ~/.local/share/vendetta/kit/install.sh' if options.release else 'bash install.sh'
+        how = f'release {options.release}' if options.release else 'from nothing'
 
         def sh(command, check=True, timeout=120, tty=False, input=None):
             return vm.ssh(f'{PATH}; cd ~/vendetta && {command}', check=check, timeout=timeout, tty=tty, input=input)
@@ -76,7 +89,7 @@ def main():
 
         # At a terminal: Enter keeps the picked plugins, then yes to the worker's service.
         started = time.monotonic()
-        installed = sh('bash install.sh', tty=True, input='\ny\n', timeout=fleet_vm.BUILD_S, check=False)
+        installed = sh(installer, tty=True, input='\ny\n', timeout=fleet_vm.BUILD_S, check=False)
         took = time.monotonic() - started
         (scratch / 'install.log').write_text(installed.stdout)
         assert installed.returncode == 0, f'install.sh failed:\n{installed.stdout[-6000:]}'
@@ -90,7 +103,7 @@ def main():
         assert not extra, f'installed though not picked: {extra}'
         record = sh('cat ~/.config/vendetta/install.toml').stdout
         assert 'plugins = "app,telegram,tui,overview,speech,dictation,tmux"' in record, record
-        print(f'PASS bash install.sh at a terminal built the defaults in {took:.0f} s from nothing: '
+        print(f'PASS {installer} at a terminal installed the defaults in {took:.0f} s, {how}: '
               f'tmux found, Kitty not, {len(CORE + DEFAULTS)} binaries')
 
         waiting.wait(lambda: sh('systemctl --user is-active vendetta-notify.service', check=False)
@@ -107,7 +120,7 @@ def main():
         assert added.returncode == 0, f'plugin install discord:\n{added.stdout}\n{added.stderr}'
         assert 'vendetta-discord' in binaries()
         assert 'discord' in sh('cat ~/.config/vendetta/install.toml').stdout
-        print('PASS vendetta plugin install discord builds and installs it')
+        print(f'PASS vendetta plugin install discord installs it ({how})')
 
         # Removing takes only the group named; one another installed group needs is refused.
         refused = sh('vendetta plugin remove speech --yes', check=False)
@@ -127,24 +140,29 @@ def main():
         print('PASS remove and uninstall take only the group named; reinstalling dictation brings speech back')
 
         # A rerun keeps the last choice.
-        rerun = sh('bash install.sh --yes', timeout=fleet_vm.BUILD_S, check=False)
+        rerun = sh(f'{installer} --yes', timeout=fleet_vm.BUILD_S, check=False)
         assert rerun.returncode == 0, f'rerun:\n{rerun.stdout[-3000:]}\n{rerun.stderr[-3000:]}'
         assert 'Installed Vendetta with: app, telegram, tui, overview, speech, dictation, tmux' in rerun.stdout, \
             rerun.stdout[-2000:]
         assert set(CORE + DEFAULTS) <= binaries()
         print('PASS a rerun of install.sh keeps the last choice')
 
-        removed = sh('bash install.sh --uninstall --yes', check=False, timeout=180)
+        removed = sh(f'{script} --uninstall --yes', check=False, timeout=180)
         assert removed.returncode == 0, f'--uninstall:\n{removed.stdout}\n{removed.stderr}'
         left = [name for name in binaries() if name.startswith('vendetta') or name == 'vt']
         assert not left, left
         left = sh('ls -d ~/.config/systemd/user/vendetta-* ~/.claude/skills/vendetta ~/.agents/skills/vendetta* '
-                  '~/.local/share/vendetta/web ~/.config/vendetta/install.toml 2>/dev/null; true').stdout.split()
+                  '~/.local/share/vendetta/web ~/.local/share/vendetta/kit ~/.config/vendetta/install.toml '
+                  '2>/dev/null; true').stdout.split()
         assert not left, left
         active = sh('systemctl --user is-active vendetta-notify.service', check=False).stdout.strip()
         assert active != 'active', active
         sh('test -f ~/.config/vendetta/config.toml')
-        sh('bash install.sh --uninstall --purge --yes', timeout=120)
+        if options.release:
+            # The kit went with the first uninstall: the purge runs from a fresh copy.
+            sh(f'{installer} --uninstall --purge --yes', timeout=300)
+        else:
+            sh('bash install.sh --uninstall --purge --yes', timeout=120)
         sh('! test -e ~/.config/vendetta && ! test -e ~/.local/state/vendetta && ! test -e ~/.local/share/vendetta')
         print('PASS install.sh --uninstall leaves only the config and chats; --purge those too')
         failed = False
