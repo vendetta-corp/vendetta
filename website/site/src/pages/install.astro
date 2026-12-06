@@ -2,7 +2,7 @@
 import Base from "../layouts/Base.astro";
 import Path from "../components/Path.astro";
 import Section from "../components/Section.astro";
-import { GITHUB_URL, TESTFLIGHT_URL, docs } from "../lib/site";
+import { TESTFLIGHT_URL, docs } from "../lib/site";
 
 const needs: [string, string][] = [
   ["A computer", "Linux, or macOS 13 or newer. It should stay on while you're away."],
@@ -17,8 +17,8 @@ const needs: [string, string][] = [
 const steps = [
   {
     title: "Build and install",
-    text: "<code>install.sh</code> puts the binaries in <code>~/.local/bin</code>, with <code>vt</code> as a short name, and hooks up each provider it finds without touching your other settings. Put that folder on your <code>PATH</code>.",
-    code: `git clone ${GITHUB_URL}.git\ncd vendetta\nbash install.sh`,
+    text: "A public download is coming soon. From a copy of the source, <code>install.sh</code> puts the binaries in <code>~/.local/bin</code>, with <code>vt</code> as a short name, and hooks up each provider it finds without touching your other settings. Put that folder on your <code>PATH</code>.",
+    code: "bash install.sh",
   },
   {
     title: "Start the worker",
@@ -32,7 +32,7 @@ const steps = [
   },
   {
     title: "Publish the app port privately",
-    text: "The apps talk to one WebSocket on your computer. It listens on loopback until you publish it, for example on your tailnet. Set the address, restart the worker, and serve the port.",
+    text: "The apps talk to one WebSocket on your computer. It listens on loopback until you publish it, for example on your tailnet. Set the address; the worker applies it when you save. Then serve the port.",
     code: `[plugins.app]\npublic_url = "wss://workstation.your-tailnet.ts.net:8743/v1"`,
     lang: "text" as const,
     file: "~/.config/vendetta/config.toml",
@@ -40,7 +40,7 @@ const steps = [
   {
     title: "Serve it and pair your phone",
     text: "Scan the QR code in the iPhone app, or open the address in a browser and enter the server and code. A code works once, within 10 minutes.",
-    code: "vendetta notify stop && vendetta notify start\ntailscale serve --bg --https=8743 http://127.0.0.1:8743\nvendetta app pair",
+    code: "tailscale serve --bg --https=8743 http://127.0.0.1:8743\nvendetta app pair",
   },
   {
     title: "Start an agent",
@@ -67,7 +67,7 @@ const steps = [
     </div>
   </Section>
 
-  <Section title="From clone to first agent">
+  <Section title="From source to first agent">
     <Path slot="visual" steps={steps} compact />
   </Section>
 

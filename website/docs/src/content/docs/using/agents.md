@@ -1,7 +1,6 @@
 ---
 title: "Managed agents"
 description: "Agents Vendetta starts run in native panes inside one pinned Agents tab (window 0) per project, on your tmux server."
-editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/agents.md"
 lastUpdated: 2026-12-06
 lead: false
 ---

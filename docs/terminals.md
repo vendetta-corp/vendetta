@@ -74,7 +74,34 @@ While a key is bound, the plugin also sets the server's `extended-keys` to `on` 
 `csi-u` format, so apps can tell Shift+Enter from Enter, and hooks that record recently
 focused panes for the previous-agent key. With no key bound it changes nothing in the
 server.
-See [tmux setup](install.md#tmux-setup) for recommended terminal settings.
+If a bound Alt+S does nothing, check `tmux list-keys -T root M-s`, and the worker's log for
+the keys table. For a prefix binding, copy a line of `vendetta.conf` into `tmux.conf` as
+`bind-key s ...`. A chooser started in another tmux server says so instead of opening.
+
+Recommended settings for `tmux.conf`:
+
+```tmux
+set -g default-terminal "tmux-256color"
+set -as terminal-features ',xterm-kitty:RGB'  # if Kitty true color isn't detected
+set -g allow-passthrough on                   # large provider badges in Kitty
+set -sg escape-time 50
+```
+
+Over a slow connection, such as SSH from a phone, the terminal's replies to tmux arrive in
+pieces, and a very short `escape-time` makes tmux type them into the pane as text like
+`?62;22c`. 50 ms avoids this; lower it only for purely local use.
+
+With tmux in Kitty, and without the [Kitty plugin](#kitty), add `integrations/kitty.conf` to
+`kitty.conf` for Shift+Enter, and for Alt keys that keep working under non-Latin keyboard
+layouts:
+
+```kitty
+map shift+enter send_text normal,application \x1b[13;2u
+map --allow-fallback=shifted,ascii alt+shift+a send_text all \x1bA
+map --allow-fallback=shifted,ascii alt+a send_text all \x1ba
+```
+
+The Kitty plugin's own file replaces it.
 
 With `tab_labels`, a window holding agents is titled after them, with their provider and
 state icons. Show the label in your theme's window format, as
@@ -223,4 +250,4 @@ chooser floats through Kitty's panel, so a key outside a terminal needs Kitty ru
 | Ghostty, Alacritty, foot, others | Run tmux inside them, or use [`[launch] window`](chooser.md#without-a-terminal) |
 
 A new terminal or multiplexer is a program named `vendetta-terminal-NAME`. See
-[Writing a terminal plugin](plugins.md#writing-a-terminal-plugin).
+[Writing a terminal plugin](plugin-authoring.md#writing-a-terminal-plugin).

@@ -3,7 +3,7 @@ title: Security
 description: What Vendetta runs and where, every connection it makes and what turns each on, how pairing and approvals work, and what it keeps.
 ---
 
-What Vendetta does on your host and what leaves it, for whoever decides whether to run it and how to expose it. The short version: everything outside a sandbox runs as you on your own host, nothing listens on the network or connects out until you turn it on, and approvals are yours alone.
+What Vendetta does on your host and what leaves it. In short: everything outside a sandbox runs as you on your own host, nothing listens on the network or connects out until you turn it on, and approvals are yours alone.
 
 ## What runs where
 
@@ -13,10 +13,11 @@ What Vendetta does on your host and what leaves it, for whoever decides whether 
 | Plugins (messaging, terminals, HUD, speech, and the rest) | You, with your permissions, unsandboxed | Your host, started and stopped by the worker |
 | Your agents on your host | You, with your privileges, unsandboxed | Their own terminals |
 | Provider integrations (hooks, the omp extension, Claude's Mod) | Inside each agent | They report status and deliver input through the provider's own APIs |
-| Agents in a [sandbox project](/running/sandboxes/) | A user inside its sandbox | Docker or Podman, on a private clone |
+| Agents in a [sandbox project](/running/sandboxes/) | A user inside its sandbox | Docker, Podman, or a VM, on a private clone |
 | A [person](/running/people/)'s Vendetta | Your account | Their own folder; their agents only in sandboxes in your rootless Podman |
 | Sandboxes on an [SSH host](/running/sandboxes/#on-another-host) | A user inside the sandbox | The host's Docker or Podman, driven from your worker over SSH |
 | A [coordinator](/running/coordinator/) | You, on the host you pick | Its own config and state, beside or apart from a worker |
+| [Hosts](/running/hosts/) in a VM | Your user, rootless | Your libvirt session or Cloud Hypervisor, disks in the VM folder |
 
 Enable only plugins you trust: a plugin can ask the worker to act, and the worker makes every check, but the plugin's own process has your permissions.
 
@@ -24,7 +25,7 @@ A project's `vendetta.toml` can declare agents and schedules. Nothing in it runs
 
 ## What listens
 
-By default nothing listens on the network. The app endpoint and webhooks bind to loopback and refuse any other address; you decide what to put in front of them. [Publish the apps privately](/running/publish/#what-listens-where) has the table.
+By default nothing listens on the network. The app endpoint, webhooks, the coordinator, and the voice call provider bind to loopback and refuse any other address; you decide what to put in front of them. Only plugins you name in `[plugins.tailscale] public` are published on the internet. [Publish the apps privately](/running/publish/#what-listens-where) has the table.
 
 ## Outbound connections
 
@@ -41,10 +42,14 @@ With a new install's config, Vendetta itself connects to nothing. Each row below
 | ElevenLabs | The text of replies you listen to | `[plugins.speech.narration] provider = "elevenlabs"`. `command` stays local. |
 | The rewrite model's provider | Each reply you listen to, through that provider's CLI | `[plugins.app.narration.rewrite]` |
 | Anthropic's API | Model requests from Claude in your sandboxes and people's, with your login added by the proxy | `[plugins.claude-proxy]` |
-| The git hosts you list | Clone, fetch, and push from sandboxes, with your token added by the proxy | `[plugins.claude-proxy.git.hosts]` |
+| The git hosts you list | Clone, fetch, and push from sandboxes, with your token added by the proxy | `[plugins.git-proxy.hosts."HOST"]` |
 | GitHub | Sign-in, your repository list, and git through your token | `[plugins.github]`, then Connect |
-| Your tailnet names | An HTTPS request every 30 seconds to check each name answers; the plugin also runs your local `tailscale` | `[plugins.tailscale]` |
-| A container registry | Pulls the sandbox image | Sandboxes, unless `[sandboxes] registry = ""` |
+| The forges you list | Your projects' issues and pull requests, with your token | `[plugins.forges]` and its `hosts` |
+| Your password manager | Reads and saves in the vaults you gave it, for the commands and plugins you allowed | `[plugins.proton-pass]` |
+| ElevenLabs, for voice calls | Your voice, from the device straight to ElevenLabs, set to keep no audio or transcript. What you say and the agent's context go to the call's model on your Claude login. | `[plugins.app.voice]`, `[plugins.voice-elevenlabs]` |
+| Your coordinator | Prompts, replies, and what the apps show, over TLS | `vendetta coordinator join` |
+| Your tailnet names | An HTTPS request every 30 seconds to check each name answers; the plugin also runs your local `tailscale` | `[plugins.tailscale]`; `public` publishes a plugin's path with Funnel |
+| Your container registry | Pulls the sandbox image | Sandboxes, unless `[sandboxes] registry = ""` |
 
 Also true:
 
@@ -120,7 +125,7 @@ Agents and plugins reach your password manager only through the worker, and only
 - A refused message is never replayed later.
 - When Vendetta cannot tell whether a prompt, launch, stop, or deletion happened, it says so and does not repeat it. A schedule whose run failed or is uncertain stays stopped until you look.
 - Terminal output, titles, and paths are treated as untrusted data.
-- The Master controls agents through `vendetta agent`. It has no shell, keystroke, or approval command.
+- The Master is an ordinary agent with its own shell. It drives other agents through `vendetta agent`, which has no keystroke or approval command.
 
 ## What is kept
 
@@ -136,7 +141,7 @@ Agents and plugins reach your password manager only through the worker, and only
 | Changes | Revisions and where each comment was | A comment's text, which stays in the agent's chat |
 | Kept dictations | Recordings not yet delivered, for a week at most | |
 
-Messages in the apps live in the app plugin's memory and on each paired device. The speech plugin keeps neither audio nor transcripts. Conversations themselves are the providers' files, in the providers' folders.
+The apps read conversations from the providers' transcripts, and each paired device keeps its own copy. The speech plugin keeps neither audio nor transcripts; nor do voice calls. Conversations themselves are the providers' files, in the providers' folders.
 
 Desktop and ntfy alerts leave out conversation titles and reply text unless you opt in with `[notifications] include_title` and `include_reply`.
 

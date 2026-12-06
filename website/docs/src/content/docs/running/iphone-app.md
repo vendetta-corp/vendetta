@@ -3,7 +3,7 @@ title: The iPhone app
 description: Get the iPhone and iPad app from TestFlight or build it yourself, pair it, and set up push notifications and Live Activities.
 ---
 
-How to get the app onto an iPhone or iPad and connected to your host, for whoever administers it. The app needs iOS 17 or newer and an address that reaches your app endpoint; set that up first in [Publish the apps privately](/running/publish/).
+How to get the app onto an iPhone or iPad and connected to your host. The app needs iOS 17 or newer and an address that reaches your app endpoint; set that up first in [Publish the apps privately](/running/publish/).
 
 ## Install from TestFlight
 
@@ -48,34 +48,20 @@ key = { command = ["/path/to/print-the-p8-key"] }
 | `team_id` | Your Apple Developer team ID |
 | `key_id` | The APNs key's ID |
 | `topics` | The bundle identifiers of the app builds you push to. A device pushes under the one it registered from. |
-| `key` | Where the `.p8` key comes from: `{ command = [...] }` printing it, or `{ env = "NAME" }`. It is read on demand. |
+| `key` | Where the `.p8` key comes from: `{ secret = "pass://…" }` in your password manager, `{ command = [...] }` printing it, or `{ env = "NAME" }` |
 | `preview` | Whether a push carries the start of the message, up to 150 characters |
 
-It also needs `curl` with HTTP/2 on the host. Restart the worker after changing credentials.
+It also needs `curl` with HTTP/2 on the host. A change to the table applies when you save the config.
 
 :::caution
 An APNs key only pushes to apps signed by its own team. A build you sign yourself works with your key. The TestFlight build is signed by its publisher, so a key of yours cannot push to it. With the TestFlight build, use [ntfy](/using/notifications/#ntfy) for alerts on the phone, or build the app yourself.
 :::
 
-### What pushes
-
-A turn's final reply, a question, an approval, an alert or timer that rings, and the pictures, audio, and video an agent sends. In-between responses never push. A muted chat pushes only its agent's alerts. Reading a chat on any device, or answering its question, removes its notifications on the iPhone and updates the badge.
-
-### In the app
-
-Settings → Notifications:
-
-| Row | Does |
-| --- | --- |
-| **Enable Notifications** | Asks iOS for permission. **Enable in Settings** shows when iOS has it denied. |
-| **Alert Sounds** | An agent's alert plays aloud while the app is open, even with the ring switch on silent |
-| **Live Activities** | The status activity on the lock screen and in the Dynamic Island, on this iPhone |
+What pushes, and the app's notification settings: [Notifications](/using/notifications/).
 
 ## Live Activities
 
-With `[plugins.app.apns]` set up for your build, the lock screen shows how many agents need you, a row per busy project, the question waiting longest, and how much usage is left. An agent can show its own with `vendetta live`. See [Following an agent's progress](/using/progress/#on-the-lock-screen).
-
-Settings → Notifications → Live Activities turns the status activity off on that iPhone, shows whether iOS allows Live Activities, and says whether the iPhone has registered.
+With `[plugins.app.apns]` set up for your build, the lock screen shows the agents that need you and their projects. Settings → Notifications → Live Activities turns it off on that iPhone and says whether the iPhone has registered. See [Following an agent's progress](/using/progress/#on-the-lock-screen).
 
 ## Share sheet
 

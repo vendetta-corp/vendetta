@@ -1,10 +1,5 @@
 // The addresses every page and script uses. Change them here only.
 
-/** The product's repository. The org isn't decided (CONTRACT.md). */
-export const REPO = "https://github.com/vendetta-sh/vendetta";
-/** Branch that "Edit this page" and links to unpublished files point at. */
-export const REPO_BRANCH = "main";
-
 export const SITE_URL = "https://vendetta.sh";
 export const DOCS_URL = "https://docs.vendetta.sh";
 export const INSTALL_URL = `${SITE_URL}/install`;
@@ -18,4 +13,4 @@ export const MEDIA_DIR = /^https?:\/\//.test(mediaBase) ? undefined : mediaBase;
 export const MEDIA_BASE = MEDIA_DIR === undefined ? mediaBase.replace(/\/$/, "") : "";
 
 /** Shown beside "Docs" in the header. */
-export const DOCS_VERSION = "0.9";
+export const DOCS_VERSION = "0.1.0";

@@ -1,7 +1,6 @@
 ---
 title: "Webhooks"
 description: "A webhook runs one of your schedules when a service calls its URL: a deploy that finished, a pull request, a form."
-editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/webhooks.md"
 lastUpdated: 2026-12-06
 lead: false
 ---

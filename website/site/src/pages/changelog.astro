@@ -1,16 +1,16 @@
 ---
 import Text from "../layouts/Text.astro";
-import { GITHUB_URL } from "../lib/site";
+import { docs } from "../lib/site";
 import { releases } from "../data/changelog";
 ---
 <Text
   title="Changelog: Vendetta"
   description="What changed in Vendetta, newest first."
   h1="Changes"
-  lead="What changed, newest first. There are no version numbers yet, so each entry is a day."
+  lead="What changed, newest first, by day. All of it is in version 0.1.0."
 >
   {releases.length === 0 && (
-    <p class="none">Nothing is listed yet. Every change is in <a class="link" href={`${GITHUB_URL}/commits/main`}>the commit history</a>.</p>
+    <p class="none">Nothing is listed yet. <a class="link" href={docs("reference/changelog")}>The docs' changelog</a> lists what each version contains.</p>
   )}
   {releases.map((release) => (
     <section>

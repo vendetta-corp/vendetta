@@ -1,7 +1,7 @@
 # Terminal protocol
 
 A terminal plugin gives Vendetta a terminal or multiplexer. This page is the wire contract it
-serves, so one can be written in any language. [Writing a terminal plugin](plugins.md#writing-a-terminal-plugin)
+serves, so one can be written in any language. [Writing a terminal plugin](plugin-authoring.md#writing-a-terminal-plugin)
 covers the plugin side: naming, config, and keys.
 
 ## Socket

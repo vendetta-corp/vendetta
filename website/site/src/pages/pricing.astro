@@ -1,7 +1,7 @@
 ---
 import Base from "../layouts/Base.astro";
 import Waitlist from "../components/Waitlist.astro";
-import { CONTACT_EMAIL, GITHUB_URL } from "../lib/site";
+import { CONTACT_EMAIL } from "../lib/site";
 ---
 <Base
   title="Pricing: Vendetta is free, and you run it"
@@ -36,7 +36,7 @@ import { CONTACT_EMAIL, GITHUB_URL } from "../lib/site";
           <div class="act">
             {CONTACT_EMAIL
               ? <a class="btn secondary" href={`mailto:${CONTACT_EMAIL}`}>Write to {CONTACT_EMAIL}</a>
-              : <a class="btn secondary" href={`${GITHUB_URL}/issues`}>Ask in a GitHub issue</a>}
+              : <span class="what">Contact coming soon</span>}
           </div>
         </div>
       </div>

@@ -16,6 +16,10 @@ const outbound: [string, string, string][] = [
   ["GitHub", "Requests to GitHub with your own token: your repositories, and git.", "<code>[plugins.github]</code>, then connecting in Settings"],
   ["A password manager plugin", "Reads and saves in the vaults you gave it, for the commands and plugins you allowed.", "<code>[plugins.proton-pass]</code>"],
   ["Forges", "Requests to the hosts you list with your token: your projects' issues and pull requests.", "<code>[plugins.forges]</code> and its <code>hosts</code>"],
+  ["Claude and git proxies", "Model requests and git from your sandboxes, with your login added on your computer, never copied in.", "<code>[plugins.claude-proxy]</code>, <code>[plugins.git-proxy]</code>"],
+  ["A coordinator", "Prompts, replies, and what the apps show, between your computers over TLS.", "<code>vendetta coordinator join</code>"],
+  ["Your container registry", "A pull of the sandbox image.", "Sandboxes, unless <code>[sandboxes] registry = \"\"</code>"],
+  ["Your tailnet names", "A check every 30 seconds that each name answers.", "<code>[plugins.tailscale]</code>"],
   ["The app port", "Nothing by itself. Paired devices connect in to it over the network you publish it on.", "Publishing the port, for example on your tailnet"],
   ["Webhooks", "Nothing. Services you choose call in, with signed requests.", "<code>[plugins.webhooks]</code>"],
 ];
@@ -63,7 +67,7 @@ const outbound: [string, string, string][] = [
   </div>
 
   <h2>Pairing and revoking</h2>
-  <p>Each phone and each browser is paired once. A pairing code works once, within 10 minutes, and every connection after that needs the device's token. Messages and media stay in memory on your computer, and each device keeps its own history.</p>
+  <p>Each phone and each browser is paired once. A pairing code works once, within 10 minutes, and every connection after that needs the device's token. Chats are read from each agent's own transcript, media agents send are kept in your state folder, and each device keeps its own history.</p>
   <Code lang="sh" code={`vendetta app pair        # a new code\nvendetta app devices     # list paired devices\nvendetta app revoke ID   # disconnect one`} />
 
   <h2>What a person you add can reach</h2>
