@@ -24,7 +24,9 @@ Rules for people under the admin's account (`src/people/person.rs`, `src/people/
 - `src/people/remote_services.rs`: `service_call` `at`: a host into its sandboxes (`sandbox-report`'s
   channel, `reporter` only) and the admin into a person's worker (their link, `person.admin` only),
   as the far worker on behalf of `host` or `admin`, for methods declaring that `remote`. Never
-  sideways, written once; a link's end after the write is `service_uncertain`.
+  sideways, written once; a link's end after the write is `service_uncertain`. A link still settling
+  (`Link::settle`: state not read yet, or no hello) is waited for within half the deadline: a
+  worker's start never reads a running sandbox as never finished.
 - `src/people/shared_services.rs`: services for people: the admin's worker serves the service methods
   its plugins declare for people (`people`) over the link to people the resolver gives Voice,
   bounding each person's calls by the declaration and calling on their behalf
