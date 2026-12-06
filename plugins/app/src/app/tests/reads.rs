@@ -325,3 +325,54 @@ fn a_worker_passes_its_reads_on_and_the_coordinators_app_reads_its_chats_up_to_t
     app.send(&same, &rendered(json!({"text":"later"}))).unwrap();
     assert_eq!(coordinator.lock().unread(), 2);
 }
+
+#[test]
+fn a_chat_deleted_on_a_worker_reads_up_to_its_last_message_on_the_coordinators_app() {
+    // Deleted on the worker with two messages never read: let go, not left unread.
+    let (_worker_directory, worker, mut worker_app) = hub();
+    let chat = topic(&mut worker_app);
+    let read = worker_app
+        .send_tracked(&chat, &rendered(json!({"text":"read"})))
+        .unwrap();
+    worker_app
+        .send(&chat, &rendered(json!({"text":"one"})))
+        .unwrap();
+    let last = worker_app
+        .send_tracked(&chat, &rendered(json!({"text":"two"})))
+        .unwrap();
+    let id = chat.thread.clone().unwrap();
+    worker.lock().set_worker_id(Some("w1".into()));
+    worker
+        .lock()
+        .persisted
+        .topics
+        .get_mut(&id)
+        .unwrap()
+        .fleet_key = Some("K".into());
+    worker
+        .lock()
+        .mark_reads(&[(Some(id), read.parse().unwrap())])
+        .unwrap();
+    worker_app.delete_topic(&chat).unwrap();
+    assert_eq!(worker.lock().unread(), 0);
+    let reads = worker.lock().fleet_reads().unwrap();
+    assert_eq!(reads.get("K"), Some(&last.parse().unwrap()));
+
+    // The coordinator's app keeps that chat: none of it counts there either.
+    let (_directory, coordinator, mut app) = hub();
+    let same = topic(&mut app);
+    for text in ["read", "one", "two"] {
+        app.send(&same, &rendered(json!({ "text": text }))).unwrap();
+    }
+    let same_id = same.thread.clone().unwrap();
+    coordinator
+        .lock()
+        .persisted
+        .topics
+        .get_mut(&same_id)
+        .unwrap()
+        .fleet_key = Some("K".into());
+    assert_eq!(coordinator.lock().unread(), 3);
+    coordinator.lock().take_fleet_reads(&reads).unwrap();
+    assert_eq!(coordinator.lock().unread(), 0);
+}
