@@ -1826,7 +1826,11 @@ fn serve_connection(
                     })
                 })(),
                 "activity" => (|| -> Result<Value> {
-                    supervised("activity")?;
+                    // Inside a sandbox, its host's link reads it too, to route
+                    // its agents' turns, questions, and exits there.
+                    if !reporter {
+                        supervised("activity")?;
+                    }
                     let read: vendetta_protocol::rpc::activity::ActivityRead =
                         serde_json::from_value(params)?;
                     Ok(serde_json::to_value(

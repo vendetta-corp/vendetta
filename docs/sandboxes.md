@@ -388,8 +388,9 @@ Claude proxy socket: never another's, a worker's socket, or your files.
 
 ## What differs from local agents
 
-- **Teams stay on one side.** A manager inside a sandbox leads members in that sandbox. A
-  host manager cannot have sandbox members, nor the other way.
+- **Teams.** A host agent's agents in a sandbox join its team, muted, as on the host: their
+  finished turns, questions, and errors reach it. A manager inside a sandbox leads only
+  members in that sandbox.
 - No Master, no session profiles, and only providers the image has (Claude).
 - A [project file](project-file.md#sandbox-projects) in the clone runs its agents and
   teams in the sandbox, trusted from the host.
