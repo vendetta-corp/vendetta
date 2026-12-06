@@ -275,11 +275,13 @@ mod tests {
         let text = keys(&config, &["/bin/vendetta".into()]).unwrap();
         assert!(text.contains(" alt+x kitten "), "{text}");
         assert!(
-            text.contains(" route alt+x chooser overlay /bin/vendetta tui\n"),
+            text.contains(" route alt+x chooser overlay /bin/vendetta tui --picker\n"),
             "{text}"
         );
         assert!(
-            text.contains(" route alt+d history overlay /bin/vendetta tui --focus history\n"),
+            text.contains(
+                " route alt+d history overlay /bin/vendetta tui --focus history --picker\n"
+            ),
             "{text}"
         );
         assert!(

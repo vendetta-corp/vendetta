@@ -36,7 +36,7 @@ watch and `page_state`; `ios/scripts/isim-apps.sh` drives them in isim.
 
 App transport, media, jobs, sandbox, resume, and mute changes also run their integration
 tests: [Apps: transport tests](apps-transport-tests.md).
-The Mac runner runs `cargo test`, every test in one process: a test's switch (a stand-in
+On a Mac, `cargo test` runs every test in one process: a test's switch (a stand-in
 converter, a polled folder) is its thread's or its fixture's, never the process's, and a test
 that waits on frames runs under a whole-test limit (`page_state.rs`'s `limited`).
 

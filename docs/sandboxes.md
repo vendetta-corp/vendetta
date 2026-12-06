@@ -163,7 +163,7 @@ vendetta sandbox detach groceries          # forget it here; it keeps running th
 | `[hosts.NAME]` | none | An [SSH host](#on-another-host): `ssh`, `runtime`, `runtime_path`, `ssh_config`, and `tags`, its sandboxes' tags; `vendetta = true` (and `vendetta_path`) for one whose own Vendetta's sandboxes are [attached to](#attach-to-another-vendettas-sandbox). |
 | `[worker] tags` | `[]` | This host's tags, as a place agents run. |
 | `[sandboxes] image` | `"vendetta-sandbox"` | Local image name; builds are tagged with the Vendetta version, pulls with the commit. |
-| `[sandboxes] registry` | your registry | Where CI publishes the image as `:latest`. `""` builds it locally. |
+| `[sandboxes] registry` | `ghcr.io/vendetta-corp/vendetta-sandbox` | Where CI publishes the image as `:latest`. `""` builds it locally. |
 | `[sandboxes] cpus`, `pids` | unlimited | Each sandbox's CPUs and processes. |
 | `[sandboxes] max_projects` | unlimited | The most sandbox projects. |
 | `[sandboxes] memory` | `"2g"` | Each sandbox's memory limit. A sandbox is never unlimited. Each idle Claude takes about 200 MiB. |

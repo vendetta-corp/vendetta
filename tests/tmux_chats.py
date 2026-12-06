@@ -617,7 +617,7 @@ def main():
                           '[tui.keys.chat]\nhalfPageUp = ["Ctrl+u"]\nhalfPageDown = ["Ctrl+d"]\n'
                           'bottom = ["End", "G"]\n'
                           # A permanent chooser: the agent's chat in the preview, open after a jump.
-                          '[tui.profiles.chats]\nexit_on_jump = false\npreview.show = "chat"\n'
+                          '[tui.profiles.chats]\nexit_on_jump = false\nenter = "pane"\npreview.show = "chat"\n'
                           'keys.preview_enter = ["Alt+e"]\n')
         env['VENDETTA_CONFIG'] = str(config)
         # Said in the worker's log, for a slow live step to show where its time went.

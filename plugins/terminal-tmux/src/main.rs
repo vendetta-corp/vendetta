@@ -414,7 +414,7 @@ mod tests {
         .unwrap();
         assert!(
             spaced
-                .contains("-- \"/tmp/a b/vendetta\" \"--config\" \"/tmp/c.toml\" \"tui\" --socket"),
+                .contains("-- \"/tmp/a b/vendetta\" \"--config\" \"/tmp/c.toml\" \"tui\" \"--picker\" --socket"),
             "{spaced}"
         );
     }
@@ -425,9 +425,9 @@ mod tests {
         for binding in [
             "bind-key -n M-s run-shell -C 'display-popup",
             "bind-key -n M-d ",
-            "\"tui\" \"--focus\" \"history\" --socket",
+            "\"tui\" \"--focus\" \"history\" \"--picker\" --socket",
             "bind-key -n M-w ",
-            "\"tui\" \"--overview\" --socket",
+            "\"tui\" \"--overview\" \"--picker\" --socket",
             "bind-key -n M-A run-shell -b",
             "master-focus",
             "bind-key -n M-D run-shell -b",
@@ -439,7 +439,7 @@ mod tests {
             assert!(text.contains(binding), "{binding} missing from:\n{text}");
         }
         assert!(
-            text.contains("-- \"/home/me/.local/bin/vendetta\" \"tui\" --socket"),
+            text.contains("-- \"/home/me/.local/bin/vendetta\" \"tui\" \"--picker\" --socket"),
             "{text}"
         );
         assert!(

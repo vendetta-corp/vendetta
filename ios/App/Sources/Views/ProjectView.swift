@@ -1,8 +1,7 @@
 import VendettaKit
 import SwiftUI
 
-/// One project with all of its agents: live chats, by checkout or worktree
-/// when they run in more than one, exited chats, and exited conversations to
+/// One project with all of its agents: live chats, exited chats, and exited conversations to
 /// resume, plus its tasks, schedules, pin, and settings. Its managers' teams
 /// show beneath them, members from other projects included.
 struct ProjectView: View {
@@ -57,13 +56,13 @@ struct ProjectView: View {
             ForEach(files) { ProjectFileSection(file: $0) }
                 .listRowBackground(Color.clear)
             Group {
-                // Each checkout or worktree its own section, once there is more than one.
-                ForEach(CheckoutGroup.of(live)) { checkout in
+                // Its live chats in one section, whatever checkout or worktree each runs in.
+                if !live.isEmpty {
                     Section {
-                        ForEach(checkout.rows) { team($0) }
+                        ForEach(live) { team($0) }
                     } header: {
-                        label(checkout.title ?? "Agents", rows: checkout.rows, counts: true, branch: checkout.title != nil)
-                            .accessibilityIdentifier("project-checkout-\(checkout.name ?? "all")")
+                        label("Agents", rows: live, counts: true)
+                            .accessibilityIdentifier("project-agents")
                     }
                 }
                 if !exited.isEmpty {
@@ -288,14 +287,14 @@ struct ProjectView: View {
     }
 
     /// A quiet section label: the section's name, its agents by state, and how many.
-    private func label(_ title: String, rows: [TreeRow], counts: Bool = false, branch: Bool = false) -> some View {
+    private func label(_ title: String, rows: [TreeRow], counts: Bool = false) -> some View {
         let agents = rows.flatMap { [$0.topic] + $0.members }.once
         let byState = counts
             ? AgentState.allCases.filter { $0 != .exited }.map { state in
                 StateCount(state: state, count: agents.filter { $0.state == state }.count)
             }
             : []
-        return SectionLabel(title: title, counts: byState, branch: branch) {
+        return SectionLabel(title: title, counts: byState) {
             Text("\(agents.count)").font(Quiet.Fonts.count).monospacedDigit().foregroundStyle(Quiet.muted)
         }
         .modifier(QuietHeader())

@@ -1,5 +1,4 @@
 // Where a project's agent starts (its places), and its chats by checkout, as iOS words and groups them.
-import type { TreeRow } from "./chatState";
 import type { ProjectSession } from "./support";
 import type * as Wire from "./wire";
 
@@ -131,44 +130,3 @@ export function rowWhere(checkout: Wire.TopicCheckout | undefined): { head: stri
   return { head: cwd.slice(0, cut), last: cwd.slice(cut), ...(checkout.branch ? { branch: checkout.branch } : {}) };
 }
 
-/** A project's chats in one checkout or worktree, as its list groups them. */
-export interface CheckoutGroup {
-  /** Its place and path; empty for chats that name none. */
-  id: string;
-  /**
-   * Its heading: its branch, or with none its folder, the folder after a branch another group has
-   * too, and its place away from this host; none when the project shows one group.
-   */
-  title?: string;
-  rows: TreeRow[];
-}
-
-/**
- * `rows` (a list's flat rows, each team's members after their head) by their
- * head's checkout, each group where its first head is. All in one checkout,
- * or none naming one, is a single group with no heading.
- */
-export function checkoutGroups(rows: readonly TreeRow[]): CheckoutGroup[] {
-  const groups: (CheckoutGroup & { name: string; branch?: string; place?: string })[] = [];
-  let current: (typeof groups)[number] | undefined;
-  for (const row of rows) {
-    if (row.depth === 0 || !current) {
-      const checkout = row.topic.checkout;
-      const id = checkout ? `${checkout.place}\u0000${checkout.path}` : "";
-      current = groups.find((g) => g.id === id);
-      if (!current) {
-        current = { id, name: checkout?.name ?? "Other", branch: checkout?.branch || undefined, place: checkout && checkout.place !== HOST ? checkout.place : undefined, rows: [] };
-        groups.push(current);
-      }
-      // A later chat may know the branch its first did not.
-      current.branch ??= row.topic.checkout?.branch || undefined;
-    }
-    current.rows.push(row);
-  }
-  if (groups.length <= 1) return groups.map((g) => ({ id: g.id, rows: g.rows }));
-  const shared = (branch: string) => groups.filter((g) => g.branch === branch).length > 1;
-  return groups.map((g) => {
-    const name = g.branch ? (shared(g.branch) ? `${g.branch} · ${g.name}` : g.branch) : g.name;
-    return { id: g.id, title: g.place ? `${name} · ${g.place}` : name, rows: g.rows };
-  });
-}
