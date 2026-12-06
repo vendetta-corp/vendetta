@@ -85,6 +85,8 @@ bounded 120 xcrun simctl boot "$UDID" 2>/dev/null || true
 bounded 300 xcrun simctl bootstatus "$UDID" -b > /dev/null 2>&1 || true
 
 step "xcodebuild test"
+# Crash reports newer than this are the run's (collected after the attachments).
+touch "$OUT/.tests-started"
 FORMAT=cat
 command -v xcbeautify > /dev/null && FORMAT="xcbeautify --disable-colored-output"
 bounded 2400 xcodebuild test -project Vendetta.xcodeproj -scheme Vendetta \
@@ -109,6 +111,33 @@ xcrun xcresulttool export attachments --path "$OUT/tests.xcresult" --output-path
 find "$OUT/screens" -type f ! -iname '*.png' ! -iname '*.jpg' ! -iname '*.jpeg' -delete
 find "$OUT/screens" -type f \( -iname '*.png' -o -iname '*.jpg' \) -exec sips -Z 1000 {} > /dev/null 2>&1 \;
 echo "screens: $(find "$OUT/screens" -type f | wc -l | tr -d ' ') files, $(du -sh "$OUT/screens" | cut -f1)" | tee -a "$OUT/summary.txt"
+
+step "crash reports"
+# A test host that dies mid-run (xcodebuild: "Restarting after unexpected exit, crash, or
+# test timeout") leaves its stack only here: the simulator's apps report to the Mac's folder.
+mkdir -p "$OUT/crashes"
+find "$HOME/Library/Logs/DiagnosticReports" -maxdepth 2 -type f \( -name 'Vendetta*.ips' -o -name 'xctest*.ips' -o -name 'VendettaUITests*.ips' \) \
+  -newer "$OUT/.tests-started" -exec cp {} "$OUT/crashes/" \; 2>/dev/null || true
+echo "crash reports: $(find "$OUT/crashes" -type f | wc -l | tr -d ' ')" | tee -a "$OUT/summary.txt"
+for report in "$OUT"/crashes/*.ips; do
+  [ -f "$report" ] || continue
+  echo "== $(basename "$report")"
+  # The frames of the thread that crashed, and the exception, for the step log.
+  /usr/bin/python3 - "$report" <<'PY' 2>/dev/null | head -60
+import json, sys
+text = open(sys.argv[1]).read()
+head, _, body = text.partition("\n")
+report = json.loads(body)
+print(report.get("exception"), report.get("termination", {}).get("indicator"))
+images = report.get("usedImages", [])
+for thread in report.get("threads", []):
+    if not thread.get("triggered"):
+        continue
+    for frame in thread.get("frames", [])[:40]:
+        image = images[frame["imageIndex"]].get("name", "?") if frame.get("imageIndex", -1) < len(images) else "?"
+        print(f"  {image} {frame.get('symbol', hex(frame.get('imageOffset', 0)))} {frame.get('sourceFile', '')}:{frame.get('sourceLine', '')}")
+PY
+done
 
 step "dark mode screenshots"
 APP=$(find "$PWD/DerivedData" -path '*Debug-iphonesimulator/Vendetta.app' -maxdepth 6 | head -1)
