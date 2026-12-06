@@ -78,14 +78,13 @@ On Linux (x86_64, arm64) or a Mac with Apple silicon:
 
 ```sh
 curl -fsSL https://vendetta.sh/install.sh | bash
-vendetta notify start   # the worker everything talks to
-vendetta tui            # the chooser
+vendetta tui   # the chooser
 ```
 
 It downloads the latest release and asks which plugins you want (the app, Telegram,
 voice, and your terminal are picked), puts the binaries in `~/.local/bin`, with `vt` as a
 short name for `vendetta`, and hooks up each agent program it finds without touching your
-other settings. Restart agents that were already running. Add a plugin later with
+other settings, then starts the worker everything talks to. Restart agents that were already running. Add a plugin later with
 `vendetta plugin install NAME`. To build from source instead, clone this repository and
 run `bash install.sh` ([what it needs](https://docs.vendetta.sh/start/install/#from-source)).
 

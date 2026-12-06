@@ -15,7 +15,6 @@ export const docs = (slug: string) => `${DOCS_URL}/${slug}/`;
 export const INSTALL_SCRIPT = "curl -fsSL https://vendetta.sh/install.sh | bash";
 
 export const INSTALL_COMMANDS = `${INSTALL_SCRIPT}
-vendetta notify start
 vendetta tui`;
 
 export const nav = [
