@@ -1993,11 +1993,22 @@ fn starting(
     unknown: anyhow::Error,
     plugins: Option<&vendetta_plugins::Plugins>,
 ) -> anyhow::Error {
+    starting_where(service, unknown, plugins, |binary| binary.exists())
+}
+
+/// [`starting`], with `exists` saying whether a plugin's binary is installed.
+fn starting_where(
+    service: &str,
+    unknown: anyhow::Error,
+    plugins: Option<&vendetta_plugins::Plugins>,
+    exists: impl Fn(&std::path::Path) -> bool,
+) -> anyhow::Error {
     let starting = unknown
         .to_string()
         .starts_with("service_unknown: no service")
         && plugins.is_some_and(|plugins| {
-            vendetta_plugins::enabled_plugins(plugins).any(|(name, _)| name == service)
+            vendetta_plugins::enabled_plugins_where(plugins, &exists)
+                .any(|(name, _)| name == service)
         });
     if starting {
         anyhow::anyhow!("service_starting: {service}'s plugin is starting")
