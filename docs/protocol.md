@@ -2167,6 +2167,18 @@ ntfy send no push and no Live Activity, but for those subscriptions: the coordin
 do, for every worker. Unlinked,
 it pushes its own again.
 
+A linked worker also passes on its app's read markers, so a device reading on the worker
+leaves nothing unread on the coordinator's app, whose pushes set the badge. Its app writes
+each chat's marker by `fleet_key` to `app-reads.json` beside its chats whenever they
+change; the worker sends them whole, at link and on every change, as
+`{"reads": {"reads": {FLEET_KEY: MARKER, ...}}}`. A marker is an app message ID, which
+follows the clock, so it names a moment on any endpoint. The coordinator merges them into
+`app-fleet-reads.json` beside its app's chats, keeping each key's newest; its app reads
+each chat with that `fleet_key` up to the marker and what landed there within 2 s after
+(its copy of a message lands after the worker's), never past its newest message, and only
+a chat that has something unread there. A read missed on one link goes again with the next
+change or link, whole.
+
 ### The coordinator's proxies
 
 `coordinator.toml`'s `[plugins.claude-proxy]` and `[plugins.git-proxy]` run on the

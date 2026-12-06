@@ -484,6 +484,7 @@ fn linked(
     let check = vendetta_protocol::timer("COORDINATOR_POLL", Duration::from_secs(2));
     let mut checked = Instant::now();
     let mut devices_told = None;
+    let mut reads_told = None;
     let fd = std::os::fd::AsRawFd::as_raw_fd(tcp(&socket)?);
     let result = crate::coordinator::link::drive(
         &mut socket,
@@ -577,6 +578,16 @@ fn linked(
                     link.send(&Line::Other(Own::Paired { devices, web_push }))?;
                 }
                 devices_told = now;
+            }
+            // Its app's read markers, whole, whenever they change: the
+            // coordinator's app reads its chats up to them. A new link sends them again.
+            let own_reads = vendetta_protocol::notifications_directory()
+                .join(vendetta_protocol::app_reads::OWN);
+            let now = vendetta_protocol::app_reads::stamp(&own_reads);
+            if now.is_some() && now != reads_told {
+                let reads = vendetta_protocol::app_reads::read(&own_reads);
+                link.send(&Line::Other(Own::Reads { reads }))?;
+                reads_told = now;
             }
             if checked.elapsed() >= check {
                 checked = Instant::now();
