@@ -27,7 +27,8 @@ main() {
     local data="${XDG_DATA_HOME:-$HOME/.local/share}/vendetta" staging kit want have
     mkdir -p -- "$data"
     staging="$(mktemp -d "$data/kit.tmp.XXXXXXXX")"
-    trap 'rm -rf -- "$staging"' EXIT
+    # Expanded now: at exit, main's locals are gone.
+    trap "rm -rf -- $(printf %q "$staging")" EXIT
     printf 'Vendetta %s\n' "$tag"
     curl -fsSL --retry 3 -o "$staging/SHA256SUMS" "$url/SHA256SUMS"
     curl -fsSL --retry 3 -o "$staging/kit.tar.gz" "$url/vendetta-kit.tar.gz"
