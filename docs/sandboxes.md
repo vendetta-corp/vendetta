@@ -75,7 +75,7 @@ A project file's `on` can ask for a sandbox by name or tag.
 
 A project's sandbox can run on an **SSH host**: another host whose Docker or Podman you
 reach over SSH. It needs no Vendetta: your worker drives it through the `provision-ssh`
-[provisioner](plugins.md#writing-a-provisioner), and its agents show beside this
+[provisioner](plugin-authoring.md#writing-a-provisioner), and its agents show beside this
 host's. For a host that runs Vendetta and agents of its own, link it with a
 [coordinator](coordinator.md), or [attach](#attach-to-another-vendettas-sandbox) to one
 of its sandboxes. Name each host once, then add projects to it:
@@ -157,7 +157,7 @@ vendetta sandbox detach groceries          # forget it here; it keeps running th
 
 | Key | Default | Meaning |
 |---|---|---|
-| `[sandboxes] runtime` | `"docker"` | New projects' runtime: `docker` (rootful), `podman` (rootless), `vm`, or `microvm` ([VMs](#in-a-vm)), the [provisioner](plugins.md#writing-a-provisioner) `vendetta-provision-NAME` that makes sandboxes; `none` runs none (a [micro VM host](hosts.md)'s). A project keeps the one it was added with. |
+| `[sandboxes] runtime` | `"docker"` | New projects' runtime: `docker` (rootful), `podman` (rootless), `vm`, or `microvm` ([VMs](#in-a-vm)), the [provisioner](plugin-authoring.md#writing-a-provisioner) `vendetta-provision-NAME` that makes sandboxes; `none` runs none (a [micro VM host](hosts.md)'s). A project keeps the one it was added with. |
 | `[vms]` | | Both VM kinds' folder, disk budget, and default sizes: [The VM folder](hosts.md#the-vm-folder). |
 | `[sandboxes] runtime_path` | found on `PATH` | The runtime's CLI, which the provisioner runs. |
 | `[hosts.NAME]` | none | An [SSH host](#on-another-host): `ssh`, `runtime`, `runtime_path`, `ssh_config`, and `tags`, its sandboxes' tags; `vendetta = true` (and `vendetta_path`) for one whose own Vendetta's sandboxes are [attached to](#attach-to-another-vendettas-sandbox). |

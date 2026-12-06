@@ -1,7 +1,7 @@
 ---
 title: "People"
 description: "A person is a Vendetta of their own on this host: their own worker, Master, schedules, address, and paired devices, running under your account."
-lastUpdated: 2026-12-04
+lastUpdated: 2026-12-06
 lead: false
 ---
 
@@ -15,8 +15,6 @@ only in their sandbox projects' sandboxes, in your rootless Podman, never on the
 their Vendetta; it never sees your agents, and yours never see theirs. Their workers are
 systemd user units, so people live on a Linux host; on macOS `vendetta people` refuses.
 
-Three things to know:
-
 - **A person** has one address and a pairing code. They open the address, enter the
   code, and they are in.
 - **A project** belongs to whoever made it and runs in a sandbox. Either of you can
@@ -26,6 +24,7 @@ Three things to know:
 
 ```sh
 vendetta people add ana             # their folder, workers, address, Master; then Connect
+                                    # --display-name "Ana" sets what people see them called
 vendetta people connect ana         # address, a new code, a QR, and an invite to send
 vendetta people list                # each person: status, address, what they have
 vendetta people rename ana "Ana"    # what people see them called
@@ -137,7 +136,7 @@ it returns once the tools plugin serves the change (up to 30 s), so an agent sta
   "Applies when PROJECT restarts". A project without Claude uses its own login
   (`vendetta sandbox login NAME`, or its terminal in the app). A consumer Claude
   subscription is for one person: serving another person's Claude from yours is account
-  sharing under Anthropic's terms. It is your call.
+  sharing under Anthropic's terms.
 - **Git**, **Voice**, skills, and passwords apply at once.
 - **MCP tools**: the row opens a picker of every tool, grouped by worker and server, with
   search and an All switch per server ([MCP gateway](/running/plugins/#skills-and-mcp-tools-you-share)).
@@ -193,7 +192,7 @@ your proxy. They can read every repo your login can and, unless a host has
 ## Removing someone
 
 `remove` lists what goes and asks you to type the name (`--confirm NAME` without a
-terminal): their tailnet port, each project's sandbox and volumes, their workers, their
+terminal; `--plan` prints the list as JSON and removes nothing): their tailnet port, each project's sandbox and volumes, their workers, their
 Sharing list, and their folder with their conversations, chats, paired devices, and
 clones. `--keep-state` keeps the folder as `people/.removed/NAME-DATE`, with each
 project's volumes exported beside it (`NAME-DATE.volumes/*.tar`).
@@ -214,7 +213,7 @@ shows its plan first, and goes only while nothing in it changed.
 A paired device of yours can add and remove people and change what they have. Revoke a
 lost device at once: `vendetta app devices`, then `vendetta app revoke ID`.
 
-People see each other's names only. You also see each person's projects and their state,
+People see each other's names only; yours is `[instances] display_name` in your config, your login name by default. You also see each person's projects and their state,
 and can start, stop, fetch, recreate, and remove them, and make new ones in their folder:
 their Vendetta does it. You never see their chats unless they share one.
 

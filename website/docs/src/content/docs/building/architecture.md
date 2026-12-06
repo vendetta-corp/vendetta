@@ -78,7 +78,7 @@ A terminal plugin also serves a socket of its own:
 $XDG_RUNTIME_DIR/vendetta/terminals/<control socket's name>-NAME.sock
 ```
 
-The worker and the chooser both connect to terminal sockets. The worker launches and types through them; the chooser draws the pane tree and navigates. Terminals are optional: agents in a plain terminal are still listed, and the worker reaches them through their provider's own channel and signals. [Terminal protocol](/running/terminal-protocol/) is the wire contract.
+The worker and the chooser both connect to terminal sockets. The worker launches and types through them; the chooser draws the pane tree and navigates. Terminals are optional: agents in a plain terminal are still listed, and the worker reaches them through their provider's own channel and signals. [Terminal protocol](/building/terminal-protocol/) is the wire contract.
 
 ## Plugins
 

@@ -1,7 +1,7 @@
 ---
 title: "Coordinator"
 description: "A coordinator links your workers: one per host, each running its own agents."
-lastUpdated: 2026-12-04
+lastUpdated: 2026-12-06
 lead: false
 ---
 
@@ -154,7 +154,7 @@ alone can invite it and remove it, and `vendetta host destroy` does both.
 
 A worker's link reads `linked`, `linking`, `unreachable`, or `off` (no coordinator) in
 `vendetta coordinator status` on that worker (`--json` for the whole
-`coordinator_status`), with its URL and id, the Master's worker, and the jobs it holds. A worker that stops answering for 30 seconds reads `unreachable`
+`coordinator_status`), with its URL and id, the Master's worker, and the leases it holds. A worker that stops answering for 30 seconds reads `unreachable`
 on the coordinator.
 
 ## Claude and git from the coordinator
@@ -409,7 +409,7 @@ vendetta coordinator rollout            # how the last rollout went
 
 A rollout needs every worker linked. The coordinator installs the release on itself
 first and restarts on it. Then every worker fetches it, installs it, and restarts its
-scheduler and worker on it ([Releases](/start/install/#releases) says how), all at once.
+scheduler and worker on it ([Releases](https://docs.vendetta.sh/running/upgrade/#releases) says how), all at once.
 A worker is healthy once it reports so and relinks as the new build. If any is not
 healthy within its time, every one goes back to what it ran: the coordinator first,
 then each worker that took the release. Agents keep running throughout. Once healthy,
@@ -441,7 +441,8 @@ hosts, put TLS in front of it, with the Tailscale plugin's `coordinator` target
 Workers then join with the `https://` URL.
 
 `coordinator.toml` takes `[coordinator]`, `[plugins.app]`, `[plugins.ntfy]`,
-`[plugins.claude-proxy]`, and `[plugins.git-proxy]`; any other section is refused.
+`[plugins.claude-proxy]`, `[plugins.git-proxy]`, and `[plugins.tools]`; any other section
+is refused.
 
 | Key | Default | |
 |---|---|---|
