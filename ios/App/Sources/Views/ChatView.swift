@@ -257,8 +257,20 @@ struct ChatView: View {
                 .padding(.vertical, 8)
                 .coordinateSpace(name: PullTracker.space)
             }
-            .chatAnchor()
+            .chatAnchor(keepingEnd: puller.keepsEnd)
             .id(listGeneration)
+            #if DEBUG
+                // UI tests read how many frames showed a following chat away from its end.
+                .overlay(alignment: .topLeading) {
+                    if VendettaApp.testing {
+                        TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+                            Text(puller.frames).font(.system(size: 2)).opacity(0.02)
+                                .accessibilityIdentifier("chat-frames")
+                        }
+                        .onAppear { puller.watchFrames() }
+                    }
+                }
+            #endif
             .background { Quiet.paper.ignoresSafeArea() }
             .environment(\.chatScroll, puller)
             .onAppear {
@@ -1407,7 +1419,17 @@ final class PullTracker {
     /// they scroll away from it or open a row that grows past it, and again
     /// once they scroll back or jump to it. Where the view happens to be does
     /// not decide it; SwiftUI places a chat short of its end as it settles.
-    @ObservationIgnored private(set) var following = true
+    @ObservationIgnored private(set) var following = true {
+        didSet { setKeepsEnd(following) }
+    }
+    /// SwiftUI keeps the end of a chat that follows in the very layout that changes its
+    /// size, as rows grow in above on open: the tracker's own move comes a frame late,
+    /// showing rows far above for that frame (#244). Not while a row the reader opened grows.
+    private(set) var keepsEnd = true
+    private func setKeepsEnd(_ keeps: Bool) {
+        let keeps = keeps && Date.now >= heldUntil
+        if keepsEnd != keeps { keepsEnd = keeps }
+    }
     /// A scroll that ends within this of the end follows.
     static let pinned: CGFloat = 16
     /// A row the reader opens or closes grows in place, below what shows.
@@ -1582,6 +1604,10 @@ final class PullTracker {
     /// they follow the newest message after it only if it still shows.
     func holdPlace() {
         heldUntil = .now.addingTimeInterval(1)
+        setKeepsEnd(following)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.05) { [weak self] in
+            if let self { self.setKeepsEnd(self.following) }
+        }
     }
 
     /// Scrolled to something above the end on purpose, as a search match.
@@ -1851,6 +1877,89 @@ final class PullTracker {
         keepEnd()
     }
 
+    #if DEBUG
+        /// Frames committed, and frames shown at vsync, with a following chat at rest
+        /// more than a point from its end, once it had shown its end; and the most it was away.
+        @ObservationIgnored private var framesAway = (committed: 0, shown: 0)
+        @ObservationIgnored private var mostAway: CGFloat = 0
+        @ObservationIgnored private var showedEnd = false
+        /// Frames shown with rows before the end first showed, and how the
+        /// offset, end and content height moved over the first 3 s of shown frames.
+        @ObservationIgnored private var framesBefore = 0
+        @ObservationIgnored private var trail: [String] = []
+        @ObservationIgnored private var trailFrom: Date?
+        @ObservationIgnored private var trailLast = (offset: CGFloat.nan, height: CGFloat.nan)
+        @ObservationIgnored private var frameObserver: CFRunLoopObserver?
+        @ObservationIgnored private var frameLink: CADisplayLink?
+
+        var frames: String {
+            String(format: "away committed %d shown %d most %.1f before %d | ", framesAway.committed, framesAway.shown, mostAway, framesBefore)
+                + trail.joined(separator: " ")
+        }
+
+        /// Checks each frame as Core Animation commits it (after its commit observer,
+        /// order 2000000) and as the display shows it.
+        func watchFrames() {
+            guard frameObserver == nil else { return }
+            let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 2_100_000) {
+                [weak self] observer, _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return CFRunLoopObserverInvalidate(observer) }
+                    self.checkFrame(shown: false)
+                }
+            }
+            CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+            frameObserver = observer
+            let link = CADisplayLink(target: FrameTarget(self), selector: #selector(FrameTarget.tick(_:)))
+            link.add(to: .main, forMode: .common)
+            frameLink = link
+        }
+
+        private final class FrameTarget: NSObject {
+            weak var tracker: PullTracker?
+            init(_ tracker: PullTracker) { self.tracker = tracker }
+            @objc func tick(_ link: CADisplayLink) {
+                MainActor.assumeIsolated {
+                    guard let tracker else { return link.invalidate() }
+                    tracker.checkFrame(shown: true)
+                }
+            }
+        }
+
+        private func checkFrame(shown: Bool) {
+            guard let scroll = scrollView, holdsRows, following, !scroll.isDragging, !scroll.isDecelerating,
+                Date.now >= heldUntil, scroll.window != nil
+            else { return }
+            if let animating, Date.now < animating.until { return }
+            let end = Self.end(of: scroll)
+            guard end > -scroll.adjustedContentInset.top else { return }
+            let away = abs(end - scroll.contentOffset.y)
+            if shown { traceFrame(scroll, end: end) }
+            // A point off is rounding (a committed frame once read 1.0), not a jump: those
+            // showed rows a screen or more away (#244).
+            if shown, !showedEnd, away > 1 { framesBefore += 1 }
+            if away <= 1 {
+                showedEnd = true
+                return
+            }
+            guard showedEnd else { return }
+            if shown { framesAway.shown += 1 } else { framesAway.committed += 1 }
+            mostAway = max(mostAway, away)
+        }
+
+        private func traceFrame(_ scroll: UIScrollView, end: CGFloat) {
+            let now = Date.now
+            let from = trailFrom ?? now
+            trailFrom = from
+            let at = now.timeIntervalSince(from)
+            guard at < 3, trail.count < 60 else { return }
+            let offset = scroll.contentOffset.y, height = scroll.contentSize.height
+            guard offset != trailLast.offset || height != trailLast.height else { return }
+            trailLast = (offset, height)
+            trail.append(String(format: "%.0f:%.1f/%.1f/%.0f", at * 1000, offset, end, height))
+        }
+    #endif
+
     /// A blank chat checked once more after a while at rest.
     private func recheck() {
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.rest) { [weak self] in self?.settled() }
@@ -2012,11 +2121,13 @@ extension View {
             .onDisappear { tracker.removed(id) }
     }
 
-    /// Opens a chat at its newest message and keeps a short one at the bottom,
-    /// but never moves someone reading earlier messages as new ones arrive.
-    @ViewBuilder func chatAnchor() -> some View {
+    /// Opens a chat at its newest message and keeps a short one at the bottom, and one
+    /// following its newest message at its end as its size changes, but never moves
+    /// someone reading earlier messages as new ones arrive.
+    @ViewBuilder func chatAnchor(keepingEnd: Bool = false) -> some View {
         if #available(iOS 18, *) {
             defaultScrollAnchor(.bottom, for: .initialOffset).defaultScrollAnchor(.bottom, for: .alignment)
+                .defaultScrollAnchor(keepingEnd ? .bottom : nil, for: .sizeChanges)
         } else {
             defaultScrollAnchor(.bottom)
         }
