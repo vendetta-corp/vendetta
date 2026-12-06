@@ -598,7 +598,8 @@ extension MockSocket {
     /// The long chat's messages, oldest first: the owner's prompt, then a long Markdown
     /// reply, a minute apart, ending at the mock's base.
     static func longChatMessages() -> [JSON] {
-        (0..<longChat).map { n in
+        if longShape == "turns" { return longTurns() }
+        return (0..<longChat).map { n in
             let ts = base - Double(longChat - n) * 60_000
             let owner = n % 4 == 0
             return [
@@ -607,6 +608,66 @@ extension MockSocket {
                 "text": .string(owner ? "Implement issue \(n), then report what changed and what is left." : longReply(n)),
             ]
         }
+    }
+
+    /// The long chat's shape (`MUX_LONG_SHAPE`): "turns" makes its turns as a design
+    /// chat's are, five messages each: the owner's long voice note, the agent's tool rows,
+    /// two images it read, and its Markdown reply.
+    static let longShape = ProcessInfo.processInfo.environment["MUX_LONG_SHAPE"] ?? ""
+
+    static func longTurns() -> [JSON] {
+        let chart: JSON = ["id": "b-chart", "mime": "image/png", "size": 100, "width": 3000, "height": 2000]
+        let said = "Look at the hero again, the spacing under the headline feels off and the screenshots should sit closer to the copy. "
+        return (0..<longChat).map { n in
+            let ts = base - Double(longChat - n) * 60_000
+            var value: [String: JSON] = [
+                "id": .string(String(UInt64(ts) * 1000)), "topic": "t-long", "from": "agent", "ts": .number(ts),
+                "kind": "text", "format": "plain", "text": "",
+            ]
+            switch n % 5 {
+            case 0:
+                value["from"] = "owner"
+                value["kind"] = "voice"
+                value["transcript"] = .string("Issue \(n). " + String(repeating: said, count: 36))
+                value["blobs"] = [["id": .string("b-voice-\(n)"), "mime": "audio/mp4", "size": 240_000, "duration": 95]]
+                value["outcome"] = "accepted"
+            case 1:
+                value["format"] = "progress"
+                value["responses"] = [
+                    "I'll render the page and look at the hero first.\n\n⏺ Bash(python3 tools/shot.py --page landing)\n⏺ Write(site/hero.css)\n⏺ Bash(python3 tools/shot.py --page landing --width 390)",
+                    "Reading both screenshots.\n\n⏺ Read(/tmp/shots/landing-1440.png)\n⏺ Read(/tmp/shots/landing-390.png)",
+                ]
+            case 2, 3:
+                value["kind"] = "image"
+                value["blobs"] = [chart]
+            default:
+                value["format"] = "markdown"
+                value["text"] = .string(turnReply(n))
+            }
+            return .object(value)
+        }
+    }
+
+    /// A design reply: a heading, a paragraph, lists, a code block, and a closing note.
+    static func turnReply(_ n: Int) -> String {
+        let items = (0..<8).map { i in
+            "- **\(extraThings[(n + i) % extraThings.count]):** the gap under the headline is 48 px on desktop and 32 px on a phone; the screenshots now sit 24 px from the copy."
+        }
+        return """
+        ## Status \(n)
+
+        I compared the two renders against the brief. The hero reads better with the tighter spacing, \
+        and the screenshots no longer float away from the copy on narrow screens.
+
+        \(items.joined(separator: "\n"))
+
+        ```css
+        .hero h1 { margin-bottom: clamp(32px, 4vw, 48px); }
+        .hero .shots { margin-top: 24px; }
+        ```
+
+        > My team is empty; the next pass starts from branch `landing-\(n)`.
+        """
     }
 
     /// How many list items each of its replies has (`MUX_LONG_ITEMS`, 8); 0 makes them short.

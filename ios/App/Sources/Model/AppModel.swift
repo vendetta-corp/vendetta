@@ -337,7 +337,18 @@ final class AppModel {
         if case .topic = current { return true }
         return false
     }
-    var toast: Toast?
+    var toast: Toast? {
+        didSet {
+            #if DEBUG
+                if let toast { lastToast = toast.text }
+            #endif
+        }
+    }
+    #if DEBUG
+        /// The newest toast's text, kept after it goes, for UI tests: one shows 2.6 s, less
+        /// than a slow runner can take between a tap and its check.
+        var lastToast = ""
+    #endif
     /// Files shared to Vendetta from another app, waiting for a new chat to take them.
     var shared: [OutgoingAttachment]?
     /// The caption and project a share for a new chat came with, for the new chat screen.

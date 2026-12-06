@@ -16,6 +16,10 @@ final class VendettaUITests: XCTestCase {
         return app
     }
 
+    /// What the app showed at the first issue, printed once the test failed: XCTest also
+    /// records issues it then drops (an element gone between a query and reading it).
+    private var treeAtIssue: String?
+
     /// A failure prints what the app showed, as CI's ui-trees.txt collects it, and keeps the
     /// screen, which needs no element tree: a query that timed out reading one prints none.
     override func record(_ issue: XCTIssue) {
@@ -25,9 +29,17 @@ final class VendettaUITests: XCTestCase {
             screen.name = "failure-\(name)"
             screen.lifetime = .keepAlways
             issue.add(screen)
-            print("== UI tree at failure: \(name)\n\(app.debugDescription)\n== end of UI tree")
+            if treeAtIssue == nil { treeAtIssue = app.debugDescription }
         }
         super.record(issue)
+    }
+
+    override func tearDown() {
+        if let tree = treeAtIssue, testRun?.hasSucceeded == false {
+            print("== UI tree at failure: \(name)\n\(tree)\n== end of UI tree")
+        }
+        treeAtIssue = nil
+        super.tearDown()
     }
 
     /// Opens the screen's floating menu and taps one of its options.
@@ -353,7 +365,7 @@ final class VendettaUITests: XCTestCase {
         XCTAssertFalse(app.buttons["team-effort-opencode"].exists, "OpenCode takes no effort")
         effort.tap()
         app.buttons["max"].tap()
-        XCTAssertTrue(app.staticTexts["Release lead's Claude agents run on opus, max effort"].waitForExistence(timeout: 5))
+        XCTAssertTrue(toasted(app, "Release lead's Claude agents run on opus, max effort"))
         XCTAssertEqual(effort.value as? String, "max")
         screenshot(app, "team-choices")
         // A model the provider does not take is refused, and the old one stays.
@@ -490,10 +502,11 @@ final class VendettaUITests: XCTestCase {
     }
 
     /// The paired mock with a long chat of tall replies, `t-long` (`MUX_LONG_CHAT`), its newest "Status 59".
-    func launchLongChat() -> XCUIApplication {
+    func launchLongChat(shape: String = "") -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-UITestScenario", "paired"]
         app.launchEnvironment["MUX_LONG_CHAT"] = "60"
+        app.launchEnvironment["MUX_LONG_SHAPE"] = shape
         app.launch()
         launched = app
         return app
@@ -514,6 +527,46 @@ final class VendettaUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'My team is empty'"))
             .allElementsBoundByIndex.contains { $0.exists && $0.isHittable }, "\(step): the newest reply's end shows")
         XCTAssertFalse(element(app, "jump-to-latest").exists, "\(step): at the end, no jump button")
+    }
+
+    /// Whether the app showed `text` as its newest toast, though it may have gone already.
+    func toasted(_ app: XCUIApplication, _ text: String) -> Bool {
+        app.staticTexts.matching(identifier: "last-toast").matching(NSPredicate(format: "label == %@", text))
+            .firstMatch.waitForExistence(timeout: 5)
+    }
+
+    /// The chat's frame probe (`PullTracker.frames`): "away committed N shown M most X".
+    func framesAway(_ app: XCUIApplication) -> (committed: Int, shown: Int, label: String) {
+        let probe = app.staticTexts["chat-frames"]
+        XCTAssertTrue(probe.waitForExistence(timeout: 5), "the chat's frame probe")
+        let label = probe.label
+        let numbers = label.split(separator: " ").compactMap { Int($0) }
+        return (numbers.first ?? -1, numbers.dropFirst().first ?? -1, label)
+    }
+
+    /// Opened, the chat shows its final layout: no frame, committed or shown, has a
+    /// chat following its newest message anywhere but at its end once it got there,
+    /// while the rest of its first page lays out above.
+    func opensWithoutAJump(_ app: XCUIApplication, _ step: String) {
+        atNewest(app, step)
+        // The first page grows above from 450 ms after the chat shows.
+        Thread.sleep(forTimeInterval: 2.5)
+        let frames = framesAway(app)
+        XCTAssertEqual(frames.committed, 0, "\(step): \(frames.label)")
+        XCTAssertEqual(frames.shown, 0, "\(step): \(frames.label)")
+    }
+
+    /// A long chat of design turns (a voice note, tool rows, two images, a Markdown reply)
+    /// opens on its newest message and stays there, frame by frame, as the rest of its first
+    /// page lays out above it: for a frame the screen showed rows far above (#244).
+    func testALongChatOpensWithoutAJump() {
+        continueAfterFailure = true
+        let app = launchLongChat(shape: "turns")
+        openChat(app, "topic-t-long")
+        opensWithoutAJump(app, "opened")
+        back(app)
+        openChat(app, "topic-t-long")
+        opensWithoutAJump(app, "reopened")
     }
 
     /// On Apple's SwiftUI, a long chat of tall replies opens on its newest message, again after

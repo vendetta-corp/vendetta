@@ -399,6 +399,11 @@ struct ToastView: View {
 
     var body: some View {
         if overStack { toast.belowStatusBar() } else { toast }
+        #if DEBUG
+            if VendettaApp.testing {
+                Text(model.lastToast).font(.system(size: 2)).opacity(0.02).accessibilityIdentifier("last-toast")
+            }
+        #endif
     }
 
     @ViewBuilder private var toast: some View {
