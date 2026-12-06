@@ -308,12 +308,47 @@ group_of() {
 # Whether a `when=` condition of LIST holds here.
 condition_holds() {
     case "$1" in
-        # A release's Linux builds have none: those build from source alone.
-        layer-shell) [[ -z "${VENDETTA_RELEASE:-}" && "$(uname -s)" != Darwin ]] \
-            && pkg-config --exists gtk4 gtk4-layer-shell-0 2>/dev/null ;;
+        layer-shell)
+            [[ "$(uname -s)" != Darwin ]] || return 1
+            if [[ -n "${VENDETTA_RELEASE:-}" ]]; then
+                release_layer_shell
+            else
+                pkg-config --exists gtk4 gtk4-layer-shell-0 2>/dev/null
+            fi
+            ;;
         hud) [[ "$(uname -s)" == Darwin ]] || condition_holds layer-shell ;;
         *) return 1 ;;
     esac
+}
+
+# Whether this Linux runs a release's HUD, built on Fedora 43: GTK 4.20, gtk4-layer-shell
+# 1.3, and glibc 2.42, or newer. Keep in step with `release_layer_shell` in
+# src/plugins/install/first_party.rs.
+release_layer_shell() {
+    local gtk shell libc
+    gtk="$(library_version libgtk-4.so.1)" && shell="$(library_version libgtk4-layer-shell.so.0)" \
+        || return 1
+    libc="$(getconf GNU_LIBC_VERSION 2>/dev/null)" || return 1
+    # libgtk-4.so.1.2000.4 is GTK 4.20.4.
+    version_at_least "${gtk#1.}" 2000 && version_at_least "$shell" 1.3 \
+        && version_at_least "${libc#glibc }" 2.42
+}
+
+# The version a shared library's file names, as libgtk4-layer-shell.so.0 -> .so.1.3.0 gives 1.3.0.
+library_version() {
+    local folder path
+    for folder in /usr/lib64 "/usr/lib/$(uname -m)-linux-gnu" /usr/lib /lib64 "/lib/$(uname -m)-linux-gnu"; do
+        [[ -e "$folder/$1" ]] || continue
+        path="$(readlink -f -- "$folder/$1")"
+        printf '%s\n' "${path##*.so.}"
+        return 0
+    done
+    return 1
+}
+
+# Whether dotted version $1 is $2 or newer.
+version_at_least() {
+    [[ "$1" =~ ^[0-9]+(\.[0-9]+)*$ ]] && [[ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n1)" == "$2" ]]
 }
 
 # Whether a `detect` group is found here: tmux on PATH, or the installer running inside Kitty.
@@ -828,8 +863,9 @@ main() {
     rm -f -- "$bin/vendetta-host-tmux" "$bin/vendetta-host-kitty"
     remove_unchosen "$groups" "$bin" "$chosen"
     if [[ ${#skipped_groups[@]} -gt 0 ]]; then
-        printf '%s is built only on macOS, or on Linux with GTK 4 and gtk4-layer-shell from source.\n' \
-            "$(printf '%s\n' "${skipped_groups[@]}" | sort -u | paste -sd, - | sed 's/,/, /g')" >>"$notes"
+        printf '%s needs macOS, or Linux with GTK 4.20 and gtk4-layer-shell 1.3 or newer%s.\n' \
+            "$(printf '%s\n' "${skipped_groups[@]}" | sort -u | paste -sd, - | sed 's/,/, /g')" \
+            "${tag:+, and glibc 2.42 for a release}" >>"$notes"
     fi
     if [[ "$(uname -s)" == Darwin ]]; then
         install_launch_agent notify

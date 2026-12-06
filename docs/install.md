@@ -12,7 +12,7 @@ rest depends on how you install and the plugins you pick:
 | tmux panes, previews, and managed agents | tmux 3.3+; 3.5+ for `extended-keys-format`. Tested with 3.5a and 3.8. On macOS, tmux from Homebrew |
 | Building from source | A stable Rust toolchain; on Linux, a C toolchain, pkg-config, and clang |
 | The web client, from source | [Bun](https://bun.sh), Rust's `wasm32-unknown-unknown` target, and `wasm-bindgen-cli` at the version `crates/kit/Cargo.toml` pins, at install time; binaryen's `wasm-opt` makes it smaller. A release has it built |
-| The Hyprland HUD and dictation frontend | From source: GTK 4.20+ and gtk4-layer-shell |
+| The Hyprland HUD and dictation frontend | GTK 4.20+ and gtk4-layer-shell 1.3+: their libraries for a release, which also needs glibc 2.42+ (Fedora 43, Ubuntu 26.04, Arch); their development files from source |
 | Icons | A Nerd Font, optional; every glyph has a text fallback |
 
 ## Install

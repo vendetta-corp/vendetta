@@ -28,7 +28,7 @@ Then follow [Install](/start/install/).
 | Voice notes and dictation | A transcription provider in `[plugins.speech.transcription]`: a local command or a service. On Linux, `ffmpeg` converts recordings that are not 16-bit mono WAV; elsewhere those are refused. See [Voice](/using/voice/). |
 | Voice calls with agents | An ElevenLabs API key, a Claude login for the call's brain, and an internet-facing path back to the host: Tailscale Funnel through `[plugins.tailscale] public`, or your own proxy. See [Voice calls](/using/voice/#voice-calls). |
 | Replies read in a voice of your choice | `[plugins.speech.narration]`. Without it, the apps read with the device's own voice. |
-| The desktop HUD | Hyprland with GTK 4.20 or newer and gtk4-layer-shell, or macOS with the Vendetta app. |
+| The desktop HUD | Hyprland with GTK 4.20 and gtk4-layer-shell 1.3 or newer (from a release, also glibc 2.42), or macOS with the Vendetta app. |
 | Desktop dictation | On Hyprland: the HUD's requirements, `hyprctl` with the Lua API, and `wl-copy`. On macOS: the Vendetta app. |
 | Desktop-wide shortcuts | Hyprland with its Lua config, or macOS with the Vendetta app. |
 | Desktop notifications | `[plugins.desktop-alerts]`. On Linux, `notify-send` and a notification daemon. On macOS, Notification Center. |
