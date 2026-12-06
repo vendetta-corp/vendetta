@@ -16,6 +16,11 @@ docs/plugins.md, "Installing one" and "Publishing a plugin".
 - `index.rs`: the public index, `website/site/public/plugins.json` (vendetta.sh/plugins.json;
   `VENDETTA_PLUGIN_INDEX` names another, for tests).
 - `cli.rs`: `vendetta plugin`. `page.rs`: Settings' Plugins, published as plugin `vendetta`.
+- `first_party.rs`: Vendetta's own plugin groups, `integrations/plugins.txt` compiled in
+  (install.sh reads the same file), and `install.toml` beside the config, which install.sh
+  writes: the groups chosen, the checkout, and its commit. `vendetta plugin install GROUP`
+  builds in that checkout only while it is clean at that commit, then places the binaries
+  beside `vendetta`; `remove` deletes them. Tables stay either way.
 
 ## Behavior to preserve
 
@@ -26,9 +31,13 @@ docs/plugins.md, "Installing one" and "Publishing a plugin".
 - Only the owner presses the page's actions: their terminal, or a plugin relaying them
   (`Control::require_owner_decision`), never another supervised plugin.
 - Fetches and builds run in threads of their own, never in a watched loop.
+- A first-party plugin never builds at another commit than the core: a moved or dirty
+  checkout is refused with the `install.sh --plugins` rerun that fixes it.
+- Every `bin` and `data` of `integrations/binaries.txt` is in exactly one group of
+  `integrations/plugins.txt` (`tests/install_plugins.py`).
 
 ## Validation
 
-`cargo nextest run -p vendetta plugins::install` and `python3 tests/plugin_install.py`: the
+`cargo nextest run -p vendetta plugins::install`, `python3 tests/install_plugins.py`, and `python3 tests/plugin_install.py`: the
 example plugin installed from a local repository's subfolder, run by an owned worker,
 updated and removed from the Plugins page.

@@ -547,7 +547,27 @@ pub fn installed_harness_ids(plugins: &Plugins) -> Vec<String> {
 
 /// The plugins the worker runs: enabled, and serving more than commands.
 pub fn enabled_plugins(plugins: &Plugins) -> impl Iterator<Item = (&String, &Plugin)> {
-    enabled_where(plugins, Path::exists).filter(|(name, _)| serves(plugins, name))
+    enabled_plugins_where(plugins, present)
+}
+
+/// [`enabled_plugins`], with `exists` saying whether a shipped plugin's binary is here:
+/// for tests outside this crate, which have none beside them.
+pub fn enabled_plugins_where(
+    plugins: &Plugins,
+    exists: impl Fn(&Path) -> bool + Copy,
+) -> impl Iterator<Item = (&String, &Plugin)> {
+    enabled_where(plugins, exists).filter(|(name, _)| serves(plugins, name))
+}
+
+/// Whether a shipped plugin's binary is here. Unit tests have none beside them, so
+/// there every one but a harness is (harnesses' own tests look for theirs);
+/// `a_shipped_plugin_not_installed_does_not_run` covers the rest.
+fn present(binary: &Path) -> bool {
+    let harness = binary
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.starts_with("vendetta-harness-"));
+    binary.exists() || (cfg!(test) && !harness)
 }
 
 /// A plugin with a table, or a shipped harness whose program is here.
@@ -609,11 +629,11 @@ fn enabled_where(
         })
 }
 
-/// Whether plugin `name` can run: a harness Vendetta ships runs only when its
-/// binary is installed beside this one (`exists`), and one that is not, as in
-/// a sandbox's image, is skipped, said once in the log.
+/// Whether plugin `name` can run: a plugin Vendetta ships runs only when its
+/// binary is installed beside this one (`exists`), and one that is not (a group
+/// left out at install, or a sandbox's image) is skipped, said once in the log.
 fn installed(name: &str, plugin: &Plugin, exists: impl Fn(&Path) -> bool) -> bool {
-    if plugin.command.is_some() || !shipped_manifest(name).is_some_and(|m| m.harness) {
+    if plugin.command.is_some() || shipped_manifest(name).is_none() {
         return true;
     }
     let Ok(binary) = sibling(&format!("vendetta-{name}")) else {
@@ -627,7 +647,7 @@ fn installed(name: &str, plugin: &Plugin, exists: impl Fn(&Path) -> bool) -> boo
     if !said.iter().any(|said| said == name) {
         said.push(name.to_owned());
         eprintln!(
-            "{name} is not installed ({}): it does not run",
+            "{name} is not installed ({}): it does not run; `vendetta plugin install {name}` adds it",
             binary.display()
         );
     }
@@ -1488,17 +1508,23 @@ mod tests {
     }
 
     #[test]
-    fn a_shipped_harness_not_installed_does_not_run() {
+    fn a_shipped_plugin_not_installed_does_not_run() {
         let enabled = |source: &str| -> Vec<String> {
             enabled_where(&load(source).unwrap(), |_| false)
                 .map(|(name, _)| name.clone())
                 .collect()
         };
         assert!(enabled("").is_empty());
-        // A table naming its own command runs that, installed or not.
+        // A group left out at install: its table stays, and it does not run.
+        assert!(enabled("[plugins.app]\n[plugins.telegram]\n").is_empty());
+        // A table naming its own command runs that, installed or not, as does
+        // any plugin Vendetta does not ship.
         assert_eq!(
-            enabled("[plugins.harness-gemini]\ncommand = ['gemini-harness']\n[plugins.app]\n"),
-            ["app", "harness-gemini"]
+            enabled(
+                "[plugins.harness-gemini]\ncommand = ['gemini-harness']\n[plugins.app]\n\
+                 [plugins.pager]\ncommand = ['pager']\n"
+            ),
+            ["harness-gemini", "pager"]
         );
     }
 

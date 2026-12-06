@@ -101,6 +101,44 @@ def main():
         found = vendetta('plugin', 'search', 'alerts').stdout
         assert 'alert-log (installed)' in found and 'other' not in found, found
 
+        # Vendetta's own: with no checkout recorded by install.sh, the rerun that adds it.
+        own = vendetta('plugin', 'install', 'discord', '--yes', check=False)
+        assert own.returncode != 0 and 'bash install.sh --plugins discord' in own.stderr, own.stderr
+        # A group that needs another names both.
+        own = vendetta('plugin', 'install', 'voice-calls', '--yes', check=False)
+        assert 'bash install.sh --plugins app,voice-calls' in own.stderr, own.stderr
+
+        # Removing one: a copy of the binary beside stand-ins for the plugins'.
+        bin_dir = root / 'bin'
+        bin_dir.mkdir()
+        shutil.copy2(BINARY, bin_dir / 'vendetta')
+        for name in ('vendetta-dictation', 'vendetta-shortcuts', 'vendetta-speech', 'vendetta-app',
+                     'vendetta-voice-elevenlabs', 'vendetta-voice-brain'):
+            (bin_dir / name).write_text('')
+        web = Path(env['XDG_DATA_HOME']) / 'vendetta/web'
+        web.mkdir(parents=True)
+
+        def remove(name, check=True):
+            ran = subprocess.run([str(bin_dir / 'vendetta'), '--config', str(config), 'plugin', 'remove', name, '--yes'],
+                                 env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
+            assert not check or ran.returncode == 0, (name, ran.stdout, ran.stderr)
+            return ran
+
+        # What it needs stays.
+        remove('dictation')
+        assert not (bin_dir / 'vendetta-dictation').exists() and not (bin_dir / 'vendetta-shortcuts').exists()
+        assert (bin_dir / 'vendetta-speech').exists()
+        # One an installed group needs is refused, naming both.
+        refused = remove('app', check=False)
+        assert refused.returncode != 0 and 'voice-calls needs app' in refused.stderr, refused.stderr
+        assert (bin_dir / 'vendetta-app').exists() and web.exists()
+        remove('voice-calls')
+        # Its data folder goes with it.
+        remove('app')
+        assert not (bin_dir / 'vendetta-app').exists() and not web.exists()
+        refused = remove('core', check=False)
+        assert refused.returncode != 0 and 'The core stays' in refused.stderr, refused.stderr
+
         # The owner's own setting, then on.
         log_file = root / 'alerts.log'
         config.write_text(config.read_text().replace('"~/vendetta-alerts.log"', json.dumps(str(log_file))))
@@ -142,6 +180,9 @@ def main():
             wait_for(lambda: 'index:other' in nodes(), 'the index on the page')
             shown = nodes()
             assert shown['installed:alert-log']['value'] is True, shown['installed:alert-log']
+            # Vendetta's own groups, each with its state (the build's folder holds every binary).
+            assert shown['own']['title'] == "Vendetta's own", shown['own']
+            assert shown['own:discord']['status'] == 'Installed', shown['own:discord']
             assert shown['index:alert-log']['status'] == 'Installed', shown['index:alert-log']
 
             # A new commit, asking for more.

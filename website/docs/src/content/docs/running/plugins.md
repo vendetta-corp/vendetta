@@ -51,8 +51,21 @@ plugin can ask but never decide.
 | `harness-claude` | Claude Code's agents: their transcripts, usage and limits, launches, and the Mod `vendetta install claude` puts in Claude's folder, whose helper is this plugin's binary; in sandboxes, it reloads sessions for what the admin shares (`claude-shared`) | On when installed and `claude` is on `PATH` (looked for at start and at each config reload); with a `[plugins.harness-claude]` table, whatever `PATH` holds; `[plugins.harness-claude] enabled = false` turns it off | [Provider integrations](/start/install/#provider-integrations) |
 | `harness-codex` | Codex's agents, their state from their rollouts and the hooks `vendetta install codex` adds, their conversations, usage, and launches | On when installed and `codex` is on `PATH` (looked for at start and at each config reload); with a `[plugins.harness-codex]` table, whatever `PATH` holds; `[plugins.harness-codex] enabled = false` turns it off | [Provider integrations](/start/install/#provider-integrations) |
 
-`./install.sh` puts them beside `vendetta`. On Linux, `hud` is built only when GTK 4
-and gtk4-layer-shell are installed.
+`install.sh` builds the core (the harnesses, `desktop-alerts`, `scopes`, `diff`, `apps`,
+and `resources`) and the groups you pick ([Install](/start/install/#choose-plugins)), and puts
+them beside `vendetta`. A plugin whose binary is not installed does not run, and its
+table stays. Add or remove a group later:
+
+```sh
+vendetta plugin install discord     # built from your checkout, at Vendetta's commit
+vendetta plugin remove discord      # its binaries and data go; its settings stay
+```
+
+Removing a group leaves what it needs (`dictation` keeps `speech`), and is refused while
+an installed group needs it: remove `voice-calls` before `app`. The core stays.
+
+Settings → Plugins in the apps lists them too, each with Install or Remove. On Linux,
+`hud` is built only when GTK 4 and gtk4-layer-shell are installed.
 
 Two more programs in `plugins/` belong to dictation, and the worker does not supervise
 them: `vendetta-dictation-hyprland`, which the dictation plugin starts for each

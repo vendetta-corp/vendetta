@@ -1,4 +1,5 @@
-// Copies what the site serves from ../shared: the logo for the press kit and a square favicon.
+// Copies what the site serves from elsewhere: the logo for the press kit, a square favicon, and
+// the one-line install script (integrations/get.sh) as /install.sh.
 import fs from "node:fs";
 import path from "node:path";
 
@@ -12,3 +13,5 @@ const favicon = logo
   .replace(' width="98" height="64"', "");
 if (favicon === logo) throw new Error("shared/logo.svg changed shape; update sync-shared.mjs");
 fs.writeFileSync("public/favicon.svg", favicon);
+
+fs.copyFileSync(path.resolve("../../integrations/get.sh"), "public/install.sh");

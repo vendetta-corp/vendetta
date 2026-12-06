@@ -1268,10 +1268,16 @@ exclusive = true  # a 4 GB VM
 
 [[test]]
 run = "python3 tests/fleet_vm.py"
-paths = ["install.sh", "integrations/binaries.txt", "integrations/vendetta-*.service", "integrations/sandbox/sources.sh", "crates/tmux/src/managed.rs", "src/agents/launch.rs", "src/agents/launch/**", "src/coordinator/places.rs", "src/coordinator/proxies.rs", "src/coordinator/tools.rs", "src/worker/proxies.rs", "plugins/harness-claude/src/lib.rs", "tests/fleet_vm.py"]
+paths = ["install.sh", "integrations/binaries.txt", "integrations/plugins.txt", "integrations/vendetta-*.service", "integrations/sandbox/sources.sh", "crates/tmux/src/managed.rs", "src/agents/launch.rs", "src/agents/launch/**", "src/coordinator/places.rs", "src/coordinator/proxies.rs", "src/coordinator/tools.rs", "src/worker/proxies.rs", "plugins/harness-claude/src/lib.rs", "tests/fleet_vm.py"]
 before = ["itest"]
 needs = "/dev/kvm, qemu, xorriso, and the network for the VM's packages and Rust (skipped without the first three); Claude Code installed here, whose binary alone it copies in; a cache disk in ~/.cache/vendetta-tests kept between runs"
 exclusive = true  # an 8-CPU, 10 GB VM that builds Vendetta
+
+[[test]]
+run = "python3 tests/install_vm.py"
+paths = ["install.sh", "integrations/binaries.txt", "integrations/plugins.txt", "integrations/vendetta-*.service", "src/plugins/install/**", "crates/plugins/src/lib.rs", "crates/harness/src/install.rs", "plugins/harness-claude/src/install.rs", "tests/install_vm.py"]
+needs = "/dev/kvm, qemu, xorriso, and the network for the VM's packages and Rust (skipped without the first three); a cache disk in ~/.cache/vendetta-tests holding only the toolchain"
+exclusive = true  # an 8-CPU, 10 GB VM that builds Vendetta from nothing
 
 [[test]]
 run = "python3 tests/tmux_sandboxes.py"
@@ -1461,6 +1467,10 @@ before = ["itest"]
 run = "python3 tests/hub_poll.py"
 paths = ["plugins/personal-hub/**", "crates/scheduler/**", "src/scheduling.rs"]
 before = ["itest"]
+
+[[test]]
+run = "python3 tests/install_plugins.py"
+paths = ["install.sh", "integrations/plugins.txt", "integrations/binaries.txt", "tests/install_plugins.py", "scripts/release/**", "integrations/get.sh"]
 
 [[test]]
 run = "python3 tests/install_binary.py"
