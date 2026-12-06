@@ -171,7 +171,8 @@ export const main: [string, string, [string, string, string?][]][] = [
   ["Answer from anywhere", "Questions, approvals, and finished replies reach your phone, browser, or terminal.", [
     ["Answer an agent's question", "ios"], ["Approve or deny a permission request", "web"],
     ["Voice notes", "ios", "Transcribed by a program of yours such as whisper.cpp, by ElevenLabs, or with your ChatGPT login"],
-    ["Voice mode", "ios", "Read aloud by a local voice such as Piper, or by ElevenLabs"],
+    ["Listen to a reply", "ios", "Read aloud by a local voice such as Piper, or by ElevenLabs"],
+    ["Voice mode", "ios", "Your transcription and reading voice, or a real-time call through ElevenLabs"],
     ["Alerts", "ios", "Also to Telegram, Discord, ntfy, or desktop notifications"],
   ]],
   ["Every agent at a glance", "All your agents by project, and what each one is doing now.", [
