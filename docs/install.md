@@ -3,11 +3,12 @@
 ## Requirements
 
 Vendetta runs on Linux, and on macOS 13 or newer. It builds with a stable Rust
-toolchain. The rest depends on what you use:
+toolchain. The rest depends on the plugins you pick:
 
 | For | You need |
 | --- | --- |
-| Building on Linux | A C toolchain, pkg-config, clang, and the ALSA and PipeWire development files (dictation links them) |
+| Building on Linux | A C toolchain, pkg-config, and clang |
+| Dictation, on Linux | The ALSA and PipeWire development files |
 | tmux panes, previews, and managed agents | tmux 3.3+; 3.5+ for `extended-keys-format`. Tested with 3.5a and 3.8. On macOS, tmux from Homebrew |
 | The web client | [Bun](https://bun.sh), Rust's `wasm32-unknown-unknown` target, and `wasm-bindgen-cli` at the version `crates/kit/Cargo.toml` pins, at install time; binaryen's `wasm-opt` makes it smaller |
 | The Hyprland HUD and dictation frontend | GTK 4.20+ and gtk4-layer-shell |
@@ -23,17 +24,50 @@ cd vendetta
 bash install.sh
 ```
 
-`install.sh` builds everything and:
+### Choose plugins
 
-- puts every binary in `integrations/binaries.txt` into `~/.local/bin`, with `vt` as a
-  short name for `vendetta`; `vendetta-hud` too on macOS and on Linux with GTK layer
-  shell, and `vendetta-dictation-hyprland` on the latter;
+At a terminal, `install.sh` lists the plugins it can build, with these on:
+
+- **app**: the iPhone and web apps
+- **telegram**
+- **tui**: the chooser
+- **overview**: the apps' Overview
+- **speech**: voice notes and reading replies aloud
+- **dictation**, with its hotkey
+- **tmux**, when tmux is installed, and **kitty**, when you run the installer in Kitty
+
+Press Enter to build those, or type names or numbers to switch some first. The rest
+(Discord, the HUD, voice calls, sandboxes and people, Tailscale, GitHub, forges, Proton
+Pass, ntfy, webhooks, Personal Hub) stay off until you pick them. A group that needs
+another adds it and says so. The core always comes: the worker, every agent harness,
+desktop alerts, scopes, changes, the marketplace, and resources.
+
+```sh
+bash install.sh --yes                       # the defaults, without asking
+bash install.sh --plugins app,discord,tmux  # exactly these
+bash install.sh --all                       # every plugin
+```
+
+A rerun starts from your last choice, kept in `~/.config/vendetta/install.toml`, and
+removes the binaries of groups you drop; their settings stay in your config. Add or
+remove one later with `vendetta plugin install NAME` and `vendetta plugin remove NAME`
+([Plugins](plugins.md#plugins-that-ship-with-vendetta)), which build from the same
+checkout while it is at the commit Vendetta was built from.
+
+### What it does
+
+`install.sh` builds the core and the plugins you chose, then:
+
+- puts their binaries into `~/.local/bin`, with `vt` as a short name for `vendetta`;
+  `vendetta-hud` only on macOS and on Linux with GTK layer shell, and
+  `vendetta-dictation-hyprland` only on the latter;
 - creates `~/.config/vendetta/config.toml`, `master-prompt.md`, and `manager-prompt.md`
   when they are absent;
 - installs each provider's integration, keeping your settings and backing up any provider
   file it replaces; a provider that is missing or too old is skipped with a note;
-- builds the web client when Bun and `wasm-bindgen` are installed, and installs the
-  official [apps](marketplace.md);
+- builds the web client with the app plugin, when Bun and `wasm-bindgen` are installed
+  (otherwise it says what to install at the end), and installs the official
+  [apps](marketplace.md);
 - installs the `vendetta`, `vendetta-pages`, and `vendetta-alerts` agent skills into
   `~/.agents/skills`, linked from `~/.claude/skills` and `~/.codex/skills` when those exist;
 - runs the scheduler at login: a systemd user service on Linux, a launchd agent on macOS,
@@ -46,8 +80,9 @@ The skills tell an agent what reaches you away from the terminal: images, questi
 voice and quoted messages, pages, alerts, timers, and follow-ups it schedules. Claude's
 Mod and the omp extension point each root session at the `vendetta` skill.
 
-Put `~/.local/bin` on your `PATH`, then start the worker. The chooser, the apps, and
-every plugin get their agents from it:
+Put `~/.local/bin` on your `PATH`. On Linux, the installer offers to run the worker as
+its systemd user unit, now and at each login; the chooser, the apps, and every plugin
+get their agents from it. Otherwise, start it yourself:
 
 ```sh
 vendetta notify start

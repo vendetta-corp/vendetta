@@ -19,7 +19,7 @@ const needs: [string, string][] = [
 const steps = [
   {
     title: "Build and install",
-    text: `Clone <a class="link" href="${SOURCE_URL}">the repository</a> and run <code>install.sh</code>. It puts the binaries in <code>~/.local/bin</code>, with <code>vt</code> as a short name, and hooks up each provider it finds, keeping your settings and backing up any file it replaces. The first build takes about 3 minutes on an 8-core desktop. Put that folder on your <code>PATH</code>.`,
+    text: `Clone <a class="link" href="${SOURCE_URL}">the repository</a> and run <code>install.sh</code>. It asks which plugins to build, with the usual ones picked, puts the binaries in <code>~/.local/bin</code>, with <code>vt</code> as a short name, and hooks up each provider it finds, keeping your settings and backing up any file it replaces. Building every plugin takes about 3 minutes on an 8-core desktop. Put that folder on your <code>PATH</code>.`,
     code: `git clone ${SOURCE_URL}\ncd vendetta && bash install.sh`,
   },
   {

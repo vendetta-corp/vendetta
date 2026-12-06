@@ -85,9 +85,11 @@ vendetta notify start   # the worker everything talks to
 vendetta tui            # the chooser
 ```
 
-`install.sh` puts the binaries in `~/.local/bin`, with `vt` as a short name for
-`vendetta`, and hooks up each agent program it finds without touching your other
-settings. Restart agents that were already running.
+`install.sh` asks which plugins to build (the app, Telegram, voice, and your terminal
+are picked; `--yes` takes those), puts the binaries in `~/.local/bin`, with `vt` as a
+short name for `vendetta`, and hooks up each agent program it finds without touching
+your other settings. Restart agents that were already running. Add a plugin later with
+`vendetta plugin install NAME`.
 
 Then [connect your phone or browser](https://docs.vendetta.sh/start/connect/) and
 [start your first agent](https://docs.vendetta.sh/start/first-agent/). The iPhone app is
