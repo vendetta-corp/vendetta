@@ -1,0 +1,101 @@
+# The plugins an install holds, in groups: install.sh asks which groups to build, and
+# `vendetta plugin install NAME` adds one later (src/plugins/install/first_party.rs, which
+# compiles this file in). Every `bin` and `data` of integrations/binaries.txt is in one group.
+#
+# `group NAME DEFAULT LABEL`: DEFAULT is `always` (the core, never asked), `on`, `off`, or
+#     `detect`: on when install.sh finds it (`tmux` on PATH; `kitty`, run inside Kitty).
+# Under a group:
+# `needs GROUP`         installing it adds GROUP, and says so.
+# `bin NAME [PACKAGE] [when=COND]`
+#                       an executable, built from cargo package PACKAGE (NAME when absent;
+#                       `-` for one binaries.txt installs `from=` the repository). COND builds
+#                       it only where it holds: `layer-shell`, Linux with GTK 4 and
+#                       gtk4-layer-shell; `hud`, macOS or `layer-shell`.
+# `data PATH`           a data folder it brings.
+
+group core always The worker, the agent harnesses, and the plugins everything uses
+bin vendetta-harness-codex
+bin vendetta-harness-claude
+bin vendetta
+bin vendetta-harness-gemini
+bin vendetta-harness-opencode
+bin vendetta-harness-omp
+bin vendetta-desktop-alerts
+bin vendetta-scopes
+bin vendetta-diff
+bin vendetta-apps
+bin vendetta-resources
+bin vendetta-master-autostart -
+data marketplace/vendetta
+
+group app on The iPhone and web apps
+bin vendetta-app
+data web
+
+group telegram on Telegram: a topic for each conversation
+bin vendetta-telegram
+
+group tui on The chooser in your terminal (vendetta tui)
+bin vendetta-tui
+
+group overview on The apps' Overview page
+bin vendetta-dashboard
+
+group speech on Voice notes and reading replies aloud
+bin vendetta-speech
+
+group dictation on Dictation into the focused agent or window, with a hotkey
+needs speech
+bin vendetta-dictation vendetta-dictation-plugin
+bin vendetta-shortcuts
+bin vendetta-dictation-hyprland when=layer-shell
+
+group tmux detect tmux as a terminal: panes, launches, shortcuts
+bin vendetta-terminal-tmux
+
+group kitty detect Kitty as a terminal, and its HUD
+bin vendetta-terminal-kitty
+bin vendetta-hud-kitty
+
+group discord off Discord: a channel for each conversation
+bin vendetta-discord
+
+group hud off Cards over every window: Hyprland, or macOS with the Vendetta app
+bin vendetta-hud when=hud
+
+group voice-calls off Voice calls from the apps
+needs app
+bin vendetta-voice-elevenlabs
+bin vendetta-voice-brain
+
+group sandboxes off Sandboxes and people: containers and VMs for agents, with your Claude and git logins and shared tools
+bin vendetta-provision-docker
+bin vendetta-provision-podman
+bin vendetta-provision-ssh
+bin vendetta-provision-vm
+bin vendetta-provision-microvm
+bin vendetta-guest vendetta-vm
+bin vendetta-claude-proxy
+bin vendetta-git-proxy vendetta-git-proxy-plugin
+bin vendetta-tools
+
+group tailscale off Your app endpoints on your tailnet
+bin vendetta-tailscale
+
+group github off Your GitHub account: repositories for new projects, and git from your token
+bin vendetta-github
+
+group forges off Issues and pull requests from GitHub, GitLab, and Forgejo
+bin vendetta-forges
+
+group proton-pass off Proton Pass vaults for secrets
+bin vendetta-proton-pass
+
+group ntfy off Alerts on your phone through ntfy
+bin vendetta-ntfy
+
+group webhooks off URLs that run a schedule when a service calls them
+bin vendetta-webhooks
+
+group personal-hub off Personal Hub tasks and reminders
+bin vendetta-personal-hub

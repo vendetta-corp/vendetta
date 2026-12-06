@@ -33,13 +33,15 @@ release_dir() (
     printf '%s/release\n' "$target"
 )
 
-# Every `bin` line of LIST (integrations/binaries.txt) into BIN in order, but the optional ones, which
-# main builds where its platform allows; each from RELEASE (target/release by default) unless it
-# names its own. A harness's (`install`) runs its install once placed: its hooks and Mod name its
-# binary, so they move before `vendetta` is replaced.
+# Every `bin` line of LIST (integrations/binaries.txt) into BIN in order; each from RELEASE
+# (target/release by default) unless it names its own. With NAMES (space-separated), only those;
+# without, every one but the optional ones. A harness's (`install`) runs its install once placed:
+# its hooks and Mod name its binary, so they move before `vendetta` is replaced. One whose
+# provider is missing is named in SKIPPED (a file) when set, else said.
 install_binaries() (
     set -euo pipefail
-    local list="$1" bin="$2" release="${3:-target/release}" kind name rest flag source run optional
+    local list="$1" bin="$2" release="${3:-target/release}" names="${4-}" kind name rest flag source run optional
+    local skipped="${SKIPPED:-}"
     while read -r kind name rest; do
         [[ "$kind" == bin ]] || continue
         source="$release/$name" run="" optional=""
@@ -51,11 +53,24 @@ install_binaries() (
                 *) printf '%s: unknown flag %s\n' "$list" "$flag" >&2; return 1 ;;
             esac
         done
-        [[ -z "$optional" ]] || continue
+        if [[ $# -ge 4 ]]; then
+            [[ " $names " == *" $name "* ]] || continue
+        else
+            [[ -z "$optional" ]] || continue
+        fi
         install_binary "$source" "$bin/$name"
         if [[ -n "$run" ]]; then
-            "$bin/$name" install \
-                || printf 'Skipped `%s install`; rerun it once its provider is installed.\n' "$name" >&2
+            if [[ -n "$skipped" ]]; then
+                local output
+                if output="$("$bin/$name" install 2>&1)"; then
+                    [[ -z "$output" ]] || printf '%s\n' "$output"
+                else
+                    printf '%s\n' "${name#vendetta-harness-}" >>"$skipped"
+                fi
+            else
+                "$bin/$name" install \
+                    || printf 'Skipped `%s install`; rerun it once its provider is installed.\n' "$name" >&2
+            fi
         fi
         if [[ "$name" == vendetta ]]; then
             ln -sfn vendetta "$bin/vt"
@@ -202,17 +217,35 @@ install_url_handler() (
     xdg-mime default "$desktop" x-scheme-handler/vendetta
 )
 
+# What building the web client from SOURCE (web/) lacks, one per line: nothing when it builds.
+web_missing() (
+    set -uo pipefail
+    local source="$1" want have
+    command -v bun >/dev/null 2>&1 || printf 'Bun: https://bun.sh\n'
+    want="$(sed -n 's/^wasm-bindgen = { version = "=\([^"]*\)".*/\1/p' "$source/../crates/kit/Cargo.toml" 2>/dev/null)"
+    have="$(wasm-bindgen --version 2>/dev/null | cut -d' ' -f2)"
+    if [[ -z "$have" || ( -n "$want" && "$have" != "$want" ) ]]; then
+        printf 'wasm-bindgen %s: cargo install wasm-bindgen-cli --version %s --locked\n' "${want:-}" "${want:-}"
+    fi
+    if command -v rustup >/dev/null 2>&1 && ! rustup target list --installed 2>/dev/null | grep -qx wasm32-unknown-unknown; then
+        printf 'the wasm32 target: rustup target add wasm32-unknown-unknown\n'
+    fi
+)
+
 # Build the web client and swap it into the folder the app endpoint serves.
-# Without Bun the web client is skipped; the native app and Telegram still work.
+# Without its tools it is skipped, said in NOTES (a file) when set; the native app and
+# Telegram still work.
 install_web() (
     set -euo pipefail
-    local source="$1" destination="${XDG_DATA_HOME:-$HOME/.local/share}/vendetta/web" staging
-    if ! command -v bun >/dev/null 2>&1; then
-        printf 'Bun not found; skipping the web client.\n'
-        return 0
-    fi
-    if ! command -v wasm-bindgen >/dev/null 2>&1; then
-        printf 'wasm-bindgen not found; skipping the web client (docs/install.md).\n'
+    local source="$1" destination="${XDG_DATA_HOME:-$HOME/.local/share}/vendetta/web" staging missing
+    missing="$(web_missing "$source")"
+    if [[ -n "$missing" ]]; then
+        if [[ -n "${NOTES:-}" ]]; then
+            printf 'The web client was not built. Install, then rerun install.sh:\n%s\n' \
+                "$(sed 's/^/  - /' <<<"$missing")" >>"$NOTES"
+        else
+            printf 'Skipping the web client; it needs:\n%s\n' "$(sed 's/^/  - /' <<<"$missing")"
+        fi
         return 0
     fi
     (cd -- "$source" && bun install --frozen-lockfile --ignore-scripts >/dev/null && bun run build >/dev/null)
@@ -252,51 +285,377 @@ install_marketplace() (
     fi
 )
 
+# The groups of LIST (integrations/plugins.txt), one per line: NAME DEFAULT LABEL.
+plugin_groups() {
+    awk '$1 == "group" { name = $2; default = $3; $1 = $2 = $3 = ""; sub(/^ +/, ""); print name, default, $0 }' "$1"
+}
+
+# The lines under GROUP in LIST: `needs`, `bin`, and `data`.
+group_lines() {
+    awk -v group="$2" '$1 == "group" { inside = ($2 == group); next } inside && NF && $1 !~ /^#/' "$1"
+}
+
+# The group of LIST named NAME, or holding plugin NAME (`vendetta-NAME`); nothing when none.
+group_of() {
+    awk -v name="$2" '$1 == "group" { group = $2; if (group == name) { print group; exit } }
+        $1 == "bin" && ($2 == "vendetta-" name) { print group; exit }' "$1"
+}
+
+# Whether a `when=` condition of LIST holds here.
+condition_holds() {
+    case "$1" in
+        layer-shell) [[ "$(uname -s)" != Darwin ]] && pkg-config --exists gtk4 gtk4-layer-shell-0 2>/dev/null ;;
+        hud) [[ "$(uname -s)" == Darwin ]] || condition_holds layer-shell ;;
+        *) return 1 ;;
+    esac
+}
+
+# Whether a `detect` group is found here: tmux on PATH, or the installer running inside Kitty.
+detected() {
+    case "$1" in
+        tmux) command -v tmux >/dev/null 2>&1 ;;
+        kitty) [[ -n "${KITTY_WINDOW_ID:-}" || "${TERM:-}" == xterm-kitty ]] ;;
+        *) return 1 ;;
+    esac
+}
+
+# The groups asked for by default, comma-separated: `on` ones, and `detect` ones found here.
+default_plugins() {
+    local name default label chosen=()
+    while read -r name default label; do
+        case "$default" in
+            on) chosen+=("$name") ;;
+            detect) detected "$name" && chosen+=("$name") ;;
+        esac
+    done < <(plugin_groups "$1")
+    (IFS=,; printf '%s\n' "${chosen[*]}")
+}
+
+# The groups with a binary in BIN already, comma-separated: what an install made before it
+# saved its choice.
+present_plugins() {
+    local list="$1" bin="$2" name default label kind entry chosen=()
+    while read -r name default label; do
+        [[ "$default" == always ]] && continue
+        while read -r kind entry _; do
+            if [[ "$kind" == bin && -e "$bin/$entry" ]]; then
+                chosen+=("$name")
+                break
+            fi
+        done < <(group_lines "$list" "$name")
+    done < <(plugin_groups "$list")
+    (IFS=,; printf '%s\n' "${chosen[*]}")
+}
+
+# Every group but the core, comma-separated.
+all_plugins() {
+    local name default label chosen=()
+    while read -r name default label; do
+        [[ "$default" == always ]] || chosen+=("$name")
+    done < <(plugin_groups "$1")
+    (IFS=,; printf '%s\n' "${chosen[*]}")
+}
+
+# CHOSEN (comma-separated groups or plugin names) as groups in LIST's order, with every group
+# one of them needs added, each said on stderr. An unknown name fails.
+resolve_plugins() (
+    set -euo pipefail
+    local list="$1" chosen=() word group name default label kind needed added=1
+    IFS=, read -r -a words <<<"${2// /}"
+    for word in "${words[@]}"; do
+        [[ -z "$word" || "$word" == core || "$word" == none ]] && continue
+        group="$(group_of "$list" "$word")"
+        if [[ -z "$group" ]]; then
+            printf 'No plugin %s; there are: %s\n' "$word" "$(all_plugins "$list" | sed 's/,/, /g')" >&2
+            return 1
+        fi
+        [[ " ${chosen[*]-} " == *" $group "* ]] || chosen+=("$group")
+    done
+    while [[ -n "$added" ]]; do
+        added=""
+        for group in "${chosen[@]}"; do
+            while read -r kind needed _; do
+                [[ "$kind" == needs ]] || continue
+                if [[ " ${chosen[*]} " != *" $needed "* ]]; then
+                    chosen+=("$needed")
+                    added=1
+                    printf 'Adding %s: %s needs it.\n' "$needed" "$group" >&2
+                fi
+            done < <(group_lines "$list" "$group")
+        done
+    done
+    local ordered=()
+    while read -r name default label; do
+        [[ " ${chosen[*]-} " == *" $name "* ]] && ordered+=("$name")
+    done < <(plugin_groups "$list")
+    (IFS=,; printf '%s\n' "${ordered[*]-}")
+)
+
+# Asks which groups to build, starting from CHOSEN (comma-separated); prints the choice. The
+# list goes to stderr; Enter accepts it.
+pick_plugins() (
+    set -euo pipefail
+    local list="$1" names=() labels=() needs=() on=() name default label kind needed index answer word found
+    while read -r name default label; do
+        [[ "$default" == always ]] && continue
+        names+=("$name") labels+=("$label")
+        needed=""
+        while read -r kind word _; do
+            [[ "$kind" == needs ]] && needed+="${needed:+, }$word"
+        done < <(group_lines "$list" "$name")
+        needs+=("$needed")
+        if [[ ",$2," == *",$name,"* ]]; then on+=(1); else on+=(""); fi
+    done < <(plugin_groups "$list")
+    while true; do
+        printf '\nPlugins to install:\n' >&2
+        for index in "${!names[@]}"; do
+            printf '  %2d [%s] %-13s %s%s\n' "$((index + 1))" "${on[index]:+x}${on[index]:- }" "${names[index]}" \
+                "${labels[index]}" "${needs[index]:+ (adds ${needs[index]})}" >&2
+        done
+        printf 'Enter installs these. Type numbers or names to switch them, or all, none: ' >&2
+        IFS= read -r answer || answer=""
+        [[ -z "${answer// /}" ]] && break
+        for word in ${answer//,/ }; do
+            found=""
+            for index in "${!names[@]}"; do
+                if [[ "$word" == all ]]; then
+                    on[index]=1 found=1
+                elif [[ "$word" == none ]]; then
+                    on[index]="" found=1
+                elif [[ "$word" == "$((index + 1))" || "$word" == "${names[index]}" ]]; then
+                    if [[ -n "${on[index]}" ]]; then on[index]=""; else on[index]=1; fi
+                    found=1
+                fi
+            done
+            [[ -n "$found" ]] || printf 'No plugin %s\n' "$word" >&2
+        done
+    done
+    local chosen=()
+    for index in "${!names[@]}"; do
+        [[ -n "${on[index]}" ]] && chosen+=("${names[index]}")
+    done
+    (IFS=,; printf '%s\n' "${chosen[*]-}")
+)
+
+# What GROUPS (comma-separated, the core always) put on this host, one per line: `bin NAME
+# PACKAGE` for each binary whose condition holds, `skip GROUP NAME` for one whose does not,
+# and `data PATH`.
+plugin_entries() {
+    local list="$1" name default label kind entry rest package condition word
+    while read -r name default label; do
+        [[ "$default" == always || ",$2," == *",$name,"* ]] || continue
+        while read -r kind entry rest; do
+            case "$kind" in
+                bin)
+                    package="$entry" condition=""
+                    for word in $rest; do
+                        case "$word" in
+                            when=*) condition="${word#when=}" ;;
+                            *) package="$word" ;;
+                        esac
+                    done
+                    if [[ -z "$condition" ]] || condition_holds "$condition"; then
+                        printf 'bin %s %s\n' "$entry" "$package"
+                    else
+                        printf 'skip %s %s\n' "$name" "$entry"
+                    fi
+                    ;;
+                data) printf 'data %s\n' "$entry" ;;
+            esac
+        done < <(group_lines "$list" "$name")
+    done < <(plugin_groups "$list")
+}
+
+# Puts the binaries of cargo PACKAGES where install_binaries takes them, and prints that folder:
+# built here. A prebuilt release could be fetched here instead.
+obtain_binaries() (
+    set -euo pipefail
+    local package args=()
+    for package in "$@"; do
+        args+=(-p "$package")
+    done
+    cargo build --release --locked "${args[@]}" >&2
+    release_dir
+)
+
+# Removes from BIN and the data folder what the groups of LIST not in CHOSEN put there; their
+# tables stay in the config. Says what it removed.
+remove_unchosen() (
+    set -euo pipefail
+    local list="$1" bin="$2" chosen="$3" data="${XDG_DATA_HOME:-$HOME/.local/share}/vendetta"
+    local name default label kind entry removed=()
+    while read -r name default label; do
+        [[ "$default" == always || ",$chosen," == *",$name,"* ]] && continue
+        local gone=""
+        while read -r kind entry _; do
+            case "$kind" in
+                bin) [[ -e "$bin/$entry" ]] && rm -f -- "$bin/$entry" && gone=1 ;;
+                data) [[ -e "$data/$entry" ]] && rm -rf -- "${data:?}/$entry" && gone=1 ;;
+            esac
+        done < <(group_lines "$list" "$name")
+        [[ -n "$gone" ]] && removed+=("$name")
+    done < <(plugin_groups "$list")
+    if [[ ${#removed[@]} -gt 0 ]]; then
+        printf 'Removed %s; their settings stay in your config.\n' "$(IFS=,; printf '%s' "${removed[*]}" | sed 's/,/, /g')"
+    fi
+)
+
+# The file that keeps what an install chose and where it was built from, which a rerun and
+# `vendetta plugin install` read.
+install_record() {
+    printf '%s/vendetta/install.toml\n' "${XDG_CONFIG_HOME:-$HOME/.config}"
+}
+
+# KEY's string in the install record FILE; nothing when absent.
+record_value() {
+    [[ -f "$1" ]] || return 0
+    sed -n "s/^$2 = \"\\(.*\\)\"\$/\\1/p" "$1" | sed 's/\\"/"/g; s/\\\\/\\/g' | head -n 1
+}
+
+# Writes the install record FILE: the groups chosen, and the checkout and commit built from.
+save_record() (
+    set -euo pipefail
+    local file="$1" temporary
+    quote() { local text="${1//\\/\\\\}"; printf '"%s"' "${text//\"/\\\"}"; }
+    mkdir -p -- "$(dirname -- "$file")"
+    temporary="$(mktemp -- "$file.tmp.XXXXXXXX")"
+    {
+        printf '# What install.sh built, which a rerun builds again; `vendetta plugin install` and\n'
+        printf '# `remove` change `plugins`, and build from `source` while it is at `revision`.\n'
+        printf 'plugins = %s\n' "$(quote "$2")"
+        printf 'source = %s\n' "$(quote "$3")"
+        [[ -n "${4:-}" ]] && printf 'revision = %s\n' "$(quote "$4")"
+        true
+    } >"$temporary"
+    mv -f -- "$temporary" "$file"
+)
+
+# On Linux, offers to run the worker as its systemd user unit, now and at each login: ASK is
+# `ask` (at a terminal), `yes`, or `no`. A unit already enabled is left running.
+offer_worker_service() (
+    set -euo pipefail
+    local ask="$1" binary="$HOME/.local/bin/vendetta" answer
+    if ! command -v systemctl >/dev/null 2>&1 || ! systemctl --user show-environment >/dev/null 2>&1; then
+        printf 'Start the worker with: vendetta notify start\n'
+        return 0
+    fi
+    if [[ "$(systemctl --user is-enabled vendetta-notify.service 2>/dev/null)" == enabled ]]; then
+        printf 'The worker runs as vendetta-notify.service. To run this build: systemctl --user restart vendetta-notify\n'
+        return 0
+    fi
+    if [[ "$ask" == ask ]]; then
+        printf 'Run the worker now and at each login, as vendetta-notify.service? [Y/n] '
+        IFS= read -r answer || answer=n
+        [[ -z "$answer" || "$answer" == [Yy]* ]] && ask=yes || ask=no
+    fi
+    if [[ "$ask" != yes ]]; then
+        printf 'Start the worker with: vendetta notify start\n'
+        return 0
+    fi
+    # A worker `vendetta notify start` began stops, so the unit can own the lock.
+    "$binary" notify stop >/dev/null 2>&1 || true
+    systemctl --user daemon-reload
+    systemctl --user enable --now vendetta-notify.service >/dev/null
+    printf 'Started vendetta-notify.service; it runs at each login.\n'
+)
+
+usage() {
+    printf '%s\n' 'Usage: install.sh [--plugins a,b,c | --all] [--yes]' \
+        '  --plugins LIST  install exactly these plugin groups (and what they need)' \
+        '  --all           install every plugin group' \
+        '  --yes           take the defaults without asking' \
+        'At a terminal it asks which plugins to install; a rerun starts from the last choice.'
+}
+
 main() {
     set -euo pipefail
-    local project_dir config_path
+    local project_dir config_path plugins="" all="" yes="" asked=""
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --plugins) [[ $# -ge 2 ]] || { usage >&2; return 2; }; plugins="$2" asked=1; shift 2 ;;
+            --plugins=*) plugins="${1#--plugins=}" asked=1; shift ;;
+            --all) all=1; shift ;;
+            --yes|-y) yes=1; shift ;;
+            -h|--help) usage; return 0 ;;
+            *) printf 'Unknown option %s\n' "$1" >&2; usage >&2; return 2 ;;
+        esac
+    done
     project_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
     cd "$project_dir"
+    local groups=integrations/plugins.txt bin="$HOME/.local/bin" record
+    record="$(install_record)"
+    local interactive=""
+    [[ -t 0 && -t 1 && -z "$yes" ]] && interactive=1
+    # What to install: as asked, else the last choice, else what an earlier install holds and the defaults.
+    local chosen
+    if [[ -n "$all" ]]; then
+        chosen="$(all_plugins "$groups")"
+    elif [[ -n "$asked" ]]; then
+        chosen="$plugins"
+    elif [[ -f "$record" ]] && grep -q '^plugins = ' "$record"; then
+        chosen="$(record_value "$record" plugins)"
+    else
+        chosen="$(default_plugins "$groups")"
+        if [[ -e "$bin/vendetta" ]]; then
+            chosen="$chosen,$(present_plugins "$groups" "$bin")"
+        fi
+    fi
+    chosen="$(resolve_plugins "$groups" "$chosen")"
+    if [[ -n "$interactive" && -z "$all" && -z "$asked" ]]; then
+        chosen="$(pick_plugins "$groups" "$chosen")"
+        chosen="$(resolve_plugins "$groups" "$chosen")"
+    fi
+    printf 'Installing Vendetta with: %s\n' "$(sed 's/,/, /g' <<<"${chosen:-the core alone}")"
     # The commit this install is and its sandbox image's sources
     # (docs/sandboxes.md): only a clean checkout has them.
-    local revision sources
-    if revision="$(git rev-parse HEAD 2>/dev/null)" && [[ -z "$(git status --porcelain 2>/dev/null)" ]] \
+    local revision sources head
+    head="$(git rev-parse HEAD 2>/dev/null || true)"
+    if revision="$head" && [[ -n "$revision" && -z "$(git status --porcelain 2>/dev/null)" ]] \
         && sources="$(sh integrations/sandbox/sources.sh 2>/dev/null)"; then
         export VENDETTA_REVISION="$revision" VENDETTA_IMAGE_SOURCES="$sources"
     else
         unset VENDETTA_REVISION VENDETTA_IMAGE_SOURCES
     fi
-    cargo build --release --locked
+    local kind name package packages=() names=() data=() skipped_groups=()
+    while read -r kind name package; do
+        case "$kind" in
+            bin)
+                names+=("$name")
+                [[ "$package" == - ]] || [[ " ${packages[*]-} " == *" $package "* ]] || packages+=("$package")
+                ;;
+            skip) skipped_groups+=("$name") ;;
+            data) data+=("$name") ;;
+        esac
+    done < <(plugin_entries "$groups" "$chosen")
     local release
-    release="$(release_dir)"
-    mkdir -p "$HOME/.local/bin" "${XDG_CONFIG_HOME:-$HOME/.config}/vendetta"
-    install_binaries integrations/binaries.txt "$HOME/.local/bin" "$release"
-    install_units integrations/binaries.txt "$HOME/.local/bin/vendetta"
+    release="$(obtain_binaries "${packages[@]}")"
+    local notes skipped
+    notes="$(mktemp)" skipped="$(mktemp)"
+    trap 'rm -f -- "$notes" "$skipped"' EXIT
+    export NOTES="$notes" SKIPPED="$skipped"
+    mkdir -p "$bin" "${XDG_CONFIG_HOME:-$HOME/.config}/vendetta"
+    install_binaries integrations/binaries.txt "$bin" "$release" "${names[*]}"
+    install_units integrations/binaries.txt "$bin/vendetta"
     # The terminal plugins' former names.
-    rm -f -- "$HOME/.local/bin/vendetta-host-tmux" "$HOME/.local/bin/vendetta-host-kitty"
-    if [[ "$(uname -s)" == Darwin ]]; then
-        # The macOS HUD draws through the Vendetta app; this is its core.
-        cargo build --release --locked -p vendetta-hud
-        install_binary "$release/vendetta-hud" "$HOME/.local/bin/vendetta-hud"
-    # The Hyprland dictation frontend and HUD need GTK 4 and gtk4-layer-shell.
-    elif pkg-config --exists gtk4 gtk4-layer-shell-0 2>/dev/null; then
-        local desktop
-        for desktop in dictation-hyprland hud; do
-            cargo build --release --locked -p "vendetta-$desktop"
-            install_binary "$release/vendetta-$desktop" "$HOME/.local/bin/vendetta-$desktop"
-        done
+    rm -f -- "$bin/vendetta-host-tmux" "$bin/vendetta-host-kitty"
+    remove_unchosen "$groups" "$bin" "$chosen"
+    if [[ ${#skipped_groups[@]} -gt 0 ]]; then
+        printf '%s is built only on macOS, or on Linux with GTK 4 and gtk4-layer-shell.\n' \
+            "$(printf '%s\n' "${skipped_groups[@]}" | sort -u | paste -sd, - | sed 's/,/, /g')" >>"$notes"
     fi
     if [[ "$(uname -s)" == Darwin ]]; then
         install_launch_agent notify
         install_launch_agent schedule
     else
         install_schedule_service integrations/vendetta-schedule.service
-        install_url_handler "$HOME/.local/bin/vendetta"
+        install_url_handler "$bin/vendetta"
     fi
     install_skill integrations/skills/vendetta
     install_skill integrations/skills/vendetta-pages
     install_skill integrations/skills/vendetta-alerts
-    install_web web
+    if [[ " ${data[*]-} " == *" web "* ]]; then
+        install_web web
+    fi
     install_marketplace marketplace
     config_path="${XDG_CONFIG_HOME:-$HOME/.config}/vendetta/config.toml"
     if [ ! -e "$config_path" ]; then
@@ -310,12 +669,37 @@ main() {
         fi
     done
     # Providers are optional: one that is missing or too old must not stop the rest.
-    local integration
+    local integration output
     while read -r integration; do
         # shellcheck disable=SC2086 # "install gemini" is a command and its argument.
-        "$HOME/.local/bin/vendetta" $integration || printf 'Skipped %s; rerun `vendetta %s` once that provider is installed.\n' "$integration" "$integration" >&2
+        if output="$("$bin/vendetta" $integration 2>&1)"; then
+            [[ -z "$output" ]] || printf '%s\n' "$output"
+        else
+            printf '%s\n' "${integration#install }" >>"$skipped"
+        fi
     done < <(integrations)
-    printf 'Installed vendetta. Start its worker with `vendetta notify start`, and set up your terminal: %s/docs/terminals.md\n' "$project_dir"
+    save_record "$record" "$chosen" "$project_dir" "$head"
+    if [[ -s "$skipped" ]]; then
+        printf 'Not set up, as each is missing or too old: %s. Once one is installed: vendetta install NAME\n' \
+            "$(sort -u "$skipped" | paste -sd, - | sed 's/,/, /g')" >>"$notes"
+    fi
+    printf '\nInstalled Vendetta with: %s\n' "$(sed 's/,/, /g' <<<"${chosen:-the core alone}")"
+    if [[ -s "$notes" ]]; then
+        printf '\nNote:\n'
+        sed 's/^\([^ ]\)/- \1/' "$notes"
+    fi
+    printf '\n'
+    if [[ "$(uname -s)" != Darwin ]]; then
+        local ask=no
+        [[ -n "$yes" ]] && ask=yes
+        [[ -n "$interactive" ]] && ask=ask
+        offer_worker_service "$ask"
+    fi
+    printf '%s\n' \
+        'Add or remove plugins later: vendetta plugin install NAME, vendetta plugin remove NAME.' \
+        'Set up your terminal: https://docs.vendetta.sh/running/terminals/' \
+        'Connect your phone or browser: https://docs.vendetta.sh/start/connect/' \
+        'Install guide: https://docs.vendetta.sh/start/install/'
 }
 
 # The vendetta commands that install each provider's integration, one per line.
