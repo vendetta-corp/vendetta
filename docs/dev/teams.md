@@ -68,7 +68,9 @@ These rules are the owner's: change them only when asked, and add new ones here.
   sandbox's own activity feed, which the link reads (`link::take_activity`) and the
   host routes as hook records, the reply read through the link (`route::last_reply`).
   Its replies a host manager reads through the link count as read, as on the host
-  (`route::note_read`, #261). A sandbox's own managers lead only agents there.
+  (`route::note_read`, #261). An owner's mute of a sandbox agent in no host team is the
+  sandbox's: the host's alerts take it from the activity entry's route and its listing
+  (`notifications.rs` `muted_there`, #262). A sandbox's own managers lead only agents there.
 - A member's turn that ends while its background work runs reads running, yet its
   managers hear it finished at once, the update naming the jobs still running; the
   worker sees it in the listing's `background` (`Transitions`) or, for omp, in its
