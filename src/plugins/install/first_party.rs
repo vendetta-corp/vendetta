@@ -470,7 +470,7 @@ pub fn install(groups: &[Group], source: &Path, quiet: bool) -> Result<Vec<Strin
     Ok(skipped)
 }
 
-/// Downloads release `tag`'s archives of `groups` for this host with the kit's
+/// Downloads the binaries of `groups` in release `tag` for this host with the kit's
 /// install.sh (`download_binaries`), checked against the release's SHA256SUMS: the folder
 /// they are unpacked in.
 fn download(kit: &Path, tag: &str, groups: &[Group], quiet: bool) -> Result<PathBuf> {
