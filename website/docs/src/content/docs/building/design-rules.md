@@ -5,7 +5,7 @@ description: The look the web client and the iPhone app keep, for contributors w
 
 This page is for contributors who touch the apps' interface. It states the rules the existing screens follow, with the tokens that carry them.
 
-The interface is monochrome: ink on paper, hairlines, and squared corners. Colour on screen always means something.
+The interface is monochrome: ink on paper, hairlines, and small radii. Colour on screen always means something.
 
 ## Where the values live
 
@@ -44,13 +44,14 @@ Chroma on screen means one of these:
 | --- | --- |
 | A state tone | What an agent is doing |
 | A project's colour | Which project a row or card belongs to. There are 12, the same on every surface. |
+| A manager's colour | Which team a member belongs to: one of the six from teal round to magenta, never the project's own, picked from the manager's chat so every device shows the same. The others would read as states. |
 | The app colour | The one the owner chose in Settings |
 
 Thinking, provider marks, and code highlighting have hues of their own, described below or set in `tokens.css`. A new element that wants colour to stand out gets size, weight, or position instead.
 
 ### State tones
 
-The four tones are the terminal chooser's status colours, and they mean the same everywhere:
+The five tones are the terminal chooser's status colours, and they mean the same everywhere:
 
 | Token | State | Glyph |
 | --- | --- | --- |
