@@ -3,7 +3,7 @@ import Foundation
 /// A sandbox project's sandbox as home shows it: being made, failed to be
 /// made, or as it runs.
 public enum ProjectStatus: String, Equatable, Sendable {
-    case building, failed, running, stopped, unreachable, unavailable, updating
+    case building, failed, running, stopped, unreachable, unavailable, updating, starting
 
     /// As home shows it: one never finished says so.
     public var label: String { self == .failed ? "not finished" : rawValue }
@@ -32,6 +32,7 @@ public enum ProjectStatus: String, Equatable, Sendable {
         case .unreachable: self = .unreachable
         case .unavailable: self = .unavailable
         case .updating: self = .updating
+        case .starting: self = .starting
         }
     }
 }

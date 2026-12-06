@@ -812,7 +812,7 @@ export interface Job {
 	connect?: Connect;
 }
 
-export type SandboxProjectState = "running" | "stopped" | "unreachable" | "unavailable" | "absent" | "updating";
+export type SandboxProjectState = "running" | "stopped" | "unreachable" | "unavailable" | "absent" | "updating" | "starting";
 
 /** Someone a project is shared with, and the share's id. */
 export interface SharedWith {

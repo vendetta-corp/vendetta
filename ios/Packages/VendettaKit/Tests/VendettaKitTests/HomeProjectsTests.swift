@@ -36,6 +36,8 @@ final class HomeProjectsTests: XCTestCase {
         XCTAssertEqual(ProjectStatus(project: absent, jobs: Jobs([job("j1", .failed, "soup")])), .failed)
         // No create running, as after a restart cut one off: never finished, not building for good.
         XCTAssertEqual(ProjectStatus(project: absent, jobs: Jobs()), .failed)
+        // Right after the worker starts, one not read yet reads starting, never unfinished.
+        XCTAssertEqual(ProjectStatus(project: sandboxProject("soup", .starting), jobs: Jobs()), .starting)
         // Listed states win once the list has them.
         XCTAssertEqual(ProjectStatus(project: sandboxProject("soup", .stopped), jobs: Jobs([job("j1", .done, "soup")])), .stopped)
     }
