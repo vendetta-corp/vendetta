@@ -287,7 +287,7 @@ install_marketplace() (
 
 # The groups of LIST (integrations/plugins.txt), one per line: NAME DEFAULT LABEL.
 plugin_groups() {
-    awk '$1 == "group" { name = $2; default = $3; $1 = $2 = $3 = ""; sub(/^ +/, ""); print name, default, $0 }' "$1"
+    awk '$1 == "group" { name = $2; mode = $3; $1 = $2 = $3 = ""; sub(/^ +/, ""); print name, mode, $0 }' "$1"
 }
 
 # The lines under GROUP in LIST: `needs`, `bin`, and `data`.
@@ -295,10 +295,11 @@ group_lines() {
     awk -v group="$2" '$1 == "group" { inside = ($2 == group); next } inside && NF && $1 !~ /^#/' "$1"
 }
 
-# The group of LIST named NAME, or holding plugin NAME (`vendetta-NAME`); nothing when none.
+# The group of LIST named NAME, or holding plugin NAME (`vendetta-NAME`, or that binary);
+# nothing when none.
 group_of() {
     awk -v name="$2" '$1 == "group" { group = $2; if (group == name) { print group; exit } }
-        $1 == "bin" && ($2 == "vendetta-" name) { print group; exit }' "$1"
+        $1 == "bin" && ($2 == name || $2 == "vendetta-" name) { print group; exit }' "$1"
 }
 
 # Whether a `when=` condition of LIST holds here.
