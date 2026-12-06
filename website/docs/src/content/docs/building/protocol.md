@@ -538,7 +538,7 @@ stops keeping it.
 ## Command mode
 
 A device in **command mode** talks with the Master aloud, and the worker tells the
-Master what the owner's agents do meanwhile (the command feed, [Master](/using/master/#command-mode)).
+Master what the owner's agents do meanwhile (the command feed, [Command mode](https://docs.vendetta.sh/using/voice-mode/#command-mode)).
 
 | Method | Notes |
 |---|---|

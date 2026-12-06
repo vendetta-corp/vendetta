@@ -1,7 +1,6 @@
 ---
 title: "Tasks and Personal Hub"
 description: "Tasks come from one plugin that serves the tasks service."
-editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/tasks.md"
 lastUpdated: 2026-12-06
 lead: false
 ---

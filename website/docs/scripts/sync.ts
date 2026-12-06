@@ -256,12 +256,14 @@ function firstSentence(body: string): string {
   return sentence.length > 200 ? `${sentence.slice(0, 197).replace(/\s+\S*$/, "")}…` : sentence;
 }
 
+// The author date of the last commit that changed docs/FILE, which a rebase keeps; today
+// while the file has changes not committed yet, the date its commit will carry.
 function lastChange(file: string): string | undefined {
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
   try {
-    const date = execFileSync("git", ["-C", repo, "log", "-1", "--format=%cs", "--", `docs/${file}`], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
+    if (git("status", "--porcelain", "--", `docs/${file}`) !== "") return new Date().toLocaleDateString("sv-SE");
+    const date = git("log", "-1", "--format=%as", "--", `docs/${file}`);
     return /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : undefined;
   } catch {
     return undefined;

@@ -1,7 +1,7 @@
 ---
 title: "Terminal protocol"
 description: "A terminal plugin gives Vendetta a terminal or multiplexer."
-lastUpdated: 2026-12-03
+lastUpdated: 2026-12-06
 lead: false
 ---
 
