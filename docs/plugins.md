@@ -820,7 +820,7 @@ its priority, or keeping a log, subscribes to `agent_lifecycle`. `agent_started`
 for each agent process the worker launches or finds, and for every one already running
 when the plugin subscribes; `agent_exited` once it is gone. Both carry `pid`,
 `start_time`, `process_key`, `conversation_key`, `provider`, `cwd`, `project`, and
-`host`. They tell of a process that has already started: a plugin cannot change what
+`terminal`. They tell of a process that has already started: a plugin cannot change what
 an agent runs, and a slow or failing plugin never holds up or breaks a launch.
 
 ```python
