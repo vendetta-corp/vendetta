@@ -107,7 +107,14 @@ const agents: Agent[] = [
             <svg viewBox="0 0 24 24" class="stroke"><path d="M4.5 6.5 10 12l-5.5 5.5M12.5 18h7" /></svg>
           )}
           {a.id === "omp" && (
-            <svg viewBox="0 0 24 24" class="stroke"><path d="M4 7.5h16M9 7.5V19M15 7.5v9.25c0 1.5.9 2.25 2.25 2.25" /></svg>
+            <svg viewBox={marks.omp.viewBox}>
+              <defs>
+                <linearGradient id="omp-mark" x1="0" y1="0" x2="1" y2="1">
+                  {marks.omp.gradient.map((c, n) => <stop offset={`${(n / (marks.omp.gradient.length - 1)) * 100}%`} stop-color={c} />)}
+                </linearGradient>
+              </defs>
+              <path fill="url(#omp-mark)" d={marks.omp.path} />
+            </svg>
           )}
         </span>
         <span class="text">
@@ -238,6 +245,10 @@ const agents: Agent[] = [
   .mark.claude {
     background: color-mix(in oklab, var(--color-paper), #d97757 14%);
     border-color: color-mix(in oklab, var(--color-rule), #d97757 30%);
+  }
+  .mark.omp {
+    background: color-mix(in oklab, var(--color-paper), #9362f4 14%);
+    border-color: color-mix(in oklab, var(--color-rule), #9362f4 30%);
   }
   .mark.gemini {
     background: color-mix(in oklab, var(--color-paper), #9177c7 14%);
