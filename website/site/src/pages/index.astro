@@ -5,6 +5,7 @@ import Sharing from "../components/Sharing.astro";
 import Tiles from "../components/Tiles.astro";
 import Close from "../components/Close.astro";
 import HeroMap from "../components/HeroMap.astro";
+import Capabilities from "../components/Capabilities.astro";
 import Arrow from "../components/Arrow.astro";
 import { hasMedia } from "../lib/media";
 import { TESTFLIGHT_URL, docs } from "../lib/site";
@@ -62,6 +63,11 @@ const latest = releases.slice(0, 3);
       </ul>
     </div>
   </section>
+
+  <Section title="What it does, on every screen." wide>
+    <p>Pick a group to see each thing Vendetta does, and how the iPhone app, the web app, the terminal, Telegram and Discord, the desktop, and the CLI do it.</p>
+    <Capabilities slot="visual" />
+  </Section>
 
   <Section title="Your agents are where you left them." slug="still-agent-terminal" crop="16 / 9">
     <p>They keep running on your computer, in the terminal you started them in, with their own logins and settings.</p>
