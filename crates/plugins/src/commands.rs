@@ -166,6 +166,16 @@ pub fn exec(command: &Registered, globals: &[String], rest: &[String]) -> Result
         .args(globals)
         .args(rest)
         .exec();
+    if error.kind() == std::io::ErrorKind::NotFound
+        && crate::shipped_manifest(&command.plugin).is_some()
+    {
+        anyhow::bail!(
+            "vendetta {} needs the {} plugin, which is not installed: vendetta plugin install {}",
+            command.name,
+            command.plugin,
+            command.plugin
+        );
+    }
     Err(error).with_context(|| format!("Run {} for vendetta {}", program, command.name))
 }
 
