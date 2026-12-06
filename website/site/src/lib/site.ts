@@ -1,8 +1,6 @@
 //! The constants every page shares: addresses, links, and the navigation.
 export const SITE_URL = "https://vendetta.sh";
 export const DOCS_URL = "https://docs.vendetta.sh";
-/** The organisation isn't decided; this is the one place it is written. */
-export const GITHUB_URL = "https://github.com/vendetta-sh/vendetta";
 /** The public TestFlight link (external group "Public"). */
 export const TESTFLIGHT_URL = "https://testflight.apple.com/join/qA6KMEuF";
 /** Empty until there is an address for licence questions and vulnerability reports. */
@@ -10,8 +8,7 @@ export const CONTACT_EMAIL = "";
 
 export const docs = (slug: string) => `${DOCS_URL}/${slug}/`;
 
-export const INSTALL_COMMANDS = `git clone ${GITHUB_URL}.git
-cd vendetta && bash install.sh
+export const INSTALL_COMMANDS = `bash install.sh
 vendetta notify start
 vendetta tui`;
 
@@ -56,28 +53,9 @@ export const footer = [
   {
     title: "Project",
     links: [
-      { href: GITHUB_URL, label: "Source on GitHub" },
       { href: "/press", label: "Press" },
       { href: "/privacy", label: "Privacy" },
       { href: "/licence", label: "Licence" },
     ],
   },
 ];
-
-/** Stars on GitHub, only when asked for: the repository isn't public yet. */
-export async function githubStars(): Promise<string | undefined> {
-  if (!process.env.GITHUB_STARS) return undefined;
-  try {
-    const repo = GITHUB_URL.replace("https://github.com/", "");
-    const response = await fetch(`https://api.github.com/repos/${repo}`, {
-      signal: AbortSignal.timeout(5000),
-      headers: { "user-agent": "site-build" },
-    });
-    if (!response.ok) return undefined;
-    const count = (await response.json()).stargazers_count;
-    if (typeof count !== "number") return undefined;
-    return count >= 1000 ? `${(count / 1000).toFixed(1)}k` : String(count);
-  } catch {
-    return undefined;
-  }
-}
