@@ -213,6 +213,13 @@ says which commit `:latest` is and stops: wait for CI and run
 These always build locally: token mode, a pinned `--claude`, Docker as a user other
 than 1000, and `registry = ""`.
 
+A local build copies this install's binaries into the image. Where they cannot run on its
+Debian (a host with a newer glibc), it compiles them instead from the install's clean
+checkout (`install.toml`, written by `install.sh`) in the Dockerfile's Rust image, with
+Podman or Docker, keeping cargo's cache in the `vendetta-sandbox-cargo` volume so the next
+compile is incremental; `CARGO_BUILD_JOBS` caps its jobs and CPUs. That image stays current
+until the install's image sources change.
+
 ## Updates
 
 After an install, the worker moves every sandbox onto the new image by itself, a minute
