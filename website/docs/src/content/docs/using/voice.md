@@ -2,7 +2,7 @@
 title: "Voice"
 description: "The speech plugin transcribes voice notes and dictation and reads replies aloud."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/voice.md"
-lastUpdated: 2026-12-05
+lastUpdated: 2026-12-06
 lead: false
 ---
 
