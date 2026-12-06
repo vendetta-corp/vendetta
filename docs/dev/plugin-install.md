@@ -41,3 +41,5 @@ docs/plugins.md, "Installing one" and "Publishing a plugin".
 `cargo nextest run -p vendetta plugins::install`, `python3 tests/install_plugins.py`, and `python3 tests/plugin_install.py`: the
 example plugin installed from a local repository's subfolder, run by an owned worker,
 updated and removed from the Plugins page.
+
+Each plugin folder's `PLUGIN.md` describes it for vendetta.sh/plugins; `website/AGENTS.md` lists its keys.

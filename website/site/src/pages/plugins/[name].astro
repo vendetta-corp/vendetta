@@ -1,0 +1,198 @@
+---
+import Base from "../../layouts/Base.astro";
+import Code from "../../components/Code.astro";
+import Media from "../../components/Media.astro";
+import Arrow from "../../components/Arrow.astro";
+import { SOURCE_URL } from "../../lib/site";
+import { AVAILABILITY, docsUrl, inline, plugins, shots, type Plugin } from "../../lib/plugins";
+
+export function getStaticPaths() {
+  return plugins.map((plugin) => ({ params: { name: plugin.slug }, props: { plugin } }));
+}
+interface Props { plugin: Plugin }
+const { plugin } = Astro.props;
+shots(plugin, Astro.url.pathname);
+const [lead, ...rest] = plugin.media;
+const group = plugin.group;
+const needs = group?.needs.map((name) => plugins.find((p) => p.group?.name === name)).filter((p) => p !== undefined) ?? [];
+const and = (items: string[]) => new Intl.ListFormat("en", { type: "conjunction" }).format(items);
+const platforms = plugin.platforms.map((p) => (p === "macos" ? "macOS" : "Linux")).join(" and ");
+const install = !group
+  ? plugin.install!.split("; ").join("\n")
+  : `vendetta plugin install ${group.name}`;
+// Installed groups that need this one: they go first.
+const neededBy = group
+  ? [...new Map(plugins.filter((p) => p.group?.needs.includes(group.name)).map((p) => [p.group!.name, p])).values()]
+  : [];
+const related = plugins
+  .filter((p) => p !== plugin && p.category === plugin.category)
+  .sort((a, b) => a.title.localeCompare(b.title));
+---
+<Base title={`${plugin.title}: Vendetta plugins`} description={plugin.summary} og="plugins">
+  <section class="page-head">
+    <div class="col">
+      <p class="crumb mono rise"><a href="/plugins">Plugins</a> / <a href={`/plugins#${plugin.category.toLowerCase().replace(/[^a-z]+/g, "-")}`}>{plugin.category}</a></p>
+      <h1 class="rise">{plugin.title}</h1>
+      <p class="lead rise" style="--i:1">{plugin.summary}.</p>
+      <ul class="facts mono rise" style="--i:2">
+        <li>{group ? AVAILABILITY[group.mode] : "Its own install"}</li>
+        <li>{platforms}</li>
+        <li><a href={`${SOURCE_URL}/tree/main/${plugin.folder}`}>{plugin.folder}</a></li>
+      </ul>
+    </div>
+    {lead && <div class="col wide page-film rise" style="--i:2"><Media slug={lead} eager sizes="(max-width: 1264px) 100vw, 1200px" /></div>}
+  </section>
+
+  <div class="col prose about">
+    <p set:html={inline(plugin.body)} />
+    {plugin.requires && (
+      <>
+        <h2>What it needs</h2>
+        <p set:html={inline(plugin.requires)} />
+      </>
+    )}
+
+    <h2>Install</h2>
+    {group?.mode === "always" ? (
+      <p>Every install has it.</p>
+    ) : (
+      <>
+        {group && (
+          <p>
+            {group.mode === "on" && "install.sh has it picked; leave it out there if you don't want it. "}
+            {group.mode === "detect" && "install.sh has it picked when it finds what it needs. "}
+            {group.mode === "off" && "Pick it when install.sh lists the plugins. "}
+            {plugin.siblings.length > 0 && <>It comes with {and(plugin.siblings)}. </>}
+            {needs.length > 0 && <>It adds {and(needs.map((p) => p.title))}, which it needs. </>}
+            To add it to an install you have:
+          </p>
+        )}
+        <Code lang="sh" code={install} />
+      </>
+    )}
+    {plugin.turnOn && (
+      <>
+        <h2>Turn it on</h2>
+        {/^`[^`]+`$/.test(plugin.turnOn) ? (
+          <>
+            <p>Add its table to your config, with the keys the guide lists:</p>
+            <Code code={plugin.turnOn.slice(1, -1)} file="~/.config/vendetta/config.toml" />
+          </>
+        ) : (
+          <p set:html={inline(plugin.turnOn)} />
+        )}
+      </>
+    )}
+    {group?.mode !== "always" && (
+      <>
+        <h2>Remove it</h2>
+        {group ? (
+          <>
+            <p>
+              Its binaries and data go and its settings stay in your config, so installing it again picks up where you were.
+              {plugin.siblings.length > 0 && <> {and(plugin.siblings)} go with it.</>}
+              {needs.length > 0 && <> {and(needs.map((p) => p.title))} stays.</>}
+              {neededBy.length > 0 && <> If you have {and(neededBy.map((p) => p.group!.name))}, remove it first: it needs this one.</>}
+            </p>
+            <Code lang="sh" code={`vendetta plugin remove ${group.name}`} />
+          </>
+        ) : (
+          <p>Quit it from the menu bar, then delete it from <code>~/Applications</code>.</p>
+        )}
+      </>
+    )}
+    <p class="guide"><a class="more" href={docsUrl(plugin.docs)}>Read the guide<Arrow /></a></p>
+  </div>
+
+  {rest.length > 0 && (
+    <div class="col wide more-shots">
+      {rest.map((slug) => <Media slug={slug} still sizes="(max-width: 760px) 100vw, 590px" />)}
+    </div>
+  )}
+
+  {related.length > 0 && (
+    <section class="col related">
+      <h2>More in {plugin.category}</h2>
+      <ul>
+        {related.map((p) => (
+          <li><a href={`/plugins/${p.slug}`}><span>{p.title}</span><span class="muted">{p.summary}</span></a></li>
+        ))}
+      </ul>
+    </section>
+  )}
+</Base>
+
+<style>
+  .crumb {
+    margin: 0 0 12px;
+    font-size: var(--s-small);
+    color: var(--color-muted);
+  }
+  .crumb a {
+    color: inherit;
+  }
+  .facts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    list-style: none;
+    margin: 24px 0 0;
+    padding: 0;
+    font-size: 0.75rem;
+  }
+  .facts li {
+    padding: 4px 10px;
+    border: 1px solid var(--color-rule-2);
+    border-radius: 999px;
+    color: var(--color-ink-2);
+  }
+  .facts a {
+    color: inherit;
+  }
+  .about {
+    margin-top: var(--s-section);
+  }
+  .guide {
+    margin-top: 32px;
+  }
+  .more-shots {
+    margin-top: var(--s-section);
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: var(--s-gap);
+    align-items: start;
+  }
+  .related {
+    margin-top: var(--s-section);
+    padding-top: 24px;
+    border-top: 1px solid var(--color-rule);
+  }
+  .related h2 {
+    font-size: var(--s-h3);
+    margin: 0 0 12px;
+  }
+  .related ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .related a {
+    display: grid;
+    grid-template-columns: 12rem minmax(0, 1fr);
+    gap: 16px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--color-rule);
+    color: var(--color-ink);
+    text-decoration: none;
+    font-size: var(--s-ui);
+  }
+  .related a:hover span:first-child {
+    text-decoration: underline;
+  }
+  @media (max-width: 560px) {
+    .related a {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 2px;
+    }
+  }
+</style>
