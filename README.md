@@ -259,9 +259,11 @@ from your desk, and you want it all on your own host.
 You need Linux or macOS and a [Rust toolchain](https://rustup.rs). tmux is optional, and
 the Linux build needs a few [development libraries](https://docs.vendetta.sh/start/install/).
 
-A public download and install script are coming soon. From a checkout of the repository:
+Clone the repository and run its install script:
 
 ```sh
+git clone https://github.com/vendetta-corp/vendetta
+cd vendetta
 bash install.sh
 vendetta notify start   # the worker everything talks to
 ```
