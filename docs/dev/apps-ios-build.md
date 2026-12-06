@@ -31,6 +31,8 @@ owner's "Vendetta Dev", a separate app beside the TestFlight one. The links are 
 the `ci-logs` branch (`install NAME: URL`). The
 version is `VERSION` plus the build, and the build is the run number plus 34.
 Signing runs whenever an IPA was built, even if a test failed.
+A test host that died mid-run (xcodebuild's "Restarting after unexpected exit, crash, or test
+timeout") leaves its crash report in `crashes/` on `ci-logs`, its crashed thread in the step log.
 
 Repository secrets:
 
