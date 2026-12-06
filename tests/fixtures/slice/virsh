@@ -1,0 +1,67 @@
+#!/bin/bash
+# virsh for checks under tests/slot, which puts this folder first on PATH. A libvirt session
+# daemon runs each VM as its own child, wherever the daemon is: one a check starts stays in its
+# scope, but one already running outside vendetta_tests.slice (virt-manager, a run outside
+# tests/slot) would run the check's VMs uncapped. So after a `start` or `create` on the session
+# daemon, the domain's processes (its QEMU and helpers such as passt, by their pid files) move
+# into a scope of their own in the slice, as the user manager lets a user move their own
+# processes. The system daemon (qemu:///system) runs VMs as root: those pass through as they are.
+self=$(cd "$(dirname "$0")" && pwd -P)
+real=
+IFS=: read -ra dirs <<<"$PATH"
+for dir in "${dirs[@]}"; do
+  [ -n "$dir" ] && [ "$(cd "$dir" 2>/dev/null && pwd -P)" != "$self" ] && [ -x "$dir/virsh" ] && { real=$dir/virsh; break; }
+done
+[ -n "$real" ] || { echo "virsh: not found on PATH" >&2; exit 127; }
+slice=${VENDETTA_TEST_SLICE:-vendetta_tests.slice}
+args=("$@")
+uri=${LIBVIRT_DEFAULT_URI:-${VIRSH_DEFAULT_CONNECT_URI:-}}
+command= target=
+# The connection and the subcommand: the first word that is neither a global flag nor its value.
+for ((i = 0; i < ${#args[@]}; i++)); do
+  case ${args[i]} in
+    -c | --connect) uri=${args[i + 1]:-}; i=$((i + 1)) ;;
+    --connect=*) uri=${args[i]#--connect=} ;;
+    -d | --debug | -l | --log | -e | --escape | -k | --keepalive-interval | -K | --keepalive-count) i=$((i + 1)) ;;
+    -*) ;;
+    *) command=${args[i]}; break ;;
+  esac
+done
+# The domain or XML file the subcommand names: its first word that is no flag.
+for ((i = i + 1; i < ${#args[@]}; i++)); do
+  case ${args[i]} in
+    --domain | --file) target=${args[i + 1]:-}; break ;;
+    --domain=* | --file=*) target=${args[i]#*=}; break ;;
+    -*) ;;
+    *) target=${args[i]}; break ;;
+  esac
+done
+case $uri in "" | qemu:///session | qemu+unix:///session*) session=$([ "$(id -u)" != 0 ] && echo 1) ;; *) session= ;; esac
+case $command in start | create) ;; *) exec "$real" "$@" ;; esac
+[ -n "$session" ] && [ -n "${VENDETTA_IN_SLICE:-}" ] || exec "$real" "$@"
+out=$("$real" "$@")
+code=$?
+printf '%s\n' "$out"
+[ $code -eq 0 ] || exit $code
+name=$target
+# `create FILE` names the domain in its XML, which virsh repeats: Domain 'NAME' created from FILE.
+[ "$command" = create ] && name=$(sed -n "s/^Domain '\(.*\)' created from .*/\1/p" <<<"$out" | head -1)
+[ -n "$name" ] || exit 0
+run=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/libvirt/qemu/run
+pids=()
+for file in "$run/$name.pid" "$run"/passt/*"$name"*.pid "$run"/*/*"$name"*.pid; do
+  [ -f "$file" ] || continue
+  pid=$(tr -dc 0-9 <"$file")
+  [ -n "$pid" ] && [ -d "/proc/$pid" ] || continue
+  # One in the slice already, under a daemon a check started, stays where it is.
+  grep -q "/$slice/" "/proc/$pid/cgroup" 2>/dev/null && continue
+  [[ " ${pids[*]} " == *" $pid "* ]] || pids+=("$pid")
+done
+[ ${#pids[@]} -gt 0 ] || exit 0
+unit=vendetta-vm-$(tr -c 'A-Za-z0-9_\n-' _ <<<"$name")-${pids[0]}.scope
+if ! busctl --user call org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager \
+  StartTransientUnit 'ssa(sv)a(sa(sv))' "$unit" fail 2 PIDs au ${#pids[@]} "${pids[@]}" Slice s "$slice" 0 \
+  >/dev/null; then
+  echo "virsh: could not move VM $name into $slice" >&2
+fi
+exit 0
