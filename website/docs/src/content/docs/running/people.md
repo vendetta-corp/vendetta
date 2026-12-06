@@ -45,7 +45,8 @@ command that failed finishes it; `list` shows an unfinished one as setting up, w
 
 - Rootless Podman. People's projects always run in it, on an image `people add` gets for
   them (`people/image.json`) and `people update` gets again after an install, as
-  `sandbox image build` does, whatever runtime your own projects use. Without a Master
+  `sandbox image build` does, whatever runtime your own projects use; when CI has no
+  image of your install's sources, it builds it here. Without a Master
   (`[people] master = false`), the image is got by the first `update` after they have a
   project.
 - `loginctl enable-linger`, so your user manager, and their Vendetta with it, keeps
