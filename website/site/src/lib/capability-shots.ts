@@ -187,7 +187,8 @@ export function shot(capability: string, app: string): Shot | undefined {
     const m = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : undefined;
     const dark = m && srcset(m.kind === "still" ? m.src : m.poster);
     if (!dark) console.warn(`capability shots: ${m ? "no sized copies of" : "no manifest"} ${slug}`);
-    cache.set(slug, dark ? { slug, alt: m.alt, frame: m.frame, dark, light: m.srcLight ? srcset(m.srcLight) : undefined } : undefined);
+    if (!dark) return undefined;
+    cache.set(slug, { slug, alt: m.alt, frame: m.frame, dark, light: m.srcLight ? srcset(m.srcLight) : undefined });
   }
   return cache.get(slug);
 }
