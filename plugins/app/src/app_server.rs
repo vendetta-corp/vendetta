@@ -126,6 +126,9 @@ struct Shared {
     live_activities: bool,
     /// This person is the admin, as the worker's `people` last said.
     admin: AtomicBool,
+    /// An install has replaced the worker's binary, as its `worker_status`
+    /// last said.
+    worker_outdated: AtomicBool,
     /// Plugin UI: contributions, and the pages devices have open.
     ui: Mutex<ui::Ui>,
     /// Pages devices follow, for live state.
@@ -162,6 +165,8 @@ impl Shared {
             live_activities: self.live_activities,
             admin: self.admin.load(Ordering::Acquire),
             voice_conversation: voice_configured(self) && self.admin.load(Ordering::Acquire),
+            worker_outdated: self.admin.load(Ordering::Acquire)
+                && self.worker_outdated.load(Ordering::Relaxed),
         }
     }
 }
@@ -265,6 +270,7 @@ pub(crate) fn start(
         web_push_key,
         live_activities: settings.apns.is_some(),
         admin: AtomicBool::new(false),
+        worker_outdated: AtomicBool::new(false),
         ui: Mutex::new(ui::Ui::default()),
         page_state: page_state::Live::default(),
         bindings: Mutex::new(None),

@@ -1,12 +1,15 @@
 //! The owner's dashboard and the projects' colours.
 
 use super::*;
-use vendetta_protocol::rpc::overview::{CanvasColor, Dashboard, Overview, ProjectColors};
+use vendetta_protocol::rpc::overview::{
+    CanvasColor, Dashboard, Overview, ProjectColors, WorkerState, WorkerStatus,
+};
 
 pub(super) const METHODS: &[Method] = &[
     ("overview", overview),
     ("project_colors", project_colors),
     ("canvas_color", canvas_color),
+    ("worker_status", worker_status),
 ];
 
 /// The owner's dashboard: agents by what they need, recent ends,
@@ -99,13 +102,27 @@ fn build_overview(control: &mut Control) -> Result<Dashboard> {
     ]);
     scheduled_by(&mut overview, &agents);
     overview.project_files = crate::projects::file::overview();
-    // A person's worker is the admin's to restart: `people update`.
-    if !crate::people::person::is_person() {
-        overview.replaced_binary =
-            crate::worker::notifications::replaced_binary(std::process::id())
-                .map(|path| path.display().to_string());
-    }
+    overview.replaced_binary = replaced_binary();
     Ok(overview)
+}
+
+/// This worker's binary, when an install has since replaced it. A person's
+/// worker is the admin's to restart (`people update`): never said there.
+fn replaced_binary() -> Option<String> {
+    if crate::people::person::is_person() {
+        return None;
+    }
+    crate::worker::notifications::replaced_binary(std::process::id())
+        .map(|path| path.display().to_string())
+}
+
+/// Whether an install has replaced the binary this worker runs: the apps'
+/// banner asks for a restart. Any client.
+fn worker_status(_control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    let _: WorkerStatus = serde_json::from_value(arguments)?;
+    Ok(serde_json::to_value(WorkerState {
+        replaced_binary: replaced_binary(),
+    })?)
 }
 
 /// Marks each live agent a schedule started with that schedule's id.

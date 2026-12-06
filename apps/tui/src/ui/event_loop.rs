@@ -75,6 +75,36 @@ pub fn run(
             }
         });
     }
+    // Whether an install has replaced the binary the worker runs, asked every
+    // 10 s on a connection of its own; the header asks for a restart.
+    let worker_outdated = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    {
+        let (socket, wake, outdated) = (
+            worker_terminals.socket().to_path_buf(),
+            worker_wake.clone(),
+            worker_outdated.clone(),
+        );
+        std::thread::spawn(move || {
+            let mut server: Option<crate::server::Server> = None;
+            loop {
+                if server.as_ref().is_none_or(crate::server::Server::closed) {
+                    server = crate::server::dedicated(&socket).ok();
+                }
+                let now = server
+                    .as_ref()
+                    .and_then(|server| server.call("worker_status", serde_json::json!({})).ok())
+                    .is_some_and(|status| {
+                        status["replaced_binary"]
+                            .as_str()
+                            .is_some_and(|path| !path.is_empty())
+                    });
+                if outdated.swap(now, std::sync::atomic::Ordering::Relaxed) != now {
+                    let _ = wake.try_send(());
+                }
+                std::thread::sleep(WORKER_STATUS_EVERY);
+            }
+        });
+    }
     // What the tree last showed, saved as the chooser closes.
     let last_seen: std::sync::Arc<std::sync::Mutex<Option<Snapshot>>> = std::sync::Arc::default();
     {
@@ -488,6 +518,7 @@ pub fn run(
                 app.notice = notice;
                 app.team_dialog = None;
             }
+            app.worker_outdated = worker_outdated.load(std::sync::atomic::Ordering::Relaxed);
             if !matches!(
                 app.mode,
                 Mode::Jump { .. }
@@ -964,6 +995,8 @@ fn aborts(app: &App, event: &Event) -> bool {
 
 /// How often the preview reads a screen through the worker.
 const WORKER_SCREEN_INTERVAL: Duration = Duration::from_secs(1);
+/// How often the chooser asks whether an install replaced the worker's binary.
+const WORKER_STATUS_EVERY: Duration = Duration::from_secs(10);
 
 /// The preview's server key for a sandbox agent's screen, which the worker
 /// serves: never a tmux server's.

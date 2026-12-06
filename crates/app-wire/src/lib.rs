@@ -2647,6 +2647,10 @@ pub struct Features {
     /// brain. Only the admin's devices get it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub voice_conversation: bool,
+    /// The worker still runs a binary an install has since replaced: clients
+    /// show a banner asking the owner to restart it. The admin's devices only.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub worker_outdated: bool,
 }
 
 /// Where a voice call is.

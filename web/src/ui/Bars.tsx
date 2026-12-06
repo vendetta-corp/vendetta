@@ -19,6 +19,7 @@ export function ConnectionBanner() {
   const link = useApp((s) => s.link);
   const refreshing = useApp((s) => s.isRefreshing);
   const direct = useApp((s) => s.direct);
+  const outdated = useApp((s) => s.workerOutdated);
   // A quick reconnect, as after a refresh or coming back to the page, shows nothing.
   const connecting = link.kind === "connecting";
   const [slow, setSlow] = useState(false);
@@ -36,7 +37,14 @@ export function ConnectionBanner() {
       </div>
     );
   // The coordinator is not answering: a worker serves directly, until it is back.
-  if (link.kind === "online" && direct) return <DirectBanner name={direct.name} />;
+  // An install replaced the worker's binary while it ran: it asks for a restart.
+  if (link.kind === "online" && (direct || outdated))
+    return (
+      <>
+        {direct && <DirectBanner name={direct.name} />}
+        {outdated && <OutdatedBanner />}
+      </>
+    );
   if (link.kind === "online" || link.kind === "idle") return null;
   if (link.kind === "connecting")
     return slow ? (
@@ -69,6 +77,25 @@ function DirectBanner({ name }: { name: string }) {
         <Dialog title={`Direct to ${name}`} onClose={() => setOpen(false)}>
           <p>
             Your coordinator isn’t answering, so this browser talks to {name} directly. It moves back once the coordinator answers.
+          </p>
+        </Dialog>
+      )}
+    </>
+  );
+}
+
+/** "Restart the worker", which says how when tapped, as iOS does. */
+function OutdatedBanner() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" className="banner banner--button banner--error" role="status" onClick={() => setOpen(true)}>
+        <RotateCw size={14} aria-hidden /> Restart the worker: it runs the old build
+      </button>
+      {open && (
+        <Dialog title="Restart the worker" onClose={() => setOpen(false)}>
+          <p>
+            Vendetta was updated while the worker ran, so it still runs the old build. Restart it on your computer: <code>systemctl --user restart vendetta-notify</code>
           </p>
         </Dialog>
       )}

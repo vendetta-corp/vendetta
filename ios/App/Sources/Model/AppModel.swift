@@ -511,6 +511,9 @@ final class AppModel {
     private(set) var voiceCall: VoiceCall?
     /// `features.voice_conversation`: voice mode starts a call.
     private(set) var voiceConversation = false
+    /// `features.worker_outdated`: the worker still runs a binary an install
+    /// replaced, so every screen asks for a restart.
+    private(set) var workerOutdated = false
     /// The transport kinds a call offers, most preferred first; the mock's under the mock.
     @ObservationIgnored var voiceTransports: [any VoiceTransportModule] = [ElevenLabsModule()]
     /// Command mode: the open line to the Master, while it is on.
@@ -1243,6 +1246,7 @@ final class AppModel {
         // say whether the server takes the `live` frame.
         if let latest = events.last(where: { ["snapshot", "welcome", "features"].contains($0["type"].string ?? "") }) {
             voiceConversation = latest["features"]["voice_conversation"].bool == true
+            workerOutdated = latest["features"]["worker_outdated"].bool == true
             let supported = latest["features"]["live_activities"].bool == true
             let turnedOn = supported && !liveSupported
             liveSupported = supported
