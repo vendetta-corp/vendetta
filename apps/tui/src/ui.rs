@@ -877,6 +877,8 @@ struct App {
     warning: String,
     /// Why the worker, which the chooser's actions go through, is unavailable.
     worker_error: Option<String>,
+    /// The worker still runs a binary an install has since replaced.
+    worker_outdated: bool,
     hub: crate::tasks_ui::Hub,
     hub_refresh: Option<mpsc::SyncSender<()>>,
     tasks_screen: Option<crate::tasks_ui::Screen>,
@@ -1317,6 +1319,7 @@ impl App {
             notice: String::new(),
             warning: String::new(),
             worker_error: None,
+            worker_outdated: false,
             hub: crate::tasks_ui::Hub::Off,
             hub_refresh: None,
             tasks_screen: None,

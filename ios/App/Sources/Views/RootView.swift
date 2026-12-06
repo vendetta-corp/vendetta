@@ -447,16 +447,30 @@ struct ConnectionBanner: View {
     @ViewBuilder private var content: some View {
         switch model.link {
         case .online:
-            // The coordinator is not answering: a worker serves directly, until it is back.
-            if let direct = model.direct {
-                Button {
-                    model.toast = .init(
-                        text: "Your coordinator isn't answering, so this iPhone talks to \(direct.name) directly. "
-                            + "It moves back once the coordinator answers.", isWarning: true)
-                } label: {
-                    banner("Direct to \(direct.name)", icon: "server.rack")
+            VStack(spacing: 0) {
+                // The coordinator is not answering: a worker serves directly, until it is back.
+                if let direct = model.direct {
+                    Button {
+                        model.toast = .init(
+                            text: "Your coordinator isn't answering, so this iPhone talks to \(direct.name) directly. "
+                                + "It moves back once the coordinator answers.", isWarning: true)
+                    } label: {
+                        banner("Direct to \(direct.name)", icon: "server.rack")
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
+                // An install replaced the worker's binary while it ran: it asks for a restart.
+                if model.workerOutdated {
+                    Button {
+                        model.toast = .init(
+                            text: "Vendetta was updated while the worker ran, so it still runs the old build. "
+                                + "Restart it on your computer: systemctl --user restart vendetta-notify", isWarning: true)
+                    } label: {
+                        banner("Restart the worker: it runs the old build", icon: "arrow.clockwise",
+                               tint: Quiet.alarm, id: "worker-outdated-banner")
+                    }
+                    .buttonStyle(.plain)
+                }
             }
         case .idle:
             EmptyView()
@@ -474,17 +488,17 @@ struct ConnectionBanner: View {
         }
     }
 
-    func banner(_ text: String, icon: String?) -> some View {
+    func banner(_ text: String, icon: String?, tint: Color? = nil, id: String = "connection-banner") -> some View {
         HStack(spacing: 8) {
             if let icon { Image(systemName: icon) } else { ProgressView().controlSize(.small) }
             Text(text)
         }
         .font(.footnote.weight(.medium))
-        .foregroundStyle(.secondary)
+        .foregroundStyle(tint.map(AnyShapeStyle.init) ?? AnyShapeStyle(.secondary))
         .frame(maxWidth: .infinity)
         .padding(.vertical, 6)
         .background(.bar)
-        .accessibilityIdentifier("connection-banner")
+        .accessibilityIdentifier(id)
     }
 }
 
