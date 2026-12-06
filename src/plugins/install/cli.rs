@@ -155,7 +155,7 @@ pub fn run(command: Command, config: Option<PathBuf>) -> Result<()> {
         Command::Remove { name, yes }
             if super::record(&name)?.is_none() && first_party::group_of(&name).is_some() =>
         {
-            let (groups, _) = first_party::resolve(std::slice::from_ref(&name))?;
+            let groups = first_party::to_remove(std::slice::from_ref(&name))?;
             let names: Vec<_> = groups.iter().map(|g| g.name.as_str()).collect();
             if !confirm(
                 &format!(

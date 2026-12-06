@@ -108,6 +108,37 @@ def main():
         own = vendetta('plugin', 'install', 'voice-calls', '--yes', check=False)
         assert 'bash install.sh --plugins app,voice-calls' in own.stderr, own.stderr
 
+        # Removing one: a copy of the binary beside stand-ins for the plugins'.
+        bin_dir = root / 'bin'
+        bin_dir.mkdir()
+        shutil.copy2(BINARY, bin_dir / 'vendetta')
+        for name in ('vendetta-dictation', 'vendetta-shortcuts', 'vendetta-speech', 'vendetta-app',
+                     'vendetta-voice-elevenlabs', 'vendetta-voice-brain'):
+            (bin_dir / name).write_text('')
+        web = Path(env['XDG_DATA_HOME']) / 'vendetta/web'
+        web.mkdir(parents=True)
+
+        def remove(name, check=True):
+            ran = subprocess.run([str(bin_dir / 'vendetta'), '--config', str(config), 'plugin', 'remove', name, '--yes'],
+                                 env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
+            assert not check or ran.returncode == 0, (name, ran.stdout, ran.stderr)
+            return ran
+
+        # What it needs stays.
+        remove('dictation')
+        assert not (bin_dir / 'vendetta-dictation').exists() and not (bin_dir / 'vendetta-shortcuts').exists()
+        assert (bin_dir / 'vendetta-speech').exists()
+        # One an installed group needs is refused, naming both.
+        refused = remove('app', check=False)
+        assert refused.returncode != 0 and 'voice-calls needs app' in refused.stderr, refused.stderr
+        assert (bin_dir / 'vendetta-app').exists() and web.exists()
+        remove('voice-calls')
+        # Its data folder goes with it.
+        remove('app')
+        assert not (bin_dir / 'vendetta-app').exists() and not web.exists()
+        refused = remove('core', check=False)
+        assert refused.returncode != 0 and 'The core stays' in refused.stderr, refused.stderr
+
         # The owner's own setting, then on.
         log_file = root / 'alerts.log'
         config.write_text(config.read_text().replace('"~/vendetta-alerts.log"', json.dumps(str(log_file))))
