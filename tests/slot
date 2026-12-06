@@ -84,6 +84,14 @@ if [ "${1:-}" = "--integration" ]; then
     *) lock=integration ;;
   esac
   if [ "$lock" = web ]; then
+    # A web check in a checkout without web/'s dependencies fails now, not after its wait.
+    case "$*" in
+      *"cd web "*|*"cd web;"*) web=$(git rev-parse --show-toplevel 2>/dev/null || pwd)/web ;;
+      *) web=$PWD ;;
+    esac
+    if [ -f "$web/package.json" ] && [ -f "$web/scripts/deps.sh" ]; then
+      sh "$web/scripts/deps.sh" || exit 1
+    fi
     n=${VENDETTA_WEB_SLOTS:-2}
     while :; do
       for i in $(seq 1 "$n"); do

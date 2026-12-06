@@ -7,11 +7,11 @@
     "dev": "vite",
     "mock": "bun mock/server.ts",
     "kit": "sh scripts/kit.sh",
-    "build": "sh scripts/kit.sh && tsc -p . && vite build",
-    "check": "sh scripts/kit.sh && tsc -p .",
-    "test": "sh scripts/kit.sh && vitest run",
-    "e2e": "sh scripts/kit.sh && bun scripts/e2e.ts",
-    "e2e:impact": "sh scripts/kit.sh && E2E_IMPACT=1 bun scripts/e2e.ts"
+    "build": "sh scripts/deps.sh && sh scripts/kit.sh && tsc -p . && vite build",
+    "check": "sh scripts/deps.sh && sh scripts/kit.sh && tsc -p .",
+    "test": "sh scripts/deps.sh && sh scripts/kit.sh && vitest run",
+    "e2e": "sh scripts/deps.sh && sh scripts/kit.sh && bun scripts/e2e.ts",
+    "e2e:impact": "sh scripts/deps.sh && sh scripts/kit.sh && E2E_IMPACT=1 bun scripts/e2e.ts"
   },
   "dependencies": {
     "@alexanderolsen/libsamplerate-js": "2.1.2",
