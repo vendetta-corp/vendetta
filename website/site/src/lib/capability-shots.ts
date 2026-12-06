@@ -143,11 +143,11 @@ export function shot(capability: string, app: string): Shot | undefined {
   if (!slug) return undefined;
   if (!cache.has(slug)) {
     const file = path.join(manifestDir, `${slug}.json`);
-    if (!fs.existsSync(file)) throw new Error(`capability shots: no manifest ${slug}`);
-    const m = JSON.parse(fs.readFileSync(file, "utf8"));
-    const dark = srcset(m.kind === "still" ? m.src : m.poster);
-    if (!dark) throw new Error(`capability shots: no sized copies of ${slug}`);
-    cache.set(slug, { slug, alt: m.alt, frame: m.frame, dark, light: m.srcLight ? srcset(m.srcLight) : undefined });
+    // A shot not captured yet leaves the capability without one rather than breaking the page.
+    const m = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : undefined;
+    const dark = m && srcset(m.kind === "still" ? m.src : m.poster);
+    if (!dark) console.warn(`capability shots: ${m ? "no sized copies of" : "no manifest"} ${slug}`);
+    cache.set(slug, dark ? { slug, alt: m.alt, frame: m.frame, dark, light: m.srcLight ? srcset(m.srcLight) : undefined } : undefined);
   }
   return cache.get(slug);
 }
