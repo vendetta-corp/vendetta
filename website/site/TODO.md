@@ -28,15 +28,7 @@ Markers are from `plan/copy.md`.
 
 ## Media
 
-Not captured, so its place shows text only. `bun run check:media` lists the pages.
-
-| Slug | Asked for by | Why it is missing |
-| --- | --- | --- |
-| `share-sheet` | Landing grid of what the apps do (it shows the other eight), /features, /tour | Needs the native iPhone app in the simulator |
-| `live-activity` | /features, /tour | Needs the native iPhone lock screen in the simulator |
-| `telegram` | /features, /tour, /use-cases | Needs a real Telegram account and bot; never drawn |
-| `dictation` | /features, /tour, /use-cases | The dictation card shows on the desktop HUD; there is no capture method for the HUD here (`hud` is the product README's own picture) |
-| `hud-section` | /features, /tour | The same: a custom HUD section needs a HUD running on a lit desktop with a demo section |
+Every capture a page asks for exists. `bun run check:media` lists any that go missing.
 
 Other open items:
 
