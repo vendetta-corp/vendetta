@@ -30,7 +30,7 @@ and [add people](/running/people/), who each get a Vendetta of their own on your
 host.
 
 Agents can run on more than one host. A project's
-[sandbox](/running/sandboxes/) runs on this host or on another one reached over SSH,
+[sandbox](/running/sandboxes/), a container or a VM, runs on this host or on another one reached over SSH,
 and a [coordinator](/running/coordinator/) links the Vendetta on each of your hosts,
 so every screen lists all their agents and a new agent picks where it runs.
 
@@ -58,7 +58,7 @@ People the admin adds need only a phone or a browser. See
 | Managed agents, pane navigation, live previews | tmux 3.3 or newer (optional) |
 | The web client | Bun at install time |
 | A phone or another computer | A private way to reach your host, such as a :term[tailnet] |
-| People and sandbox projects | Docker or Podman; people's projects always run in rootless Podman |
+| People and sandbox projects | Docker or Podman, or for a [VM sandbox](/running/sandboxes/#in-a-vm) a writable `/dev/kvm` and `passt`; people's projects always run in rootless Podman |
 
 Questions arrive as buttons from Claude Code, omp, and OpenCode. Vendetta starts and
 resumes Claude Code, Codex, omp, and OpenCode; Gemini CLI is listed when you

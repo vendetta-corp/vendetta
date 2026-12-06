@@ -183,19 +183,9 @@ Resume, Delete, and Keep; a task right for Done or left to snooze it. Keys:
 
 ## Connecting
 
-```toml
-[plugins.app]
-public_url = "wss://workstation.example.ts.net:8743/v1"
-```
-
-```sh
-vendetta app pair      # a one-time code and QR, valid 10 minutes
-vendetta app devices   # paired devices
-vendetta app revoke ID # disconnect one
-```
-
-Every connection needs a paired device. Messages stay in the plugin's memory; the photos,
-videos, and audio files chats show, your voice recordings among them, are kept as private
-copies on disk, and files handed to agents in a private cache for a day. Each device keeps
-its own history. Publishing the port: [Connect](https://docs.vendetta.sh/start/connect/)
-and [Publish](https://docs.vendetta.sh/running/publish/).
+Every connection needs a paired device: pairing, listing, and revoking devices are in
+[Connect](https://docs.vendetta.sh/start/connect/), publishing the port in
+[Publish](https://docs.vendetta.sh/running/publish/). Messages stay in the plugin's
+memory; the photos, videos, and audio files chats show, your voice recordings among them,
+are kept as private copies on disk, and files handed to agents in a private cache for a
+day. Each device keeps its own history.
