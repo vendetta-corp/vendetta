@@ -89,7 +89,7 @@ const related = plugins
         {group ? (
           <>
             <p>
-              Its binaries go and its settings stay in your config, so installing it again picks up where you were.
+              Its binaries and data go and its settings stay in your config, so installing it again picks up where you were.
               {plugin.siblings.length > 0 && <> {and(plugin.siblings)} go with it.</>}
               {needs.length > 0 && <> {and(needs.map((p) => p.title))} stays.</>}
               {neededBy.length > 0 && <> If you have {and(neededBy.map((p) => p.group!.name))}, remove it first: it needs this one.</>}
