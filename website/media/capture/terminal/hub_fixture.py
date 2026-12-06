@@ -12,10 +12,10 @@ elif operation == 'acknowledge-reminder':
 else:
     tasks = json.loads(open(sys.argv[0] + '.tasks.json').read())
     for task in tasks:
-        if 'deadline' in task:
+        if 'date' in task.get('deadline', {}):
             task['deadline']['sort_instant'] = task['deadline']['date'] + 'T23:59:59Z'
     now = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
     print(json.dumps({'complete': True, 'errors': [], 'generation': 'g', 'enabled': True, 'reminders': [],
                       'timezone': 'UTC', 'as_of': now, 'pending': [],
-                      'project_names': {'atlas-api': 'atlas-api', 'atlas-web': 'atlas-web', 'infra': 'infra'},
+                      'project_names': json.loads(open(sys.argv[0] + '.projects.json').read()),
                       'tasks': tasks}))

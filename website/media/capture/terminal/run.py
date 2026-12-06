@@ -40,8 +40,9 @@ LEAKS = re.compile(r'gngeorgiev|claude-1000|/tmp/|/home/|\barch\b|bombay|ts\.net
                    r'|[\w.+-]+@[\w-]+\.[a-z]{2,}|gh[pousr]_\w{20}|sk-\w{20}|vendetta/?\s*$', re.M)
 SGR = re.compile(r'\x1b\[[0-9;:]*m')
 # Fixture panes run in scratch directories, which the preview's header names. Each
-# shows as the demo's project path, in the same cells.
-PATH_LINE = re.compile(r'…?[^\s│\x1b]*/projects/(atlas-[a-z]+)')
+# shows as the demo's project path, in the same cells; the world's runtime folder,
+# which holds its projects and data, shows as the home folder.
+PATH_LINE = re.compile(r'…?[^\s│\x1b]*/projects/([\w-]+)|…?[^\s│\x1b]*vtc-\w+(/[^\s│\x1b]*)')
 
 
 def plain(text):
@@ -50,10 +51,22 @@ def plain(text):
 
 def scrub(text):
     def swap(match):
-        wanted = f'~/projects/{match.group(1)}'
-        return wanted + ' ' * max(0, len(match.group(0)) - len(wanted))
+        wanted = f'~/projects/{match.group(1)}' if match.group(1) else '~' + match.group(2)
+        return wanted + '\0' * max(0, len(match.group(0)) - len(wanted))
+
+    def pad(part):
+        # The cells a shorter path frees go before the panel's border, or the part's end.
+        out = []
+        for line in PATH_LINE.sub(swap, part).split('\n'):
+            freed = line.count('\0')
+            start = line.find('\0')
+            line = line.replace('\0', '')
+            border = line.find('│', start) if freed else -1
+            at = border if border >= 0 else len(line)
+            out.append(line[:at] + ' ' * freed + line[at:])
+        return '\n'.join(out)
     parts = re.split(r'(\x1b\[[0-9;:]*m)', text)
-    return ''.join(part if part.startswith('\x1b') else PATH_LINE.sub(swap, part) for part in parts)
+    return ''.join(part if part.startswith('\x1b') else pad(part) for part in parts)
 
 
 def check_leaks(name, text):
@@ -195,11 +208,11 @@ def bring_up(w, size, ended=False, schedules=False):
         w.end_agent(size)
         def seen():
             history = w.call('list_history', {'limit': 50})
-            return any(entry.get('tab', '').endswith(W.ENDED['window']) for entry in history.get('entries', []))
+            return any(entry.get('tab', '').endswith(w.cast.ENDED['window']) for entry in history.get('entries', []))
         w.wait_for(seen, 'history did not record the ended fixture', timeout=25)
         if schedules:
             w.add_schedules()
-        w.tmux('kill-window', '-t', w.panes[W.ENDED['id']])
+        w.tmux('kill-window', '-t', w.panes[w.cast.ENDED['id']])
         w.wait_for(lambda: any(entry.get('exited') for entry in w.call('list_history', {'limit': 50}).get('entries', [])),
                    'history did not mark the fixture ended', timeout=25)
     elif schedules:
