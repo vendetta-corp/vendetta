@@ -1,10 +1,17 @@
 //! What changed in Vendetta, newest first, from the product's own history. There are no
 //! version numbers yet, so each entry is a day.
-export interface Release { date: string; title: string; changes: string[] }
+export interface Release {
+  date: string;
+  title: string;
+  /** One sentence for the home page. */
+  summary?: string;
+  changes: string[];
+}
 export const releases: Release[] = [
   {
     date: "2026-11-29",
     title: "Agents across your computers",
+    summary: "A coordinator joins the Vendetta on each of your computers into one list of agents, projects, and schedules, and a new agent starts on whichever computer you pick.",
     changes: [
       "A project is its repository: its checkouts and worktrees on every computer and container are one project, with each checkout's agents grouped beneath it.",
       "A new agent starts on the project's default place or one you pick in the chooser or the apps, cloning the repository there first when it has no checkout.",
@@ -18,6 +25,7 @@ export const releases: Release[] = [
   {
     date: "2026-11-18",
     title: "Secrets, and issues from your forges",
+    summary: "Agents ask for passwords and tokens from your password manager and you approve each one; issues and pull requests from GitHub, GitLab, and Forgejo sit beside the overview.",
     changes: [
       "Agents can use passwords and tokens from your password manager. An agent asks, you answer on a card in the apps, Telegram, Discord, or the chooser, and the value goes only to the command that needs it. A Proton Pass plugin ships.",
       "Settings, Secrets lists the vaults agents see, the grants in force, and every read, with Revoke.",
@@ -32,6 +40,7 @@ export const releases: Release[] = [
   {
     date: "2026-11-17",
     title: "Three plugins where messaging was one",
+    summary: "Telegram, Discord, and the apps became separate plugins, and an agent's progress list shows above the message box.",
     changes: [
       "Telegram, Discord, and the apps' endpoint are separate plugins: <code>[plugins.telegram]</code>, <code>[plugins.discord]</code>, and <code>[plugins.app]</code>. Pairing is <code>vendetta app pair</code>.",
       "Progress, an agent's todo list, shows above the composer with done of total and the item in progress. Reply to an item as to a message.",

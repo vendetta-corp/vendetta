@@ -1,14 +1,14 @@
 ---
 import Base from "../layouts/Base.astro";
-import Section from "../components/Section.astro";
 import Sharing from "../components/Sharing.astro";
-import Tiles from "../components/Tiles.astro";
+import Media from "../components/Media.astro";
 import Close from "../components/Close.astro";
 import HeroMap from "../components/HeroMap.astro";
 import CapsApps from "../components/CapsApps.astro";
 import Arrow from "../components/Arrow.astro";
-import { hasMedia } from "../lib/media";
-import { TESTFLIGHT_URL, docs } from "../lib/site";
+import { hasMedia, getMedia, srcset } from "../lib/media";
+import { TESTFLIGHT_URL, SOURCE_URL, docs } from "../lib/site";
+import { usecases } from "../data/usecases";
 import { releases } from "../data/changelog";
 
 const page = Astro.url.pathname;
@@ -17,25 +17,25 @@ const tourFilm = hasMedia("tour", page);
 
 const agents = ["Claude Code", "Codex", "omp", "OpenCode", "Gemini CLI"];
 
-const apps = [
-  { slug: "voice-note", title: "Voice notes", pos: "50% 66%" },
-  { slug: "listen", title: "Listen to a reply", pos: "50% 80%" },
-  { slug: "marks-video", title: "Marks on a video frame", pos: "50% 25%" },
-  { slug: "change-diff-web", title: "Diffs you can mark", pos: "50% 62%" },
-  { slug: "page-pinned", title: "Pages in the chat", pos: "50% 30%" },
-  { slug: "schedule-history-web", title: "Schedules", pos: "50% 86%" },
-  { slug: "alert-timer", title: "Alerts and timers", pos: "50% 72%" },
-  { slug: "share-sheet", title: "The share sheet" },
-  { slug: "secret-request-web", title: "A password it asks for", pos: "50% 62%" },
+// One line under each use case's film.
+const lines: Record<string, string> = {
+  developers: "Every agent, by what it needs from you",
+  founders: "Leads that run the recurring work",
+  friends: "One project, everyone prompting it",
+  families: "A shared list the agent keeps",
+  video: "Mark the frames, rewrite the narration",
+};
+// From the security page's outbound connections.
+const outbound = [
+  ["Telegram, Discord", "What your topics and channels show"],
+  ["Apple's and browsers' push", "Notice titles, and the start of each message unless you turn previews off"],
+  ["ElevenLabs or ChatGPT", "Your voice notes, if you pick them for transcription; a local program sends nothing"],
+  ["Your git hosts and forges", "Git, issues, and pull requests, with your tokens"],
+  ["Your password manager", "Reads in the vaults you gave it"],
+  ["Your coordinator", "What the apps show, over TLS, once you join one"],
 ];
-
-const cases = [
-  { href: "/developers", label: "Developers" },
-  { href: "/founders", label: "Founders" },
-  { href: "/friends", label: "Friends" },
-  { href: "/families", label: "Families" },
-  { href: "/video", label: "Video review" },
-];
+/** A cold `cargo build --release --locked` with eight jobs took 2 min 41 s (2026-12-06). */
+const BUILD_MINUTES = 3;
 const latest = releases.slice(0, 3);
 ---
 <Base
@@ -50,7 +50,7 @@ const latest = releases.slice(0, 3);
         <a class="more" href="/tour">{tourFilm ? "Watch the tour" : "Watch the clips"}<Arrow /></a>
       </div>
       <p class="small muted hero-note rise" style="--i:3">
-        Free and open source. Linux and macOS. {TESTFLIGHT_URL ? <a class="link" href={TESTFLIGHT_URL}>iPhone app on TestFlight</a> : "iPhone app on TestFlight"}.
+        <a class="link" href={SOURCE_URL}>Free and open source</a>. Linux and macOS. {TESTFLIGHT_URL ? <a class="link" href={TESTFLIGHT_URL}>iPhone app on TestFlight</a> : "iPhone app on TestFlight"}.
       </p>
     </div>
     <div class="col wide hero-film rise" style="--i:3">
@@ -68,54 +68,87 @@ const latest = releases.slice(0, 3);
     </div>
   </section>
 
-  <Section title="Your agents are where you left them." slug="still-agent-terminal" crop="16 / 9">
-    <p>They keep running on your computer, in the terminal you started them in, with their own logins and settings.</p>
-  </Section>
-
-  <Section title="Keep working the way you do." slug="chooser-question">
-    <p>Vendetta finds your agents in the process list and wraps none of them. One key opens the chooser and shows which agent is waiting.</p>
-  </Section>
-
-  <Section title="Use any agent you like." slug="still-overview" link={{ href: docs("start/install"), label: "What each provider reports" }}>
-    <p>Claude Code, Codex, omp, OpenCode, and Gemini CLI show side by side on one board, each signed in the way you set it up.</p>
-  </Section>
-
-  <Section title="The apps do far more than chat and approve." wide link={{ href: "/features", label: "Everything the apps do" }}>
-    <p>Voice notes, Listen, marks on a video frame, diffs, pages, schedules, timers, a password an agent asks you for, and the iPhone share sheet.</p>
-    <Tiles slot="visual" items={apps} n={4} max={8} crop="3 / 2" stills />
-  </Section>
-
+  <section class="sec setup">
+    <div class="col">
+      <h2>Your agents stay where you started them.</h2>
+      <div class="sec-text">
+        <p>Vendetta finds your agents in the process list and runs none of them for you. Install adds a status hook to each provider, keeps your settings, and backs up any file it replaces.</p>
+      </div>
+    </div>
+    <div class="col wide">
+      <div class="ba">
+        <figure>
+          <Media slug="still-agent-terminal" sizes="(max-width: 899px) 100vw, 560px" />
+          <figcaption>Your terminal, as you left it</figcaption>
+        </figure>
+        <span class="ba-line" aria-hidden="true"><i></i></span>
+        <figure>
+          <Media slug="chooser-jump" sizes="(max-width: 899px) 100vw, 560px" />
+          <figcaption>One key opens the chooser over it and jumps to the agent that asks</figcaption>
+        </figure>
+      </div>
+    </div>
+    <div class="col">
+      <p class="sec-more"><a class="more" href={docs("running/requirements") + "#providers"}>What each provider reports<Arrow /></a></p>
+    </div>
+  </section>
   <Sharing />
-
-  <Section title="One conversation on every screen." slug="one-conversation" wide>
-    <p>The terminal, a browser, the iPhone and its lock screen, Telegram, Discord, and the desktop HUD show the same conversation. A prompt typed in one is in the others when you look.</p>
-  </Section>
-
-  <Section title="Run them on more than one host." link={{ href: docs("using/projects"), label: "Where agents can run" }}>
-    <p>Put a project's sandbox on another host over SSH, or link the Vendetta on each of your hosts with a coordinator. Every screen lists all their agents, and a new agent picks the host it runs on.</p>
-  </Section>
-
-  <Section title="Run it alone, or with the people you add.">
-    <ul slot="visual" class="ruled short" style={`--n:${cases.length}`}>
-      {cases.map((item) => <li><a href={item.href}>{item.label}<Arrow /></a></li>)}
-    </ul>
-  </Section>
-
-  {latest.length > 0 && (
-    <Section title="What changed lately" wide link={{ href: "/changelog", label: "All changes" }}>
-      <ul slot="visual" class="ruled changes" style={`--n:${latest.length}`}>
-        {latest.map((release) => (
-          <li>
-            <a href="/changelog">
-              <span><span class="mono muted">{release.date}</span><br />{release.title}</span>
-            </a>
-          </li>
-        ))}
+  <section class="sec cases">
+    <div class="col">
+      <h2>Run it alone, or with the people you add.</h2>
+    </div>
+    <div class="col wide">
+      <ul class="posters">
+        {usecases.map((u) => {
+          const m = getMedia(`${u.film}-vertical`, page);
+          const img = m && srcset(m.poster ?? m.src);
+          return (
+            <li>
+              <a href={`/${u.id}`}>
+                {img && <img srcset={img} sizes="(max-width: 759px) 45vw, 230px" alt="" loading="lazy" decoding="async" />}
+                <b>{u.label}<Arrow /></b>
+                <span>{lines[u.id]}</span>
+              </a>
+            </li>
+          );
+        })}
       </ul>
-    </Section>
+    </div>
+  </section>
+  <section class="sec leaves">
+    <div class="col">
+      <h2>What leaves your computer</h2>
+      <div class="sec-text">
+        <p>A new install connects to nothing, and nothing listens on the network. Each of these stays off until you turn it on:</p>
+      </div>
+      <dl class="out">
+        {outbound.map(([to, what]) => <div><dt>{to}</dt><dd>{what}</dd></div>)}
+      </dl>
+      <p class="small muted out-note">Your agents talk to their own providers as they always do, with their own logins.</p>
+      <p class="sec-more"><a class="more" href="/security">Every connection, and what it sends<Arrow /></a></p>
+    </div>
+  </section>
+  {latest.length > 0 && (
+    <section class="sec">
+      <div class="col">
+        <h2>What changed lately</h2>
+        <ul class="releases">
+          {latest.map((release) => (
+            <li>
+              <span class="mono muted">{release.date}</span>
+              <b>{release.title}</b>
+              {release.summary && <p>{release.summary}</p>}
+            </li>
+          ))}
+        </ul>
+        <p class="sec-more"><a class="more" href="/changelog">All changes<Arrow /></a></p>
+      </div>
+    </section>
   )}
-
-  <Close title="Start agents at your desk.<br />Answer them from your phone." text="You need Linux or macOS and a Rust toolchain." />
+  <Close
+    title="Start agents at your desk.<br />Answer them from your phone."
+    text={`You need Linux or macOS and a Rust toolchain. The first build takes about ${BUILD_MINUTES} minutes on an 8-core desktop; everything goes in <code>~/.local/bin</code> and <code>~/.config/vendetta</code>.`}
+  />
 </Base>
 
 <style>
@@ -156,9 +189,189 @@ const latest = releases.slice(0, 3);
   .works .ruled span {
     justify-content: center;
   }
-  .changes :global(a) {
-    align-items: flex-start;
-    padding: 16px;
+  /* Before → after: the terminal as you left it, a line, the chooser over it. */
+  .ba {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 64px minmax(0, 1fr);
+    align-items: start;
+    margin-top: var(--s-block);
+  }
+  .ba figure {
+    margin: 0;
+  }
+  .ba figcaption {
+    margin-top: 10px;
+    font-size: var(--s-small);
+    color: var(--color-muted);
+  }
+  .ba-line {
+    position: relative;
+    align-self: center;
+    height: 1px;
+    margin: 0 8px;
+    background: var(--color-rule-2);
+  }
+  .ba-line::before,
+  .ba-line i {
+    content: "";
+    position: absolute;
+    top: -3px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--color-rule-2);
+  }
+  .ba-line::before {
+    left: -3px;
+  }
+  .ba-line i {
+    right: -3px;
+    background: var(--tone-ready);
+  }
+  /* Use cases: each film's first frame, a name, a line. */
+  .posters {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 16px;
+    margin: var(--s-block) 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .posters a {
+    display: block;
+    color: inherit;
+    text-decoration: none;
+  }
+  .posters img {
+    display: block;
+    width: 100%;
+    aspect-ratio: 9 / 16;
+    object-fit: cover;
+    border-radius: 10px;
+    box-shadow: 0 0 0 1px var(--color-rule);
+    transition: transform 0.2s;
+  }
+  .posters a:hover img {
+    transform: translateY(-3px);
+  }
+  .posters b {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 12px;
+    font-weight: 500;
+    font-size: var(--s-ui);
+    color: var(--color-ink);
+  }
+  .posters b :global(svg) {
+    width: 13px;
+    height: 13px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.5;
+    transition: transform 0.2s;
+  }
+  .posters a:hover b :global(svg) {
+    transform: translateX(3px);
+  }
+  .posters span {
+    display: block;
+    margin-top: 2px;
+    font-size: var(--s-small);
+    color: var(--color-muted);
+  }
+  /* What can connect, each off until turned on. */
+  .out {
+    margin: 16px 0 0;
+    border-top: 1px solid var(--color-rule);
+  }
+  .out div {
+    display: grid;
+    grid-template-columns: 12rem minmax(0, 1fr);
+    gap: 16px;
+    padding: 9px 0;
+    border-bottom: 1px solid var(--color-rule);
+    font-size: var(--s-ui);
+  }
+  .out dt {
+    font-weight: 500;
+  }
+  .out dd {
+    margin: 0;
+    color: var(--color-ink-2);
+  }
+  .out-note {
+    margin-top: 12px;
+  }
+  .releases {
+    margin: 16px 0 0;
+    padding: 0;
+    list-style: none;
+    border-top: 1px solid var(--color-rule);
+  }
+  .releases li {
+    display: grid;
+    grid-template-columns: 7rem minmax(0, 1fr);
+    column-gap: 16px;
+    padding: 14px 0;
+    border-bottom: 1px solid var(--color-rule);
+  }
+  .releases .mono {
+    grid-row: span 2;
+    font-size: var(--s-small);
+    padding-top: 2px;
+  }
+  .releases b {
+    font-weight: 500;
+    color: var(--color-ink);
+  }
+  .releases p {
+    margin: 4px 0 0;
+    font-size: var(--s-small);
+    color: var(--color-ink-2);
+  }
+  @media (max-width: 899px) {
+    .ba {
+      grid-template-columns: minmax(0, 1fr);
+      row-gap: 0;
+    }
+    .ba-line {
+      justify-self: center;
+      width: 1px;
+      height: 40px;
+      margin: 12px 0;
+    }
+    .ba-line::before {
+      left: -3px;
+      top: -3px;
+    }
+    .ba-line i {
+      left: -3px;
+      right: auto;
+      top: auto;
+      bottom: -3px;
+    }
+    .posters {
+      grid-template-columns: repeat(5, minmax(42vw, 1fr));
+      overflow-x: auto;
+      scroll-snap-type: x mandatory;
+      margin-inline: calc(-1 * var(--s-gutter));
+      padding-inline: var(--s-gutter);
+      scrollbar-width: none;
+    }
+    .posters li {
+      scroll-snap-align: start;
+    }
+  }
+  @media (max-width: 520px) {
+    .out div,
+    .releases li {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 2px;
+    }
+    .releases .mono {
+      grid-row: auto;
+    }
   }
   @media (max-width: 760px) {
     .hero {

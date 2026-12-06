@@ -26,6 +26,10 @@ const clips = shown.flatMap((group) => group.clips.map((clip) => ({ slug: clip.s
     {film && <div class="col wide page-film rise" style="--i:2"><Media slug="tour" eager sizes="(max-width: 1264px) 100vw, 1200px" /></div>}
   </section>
 
+  <Section title="One conversation on every screen." slug="one-conversation" wide>
+    <p>The terminal, a browser, the iPhone, Telegram, Discord, and the desktop HUD show the same conversation. A prompt typed in one is in the others when you look.</p>
+  </Section>
+
   {!film && shown.length === 0 && (
     <Section title="Read what each part does" link={{ href: "/features", label: "All features" }}>
       <p>The features page says what each part of Vendetta does, and the use case pages follow five kinds of work from start to finish.</p>
