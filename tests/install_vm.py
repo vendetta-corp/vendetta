@@ -32,6 +32,8 @@ from fixtures import waiting  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 PATH = 'PATH=$HOME/.local/bin:$HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin'
+# ssh -t passes on this terminal's TERM: the VM's is a plain one, so Kitty is never found.
+TERMINAL = 'export TERM=xterm-256color'
 CORE = ['vendetta', 'vendetta-harness-codex', 'vendetta-harness-claude', 'vendetta-harness-gemini',
         'vendetta-harness-opencode', 'vendetta-harness-omp', 'vendetta-desktop-alerts', 'vendetta-scopes',
         'vendetta-diff', 'vendetta-apps', 'vendetta-resources', 'vendetta-master-autostart']
@@ -87,7 +89,7 @@ def main():
         how = f'release {options.release}' if options.release else 'from nothing'
 
         def sh(command, check=True, timeout=120, tty=False, input=None):
-            return vm.ssh(f'{PATH}; cd ~/vendetta && {command}', check=check, timeout=timeout, tty=tty, input=input)
+            return vm.ssh(f'{PATH}; {TERMINAL}; cd ~/vendetta && {command}', check=check, timeout=timeout, tty=tty, input=input)
 
         def binaries():
             return set(sh('ls ~/.local/bin').stdout.split())
