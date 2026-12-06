@@ -110,6 +110,26 @@ const current = (href: string) => (path === href ? "page" : undefined);
     <script>
       const reduced = matchMedia("(prefers-reduced-motion: reduce)");
 
+      // Back to a page, or reloading it, returns to where you were, once its pictures and the
+      // hero have laid out: the browser's own restore runs before that and lands short.
+      if ("scrollRestoration" in history) history.scrollRestoration = "manual";
+      const spot = `scroll:${location.pathname}`;
+      addEventListener("pagehide", () => {
+        try { sessionStorage.setItem(spot, String(Math.round(scrollY))); } catch {}
+      });
+      const arrival = (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type;
+      const saved = (() => { try { return Number(sessionStorage.getItem(spot)); } catch { return 0; } })();
+      if ((arrival === "back_forward" || arrival === "reload") && saved > 0 && !location.hash) {
+        let moved = false;
+        const mine = () => (moved = true);
+        for (const type of ["wheel", "touchstart", "keydown"]) addEventListener(type, mine, { once: true, passive: true });
+        const go = () => { if (!moved) scrollTo(0, saved); };
+        go();
+        requestAnimationFrame(go);
+        if (document.readyState === "complete") setTimeout(go, 50);
+        else addEventListener("load", () => { go(); setTimeout(go, 150); }, { once: true });
+      }
+
       // Light or dark: the header's button picks one and remembers it; until then, the system's.
       // Screenshots with a light take swap with it, as does the browser's bar colour.
       const root = document.documentElement;

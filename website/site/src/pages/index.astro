@@ -6,10 +6,8 @@ import Close from "../components/Close.astro";
 import HeroMap from "../components/HeroMap.astro";
 import CapsApps from "../components/CapsApps.astro";
 import Arrow from "../components/Arrow.astro";
-import { hasMedia, getMedia, srcset } from "../lib/media";
+import { hasMedia } from "../lib/media";
 import { TESTFLIGHT_URL, SOURCE_URL, docs } from "../lib/site";
-import { usecases } from "../data/usecases";
-import { releases } from "../data/changelog";
 
 const page = Astro.url.pathname;
 const tourFilm = hasMedia("tour", page);
@@ -17,14 +15,6 @@ const tourFilm = hasMedia("tour", page);
 
 const agents = ["Claude Code", "Codex", "omp", "OpenCode", "Gemini CLI"];
 
-// One line under each use case's film.
-const lines: Record<string, string> = {
-  developers: "Every agent, by what it needs from you",
-  founders: "Leads that run the recurring work",
-  friends: "One project, everyone prompting it",
-  families: "A shared list the agent keeps",
-  video: "Mark the frames, rewrite the narration",
-};
 // From the security page's outbound connections.
 const outbound = [
   ["Telegram, Discord", "What your topics and channels show"],
@@ -36,7 +26,6 @@ const outbound = [
 ];
 /** A cold `cargo build --release --locked` with eight jobs took 2 min 41 s (2026-12-06). */
 const BUILD_MINUTES = 3;
-const latest = releases.slice(0, 3);
 ---
 <Base
   title="Vendetta: remote control for the agents on your computer"
@@ -93,28 +82,6 @@ const latest = releases.slice(0, 3);
     </div>
   </section>
   <Sharing />
-  <section class="sec cases">
-    <div class="col">
-      <h2>Run it alone, or with the people you add.</h2>
-    </div>
-    <div class="col wide">
-      <ul class="posters">
-        {usecases.map((u) => {
-          const m = getMedia(`${u.film}-vertical`, page);
-          const img = m && srcset(m.poster ?? m.src);
-          return (
-            <li>
-              <a href={`/${u.id}`}>
-                {img && <img srcset={img} sizes="(max-width: 899px) 50vw, 230px" alt="" loading="lazy" decoding="async" />}
-                <b>{u.label}<Arrow /></b>
-                <span>{lines[u.id]}</span>
-              </a>
-            </li>
-          );
-        })}
-      </ul>
-    </div>
-  </section>
   <section class="sec leaves">
     <div class="col">
       <h2>What leaves your computer</h2>
@@ -128,23 +95,6 @@ const latest = releases.slice(0, 3);
       <p class="sec-more"><a class="more" href="/security">Every connection, and what it sends<Arrow /></a></p>
     </div>
   </section>
-  {latest.length > 0 && (
-    <section class="sec">
-      <div class="col">
-        <h2>What changed lately</h2>
-        <ul class="releases">
-          {latest.map((release) => (
-            <li>
-              <span class="mono muted">{release.date}</span>
-              <b>{release.title}</b>
-              {release.summary && <p>{release.summary}</p>}
-            </li>
-          ))}
-        </ul>
-        <p class="sec-more"><a class="more" href="/changelog">All changes<Arrow /></a></p>
-      </div>
-    </section>
-  )}
   <Close
     title="Start agents at your desk.<br />Answer them from your phone."
     text={`You need Linux or macOS and a Rust toolchain. The first build takes about ${BUILD_MINUTES} minutes on an 8-core desktop; everything goes in <code>~/.local/bin</code> and <code>~/.config/vendetta</code>.`}
@@ -228,58 +178,6 @@ const latest = releases.slice(0, 3);
     right: -3px;
     background: var(--tone-ready);
   }
-  /* Use cases: each film's first frame, a name, a line. */
-  .posters {
-    display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    gap: 16px;
-    margin: var(--s-block) 0 0;
-    padding: 0;
-    list-style: none;
-  }
-  .posters a {
-    display: block;
-    color: inherit;
-    text-decoration: none;
-  }
-  .posters img {
-    display: block;
-    width: 100%;
-    aspect-ratio: 9 / 16;
-    object-fit: cover;
-    border-radius: 10px;
-    box-shadow: 0 0 0 1px var(--color-rule);
-    transition: transform 0.2s;
-  }
-  .posters a:hover img {
-    transform: translateY(-3px);
-  }
-  .posters b {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin-top: 12px;
-    font-weight: 500;
-    font-size: var(--s-ui);
-    color: var(--color-ink);
-  }
-  .posters b :global(svg) {
-    width: 13px;
-    height: 13px;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 1.5;
-    transition: transform 0.2s;
-  }
-  .posters a:hover b :global(svg) {
-    transform: translateX(3px);
-  }
-  .posters span {
-    display: block;
-    margin-top: 2px;
-    font-size: var(--s-small);
-    color: var(--color-muted);
-  }
   /* What can connect, each off until turned on. */
   .out {
     margin: 16px 0 0;
@@ -303,33 +201,6 @@ const latest = releases.slice(0, 3);
   .out-note {
     margin-top: 12px;
   }
-  .releases {
-    margin: 16px 0 0;
-    padding: 0;
-    list-style: none;
-    border-top: 1px solid var(--color-rule);
-  }
-  .releases li {
-    display: grid;
-    grid-template-columns: 7rem minmax(0, 1fr);
-    column-gap: 16px;
-    padding: 14px 0;
-    border-bottom: 1px solid var(--color-rule);
-  }
-  .releases .mono {
-    grid-row: span 2;
-    font-size: var(--s-small);
-    padding-top: 2px;
-  }
-  .releases b {
-    font-weight: 500;
-    color: var(--color-ink);
-  }
-  .releases p {
-    margin: 4px 0 0;
-    font-size: var(--s-small);
-    color: var(--color-ink-2);
-  }
   @media (max-width: 899px) {
     .ba {
       grid-template-columns: minmax(0, 1fr);
@@ -351,23 +222,11 @@ const latest = releases.slice(0, 3);
       top: auto;
       bottom: -3px;
     }
-    .posters {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      row-gap: 24px;
-    }
-    .posters img {
-      aspect-ratio: 3 / 4;
-      object-position: top;
-    }
   }
   @media (max-width: 520px) {
-    .out div,
-    .releases li {
+    .out div {
       grid-template-columns: minmax(0, 1fr);
       gap: 2px;
-    }
-    .releases .mono {
-      grid-row: auto;
     }
   }
   @media (max-width: 760px) {
