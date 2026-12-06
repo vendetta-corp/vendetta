@@ -101,6 +101,7 @@ export const groups: Group[] = [
       ["protocol", "Control protocol"],
       ["app-protocol", "App protocol"],
       ["terminal-protocol", "Terminal protocol"],
+      ["dictation-frontend", "Dictation frontends"],
       ["write-a-client", "Write a client"],
       ["agent-skills", "Agent skills"],
       ["contribute", "Contribute"],
