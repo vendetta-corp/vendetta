@@ -53,7 +53,7 @@ def parts(file):
 
 
 TIPS = {
-    "coord": ["Coordinator", "Runs on an always-on host you pick. It links your workers and your apps, sends each request to the worker its agent runs on, and holds the shared credentials. Each way in, the apps' connection, Telegram or Discord, is a transport plugin."],
+    "coord": ["Coordinator", "Runs on an always-on host you pick. It links your workers and your apps, sends each request to the worker its agent runs on, and holds the shared credentials. Agents on different machines message each other through it. Each way in, the apps' connection, Telegram or Discord, is a transport plugin."],
     "telegram": ["Telegram · transport plugin", "Talk to your agents from a Telegram chat: replies, questions and approvals arrive there. Discord works the same way, and the apps reach Vendetta through a transport plugin too."],
     "desk": ["Worker", "Any Linux or macOS machine running Vendetta. Its agents work on your files there, in its own terminals."],
     "laptop": ["Worker", "Your laptop joins like any other machine. Its agents keep running while you answer them from the phone or the web."],
@@ -70,7 +70,7 @@ TIPS = {
     "agent-codex": ["Codex agent", "Followed the same way as Claude Code. It signs in with its worker's own Codex login."],
     "vm": ["VM · provisioned worker", "A full VM a worker makes on its own machine with one command. It joins the coordinator by itself and runs agents and sandboxes. Provisioners are plugins: add your own for another kind of machine."],
     "microvm": ["micro VM · provisioned worker", "Starts in seconds and runs agents. Made and joined the same way, and cheap to throw away. Its provisioner is a plugin, like every other."],
-    "sandbox": ["Sandbox · provisioned", "A project's agents run on a private clone, never your checkout, in a container, a full VM or a micro VM that boots in about 2 s. A provisioner plugin makes each one: Docker, Podman, VMs and SSH hosts ship with Vendetta, and you can write your own. Agents reach Claude and git through the proxies, so no token is inside."],
+    "sandbox": ["Sandbox · provisioned", "A project's agents run on a private clone, never your checkout, in a container, a full VM or a micro VM that boots in about 2 s. A provisioner plugin makes each one: Docker, Podman, VMs and SSH hosts ship with Vendetta, and you can write your own. Agents reach Claude and git through the proxies, so no token is inside. Agents outside can message its agents; its agents can't message out or reach your worker."],
     "mcp": ["MCP gateway · tools plugin", "Serves the MCP servers and skills you pick to your sandboxes, people and agents, through one MCP server, vendetta. A shared tool runs here, as you, so its token never leaves this machine."],
     "sbcred": ["Shared with this sandbox", "Its agents use your Claude login and git through the proxies, and the MCP tools you picked through the gateway. Nothing reaches a sandbox until you pick it."],
     "ana": ["Shared with Ana", "Ana works in this sandbox project from their own Vendetta. You also picked what Ana's own projects get: your Claude login, git, the GitHub MCP tools and the Team vault."],
