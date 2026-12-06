@@ -378,6 +378,8 @@ pub struct Link {
     own: std::sync::OnceLock<super::places::Own>,
     /// What its runtime says it runs (`describe`), and when it was last asked.
     platform: Mutex<(Option<vendetta_provision::Description>, Option<Instant>)>,
+    /// The newest entry of its activity feed read, once a first read took it.
+    activity_seq: Mutex<Option<u64>>,
 }
 
 /// A sandbox's listings, as its own worker returned them (keys unwrapped).
@@ -400,6 +402,8 @@ struct Dirty {
     teams: bool,
     prompts: bool,
     projects: bool,
+    /// Its activity feed grew: its agents' turns, questions, and exits.
+    activity: bool,
     transcripts: BTreeSet<String>,
 }
 
@@ -411,6 +415,7 @@ impl Dirty {
             teams: true,
             prompts: true,
             projects: true,
+            activity: true,
             transcripts: BTreeSet::new(),
         }
     }
@@ -429,6 +434,7 @@ impl Link {
             retry: Mutex::default(),
             snapshot: Mutex::default(),
             dirty: (Mutex::new(Dirty::all()), Condvar::new()),
+            activity_seq: Mutex::new(None),
             copied: Mutex::new(None),
             platform: Mutex::new((None, None)),
             own: std::sync::OnceLock::new(),
@@ -475,6 +481,7 @@ impl Link {
             Event::Teams => dirty.teams = true,
             Event::Prompts => dirty.prompts = true,
             Event::Projects => dirty.projects = true,
+            Event::Activity { .. } => dirty.activity = true,
             Event::Resync => {
                 let transcripts = std::mem::take(&mut dirty.transcripts);
                 *dirty = Dirty::all();
@@ -493,6 +500,7 @@ impl Link {
             teams: false,
             prompts: false,
             projects: false,
+            activity: false,
             transcripts: BTreeSet::new(),
         };
         let _ = self.refresh(links, dirty);
@@ -587,6 +595,9 @@ impl Link {
                 eprintln!("Sandbox {}: its projects: {error:#}", self.sandbox.name);
             }
         }
+        if dirty.activity {
+            self.read_activity();
+        }
         for key in dirty.transcripts {
             if let Some(process_key) = vendetta_protocol::sandbox_key(&self.sandbox.name, &key) {
                 events.push(Event::Transcript { process_key });
@@ -594,6 +605,37 @@ impl Link {
         }
         links.publish_all(&events);
         took
+    }
+
+    /// Queues its activity feed's new entries, keys wrapped, for the host's
+    /// notifications to route as its own agents' (`take_activity`). The first
+    /// read only takes the newest number: what happened before is not news.
+    fn read_activity(&self) {
+        let mut seq = self.activity_seq.lock().unwrap();
+        let read = self.call("activity", json!({"after": seq.unwrap_or(0)}), REFRESH_CALL);
+        let Ok(read) = read.and_then(|read| Ok(serde_json::from_value::<ActivityRead>(read)?))
+        else {
+            return;
+        };
+        let first = seq.is_none();
+        *seq = Some(read.seq);
+        if first {
+            return;
+        }
+        let mut queued = ACTIVITY.lock().unwrap();
+        for mut entry in read.events {
+            let (Some(conversation), Some(process)) = (
+                vendetta_protocol::sandbox_key(&self.sandbox.name, &entry.conversation_key),
+                vendetta_protocol::sandbox_key(&self.sandbox.name, &entry.process_key),
+            ) else {
+                continue;
+            };
+            entry.conversation_key = conversation;
+            entry.process_key = process;
+            if queued.len() < MAX_ACTIVITY {
+                queued.push(entry);
+            }
+        }
     }
 
     pub fn known(&self) -> Known {
@@ -932,7 +974,8 @@ fn read(link: Arc<Link>, links: Arc<Links>, conn: Arc<Conn>, stdout: Reading) {
                     EVENTS,
                     "subscribe",
                     json!({"topics": [Topic::Agents, Topic::Transcripts, Topic::History,
-                        Topic::Prompts, Topic::Alerts, Topic::Teams, Topic::Canvas, Topic::HostCalls]}),
+                        Topic::Prompts, Topic::Alerts, Topic::Teams, Topic::Canvas, Topic::HostCalls,
+                        Topic::Activity]}),
                     Duration::from_secs(10),
                 )?;
                 Ok(())
@@ -1223,6 +1266,21 @@ fn serve_host_call(link: &Link, links: &Links, call: u64) {
             link.sandbox.name
         );
     }
+}
+
+type ActivityRead = vendetta_protocol::rpc::activity::Activity;
+
+/// The most sandbox activity entries waiting for the host's notifications.
+const MAX_ACTIVITY: usize = 256;
+
+/// Sandboxes' activity entries, keys wrapped, waiting to be routed.
+static ACTIVITY: Mutex<Vec<vendetta_protocol::rpc::activity::ActivityEntry>> =
+    Mutex::new(Vec::new());
+
+/// The sandboxes' activity entries read since the last call, oldest first:
+/// what their agents did, for the host to route as it routes its own.
+pub fn take_activity() -> Vec<vendetta_protocol::rpc::activity::ActivityEntry> {
+    std::mem::take(&mut *ACTIVITY.lock().unwrap())
 }
 
 pub fn links() -> Option<Arc<Links>> {

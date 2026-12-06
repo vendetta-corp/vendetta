@@ -516,14 +516,34 @@ fn command_escaped(prompt: &str) -> String {
 }
 
 /// Calls naming agents by key, in `fields`: all of one sandbox, or none.
-/// Agents of the host manage only their own teams, which never hold a
-/// sandbox's agents, so they are refused the calls that change teams or mutes.
+/// A host manager's team, which may hold sandbox agents, stays on the host:
+/// calls about it are the host's. Otherwise agents of the host are refused
+/// the calls that change a sandbox's teams or mutes.
 fn keys_call(
     control: &mut Control,
     links: &Arc<Links>,
     method: &str,
     args: &Value,
     fields: &[&str],
+) -> Result<Option<Value>> {
+    if host_team_call(method, args) {
+        return Ok(None);
+    }
+    if method == "delete_agent" {
+        return delete_member(control, links, args, fields);
+    }
+    forward_keys(control, links, method, args, fields, false)
+}
+
+/// [`keys_call`]'s forwarding: `led`, a host manager deleting its own member,
+/// may change what an agent otherwise may not.
+fn forward_keys(
+    control: &mut Control,
+    links: &Arc<Links>,
+    method: &str,
+    args: &Value,
+    fields: &[&str],
+    led: bool,
 ) -> Result<Option<Value>> {
     let keys = crate::people::remote::keys_in(args, fields);
     let sandboxes: std::collections::BTreeSet<&str> = keys
@@ -540,7 +560,8 @@ fn keys_call(
     if matches!(
         method,
         "mute_agents" | "assign_agents" | "release_agents" | "delete_agent" | "set_managers"
-    ) {
+    ) && !led
+    {
         if control.agent_caller() {
             bail!(
                 "sandbox_unsupported: an agent manages only its own team, never a sandbox's agents"
@@ -567,6 +588,82 @@ fn keys_call(
     let mut result = link.call(method, args.clone(), timeout(method, &args))?;
     wrap(name, &mut result);
     Ok(Some(result))
+}
+
+/// Whether a team call is about a host manager's team, which the host keeps
+/// though it holds sandbox agents: assigning to a host manager, releasing
+/// from one or from every team when the host leads them, setting host
+/// managers, and muting host-led members.
+fn host_team_call(method: &str, args: &Value) -> bool {
+    host_team_call_in(&crate::agents::teams::current(), method, args)
+}
+
+fn host_team_call_in(teams: &crate::agents::teams::Teams, method: &str, args: &Value) -> bool {
+    let led = |key: &str| sandbox_identity(key).is_some() && !teams.managers_of(key).is_empty();
+    let keys = |field: &str| -> Vec<&str> {
+        match &args[field] {
+            Value::String(key) => vec![key.as_str()],
+            Value::Array(items) => items.iter().filter_map(Value::as_str).collect(),
+            _ => Vec::new(),
+        }
+    };
+    match method {
+        "assign_agents" => args["manager"].as_str().is_some_and(host_key),
+        "release_agents" => match args["manager"].as_str() {
+            Some(manager) => host_key(manager),
+            None => keys("agents").into_iter().any(led),
+        },
+        "set_managers" => {
+            let managers = keys("managers");
+            managers.iter().any(|manager| host_key(manager))
+                || managers.is_empty() && keys("agent").into_iter().any(led)
+        }
+        "mute_agents" => {
+            let agents = keys("agents");
+            !agents.is_empty() && agents.into_iter().all(led)
+        }
+        _ => false,
+    }
+}
+
+/// `delete_agent` of a sandbox agent: a host manager may delete its own
+/// member, unless another manager leads it too, as on the host; once
+/// deleted, it leaves the host's teams and mutes.
+fn delete_member(
+    control: &mut Control,
+    links: &Arc<Links>,
+    args: &Value,
+    fields: &[&str],
+) -> Result<Option<Value>> {
+    let key = args["agent"].as_str().unwrap_or_default().to_owned();
+    let managers: Vec<String> = crate::agents::teams::current()
+        .managers_of(&key)
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let led = if control.agent_caller() && !managers.is_empty() {
+        let caller = control.team_creator();
+        ensure!(
+            caller.is_some_and(|caller| managers == [caller]),
+            "An agent deletes only members of its own team that no other manager leads"
+        );
+        true
+    } else {
+        false
+    };
+    let result = forward_keys(control, links, "delete_agent", args, fields, led)?;
+    if let Some(deleted) = &result
+        && deleted["deleted"] == true
+    {
+        let gone = |stored: &str| stored == key;
+        let _ = crate::agents::teams::update(|teams| Ok(teams.forget(gone)));
+        let _ = crate::agents::mutes::update(|mutes| {
+            crate::agents::mutes::forget(mutes, gone);
+            Ok(())
+        });
+        crate::agents::relay::acted(None, std::slice::from_ref(&key));
+    }
+    Ok(result)
 }
 
 /// A sandbox's prompt, `NAME:<id>` as `prompts` lists it, withdrawn in its
@@ -1025,8 +1122,78 @@ fn sandbox_agents(control: &mut Control, links: &Arc<Links>, args: &Value) -> Re
         }
     }
     marked(&mut added);
+    in_host_teams(&mut listing, &mut added);
     crate::people::remote::extend(&mut listing, "agents", added);
     Ok(listing)
+}
+
+/// Sandbox agents in host managers' teams: a process key the host keeps
+/// follows its agent to the conversation its provider since named, each is
+/// listed with its host managers and mute too, and a host manager works for
+/// its team while they do (`team_working`).
+fn in_host_teams(listing: &mut Value, added: &mut [Value]) {
+    let teams = crate::agents::teams::current();
+    let mutes = crate::agents::mutes::current();
+    let named: Vec<(String, String)> = added
+        .iter()
+        .filter_map(|agent| {
+            let process = agent["process_key"].as_str()?;
+            let conversation = agent["conversation_key"].as_str()?;
+            (process != conversation).then(|| (process.to_owned(), conversation.to_owned()))
+        })
+        .collect();
+    let stored = |key: &str| !teams.managers_of(key).is_empty() || teams.is_manager(key);
+    let (teams, mutes) = if named.iter().any(|(process, _)| stored(process))
+        || named.iter().any(|(process, _)| mutes.contains(process))
+    {
+        let _ = crate::agents::teams::update(|teams| Ok(teams.rename(&named)));
+        let _ = crate::agents::mutes::update(|mutes| {
+            crate::agents::mutes::rename(mutes, &named);
+            Ok(())
+        });
+        (
+            crate::agents::teams::current(),
+            crate::agents::mutes::current(),
+        )
+    } else {
+        (teams, mutes)
+    };
+    let mut led = false;
+    for agent in added.iter_mut() {
+        let conversation = text(agent, "conversation_key").to_owned();
+        let process = text(agent, "process_key").to_owned();
+        let mut host = teams.managers_of(&conversation);
+        if host.is_empty() {
+            host = teams.managers_of(&process);
+        }
+        if host.is_empty() {
+            continue;
+        }
+        led = true;
+        let mut managers: Vec<Value> = agent["managers"].as_array().cloned().unwrap_or_default();
+        for manager in host {
+            if !managers.iter().any(|known| known == manager) {
+                managers.push(json!(manager));
+            }
+        }
+        agent["managers"] = Value::Array(managers);
+        if crate::agents::mutes::muted(&mutes, &conversation, &process) {
+            agent["muted"] = json!(true);
+        }
+    }
+    if !led {
+        return;
+    }
+    let Some(host) = listing["agents"].as_array_mut() else {
+        return;
+    };
+    let working: std::collections::HashSet<String> = host
+        .iter()
+        .chain(added.iter())
+        .filter(|agent| crate::agents::teams::works(agent))
+        .filter_map(|agent| agent["conversation_key"].as_str().map(str::to_owned))
+        .collect();
+    crate::agents::teams::mark_team_working(&teams, host, &working);
 }
 
 /// Which sandbox agents a project file declares is the host's to say: a
@@ -1073,6 +1240,49 @@ fn sandbox_history(link: &Link, limit: usize) -> (SandboxState, Vec<Value>) {
 }
 
 /// Keeps the host's copy of a sandbox's history, as metadata only.
+/// How long each call of a reply read through a link may take.
+const REPLY_CALL: Duration = Duration::from_secs(5);
+
+/// The newest final reply of sandbox agent `process` (a host-wrapped process
+/// key), with its anchor, read through its link for a team update or alert,
+/// as the host reads its own agents' transcripts: within `wait`, else none.
+pub(crate) fn last_reply(process: &str, wait: Duration) -> Option<(String, String)> {
+    let (name, inner) = sandbox_identity(process)?;
+    let (name, inner) = (name.to_owned(), inner.to_owned());
+    let links = super::link::links()?;
+    let (answer, answered) = std::sync::mpsc::sync_channel(1);
+    std::thread::Builder::new()
+        .name("sandbox-reply".into())
+        .spawn(move || {
+            let read = (|| -> Result<Value> {
+                let mut lease = link(&links, &name)?.lease()?;
+                let id = crate::people::remote::inner_handle(
+                    |method, params| lease.call(method, params, REPLY_CALL),
+                    &inner,
+                    false,
+                )?;
+                lease.call(
+                    "read_agent_history",
+                    json!({"id": id, "limit": 1}),
+                    REPLY_CALL,
+                )
+            })();
+            let _ = answer.send(read);
+        })
+        .ok()?;
+    let history: vendetta_protocol::rpc::conversation::AgentHistory =
+        serde_json::from_value(answered.recv_timeout(wait).ok()?.ok()?).ok()?;
+    let last = history.messages.last().filter(|message| !message.owner)?;
+    if chrono::Utc::now().timestamp_millis() - last.ts_ms > 5 * 60 * 1000 {
+        return None;
+    }
+    let anchor = last
+        .anchor
+        .clone()
+        .unwrap_or_else(|| vendetta_protocol::reference::reply_anchor(&last.text));
+    Some((last.text.clone(), anchor))
+}
+
 pub fn save_history(sandbox: &super::Sandbox, entries: &[Value]) {
     let keep: Vec<Value> = entries.iter().map(history_metadata).collect();
     let _ = write_cache(&sandbox.history_cache(), &json!({"entries": keep}));
@@ -1414,6 +1624,24 @@ fn create(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<Opt
         "sandbox_unsupported: the sandbox's image has no {provider}"
     );
     let mut forwarded = args.clone();
+    // A host agent's agent joins its team here, muted, with its team's model
+    // and effort, as one it starts on the host does: the host relays its turns.
+    let manager = host_manager(control);
+    if let Some(manager) = &manager {
+        let chosen = crate::agents::harnesses::Choice {
+            model: forwarded["model"].as_str().map(str::to_owned),
+            effort: forwarded["effort"].as_str().map(str::to_owned),
+        };
+        let teams = crate::agents::teams::current();
+        let choice = crate::agents::harnesses::team_choice(
+            provider,
+            chosen,
+            teams.choice(manager, provider),
+        );
+        forwarded["provider"] = json!(provider);
+        forwarded["model"] = json!(choice.model);
+        forwarded["effort"] = json!(choice.effort);
+    }
     let cwd = std::path::Path::new(text(args, "cwd"));
     if chats {
         forwarded["cwd"] = json!(chats_cwd(
@@ -1445,7 +1673,37 @@ fn create(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<Opt
         receipt["project"] = json!(vendetta_protocol::CHATS);
     }
     host_receipt(control, links, &link, &mut receipt);
+    if let (Some(manager), Some(key)) = (manager, receipt["process_key"].as_str()) {
+        let key = key.to_owned();
+        join_host_team(&manager, &key, &mut receipt);
+    }
     Ok(Some(receipt))
+}
+
+/// The host agent a `create_agent` starts a sandbox agent for, whose team on
+/// the host it joins; never a sandbox's own manager, whose team stays there.
+fn host_manager(control: &mut Control) -> Option<String> {
+    control.team_creator().filter(|manager| host_key(manager))
+}
+
+/// A key of the host's own: a process or conversation here.
+fn host_key(key: &str) -> bool {
+    process_identity(key).is_some() || vendetta_protocol::conversation_identity(key).is_some()
+}
+
+/// Puts sandbox agent `key` in host `manager`'s team, muted, and says so in
+/// `receipt`, as the fleet's route does for another worker's agent.
+fn join_host_team(manager: &str, key: &str, receipt: &mut Value) {
+    let key = [key.to_owned()];
+    let joined = crate::agents::teams::update(|teams| teams.assign(manager, &key));
+    let muted = joined.is_ok()
+        && crate::agents::mutes::update(|mutes| crate::agents::mutes::set(mutes, &key, true))
+            .is_ok();
+    receipt["team"] = json!(joined.is_ok());
+    receipt["muted"] = json!(muted);
+    if let Err(error) = joined {
+        receipt["team_error"] = json!(format!("{error:#}"));
+    }
 }
 
 /// A person's `start_master`: their Master, in its folder in their Chats
@@ -1665,6 +1923,53 @@ fn delete_history(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_host_managers_team_with_sandbox_members_is_the_hosts() {
+        let host = vendetta_protocol::process_key("boot", "claude", 10, "100");
+        let inner = |pid| vendetta_protocol::process_key("inside", "claude", pid, "200");
+        let member = sandbox_key("demo", &inner(20)).unwrap();
+        let other = sandbox_key("demo", &inner(21)).unwrap();
+        let mut teams = crate::agents::teams::Teams::default();
+        teams.assign(&host, std::slice::from_ref(&member)).unwrap();
+        let call = |method, args: Value| host_team_call_in(&teams, method, &args);
+        assert!(call(
+            "assign_agents",
+            json!({"manager": host, "members": [other]})
+        ));
+        // A sandbox's own manager's team stays in the sandbox.
+        assert!(!call(
+            "assign_agents",
+            json!({"manager": member, "members": [other]})
+        ));
+        assert!(call("release_agents", json!({"agents": [member]})));
+        assert!(call(
+            "release_agents",
+            json!({"agents": [other], "manager": host})
+        ));
+        assert!(!call("release_agents", json!({"agents": [other]})));
+        assert!(call(
+            "mute_agents",
+            json!({"agents": [member], "muted": true})
+        ));
+        assert!(!call(
+            "mute_agents",
+            json!({"agents": [member, other], "muted": true})
+        ));
+        assert!(call(
+            "set_managers",
+            json!({"agent": other, "managers": [host]})
+        ));
+        assert!(call(
+            "set_managers",
+            json!({"agent": member, "managers": []})
+        ));
+        assert!(!call(
+            "set_managers",
+            json!({"agent": other, "managers": []})
+        ));
+        assert!(!call("delete_agent", json!({"agent": member})));
+    }
 
     #[test]
     fn a_sandbox_refuses_files_on_this_host_before_it_starts() {
