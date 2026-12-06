@@ -1,6 +1,6 @@
 // The friends world: Dessi hosts, Tom and Rui join her container project trail-maps,
 // a hiking route app. This is Dessi's own Vendetta; friends-tom.ts is what Tom sees.
-import { type J, type Mock, clear, connections, hour, minute, tools, usage } from "./lib";
+import { type J, type Mock, clear, connections, hour, minute, peopleAs, tools, usage } from "./lib";
 
 export const capabilities = (over: Record<string, J> = {}): J[] =>
   ["claude-login", "git-proxy", "services", "master"].map((name) => ({ name, on: true, applied: true, available: true, ...over[name] }));
@@ -65,6 +65,37 @@ export default function friends(m: Mock) {
   said("bn1", 400, "owner", "Turn my notes from the October trip into a post.");
   said("bn1", 395, "agent", "The draft is in `posts/2026-10-rila.md`: 640 words, with the three photos you marked. I kept your line about the fog on the ridge as the opening.");
 
+  // Sharing and People: Tom and Rui, the projects of this world, and its skills.
+  peopleAs(m, {
+    '"vendetta"': '"trail-maps"', "project:vendetta": "project:trail-maps", "s-vendetta-ana": "s-trail-maps-tom",
+    xdealer: "hut-notes", dotfiles: "gear-list", pinebox: "bike-routes", groceries: "ski-trips", shop: "photo-blog",
+    "ana-k": "tom-hikes", ana: "tom", Ana: "Tom", boris: "rui", Boris: "Rui", georgi: "dessi", Georgi: "Dessi",
+    humanizer: "trip-report", "Remove signs of AI writing": "Turns notes and photos into a post",
+    "writing-plans": "gpx-tools", "Plans for multi-step work": "Reads, merges, and checks GPX tracks",
+    "refero-design": "map-style", "UI design research": "The app's colours and symbols for trails",
+    "systematic-debugging": "route-check", "Find the cause before fixing": "Checks a route against the map and the season",
+    "proton-pass": "keyring", brave: "browser", "legacy-sse": "old-weather",
+  }, ["cleo", "dana"]);
+  // Rui's address is live; `/people/address?name=rui&state=fix` shows the steps to fix it.
+  const swapped = m.custom.people;
+  m.custom.people = (fixture: J) => {
+    const f = swapped(fixture);
+    for (const p of f.overview.people) if (p.address.state === "fix") p.address.state = "live";
+    // trail-maps is shared with Rui too, as the chats say.
+    if (!process.env.FRIENDS_BEFORE_RUI) {
+      f.overview.me.projects.find((p: J) => p.name === "trail-maps").shared_with.push({ person: "rui", display_name: "Rui", share: "s-trail-maps-rui" });
+      f.overview.me.line = "3 projects · 1 shared";
+      f.overview.people.find((p: J) => p.name === "rui").projects.push({ name: "trail-maps", owner: "me", share: "s-trail-maps-rui", state: "running" });
+    }
+    return f;
+  };
+  // Tom shares his bike-routes project with Dessi.
+  t.project("g-peer-tom-bike", "bike-routes", { shared_by: "Tom", sandbox: { name: "bike-routes", state: "running" } });
+  t.agent("tb1", "Gravel loop from Pancharevo", "idle", "g-peer-tom-bike", "claude", { peerSandbox: { name: "bike-routes", state: "running" }, created_ms: now - 90 * minute });
+  said("tb1", 88, "owner", "Find a gravel loop from Pancharevo, about 50 km, back before lunch.", { origin: { kind: "person", name: "Tom", via: { kind: "app" } } });
+  said("tb1", 85, "agent", "A 48 km loop over Bistritsa and the Iskar dam, 820 m of climbing, mostly forest road. The track is in `routes/pancharevo-gravel.gpx`.");
+  said("tb1", 20, "owner", "Is there water on the way?");
+  said("tb1", 19, "agent", "Two springs: one at the Bistritsa chapel, km 14, and one below Kokalyane, km 31. Dessi, both run all year.");
   const person = (name: string, display_name: string, extra: J = {}) => ({ name, display_name, admin: false, me: false, state: "linked", ...extra });
   const instance = (name: string, display_name: string, port: number, extra: J = {}) => ({
     name, display_name, port, web_url: `https://workstation.example.ts.net:${port}`, state: "ready", worker_running: true, endpoint_up: true, current: true, link: "linked",
@@ -84,6 +115,9 @@ export default function friends(m: Mock) {
       tom: [],
       rui: [],
     },
+    received: [{ id: "r-tom-bike", project: "bike-routes", group: "g-peer-tom-bike", person: "tom", by: "Tom" }],
+    sharedTopics: { tb1: { share: "r-tom-bike", person: "tom" } },
+    receivedPeople: { "r-tom-bike": [{ name: "tom", display_name: "Tom" }] },
     tools: [
       { kind: "mcp", name: "elevation", state: "ok", reload: true },
       { kind: "skill", name: "gpx-tools", description: "Reads, merges, and checks GPX tracks", state: "ok" },
