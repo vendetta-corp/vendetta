@@ -16,6 +16,10 @@ final class VendettaUITests: XCTestCase {
         return app
     }
 
+    /// What the app showed at the first issue, printed once the test failed: XCTest also
+    /// records issues it then drops (an element gone between a query and reading it).
+    private var treeAtIssue: String?
+
     /// A failure prints what the app showed, as CI's ui-trees.txt collects it, and keeps the
     /// screen, which needs no element tree: a query that timed out reading one prints none.
     override func record(_ issue: XCTIssue) {
@@ -25,9 +29,17 @@ final class VendettaUITests: XCTestCase {
             screen.name = "failure-\(name)"
             screen.lifetime = .keepAlways
             issue.add(screen)
-            print("== UI tree at failure: \(name)\n\(app.debugDescription)\n== end of UI tree")
+            if treeAtIssue == nil { treeAtIssue = app.debugDescription }
         }
         super.record(issue)
+    }
+
+    override func tearDown() {
+        if let tree = treeAtIssue, testRun?.hasSucceeded == false {
+            print("== UI tree at failure: \(name)\n\(tree)\n== end of UI tree")
+        }
+        treeAtIssue = nil
+        super.tearDown()
     }
 
     /// Opens the screen's floating menu and taps one of its options.
