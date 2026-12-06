@@ -427,7 +427,7 @@ struct SandboxPanel: View {
         switch state {
         case .running: .green
         case .stopped: .gray
-        case .absent, .updating: .secondary
+        case .absent, .updating, .starting: .secondary
         case .unreachable, .unavailable: .orange
         }
     }

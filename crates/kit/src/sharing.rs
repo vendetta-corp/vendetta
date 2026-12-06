@@ -187,6 +187,7 @@ pub fn sandbox_project_state_label(state: &str) -> &'static str {
         "unavailable" => "Unavailable",
         "absent" => "Not finished",
         "updating" => "Updating",
+        "starting" => "Starting",
         _ => "Not reachable",
     }
 }

@@ -713,6 +713,20 @@ impl Link {
         }
     }
 
+    /// Its state as listed: `starting` until the host has read it once.
+    pub fn listed_state(&self) -> vendetta_protocol::rpc::people::SandboxProjectState {
+        if self.read.load(Ordering::Acquire) {
+            self.known().state.into()
+        } else {
+            vendetta_protocol::rpc::people::SandboxProjectState::Starting
+        }
+    }
+
+    /// Whether the host has read its state since it started.
+    pub fn read(&self) -> bool {
+        self.read.load(Ordering::Acquire)
+    }
+
     /// Whether its state is still being learned: the host has not read it
     /// yet, or its new link has not said hello.
     fn settling(&self) -> bool {
@@ -1805,6 +1819,11 @@ for line in sys.stdin:
             config: None,
         });
         let link = Arc::new(Link::new(sandbox("m")));
+        // Listed as starting, never absent, until the worker's first look.
+        assert_eq!(
+            link.listed_state(),
+            vendetta_protocol::rpc::people::SandboxProjectState::Starting
+        );
         let error = link
             .call("x", json!({}), Duration::from_secs(1))
             .unwrap_err();
@@ -1833,6 +1852,10 @@ for line in sys.stdin:
             .call("x", json!({}), Duration::from_secs(1))
             .unwrap_err();
         assert!(format!("{error:#}").contains("m is stopped"), "{error:#}");
+        assert_eq!(
+            link.listed_state(),
+            vendetta_protocol::rpc::people::SandboxProjectState::Stopped
+        );
         // Once read, an absent container is unfinished, and nothing waits.
         let made = Arc::new(Link::new(sandbox("n")));
         made.read.store(true, Ordering::Release);
@@ -1843,6 +1866,10 @@ for line in sys.stdin:
             .call("x", json!({}), Duration::from_secs(1))
             .unwrap_err();
         assert!(format!("{error:#}").contains("never finished"), "{error:#}");
+        assert_eq!(
+            made.listed_state(),
+            vendetta_protocol::rpc::people::SandboxProjectState::Absent
+        );
     }
 
     /// A reporter that never reads or writes.

@@ -769,7 +769,7 @@ export interface TreeSection {
 }
 
 /** A sandbox project's state as home shows it: being made, failed to be made, or as it runs. */
-export type ProjectStatus = Wire.SandboxState | "building" | "failed";
+export type ProjectStatus = Wire.SandboxState | "building" | "failed" | "starting";
 
 const PROJECT_JOBS: ReadonlySet<string> = new Set(["project_create", "project_remove", "sandbox_recreate", "sandboxes_update"]);
 
@@ -810,7 +810,7 @@ export function withProjects(tree: Tree, state: ChatState, sandboxes: readonly W
     const status: ProjectStatus =
       job?.state === "running" ? "building" : listed !== "absent" ? listed : job?.state === "done" ? "running" : "failed";
     const group = Object.values(state.groups).find((g) => !g.sharedBy && g.name === project.name);
-    const sandbox = status === "building" || status === "failed" ? undefined : { name: project.name, state: status };
+    const sandbox = status === "building" || status === "failed" || status === "starting" ? undefined : { name: project.name, state: status };
     add({ id: group?.id ?? `sandbox:${project.name}`, title: project.name, rows: [], topics: [], group: group ?? { id: `sandbox:${project.name}`, name: project.name, ...(sandbox ? { sandbox } : {}) }, status });
   }
   // A project of one's own whose chats are all gone, as auto-delete leaves it: still there to open, see its history, and start in.

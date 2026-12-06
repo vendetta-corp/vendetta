@@ -1112,8 +1112,9 @@ at once.
   unfetched?, shares?, error?, host?}], hosts: [{name, tags?}]}`: `host` the SSH host a project
   runs on (none: this host); `hosts` those a new one can run on (`[hosts.NAME]`,
   none for a person); `state` `running`, `stopped`, `unreachable`,
-  `unavailable`, `absent`, or `updating` (being made again on a new image, its volumes
-  kept: show "Updating" and no actions until it ends); `origin` `existing`, `new`, or `clone`.
+  `unavailable`, `absent`, `updating` (being made again on a new image, its volumes
+  kept: show "Updating" and no actions until it ends), or `starting` (the worker just
+  started and has not read it yet: never `absent` meanwhile, its state follows within seconds); `origin` `existing`, `new`, or `clone`.
 - `create {from, make_git?, host?, runtime?, size?}`: `from` `{existing: folder}` ("Run in a sandbox"),
   `{new: name}`, or `{clone: url, name?}`, on the host named by `host` (one of `hosts`) or
   this host → `{job}`. `runtime` is one of `runtimes`' (`docker`, `podman`, `vm`,

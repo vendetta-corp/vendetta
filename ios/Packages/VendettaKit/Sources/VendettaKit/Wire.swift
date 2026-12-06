@@ -1374,6 +1374,8 @@ public enum WireSandboxProjectState: String, Codable, Equatable, Sendable {
 	case absent
 	/// Being made again on a new image, its volumes kept.
 	case updating
+	/// Not read yet: the worker just started, and says within seconds.
+	case starting
 }
 
 /// Someone a project is shared with, and the share's id.

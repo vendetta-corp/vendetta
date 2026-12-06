@@ -914,7 +914,7 @@ absent for the host's own:
 
 | Method | Notes |
 |---|---|
-| `list_sandboxes` | `{sandboxes: [{name, state, project, repo, image, image_current, memory, agents, error?, outdated, os, tags, host, attached}], host: {os, tags}}`, every configured sandbox (`host` the host it runs on, `null` for this host; `attached` true for a sandbox of a host's own Vendetta, whose image reads current): `state` as above, or `absent` (configured, not created); `image_current` whether it runs the image `vendetta sandbox image build` made or pulled last and that image is this install's; `memory` its limit; `agents` how many live agents it has; `error` why it is `unavailable` or `unreachable`; `os` (`linux` for every sandbox) and `tags`, which [project files](#project-files) select places by. `host` is this worker's own `{os, tags}`, the place `host`. Any client. |
+| `list_sandboxes` | `{sandboxes: [{name, state, project, repo, image, image_current, memory, agents, error?, outdated, os, tags, host, attached}], host: {os, tags}}`, every configured sandbox (`host` the host it runs on, `null` for this host; `attached` true for a sandbox of a host's own Vendetta, whose image reads current): `state` as above, `absent` (configured, not created), or `starting` (not read yet, right after the worker starts); `image_current` whether it runs the image `vendetta sandbox image build` made or pulled last and that image is this install's; `memory` its limit; `agents` how many live agents it has; `error` why it is `unavailable` or `unreachable`; `os` (`linux` for every sandbox) and `tags`, which [project files](#project-files) select places by. `host` is this worker's own `{os, tags}`, the place `host`. Any client. |
 
 ### Methods
 
