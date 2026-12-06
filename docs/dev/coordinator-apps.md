@@ -76,7 +76,7 @@ served there as that worker's plugin `coordinator-NAME`, which sees the fleet th
   all, from the merged `alerts`, `live`, and `notifications`.
 - One read state for the badge: a device paired with a worker reads there, while the
   coordinator's app pushes with its own count. A linked worker's app writes its read
-  markers by `fleet_key` (`app-reads.json`, `app_server/coordinator.rs` `tell_reads`), the
+  markers by `fleet_key`, a deleted chat's at its last message (`app-reads.json`, `app_server/coordinator.rs` `tell_reads`), the
   worker sends them whole on its link (`reads`), the coordinator merges them
   (`plugins.rs` `take_reads`, `app-fleet-reads.json`), and its app reads its chats up to
   them (`State::take_fleet_reads`). The format is `vendetta_protocol::app_reads`.
