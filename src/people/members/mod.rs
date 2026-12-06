@@ -1227,7 +1227,7 @@ fn update(
 /// recorded apart from the admin's own sandboxes' image.
 fn build_image(admin: &Admin) -> Result<()> {
     let context = crate::people::sandboxes::cli::Sandboxes::for_people(admin.config.clone())?;
-    crate::people::sandboxes::cli::obtain(&context, None)
+    crate::people::sandboxes::cli::obtain_for_people(&context)
 }
 
 /// `remove --plan` and `--expect`: the plan names what goes, and removal
