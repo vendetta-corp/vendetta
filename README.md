@@ -61,14 +61,14 @@ Each feature, with screenshots: [vendetta.sh](https://vendetta.sh/#features).
 
 ## Works with
 
-| Agent | Live state from | Questions as buttons |
-| --- | --- | --- |
-| [Claude Code](https://code.claude.com) 2.1.326+ | Native Mod | Yes, and approvals |
-| [Codex](https://github.com/openai/codex) | Hooks, or its rollout files | No |
-| [omp](https://omp.sh) | Extension | Yes |
-| [OpenCode](https://opencode.ai) | Plugin | Yes |
-| [Gemini CLI](https://github.com/google-gemini/gemini-cli) | Hooks | No |
+<a href="https://docs.vendetta.sh/running/requirements/">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/agents-dark.svg">
+    <img alt="Claude Code through its Mod, Codex through hooks, omp through its extension, OpenCode through its plugin, Gemini CLI through hooks, and your own agent through a plugin you write" src="docs/images/readme/agents-light.svg" width="100%">
+  </picture>
+</a>
 
+Versions and what each one supports: [requirements](https://docs.vendetta.sh/running/requirements/).
 Another agent program is one more plugin:
 [writing a harness](https://docs.vendetta.sh/building/plugin-reference/#writing-a-harness).
 
