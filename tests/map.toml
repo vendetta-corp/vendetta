@@ -1274,6 +1274,12 @@ needs = "/dev/kvm, qemu, xorriso, and the network for the VM's packages and Rust
 exclusive = true  # an 8-CPU, 10 GB VM that builds Vendetta
 
 [[test]]
+run = "python3 tests/install_vm.py"
+paths = ["install.sh", "integrations/binaries.txt", "integrations/plugins.txt", "integrations/vendetta-*.service", "src/plugins/install/**", "crates/plugins/src/lib.rs", "crates/harness/src/install.rs", "plugins/harness-claude/src/install.rs", "tests/install_vm.py"]
+needs = "/dev/kvm, qemu, xorriso, and the network for the VM's packages and Rust (skipped without the first three); a cache disk in ~/.cache/vendetta-tests holding only the toolchain"
+exclusive = true  # an 8-CPU, 10 GB VM that builds Vendetta from nothing
+
+[[test]]
 run = "python3 tests/tmux_sandboxes.py"
 paths = ["src/people/sandboxes/**", "crates/link/**", "crates/provision/**", "plugins/provision-docker/**", "plugins/provision-podman/**", "apps/tui/src/sandboxes_ui.rs", "apps/tui/src/launch_ui.rs", "apps/tui/src/ui/rebuild.rs", "apps/tui/src/ui/draw.rs", "src/people/remote.rs", "tests/tmux_sandboxes.py"]
 before = ["itest", "sandbox"]

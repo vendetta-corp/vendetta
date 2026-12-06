@@ -153,6 +153,11 @@ pub fn run(command: Command, config: Option<PathBuf>) -> Result<()> {
             Ok(())
         }
         Command::Update { name, check, yes } => update(name.as_deref(), check, yes, &config_path),
+        Command::Remove { name, .. }
+            if super::record(&name)?.is_none() && first_party::in_core(&name) =>
+        {
+            bail!("{name} comes with Vendetta: The core stays")
+        }
         Command::Remove { name, yes }
             if super::record(&name)?.is_none() && first_party::group_of(&name).is_some() =>
         {
