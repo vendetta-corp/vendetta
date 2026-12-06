@@ -67,7 +67,8 @@ These rules are the owner's: change them only when asked, and add new ones here.
   their finished turns, questions, errors, and exits reach its managers from the
   sandbox's own activity feed, which the link reads (`link::take_activity`) and the
   host routes as hook records, the reply read through the link (`route::last_reply`).
-  A sandbox's own managers lead only agents there.
+  Its replies a host manager reads through the link count as read, as on the host
+  (`route::note_read`, #261). A sandbox's own managers lead only agents there.
 - A member's turn that ends while its background work runs reads running, yet its
   managers hear it finished at once, the update naming the jobs still running; the
   worker sees it in the listing's `background` (`Transitions`) or, for omp, in its
