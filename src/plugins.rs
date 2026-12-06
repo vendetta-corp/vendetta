@@ -26,9 +26,9 @@ pub(crate) fn supervision() -> vendetta_plugins::Supervision {
     )
 }
 
-/// Runs harness `id`'s `install` in place of this process: its plugin
-/// `harness-ID`'s configured command, else Vendetta's own beside this one.
-pub(crate) fn install_harness(config: Option<PathBuf>, id: &str) -> Result<()> {
+/// Runs harness `id`'s `install`, or with `uninstall` its `uninstall`, in place of this
+/// process: its plugin `harness-ID`'s configured command, else Vendetta's own beside this one.
+pub(crate) fn install_harness(config: Option<PathBuf>, id: &str, uninstall: bool) -> Result<()> {
     use std::os::unix::process::CommandExt;
     let name = format!("harness-{id}");
     let config = Config::load(config)?;
@@ -40,7 +40,7 @@ pub(crate) fn install_harness(config: Option<PathBuf>, id: &str) -> Result<()> {
     let (program, arguments) = argv.split_first().context("An empty plugin command")?;
     let error = std::process::Command::new(program)
         .args(arguments)
-        .arg("install")
+        .arg(if uninstall { "uninstall" } else { "install" })
         .exec();
     Err(error).with_context(|| format!("Run {program}"))
 }

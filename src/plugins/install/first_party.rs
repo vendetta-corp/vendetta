@@ -409,6 +409,7 @@ fn place(built: &Path, destination: &Path) -> Result<()> {
 /// stay. Answers what it removed.
 pub fn remove(groups: &[Group]) -> Result<Vec<String>> {
     let bin = bin_folder()?;
+    let data = data_folder();
     let mut removed = Vec::new();
     for group in groups {
         ensure!(group.name != CORE, "The core stays");
@@ -418,6 +419,14 @@ pub fn remove(groups: &[Group]) -> Result<Vec<String>> {
                 std::fs::remove_file(&path)
                     .with_context(|| format!("Remove {}", path.display()))?;
                 removed.push(entry.name.clone());
+            }
+        }
+        for entry in &group.data {
+            let path = data.join(entry);
+            if path.exists() {
+                std::fs::remove_dir_all(&path)
+                    .with_context(|| format!("Remove {}", path.display()))?;
+                removed.push(entry.clone());
             }
         }
     }
@@ -430,6 +439,44 @@ pub fn remove(groups: &[Group]) -> Result<Vec<String>> {
         write_record(&path, &record)?;
     }
     Ok(removed)
+}
+
+/// The groups `names` pick, to remove: never those they need. Refused while an
+/// installed group left needs one of them.
+pub fn to_remove(names: &[String]) -> Result<Vec<Group>> {
+    let mut chosen = Vec::new();
+    for name in names {
+        let group = group_of(name).with_context(|| format!("No plugin {name}"))?;
+        ensure!(group.name != CORE, "The core stays");
+        if !chosen.iter().any(|g: &Group| g.name == group.name) {
+            chosen.push(group);
+        }
+    }
+    for other in groups() {
+        if chosen.iter().any(|g| g.name == other.name) || !installed(&other) {
+            continue;
+        }
+        if let Some(needed) = chosen.iter().find(|g| other.needs.contains(&g.name)) {
+            bail!(
+                "{} needs {}: remove {} too, or keep {}",
+                other.name,
+                needed.name,
+                other.name,
+                needed.name
+            );
+        }
+    }
+    Ok(chosen)
+}
+
+/// Where install.sh puts the groups' data folders.
+fn data_folder() -> PathBuf {
+    std::env::var_os("XDG_DATA_HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")))
+        .unwrap_or_default()
+        .join("vendetta")
 }
 
 #[cfg(test)]

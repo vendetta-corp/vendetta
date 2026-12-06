@@ -286,6 +286,12 @@ enum Action {
         /// The harness, as its plugin `harness-ID` declares it.
         id: String,
     },
+    /// Take a harness plugin's integration out again (`vendetta uninstall ID`): its
+    /// hooks and extension; the provider's other hooks and settings stay.
+    Uninstall {
+        /// The harness, as its plugin `harness-ID` declares it.
+        id: String,
+    },
     /// Publish this install as a signed release, or show this worker's release key.
     Release {
         #[command(subcommand)]
@@ -574,7 +580,10 @@ fn main() -> Result<()> {
         return agents::agent_cli::service(command);
     }
     if let Some(Action::Install { id }) = &cli.command {
-        return plugins::install_harness(cli.config.clone(), id);
+        return plugins::install_harness(cli.config.clone(), id, false);
+    }
+    if let Some(Action::Uninstall { id }) = &cli.command {
+        return plugins::install_harness(cli.config.clone(), id, true);
     }
     if let Some(Action::Release { command }) = cli.command {
         return update::release(cli.config, command);

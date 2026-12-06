@@ -293,6 +293,15 @@ pub trait Plugin: Send + Sync {
         )
     }
 
+    /// Takes its integration out again: its hooks and its extension's files.
+    fn uninstall(&self) -> Result<()> {
+        install::uninstall(
+            &self.declaration().name,
+            self.hook_settings(),
+            self.extension()?,
+        )
+    }
+
     /// Its hooks name a session by `id`.
     fn hook_session_id(&self, id: &str) -> bool {
         !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')

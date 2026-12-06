@@ -73,6 +73,13 @@ const steps = [
     <Path slot="visual" steps={steps} compact />
   </Section>
 
+  <Section title="Removing it">
+    <div slot="visual" class="prose next">
+      <p>Take out one plugin with <code>vendetta plugin remove NAME</code>. Remove Vendetta from its checkout with <code>bash install.sh --uninstall</code>: the services, binaries, and each provider's hooks go, and your config and chats stay. Add <code>--purge</code> to delete those too.</p>
+      <p><a class="link" href={`${docs("start/install")}#uninstalling`}>What it removes</a></p>
+    </div>
+  </Section>
+
   <Section title="Where to go next">
     <div slot="visual" class="prose next">
       <ul>

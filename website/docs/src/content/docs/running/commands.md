@@ -52,6 +52,7 @@ Every command of the `vendetta` binary. This page is written from `vendetta 0.1.
 | [`vendetta live`](#vendetta-live) | Show a Live Activity on the owner's iPhone: what this agent is doing, with progress, a timer, and counters. One per agent |
 | [`vendetta coordinator`](#vendetta-coordinator) | A coordinator: what one owner's workers share, and the link between them |
 | [`vendetta install`](#vendetta-install) | Install a harness plugin's integration (`vendetta install ID`): its observer hooks, extension, or launcher |
+| [`vendetta uninstall`](#vendetta-uninstall) | Take a harness plugin's integration out again (`vendetta uninstall ID`): its hooks and extension; the provider's other hooks and settings stay |
 | [`vendetta release`](#vendetta-release) | Publish this install as a signed release, or show this worker's release key |
 | [`vendetta update`](#vendetta-update) | Install a release, or return to what the last one replaced |
 | [`vendetta api`](#vendetta-api) | The control socket's and app protocol's machine-readable schemas |
@@ -2516,6 +2517,19 @@ Arguments:
   <ID>  The harness, as its plugin `harness-ID` declares it
 ```
 
+## `vendetta uninstall`
+
+Take a harness plugin's integration out again (`vendetta uninstall ID`): its hooks and extension; the provider's other hooks and settings stay
+
+```text
+vendetta uninstall [OPTIONS] <ID>
+```
+
+```text
+Arguments:
+  <ID>  The harness, as its plugin `harness-ID` declares it
+```
+
 ## `vendetta release`
 
 Publish this install as a signed release, or show this worker's release key
@@ -2612,7 +2626,7 @@ vendetta plugin [OPTIONS] <COMMAND>
 
 ### `vendetta plugin install`
 
-Fetch a plugin, show what it asks for, and once you confirm, build it and add its table to your config, off until you turn it on
+Add one of Vendetta's own plugins (a name such as `telegram`), built from your checkout at Vendetta's commit; or fetch someone's plugin, show what it asks for, and once you confirm, build it and add its table to your config, off until you turn it on
 
 ```text
 vendetta plugin install [OPTIONS] <SOURCE>
@@ -2620,7 +2634,7 @@ vendetta plugin install [OPTIONS] <SOURCE>
 
 ```text
 Arguments:
-  <SOURCE>  OWNER/REPO[/FOLDER] on GitHub, HOST/OWNER/REPO[/FOLDER], or a git URL or path with //FOLDER after it
+  <SOURCE>  One of Vendetta's own (`telegram`, `sandboxes`, ...), OWNER/REPO[/FOLDER] on GitHub, HOST/OWNER/REPO[/FOLDER], or a git URL or path with //FOLDER after it
 ```
 
 ```text
@@ -2663,7 +2677,7 @@ Options:
 
 ### `vendetta plugin remove`
 
-Remove an installed plugin: its table and its folder
+Remove an installed plugin: its table and its folder. One of Vendetta's own loses its binaries; its table stays
 
 ```text
 vendetta plugin remove [OPTIONS] <NAME>
