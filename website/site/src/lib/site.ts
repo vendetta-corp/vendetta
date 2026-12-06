@@ -18,7 +18,7 @@ vendetta tui`;
 
 export const nav = [
   { href: "/use-cases", label: "Use cases" },
-  { href: "/features", label: "Features" },
+  { href: "/#features", label: "Features" },
   { href: DOCS_URL, label: "Docs" },
 ];
 
@@ -26,10 +26,9 @@ export const footer = [
   {
     title: "Product",
     links: [
-      { href: "/features", label: "Features" },
+      { href: "/#features", label: "Features" },
       { href: "/tour", label: "Tour" },
       { href: "/install", label: "Install" },
-      { href: "/pricing", label: "Pricing" },
       { href: "/plugins", label: "Plugins" },
       { href: "/changelog", label: "Changelog" },
     ],
