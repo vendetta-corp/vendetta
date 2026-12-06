@@ -411,11 +411,15 @@ fn fetch(state: Arc<Mutex<State>>, mut forges: Vec<Box<dyn Forge>>) {
                         state.changed = true;
                     }
                     Err(error) => {
-                        eprintln!("vendetta-forges: {host}: {error}");
                         account_next.insert(host.clone(), now + ACCOUNT_RETRY_MS);
                         let mut state = state.lock().unwrap();
-                        state.host_problems.insert(host.clone(), sentence(&error));
-                        state.changed = true;
+                        // Retried each minute: said once until it changes.
+                        let problem = sentence(&error);
+                        if state.host_problems.get(&host) != Some(&problem) {
+                            eprintln!("vendetta-forges: {host}: {error}");
+                            state.host_problems.insert(host.clone(), problem);
+                            state.changed = true;
+                        }
                         continue;
                     }
                 }

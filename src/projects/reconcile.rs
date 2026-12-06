@@ -88,6 +88,9 @@ const MAX_FETCHED: usize = 64;
 fn fetch_loop() {
     let heartbeat = vendetta_protocol::Heartbeat::new("Project fetches", Duration::from_secs(120));
     let mut last: HashMap<PathBuf, Instant> = HashMap::new();
+    // Each project's last failure, said once until it changes or clears: a
+    // remote that needs a login fails every round.
+    let mut failing: HashMap<PathBuf, String> = HashMap::new();
     loop {
         heartbeat.beat();
         let every = crate::worker::timer("PROJECT_FETCH", FETCH_EVERY);
@@ -106,12 +109,35 @@ fn fetch_loop() {
         for at in due {
             heartbeat.beat();
             last.insert(at.common.clone(), Instant::now());
-            if let Err(error) = crate::projects::branch::fetch(&at) {
-                eprintln!("Project files: {error:#}");
+            let failed = crate::projects::branch::fetch(&at)
+                .err()
+                .map(|error| format!("{error:#}"));
+            if let Some(line) = fetch_change(&mut failing, &at.common, failed) {
+                eprintln!("{line}");
             }
         }
         last.retain(|_, when| when.elapsed() < every * 4);
+        failing.retain(|common, _| last.contains_key(common));
         thread::sleep(every.min(Duration::from_secs(30)));
+    }
+}
+
+/// What to say of a fetch of `common` that `failed` or not: only a change.
+fn fetch_change(
+    failing: &mut HashMap<PathBuf, String>,
+    common: &Path,
+    failed: Option<String>,
+) -> Option<String> {
+    let folder = common.display();
+    match failed {
+        Some(error) if failing.get(common) != Some(&error) => {
+            failing.insert(common.to_owned(), error.clone());
+            Some(format!("Project files: {folder}: {error}"))
+        }
+        Some(_) => None,
+        None => failing
+            .remove(common)
+            .map(|_| format!("Project files: {folder}: fetched again")),
     }
 }
 
@@ -2926,6 +2952,27 @@ fn bind(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failing_fetch_is_said_once_until_it_changes_or_clears() {
+        let mut failing = HashMap::new();
+        let repo = Path::new("/r/shop");
+        let login = || Some("Fetching origin/main: fatal: unable to get password".to_owned());
+        assert_eq!(
+            fetch_change(&mut failing, repo, login()).as_deref(),
+            Some("Project files: /r/shop: Fetching origin/main: fatal: unable to get password")
+        );
+        assert_eq!(fetch_change(&mut failing, repo, login()), None);
+        // Another project fails on its own account.
+        assert!(fetch_change(&mut failing, Path::new("/r/blog"), login()).is_some());
+        assert!(fetch_change(&mut failing, repo, Some("timed out".into())).is_some());
+        assert_eq!(
+            fetch_change(&mut failing, repo, None).as_deref(),
+            Some("Project files: /r/shop: fetched again")
+        );
+        assert_eq!(fetch_change(&mut failing, repo, None), None);
+        assert!(fetch_change(&mut failing, repo, login()).is_some());
+    }
 
     #[test]
     fn a_cwd_in_the_file_is_the_same_folder_in_another_checkout() {

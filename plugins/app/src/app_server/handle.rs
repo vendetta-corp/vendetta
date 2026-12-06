@@ -456,10 +456,16 @@ pub(super) fn handle(
                 );
                 let live: wire::Live = read_frame(value, "Invalid Live Activities")?;
                 let report = crate::live_activity::Report::read(&live)?;
-                eprintln!(
-                    "Live Activities: device {device} reports {}",
-                    report.describe()
-                );
+                let described = report.describe();
+                let mut said = shared
+                    .live_said
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                if said.get(device) != Some(&described) {
+                    eprintln!("Live Activities: device {device} reports {described}");
+                    said.insert(device.to_owned(), described);
+                }
+                drop(said);
                 let reply = wire::tagged("live_registered", &report.registered());
                 shared.store.update(|devices| {
                     let record = devices
