@@ -87,7 +87,7 @@ These rules are the owner's (2026-11-28): change them only when asked.
   project numbered after its sandbox (`home-2`) takes the sandbox's name once no record holds it. A person's Chats sandbox and an
   attached sandbox have none.
 - An agent joins by its cwd. A repository's worktrees are checkouts of its one project,
-  and surfaces group a project's agents by checkout. A pane's tmux session never names
+  and each agent's row shows its checkout's folder and branch. A pane's tmux session never names
   its project. A cwd in no repository is in Chats (`chats.md`).
 - A launch on a place with no checkout clones the origin there, through the place's git
   proxy or providers in a sandbox, or is refused before anything starts: `local:`, a
