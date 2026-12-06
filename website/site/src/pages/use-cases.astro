@@ -5,8 +5,8 @@ import Tiles from "../components/Tiles.astro";
 import Arrow from "../components/Arrow.astro";
 import { docs } from "../lib/site";
 import { usecases, more } from "../data/usecases";
+// As text: the pictures there are don't show these jobs.
 const jobs = more.map((item) => ({
-  slug: item.slug,
   title: item.title,
   text: item.text,
   link: { href: docs(item.guide), label: "Read how", aria: `Read how: ${item.title}` },
@@ -35,7 +35,7 @@ const jobs = more.map((item) => ({
     </ul>
   </div>
 
-  <Section title="Five smaller jobs" wide>
+  <Section title="Smaller jobs">
     <Tiles slot="visual" items={jobs} n={3} />
   </Section>
 </Base>

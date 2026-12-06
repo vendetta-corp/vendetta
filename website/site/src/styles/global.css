@@ -378,6 +378,13 @@ main {
   .path-visual .media-phone .phone {
     width: min(100%, 340px);
   }
+  /* A step's picture stays a glance, so the steps read as one path. */
+  .path-visual .media-phone .phone {
+    width: min(100%, 240px);
+  }
+  .path-step {
+    padding-bottom: 36px;
+  }
 }
 
 /* The enlarged view: one capture fitted to the screen, zoomed and panned inside the dialog. */
