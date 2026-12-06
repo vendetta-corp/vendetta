@@ -1650,3 +1650,9 @@ run = "python3 tests/voice_provider.py"
 paths = ["plugins/voice-elevenlabs/**", "tests/voice_provider.py", "src/plugins/tailnet.rs"]
 before = ["itest"]
 note = "The ElevenLabs provider plugin on an owned worker with a scripted hub and brain, a stand-in REST API, a scripted upstream, and the Tailscale plugin on the stand-in: its path published with Funnel, engine kept to that address with privacy on, caller checks, signed upstream only, owner and floor turns, stale and cut words, silent and repeated turns, pings, stop, and ElevenLabs' close."
+
+[[test]]
+run = "python3 tests/held_restart.py"
+paths = ["src/agents/held.rs", "src/agents/annotations.rs", "src/control/methods.rs", "src/worker/notifications.rs", "tests/held_restart.py"]
+before = ["itest"]
+note = "An omp stand-in that stays starting, on an owned worker and tmux server: create_agent's first message is held and recorded in held.json by key and kind only; after a worker restart the conversation has the not-sent note, the hold is forgotten, and once the agent takes input only a later message arrives."
