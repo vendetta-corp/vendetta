@@ -223,4 +223,4 @@ chooser floats through Kitty's panel, so a key outside a terminal needs Kitty ru
 | Ghostty, Alacritty, foot, others | Run tmux inside them, or use [`[launch] window`](chooser.md#without-a-terminal) |
 
 A new terminal or multiplexer is a program named `vendetta-terminal-NAME`. See
-[Writing a terminal plugin](plugins.md#writing-a-terminal-plugin).
+[Writing a terminal plugin](plugin-authoring.md#writing-a-terminal-plugin).

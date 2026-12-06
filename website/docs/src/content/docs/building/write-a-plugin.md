@@ -5,7 +5,7 @@ description: Build a working Vendetta plugin in Python that registers, serves a 
 
 This page builds a plugin from an empty file, for anyone who wants Vendetta to do something it doesn't ship with. You need Python 3 and a running `vendetta` install.
 
-A plugin is a separate program the :term[worker] starts, keeps running, and stops with itself. It talks to Vendetta only through the worker's :term[control socket]: one JSON object per line. Before writing one, check [whether something smaller will do](/running/plugins/#do-you-need-a-plugin).
+A plugin is a separate program the :term[worker] starts, keeps running, and stops with itself. It talks to Vendetta only through the worker's :term[control socket]: one JSON object per line. Before writing one, check [whether something smaller will do](/building/plugin-reference/#do-you-need-one).
 
 ## What it will do
 
@@ -160,7 +160,7 @@ vendetta service call notes list
 vendetta notify stop
 ```
 
-While you work on the file, the worker restarts the plugin when its process exits, a second later, so stop it to load an edit: `pkill -f notes.py`. The plugin's stderr, a Python traceback included, goes to the worker's log, `$XDG_STATE_HOME/vendetta/notifications/worker.log`. A plugin that exited or could not start shows as `notes=unavailable`; [Plugins](/running/plugins/#troubleshooting) lists the causes.
+While you work on the file, the worker restarts the plugin when its process exits, a second later, so stop it to load an edit: `pkill -f notes.py`. The plugin's stderr, a Python traceback included, goes to the worker's log, `$XDG_STATE_HOME/vendetta/notifications/worker.log`. A plugin that exited or could not start shows as `notes=unavailable`; [Plugin reference](/building/plugin-reference/#troubleshooting) lists the causes.
 
 `vendetta notify status` reports `plugins: notes=running`, `service list` shows `notes` with its two methods, and each call prints the plugin's answer:
 
