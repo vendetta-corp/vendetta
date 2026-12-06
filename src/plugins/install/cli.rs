@@ -348,7 +348,7 @@ fn install_own(name: &str, yes: bool) -> Result<()> {
     let wanted: Vec<_> = wanted.into_iter().cloned().collect();
     let skipped = first_party::install(&wanted, &source, false)?;
     for name in skipped {
-        eprintln!("{name} is built only on macOS, or on Linux with GTK 4 and gtk4-layer-shell.");
+        eprintln!("{name} needs macOS, or Linux with GTK 4.20 and gtk4-layer-shell 1.3 or newer.");
     }
     println!(
         "Installed {}. Turn each on in your config: https://docs.vendetta.sh/running/plugins/",

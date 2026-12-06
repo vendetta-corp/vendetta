@@ -126,18 +126,70 @@ fn bin_folder() -> Result<PathBuf> {
 
 /// Whether `condition` holds on this host.
 fn holds(condition: &str) -> bool {
-    // A release's Linux builds have none: those build from source alone.
     let layer_shell = || {
-        cfg!(target_os = "linux")
-            && read_record(&record_path()).is_ok_and(|record| record.release.is_none())
-            && std::process::Command::new("pkg-config")
-                .args(["--exists", "gtk4", "gtk4-layer-shell-0"])
-                .status()
-                .is_ok_and(|status| status.success())
+        if !cfg!(target_os = "linux") {
+            return false;
+        }
+        if read_record(&record_path()).is_ok_and(|record| record.release.is_some()) {
+            return release_layer_shell();
+        }
+        std::process::Command::new("pkg-config")
+            .args(["--exists", "gtk4", "gtk4-layer-shell-0"])
+            .status()
+            .is_ok_and(|status| status.success())
     };
     match condition {
         "layer-shell" => layer_shell(),
         "hud" => cfg!(target_os = "macos") || layer_shell(),
+        _ => false,
+    }
+}
+
+/// Whether this Linux runs a release's HUD, built on Fedora 43: GTK 4.20, gtk4-layer-shell
+/// 1.3, and glibc 2.42, or newer. Keep in step with install.sh's `release_layer_shell`.
+fn release_layer_shell() -> bool {
+    let libc = std::process::Command::new("getconf")
+        .arg("GNU_LIBC_VERSION")
+        .output()
+        .ok()
+        .and_then(|out| String::from_utf8(out.stdout).ok())
+        .and_then(|text| text.trim().strip_prefix("glibc ").map(str::to_owned));
+    // libgtk-4.so.1.2000.4 is GTK 4.20.4.
+    library_version("libgtk-4.so.1")
+        .and_then(|version| version.strip_prefix("1.").map(str::to_owned))
+        .is_some_and(|gtk| at_least(&gtk, "2000"))
+        && library_version("libgtk4-layer-shell.so.0").is_some_and(|shell| at_least(&shell, "1.3"))
+        && libc.is_some_and(|libc| at_least(&libc, "2.42"))
+}
+
+/// The version a shared library's file names: libgtk4-layer-shell.so.0, a link to
+/// libgtk4-layer-shell.so.1.3.0, gives 1.3.0.
+fn library_version(library: &str) -> Option<String> {
+    let arch = std::env::consts::ARCH;
+    [
+        "/usr/lib64".to_owned(),
+        format!("/usr/lib/{arch}-linux-gnu"),
+        "/usr/lib".to_owned(),
+        "/lib64".to_owned(),
+        format!("/lib/{arch}-linux-gnu"),
+    ]
+    .iter()
+    .map(|folder| Path::new(folder).join(library))
+    .find(|path| path.exists())
+    .and_then(|path| std::fs::canonicalize(path).ok())
+    .and_then(|path| {
+        let name = path.file_name()?.to_str()?.to_owned();
+        Some(name.split_once(".so.")?.1.to_owned())
+    })
+}
+
+/// Whether dotted `version` is `least` or newer.
+fn at_least(version: &str, least: &str) -> bool {
+    let parts = |text: &str| -> Option<Vec<u64>> {
+        text.split('.').map(|part| part.parse().ok()).collect()
+    };
+    match (parts(version), parts(least)) {
+        (Some(version), Some(least)) => version >= least,
         _ => false,
     }
 }
@@ -418,7 +470,7 @@ pub fn install(groups: &[Group], source: &Path, quiet: bool) -> Result<Vec<Strin
     Ok(skipped)
 }
 
-/// Downloads release `tag`'s archives of `groups` for this host with the kit's
+/// Downloads the binaries of `groups` in release `tag` for this host with the kit's
 /// install.sh (`download_binaries`), checked against the release's SHA256SUMS: the folder
 /// they are unpacked in.
 fn download(kit: &Path, tag: &str, groups: &[Group], quiet: bool) -> Result<PathBuf> {
@@ -581,6 +633,20 @@ fn data_folder() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_release_hud_needs_these_library_versions_or_newer() {
+        // GTK from libgtk-4.so.1.MMNN.P, less its leading `1.`.
+        assert!(at_least("2000.4", "2000"));
+        assert!(at_least("2400.1", "2000"));
+        assert!(!at_least("1806.0", "2000"));
+        assert!(at_least("1.3.0", "1.3"));
+        assert!(!at_least("1.0.4", "1.3"));
+        assert!(at_least("2.42", "2.42"));
+        assert!(!at_least("2.41", "2.42"));
+        assert!(!at_least("", "2.42"));
+        assert!(!at_least("2.x", "2.42"));
+    }
 
     #[test]
     fn the_list_parses_with_the_core_first() {
