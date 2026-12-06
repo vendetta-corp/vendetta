@@ -52,7 +52,9 @@ def main():
     # Its own cache disk: the fleet test's keeps a built target, and may be in use.
     fleet_vm.CACHE = Path.home() / '.cache/vendetta-tests/install-vm-cache.qcow2'
     scratch = Path(tempfile.mkdtemp(prefix='viv', dir='/tmp'))
-    print(f'testing {ROOT} at {fleet_vm.run(["git", "-C", str(ROOT), "rev-parse", "--short", "HEAD"]).stdout.strip()}')
+    # The commit tested, read at the start: what changes while the VM boots is not in it.
+    commit = fleet_vm.run(['git', '-C', str(ROOT), 'rev-parse', 'HEAD']).stdout.strip()
+    print(f'testing {commit[:12]}')
     vm = None
     failed = True
     try:
@@ -68,8 +70,6 @@ def main():
                    '&& ln -sfn /cache/owner/cargo ~/.cargo && ln -sfn /cache/owner/rustup ~/.rustup')
             vm.ssh('test -x ~/.cargo/bin/cargo || (curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal)',
                    timeout=900)
-            # This checkout's commit, read now: changes made since are not in it.
-            commit = fleet_vm.run(['git', '-C', str(ROOT), 'rev-parse', 'HEAD']).stdout.strip()
             bundle = scratch / 'main.bundle'
             fleet_vm.run(['git', '-C', str(ROOT), 'bundle', 'create', str(bundle), f'{commit}:refs/heads/main'],
                          timeout=300)
