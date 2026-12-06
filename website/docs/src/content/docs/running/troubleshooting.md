@@ -3,7 +3,7 @@ title: Troubleshooting
 description: What to check when an agent shows as unknown, pairing fails, pushes do not arrive, the worker will not start, and other symptoms, each with its cause.
 ---
 
-Symptoms and their causes, for whoever administers the host. Start with these three commands; most answers below come from one of them.
+Symptoms and their causes. Start with these three commands; most answers below come from one of them.
 
 ```sh
 vendetta notify status   # is the worker running, and each plugin's state
@@ -15,17 +15,23 @@ The worker and its plugins log to `~/.local/state/vendetta/notifications/worker.
 
 ## Agents
 
+### How state is read
+
+Agents are found among your processes by rules each harness declares, and placed in their tmux pane by process ancestry; agents outside tmux are grouped by git project. Integrations write small status records to `~/.local/state/vendetta`, each counting only while its process is alive with the same start time, so a reused PID never inherits another agent's state. A harness whose status is its transcript, as Codex's, is read from there when no hook reports. An agent never becomes idle just because it went quiet.
+
+`vendetta snapshot`'s `source` field says where each state came from: `hook`, `extension`, `plugin`, `transcript`, or `process`. A helper that cannot run logs why to `native-failures.log` in the state folder, and the worker repeats it in its log. If a title looks wrong, compare it with `tmux list-panes -a -F '#{pane_id} #{pane_title}'`; agents outside tmux take their title from the conversation, else their project's name.
+
 ### An agent shows as unknown
 
 Its :term[integration] is not loaded. An agent without one is still found and titled, but reports no state and takes no remote input. `vendetta snapshot` shows `"source": "process"` for it.
 
 | Provider | Fix |
 | --- | --- |
-| Claude Code | `vendetta install-claude`, then restart Claude and resume. It needs Claude Code 2.1.326 or newer; `install.sh` skips an older one with a note. |
-| Codex | `vendetta install-hooks`, then trust the hooks under `/hooks` in Codex. Without hooks, Codex state falls back to its rollout files. |
-| omp | `vendetta install-omp`, then restart omp and resume. `/reload` does not reload extensions. |
-| OpenCode | `vendetta install-opencode`, then restart OpenCode. |
-| Gemini CLI | `vendetta install-gemini`, then restart Gemini and review `/hooks`. Its settings file must be strict JSON. |
+| Claude Code | `vendetta install claude`, then restart Claude and resume. It needs Claude Code 2.1.326 or newer; `install.sh` skips an older one with a note. |
+| Codex | `vendetta install codex`, then trust the hooks under `/hooks` in Codex. Without hooks, Codex state falls back to its rollout files. |
+| omp | `vendetta install omp`, then restart omp and resume. `/reload` does not reload extensions. |
+| OpenCode | `vendetta install opencode`, then restart OpenCode. |
+| Gemini CLI | `vendetta install gemini`, then restart Gemini and review `/hooks`. Its settings file must be strict JSON. |
 
 Agents that were running when you installed need a restart to load the integration.
 
@@ -57,6 +63,14 @@ Gemini has no cancel or error hook. The state corrects itself at its next event.
 
 A refused message is never sent again for you. In the apps, **Resend** sends it as a new message.
 
+### The first prompt never arrived
+
+A prompt sent to an agent that is still starting is held in the worker's memory and sent once the agent takes input. A worker restart before then loses it, and a note on the conversation says it was not sent. A restored agent waiting for approval holds up to 16 prompts the same way; after a restart you are told how many were lost. Send them again.
+
+### An agent shows "Login expired"
+
+Its last turn ended on its provider refusing the login. When another session has renewed the login since the agent started, the worker restarts it once and sends the refused prompt again, with a note in its chat. Otherwise sign in again (`/login` in Claude), then restart the agent from the apps, the chooser, or `vendetta agent restart KEY`.
+
 ### A message reads "Offline. Not sent." or "Not confirmed"
 
 The device lost its connection. **Retry** sends it again. Sending a "Not confirmed" one again is safe: Vendetta runs it at most once.
@@ -71,6 +85,14 @@ The Vendetta worker is not running; start it with `vendetta notify start`
 
 The chooser, the apps, and every plugin get their agents from the worker. Start it, or see [Run at login](/running/run-at-login/).
 
+### `notify status` says the worker runs a replaced binary
+
+An install replaced `vendetta` while the worker kept running the old one. Restart it: `systemctl --user restart vendetta-notify`, or `vendetta notify stop`, then `start`. See [Upgrade](/running/upgrade/).
+
+### A command says "Control protocol mismatch"
+
+The command and the worker are different builds. Restart the worker on the installed binary, as above.
+
 ### The worker will not start
 
 | What you see | Cause |
@@ -82,7 +104,7 @@ The chooser, the apps, and every plugin get their agents from the worker. Start 
 
 ### A config change did nothing
 
-A file with an error changes nothing: the worker keeps the last good config, logs the error, and sends you an alert. Run `vendetta config check`. After changing a credential, restart the worker.
+A file with an error changes nothing: the worker keeps the last good config, logs the error, and sends you an alert. Run `vendetta config check`. A token changed outside the file, in your password manager or in what a command prints, is read again when its plugin restarts: restart the worker.
 
 ### A plugin is stuck
 
@@ -192,6 +214,10 @@ The proxy could not refresh your login. Run `/login` in your own Claude on the h
 ### Vendetta says the sandbox image is another commit
 
 The published image does not match your install. Wait and run `vendetta sandbox image refresh`, or build it with `vendetta sandbox image build --local`.
+
+### A sandbox reads unreachable, `protocol mismatch`
+
+It still runs an image whose link this install no longer speaks. `vendetta sandbox update-all --wait` moves it to the current image. See [Updates](/running/sandboxes/#updates).
 
 ### A socket path is too long
 

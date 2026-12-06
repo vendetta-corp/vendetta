@@ -3,7 +3,7 @@ title: Requirements and platforms
 description: What Vendetta runs on, what each feature needs installed, and what each provider supports.
 ---
 
-What to have on the host your agents run on before you install, for whoever administers it. The clients (a browser, an iPhone, Telegram, Discord) need nothing installed on that host beyond what is listed here.
+What to have on the host your agents run on before you install. The clients (a browser, an iPhone, Telegram, Discord) need nothing installed on that host beyond what is listed here.
 
 ## The minimum
 
@@ -26,6 +26,7 @@ Then follow [Install](/start/install/).
 | A QR code when pairing | `qrencode`. Without it, pairing prints a link and a code. |
 | iPhone push and Live Activities | An app build signed by your own team, its APNs key in `[plugins.app.apns]`, and `curl` with HTTP/2. See [The iPhone app](/running/iphone-app/#push-notifications). |
 | Voice notes and dictation | A transcription provider in `[plugins.speech.transcription]`: a local command or a service. On Linux, `ffmpeg` converts recordings that are not 16-bit mono WAV; elsewhere those are refused. See [Voice](/using/voice/). |
+| Voice calls with agents | An ElevenLabs API key, a Claude login for the call's brain, and an internet-facing path back to the host: Tailscale Funnel through `[plugins.tailscale] public`, or your own proxy. See [Voice calls](/using/voice/#voice-calls). |
 | Replies read in a voice of your choice | `[plugins.speech.narration]`. Without it, the apps read with the device's own voice. |
 | The desktop HUD | Hyprland with GTK 4.20 or newer and gtk4-layer-shell, or macOS with the Vendetta app. |
 | Desktop dictation | On Hyprland: the HUD's requirements, `hyprctl` with the Lua API, and `wl-copy`. On macOS: the Vendetta app. |
@@ -34,6 +35,7 @@ Then follow [Install](/start/install/).
 | `vendetta://` links that open an agent | `xdg-mime`, on Linux. |
 | The scheduler from login | A systemd user manager on Linux; launchd on macOS. See [Run at login](/running/run-at-login/). |
 | Sandboxes | Docker or Podman. See [Sandboxes](/running/sandboxes/). |
+| Sandboxes and hosts in a VM | A writable `/dev/kvm` and `passt`, plus libvirt with QEMU for a full VM or Cloud Hypervisor for a micro VM. See [Hosts](/running/hosts/). |
 | Sandboxes on an SSH host | SSH to it with a known SSH key for the host, and Docker or Podman there. See [On another host](/running/sandboxes/#on-another-host). |
 | Several hosts as one | Vendetta on each, and one always-on host for the coordinator, reachable over TLS: a tailnet or your own proxy. See [Coordinator](/running/coordinator/). |
 | People | Rootless Podman and `loginctl enable-linger`. See [People](/running/people/). |

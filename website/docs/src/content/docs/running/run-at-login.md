@@ -3,7 +3,7 @@ title: Run at login
 description: Keep the worker and the scheduler running from login, on Linux with systemd and on macOS with launchd.
 ---
 
-How to have Vendetta's two long-running processes start by themselves, for whoever administers the host. The :term[worker] (`vendetta notify`) is what the chooser, the apps, and every plugin talk to. The :term[scheduler] (`vendetta schedule`) runs schedules.
+How to have Vendetta's two long-running processes start by themselves. The :term[worker] (`vendetta notify`) is what the chooser, the apps, and every plugin talk to. The :term[scheduler] (`vendetta schedule`) runs schedules.
 
 | | Linux | macOS |
 | --- | --- | --- |
@@ -12,21 +12,16 @@ How to have Vendetta's two long-running processes start by themselves, for whoev
 
 ## Linux: the worker as a systemd user unit
 
-The checkout ships the unit. Copy it, stop a worker you started by hand so the unit can own it, and enable it:
+`install.sh` places `vendetta-notify.service` in `~/.config/systemd/user` with the `PATH` you ran it with, but does not enable it. Stop a worker you started by hand so the unit can own it, then enable it:
 
 ```sh
-mkdir -p ~/.config/systemd/user
-cp integrations/vendetta-notify.service ~/.config/systemd/user/
 vendetta notify stop
-systemctl --user daemon-reload
 systemctl --user enable --now vendetta-notify.service
 ```
 
 The unit runs `vendetta notify run` with `Restart=always` and `RestartSec=5`, and `KillMode=process`, so agents and tmux servers outlive a worker restart.
 
-### Give it your PATH
-
-The worker finds provider executables (`claude`, `codex`, `omp`, …) through `PATH`, and a user unit does not have your shell's. Add it with a drop-in:
+The worker finds provider executables (`claude`, `codex`, `omp`, …) through that `PATH`. An existing unit is kept as it is, so after your `PATH` changes, set it in a drop-in:
 
 ```sh
 systemctl --user edit vendetta-notify.service
@@ -36,8 +31,6 @@ systemctl --user edit vendetta-notify.service
 [Service]
 Environment="PATH=/home/you/.local/bin:/usr/local/bin:/usr/bin"
 ```
-
-The scheduler's unit gets the installer's `PATH` when `install.sh` first writes it; an existing unit is kept as it is.
 
 ### Stop and restart through systemd
 
@@ -88,6 +81,17 @@ To stop one until the next login or install:
 ```sh
 launchctl bootout gui/$(id -u)/dev.vendetta.notify
 ```
+
+## Other units
+
+`install.sh` also places these, off until the command that needs them turns them on:
+
+| Unit | Turned on by |
+| --- | --- |
+| `vendetta-coordinator.service`, on macOS `dev.vendetta.coordinator` | `vendetta coordinator setup`. See [Coordinator](/running/coordinator/). |
+| `dev.vendetta.auth-broker`, macOS only | The omp Master's launcher. See [Master](/using/master/). |
+
+Each person you add runs under your user manager as `vendetta-person-schedule@NAME` and `vendetta-person-notify@NAME`; `vendetta people add` enables them. See [People](/running/people/).
 
 ## Sandboxes after a reboot
 
