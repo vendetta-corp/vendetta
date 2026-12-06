@@ -537,34 +537,55 @@ sha256_of() {
     fi
 }
 
-# Downloads release TAG's archive of each GROUP for this host, checks each against the
-# release's SHA256SUMS, and unpacks them into one new folder, which it prints. A group the
-# release has nothing of for this host is passed over.
+# Downloads the binaries of each GROUP in release TAG for this host into one new folder,
+# which it prints: the core from vendetta-core-TARGET.tar.gz, the rest from their folders in
+# vendetta-plugins-TARGET.tar.gz (scripts/release/pack.sh), each archive checked against the
+# release's SHA256SUMS. A group the release has nothing of for this host is passed over.
 download_binaries() (
     set -euo pipefail
-    local tag="$1" target url folder group file want have
+    local tag="$1" target url folder group plugins=() unpacked
     shift
     target="$(release_target)"
     url="$(release_url "$tag")"
     folder="$(mktemp -d "${TMPDIR:-/tmp}/vendetta-release.XXXXXXXX")"
     curl -fsSL --retry 3 -o "$folder/SHA256SUMS" "$url/SHA256SUMS"
     for group in "$@"; do
-        file="vendetta-$group-$target.tar.gz"
-        want="$(awk -v file="$file" '$2 == file || $2 == "*" file { print $1 }' "$folder/SHA256SUMS")"
-        [[ -n "$want" ]] || continue
-        printf 'Downloading %s\n' "$file" >&2
-        curl -fsSL --retry 3 -o "$folder/$file" "$url/$file"
-        have="$(sha256_of "$folder/$file")"
-        if [[ "$have" != "$want" ]]; then
-            printf '%s does not match the release'"'"'s SHA256SUMS\n' "$file" >&2
-            return 1
+        if [[ "$group" == core ]]; then
+            release_archive "$url" "$folder" "vendetta-core-$target.tar.gz" "$folder"
+        else
+            plugins+=("$group")
         fi
-        tar -xzf "$folder/$file" -C "$folder"
-        rm -f -- "$folder/$file"
     done
+    if [[ ${#plugins[@]} -gt 0 ]]; then
+        unpacked="$folder/plugins"
+        mkdir -- "$unpacked"
+        release_archive "$url" "$folder" "vendetta-plugins-$target.tar.gz" "$unpacked"
+        for group in "${plugins[@]}"; do
+            [[ -d "$unpacked/$group" ]] || continue
+            mv -- "$unpacked/$group"/* "$folder/"
+        done
+        rm -rf -- "$unpacked"
+    fi
     rm -f -- "$folder/SHA256SUMS"
     printf '%s\n' "$folder"
 )
+
+# Downloads release archive FILE from URL beside FOLDER's SHA256SUMS, checks it, and unpacks
+# it into INTO; one SHA256SUMS does not list is passed over.
+release_archive() {
+    local url="$1" folder="$2" file="$3" into="$4" want have
+    want="$(awk -v file="$file" '$2 == file || $2 == "*" file { print $1 }' "$folder/SHA256SUMS")"
+    [[ -n "$want" ]] || return 0
+    printf 'Downloading %s\n' "$file" >&2
+    curl -fsSL --retry 3 -o "$folder/$file" "$url/$file"
+    have="$(sha256_of "$folder/$file")"
+    if [[ "$have" != "$want" ]]; then
+        printf '%s does not match the release'"'"'s SHA256SUMS\n' "$file" >&2
+        return 1
+    fi
+    tar -xzf "$folder/$file" -C "$into"
+    rm -f -- "$folder/$file"
+}
 
 obtain_binaries() (
     set -euo pipefail

@@ -2,8 +2,9 @@
 # Packs a release's archives into OUT, from a build of every plugin group
 # (.github/workflows/release.yml):
 #   scripts/release/pack.sh binaries OUT TARGET RELEASE_DIR
-#       vendetta-GROUP-TARGET.tar.gz for each group, with the binaries of it RELEASE_DIR
-#       holds; a group with none built here has no archive.
+#       vendetta-core-TARGET.tar.gz, the core's binaries RELEASE_DIR holds, and
+#       vendetta-plugins-TARGET.tar.gz, a folder for each other group with its binaries there;
+#       a group with none built here has no folder.
 #   scripts/release/pack.sh packages
 #       `-p PACKAGE` for each package of every group that builds on this host, for cargo.
 #   scripts/release/pack.sh kit OUT
@@ -14,8 +15,9 @@ cd "$(dirname -- "${BASH_SOURCE[0]}")/../.."
 source ./install.sh
 
 binaries() {
-    local out="$1" target="$2" release="$3" name mode label kind entry rest files
+    local out="$1" target="$2" release="$3" name mode label kind entry rest files plugins
     mkdir -p -- "$out"
+    plugins="$(mktemp -d)"
     while read -r name mode label; do
         files=()
         while read -r kind entry rest; do
@@ -26,9 +28,18 @@ binaries() {
             printf 'skip %s: nothing built for %s\n' "$name" "$target"
             continue
         fi
-        tar -czf "$out/vendetta-$name-$target.tar.gz" -C "$release" "${files[@]}"
+        if [[ "$mode" == always ]]; then
+            tar -czf "$out/vendetta-$name-$target.tar.gz" -C "$release" "${files[@]}"
+        else
+            mkdir -p -- "$plugins/$name"
+            cp -p -- "${files[@]/#/$release/}" "$plugins/$name/"
+        fi
         printf 'packed %s: %s\n' "$name" "${files[*]}"
     done < <(plugin_groups integrations/plugins.txt)
+    if [[ -n "$(ls -A -- "$plugins")" ]]; then
+        tar -czf "$out/vendetta-plugins-$target.tar.gz" -C "$plugins" .
+    fi
+    rm -rf -- "$plugins"
 }
 
 packages() {
