@@ -2,7 +2,7 @@
 title: "HUD and tab labels"
 description: "The HUD and tab labels are plugins the worker runs (vendetta notify start)."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/hud.md"
-lastUpdated: 2026-12-03
+lastUpdated: 2026-12-06
 lead: false
 ---
 

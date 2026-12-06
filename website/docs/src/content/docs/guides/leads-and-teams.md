@@ -15,7 +15,8 @@ project is `northwind`.
 ::::path
 ### Write the project file
 
-Put a `vendetta.toml` at the root of the project's git repository:
+Put a `vendetta.toml` at the root of the project's git repository, then commit it and
+push it to the default branch: Vendetta reads the file from there.
 
 ```toml title="~/projects/northwind/vendetta.toml"
 [agents.chief]
@@ -138,10 +139,11 @@ sends your choice to the agent as a message. See
 
 ## Ask the Master by voice
 
-With a [Master](/using/master/) configured, **Talk to Master** starts a hands-free
-conversation in the app: it sends when you pause, reads the reply aloud, and listens
-again. The Master can list and read every agent, so "what is engineering blocked
-on?" is a question for it.
+With a [Master](/using/master/) configured, [command mode](/using/voice-mode/#command-mode)
+is an open line to it: you talk, it answers aloud, and between your turns it tells you
+what your agents did. The Master can list and read every agent, so "what is
+engineering blocked on?" is a question for it. **Talk to Master** is the lighter
+option: voice mode in the Master's chat.
 
 ## Keep approvals
 
