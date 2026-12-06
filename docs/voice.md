@@ -111,27 +111,14 @@ effort = "low"        # minimal | low | medium | high
 ## Voice calls
 
 A voice call is a spoken conversation, in the iPhone app or the web client, about one
-agent's work. The voice on the other end knows what the agent has been doing: its recent
-prompts and replies, its plan, its progress, and any open question. Ask why it did
-something, what is left, or what it would do next, and decide together. It answers from
-that picture only and reads no files.
+agent's work. The voice knows the agent's recent prompts and replies, its plan, its
+progress, and any open question, and answers from that only; it reads no files. It sends
+the agent work only when you ask or agree, and never gives an approval. How a call goes:
+[Voice mode and calls](https://docs.vendetta.sh/using/voice-mode/#voice-calls).
 
-- It sends the agent work only when you ask, or when you agree to what it proposed ("Shall
-  I send that?"). What it sends shows in the chat as a message labelled **Voice**.
-- While the agent works, it tells you how it is going every 45 seconds or so when there is
-  news. It speaks up when the agent finishes or asks something, and reads a whole reply
-  when you ask for it.
-- Talk over it and it stops at once; the agent keeps working.
-- Say "stop it" to stop the agent's turn. It answers the agent's question when you tell it
-  what to answer. Approvals are never given by voice: it says one is waiting on screen.
-- Say another agent's name, or "Master", to talk about that one, or pick it under
-  **Talk To**. Open another chat and the call stays on as a small bar that leads back.
-- **Mute** stops it hearing you; it still speaks. **End**, the close button, or dragging the
-  panel down ends the call. Ask it to hang up and it says goodbye and ends it.
-
-Once calls are set up, voice mode in the apps starts a call instead of sending
-[voice notes](apps.md). Only the admin's devices get calls, one at a time; a new
-one ends the last. A call lasts up to `max_minutes`. A dropped connection ends it.
+Once calls are set up, voice mode on the admin's devices starts a call instead of sending
+voice notes. Only the admin's devices get calls, one at a time; a new one ends the last.
+A call lasts up to `max_minutes`, and a dropped connection ends it.
 
 ### Set it up
 
@@ -205,8 +192,8 @@ is also on the clipboard. The `dictation` plugin records
 the microphone, transcribes through the speech plugin's [transcription](#transcription),
 and submits through the worker with the same input checks as messaging; a desktop
 frontend copies and pastes. Vendetta ships a Hyprland frontend, and
-[a macOS app](../plugins/dictation-macos/README.md) that transcribes on the Mac and
-always pastes.
+a macOS menu-bar app (`plugins/dictation-macos`) that transcribes on the Mac and always
+pastes.
 
 A recording can run for half an hour (`max_seconds`). Past a few minutes it is
 transcribed in parts, each ending at a pause, while you keep talking, so the text
@@ -294,30 +281,6 @@ theirs there too, and `kept` lists them.
 
 ### Other desktops
 
-Vendetta ships dictation frontends for Hyprland and macOS only. A frontend for another
-desktop is any program `[plugins.dictation.frontend] command` names. The plugin starts it
-for each session with the shortcut's environment; the table's other keys reach it as JSON
-in `VENDETTA_DICTATION_SETTINGS`, and `VENDETTA_DICTATION_PLUGIN` names the plugin's
-executable, whose `cancel` subcommand a key can run. They talk one JSON object per line
-over the frontend's stdin and stdout, each line at most 256 KiB.
-
-From the plugin:
-
-| Line | Meaning |
-|---|---|
-| `{"type":"event","event":EVENT}` | What to show. `EVENT` has a `phase`: `listening` with `recording_ms`, `input_level` (0–1000), and `message` (or `null`); `transcribing`; `sending` with `agent`, the name it goes to; `completed` with `title` and `message`; `error` with `message`, and `kept`, the kept recording's name, when there is one; `canceled`. |
-| `{"type":"request","id":N,"request":{"kind":"release_keyboard"}}` | Give the keyboard back to the window that had focus as recording began. Answer within half a second, or the transcript only goes onto the clipboard. |
-| `{"type":"request","id":N,"request":{"kind":"deliver","transcript":TEXT,"intent":INTENT}}` | Put `TEXT` on the clipboard, and with `intent` `captured_target` also paste it into the window that had focus as recording began; `clipboard_only` copies only. Answer within 15 seconds. |
-| `{"type":"finished","ok":BOOL}` | The session ended. Show the ending, then exit; the plugin closes stdin and ends the frontend after 5 seconds. |
-
-From the frontend:
-
-| Line | Meaning |
-|---|---|
-| `{"type":"focus","pid":PID}` | Once, at the start: the process of the window that had focus. The plugin submits to the agent that window shows. |
-| `{"type":"control","control":C}` | `start`, `stop`, `toggle`, or `cancel`. |
-| `{"type":"response","id":N,"ok":BOOL,"outcome":O,"error":TEXT}` | The answer to request `N`. A delivery's `outcome` is `pasted`, `copied`, `focus_changed`, `multiline`, `blocked`, or `target_unavailable`; all but `pasted` leave the text on the clipboard. `error` says why when `ok` is false. |
-
-Unknown fields in the frontend's lines are refused. Never log a transcript. A display, such
-as the HUD, follows the worker's `dictation` events instead; see
-[docs/protocol.md](protocol.md).
+Vendetta ships dictation frontends for Hyprland and macOS only. For another desktop, name a
+program of your own in `[plugins.dictation.frontend] command`:
+[Dictation frontends](dictation-frontend.md) has what it talks.

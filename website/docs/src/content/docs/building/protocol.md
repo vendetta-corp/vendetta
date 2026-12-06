@@ -1,8 +1,7 @@
 ---
 title: "Control protocol"
 description: "The reference for the notification worker's control socket, the only way plugins reach Vendetta."
-editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/protocol.md"
-lastUpdated: 2026-12-05
+lastUpdated: 2026-12-06
 lead: false
 ---
 
@@ -148,6 +147,10 @@ makes it stale at once, and a changed status record as the worker publishes its
 | `person_notes {conversation_key}` | Topic `transcripts`: a [note between people](#notes-between-people) of that shared chat was written or removed; reread `person_notes`. |
 | `choosers` | A full chooser opened or closed; reread [`window_viewports`](#desktop). |
 | `focus_master {pid}` | Topic `choosers`: the chooser of process `pid` selects the Master, as the Master key pressed where it shows asks. |
+| `ui {plugin}` | A plugin's [UI](#plugin-ui) contributions or pages changed; reread `ui_contributions` and each open `ui_page` of `plugin`. |
+| `ui_call {call, plugin}` | Topic `ui_calls`: an action waits for `plugin`, which reads it with `ui_take` and answers with `ui_reply`. |
+| `ui_wanted {plugin, page}` | Topic `ui_calls`: a device opened a page `plugin` builds on request; publish it with `ui_set_page`. |
+| `host_call {call}` | Topic `host_calls`, inside a sandbox: a plugin command waits for the host, whose link reads it with `host_take` and answers with `host_reply`. |
 | `services` | A plugin's [services](#services) appeared, changed, or went; reread `services`. |
 | `service_call {call, service}` | A [service](#services) call waits for its plugin (topic `service_calls`). |
 | `service_cancelled {call}` | A service call's caller stopped waiting (topic `service_calls`). |
@@ -156,7 +159,7 @@ makes it stale at once, and a changed status record as the worker publishes its
 | `activity {seq}` | The [activity feed](#activity) grew to entry `seq`; read the new ones with `activity`. |
 | `coordinator` | This worker's link to its [coordinator](#coordinator) changed; reread `coordinator_status`. |
 | `workers` | On a coordinator: a worker enrolled, linked, went unreachable, or was removed; reread `list_workers`. |
-| `agent_started {pid, start_time, process_key, conversation_key, provider, cwd, project, host}` | Topic `agent_lifecycle`, supervised plugins only: an agent process of this host appeared in the worker's scan (about every 2 s), launched by the worker or found running; `start_time` is the kernel's start of process `pid`, as `process_identity` reads from the process key, and `host` the terminal's server it shows in (empty outside every terminal). On subscribing, one comes for each agent already running. It tells of a process already started: the launch never waits for it. |
+| `agent_started {pid, start_time, process_key, conversation_key, provider, cwd, project, terminal}` | Topic `agent_lifecycle`, supervised plugins only: an agent process of this host appeared in the worker's scan (about every 2 s), launched by the worker or found running; `start_time` is the kernel's start of process `pid`, as `process_identity` reads from the process key, and `terminal` the terminal's server it shows in (empty outside every terminal). On subscribing, one comes for each agent already running. It tells of a process already started: the launch never waits for it. |
 | `agent_exited {…}` | Topic `agent_lifecycle`: that agent's process is gone, with the fields `agent_started` gave. After a `resync`, reread `list_agents`. |
 | `resync` | Events were lost; reread everything. |
 
@@ -370,8 +373,8 @@ for that conversation's chat to the newest 64 the worker keeps in memory, with t
 own (such as the [shared tools'](#shared-skills-and-mcp-tools) reloads), and publishes
 `notes`. `agent_notes {}` lists them, oldest first, as `{id, conversation_key, text,
 plugin?}`, `plugin` absent for the worker's own. The messaging plugins post each note
-written after they started, once, as a notice in the conversation's chat; a note whose
-conversation has no chat goes nowhere.
+written after they started, once, as a quiet notice in the conversation's chat: no sound,
+push, or unread count. A note whose conversation has no chat goes nowhere.
 
 ## Harnesses
 
@@ -421,7 +424,7 @@ id no harness has as the id itself with their generic agent icon.
   one a plugin declares.
 - `reset_refusal`: why a chat's `/new` cannot start a new conversation of it, when it cannot.
 
-A harness plugin (manifest `harness`, [plugins](/running/plugins/#writing-a-harness)) declares its
+A harness plugin (manifest `harness`, [plugins](/building/plugin-reference/#writing-a-harness)) declares its
 harness with `set_harness {declaration}`, which answers `{}` once the worker has reached
 the plugin's harness socket as the plugin's own process. The declaration is what the
 plugin says of itself: `id`, `name`, `icon` (with its `logo` SVGs), `capabilities`,
@@ -469,12 +472,12 @@ beneath every one of its `managers`, marking there the others it has.
 | `create_agent {…, model?, effort?}` | Starts the agent on that model and effort, refused before anything starts when the provider takes no such effort or a session profile names the model too. A restore starts it on them again. An agent a manager creates takes, for each it leaves out, its manager's team `choices` for the provider, else `[harnesses.PROVIDER] team`'s. |
 | `create_agent {…, images?}` | Up to ten photos (`[{mime_type, data}]`, as `send_image` takes them), checked before anything starts, sent with `prompt` as the first message once the agent takes input: through `send_image`'s guards for a provider with native images, else as private local files the prompt names, as messaging does. Not for a manager or `placement: "terminal"`. `files: true` says the prompt names files on this host: a sandbox's agent cannot read them, so it is refused there, as a chat's send of a document is, before the sandbox starts. |
 | `create_agent {…, ephemeral?}` | `ephemeral: true` makes the new conversation [ephemeral](#auto-delete) from its start, under its process key until the provider names it; the receipt adds `ephemeral`. Any caller may ask; refused for the Master and `placement: "terminal"`. |
-| `create_agent {…, prompt?}` | An agent (not a manager, whose is `task`), not `placement: "terminal"`, that waits up to 30 s for it to take input and then sends `prompt` once, through `send_message`'s guards as the caller would; never replayed. The receipt adds `conversation_key`, `prompted`, and `prompt_error` when it was not sent; the agent runs either way. |
+| `create_agent {…, prompt?}` | An agent (not a manager, whose is `task`), not `placement: "terminal"`, that waits up to 30 s for it to take input and then sends `prompt` once, through `send_message`'s guards as the caller would; never replayed. One still starting then has it held in the worker's memory and sent once it takes input, while its process runs (`prompt_held`); a worker that restarts first notes on its conversation that it was not sent. The receipt adds `conversation_key`, `prompted`, `prompt_held`, and `prompt_error` when it was not sent; the agent runs either way. |
 | `create_agent {…, prompt?, images?, files?, defer_prompt: true}` | Checks the first message as above and starts the agent, then answers at once, sending nothing: the receipt's `process_key` is what `deliver_first` names. Not for a manager or `placement: "terminal"`. Every tmux receipt carries `process_key` once the pane's process is known. |
 | `create_agent {…, check_only: true}` | Checks everything a launch would, a sandbox's refusals too, and starts nothing: `{checked: true}`, with `sandbox` when it would start in a sandbox. |
 | `deliver_first {agent, server_key?, pane?, prompt?, images?, wait_ms}` | One wait of at most `wait_ms` (1 to 15000) for an agent `defer_prompt` started (`agent` its process or conversation key; `server_key` and `pane` find it while discovery names another process there) to take input, then `prompt` and `images` sent once as `create_agent` sends them. Replies `{outcome, reason?, conversation_key?}`: `sent`, `ready` (it takes input and there was nothing to send), `waiting`, `needs_you` (a provider dialog or question in its terminal waits for the owner), `gone` (its process exited), or `refused` (it takes input but refused the message); only `sent` sent anything. A sandbox's agent is asked in its sandbox. |
-| `harness_call {harness, request}` | Not an agent: one call of a harness a plugin serves, for a process of yours that is not the worker (the scheduler's dispatch, `vendetta schedule run-now`): `request` is the call as the harness socket takes it (`{"method", "params"}`, [plugins](/running/plugins/#writing-a-harness)), the reply its answer. A launch's call waits for a starting plugin as the worker's do. |
-| `create_agent {…, manager: true, members?, task?, team?}` | Starts a manager in its project's Agents window, never `placement: "terminal"`, with `members` (conversation keys) as its team, then waits up to 30 s for it to take input and sends its brief once: `~/.config/vendetta/manager-prompt.md` (else the shipped one), its project, its team, and `task`, the owner's request. The brief never names the manager: `task` does, else the first prompt anyone else sends it, unless the owner named it. The receipt adds `manager: true`, `conversation_key`, `briefed`, and `brief_error` when the brief was not sent; the team stands either way. Members are refused before anything starts. `team` (`{PROVIDER: {model?, effort?}}`) sets its team's `choices`. An agent another agent (not the Master) creates joins the caller's team, muted, the caller becoming a manager if it was not one; every tmux receipt carries `muted`. A manager that an agent creates is a sub-manager: it joins the caller's team, muted, runs on the caller's team `choices` as any member does, starts with no `choices` of its own, and its brief names the caller and says its replies reach it, not the owner. |
+| `harness_call {harness, request}` | Not an agent: one call of a harness a plugin serves, for a process of yours that is not the worker (the scheduler's dispatch, `vendetta schedule run-now`): `request` is the call as the harness socket takes it (`{"method", "params"}`, [plugins](/building/plugin-reference/#writing-a-harness)), the reply its answer. A launch's call waits for a starting plugin as the worker's do. |
+| `create_agent {…, manager: true, members?, task?, team?}` | Starts a manager in its project's Agents window, never `placement: "terminal"`, with `members` (conversation keys) as its team, then waits up to 30 s for it to take input and sends its brief once: `~/.config/vendetta/manager-prompt.md` (else the shipped one), its project, its team, and `task`, the owner's request. The brief never names the manager: `task` does, else the first prompt anyone else sends it, unless the owner named it. One still starting then has its brief held, as a first message is, and written as its team stands when it goes (`brief_held`). The receipt adds `manager: true`, `conversation_key`, `briefed`, `brief_held`, and `brief_error` when the brief was not sent; the team stands either way. Members are refused before anything starts. `team` (`{PROVIDER: {model?, effort?}}`) sets its team's `choices`. An agent another agent (not the Master) creates joins the caller's team, muted, the caller becoming a manager if it was not one; every tmux receipt carries `muted`. A manager that an agent creates is a sub-manager: it joins the caller's team, muted, runs on the caller's team `choices` as any member does, starts with no `choices` of its own, and its brief names the caller and says its replies reach it, not the owner. |
 | `assign_agents {manager?, members}` | Adds the manager to each member's `managers`, making it a manager; a member keeps the managers it had. Without `manager`, the calling agent adopts them. A manager that did not ask is told by prompt, through `send_message`'s guards: the brief when it just became one, else who joined. Each joining member that manages a team and took its brief, but the caller, is told once in the same way that it joined, naming its new manager and where its replies now go (its managers when muted, else the owner as well); its mute is left as it was. `{manager, members: [joined], notified, notice_error?, members_notified: [key], member_notice_error?}`. A manager may join a team and a member may manage one; a member that becomes a manager is briefed naming its managers, and, when muted, that its replies reach them, not the owner. Refuses, changing nothing, unknown keys, the Master, an agent managing itself, and a member that manages the manager at any depth (a cycle). |
 | `delete_agent {agent}` | Deletes an agent: the owner (the chooser, supervised plugins such as the apps' Delete) any but the Master, a manager a member of its own team it no longer needs. Stops it, if live, with one SIGTERM once it is idle with no question open (listed idle or Unknown with no question open, though the guarded stop refuses it: regardless), waits for its confirmed exit, then deletes the exited conversation with its chats and topics as the owner's deletion does; its files stay. A conversation no listing or history entry knows any more, whose chats remain, is deleted the same way, its chats by the processes they are bound to. `{agent: conversation_key, deleted: true, topics}`. Refuses, changing nothing, with `rejected: true` and `reason`, a kept conversation, an agent working, asking, or waiting on an approval, and a manager whose team still has members; for the owner, the Master; for a manager, an agent not in its team, a member with another manager (the caller releases it instead), and a declared one; and any other caller. |
 | `release_agents {agents, manager?}` | Removes one manager from each agent: `manager`, else the calling agent. An agent names only itself as `manager`, and only its own members. The owner and supervised plugins may name any manager, or none: then each agent leaves every team it is in, a sub-manager keeping its own, and each manager among them in no team is dismissed, freeing its members. Managers that did not ask are told who left, and each briefed manager that left its last team, but the caller, is told once that it reports to the owner again (one that keeps a manager is told which left). `{released, dismissed, notified, notice_error?, members_notified: [key], member_notice_error?}`. A refused notice is reported, never retried, and never undoes the change. |
@@ -535,7 +538,7 @@ stops keeping it.
 ## Command mode
 
 A device in **command mode** talks with the Master aloud, and the worker tells the
-Master what the owner's agents do meanwhile (the command feed, [Master](/using/master/#command-mode)).
+Master what the owner's agents do meanwhile (the command feed, [Command mode](https://docs.vendetta.sh/using/voice-mode/#command-mode)).
 
 | Method | Notes |
 |---|---|
@@ -667,7 +670,7 @@ untrusted, invalid, missing, or with items awaiting approval, as `{folder, proje
 
 | Method | Notes |
 |---|---|
-| `project_files {}` | `{files: [{folder, id, branch, project, hash, state, trusted, error?, note?, agents: [{id, name?, state, reason?, conversation_key?, manager?, provider, model?, effort?, manages, place?}], schedules: [{id, cron?, at?, timezone?, agent?, provider, reuse, cwd?}], pending: [{kind, id, agent?, schedule?}]}]}`: one per [project](#projects), read from its default branch, never a working tree. `folder` is its root, its repository's main checkout or a sandbox project's clone; `id` its project, by which it is trusted, and `project` that project's record name (a sandbox project's too, not its sandbox's), which follows a rename; `branch` where it is read, `REMOTE/BRANCH` as last fetched or a local branch with no remote. `state` `untrusted`, `invalid`, `missing` (trusted but gone or empty: nothing changes), or `trusted`. `trusted` says whether the project is trusted: a file that does not check is `untrusted` with an `error` in an untrusted folder (nobody can trust it until it checks) and `invalid` in a trusted one (the owner can untrust it); `missing` is always trusted. An agent's `running`, `starting`, `waiting`, `waiting_machine` (no place matches its `on`; `reason` says what it asks), `paused`, `idle_stopped` (its file lets it stop while idle, and a prompt starts it), `failed`, `superseded`, `awaiting_approval`, or `untrusted`; `manager` is its declared manager's id in the same file, absent at the top, `manages` says it leads a team, and `place` is where it runs, `host`, a sandbox's name, or with a coordinator another worker's place, absent until placed. A schedule prompts the declared `agent`, or starts `provider` in `cwd` (absolute: the file's `cwd` resolved inside the folder), new each run or with `reuse`; no prompt or brief is listed. A pending item carries its agent or schedule. All of it is the file `hash` names; while the file does not check or is missing, agents and schedules are those in effect, from their records, and `pending` is empty. Any client. |
+| `project_files {}` | `{files: [{folder, id, branch, project, hash, state, trusted, error?, note?, agents: [{id, name?, state, reason?, conversation_key?, manager?, provider, model?, effort?, manages, place?}], schedules: [{id, cron?, at?, timezone?, agent?, provider, reuse, cwd?}], pending: [{kind, id, agent?, schedule?}]}]}`: one per [project](#projects), read from its default branch, never a working tree. `folder` is its root, its repository's main checkout or a sandbox project's clone; `id` its project, by which it is trusted, and `project` that project's record name (a sandbox project's too, not its sandbox's), which follows a rename; `branch` where it is read, `REMOTE/BRANCH` as last fetched or a local branch with no remote. `state` `untrusted`, `invalid`, `missing` (trusted but gone or empty: nothing changes), or `trusted`. `trusted` says whether the project is trusted: a file that does not check is `untrusted` with an `error` in an untrusted folder (nobody can trust it until it checks) and `invalid` in a trusted one (the owner can untrust it); `missing` is always trusted. An agent's `running`, `starting`, `waiting`, `waiting_place` (no place matches its `on`; `reason` says what it asks), `paused`, `idle_stopped` (its file lets it stop while idle, and a prompt starts it), `failed`, `superseded`, `awaiting_approval`, or `untrusted`; `manager` is its declared manager's id in the same file, absent at the top, `manages` says it leads a team, and `place` is where it runs, `host`, a sandbox's name, or with a coordinator another worker's place, absent until placed. A schedule prompts the declared `agent`, or starts `provider` in `cwd` (absolute: the file's `cwd` resolved inside the folder), new each run or with `reuse`; no prompt or brief is listed. A pending item carries its agent or schedule. All of it is the file `hash` names; while the file does not check or is missing, agents and schedules are those in effect, from their records, and `pending` is empty. Any client. |
 | `check_project_file {path}` | `{path, error}`: a `vendetta.toml` (an absolute path) as written in a working copy, checked as `project_files` checks the one on the default branch, its project folder the file's; `error` null when it checks. Trust is not looked at. Claude's Mod and omp's extension run it after their agent writes one. Any client. |
 | `trust_project {folder, trusted, hash?, project_id?}` | Trusts or stops trusting the project `folder`, any checkout of it, is in; with no `folder`, untrusts `project_id`. With a coordinator, its trust holds on every worker, and a change is refused `coordinator_unreachable` while it is down. Trusting takes `hash`, the file's as `project_files` showed it, and refuses with `changed` if the file differs, and a file that does not check. The owner and supervised plugins only (`owner_only` otherwise, with why). `{folder, id, trusted}`. |
 | `start_declared {folder, id}` | Starts a paused, idle-stopped, or failed declared agent again, resetting its backoff. Same callers. |
@@ -837,7 +840,7 @@ neither list nor touch.
 | `delete_history {plan}` | Deletes the confirmed entry: only while it is still exited and its plan, topics included, is unchanged. Conversation files stay. The entry leaves the history at once; each router deletes its topic or chat once it runs, and never retries an uncertain one. These four refuse (`owner_only`) a plan holding a conversation the owner keeps to every supervised plugin but `app`, `telegram`, and `discord`, which relay the owner's own decisions. |
 | `schedule_snapshot` | `{records, running, runs}`: every schedule, whether the schedule worker runs, and the newest runs. |
 | `preview_schedule {cron? \| at?, timezone?}` | A draft's timing before it is saved: `{description, next_run}`, the cron in words and its next run; an invalid cron, instant, or zone is an error. The app's schedule editor uses it. |
-| `overview` | The dashboard every client renders: `{as_of_ms, attention, running, ready, ended, schedules, tasks, project_files}`. Agents are `{id, title, provider, project, state, detail, updated_ms, pane, pid, process_key, conversation_key, manager, managers, muted, kept}` `project` their record's name (`project_name`), the same for every worktree and terminal session of one project, and `ended` ones `deletes_ms` as `list_history` has it; a live agent with an exact transcript (OMP, Codex, Claude) also has `peek`, its newest three prompts, replies, and in-between text, oldest first, as `{owner, response, text, ts_ms}` with `text` one plain paragraph of at most 400 characters. Agents have `state` `question`, `approval`, `running`, `starting` (listed with `running`), `team_working` (an idle manager whose tree works, as `list_agents` marks it; listed with `running`), `limited` (at its usage limit; listed with `ready`), `idle`, `unknown`, or `exited`, and agents of the configured Master project titled `Master`: `attention` the longest waiting first, `running` and `ready` the newest first, `ended` the conversations that exited in the last day, newest first, with a `list_history` `id`. `schedules` is `{available, worker_running, paused, next:[{id, provider, project, prompt, reminder, next_ms}], problems:[{…, status, at_ms}]}`, `status` `failed`, `uncertain`, or `recovery`. `tasks` is `{available, timezone, pending, message, items:[{id, title, project, due_ms, all_day, deadline, overdue}]}`: unfinished, unsnoozed tasks due or starting by the end of today, overdue first; never a partial list. |
+| `overview` | The dashboard every client renders: `{as_of_ms, attention, running, ready, ended, schedules, tasks, project_files, replaced_binary?}`; `replaced_binary`, the admin's worker only, is its binary's path when an install has since replaced it (it runs the build before until restarted). Agents are `{id, title, provider, project, state, detail, updated_ms, pane, pid, process_key, conversation_key, manager, managers, muted, kept}` `project` their record's name (`project_name`), the same for every worktree and terminal session of one project, and `ended` ones `deletes_ms` as `list_history` has it; a live agent with an exact transcript (OMP, Codex, Claude) also has `peek`, its newest three prompts, replies, and in-between text, oldest first, as `{owner, response, text, ts_ms}` with `text` one plain paragraph of at most 400 characters. Agents have `state` `question`, `approval`, `running`, `starting` (listed with `running`), `team_working` (an idle manager whose tree works, as `list_agents` marks it; listed with `running`), `limited` (at its usage limit; listed with `ready`), `idle`, `unknown`, or `exited`, and agents of the configured Master project titled `Master`: `attention` the longest waiting first, `running` and `ready` the newest first, `ended` the conversations that exited in the last day, newest first, with a `list_history` `id`. `schedules` is `{available, worker_running, paused, next:[{id, provider, project, prompt, reminder, next_ms}], problems:[{…, status, at_ms}]}`, `status` `failed`, `uncertain`, or `recovery`. `tasks` is `{available, timezone, pending, message, items:[{id, title, project, due_ms, all_day, deadline, overdue}]}`: unfinished, unsnoozed tasks due or starting by the end of today, overdue first; never a partial list. |
 | `project_colors {}` | `{colors: [{project, person?, color}]}`: every project colour the worker keeps, live or not; a live project without one takes one first, from one read of the agents, Chats before the rest, those needing the owner first, then the busiest. Each project keeps the colour it was first given, 0 to 11 (hue `45 + 30 × color` degrees), the first in the order 0, 6, 3, 9, 1, 7, 4, 10, 2, 8, 5, 11 that no other live project has, or the least used. |
 | `canvas_color {project, color, person?}` | Gives any project, live or not, another of the 12 colors, 0 to 11, kept from then on (at most 500, those not live and oldest dropped first); `person` names another person's shared project. A name up to 256 bytes without control characters. Publishes `canvas`. |
 | `screen {id}` | The agent's visible terminal screen: `{id, cols, rows, lines, hash}`, `lines` rows of runs `{t, fg?, bg?, b?, d?, i?, u?, v?}` (text; colors `"0"` to `"15"` from the client's palette or `"#rrggbb"`; bold, dim, italic, underlined, inverse), at most 300 columns and 120 rows; `hash` changes with the screen. Rejects agents outside tmux (`no_terminal`). Untrusted terminal output, never kept. |
@@ -1212,7 +1215,7 @@ methods, and `sharing_set` for `skill:` only. `sharing_set` for `claude`, `git`,
 `mcp:`, `vault:`, and `item:` is the owner's (`owner_only` for an agent): each acts with
 the owner's credentials. A sandbox's agents get `sandbox_unsupported`. On a person's worker,
 `people_overview` answers their own view. The design and every field's rules are
-[People and sharing](https://github.com/vendetta-sh/vendetta/blob/main/docs/dev/plans/sharing.md); `vendetta people` and `vendetta share` call
+People and sharing (`docs/dev/plans/sharing.md`); `vendetta people` and `vendetta share` call
 these. None needs root.
 
 | Method | Notes |
@@ -1246,7 +1249,7 @@ a person, Everyone's and theirs. The [Claude proxy](#claude-proxy)'s and
 [shared skills and tools](#shared-skills-and-mcp-tools), and [secrets](#sandboxes-and-people)
 read it, each per target; nothing else decides what a person or project gets. An agent in a
 project shared with someone gets that project's list, whoever started it. Rules and
-shapes: [People and sharing](https://github.com/vendetta-sh/vendetta/blob/main/docs/dev/plans/sharing.md).
+shapes: People and sharing (`docs/dev/plans/sharing.md`).
 
 ### Sandbox projects
 
@@ -1305,7 +1308,7 @@ Tests add people with the real `vendetta people add` under their own account, wi
 
 What plugins declare to the worker about what a person connects: a git host they serve,
 and the settings people's copies of them take. What the apps show of a provider is the
-plugin's own UI, the `connections` and `new_project` [slots](https://github.com/vendetta-sh/vendetta/blob/main/docs/dev/plugin-ui-providers.md); what the admin
+plugin's own UI, the `connections` and `new_project` slots (`docs/dev/plugin-ui-providers.md`); what the admin
 gives a person is [`people_overview`](#people)'s, never a provider.
 
 | Method | Caller | Result |
@@ -1362,7 +1365,7 @@ Everything a plugin published ends with its connection. Events: `ui {plugin}` (t
 ## Resources
 
 What the [resources plugin](/running/plugins/#resources) reads of the worker
-([Plugin UI: resources](https://github.com/vendetta-sh/vendetta/blob/main/docs/dev/plugin-ui-resources.md)).
+(Plugin UI: resources (`docs/dev/plugin-ui-resources.md`)).
 
 | Method | Caller | Result |
 |---|---|---|
@@ -1527,7 +1530,7 @@ The provider:
 | `start` | hub | `{call, brain, transports, max_seconds, language?}` → `{transport: {kind, ...}, expires_ms}`: the first kind in the client's order it serves. | 15 s |
 | `client` | hub | `{call, event}` → `{}`: the device's `voice_provider` event. | 1 s |
 | `say` | brain | `{call, turn, text, final?}` → `{}`, `{stale: true}` (a newer turn took over), or `{cut: true}` (the turn's bound closed it). | 1 s |
-| `speak` | brain | `{call}` → `{}`: the brain wants the floor; the provider then calls its `turn` with `kind: "floor"`. | 1 s |
+| `speak` | brain | `{call, continue?}` → `{}`: the brain wants the floor; the provider then calls its `turn` with `kind: "floor"`. `continue`: the floor goes on with an answer cut at `max_ms`, so the provider asks for it as soon as the last piece has played; a `speak` with it while a floor is asked marks that ask. | 1 s |
 | `stop` | hub | `{call, reason}` → `{}`. | 2 s |
 
 The brain:
@@ -1535,7 +1538,7 @@ The brain:
 | Method | From | Args → result | Deadline |
 |---|---|---|---|
 | `open` | hub | `{call, provider, conversation_key}` (null: the Master) → `{}` once its model runs. | 10 s |
-| `turn` | provider | `{call, turn, kind: "owner"\|"floor", text}` → `{}` at once; the answer comes as `say` calls ending with `final`. `turn` increases; a new one ends the last. | 1 s |
+| `turn` | provider | `{call, turn, kind: "owner"\|"floor", text, max_ms?}` → `{}` at once; the answer comes as `say` calls ending with `final`. `turn` increases; a new one ends the last. `max_ms`: how long after the call the provider takes the turn's words; the brain ends the turn before it at a sentence and asks for the floor to speak the rest. | 1 s |
 | `focus` | hub | `{call, conversation_key}` → `{}`: the owner picked another chat. | 2 s |
 | `close` | hub | `{call}` → `{}`. | 2 s |
 
@@ -1669,7 +1672,7 @@ files by hash), `allowed.json`, `instances.json`, `local.json`); the official ap
 ## Secrets
 
 A password manager plugin serves the worker the items it reaches; the worker decides who
-gets which value and the owner approves. The design is [Secrets](https://github.com/vendetta-sh/vendetta/blob/main/docs/dev/plans/secrets.md);
+gets which value and the owner approves. The design is Secrets (`docs/dev/plans/secrets.md`);
 types are `vendetta-protocol`'s `secrets` module, references `vendetta-credentials`'
 `SecretRef`.
 
@@ -1928,7 +1931,7 @@ carry one, and no call to another gateway or off this host does.
 
 | Method | Callers | Result |
 |---|---|---|
-| `tools_targets {}` | the plugin that shares tools | `{targets, browse, providers}`: [`proxy_targets`](#claude-proxy)' targets that take tools (`bridge` set), with their `shared` picks, and the worker's `agents` (its own Claude agents, `tools/host`); `browse` while one of the [MCP gateway's pages](https://github.com/vendetta-sh/vendetta/blob/main/docs/dev/plugin-ui-tools.md) was opened in the last 10 minutes, with `providers` the other gateways to show (linked workers whose `tools_offered` says so, and `coordinator` when it runs one). |
+| `tools_targets {}` | the plugin that shares tools | `{targets, browse, providers}`: [`proxy_targets`](#claude-proxy)' targets that take tools (`bridge` set), with their `shared` picks, and the worker's `agents` (its own Claude agents, `tools/host`); `browse` while one of the MCP gateway's pages (`docs/dev/plugin-ui-tools.md`) was opened in the last 10 minutes, with `providers` the other gateways to show (linked workers whose `tools_offered` says so, and `coordinator` when it runs one). |
 | `tools_offered {}` | any (the fleet's listing) | `{offered}`: this worker's tools plugin runs and offers its gateway. |
 | `tools_report {targets}` | the plugin that shares tools | Each target's `{id, kind, instance, sandbox, state: "ready"\|"error", error, mcp_in_use, served}`, `mcp_in_use` `{SERVER: count}` the Claude sessions using each server now, `served` `{skills, mcp, tools}` the picks it serves now; kept until the next report or its connection ends. |
 | `tools_caller {target, token}` | the plugin that shares tools | `{}` when `token`, a [`secret_caller`](#secrets) token a session on target `target`'s gateway named itself with, names a live agent of that target (`agents`: this worker's own; `sandbox:NAME`: that sandbox's); else `secrets_denied`. |

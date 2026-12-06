@@ -1,11 +1,11 @@
-# Floating panels and tab labels
+# HUD and tab labels
 
 <p align="center"><img src="images/hud.png" width="360" alt="The desktop HUD: agent and notification cards"></p>
 
 ![A tmux status bar with agent titles and status icons in its tabs](images/tabs.png)
 
-These are [plugins](plugins.md) of the notification worker (`vendetta notify start`). They follow
-the tmux server in `[plugins.terminal-tmux] socket`, or tmux's default server.
+The HUD and tab labels are [plugins](plugins.md) the worker runs (`vendetta notify start`).
+They follow the tmux server in `[plugins.terminal-tmux] socket`, or tmux's default server.
 
 ## Kitty HUD (Hyprland)
 
@@ -81,7 +81,7 @@ their headers, a card shows its rows while the pointer is over it, and **+** kee
 it open. Drag any header to move the whole column; it stays there across restarts,
 and a double click on a header returns it to the corner.
 
-On macOS, [the Vendetta app](../plugins/dictation-macos/README.md) draws the cards
+On macOS, the Vendetta app (`plugins/dictation-macos`) draws the cards
 from the same settings: `vendetta-hud` serves them on a private socket, and the
 app's dictation is the first card while it records, unless `sections` places it. An
 agent click opens it in the terminal used most recently, which the app brings forward
@@ -141,8 +141,8 @@ to the corner.
 
 ## Agent titles in tmux tabs
 
-With `tab_labels` in the [tmux plugin's](terminals.md#tmux) table, and the worker
-restarted, the tmux plugin publishes `@vendetta-tab-label` on each window that holds an
+With `tab_labels` in the [tmux plugin's](terminals.md#tmux) table, the tmux plugin
+publishes `@vendetta-tab-label` on each window that holds an
 agent. The label has provider and status icons plus the title; several agents in one tab
 appear in pane order, and a window of managed agents reads `Agents`. It works over SSH
 and leaves window names untouched.
@@ -160,7 +160,7 @@ set -g window-status-format '#I #{?@vendetta-tab-label,#{@vendetta-tab-label},#W
 set -g window-status-current-format '#I #{?@vendetta-tab-label,#{@vendetta-tab-label},#W}'
 ```
 
-[integrations/tmux-tabs.conf](../integrations/tmux-tabs.conf) has this setup. For
+`integrations/tmux-tabs.conf` in the repository has this setup. For
 Catppuccin, set its window text before loading the theme instead:
 
 ```tmux
@@ -168,4 +168,4 @@ set -g @catppuccin_window_text ' #{?@vendetta-tab-label,#{@vendetta-tab-label},#
 set -g @catppuccin_window_current_text ' #{?@vendetta-tab-label,#{@vendetta-tab-label},#{=/42/...:#{window_name} #{b:pane_current_path}}}'
 ```
 
-Stopping the worker, or `tab_labels = false` and a worker restart, clears the labels.
+Stopping the worker, or `tab_labels = false`, clears the labels.

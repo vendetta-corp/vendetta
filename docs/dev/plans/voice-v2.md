@@ -89,6 +89,8 @@ Decisions for the owner are marked **Decide**. Each has a recommendation.
   provider pings every 20 s and counts pongs.
 - **Speaking first is by nudge only:** the client sends `user_message` with a nonce
   marker; it produces no client `user_transcript`.
+  Its `user_transcript` files the message before a user turn answered with no words,
+  so a nudge's turn is a nonce new to the history, wherever it stands (seen live 12-05).
 - Signed URL connects once; mint per call, `expires_ms` 2 min. WebRTC token is a 900 s
   JWT; upstream JWT lives 600 s.
 - Engine settings: `record_voice: false`, `retention_days: 0`, `delete_transcript_and_pii`,
@@ -135,7 +137,9 @@ changed since (state, new progress, plan changes, a new reply, a question), then
 - `[owner] WORDS`: the owner's turn.
 - `[floor] REASON`: the brain asked for the floor: `finished`, `question`, `progress`,
   `failed ACTION: WHY`. The rest of an answer the turn bound cut is spoken on a floor as it
-  was written, without the model.
+  was written, without the model. Near the provider's `max_ms` the brain sends only whole
+  sentences and ends the turn at the last, about 1 s before the bound, so the pieces join
+  at a sentence end.
 - `[focus] NAME`: a switch, followed by that agent's full context block; the model says
   one short line ("Now on NAME; it's doing X.") on the next floor.
 
@@ -219,7 +223,7 @@ reason; no words or audio in errors or logs.
 | Method | From | Args → result | Deadline |
 |---|---|---|---|
 | `open` | hub | `{call, provider, conversation_key}` (null: the Master) → `{}` once the model process runs; warm-up continues after. | 10 s |
-| `turn` | provider | `{call, turn, kind: "owner"\|"floor", text}` → `{}` at once; the answer comes as `say` calls ending with `final`. `turn` increases; a new one ends the last. `text` empty for `floor`. | 1 s |
+| `turn` | provider | `{call, turn, kind: "owner"\|"floor", text, max_ms?}` → `{}` at once; the answer comes as `say` calls ending with `final`. `turn` increases; a new one ends the last. `text` empty for `floor`. `max_ms`: how long after this call the provider takes the turn's words (ElevenLabs: 40 000). | 1 s |
 | `focus` | hub | `{call, conversation_key}` → `{}`: the owner picked another chat. | 2 s |
 | `close` | hub | `{call}` → `{}`: ends the model process. | 2 s |
 
@@ -264,13 +268,20 @@ the same protocol needs no client code; one with a new protocol adds one client 
 
 | Kind | Fields | Provider events (`voice_provider`) | Client events |
 |---|---|---|---|
-| `elevenlabs-websocket` | `url` (signed `wss://`) | `{kind: "nudge", nonce}` | `{kind: "nudged", nonce}` |
+| `elevenlabs-websocket` | `url` (signed `wss://`) | `{kind: "nudge", nonce, continue?}`, `{kind: "unanswered"}` | `{kind: "nudged", nonce}` |
 | `elevenlabs-webrtc` (later) | `token` | same | same |
 
 The nudge rules move into the ElevenLabs client module unchanged from v1: send
 `user_message "⟦vt NONCE⟧"` only after 0.5 s quiet on both sides and not while
 `thinking`, wait up to 6 s for the last turn's answer to start, one at a time, drop after
-30 s. The provider re-asks a nudge whose turn does not come in 30 s, up to three times.
+30 s. The provider re-asks a nudge whose turn does not come in 30 s with a new nonce,
+any of its last four the nudge's turn: up to three times once the client sent it, and
+for as long as the client holds it (a long answer playing). A `continue` nudge, the rest
+of an answer cut at the bound, skips the 0.5 s of quiet: it goes once the piece before
+it has played and the owner is not speaking. A nudge out and not yet sent becomes one
+when its nonce comes again with `continue`. A turn the provider closes without a word
+(cut at the bound, ended empty, or silence) sends `unanswered`: the client's 6 s wait for
+its answer ends.
 
 ## Config
 

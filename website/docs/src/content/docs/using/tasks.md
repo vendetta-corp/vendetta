@@ -1,8 +1,7 @@
 ---
 title: "Tasks and Personal Hub"
 description: "Tasks come from one plugin that serves the tasks service."
-editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/tasks.md"
-lastUpdated: 2026-12-04
+lastUpdated: 2026-12-06
 lead: false
 ---
 
@@ -17,8 +16,7 @@ its place by serving the same contract.
 
 ## Personal Hub
 
-[Personal Hub](https://git.example.dev/example/personal-hub), a separate optional
-project, keeps personal tasks in an Obsidian vault. The `personal-hub` plugin watches the
+Personal Hub, a separate optional project, keeps personal tasks in an Obsidian vault. The `personal-hub` plugin watches the
 vault, and the Master receives reminders and clarification requests.
 
 ```toml

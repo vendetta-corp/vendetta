@@ -352,7 +352,7 @@ def main():
                   'and only its signed upstream goes live')
 
             upstream.turn(1, 'hello')
-            assert brain.got('turn') == {'call': call, 'turn': 1, 'kind': 'owner', 'text': 'hello'}
+            assert brain.got('turn') == {'call': call, 'turn': 1, 'kind': 'owner', 'text': 'hello', 'max_ms': TURN_MS}
             assert upstream.spoken(1) == 'Hi there.'
             assert hub.got('phase', 1) == {'call': call, 'thinking': True}
             assert hub.got('phase', 2) == {'call': call, 'thinking': False}
@@ -378,12 +378,18 @@ def main():
             assert brain.run('voice-elevenlabs', 'say', {'call': call, 'turn': 4, 'text': 'Late.'}) == {'cut': True}
             print('PASS a turn past its bound ends and the rest is cut')
 
-            assert brain.run('voice-elevenlabs', 'speak', {'call': call}) == {}
-            nudge = hub.got('event')['event']
+            assert brain.run('voice-elevenlabs', 'speak', {'call': call, 'continue': True}) == {}
+            # The wordless turns before ("..." and the cut one) told the client no answer comes.
+            events = wait_for(lambda: (lambda e: e if e and e[-1]['kind'] == 'nudge' else None)(
+                [json.loads(line.split(' ', 2)[2])['event'] for line in hub.calls('event')]), 'the nudge')
+            assert len(events) >= 3 and all(e == {'kind': 'unanswered'} for e in events[:-1]), events
+            nudge = events[-1]
             assert nudge['kind'] == 'nudge' and len(nudge['nonce']) == 32, nudge
+            # The rest of a cut answer: the client sends it once the piece before it played.
+            assert nudge['continue'] is True, nudge
             assert hub.run('voice-elevenlabs', 'client', {'call': call, 'event': {'kind': 'nudged', 'nonce': nudge['nonce']}}) == {}
             upstream.turn(5, f'⟦vt {nudge["nonce"]}⟧')
-            assert brain.got('turn', 4) == {'call': call, 'turn': 5, 'kind': 'floor', 'text': ''}
+            assert brain.got('turn', 4) == {'call': call, 'turn': 5, 'kind': 'floor', 'text': '', 'max_ms': TURN_MS}
             assert upstream.spoken(5) == 'Floor words.'
             print('PASS the brain\'s speak is a nudge whose turn is the brain\'s floor')
 

@@ -394,10 +394,32 @@ fn finishing_asks_for_the_floor_and_a_skipped_floor_ends_unspoken() {
         .push(json!({"kind": "finished", "conversation_key": "k1"}));
     test.brain.changed(None, true);
     test.brain.tick();
-    assert_eq!(test.stand.called("prov.speak"), [json!({"call": CALL})]);
+    assert_eq!(
+        test.stand.called("prov.speak"),
+        [json!({"call": CALL, "continue": false})]
+    );
     // Asked once while it is pending.
     test.brain.tick();
     assert_eq!(test.stand.called("prov.speak").len(), 1);
+    // A cut answer's rest joins it: asked again, as a continuation, once.
+    test.brain
+        .lock()
+        .as_mut()
+        .unwrap()
+        .floor
+        .push(Item::Continue("The rest.".into()));
+    test.brain.tick();
+    test.brain.tick();
+    assert_eq!(
+        test.stand.called("prov.speak")[1..],
+        [json!({"call": CALL, "continue": true})]
+    );
+    test.brain
+        .lock()
+        .as_mut()
+        .unwrap()
+        .floor
+        .take(None, Instant::now());
     test.floor(1);
     let (id, message) = test.last_turn();
     assert!(message.ends_with("[floor] finished"), "{message}");
@@ -432,6 +454,51 @@ fn a_cut_answer_keeps_its_rest_for_a_continue_floor() {
     assert_eq!(text, "First part. Second part.");
     // Spoken as it was written: the model wrote no turn for it.
     assert_eq!(test.last_turn().0, id);
+}
+
+#[test]
+fn near_the_providers_bound_a_turn_ends_at_a_sentence_and_its_rest_continues() {
+    let test = Test::new();
+    test.answer(1, &[]);
+    let args = json!({"call": CALL, "turn": 1, "kind": "owner", "text": "Read it all.",
+                      "max_ms": 2000});
+    test.handle("turn", args, "voice-elevenlabs").unwrap();
+    let (id, _) = test.last_turn();
+    // Far from the bound, words go as they are written.
+    test.line(Line::Text(id, "One, half".into()));
+    wait(|| {
+        test.stand
+            .called("prov.say")
+            .iter()
+            .any(|say| say["text"] == "One, half")
+    });
+    // Near it, only whole sentences, and the turn ends at the last.
+    std::thread::sleep(Duration::from_millis(1100));
+    test.line(Line::Text(id, " done. Two".into()));
+    let (text, _) = test.said(1);
+    assert_eq!(text, "One, half done.");
+    test.answer(id, &[" more."]);
+    wait(|| {
+        !test.stand.called("prov.speak").is_empty() || {
+            test.brain.tick();
+            false
+        }
+    });
+    // The rest of a cut answer: asked to follow the piece before it at once.
+    assert_eq!(
+        test.stand.called("prov.speak"),
+        [json!({"call": CALL, "continue": true})]
+    );
+    test.floor(2);
+    assert_eq!(test.said(2).0, "Two more.");
+    assert!(
+        test.handle(
+            "turn",
+            json!({"call": CALL, "turn": 3, "kind": "owner", "text": "Hi", "max_ms": 0}),
+            "voice-elevenlabs",
+        )
+        .is_err()
+    );
 }
 
 #[test]

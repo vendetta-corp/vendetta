@@ -222,7 +222,7 @@ struct ElevenLabsModule: VoiceTransportModule {
 
 @MainActor
 final class ElevenLabsTransport: VoiceTransport {
-    /// A nudge waits for this much quiet on both sides.
+    /// A nudge waits for this much quiet on both sides; a continuation's only for its piece to end.
     static let nudgeQuiet: TimeInterval = 0.5
     /// A nudge older than this is dropped.
     static let nudgeMaxAge: TimeInterval = 30
@@ -233,7 +233,7 @@ final class ElevenLabsTransport: VoiceTransport {
     let audio: any VoiceCallAudioIO
     /// For tests: the nudges sent, in order.
     private(set) var nudged: [String] = []
-    private var nudges: [(nonce: String, at: TimeInterval)] = []
+    private var nudges: [(nonce: String, at: TimeInterval, continues: Bool)] = []
     private let events: VoiceTransportEvents
     private let clock: () -> TimeInterval
     private var playing = false
@@ -317,10 +317,20 @@ final class ElevenLabsTransport: VoiceTransport {
     }
 
     func event(_ event: [String: JSON]) {
-        guard event["kind"]?.string == "nudge", let nonce = event["nonce"]?.string, ElevenLabsMessage.validNonce(nonce),
-            !nudges.contains(where: { $0.nonce == nonce })
+        // The last turn closed without a word: no answer to wait for.
+        if event["kind"]?.string == "unanswered" {
+            answerBy = 0
+            return
+        }
+        guard event["kind"]?.string == "nudge", let nonce = event["nonce"]?.string, ElevenLabsMessage.validNonce(nonce)
         else { return }
-        nudges.append((nonce, clock()))
+        let continues = event["continue"]?.bool == true
+        // A held nonce again, marked: it became a continuation.
+        if let held = nudges.firstIndex(where: { $0.nonce == nonce }) {
+            if continues { nudges[held].continues = true }
+            return
+        }
+        nudges.append((nonce, clock(), continues))
     }
 
     /// Follows the player, then sends a held nudge once both sides were quiet long enough and no turn waits.
@@ -338,7 +348,9 @@ final class ElevenLabsTransport: VoiceTransport {
         let since = quietSince ?? now
         quietSince = since
         // A hair under, so ticks summed in floating point still reach it.
-        guard !nudges.isEmpty, audioStarted, now - since >= Self.nudgeQuiet - 0.001, now >= answerBy else { return }
+        guard let next = nudges.first, audioStarted, now - since >= (next.continues ? 0 : Self.nudgeQuiet) - 0.001,
+            now >= answerBy
+        else { return }
         let nonce = nudges.removeFirst().nonce
         line.send(ElevenLabsMessage.userMessage(ElevenLabsMessage.nudge(nonce)))
         events.send(["kind": "nudged", "nonce": .string(nonce)])

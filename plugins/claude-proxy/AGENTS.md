@@ -4,7 +4,7 @@ Rules for `plugins/claude-proxy` (the admin's Claude login) and `src/claude_prox
 
 ## Files
 
-- `plugins/claude-proxy`: the `vendetta-claude-proxy` plugin, on the admin only: one Unix socket per target (each of the admin's sandboxes and each person's) that the worker names in `src/claude_proxy.rs`; `forward.rs` checks the allow list, swaps in the admin's token, and streams to the API; `token.rs` reads the login from Claude's credentials file and runs the admin's `claude auth status` to refresh it. `status.rs` is `vendetta claude-proxy status`, the plugin's command, reading the worker's `claude_login`; it and `vendetta git-proxy status` share `crates/git-proxy`'s `status.rs`. Its sockets (`listen.rs`) and HTTP relay (`http.rs`) are `crates/git-proxy`'s, shared with the git proxy (`plugins/git-proxy/AGENTS.md`), which serves the admin's git login on its own. `src/people/sandboxes/proxy_check.rs` is the image build's check of Claude's socket mode.
+- `plugins/claude-proxy`: the `vendetta-claude-proxy` plugin, on the admin only: one Unix socket per target (each of the admin's sandboxes and each person's) that the worker names in `src/claude_proxy.rs`; `forward.rs` checks the allow list, swaps in the admin's token, and streams to the API; `policy.rs` keeps the login's `policy_limits` answer; `token.rs` reads the login from Claude's credentials file and runs the admin's `claude auth status` to refresh it. `status.rs` is `vendetta claude-proxy status`, the plugin's command, reading the worker's `claude_login`; it and `vendetta git-proxy status` share `crates/git-proxy`'s `status.rs`. Its sockets (`listen.rs`) and HTTP relay (`http.rs`) are `crates/git-proxy`'s, shared with the git proxy (`plugins/git-proxy/AGENTS.md`), which serves the admin's git login on its own. `src/people/sandboxes/proxy_check.rs` is the image build's check of Claude's socket mode.
 - `src/claude_proxy.rs`: every target (the admin's sandboxes, people's sandboxes, and the
   host's agents while they take the coordinator's login), with what the resolver gives each
   and where its login comes from (`login`: the entry's source, else `[claude] login`); the
@@ -55,6 +55,12 @@ These rules are the owner's: change them only when asked, and add new ones here,
   (not joined, link down, no proxy there) is answered by the worker with an API error
   naming why (503, which Claude retries); this worker's targets keep working. Nothing is
   copied into a sandbox: it reaches either login only through its socket.
+- The `policy_limits` answer is kept in memory for the admin's login (#252): until it loads,
+  Claude refuses its plugins' fetches, so the Mod's posts to its helper fail and the agent
+  reads unknown. A kept 200 is served at once, as is for 10 minutes, then served and
+  refreshed behind it on one thread, for up to a day; with none the request goes upstream.
+  Only its content type and body are kept, never a header of the request or another of the
+  answer's.
 - The Claude proxy carries no git: it runs, and each target gets `claude.sock`, without the git
   proxy, and the git proxy without it. It carries no skills or MCP tools either: those are
   each worker's own tools plugin's, which runs whether or not a coordinator runs the login.

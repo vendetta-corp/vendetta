@@ -238,10 +238,22 @@ pub fn unit(name: &str) -> String {
     format!("vendetta-microvm@{name}.service")
 }
 
+/// The slice a check under tests/slot keeps its VMs in (`VENDETTA_TEST_SLICE`),
+/// so they share its CPU cap; none outside a check, or for a name that is not a slice's.
+pub fn test_slice() -> Option<String> {
+    std::env::var("VENDETTA_TEST_SLICE").ok().filter(|slice| {
+        slice.ends_with(".slice")
+            && slice
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    })
+}
+
 /// The unit's text: `boot` runs passt and the VMM in it, so both are in
 /// its cgroup and stop with it. It restarts on a crash, not when the guest
-/// powers off, and starts with the user's manager while enabled.
-pub fn unit_text(this: &Path, dir: &Path, name: &str) -> String {
+/// powers off, and starts with the user's manager while enabled. `slice`
+/// places it in that slice instead of the manager's default.
+pub fn unit_text(this: &Path, dir: &Path, name: &str, slice: Option<&str>) -> String {
     let exec = [
         quote(&this.display().to_string()),
         "boot".into(),
@@ -250,6 +262,9 @@ pub fn unit_text(this: &Path, dir: &Path, name: &str) -> String {
         quote(name),
     ]
     .join(" ");
+    let slice = slice
+        .map(|slice| format!("Slice={slice}\n"))
+        .unwrap_or_default();
     format!(
         "# Written by vendetta-provision-microvm; replaced at each start.\n\
          [Unit]\n\
@@ -265,6 +280,7 @@ pub fn unit_text(this: &Path, dir: &Path, name: &str) -> String {
          RestartSec=2\n\
          KillMode=control-group\n\
          TimeoutStopSec=20\n\
+         {slice}\
          \n\
          [Install]\n\
          WantedBy=default.target\n"

@@ -8,7 +8,8 @@ and the configured model; a turn's words reach `say`, its `<send>` reaches the
 agent as Voice's; `<stop/>` reaches the worker (the fixture has no native
 bridge to stop, so it comes back as a failed floor); an `<answer>` with no
 question open comes back as a failed floor; `<focus>` moves the hub and primes the model;
-the agent finishing asks for the floor; `close` ends the model process.
+the agent finishing asks for the floor; near the provider's `max_ms` a turn ends at a
+sentence and its rest goes on the next floor; `close` ends the model process.
 
 Usage, after cargo build --profile itest --locked and the harness-echo example:
 tests/voice_brain.py
@@ -75,12 +76,14 @@ def log(entry):
 asks = Connection()
 asking = threading.Lock()
 turns = [0]
-def turn(kind, text=""):
+def turn(kind, text="", max_ms=None):
     with asking:
         turns[0] += 1
         log({"turn_sent": turns[0], "at": time.time()})
-        answer = asks.call("service_call", {"service": "voice-brain", "method": "turn",
-            "args": {"call": CALL, "turn": turns[0], "kind": kind, "text": text}})
+        args = {"call": CALL, "turn": turns[0], "kind": kind, "text": text}
+        if max_ms:
+            args["max_ms"] = max_ms
+        answer = asks.call("service_call", {"service": "voice-brain", "method": "turn", "args": args})
         answer["turn"] = turns[0]
         return answer
 
@@ -104,7 +107,7 @@ def ask_loop():
             params = json.loads(ask.read_text())
             ask.unlink()
             if params.get("method") == "turn":
-                answer = turn(params["kind"], params.get("text", ""))
+                answer = turn(params["kind"], params.get("text", ""), params.get("max_ms"))
             else:
                 with asking:
                     answer = asks.call("service_call", {"service": "voice-brain", "method": params["method"],
@@ -135,7 +138,7 @@ while True:
 '''
 
 # The model process: logs each turn, answers a context message with <skip/> at
-# once, and any other with the pieces a `reply-ID` file lists.
+# once, and any other with the pieces a `reply-ID` file lists, a number a pause.
 TALK = r'''
 import json, os, pathlib, sys, time
 folder = pathlib.Path(sys.argv[1])
@@ -158,6 +161,9 @@ for line in sys.stdin:
     while not reply.exists() and time.time() < deadline:
         time.sleep(.02)
     for piece in json.loads(reply.read_text()) if reply.exists() else []:
+        if isinstance(piece, (int, float)):
+            time.sleep(piece)
+            continue
         write({"type": "text", "id": turn["id"], "text": piece})
     write({"type": "end", "id": turn["id"]})
 '''
@@ -376,6 +382,20 @@ progress_seconds = 15
                 assert turn['text'].endswith('[floor] focus'), turn
                 answer(turn, ['Now on Docs site; it is idle.'])
                 print('PASS <focus> moves the hub, primes the model with the new agent, and says so')
+
+                # Near the provider's bound only whole sentences go, and the turn ends at the
+                # last; the rest is spoken on the floor it asks for.
+                read = ask(method='turn', kind='owner', text='Read it in full.', max_ms=4000)
+                turn = next_turn(10)
+                answer(turn, ['One, half', 2.4, ' done. Two', 1.5, ' more.'])
+                assert spoken(read['turn']) == 'One, half done.', calls('say')
+                floor = wait_for(lambda: next((c for c in calls() if c.get('floor') and c['floor'] > read['turn']),
+                                              None), 'the continue floor')
+                assert spoken(floor['floor']) == 'Two more.', calls('say')
+                speaks = [c['args'].get('continue') for c in calls('speak')]
+                assert speaks[-1] is True and not any(speaks[:-1]), speaks
+                assert len(turns()) == 11, turns()[11:]
+                print('PASS near the provider\'s bound a turn ends at a sentence; its rest goes on the next floor')
 
                 closed = ask(method='close', args={'call': CALL})
                 assert closed.get('result') == {}, closed

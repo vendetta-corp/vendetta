@@ -3,7 +3,7 @@ title: Upgrade
 description: Move an install to a newer Vendetta and restart what still runs the old code.
 ---
 
-How to bring an existing install up to date, for whoever administers it. An upgrade is a pull and a rerun of the installer, then a restart of the processes that keep old code in memory. [Changelog](/reference/changelog/) says what each release contains.
+How to bring an existing install up to date. An upgrade is a pull and a rerun of the installer, then a restart of the processes that keep old code in memory. [Changelog](/reference/changelog/) says what each release contains.
 
 ::::path
 ### Pull and reinstall
@@ -38,7 +38,8 @@ Plugins restart with the worker. Agents keep running.
 | Claude Code | Restart Claude and resume. Idle sessions may also reload the Mod by themselves. |
 | omp | Restart omp and resume. `/reload` does not reload extensions. |
 | OpenCode | Restart OpenCode. |
-| Codex, Gemini CLI | Nothing. Their hooks use the new binary on their next event. |
+| Codex | Approve the rewritten hooks under `/hooks` in Codex. `install.sh` points them at the new binary. |
+| Gemini CLI | Nothing. Its hooks use the new binary on their next event. |
 
 ### People and sandboxes
 
@@ -68,7 +69,7 @@ vendetta release publish
 vendetta coordinator rollout REVISION
 ```
 
-Every worker installs it and restarts at once, and all go back to what they ran if one is not healthy in time. Without a coordinator, `vendetta release publish --to DIR` and `vendetta update apply` do the same one host at a time ([Releases](/start/install/#releases)).
+Every worker installs it and restarts at once, and all go back to what they ran if one is not healthy in time. Without a coordinator, `vendetta release publish --to DIR` and `vendetta update apply` do the same one host at a time; see [Releases](#releases).
 
 ### Check it
 
@@ -78,8 +79,35 @@ vendetta config check
 vendetta notify status
 ```
 
-`notify status` lists each plugin's state. One that stays `unavailable` logs why; see [Troubleshooting](/running/troubleshooting/#a-plugin-is-stuck).
+`notify status` lists each plugin's state, and says when the worker still runs a binary the install has since replaced: restart it then. A plugin that stays `unavailable` logs why; see [Troubleshooting](/running/troubleshooting/#a-plugin-is-stuck).
 ::::
+
+## Releases
+
+A release is an install packed and signed by the worker that made it, so other hosts can install it without a checkout or a build. `vendetta --version` names the version; `install.sh` from a clean checkout stamps the revision.
+
+```sh
+vendetta release publish --to ~/releases   # packs ~/.local into ~/releases/REVISION-PLATFORM, signed
+vendetta release key                        # the key that signs it
+```
+
+Without `--to`, `publish` uploads it to this worker's [coordinator](/running/coordinator/#update-every-host), which updates every worker together. A build `install.sh` did not stamp needs `--revision NAME`. A release is for one platform: `x86_64-linux` or `aarch64-macos`.
+
+On each other host, trust the key once:
+
+```toml
+[updates]
+release_keys = ["KEY"]   # releases this host installs, beside its own
+```
+
+Then install it:
+
+```sh
+vendetta update apply ~/releases/REVISION-PLATFORM
+vendetta update rollback   # back to what the last apply replaced
+```
+
+`update apply` refuses a release whose key is not trusted, whose signature does not check, or whose files differ from what was signed, before changing anything. It replaces what `install.sh` installed (the binaries, the web client, the apps), runs the harness installs, and restarts the scheduler and the worker, through their systemd or launchd units when they have one. If they do not run healthy within a minute, it puts the previous install back, restarts them again, and fails with `update_failed`. Once they run healthy, the host's sandboxes move to the new image, as [`sandbox update-all`](/running/sandboxes/#updates) does.
 
 :::note
 Vendetta makes no compatibility promises between versions: after an upgrade, update the iPhone app and reload open web clients too.

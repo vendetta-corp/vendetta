@@ -63,6 +63,7 @@ fn connection(directory: &std::path::Path, idle: Duration, deadline: Duration) -
         upstream: Upstream::parse("http://127.0.0.1:1").unwrap(),
         login: Arc::new(Login::new(path, "/bin/false".into(), None)),
         stats: Arc::default(),
+        policy: Arc::default(),
     }
 }
 
@@ -246,4 +247,59 @@ fn usage_comes_from_sse_events_split_anywhere_and_from_json() {
     usage.feed(br#"{"usage":{"input_tokens":3,"output_tokens":4}}"#);
     usage.finish();
     assert_eq!((usage.input, usage.output), (3, 4));
+}
+
+#[test]
+fn the_policy_is_fetched_once_and_then_answered_at_once() {
+    // An upstream that answers one request, then is gone.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let upstream = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut reader = BufReader::new(stream);
+        let mut head = String::new();
+        loop {
+            let mut line = String::new();
+            std::io::BufRead::read_line(&mut reader, &mut line).unwrap();
+            head.push_str(&line);
+            if line == "\r\n" {
+                break;
+            }
+        }
+        let body = r#"{"restrictions":{}}"#;
+        write!(
+            reader.get_mut(),
+            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nset-cookie: x=1\r\ncontent-length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+        head
+    });
+    let directory = tempfile::tempdir().unwrap();
+    let mut context = connection(directory.path(), HEAD_IDLE, HEAD_DEADLINE);
+    context.upstream = Upstream::parse(&format!("http://127.0.0.1:{port}")).unwrap();
+    let policy = context.policy.clone();
+    let ask = |context: Connection| {
+        let (mut client, server) = std::os::unix::net::UnixStream::pair().unwrap();
+        let served = std::thread::spawn(move || serve(server, &context));
+        client
+            .write_all(b"GET /api/claude_code/policy_limits HTTP/1.1\r\nAuthorization: Bearer placeholder\r\n\r\n")
+            .unwrap();
+        client.shutdown(std::net::Shutdown::Write).unwrap();
+        let mut answer = String::new();
+        client.read_to_string(&mut answer).unwrap();
+        served.join().unwrap().unwrap();
+        answer
+    };
+    let first = ask(context);
+    let head = upstream.join().unwrap();
+    assert!(head.contains("Authorization: Bearer T\r\n"), "{head}");
+    assert!(!head.contains("placeholder"), "{head}");
+    let kept = "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 19\r\n\r\n{\"restrictions\":{}}";
+    assert_eq!(first, kept);
+    // The upstream is gone: the kept answer is served.
+    let mut again = connection(directory.path(), HEAD_IDLE, HEAD_DEADLINE);
+    again.upstream = Upstream::parse(&format!("http://127.0.0.1:{port}")).unwrap();
+    again.policy = policy;
+    assert_eq!(ask(again), kept);
 }

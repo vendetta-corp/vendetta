@@ -24,11 +24,10 @@ devices will use for it:
 public_url = "wss://workstation.example.ts.net:8743/v1"
 ```
 
-Restart the worker so the app plugin starts with it:
+Saving the table starts the app plugin:
 
 ```sh
-vendetta notify stop && vendetta notify start
-vendetta notify status   # plugins: messaging=running
+vendetta notify status   # plugins: app=running, …
 ```
 
 ### Publish the port

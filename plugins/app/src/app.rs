@@ -641,6 +641,8 @@ pub(crate) struct App {
     quiet: bool,
     /// What is delivered now is an approval: it pushes even in a muted chat.
     alerting: bool,
+    /// What is delivered now is a worker's note: a quiet message, never unread.
+    note: bool,
     /// What history backfills copied into the store this router tick.
     backfilled: Backfilled,
     /// Each reply video decided in this process, by chat, reply, and file.

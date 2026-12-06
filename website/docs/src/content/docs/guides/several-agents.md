@@ -57,15 +57,9 @@ Type in the agent's chat, or hold the microphone and talk; release to send. A vo
 note reaches the agent as its transcript, which needs
 [transcription](/using/voice/) set up on the host.
 
-A message to a working agent is a normal prompt. Under it, the mark says what
-happened to it:
-
-| Mark | Meaning |
-| --- | --- |
-| Waiting | The agent has not taken it yet; **Cancel**, when shown, takes it back |
-| Read | It started a turn or joined the running one |
-| Not delivered | The agent will never read it; **Resend** sends it as a new message |
-| Cancelled | You took it back; it was never sent |
+A message to a working agent is a normal prompt. The mark under it says whether the
+agent has taken it: **Waiting**, **Read**, **Not delivered**, or **Cancelled**
+([what each means](/using/apps/#sending)).
 
 To hold messages until the agent's turn ends, use the :term[queue]. It keeps up to 50,
 and you can reorder, edit, or remove them.

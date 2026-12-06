@@ -1,8 +1,7 @@
 ---
 title: "Webhooks"
 description: "A webhook runs one of your schedules when a service calls its URL: a deploy that finished, a pull request, a form."
-editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/webhooks.md"
-lastUpdated: 2026-12-03
+lastUpdated: 2026-12-06
 lead: false
 ---
 
@@ -21,50 +20,51 @@ this host reaches it until you expose it yourself, as with
 
 ## Set one up
 
-1. Make the job a schedule that runs on demand, with no time of its own:
+### Make the job a schedule
 
-   ```sh
-   vendetta schedule add --id deploy-review --on-demand --reuse --provider claude \
-     --cwd /abs/project --tmux-session project \
-     --prompt 'A deploy just finished. Check that the site works and tell me.'
-   ```
+A schedule that runs on demand has no time of its own:
 
-   `--reuse` sends every run to the same agent; `--new` starts one each time. A hook can
-   run a cron schedule too, as **Run now** does.
+```sh
+vendetta schedule add --id deploy-review --on-demand --reuse --provider claude \
+  --cwd /abs/project --tmux-session project \
+  --prompt 'A deploy just finished. Check that the site works and tell me.'
+```
 
-2. Give it a hook in `~/.config/vendetta/config.toml`:
+`--reuse` sends every run to the same agent; `--new` starts one each time. A hook can run
+a cron schedule too, as **Run now** does.
 
-   ```toml
-   [plugins.webhooks]
-   listen = "127.0.0.1:8787"    # the default; it must be a loopback address
+### Give it a hook
 
-   [plugins.webhooks.hooks.deploy]   # served at /hooks/deploy
-   schedule = "deploy-review"
-   secret = { env = "DEPLOY_HOOK_SECRET" }   # or { command = ["pass", "show", "deploy-hook"] }
-   auth = "github"     # "bearer" (the default), "github", or "hmac"
-   body = true         # pass the request body on to the agent
-   per_minute = 6      # runs it accepts a minute, 1 to 60
-   ```
+```toml
+[plugins.webhooks]
+listen = "127.0.0.1:8787"    # the default; it must be a loopback address
 
-   A hook's name is 1 to 64 lowercase letters, digits, `-`, or `_`. The secret comes from
-   a command's output or an environment variable of the worker, never from the file
-   itself, and is at least 16 bytes. It is read when the plugin starts and again, at most
-   once a minute, while it cannot be read or a request does not match it, so a rotated
-   secret works without a restart.
+[plugins.webhooks.hooks.deploy]   # served at /hooks/deploy
+schedule = "deploy-review"
+secret = { env = "DEPLOY_HOOK_SECRET" }   # or { command = [...] }, or { secret = "pass://…" }
+auth = "github"     # "bearer" (the default), "github", or "hmac"
+body = true         # pass the request body on to the agent
+per_minute = 6      # runs it accepts a minute, 1 to 60
+```
 
-3. Save the config, and check that the plugin runs:
+A hook's name is 1 to 64 lowercase letters, digits, `-`, or `_`. The secret comes from an
+environment variable of the worker, a command's output, or your
+[password manager](/using/secrets/#in-your-config), never from the file itself, and is at
+least 16 bytes. It is read when the plugin starts and again, at most once a minute, while
+it cannot be read or a request does not match it, so a rotated secret works without a
+restart. Saving the config starts the plugin:
 
-   ```sh
-   vendetta notify status   # plugins: webhooks=running
-   ```
+```sh
+vendetta notify status   # plugins: webhooks=running
+```
 
-4. Call it:
+### Call it
 
-   ```sh
-   curl -X POST http://127.0.0.1:8787/hooks/deploy \
-     -H "Authorization: Bearer $DEPLOY_HOOK_SECRET" -d '{"ref": "main"}'
-   # {"run":"3f0c…","hook":"deploy"}
-   ```
+```sh
+curl -X POST http://127.0.0.1:8787/hooks/deploy \
+  -H "Authorization: Bearer $DEPLOY_HOOK_SECRET" -d '{"ref": "main"}'
+# {"run":"3f0c…","hook":"deploy"}
+```
 
 ## Proving a request
 

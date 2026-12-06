@@ -4,7 +4,7 @@
 // the client sends: speech over a playing voice is a barge-in, and 0.7 s of quiet ends a
 // turn. What each side did is in `/voice-log` for the tests.
 //   POST /voice-script {said?, progress?, progress_ms?, reply?, ack?, think_ms?, first?}  what the owner's turns say and what follows
-//   GET  /voice-nudge?text=…&seconds=…                                  the brain has something to say
+//   GET  /voice-nudge?text=…&seconds=…&continue=1                       the brain has something to say; continue: the rest of a cut answer
 //   GET  /voice-end?reason=…                                            the server ends the call
 import { type J, newId } from "./base";
 import { emit, out, setState } from "./engine";
@@ -160,10 +160,10 @@ export function voiceDropped(ws: any) {
 }
 
 /** The brain speaks first: the provider's nudge, which the client's transport sends when quiet. */
-function nudge(s: Session, text: string, seconds?: number) {
+function nudge(s: Session, text: string, seconds?: number, more = false) {
   const nonce = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
   s.held.set(nonce, { text, seconds });
-  out(s.app, JSON.stringify({ type: "voice_provider", session: s.id, event: { kind: "nudge", nonce } }));
+  out(s.app, JSON.stringify({ type: "voice_provider", session: s.id, event: { kind: "nudge", nonce, ...(more && { continue: true }) } }));
   note("nudge", { nonce, text });
 }
 
@@ -326,7 +326,7 @@ export function voiceRoute(request: Request, url: URL): Response | Promise<Respo
       return Response.json(voiceLog);
     case "/voice-nudge":
       if (!session) return new Response("no conversation", { status: 409 });
-      nudge(session, url.searchParams.get("text") ?? "Still working.", Number(url.searchParams.get("seconds")) || undefined);
+      nudge(session, url.searchParams.get("text") ?? "Still working.", Number(url.searchParams.get("seconds")) || undefined, url.searchParams.get("continue") === "1");
       return new Response("nudged");
     case "/voice-end":
       if (!session) return new Response("no conversation", { status: 409 });

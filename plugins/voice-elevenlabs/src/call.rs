@@ -6,7 +6,7 @@
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex, MutexGuard, mpsc::Sender},
     time::{Duration, Instant},
 };
@@ -22,10 +22,14 @@ fn turn_limit() -> Duration {
         .and_then(|millis| millis.parse().ok())
         .map_or(Duration::from_secs(40), Duration::from_millis)
 }
-/// How long a nudge waits for its turn before it is asked again.
+/// How long a nudge waits for its turn before it is asked again: the
+/// client drops one it held this long.
 const NUDGE_WAIT: Duration = Duration::from_secs(30);
-/// Asks of one nudge before it is dropped.
+/// Asks of one nudge the client sent before it is dropped; one it holds,
+/// for a long answer playing, is asked again until its turn comes.
 const NUDGES: u32 = 3;
+/// The nonces of one nudge kept: any of them is its turn.
+const NONCES: usize = 4;
 /// A close of ElevenLabs' side this near the call's longest is its limit.
 const LIMIT_NEAR: Duration = Duration::from_secs(10);
 
@@ -55,15 +59,33 @@ struct Open {
     started: Instant,
     /// The owner's, and no word of its answer yet.
     thinking: bool,
+    /// Some of its words went upstream.
+    spoke: bool,
+}
+
+/// A turn closed without a word: the client stops waiting for its answer.
+fn unanswered() -> Value {
+    json!({"event": {"kind": "unanswered"}})
 }
 
 /// The nudge out for the brain's floor.
 struct Nudge {
-    nonce: String,
+    /// Its asks' nonces, the newest last.
+    nonces: Vec<String>,
     asked: Instant,
     /// When the client said it sent it.
     nudged: Option<Instant>,
     asks: u32,
+    /// The rest of a cut answer: the client sends it once the piece before it played.
+    continues: bool,
+}
+
+fn nudge_event(nonce: &str, continues: bool) -> Value {
+    let mut event = json!({"kind": "nudge", "nonce": nonce});
+    if continues {
+        event["continue"] = json!(true);
+    }
+    json!({"event": event})
 }
 
 pub(crate) struct Call {
@@ -92,6 +114,8 @@ struct Inner {
     /// The turn the bound closed, whose `say`s are `cut`.
     cut: Option<u64>,
     nudge: Option<Nudge>,
+    /// The nudge nonces the history held at the last turn.
+    seen: HashSet<String>,
 }
 
 /// What a new call is.
@@ -184,25 +208,38 @@ impl Call {
         self.end(Some(if limit { "limit" } else { "upstream" }));
     }
 
-    /// A finished user turn from ElevenLabs. An `event_id` no newer than the
-    /// newest turn's is stale or a repeat, already being answered: dropped. A
-    /// newer one is a barge-in: the turn before goes unanswered. "..." (the
-    /// owner stayed quiet) ends unspoken; a nudge's `⟦vt NONCE⟧` is the brain's
-    /// floor turn, or silence for a nonce not out.
-    pub(crate) fn heard(&self, event_id: u64, text: &str) {
+    /// A finished user turn from ElevenLabs, with the history's user entries,
+    /// oldest first: the newest is the owner's words. An `event_id` no newer
+    /// than the newest turn's is stale or a repeat, already being answered:
+    /// dropped. A newer one is a barge-in: the turn before goes unanswered.
+    /// "..." (the owner stayed quiet) ends unspoken. A nudge's `⟦vt NONCE⟧`
+    /// new to the history is the turn, wherever it stands (after an unanswered
+    /// owner turn it goes before it): the brain's floor turn, or silence for a
+    /// nonce not out.
+    pub(crate) fn heard(&self, event_id: u64, users: &[impl AsRef<str>]) {
+        let text = users.last().map_or("", AsRef::as_ref);
         let mut state = self.lock();
+        let nonces: Vec<String> = users
+            .iter()
+            .filter_map(|user| nonce_of(user.as_ref()))
+            .collect();
+        let fresh = nonces
+            .iter()
+            .rfind(|nonce| !state.seen.contains(*nonce))
+            .cloned();
+        state.seen.extend(nonces);
         if state.ended || event_id <= state.turn {
             return;
         }
         state.turn = event_id;
         state.cut = None;
         let was_thinking = state.open.take().is_some_and(|open| open.thinking);
-        let kind = match nonce_of(text) {
+        let kind = match fresh.or_else(|| nonce_of(text)) {
             Some(nonce)
                 if state
                     .nudge
                     .as_ref()
-                    .is_some_and(|nudge| nudge.nonce == nonce) =>
+                    .is_some_and(|nudge| nudge.nonces.contains(&nonce)) =>
             {
                 state.nudge = None;
                 Some("floor")
@@ -217,6 +254,7 @@ impl Call {
             if was_thinking {
                 self.post_hub("phase", json!({"thinking": false}));
             }
+            self.post_hub("event", unanswered());
             return;
         };
         let thinking = kind == "owner";
@@ -224,16 +262,19 @@ impl Call {
             turn: event_id,
             started: Instant::now(),
             thinking,
+            spoke: false,
         });
         drop(state);
         if thinking != was_thinking {
             self.post_hub("phase", json!({"thinking": thinking}));
         }
         let text = if thinking { text } else { "" };
+        let max_ms = turn_limit().as_millis() as u64;
         self.worker.post(
             &self.brain,
             "turn",
-            json!({"call": self.id, "turn": event_id, "kind": kind, "text": text}),
+            json!({"call": self.id, "turn": event_id, "kind": kind, "text": text,
+                   "max_ms": max_ms}),
         );
     }
 
@@ -247,13 +288,14 @@ impl Call {
             return json!({"stale": true});
         }
         let answered = !text.is_empty() || last;
-        let thinking = match state.open.as_mut() {
+        let (thinking, wordless) = match state.open.as_mut() {
             Some(open) if open.turn == turn => {
                 let was = open.thinking && answered;
                 if answered {
                     open.thinking = false;
                 }
-                was
+                open.spoke |= !text.is_empty();
+                (was, last && !open.spoke)
             }
             _ => return json!({"stale": true}),
         };
@@ -272,24 +314,39 @@ impl Call {
         if thinking {
             self.post_hub("phase", json!({"thinking": false}));
         }
+        if wordless {
+            self.post_hub("event", unanswered());
+        }
         json!({})
     }
 
-    /// The brain wants the floor: a nudge, unless one is out.
-    pub(crate) fn speak(&self, now: Instant) {
+    /// The brain wants the floor: a nudge, unless one is out. One out and
+    /// not yet sent becomes a continuation: its nonce goes again, marked.
+    pub(crate) fn speak(&self, now: Instant, continues: bool) {
         let mut state = self.lock();
-        if state.ended || state.nudge.is_some() {
+        if state.ended {
+            return;
+        }
+        if let Some(nudge) = state.nudge.as_mut() {
+            if !continues || nudge.continues || nudge.nudged.is_some() {
+                return;
+            }
+            nudge.continues = true;
+            let nonce = nudge.nonces.last().expect("one nonce").clone();
+            drop(state);
+            self.post_hub("event", nudge_event(&nonce, true));
             return;
         }
         let nonce = random_hex();
         state.nudge = Some(Nudge {
-            nonce: nonce.clone(),
+            nonces: vec![nonce.clone()],
             asked: now,
             nudged: None,
             asks: 1,
+            continues,
         });
         drop(state);
-        self.post_hub("event", json!({"event": {"kind": "nudge", "nonce": nonce}}));
+        self.post_hub("event", nudge_event(&nonce, continues));
     }
 
     /// An event from the client's transport module.
@@ -298,11 +355,12 @@ impl Call {
             return;
         }
         let mut state = self.lock();
-        if let Some(nudge) = state
-            .nudge
-            .as_mut()
-            .filter(|nudge| event["nonce"] == nudge.nonce.as_str())
-        {
+        if let Some(nudge) = state.nudge.as_mut().filter(|nudge| {
+            nudge
+                .nonces
+                .iter()
+                .any(|sent| event["nonce"] == sent.as_str())
+        }) {
             nudge.nudged = Some(now);
         }
     }
@@ -315,12 +373,14 @@ impl Call {
             return;
         }
         let mut phase = None;
+        let mut wordless = false;
         if let Some(open) = state
             .open
             .as_ref()
             .filter(|open| now.duration_since(open.started) >= turn_limit())
         {
             let (turn, thinking) = (open.turn, open.thinking);
+            wordless = !open.spoke;
             Self::write(&state, final_frame(turn));
             state.open = None;
             state.cut = Some(turn);
@@ -332,12 +392,18 @@ impl Call {
         if let Some(nudge) = state.nudge.as_mut()
             && now.duration_since(nudge.nudged.unwrap_or(nudge.asked)) >= NUDGE_WAIT
         {
-            if nudge.asks < NUDGES {
-                nudge.asks += 1;
-                nudge.nonce = random_hex();
+            if nudge.nudged.is_none() || nudge.asks < NUDGES {
+                if nudge.nudged.is_some() {
+                    nudge.asks += 1;
+                }
+                let nonce = random_hex();
+                if nudge.nonces.len() == NONCES {
+                    nudge.nonces.remove(0);
+                }
+                nudge.nonces.push(nonce.clone());
                 nudge.asked = now;
                 nudge.nudged = None;
-                asked = Some(nudge.nonce.clone());
+                asked = Some((nonce, nudge.continues));
             } else {
                 state.nudge = None;
             }
@@ -346,8 +412,11 @@ impl Call {
         if let Some(thinking) = phase {
             self.post_hub("phase", json!({"thinking": thinking}));
         }
-        if let Some(nonce) = asked {
-            self.post_hub("event", json!({"event": {"kind": "nudge", "nonce": nonce}}));
+        if wordless {
+            self.post_hub("event", unanswered());
+        }
+        if let Some((nonce, continues)) = asked {
+            self.post_hub("event", nudge_event(&nonce, continues));
         }
     }
 }

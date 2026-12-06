@@ -111,9 +111,9 @@ menu). Pick the person and confirm. Repeat for the second friend.
 ::clip{slug=share-project-web}
 
 ```sh
-vendetta share people                         # who you can share with
-vendetta share project trail-maps --with tom
-vendetta share project trail-maps --with rui
+vendetta people list                    # who you can share with
+vendetta share trail-maps --with tom
+vendetta share trail-maps --with rui
 ```
 
 A share covers the whole project: every conversation in it now and later. Only
@@ -146,8 +146,9 @@ choose Vendetta, then the chat.
 - **Teams and schedules** in the project.
 - **The Claude login.** The project's agents run in your sandbox on your login, so
   your friends' prompts count against your plan's limits. Their own projects can use
-  their own Claude account: add them with `--claude-login own`, or turn off **Claude**
-  under **Takes from you** on their row in Sharing.
+  their own Claude account: turn off **Claude** under **Takes from you** on their row in
+  Sharing (`vendetta share tom --claude --off`), then log in to it from the project's
+  terminal in the app or with `vendetta sandbox login NAME`.
 
 Agents in a sandbox never ask for approval; the sandbox is the boundary. Share
 only a project whose agents you would let run unattended.
@@ -167,8 +168,8 @@ repeated.
 Open **Share** on the project and remove the person, or:
 
 ```sh
-vendetta share list          # shares you gave and received, with their IDs
-vendetta share remove ID
+vendetta share --list                     # shares you gave and received
+vendetta share trail-maps --with tom --off
 ```
 
 The project's chats leave their devices at once. A turn they started runs on. A

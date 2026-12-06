@@ -12,6 +12,7 @@ serves `voice-brain` to the hub and the call's provider.
   `brain/actions.rs`: what tags do; `brain/tests.rs`: all of it against a stand-in worker.
 - `src/context.rs`: the context block, its bounds, and the digest that writes `[update]` lines.
 - `src/tags.rs`: the streaming tag parser. `src/floor.rs`: the floor queue.
+- `src/split.rs`: where a turn ends near the provider's `max_ms`: at a sentence.
 - `src/link.rs`: the worker, hub, and provider calls (`Link`); `src/model.rs`: the process.
 - `src/prompt.md`: what the model is told.
 

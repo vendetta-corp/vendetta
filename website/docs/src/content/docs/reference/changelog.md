@@ -3,20 +3,21 @@ title: Changelog
 description: What each Vendetta release contains, newest first.
 ---
 
-What each release contains, for anyone deciding whether to upgrade. To upgrade, see [Upgrade](/running/upgrade/).
+What each release contains. `vendetta --version` names yours; `vendetta release` packs an install as a signed release for other hosts. To upgrade, see [Upgrade](/running/upgrade/).
 
 Vendetta makes no compatibility guarantee between releases: a release may change the config, the protocols, and the state it keeps.
 
-## 0.9
+## 0.1.0
 
-The first public release. It contains:
+The current version. It contains:
 
 ### Agents
 
 - Finds Claude Code, Codex, omp, OpenCode, and Gemini CLI sessions from the process list, in tmux or in any terminal, and identifies each by boot, PID, and start time.
-- Live state from each provider's own hooks, extension, plugin, or Mod: working, waiting on a question, waiting on an approval, ready, or exited.
+- Each provider as a harness plugin, its integration installed with `vendetta install ID`. Live state from its hooks, extension, plugin, or Mod: working, waiting on a question, waiting on an approval, out of usage, ready, or exited.
+- Restart onto a newer harness build, resuming the conversation; a first prompt to an agent still starting is held and sent once it takes input.
 - Questions as buttons for Claude Code, omp, and OpenCode. Claude Code's permission dialog as a card in the apps, with Allow once and Deny.
-- Agents Vendetta starts on your computer ask before they run commands. Agents in a container project don't ask.
+- Agents Vendetta starts on your computer ask before they run commands. Agents in a sandbox project don't ask.
 - Managed agents in a pinned Agents tab per project, with launch arguments, models, and efforts per provider, and an idle timeout that pauses agents and a message that resumes them.
 - History of ended conversations, restored into a new pane or by a message in their chat.
 - Auto-delete for stopped conversations, with a dry run, and ephemeral agents.
@@ -32,7 +33,7 @@ The first public release. It contains:
 ### Web client and iPhone app
 
 - Every agent as a chat, with replies as they stream, the working line, and the agent's todo list.
-- Voice notes, replies read aloud, and a hands-free voice mode.
+- Voice notes, replies read aloud, a hands-free voice mode, and voice calls with an agent through ElevenLabs.
 - Photos, videos, and audio from the agent, with marks on places and moments, and suggested changes to a video's narration and on-screen text tracks.
 - Pages an agent writes, shown in the chat, which send to the agent and keep their state. Pinned pages.
 - Alerts and timers that sound with notifications muted, and Live Activities on the iPhone's lock screen.
@@ -47,7 +48,7 @@ The first public release. It contains:
 
 ### Master, managers, and teams
 
-- `vendetta agent`: list, read, prompt, answer, start, resume, and rename agents. It has no shell command and never answers an approval.
+- `vendetta agent`: list, read, prompt, answer, start, resume, restart, and rename agents. It never answers an approval.
 - A Master agent, and managers that lead teams. Teams nest, and members start muted while their manager relays what matters.
 - `vendetta.toml`: always-running agents, teams, and schedules declared per project, run only once you trust the folder.
 
@@ -57,19 +58,22 @@ The first public release. It contains:
 - A history of 1,000 runs. A failed or uncertain run stops its schedule until you check it.
 - Webhooks: URLs that run a schedule when a service calls them.
 
-### People and machines
+### People, sandboxes, and hosts
 
-- Project machines: a project's agents in a Docker or Podman container on a private clone, on this computer or on another one reached over SSH.
+- Sandbox projects: a project's agents in a Docker or Podman container, a VM, or a micro VM, on a private clone, on this computer or one reached over SSH.
+- Hosts made as VMs, each with a worker that joins your coordinator (`vendetta host`).
 - Projects across checkouts: one project per repository, wherever it is checked out, with a place picker for new agents, a project file read from the pushed default branch, trust per project, and placement by OS, tag, or place.
-- A coordinator that links the workers on several computers: one list of agents, projects, schedules, and teams, apps that fall back to a worker while it is down, signed releases rolled out to every computer, and credentials synced sealed end to end.
-- People: a Vendetta of their own on your computer, with their agents in containers.
-- Sharing a whole container project with another person, with each prompt naming who sent it.
-- The Claude proxy and git proxy, which serve your logins to machines through sockets without copying them in.
+- A coordinator that links the workers on several computers: one list of agents, projects, schedules, and teams, apps that fall back to a worker while it is down, signed releases (`vendetta release`, `vendetta update`) rolled out to every computer, and credentials synced sealed end to end.
+- People: a Vendetta of their own on your computer, with their agents in sandboxes.
+- Sharing a whole sandbox project with another person, with each prompt naming who sent it.
+- The Claude proxy and git proxy, which serve your logins to sandboxes through sockets without copying them in.
 - Skills and MCP servers shared one by one.
 
 ### Plugins
 
-- These plugins ship: `telegram`, `discord`, `app`, `forges`, `proton-pass`, `hud`, `hud-kitty`, `terminal-tmux`, `terminal-kitty`, `shortcuts`, `speech`, `dictation`, `ntfy`, `webhooks`, `claude-proxy`, `github`, `personal-hub`, `dashboard`, `diff`, `tui`, and `tailscale`.
+- These plugins ship: `telegram`, `discord`, `app`, `apps`, `forges`, `github`, `proton-pass`, `hud`, `hud-kitty`, `terminal-tmux`, `terminal-kitty`, `shortcuts`, `speech`, `voice-brain`, `voice-elevenlabs`, `dictation`, `dictation-hyprland`, `ntfy`, `desktop-alerts`, `webhooks`, `claude-proxy`, `git-proxy`, `tools`, `resources`, `scopes`, `personal-hub`, `dashboard`, `diff`, `tui`, `tailscale`, the harnesses `harness-claude`, `harness-codex`, `harness-omp`, `harness-opencode`, and `harness-gemini`, and the provisioners `provision-docker`, `provision-podman`, `provision-ssh`, `provision-vm`, and `provision-microvm`.
+- Plugins from a Git repository: `vendetta plugin install`, and a public index to search.
+- Ready apps for the chat from the marketplace, and passwords from your password manager behind your approval.
 - The control protocol, version 1: agent tools, events, services a plugin serves, plugin schedules, and commands a plugin adds to `vendetta`.
 - Plugin UI, version 1: contributions to slots and pages of nodes, drawn natively by the web client, the iPhone app, and the chooser.
 - Changes: an agent's committed work by revision, with diffs and the owner's line comments.

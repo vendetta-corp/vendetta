@@ -9,11 +9,14 @@ Claude runs on your own login: the owned worker keeps a Claude folder of its
 own, and only the model process, through a wrapper `[harnesses.claude]
 command` names, reads yours. The ElevenLabs half, a real call through Funnel
 (tests/voice_live_call.py), runs only with the key; without it, it is skipped.
+It reads out a ~90 s reply and prints its pieces and the silence where they join;
+--turn-ms shortens the provider's 40 s bound so the read-out is cut, and
+VOICE_LIVE_TIMELINE=1 prints each turn's nudges and audio, and each piece's edge silence.
 
 Usage, after cargo build --profile itest --locked (the brain, harness-claude,
 harness-omp, terminal-tmux, voice-elevenlabs, tailscale):
 vendetta secret exec --file VENDETTA_TEST_ELEVENLABS_KEY_FILE="pass://Agent Infrastructure/ElevenLabs API key (voice: TTS, STT)/API key" -- \
-  tests/voice_live.py [--half brain|elevenlabs] [--model sonnet] [--effort low]
+  tests/voice_live.py [--half brain|elevenlabs] [--model sonnet] [--effort low] [--turn-ms 4000]
 """
 import argparse
 import json
@@ -71,11 +74,13 @@ def main():
     parser.add_argument('--half', choices=('brain', 'elevenlabs'), default=None, help='only this half')
     parser.add_argument('--dry-run', action='store_true',
                         help='the ElevenLabs half without the key or ElevenLabs (tests/voice_live_call.py)')
+    parser.add_argument('--turn-ms', type=int, default=None,
+                        help='the provider\'s turn bound, shorter than its 40 s, so the read-out is cut')
     args = parser.parse_args()
     if args.half != 'elevenlabs':
         brain_half(args)
     if args.half != 'brain':
-        voice_live_call.run(dry=args.dry_run)
+        voice_live_call.run(dry=args.dry_run, turn_ms=args.turn_ms)
     return 0
 
 
