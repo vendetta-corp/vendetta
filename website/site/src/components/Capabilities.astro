@@ -1,27 +1,9 @@
 ---
 // What Vendetta does, by capability: the hero's row of groups; hovering or tapping one drops
 // its capabilities over the page, with how each client does each. Data: src/data/capabilities.json.
-import data from "../data/capabilities.json";
+import { groups, apps, code, type Level } from "../lib/capabilities";
 
-type Level = "full" | "partial" | "no" | "unknown";
-interface Cell { level: Level; how: string }
-interface Capability { name: string; summary: string; clients: Record<string, Cell> }
-interface Group { name: string; capabilities: Capability[] }
-
-const groups = (data as { groups: Group[] }).groups;
-const clients: [string, string][] = [
-  ["ios", "iPhone"],
-  ["web", "Web"],
-  ["tui", "Terminal"],
-  ["chat", "Telegram, Discord"],
-  ["desktop", "Desktop"],
-  ["cli", "CLI"],
-];
-// `code` in the inventory's text shows as code.
-const code = (text: string) =>
-  text
-    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-    .replace(/`([^`]+)`/g, "<code>$1</code>");
+const clients: [string, string][] = apps.map((a) => [a.key, a.name]);
 const label: Record<Level, string> = { full: "Yes", partial: "Partly", no: "No", unknown: "Not yet confirmed" };
 ---
 <div class="caps" data-caps>
