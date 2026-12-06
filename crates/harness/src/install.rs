@@ -303,6 +303,109 @@ fn vendetta_hook(command: &str) -> bool {
     name.starts_with("vendetta") && (rest.is_empty() || rest.starts_with(' '))
 }
 
+/// Writes `value` over the settings file `path` in `dir`, keeping what it held
+/// (`previous`) beside it as a backup.
+fn replace_settings(
+    dir: &Path,
+    filename: &str,
+    path: &Path,
+    previous: Option<Vec<u8>>,
+    value: &Value,
+) -> Result<()> {
+    if let Some(raw) = previous {
+        let backup = dir.join(format!(
+            "{filename}.vendetta-{}.bak",
+            chrono::Utc::now().timestamp_millis()
+        ));
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&backup)?
+            .write_all(&raw)?;
+        println!("Backup: {}", backup.display());
+    }
+    let tmp = dir.join(format!(".hooks.vendetta-{}.tmp", std::process::id()));
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&tmp)?;
+    writeln!(file, "{}", serde_json::to_string_pretty(value)?)?;
+    fs::rename(tmp, path)?;
+    Ok(())
+}
+
+/// The settings file `settings` names.
+fn settings_path(settings: &HookSettings) -> Result<(PathBuf, PathBuf)> {
+    let dir = match settings.variable.and_then(std::env::var_os) {
+        Some(path) => PathBuf::from(path),
+        None => PathBuf::from(vendetta_protocol::dirs::var_os("HOME").context("HOME is not set")?)
+            .join(settings.folder),
+    };
+    let path = dir.join(settings.file);
+    Ok((dir, path))
+}
+
+/// Takes out what [`install`] put in: every Vendetta hook command in
+/// `settings`' file, whichever executable it names, and `extension`'s files.
+/// Everything else stays.
+pub fn uninstall(
+    name: &str,
+    settings: Option<HookSettings>,
+    extension: Option<Extension>,
+) -> Result<()> {
+    let mut removed = false;
+    if let Some(settings) = settings {
+        let (dir, path) = settings_path(&settings)?;
+        if path.exists() {
+            let raw = fs::read(&path)?;
+            let mut value: Value = serde_json::from_slice(&raw).with_context(|| {
+                format!(
+                    "{} must contain strict JSON; comments/JSONC are not rewritten",
+                    path.display()
+                )
+            })?;
+            if unmerge(&mut value) {
+                replace_settings(&dir, settings.file, &path, Some(raw), &value)?;
+                println!("Removed Vendetta's hooks from {}.", path.display());
+                removed = true;
+            }
+        }
+    }
+    for file in extension
+        .map(|extension| extension.files)
+        .unwrap_or_default()
+    {
+        if file.path.exists() {
+            fs::remove_file(&file.path)
+                .with_context(|| format!("Remove {}", file.path.display()))?;
+            println!("Removed {}.", file.path.display());
+            removed = true;
+        }
+    }
+    if !removed {
+        println!("Vendetta's {name} integration is not installed.");
+    }
+    Ok(())
+}
+
+/// Drops every Vendetta hook command from `value`'s `hooks`, and each event it
+/// leaves empty. Whether it changed anything.
+pub fn unmerge(value: &mut Value) -> bool {
+    let Some(hooks) = value.get_mut("hooks").and_then(Value::as_object_mut) else {
+        return false;
+    };
+    let mut changed = false;
+    for groups in hooks.values_mut().filter_map(Value::as_array_mut) {
+        changed |= remove_handlers(groups, |handler| {
+            handler["command"].as_str().is_some_and(vendetta_hook)
+        });
+    }
+    hooks.retain(|_, groups| groups.as_array().is_none_or(|groups| !groups.is_empty()));
+    changed
+}
+
 /// Merges the observer hooks into their settings file, keeping a backup of
 /// the file it replaces.
 fn install_hooks(settings: &HookSettings, executable: &Path) -> Result<()> {
@@ -334,27 +437,7 @@ fn install_hooks(settings: &HookSettings, executable: &Path) -> Result<()> {
         println!("Vendetta hooks are already installed.");
         return Ok(());
     }
-    if let Some(raw) = previous {
-        let backup = dir.join(format!(
-            "{filename}.vendetta-{}.bak",
-            chrono::Utc::now().timestamp_millis()
-        ));
-        fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&backup)?
-            .write_all(&raw)?;
-        println!("Backup: {}", backup.display());
-    }
-    let tmp = dir.join(format!(".hooks.vendetta-{}.tmp", std::process::id()));
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&tmp)?;
-    writeln!(file, "{}", serde_json::to_string_pretty(&value)?)?;
-    fs::rename(tmp, &path)?;
+    replace_settings(&dir, filename, &path, previous, &value)?;
     println!("Installed observer hooks in {}.", path.display());
     println!("{}", settings.next);
     Ok(())
@@ -405,6 +488,25 @@ mod tests {
         assert_eq!(value["hooks"]["Start"][0], existing);
         assert_eq!(value["description"], "mine");
         assert!(!merge(&mut value, "/tmp/it's here/vendetta-harness-x", &SETTINGS).unwrap());
+    }
+
+    #[test]
+    fn unmerge_takes_out_only_vendetta_hooks_and_the_events_it_empties() {
+        let existing =
+            json!({"matcher":"Bash","hooks":[{"command":"existing-observer","type":"command"}]});
+        let mut value = json!({"description":"mine","hooks":{"Start":[existing.clone()]}});
+        merge(
+            &mut value,
+            "/home/me/.local/bin/vendetta-harness-x",
+            &SETTINGS,
+        )
+        .unwrap();
+        assert!(unmerge(&mut value));
+        assert_eq!(
+            value,
+            json!({"description":"mine","hooks":{"Start":[existing]}})
+        );
+        assert!(!unmerge(&mut value));
     }
 
     #[test]

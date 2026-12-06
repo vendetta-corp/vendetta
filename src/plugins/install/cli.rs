@@ -43,6 +43,7 @@ pub enum Command {
     },
     /// Remove an installed plugin: its table and its folder. One of
     /// Vendetta's own loses its binaries; its table stays.
+    #[command(visible_alias = "uninstall")]
     Remove {
         name: String,
         #[arg(long)]
