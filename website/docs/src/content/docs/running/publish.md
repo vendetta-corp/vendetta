@@ -3,7 +3,7 @@ title: Publish the apps privately
 description: Make the web client and the iPhone app reach your host over a tailnet, the Tailscale plugin, or your own reverse proxy, and see what listens where.
 ---
 
-How to make the :term[app endpoint] reachable from your phone and browser without opening it to the internet, for whoever administers the host. Vendetta listens on loopback only; you put a private HTTPS address in front of it and tell Vendetta what that address is.
+How to make the :term[app endpoint] reachable from your phone and browser without opening it to the internet. Vendetta listens on loopback only; you put a private HTTPS address in front of it and tell Vendetta what that address is.
 
 The commonest setup is a :term[tailnet] with `tailscale serve`, below. The [Tailscale plugin](#let-the-tailscale-plugin-serve-it) does the serving for you, and [any HTTPS reverse proxy](#another-reverse-proxy) works too.
 
@@ -88,9 +88,11 @@ A plugin of your own can take over the exposing job from the Tailscale plugin (t
 | App endpoint: WebSocket `/v1`, the web client, `/media/` | `127.0.0.1:8743` | Whatever you put in front of it | `[plugins.app]` |
 | Each person's app endpoint | A loopback port of their own, from 8744 | The same, per person | `vendetta people add` |
 | Webhooks: `/hooks/NAME` | `127.0.0.1:8787` | Whatever you put in front of it | `[plugins.webhooks]` |
-| Claude and git proxies for sandboxes | Unix sockets, one per sandbox | That sandbox's container | `[plugins.claude-proxy]` |
+| Claude and git proxies for sandboxes | Unix sockets, one per sandbox | That sandbox's container | `[plugins.claude-proxy]`, `[plugins.git-proxy]` |
+| The coordinator | `127.0.0.1:8760` | Your other hosts' workers, through the Tailscale plugin or your own TLS proxy | `vendetta coordinator setup` |
+| Voice calls' provider: `/voice` | `127.0.0.1:8749` | ElevenLabs, from the internet, through Funnel on port 8443 or your own proxy | `[plugins.app.voice]`, `[plugins.tailscale] public` |
 
-With no `[plugins.app]` and no `[plugins.webhooks]`, nothing listens on a TCP port.
+With no `[plugins.app]`, `[plugins.webhooks]`, coordinator, or voice calls, nothing listens on a TCP port. Only plugins named in `[plugins.tailscale] public` are published on the internet; see [Public paths](/running/plugins/#public-paths).
 
 ## Devices
 

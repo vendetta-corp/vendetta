@@ -3,7 +3,7 @@ title: Back up and move
 description: What Vendetta keeps in its config and state folders, what to back up, and how to move an install to another host.
 ---
 
-What Vendetta keeps on disk and what is worth keeping a copy of, for whoever administers the host. Two folders hold everything that is yours: the config folder and the state folder.
+What Vendetta keeps on disk and what is worth keeping a copy of. Two folders hold everything that is yours: the config folder and the state folder.
 
 ## Back up
 
@@ -20,7 +20,7 @@ vendetta schedule start
 If systemd or launchd runs them, stop and start them there instead ([Run at login](/running/run-at-login/)).
 
 :::caution
-The state folder holds a GitHub token if you connected GitHub, people's folders with their conversations, and the clones of your sandboxes. Keep the archive as private as the folder itself.
+The state folder holds this worker's identity key, a GitHub token if you connected GitHub, people's folders with their conversations, and the clones of your sandboxes. Keep the archive as private as the folder itself.
 :::
 
 ## Where things are
@@ -37,7 +37,7 @@ The state folder holds a GitHub token if you connected GitHub, people's folders 
 
 | File | Holds |
 | --- | --- |
-| `config.toml` | Every setting. Tokens belong in an environment variable or a command the file names, never in the file. |
+| `config.toml` | Every setting. Tokens belong in your password manager (`{ secret = "pass://…" }`), an environment variable, or a command the file names, never in the file. |
 | `master-prompt.md` | The Master's instructions |
 | `manager-prompt.md` | A manager's instructions |
 
@@ -62,6 +62,10 @@ Worth backing up:
 | `instances.json`, `shares.json`, `shared-items.json` | The people you added, what is shared with whom, and the skills and MCP servers you picked for them |
 | `github/account.json` | Your GitHub token, if connected |
 | `app-address.json` | The address devices are given, when the Tailscale plugin moved it to a name |
+| `projects.json`, `project-agents.json` | Your projects and their places; with a coordinator, a copy of its list |
+| `coordinator/` | This worker's identity key, which also signs its releases, and its enrollment at a coordinator |
+| `secrets/` | Which secret references you confirmed, the rules for reading them, and the log of reads. Never the values. |
+| `forges/` | Forge accounts you connected |
 
 Not worth backing up:
 
@@ -71,15 +75,17 @@ Not worth backing up:
 | `notifications/worker.log` | Emptied at each `vendetta notify start` |
 | `tmux/vendetta.conf`, `kitty/vendetta.conf` | Written again from your `keys` tables |
 | `tailscale/owned.json` | What the Tailscale plugin serves on this host |
+| `requests.json` | Results of recent commands, kept a day so a command asked again is not run twice |
 | `*.lock` | Locks |
 
 ## What is not in these folders
 
 - **Conversations.** Each provider keeps its own transcripts in its own folder. Vendetta reads them in place. Back those up with the provider's files.
-- **Messages in the apps.** The app plugin holds messages in memory; each device keeps its own history. Pins and chat pictures persist.
+- **Messages in the apps.** The apps read conversations from the providers' transcripts; each device keeps its own copy. Pins, chat pictures, and media agents sent persist in the state folder.
 - **Pending alerts and timers, and plans.** They live in the worker's memory and go when it restarts.
-- **Provider integrations.** The hooks, the extension, and the Mod live in each provider's folder. `install.sh` or `vendetta install-claude` and its siblings put them back.
+- **Provider integrations.** The hooks, the extension, and the Mod live in each provider's folder. `install.sh` or `vendetta install ID` (`claude`, `codex`, `omp`, `opencode`, `gemini`) puts them back.
 - **Sandboxes' volumes.** Docker or Podman keeps each sandbox's Claude config, Vendetta state, and installed tools.
+- **VMs.** Sandboxes and hosts in a VM keep their disks in `~/.local/share/vendetta/vms` (`[vms] dir`).
 - **Service units.** `~/.config/systemd/user/vendetta-*.service` on Linux, `~/Library/LaunchAgents/dev.vendetta.*.plist` on macOS.
 
 ## Move to another host
