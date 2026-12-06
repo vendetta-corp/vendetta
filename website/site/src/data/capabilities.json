@@ -302,6 +302,66 @@
        "how": "Not offered here."
       }
      }
+    },
+    {
+     "name": "Claude Code, Codex, omp, OpenCode, Gemini CLI",
+     "summary": "Agents of five providers, each reporting its state through an integration Vendetta installs.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Provider badge on each chat; New Agent picks the provider"
+      },
+      "web": {
+       "level": "full",
+       "how": "Provider badge on each chat; New agent (N) picks the provider"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Provider badges in the tree; `n` picks the provider"
+      },
+      "chat": {
+       "level": "full",
+       "how": "The start picker offers each launchable provider"
+      },
+      "desktop": {
+       "level": "partial",
+       "how": "HUD and tmux tab labels show each agent's provider icon"
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta install claude|codex|omp|opencode|gemini`; `agent create --provider`"
+      }
+     }
+    },
+    {
+     "name": "Programs that report their own status",
+     "summary": "A program with no integration that reports its status with OSC 7501 is listed with its state.",
+     "clients": {
+      "ios": {
+       "level": "partial",
+       "how": "Listed with its state; takes no prompts"
+      },
+      "web": {
+       "level": "partial",
+       "how": "Listed with its state; takes no prompts"
+      },
+      "tui": {
+       "level": "partial",
+       "how": "Listed with its state; Kitty reads it, tmux with `program_status`"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "partial",
+       "how": "HUD agents card lists it"
+      },
+      "cli": {
+       "level": "partial",
+       "how": "`vendetta agent list` shows it; `[plugins.terminal-tmux] program_status`"
+      }
+     }
     }
    ]
   },
@@ -1850,6 +1910,36 @@
       "cli": {
        "level": "partial",
        "how": "send/questions/images work; Codex and Gemini prompts need tmux or Kitty"
+      }
+     }
+    },
+    {
+     "name": "Stop idle agents",
+     "summary": "Agents started from the app or Telegram stop after six idle hours; a message brings the conversation back.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Automatic; a message to the chat restores the conversation"
+      },
+      "web": {
+       "level": "full",
+       "how": "Automatic; a message to the chat restores the conversation"
+      },
+      "tui": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "chat": {
+       "level": "full",
+       "how": "Automatic; `/agents` shows which agents it applies to; a message restores it"
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "partial",
+       "how": "`[plugins.app.idle_timeout]`, `[plugins.telegram.idle_timeout]`; a project file's `idle_stop`"
       }
      }
     }
@@ -3812,6 +3902,36 @@
        "how": "`[secrets] fillers`, confirmed with `secret confirm`"
       }
      }
+    },
+    {
+     "name": "Sync a credential to every worker",
+     "summary": "Give your workers one credential, such as your Claude login, sealed so only they can open it.",
+     "clients": {
+      "ios": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "web": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "tui": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta secret sync add NAME`, `list`, `approve NAME WORKER`, `forget`"
+      }
+     }
     }
    ]
   },
@@ -4027,6 +4147,66 @@
        "how": "`vendetta providers connect github`"
       }
      }
+    },
+    {
+     "name": "MCP gateway",
+     "summary": "Your MCP servers and skills reach sandboxes and people through one gateway, tool by tool, from any of your workers.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Settings → MCP gateway: servers, sign-in state, add one by URL; MCP tools picker per Sharing target"
+      },
+      "web": {
+       "level": "full",
+       "how": "Settings → MCP gateway; MCP tools picker per Sharing target"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Settings → MCP gateway; Sharing's MCP tools row opens its tools page"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta tools status`; `vendetta share TARGET --mcp SERVER[@WORKER]`, `--tool SERVER/TOOL`, `--skill NAME`"
+      }
+     }
+    },
+    {
+     "name": "Claude and git logins without copies",
+     "summary": "Sandboxes and people's agents use your Claude and git logins through proxies; no token is copied to them.",
+     "clients": {
+      "ios": {
+       "level": "partial",
+       "how": "Sharing's Claude and Git switches; where a target's Claude login comes from"
+      },
+      "web": {
+       "level": "partial",
+       "how": "Sharing's Claude and Git switches; where a target's Claude login comes from"
+      },
+      "tui": {
+       "level": "partial",
+       "how": "Sharing switches via `a`"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`[plugins.claude-proxy]`, `[plugins.git-proxy.hosts]`; `vendetta claude-proxy status`, `git-proxy status`"
+      }
+     }
     }
    ]
   },
@@ -4240,6 +4420,276 @@
       "cli": {
        "level": "full",
        "how": "`vendetta app pair`, `app devices`, `app revoke ID`"
+      }
+     }
+    },
+    {
+     "name": "Sandboxes on SSH hosts",
+     "summary": "Run a project's sandbox on another machine's Docker or Podman over SSH, or attach to another Vendetta's sandbox.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "New Sandbox Project offers each host"
+      },
+      "web": {
+       "level": "full",
+       "how": "New Sandbox Project offers each host"
+      },
+      "tui": {
+       "level": "partial",
+       "how": "Their agents listed; Enter opens an `ssh -t` pane on the sandbox"
+      },
+      "chat": {
+       "level": "partial",
+       "how": "Messaging works for their agents"
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`[hosts.NAME] ssh`; `sandbox project add --host`; `sandbox attach`, `detach`"
+      }
+     }
+    },
+    {
+     "name": "VM sandboxes",
+     "summary": "Run a sandbox in a full VM or a micro VM that boots in about 2 seconds, instead of a container.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "New Sandbox Project lists the runtimes this host runs"
+      },
+      "web": {
+       "level": "full",
+       "how": "New Sandbox Project lists the runtimes this host runs"
+      },
+      "tui": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`sandbox project add --runtime vm|microvm`; `sandbox runtimes`; `[vms]` budget"
+      }
+     }
+    },
+    {
+     "name": "Publish on your tailnet",
+     "summary": "The Tailscale plugin serves your app address, and each person's, on your tailnet at a name of its own.",
+     "clients": {
+      "ios": {
+       "level": "partial",
+       "how": "People rows read Address not live yet, with Fix steps"
+      },
+      "web": {
+       "level": "partial",
+       "how": "People rows read Address not live yet, with Fix steps"
+      },
+      "tui": {
+       "level": "partial",
+       "how": "People list reads Address not live yet"
+      },
+      "chat": {
+       "level": "partial",
+       "how": "Pairing links use the tailnet name once it answers"
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`[plugins.tailscale]`; `vendetta people list` shows each address"
+      }
+     }
+    },
+    {
+     "name": "Install plugins",
+     "summary": "Add plugins from a Git repository or the public index, after seeing what each asks for.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Settings → Plugins (Advanced): switch, Update, Remove; Review index plugins"
+      },
+      "web": {
+       "level": "full",
+       "how": "Settings → Plugins (Advanced): switch, Update, Remove; Review index plugins"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Settings tab → Plugins"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta plugin search`, `install`, `list`, `update`, `enable`, `disable`, `remove`"
+      }
+     }
+    },
+    {
+     "name": "Your own plugins",
+     "summary": "A program in any language that adds pages, menu items, `vendetta` commands, alerts, or a terminal.",
+     "clients": {
+      "ios": {
+       "level": "partial",
+       "how": "Draws its pages, settings, and menu items"
+      },
+      "web": {
+       "level": "partial",
+       "how": "Draws its pages, settings, and menu items"
+      },
+      "tui": {
+       "level": "partial",
+       "how": "Draws its pages, settings, and menu items"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "partial",
+       "how": "Its HUD sections and desktop keys"
+      },
+      "cli": {
+       "level": "full",
+       "how": "`[plugins.NAME] command`; its commands run as `vendetta NAME`; `vendetta service call`"
+      }
+     }
+    },
+    {
+     "name": "Your own client",
+     "summary": "Connect any program to the app endpoint: pair, list chats, send prompts, and get replies.",
+     "clients": {
+      "ios": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "web": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "tui": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "partial",
+       "how": "`vendetta app pair` for its code; `vendetta api schema` prints the protocol"
+      }
+     }
+    },
+    {
+     "name": "Agent scopes",
+     "summary": "On Linux each agent runs in its own systemd scope with CPU, IO, and memory limits; what it leaves running stops with it.",
+     "clients": {
+      "ios": {
+       "level": "partial",
+       "how": "Resources page shows each agent's use by its scope"
+      },
+      "web": {
+       "level": "partial",
+       "how": "Resources page shows each agent's use by its scope"
+      },
+      "tui": {
+       "level": "partial",
+       "how": "Resources tab shows each agent's use"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`[plugins.scopes]` with `cpu_weight`, `memory_max`, `tasks_max`"
+      }
+     }
+    },
+    {
+     "name": "Run at login",
+     "summary": "The worker and scheduler start at login and restart after a crash: systemd on Linux, launchd on macOS.",
+     "clients": {
+      "ios": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "web": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "tui": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`systemctl --user enable --now vendetta-notify.service`; `install.sh` sets up the scheduler"
+      }
+     }
+    },
+    {
+     "name": "Upgrade every host",
+     "summary": "Publish a signed release and roll it out to every worker; all go back if one is not healthy. Sandboxes follow.",
+     "clients": {
+      "ios": {
+       "level": "partial",
+       "how": "Sandboxes read updating while they move to the new image"
+      },
+      "web": {
+       "level": "partial",
+       "how": "Sandboxes read updating while they move to the new image"
+      },
+      "tui": {
+       "level": "partial",
+       "how": "Sandboxes read updating"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta release publish`, `coordinator rollout`; `update apply`, `rollback`; `sandbox update-all`"
       }
      }
     }
@@ -4605,6 +5055,66 @@
       "cli": {
        "level": "no",
        "how": "Not offered here."
+      }
+     }
+    },
+    {
+     "name": "tmux and Kitty",
+     "summary": "Agents run in tmux panes or Kitty windows, with the same keys in both and over SSH.",
+     "clients": {
+      "ios": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "web": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "tui": {
+       "level": "full",
+       "how": "tmux popup or a floating Kitty panel; Kitty and tmux together"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "partial",
+       "how": "Kitty's chooser floats over the desktop"
+      },
+      "cli": {
+       "level": "full",
+       "how": "`[plugins.terminal-tmux]`, `[plugins.terminal-kitty]` and their `keys`"
+      }
+     }
+    },
+    {
+     "name": "Previous agent and the Agents tab",
+     "summary": "Jump back to the last agent, or to a project's Agents tab, one in view or all side by side.",
+     "clients": {
+      "ios": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "web": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "tui": {
+       "level": "full",
+       "how": "Alt+Shift+D previous agent; Alt+A the project's Agents; Alt+Z side by side"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "full",
+       "how": "`vendetta:previous`, `agents`, `layout` in `[plugins.shortcuts.keys]`"
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta last-agent`, `agents-focus`, `agents-layout`"
       }
      }
     }
