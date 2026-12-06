@@ -4362,6 +4362,8 @@ fn shared_agents_list_apart_and_refuse_what_their_sharer_keeps() {
             .unwrap()
             .contains("run on their host")
     );
+    // Enter says so rather than open a chat this host does not hold.
+    assert!(!app.enter_opens_chat());
     // This person's own agent is unaffected.
     app.selected = agent_row(&app, 0);
     assert_eq!(app.share_refusal(Action::Close), None);
