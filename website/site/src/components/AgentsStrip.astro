@@ -1,7 +1,7 @@
 ---
 // The agents Vendetta works with: a card each, with the provider's mark and how Vendetta joins
-// it. Hovering, focusing, or tapping a card opens what works with that agent, its install
-// command, and where the docs say more. Narrow screens stack the cards and open each in place.
+// it. Hovering, focusing, or tapping a card opens what works with that agent and where the
+// docs say more; install.sh sets each one up. Narrow screens stack the cards and open each in place.
 import { marks } from "../lib/agent-marks";
 import { docs } from "../lib/site";
 
@@ -134,7 +134,6 @@ const agents: Agent[] = [
           ))}
         </ul>
         {a.note && <p class="note">{a.note}</p>}
-        <p class="install"><code>vendetta install {a.id}</code></p>
         <a class="pop-more" href={a.more}>Setup and limits</a>
       </div>
     </li>
@@ -422,21 +421,9 @@ const agents: Agent[] = [
     color: var(--color-muted);
     line-height: 1.45;
   }
-  .install {
-    margin: 14px 0 0;
-  }
-  .install code {
-    display: block;
-    padding: 8px 10px;
-    border-radius: var(--radius-control);
-    background: var(--color-terminal);
-    color: var(--color-terminal-ink);
-    font-family: var(--font-mono);
-    font-size: 0.8125rem;
-  }
   .pop-more {
     display: inline-block;
-    margin-top: 12px;
+    margin-top: 14px;
     color: var(--color-ink);
     text-decoration: underline;
     text-underline-offset: 3px;
