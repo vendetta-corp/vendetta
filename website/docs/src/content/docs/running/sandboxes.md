@@ -1,8 +1,7 @@
 ---
 title: "Sandboxes"
 description: "A project can run its agents in a sandbox: one container per project, on a private clone of the project, never your checkout."
-editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/sandboxes.md"
-lastUpdated: 2026-12-04
+lastUpdated: 2026-12-06
 lead: false
 ---
 

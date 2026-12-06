@@ -1,7 +1,6 @@
 ---
 title: "Control protocol"
 description: "The reference for the notification worker's control socket, the only way plugins reach Vendetta."
-editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/protocol.md"
 lastUpdated: 2026-12-06
 lead: false
 ---
@@ -1212,7 +1211,7 @@ methods, and `sharing_set` for `skill:` only. `sharing_set` for `claude`, `git`,
 `mcp:`, `vault:`, and `item:` is the owner's (`owner_only` for an agent): each acts with
 the owner's credentials. A sandbox's agents get `sandbox_unsupported`. On a person's worker,
 `people_overview` answers their own view. The design and every field's rules are
-[People and sharing](https://github.com/vendetta-sh/vendetta/blob/main/docs/dev/plans/sharing.md); `vendetta people` and `vendetta share` call
+People and sharing (`docs/dev/plans/sharing.md`); `vendetta people` and `vendetta share` call
 these. None needs root.
 
 | Method | Notes |
@@ -1246,7 +1245,7 @@ a person, Everyone's and theirs. The [Claude proxy](#claude-proxy)'s and
 [shared skills and tools](#shared-skills-and-mcp-tools), and [secrets](#sandboxes-and-people)
 read it, each per target; nothing else decides what a person or project gets. An agent in a
 project shared with someone gets that project's list, whoever started it. Rules and
-shapes: [People and sharing](https://github.com/vendetta-sh/vendetta/blob/main/docs/dev/plans/sharing.md).
+shapes: People and sharing (`docs/dev/plans/sharing.md`).
 
 ### Sandbox projects
 
@@ -1305,7 +1304,7 @@ Tests add people with the real `vendetta people add` under their own account, wi
 
 What plugins declare to the worker about what a person connects: a git host they serve,
 and the settings people's copies of them take. What the apps show of a provider is the
-plugin's own UI, the `connections` and `new_project` [slots](https://github.com/vendetta-sh/vendetta/blob/main/docs/dev/plugin-ui-providers.md); what the admin
+plugin's own UI, the `connections` and `new_project` slots (`docs/dev/plugin-ui-providers.md`); what the admin
 gives a person is [`people_overview`](#people)'s, never a provider.
 
 | Method | Caller | Result |
@@ -1362,7 +1361,7 @@ Everything a plugin published ends with its connection. Events: `ui {plugin}` (t
 ## Resources
 
 What the [resources plugin](/running/plugins/#resources) reads of the worker
-([Plugin UI: resources](https://github.com/vendetta-sh/vendetta/blob/main/docs/dev/plugin-ui-resources.md)).
+(Plugin UI: resources (`docs/dev/plugin-ui-resources.md`)).
 
 | Method | Caller | Result |
 |---|---|---|
@@ -1669,7 +1668,7 @@ files by hash), `allowed.json`, `instances.json`, `local.json`); the official ap
 ## Secrets
 
 A password manager plugin serves the worker the items it reaches; the worker decides who
-gets which value and the owner approves. The design is [Secrets](https://github.com/vendetta-sh/vendetta/blob/main/docs/dev/plans/secrets.md);
+gets which value and the owner approves. The design is Secrets (`docs/dev/plans/secrets.md`);
 types are `vendetta-protocol`'s `secrets` module, references `vendetta-credentials`'
 `SecretRef`.
 
@@ -1928,7 +1927,7 @@ carry one, and no call to another gateway or off this host does.
 
 | Method | Callers | Result |
 |---|---|---|
-| `tools_targets {}` | the plugin that shares tools | `{targets, browse, providers}`: [`proxy_targets`](#claude-proxy)' targets that take tools (`bridge` set), with their `shared` picks, and the worker's `agents` (its own Claude agents, `tools/host`); `browse` while one of the [MCP gateway's pages](https://github.com/vendetta-sh/vendetta/blob/main/docs/dev/plugin-ui-tools.md) was opened in the last 10 minutes, with `providers` the other gateways to show (linked workers whose `tools_offered` says so, and `coordinator` when it runs one). |
+| `tools_targets {}` | the plugin that shares tools | `{targets, browse, providers}`: [`proxy_targets`](#claude-proxy)' targets that take tools (`bridge` set), with their `shared` picks, and the worker's `agents` (its own Claude agents, `tools/host`); `browse` while one of the MCP gateway's pages (`docs/dev/plugin-ui-tools.md`) was opened in the last 10 minutes, with `providers` the other gateways to show (linked workers whose `tools_offered` says so, and `coordinator` when it runs one). |
 | `tools_offered {}` | any (the fleet's listing) | `{offered}`: this worker's tools plugin runs and offers its gateway. |
 | `tools_report {targets}` | the plugin that shares tools | Each target's `{id, kind, instance, sandbox, state: "ready"\|"error", error, mcp_in_use, served}`, `mcp_in_use` `{SERVER: count}` the Claude sessions using each server now, `served` `{skills, mcp, tools}` the picks it serves now; kept until the next report or its connection ends. |
 | `tools_caller {target, token}` | the plugin that shares tools | `{}` when `token`, a [`secret_caller`](#secrets) token a session on target `target`'s gateway named itself with, names a live agent of that target (`agents`: this worker's own; `sandbox:NAME`: that sandbox's); else `secrets_denied`. |

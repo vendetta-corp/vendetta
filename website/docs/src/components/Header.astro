@@ -2,7 +2,7 @@
 // The site's nav bar, slimmer: logo, "Docs" with the version, search in the middle, GitHub, Install.
 import Search from "virtual:starlight/components/Search";
 import logo from "../../../shared/logo.svg?url";
-import { DOCS_VERSION, INSTALL_URL, REPO, SITE_URL } from "../consts";
+import { DOCS_VERSION, INSTALL_URL, SITE_URL } from "../consts";
 ---
 
 <div class="vt-nav">
@@ -14,7 +14,6 @@ import { DOCS_VERSION, INSTALL_URL, REPO, SITE_URL } from "../consts";
     <span class="vt-version" aria-label={`Version ${DOCS_VERSION}`}>{DOCS_VERSION}</span>
   </span>
   <div class="vt-search print:hidden"><Search /></div>
-  <a class="vt-github" href={REPO}>GitHub</a>
   <a class="vt-install" href={INSTALL_URL}>Install</a>
 </div>
 

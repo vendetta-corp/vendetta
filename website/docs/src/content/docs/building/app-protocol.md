@@ -1,7 +1,6 @@
 ---
 title: "Native app protocol"
 description: "The app messaging transport serves one WebSocket endpoint, /v1, on a loopback address."
-editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/app-protocol.md"
 lastUpdated: 2026-12-06
 lead: false
 ---
@@ -958,7 +957,7 @@ spoken reply's copy has empty `text` and its transcript in `spoken`.
 ### Page marks
 
 A `send` may instead carry `page_marks`, the owner's notes on lines of a plugin page
-([Plugin UI: diffs](https://github.com/vendetta-sh/vendetta/blob/main/docs/dev/plugin-ui-diffs.md)), such as a diff, never with `marks`,
+(Plugin UI: diffs (`docs/dev/plugin-ui-diffs.md`)), such as a diff, never with `marks`,
 `reply_to`'s media, or attachments:
 
 ```json
@@ -1106,7 +1105,7 @@ The admin's devices only (`admin_only` elsewhere):
 
 Refusals carry `reason`: `owner_only`, `sharing_not_here`, `sharing_chats`,
 `sharing_unknown`, `sharing_busy`, `not_sandbox`. The rules are
-[People and sharing](https://github.com/vendetta-sh/vendetta/blob/main/docs/dev/plans/sharing.md).
+People and sharing (`docs/dev/plans/sharing.md`).
 
 A paired admin device can add and remove people and their sandboxes: revoke a lost one
 at once.
@@ -1237,7 +1236,7 @@ while they run as one plain message.
 
 ### Providers
 
-What a person connects is plugin UI ([Plugin UI](#plugin-ui), [slots](https://github.com/vendetta-sh/vendetta/blob/main/docs/dev/plugin-ui-providers.md)):
+What a person connects is plugin UI ([Plugin UI](#plugin-ui), slots (`docs/dev/plugin-ui-providers.md`)):
 Settings → **Connections** (Simple and Advanced) draws each `connections` contribution's
 page inline, own ones under "Yours" and the admin's under "From the admin" (by the
 origin of its `provider` node), "Nothing to connect here yet." without any; New project

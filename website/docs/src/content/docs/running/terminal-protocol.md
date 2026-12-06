@@ -1,7 +1,6 @@
 ---
 title: "Terminal protocol"
 description: "A terminal plugin gives Vendetta a terminal or multiplexer."
-editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/terminal-protocol.md"
 lastUpdated: 2026-12-03
 lead: false
 ---

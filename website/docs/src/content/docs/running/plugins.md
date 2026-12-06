@@ -1,7 +1,6 @@
 ---
 title: "Plugins"
 description: "A plugin is a separate program that the worker starts, keeps running, and stops with itself."
-editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/plugins.md"
 lastUpdated: 2026-12-05
 lead: false
 ---
@@ -57,7 +56,7 @@ and gtk4-layer-shell are installed.
 
 Two more programs in `plugins/` belong to dictation, and the worker does not supervise
 them: `vendetta-dictation-hyprland`, which the dictation plugin starts for each
-session, and [the macOS app](https://github.com/vendetta-sh/vendetta/blob/main/plugins/dictation-macos/README.md), which you start
+session, and the macOS app (`plugins/dictation-macos/README.md`), which you start
 yourself. Nor does it supervise `vendetta-provision-docker`,
 `vendetta-provision-podman`, and `vendetta-provision-ssh`, which make [sandboxes](/running/sandboxes/) for `[sandboxes]
 runtime` and which Vendetta runs once per call ([Writing a provisioner](#writing-a-provisioner)).
@@ -479,7 +478,7 @@ device's.
 
 [Plugin UI](/building/plugin-ui/) lists the slots, layouts, and elements; [the
 protocol](/building/protocol/#plugin-ui) the methods; `tests/plugin_ui.py` runs a scripted one, and
-[plugins/dashboard](https://github.com/vendetta-sh/vendetta/blob/main/plugins/dashboard/src/page.rs) is the Overview.
+plugins/dashboard (`plugins/dashboard/src/page.rs`) is the Overview.
 
 ## Turning one on
 
@@ -761,7 +760,7 @@ a saved config by itself.
 
 A throwaway worker still lists agents you run outside tmux, since it finds agents among
 your processes. Read them if you like, but test anything that sends input against an
-agent you started for the test. [tests/plugin_supervision.py](https://github.com/vendetta-sh/vendetta/blob/main/tests/plugin_supervision.py)
+agent you started for the test. `tests/plugin_supervision.py`
 runs this example, and is a starting point for a test of your own.
 
 ## What the worker does
@@ -917,7 +916,7 @@ fn main() -> Result<()> {
 For other methods, `vendetta_protocol::Client` has `call`, `call_timeout`, `subscribe`,
 and `next_event`, and `uncertain(&error)` tells you when a request must not be repeated.
 `vendetta_ui_common::plugin::load_config` parses the config file the worker named.
-[plugins/terminal-tmux](https://github.com/vendetta-sh/vendetta/blob/main/plugins/terminal-tmux/src/main.rs) is the smallest real plugin to read.
+plugins/terminal-tmux (`plugins/terminal-tmux/src/main.rs`) is the smallest real plugin to read.
 
 ## Publishing a plugin
 
@@ -963,12 +962,12 @@ A platform is `OS-workstation`: `linux-x86_64`, `linux-aarch64`, `macos-aarch64`
 with no download of its own runs the build; a plugin with neither, such as a script, runs
 as it is. Unknown keys are refused, as is a `config` key the core reads.
 
-[examples/plugins/alert-log](https://github.com/vendetta-sh/vendetta/tree/main/examples/plugins/alert-log) is a small one: the plugin of
+`examples/plugins/alert-log` is a small one: the plugin of
 [Write one](#write-one) with its manifest.
 
 To list it in the public index, tag the repository with the topic `vendetta-plugin` and
 add an entry to
-[website/site/public/plugins.json](https://github.com/vendetta-sh/vendetta/blob/main/website/site/public/plugins.json): `name`,
+`website/site/public/plugins.json`: `name`,
 `description`, `source` (what `vendetta plugin install` takes), and `tags`.
 
 ## Troubleshooting
@@ -990,7 +989,7 @@ add an entry to
 - Install the binary from `install.sh`.
 - Have its config reject unknown keys while accepting `command` and `enabled` (and, for
   one Vendetta does not ship, its manifest keys), as
-  [the tmux plugin's](https://github.com/vendetta-sh/vendetta/blob/main/plugins/terminal-tmux/src/main.rs) does.
+  the tmux plugin's (`plugins/terminal-tmux/src/main.rs`) does.
 - Test it on owned state, and add it to this page and `config.example.toml`.
 
 ## Writing a harness
@@ -1005,7 +1004,7 @@ directory, answering only the worker's process, one JSON line per request and pe
 Then it calls `set_harness {declaration}` on its control connection
 ([protocol](/building/protocol/#harnesses)): the worker reaches its socket as the plugin's own
 process before it accepts. Rust harnesses implement `Plugin` in
-[crates/harness](https://github.com/vendetta-sh/vendetta/blob/main/crates/harness/src/plugin.rs) and make `main` call `run`, which serves
+crates/harness (`crates/harness/src/plugin.rs`) and make `main` call `run`, which serves
 it and declares it with no argument; `hook` records one observer hook event read on
 standard input, `install` installs its hooks and extension files (`vendetta install ID`
 runs it for plugin `harness-ID`), and `declare` prints its declaration. Their tests run `conformance::run` over their fixtures, and read their transcripts as the worker does, in process and over a socket, through `testing` (`both_ways!`; `support!` writes a harness's whole test support module). A harness whose
@@ -1029,8 +1028,8 @@ A worker's `[harnesses.ID] command` names the program its agents run: the worker
 identifies those processes as the harness's, and `detect::own` gives a hook or helper
 inside the agent the same rules. Any other
 language implements the calls of `Harness` in
-[crates/harness](https://github.com/vendetta-sh/vendetta/blob/main/crates/harness/src/harness.rs);
-[the echo harness](https://github.com/vendetta-sh/vendetta/blob/main/crates/harness/examples/harness-echo.rs) is the smallest.
+crates/harness (`crates/harness/src/harness.rs`);
+the echo harness (`crates/harness/examples/harness-echo.rs`) is the smallest.
 
 ### Adding a harness
 
@@ -1074,7 +1073,7 @@ directory, with one JSON line per request and per response:
 ```
 
 [Terminal protocol](/running/terminal-protocol/) is the wire contract: identities, types, and every method.
-Rust terminal plugins implement `Backend` in [crates/terminal](https://github.com/vendetta-sh/vendetta/blob/main/crates/terminal/src/lib.rs) and call
+Rust terminal plugins implement `Backend` in crates/terminal (`crates/terminal/src/lib.rs`) and call
 `vendetta_terminal::rpc::serve`.
 
 The rules:
@@ -1175,8 +1174,8 @@ needs no socket mounted, only that pipe. An attach pane's argv has `name` as one
 with each `terminal.env` pair, `NAME=VALUE`, by which the core finds the panes that
 show a sandbox. A provisioner keeps nothing of its own between calls.
 
-Rust provisioners implement `Provisioner` in [crates/provision](https://github.com/vendetta-sh/vendetta/blob/main/crates/provision/src/lib.rs)
-and make `main` call `vendetta_provision::run`. [plugins/provision-docker](https://github.com/vendetta-sh/vendetta/blob/main/plugins/provision-docker/src/lib.rs)
+Rust provisioners implement `Provisioner` in crates/provision (`crates/provision/src/lib.rs`)
+and make `main` call `vendetta_provision::run`. plugins/provision-docker (`plugins/provision-docker/src/lib.rs`)
 is Docker and Podman both, here or over SSH (`ssh.rs`); `provision-podman` is its rootless
 mode and `provision-ssh` an SSH host's runtime. A sandbox on an SSH host gets no `binds`: the core copies
 in what a local one mounts (`exec_command` as root, a tar on stdin) and moves the image
@@ -1214,5 +1213,5 @@ reads, never in an argv, an environment, or a log. Each call carries `[vms]` as
 `settings`. A host's image is otherwise handled through the same program's sandbox calls
 (`image`, `image_tag`, `pull_command`, `image_remove`): only its build differs.
 
-Rust provisioners implement `Provisioner::host` beside `call`; [crates/provision](https://github.com/vendetta-sh/vendetta/blob/main/crates/provision/src/host.rs)
+Rust provisioners implement `Provisioner::host` beside `call`; crates/provision (`crates/provision/src/host.rs`)
 holds the wire types.
