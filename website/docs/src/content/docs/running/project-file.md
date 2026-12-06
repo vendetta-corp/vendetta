@@ -1,7 +1,6 @@
 ---
 title: "Project file"
 description: "A vendetta.toml at a project's root declares agents that always run, or run on demand, and schedules for that project."
-editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/project-file.md"
 lastUpdated: 2026-12-04
 lead: false
 ---

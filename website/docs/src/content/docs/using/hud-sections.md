@@ -1,7 +1,6 @@
 ---
 title: "HUD sections"
 description: "A command section of the HUD shows what a program of yours prints."
-editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/hud-sections.md"
 lastUpdated: 2026-11-16
 lead: false
 ---

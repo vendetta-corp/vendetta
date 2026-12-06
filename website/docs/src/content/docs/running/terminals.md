@@ -1,7 +1,6 @@
 ---
 title: "Terminals"
 description: "Vendetta works in three setups, with any supported terminal and multiplexer."
-editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/terminals.md"
 lastUpdated: 2026-12-03
 lead: false
 ---
@@ -86,7 +85,7 @@ See [tmux setup](/start/install/#tmux-setup) for recommended terminal settings.
 
 With `tab_labels`, a window holding agents is titled after them, with their provider and
 state icons. Show the label in your theme's window format, as
-[integrations/tmux-tabs.conf](https://github.com/vendetta-sh/vendetta/blob/main/integrations/tmux-tabs.conf) does.
+`integrations/tmux-tabs.conf` does.
 
 ## Program status
 
@@ -217,7 +216,7 @@ On Linux the keys need Hyprland with its Lua config (`hl.bind`), as in 0.57. On 
 desktop, or while no Hyprland runs, `vendetta notify status` shows the plugin as
 `unavailable` and the worker's log says why; the keys are bound once Hyprland starts.
 
-On macOS the [Vendetta app](https://github.com/vendetta-sh/vendetta/blob/main/plugins/dictation-macos/README.md) holds the keys as global
+On macOS the Vendetta app (`plugins/dictation-macos/README.md`) holds the keys as global
 hotkeys while it runs, and tells the plugin which app was in front as one was pressed. The
 chooser floats through Kitty's panel, so a key outside a terminal needs Kitty running.
 `platform = "macos"` or `"hyprland"` names the desktop; it is found on its own.
