@@ -692,6 +692,10 @@ uninstall() (
         rm -f -- "$bin/$entry"
     done <integrations/binaries.txt
     rm -f -- "$bin/vendetta-host-tmux" "$bin/vendetta-host-kitty" "$bin/vendetta"
+    # The `vt` shortcut, when it is the one install made.
+    if [[ -L "$bin/vt" && "$(readlink -- "$bin/vt")" == vendetta ]]; then
+        rm -f -- "$bin/vt"
+    fi
     # The release kit too, this script's folder when installed from one: bash has it open.
     rm -rf -- "${data:?}/web" "${data:?}/marketplace/vendetta" "${data:?}/kit"
     rm -f -- "$config/install.toml"
