@@ -1,4 +1,5 @@
 ---
+import { SOURCE_URL } from "../lib/site";
 import Text from "../layouts/Text.astro";
 import Logo from "../components/Logo.astro";
 import Media from "../components/Media.astro";
@@ -57,7 +58,7 @@ const films = ["tour", "tour-vertical", "hero", "hero-vertical"].map((slug) => g
         <tr><td>Licence</td><td>AGPL-3.0, with a commercial licence available</td></tr>
         <tr><td>Runs on</td><td>Linux and macOS</td></tr>
         <tr><td>Clients</td><td>Terminal, web, iPhone, Telegram, Discord</td></tr>
-        <tr><td>Source</td><td>Public repository coming soon</td></tr>
+        <tr><td>Source</td><td><a class="link" href={SOURCE_URL}>{SOURCE_URL.replace("https://", "")}</a></td></tr>
       </tbody>
     </table>
   </div>
