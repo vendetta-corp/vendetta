@@ -103,6 +103,21 @@ pub fn group_of(word: &str) -> Option<Group> {
         })
 }
 
+/// Whether `word` names the core or a plugin in it, which install and remove leave be.
+pub fn in_core(word: &str) -> bool {
+    let binary = format!("vendetta-{word}");
+    word == CORE
+        || groups()
+            .into_iter()
+            .filter(|group| group.name == CORE)
+            .any(|group| {
+                group
+                    .bins
+                    .iter()
+                    .any(|bin| bin.name == binary || bin.name == word)
+            })
+}
+
 /// The folder `vendetta` and its plugins are in.
 fn bin_folder() -> Result<PathBuf> {
     let exe = std::env::current_exe().context("Find this executable")?;
