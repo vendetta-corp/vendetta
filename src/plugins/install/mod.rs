@@ -10,6 +10,7 @@
 
 pub(crate) mod cli;
 pub(crate) mod config;
+pub(crate) mod first_party;
 pub(crate) mod index;
 pub(crate) mod manifest;
 pub(crate) mod page;
