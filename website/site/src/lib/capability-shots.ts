@@ -163,25 +163,37 @@ export const priority: [string, string[]][] = [
   ["Machines, plugins, and keys", ["Sandbox projects", "Fleet of workers", "VM sandboxes", "VM hosts", "Sandboxes on SSH hosts", "Install plugins", "Your own plugins", "Plugin pages and menu items", "Keyboard navigation", "Pair devices", "Settings", "Simple and Advanced", "Resources page"]],
 ];
 
-/** The short list the section opens on: groups of its own, each capability shown on the app named. */
-export const main: [string, string, [string, string][]][] = [
+/**
+ * The short list the section opens on: groups of its own, each capability shown on the app
+ * named, and for one whose engine you pick, what it can run on.
+ */
+export const main: [string, string, [string, string, string?][]][] = [
   ["Answer from anywhere", "Questions, approvals, and finished replies reach your phone, browser, or terminal.", [
-    ["Answer an agent's question", "ios"], ["Approve or deny a permission request", "web"], ["Voice mode", "ios"], ["Alerts", "ios"],
+    ["Answer an agent's question", "ios"], ["Approve or deny a permission request", "web"],
+    ["Voice notes", "ios", "Transcribed by a program of yours such as whisper.cpp, by ElevenLabs, or with your ChatGPT login"],
+    ["Voice mode", "ios", "Read aloud by a local voice such as Piper, or by ElevenLabs"],
+    ["Alerts", "ios", "Also to Telegram, Discord, ntfy, or desktop notifications"],
   ]],
   ["Every agent at a glance", "All your agents by project, and what each one is doing now.", [
-    ["See every agent by project", "tui"], ["Find agents that need you", "web"], ["Working line", "ios"], ["See the agent's terminal", "web"],
+    ["See every agent by project", "tui", "Claude Code, Codex, omp, OpenCode, and Gemini CLI, each through its own plugin"],
+    ["Find agents that need you", "web"], ["Working line", "ios"],
+    ["See the agent's terminal", "web", "Agents run in tmux or Kitty"],
   ]],
   ["Run a team", "Start agents, put managers over them, and schedule work for later.", [
     ["Start a new agent", "web"], ["See teams under their manager", "web"], ["Talk to the Master", "web"], ["Create and edit schedules", "web"],
   ]],
   ["Review their work", "Diffs and issues, and marks on the photos and videos agents send.", [
-    ["Comment on code", "web"], ["Issues and pull requests", "web"], ["Mark up an agent's photo", "ios"], ["Mark frames and segments of a video", "ios"],
+    ["Comment on code", "web"], ["Issues and pull requests", "web", "GitHub, GitLab, or Forgejo"],
+    ["Mark up an agent's photo", "ios"], ["Mark frames and segments of a video", "ios"],
   ]],
   ["Pages, apps, and plugins", "Pages agents make for you, apps from a marketplace, and plugins that add their own pages.", [
     ["Interactive pages in a chat", "web"], ["Browse the marketplace", "web"], ["Install plugins", "web"], ["Your own plugins", "web"],
   ]],
   ["Secrets, people, machines", "Approve each use of a password, share projects, run agents in sandboxes.", [
-    ["Approve a secret request", "web"], ["Share a project", "ios"], ["Sandbox projects", "web"], ["Fleet of workers", "web"],
+    ["Approve a secret request", "web", "Proton Pass, or another password manager through a plugin"],
+    ["Share a project", "ios"],
+    ["Sandbox projects", "web", "Docker, Podman, or a VM"],
+    ["Fleet of workers", "web"],
   ]],
 ];
 
