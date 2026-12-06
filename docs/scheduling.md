@@ -79,7 +79,7 @@ vendetta schedule disable --id review   # also: enable, remove
 - `--new` starts a fresh agent (Codex, omp, Claude Code, or OpenCode) in
   the Agents tab of `--tmux-session`.
 - `--project ID` instead of `--cwd` and `--tmux-session` runs in that project's checkout
-  on `--place` (`host` or a sandbox; its default place when you give none), in
+  on `--place` (`host`, a sandbox, or with a coordinator `WORKER` or `WORKER/SANDBOX`; its default place when you give none), in
   `--subdir`, under the project's name; `--host` names the SSH host its own sandbox is
   made on when a run makes it. Each run finds the checkout as it starts. With
   none there yet, the run clones one first, as a job, and waits up to four minutes; a
