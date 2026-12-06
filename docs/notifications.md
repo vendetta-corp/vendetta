@@ -1,13 +1,8 @@
 # Notifications
 
-The notification worker alerts you when an agent finishes a turn, asks a question,
-requests approval, or fails. Routine tool calls and idle sessions don't alert, nor
-do muted agents (`vendetta agent mute`): a muted team member's alerts go to its
-[manager](master.md#managers), whose replies to them alert you only when it flags
-one as needing you. A muted member waiting on approval alerts you too, here and in its chat,
-since only you can answer it. Their own
-`vendetta alert` and `vendetta timer` still sound. Alerts never send input or approve
-anything.
+The worker alerts you when an agent finishes a turn, asks a question, requests approval,
+or fails. Routine tool calls and idle sessions don't alert. Alerts never send input or
+approve anything.
 
 ```toml
 [notifications]
@@ -18,76 +13,131 @@ label = ""            # optional host name shown in each alert
 ```
 
 ```sh
-vendetta notify start   # detached; repeated starts are harmless
-vendetta notify status  # also says when an install replaced the binary it runs
-vendetta notify test    # send a test to every destination; needs the worker
+vendetta notify start   # the worker, detached; repeated starts are harmless
+vendetta notify status  # its plugins, and whether an install replaced its binary
+vendetta notify test    # a test to every destination
 vendetta notify stop
 vendetta notify run     # foreground, for a service manager
 ```
 
-With [`[plugins.hud]`](hud.md#desktop-hud) enabled, alerts go to its notifications
-card, at the bottom of its column, where each shows for a few seconds and the card
-keeps the recent ones; the worker keeps them in memory only, while the HUD or another
-plugin reads them. Without the HUD, turn on [desktop alerts](#desktop-alerts) or
-[ntfy](#ntfy).
+The worker applies a saved config by itself, plugins turned on or off included
+([Configuration](configuration.md)). `notify start` logs the worker and its plugins to
+`~/.local/state/vendetta/notifications/worker.log`; `notify run` logs to standard error,
+such as the systemd journal. To run it at login, see
+[Run at login](https://docs.vendetta.sh/running/run-at-login/).
 
-It applies a changed config by itself ([Configuration](configuration.md#configuration));
-restart it after changing credentials.
+When an install replaces the binary a running worker uses, `notify status`, the
+[overview](overview.md), and the apps say **Restart the worker** until you do.
 
-To run it at login on Linux, enable the user unit `install.sh` places, with your PATH
-for provider executables:
+Where alerts go:
+
+- **The apps**: a push to the iPhone app and to browsers with Push notifications on
+  ([apps](apps.md#notifications)), and a banner in an open app for another chat.
+- **Telegram and Discord**: the agent's topic or channel ([messaging](messaging.md)).
+- **The desktop**: the [HUD](hud.md#desktop-hud)'s notifications card, or
+  [desktop alerts](#desktop-alerts).
+- **ntfy**: a push to any phone ([ntfy](#ntfy)).
+
+## Muted agents
+
+A muted agent's chat stays current, but nothing it sends makes a sound: Telegram
+delivers silently, Discord suppresses notifications, and the apps send no push and leave
+it out of the app badge and the browser tab's count. A struck-through bell marks it.
+Its own `vendetta alert` and `vendetta timer` still sound, and so does an approval it
+waits on, since only you can answer one.
+
+Mute or unmute with **Mute** in a chat's menu, `/mute` and `/unmute` in messaging, **d**
+in the chooser, or `vendetta agent mute KEY` and `unmute`. Agents a manager starts begin
+muted: their finished turns, questions, and errors go to the manager, which tells you
+what matters ([Managers](master.md#managers)). A muted agent with no manager alerts
+nobody.
+
+## Quiet notes
+
+A note the worker writes in an agent's chat, such as "Reloaded to pick up new tools", is
+quiet: it shows in the chat, but sounds nothing, sends no push, and never counts as
+unread. Telegram and Discord send it silently.
+
+## Unread
+
+A chat counts unread replies until you open it, or mark it read: **Mark as Read** in its
+menu (a manager's whole team with it), a project's menu, **Alt+r** in the chooser, or
+**Shift+R** in the web client for every chat. Every device follows. The app badge, project
+dots, and the browser tab count every unmuted chat's unread replies. With exited agents
+hidden, a chat whose agent exited stays listed, and counted, until its replies are read,
+so a finished task's answer waits for you.
+
+## Alerts and timers
+
+Agents can sound an alert on your devices, now or up to a day ahead, or start a timer
+the apps count down (the `vendetta-alerts` skill teaches them):
 
 ```sh
-vendetta notify stop                  # if you started it by hand
-systemctl --user enable --now vendetta-notify.service
+vendetta alert "Back to work" --in 20m --sound chime   # or --at 14:30; ping, chime, bell, alarm
+vendetta timer 90s "Next set"
+vendetta alert --cancel ID
 ```
 
-Stop or restart it through `systemctl --user`, since `notify stop` alone would be
-restarted. On macOS, `install.sh` already runs it through launchd.
+An alert arrives in the agent's chat, or the Master's outside an agent. A script an agent
+starts detached alerts in that agent's chat when started with
+`VENDETTA_AGENT="$(vendetta agent key)"`. It plays even with notifications muted: live on
+a device in the foreground, and as a time-sensitive push on the others. One set ten
+seconds or more ahead shows in the chat as a countdown you can cancel. Outside its chat a
+banner tinted by its sound shows it for 8 seconds. Pending alerts live in the worker's
+memory; restarting it drops them. An agent in a sandbox can't sound one.
 
-`notify start` logs the worker and its plugins to
-`~/.local/state/vendetta/notifications/worker.log`; under a service manager,
-`notify run` logs to standard error, such as the systemd journal
-(`journalctl --user -u vendetta-notify`).
+## Live Activities
+
+On an iPhone with push set up ([The iPhone app](https://docs.vendetta.sh/running/iphone-app/)),
+the lock screen and Dynamic Island show a status activity: how many agents need you
+(else how many work), a row per busy project in its colour, the question or approval
+waiting longest (its text only with `preview` on), and how much of your plan's usage is
+left per window, in the attention colour under 20%. With nothing going on it says "All
+quiet". **Settings → Notifications → Live Activities** turns it off on that iPhone.
+
+An agent can show its own, such as a training's set and rest countdown, ranked above the
+status activity and ended with the agent. At most four show at once; tap one to open its
+chat.
+
+```sh
+vendetta live start "Push day" --subtitle "Bench press" --progress 3/5 --countdown 90s
+vendetta live update --status Rest --counter Sets=3
+vendetta live end
+```
 
 ## Desktop alerts
 
-The `desktop-alerts` plugin shows each alert as a desktop notification: `notify-send`
-and a notification daemon on Linux, Notification Center on macOS. They cover the HUD,
-so they are off until you add the table.
+The `desktop-alerts` plugin shows each alert as a desktop notification: `notify-send` and
+a notification daemon on Linux, Notification Center on macOS. They cover the HUD, so they
+are off until you add the table.
 
 ```toml
 [plugins.desktop-alerts]
 ```
 
 - Start the worker from your graphical session so `notify-send` reaches D-Bus.
-- Alerts carry the provider, the event, and your `label`, and the title and start of
-  the reply only when `[notifications]` enables them.
-- Each is tried three times, 3 s each, within its 60 s, and not replayed after
-  downtime. `vendetta notify test` fails when the notifier does.
+- Alerts carry the provider, the event, and your `label`; the title and start of the
+  reply only when `[notifications]` enables them.
+- Each is tried three times, 3 s each, within its 60 s, and not replayed after downtime.
 
 ## ntfy
 
-The `ntfy` plugin pushes each alert to an [ntfy](https://ntfy.sh) topic, for your phone.
+The `ntfy` plugin pushes each alert to an [ntfy](https://ntfy.sh) topic.
 
 ```toml
 [plugins.ntfy]
 url = "https://ntfy.example.com/my-protected-topic"
-token = { env = "VENDETTA_NTFY_TOKEN" } # or { command = ["pass", "show", "ntfy"] }; optional
+token = { env = "VENDETTA_NTFY_TOKEN" } # or { command = [...] }, { secret = "pass://…" }; optional
 app_links = false     # tapping opens the chat in the Vendetta app
 ```
 
-- Use a protected topic; an obscure name is not access control. The token is read
-  when the first alert goes out, and again a minute after a failed read.
-- Delivery needs only outbound HTTPS.
-- Self-hosted servers need `upstream-base-url: "https://ntfy.sh"` for timely
-  iPhone delivery
-  ([details](https://docs.ntfy.sh/config/#ios-instant-notifications)).
-- Alerts carry the provider, the event, and your `label`, and the title and start of
-  the reply only when `[notifications]` enables them. They never carry prompts or paths.
-- Delivery is best-effort: alerts expire after 60 s, are tried three times, and are
-  not replayed after downtime. A turn that ends while the worker restarts, within
-  five minutes, is told once it is back. `vendetta notify test` fails when ntfy does.
-- With [`[plugins.app]`](apps.md) configured, an alert waits until the
-  agent's chat shows what it announces, up to 12 s, so the push never beats the
-  message.
+- Use a protected topic; an obscure name is not access control. The token is read when
+  the first alert goes out, and again a minute after a failed read.
+- Self-hosted servers need `upstream-base-url: "https://ntfy.sh"` for timely iPhone
+  delivery ([details](https://docs.ntfy.sh/config/#ios-instant-notifications)).
+- Alerts carry the provider, the event, and your `label`; the title and start of the
+  reply only when `[notifications]` enables them; never prompts or paths.
+- Alerts expire after 60 s, are tried three times, and are not replayed after downtime. A
+  turn that ends while the worker restarts, within five minutes, is told once it is back.
+- With the [app plugin](apps.md) on, an alert waits until the agent's chat shows what it
+  announces, up to 12 s, so the push never beats the message.

@@ -51,22 +51,21 @@ channel_id = "345678901234567890" # #control
 token = { env = "VENDETTA_DISCORD_TOKEN" }
 ```
 
-### Restart the worker
+### Check it runs
 
-The worker reads credentials when it starts:
+Saving the table starts the plugin; it reads the token as it starts. Nothing needs a
+restart:
 
 ```sh
-vendetta notify stop && vendetta notify start
-vendetta notify status   # plugins: messaging=running
+vendetta notify status   # plugins: telegram=running, discord=running
 ```
-
-If a service manager runs your worker, restart it there instead.
 
 ### Start a conversation
 
 On Telegram, message a topic that has no agent yet. A picker opens:
 
-- choose a project, or type a project name or path;
+- choose **New chat** for a conversation in Chats, a project, or type a project name
+  or path;
 - choose a provider, and for omp or Claude a profile, then press **Start**;
 - once the agent is found, choose whether your first message becomes its prompt.
 
@@ -130,10 +129,7 @@ conversation and delivers the message.
 
 Input is refused while the agent has an open question or approval, is in an unknown
 state, or was replaced by a new process. A refused message is never replayed later;
-send it again.
-
-When Vendetta can't tell whether a prompt, launch, stop, or deletion happened, it
-never repeats it. The conversation pauses, and on Telegram the operation is retired
-after 15 minutes with a notice asking you to check the agent's terminal.
+send it again. When Vendetta can't tell whether something happened, it never repeats
+it.
 
 Everything else is in [Telegram and Discord](/using/messaging/).

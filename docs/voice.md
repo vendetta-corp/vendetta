@@ -111,27 +111,14 @@ effort = "low"        # minimal | low | medium | high
 ## Voice calls
 
 A voice call is a spoken conversation, in the iPhone app or the web client, about one
-agent's work. The voice on the other end knows what the agent has been doing: its recent
-prompts and replies, its plan, its progress, and any open question. Ask why it did
-something, what is left, or what it would do next, and decide together. It answers from
-that picture only and reads no files.
+agent's work. The voice knows the agent's recent prompts and replies, its plan, its
+progress, and any open question, and answers from that only; it reads no files. It sends
+the agent work only when you ask or agree, and never gives an approval. How a call goes:
+[Voice mode and calls](https://docs.vendetta.sh/using/voice-mode/#voice-calls).
 
-- It sends the agent work only when you ask, or when you agree to what it proposed ("Shall
-  I send that?"). What it sends shows in the chat as a message labelled **Voice**.
-- While the agent works, it tells you how it is going every 45 seconds or so when there is
-  news. It speaks up when the agent finishes or asks something, and reads a whole reply
-  when you ask for it.
-- Talk over it and it stops at once; the agent keeps working.
-- Say "stop it" to stop the agent's turn. It answers the agent's question when you tell it
-  what to answer. Approvals are never given by voice: it says one is waiting on screen.
-- Say another agent's name, or "Master", to talk about that one, or pick it under
-  **Talk To**. Open another chat and the call stays on as a small bar that leads back.
-- **Mute** stops it hearing you; it still speaks. **End**, the close button, or dragging the
-  panel down ends the call. Ask it to hang up and it says goodbye and ends it.
-
-Once calls are set up, voice mode in the apps starts a call instead of sending
-[voice notes](apps.md). Only the admin's devices get calls, one at a time; a new
-one ends the last. A call lasts up to `max_minutes`. A dropped connection ends it.
+Once calls are set up, voice mode on the admin's devices starts a call instead of sending
+voice notes. Only the admin's devices get calls, one at a time; a new one ends the last.
+A call lasts up to `max_minutes`, and a dropped connection ends it.
 
 ### Set it up
 
@@ -205,8 +192,8 @@ is also on the clipboard. The `dictation` plugin records
 the microphone, transcribes through the speech plugin's [transcription](#transcription),
 and submits through the worker with the same input checks as messaging; a desktop
 frontend copies and pastes. Vendetta ships a Hyprland frontend, and
-[a macOS app](../plugins/dictation-macos/README.md) that transcribes on the Mac and
-always pastes.
+a macOS menu-bar app (`plugins/dictation-macos`) that transcribes on the Mac and always
+pastes.
 
 A recording can run for half an hour (`max_seconds`). Past a few minutes it is
 transcribed in parts, each ending at a pause, while you keep talking, so the text

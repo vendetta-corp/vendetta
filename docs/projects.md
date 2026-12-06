@@ -30,7 +30,7 @@ On one host, agents run in your terminals, as you. Add more places as you need t
 | Place | What it is | What it needs | Set it up |
 |---|---|---|---|
 | This host (`host`) | Your own checkouts, your logins | Nothing | |
-| A sandbox | A container for one project, on a private clone | Docker or Podman here | [Sandboxes](sandboxes.md) |
+| A sandbox | A container or VM for one project, on a private clone | Docker, Podman, or the VM tools here (`vendetta sandbox runtimes`) | [Sandboxes](sandboxes.md) |
 | A sandbox on an SSH host | The same container on another host, which your worker drives over SSH | SSH and Docker or Podman there; no Vendetta | [On another host](sandboxes.md#on-another-host) |
 | Another worker | Another host that runs Vendetta and its own agents, linked to yours | Vendetta there, and a [coordinator](coordinator.md) | [Coordinator](coordinator.md#set-up-a-coordinator) |
 

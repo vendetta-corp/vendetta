@@ -9,8 +9,7 @@ its place by serving the same contract.
 
 ## Personal Hub
 
-[Personal Hub](https://git.example.com/gngeorgiev/personal-hub), a separate optional
-project, keeps personal tasks in an Obsidian vault. The `personal-hub` plugin watches the
+Personal Hub, a separate optional project, keeps personal tasks in an Obsidian vault. The `personal-hub` plugin watches the
 vault, and the Master receives reminders and clarification requests.
 
 ```toml
