@@ -52,6 +52,7 @@ Every command of the `vendetta` binary. This page is written from `vendetta 0.1.
 | [`vendetta live`](#vendetta-live) | Show a Live Activity on the owner's iPhone: what this agent is doing, with progress, a timer, and counters. One per agent |
 | [`vendetta coordinator`](#vendetta-coordinator) | A coordinator: what one owner's workers share, and the link between them |
 | [`vendetta install`](#vendetta-install) | Install a harness plugin's integration (`vendetta install ID`): its observer hooks, extension, or launcher |
+| [`vendetta uninstall`](#vendetta-uninstall) | Take a harness plugin's integration out again (`vendetta uninstall ID`): its hooks and extension; the provider's other hooks and settings stay |
 | [`vendetta release`](#vendetta-release) | Publish this install as a signed release, or show this worker's release key |
 | [`vendetta update`](#vendetta-update) | Install a release, or return to what the last one replaced |
 | [`vendetta api`](#vendetta-api) | The control socket's and app protocol's machine-readable schemas |
@@ -2509,6 +2510,19 @@ Install a harness plugin's integration (`vendetta install ID`): its observer hoo
 
 ```text
 vendetta install [OPTIONS] <ID>
+```
+
+```text
+Arguments:
+  <ID>  The harness, as its plugin `harness-ID` declares it
+```
+
+## `vendetta uninstall`
+
+Take a harness plugin's integration out again (`vendetta uninstall ID`): its hooks and extension; the provider's other hooks and settings stay
+
+```text
+vendetta uninstall [OPTIONS] <ID>
 ```
 
 ```text
