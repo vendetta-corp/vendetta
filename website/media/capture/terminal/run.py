@@ -608,6 +608,27 @@ def agent_question(cols=48, rows=25):
         w.close()
 
 
+def chooser_screen(slug, keys, alt, cols=118, rows=36):
+    """The chooser after `keys`: one of its screens, settled."""
+    w = W.World(relay=True)
+    try:
+        bring_up(w, (80, 39), ended=True, schedules=True)
+        w.open_chooser(cols, rows)
+        w.wait_for(lambda: 'atlas-api' in w.screen(), 'chooser did not render')
+        settle(w)
+        for key in keys:
+            w.key(key, pause=.8)
+        still(slug, w.settled_capture(quiet=1.2), cols, rows, alt)
+        w.close_chooser()
+    finally:
+        w.close()
+
+
+SCREENS = {
+    'chooser-help': (['?'], 'The chooser\'s key help: every key it takes, by where it works'),
+}
+
+
 ASSETS = {'still-chooser': still_chooser, 'still-chooser-full': lambda: still_chooser('still-chooser-full', 172, 46),
           'screen-terminal': screen_terminal,
           'screen-terminal-full': lambda: screen_terminal('screen-terminal-full', 140, 22),
@@ -616,7 +637,8 @@ ASSETS = {'still-chooser': still_chooser, 'still-chooser-full': lambda: still_ch
           'still-agent-terminal-phone': lambda: still_agent_terminal('still-agent-terminal-phone', 50, 30),
           'tab-labels-phone': lambda: tab_labels('tab-labels-phone', 54, 20, ('auth', 'rate'), 24, False, 24),
           'chooser-preview-phone': lambda: chooser_typing(),
-          'restore': restore, 'chooser-question': chooser_question, 'agent-question': agent_question}
+          'restore': restore, 'chooser-question': chooser_question, 'agent-question': agent_question,
+          **{slug: (lambda slug=slug: chooser_screen(slug, *SCREENS[slug])) for slug in SCREENS}}
 
 
 def main():

@@ -1,0 +1,10 @@
+{
+  "slug": "chooser-help",
+  "kind": "still",
+  "surface": "terminal",
+  "src": "/media/chooser-help.png",
+  "width": 2102,
+  "height": 1392,
+  "alt": "The chooser's key help: every key it takes, by where it works",
+  "frame": "terminal"
+}
