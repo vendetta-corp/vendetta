@@ -970,6 +970,12 @@ struct App {
     preview_area: Rect,
     /// The pane and size the preview last asked its host to fit, and when.
     preview_fit: Option<(TerminalRef, u16, u16, Instant)>,
+    /// The chooser's own viewport, which may show a window the preview sizes.
+    viewport: Option<String>,
+    /// The pane whose window the preview may hold sized while this viewport
+    /// shows it: put back as the preview leaves that window and as the chooser
+    /// closes ([`event_loop::Unfit`]).
+    held_fit: std::rc::Rc<std::cell::RefCell<Option<TerminalRef>>>,
     preview_pane: Option<TerminalRef>,
     /// The previewed sandbox agent's handle on the chooser's connection.
     /// A sandbox agent's screen, captured off this thread.
@@ -1387,6 +1393,8 @@ impl App {
             preview_scroll: Scroll::default(),
             preview_area: Rect::default(),
             preview_fit: None,
+            viewport: None,
+            held_fit: Default::default(),
             preview_pane: None,
             sandbox_screens: None,
             preview_time: Instant::now() - Duration::from_secs(10),
