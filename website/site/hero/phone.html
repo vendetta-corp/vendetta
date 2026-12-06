@@ -131,6 +131,9 @@ svg.wires g{transition:opacity .6s}
 .vm{position:absolute;left:30px;width:310px;padding:10px 16px;border:2px solid var(--rule-2);border-radius:12px;opacity:0;transform:translateX(18px);background:var(--paper-2);z-index:4}
 .tag{margin-left:auto;font:15px Mono,monospace;color:var(--ready);border:1.5px solid color-mix(in oklab,var(--ready) 45%,transparent);border-radius:6px;padding:0 6px}
 #sb.hit{border-color:var(--ink)}
+#m-out{border-color:var(--alarm);box-shadow:none}#m-out::before{background:var(--alarm);box-shadow:none}#m-out.go{animation-duration:1.4s,1.4s}
+.sbno{position:absolute;white-space:nowrap;color:var(--alarm);opacity:0;transition:opacity .3s;z-index:7}.deny12 .sbno{opacity:1}
+.relay7 #coord{animation:sfire 1.4s ease-out}
 #sb{position:absolute;left:390px;top:1000px;width:300px;padding:10px 16px;border:2.5px dashed var(--ink-2);border-radius:12px;opacity:0;transform:translateY(-14px);z-index:4}
 #sb b{font-weight:500;font-size:22px;display:flex;align-items:center;gap:10px}#sb span{display:block;font-size:17px;color:var(--muted);margin-top:2px}#sb .vrow{font:18px Mono,monospace;color:var(--ink-2)}
 .s12 #sb{opacity:1;transform:none}.s14 #sb{border-color:var(--ink)}
@@ -242,6 +245,10 @@ svg.wires g{transition:opacity .6s}
   <div class="msg" id="m-team" style="offset-path:path('M450 452V500H360V619V712H535V790')">Team: ship Apple Pay</div>
   <div class="msg" id="m-tool" style="offset-path:path('M535 1000V975H360V735H150')">search_issues</div>
   <div class="msg" id="m-res" style="offset-path:path('M150 735H360V975H535V1000')">12 issues</div>
+  <div class="msg" id="m-ask" style="offset-path:path('M535 790V712H368V640H352V712H185V800')">Lead → reconnect fix: retry cap?</div>
+  <div class="msg" id="m-in" style="offset-path:path('M560 790V1010')">Lead → rate limiting</div>
+  <div class="msg" id="m-out" style="offset-path:path('M620 1075V1006')">message out</div>
+  <div class="sbno" style="left:440px;top:962px;font-size:18px">✕ can't message out</div>
   <div class="msg" id="m2" style="offset-path:path('M100 380V500H360V619V712H535V800')">Use dark shots</div>
 
   <div class="vm" id="vm2" data-tip="vm"><b><span class="d" style="background:var(--live)"></span>VM<span class="tag">provisioned</span></b><span>worker · full Linux</span><div class="vrow"><i class="lg x" data-tip="agent-codex"></i>load tests</div></div>
@@ -269,12 +276,12 @@ const scenes = [
   { name: "Machines", ms: 3400, text: "Add your laptop. Each machine runs Claude and Codex with its own logins." },
   { name: "Coordinator", ms: 3800, text: "A coordinator runs your machines and shares your Claude and git credentials." },
   { name: "Routing", ms: 6300, text: "Each request goes to the right agent on the right machine." },
-  { name: "Teams", ms: 6700, text: "Ask for a team. A manager agent splits the work and reports back." },
+  { name: "Teams", ms: 10000, text: "Ask for a team. A manager splits the work, asks other agents through the coordinator, and reports back." },
   { name: "Passwords", ms: 9400, text: "An agent asks for a password. You approve on your phone; it goes to that one command." },
   { name: "Schedules", ms: 7700, text: "Schedules start agents on time. Tasks go to the agent you pick." },
   { name: "Changes", ms: 11600, text: "Review an agent's changes, mark a line, and the note goes back to it." },
   { name: "Provisioning", ms: 3400, text: "Make new workers as VMs or micro VMs. Each joins the coordinator." },
-  { name: "Sandboxes", ms: 3400, text: "A sandbox walls a project off in a container, a VM or a micro VM, with its own agents." },
+  { name: "Sandboxes", ms: 8200, text: "A sandbox walls a project off in a container, VM or micro VM. You can message in; it can't message out." },
   { name: "Tools", ms: 7600, text: "MCP tools reach sandboxes through one gateway, and run on your machine." },
   { name: "Sharing", ms: 3800, text: "Share a sandbox project, and pick what each person gets." },
 ];
@@ -352,11 +359,12 @@ function go(i) {
     at(1400, () => m2.classList.add("go")); at(4850, () => document.getElementById("r-shots").classList.add("hit"));
   }
   const G = id => document.getElementById(id).classList.add("go"), C = c => stage.classList.add(c), U = c => stage.classList.remove(c);
-  if (i === 7) { at(100, () => G("m-team")); at(3800, () => C("team7")); at(4200, () => document.getElementById("r-lead").classList.add("hit")); at(4700, () => C("pay7")); at(5200, () => C("ui7")); }
+  if (i === 7) { at(100, () => G("m-team")); at(3800, () => C("team7")); at(4200, () => document.getElementById("r-lead").classList.add("hit")); at(4700, () => C("pay7")); at(5200, () => C("ui7")); at(5700, () => G("m-ask")); at(7200, () => C("relay7")); at(9100, () => document.getElementById("r-auth").classList.add("hit")); }
   if (i === 8) { at(100, () => G("m-secret")); at(3000, () => C("zs")); at(7000, () => U("zs")); at(7100, () => G("m-key")); at(8400, () => document.getElementById("r-notes").classList.add("hit")); }
   if (i === 9) { at(1500, () => C("fire9")); at(1900, () => document.getElementById("r-sched").classList.add("hit")); at(2600, () => G("m-task")); at(6100, () => C("task9")); }
   if (i === 10) { C("rdy10"); at(200, () => G("m-diff")); at(3100, () => C("zd")); at(7100, () => U("zd")); at(7200, () => G("m-mark")); at(10650, () => { U("rdy10"); document.getElementById("r-auth").classList.add("hit"); }); }
   if (i === 13) { at(400, () => G("m-tool")); at(3650, () => C("hit13")); at(3900, () => G("m-res")); at(7150, () => document.getElementById("sb").classList.add("hit")); }
+  if (i === 12) { at(700, () => G("m-in")); at(4050, () => document.getElementById("sb").classList.add("hit")); at(4500, () => G("m-out")); at(5600, () => C("deny12")); }
   if (i < scenes.length - 1) at(scenes[i].ms, () => go(i + 1));
   else at(scenes[i].ms, () => { ticks[i].className = "done"; });
   speedUp();
