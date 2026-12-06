@@ -5,7 +5,7 @@ import Sharing from "../components/Sharing.astro";
 import Tiles from "../components/Tiles.astro";
 import Close from "../components/Close.astro";
 import HeroMap from "../components/HeroMap.astro";
-import Capabilities from "../components/Capabilities.astro";
+import CapsVariants from "../components/CapsVariants.astro";
 import Arrow from "../components/Arrow.astro";
 import { hasMedia } from "../lib/media";
 import { TESTFLIGHT_URL, docs } from "../lib/site";
@@ -58,7 +58,7 @@ const latest = releases.slice(0, 3);
     </div>
     <div class="col wide hero-caps rise" style="--i:3">
       <p class="small muted caps-lede">What it does, and on which app</p>
-      <Capabilities />
+      <CapsVariants />
     </div>
     <div class="col works">
       <p class="small muted" id="works">Works with the agents you already run</p>

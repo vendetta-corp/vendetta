@@ -1,0 +1,131 @@
+---
+// The capability list's variants, side by side for picking one: ?caps=a|b|c|d, and a
+// switcher in the corner. Remove the losers once one is chosen.
+import Capabilities from "./Capabilities.astro";
+import CapsGroups from "./CapsGroups.astro";
+import CapsApps from "./CapsApps.astro";
+import CapsGrid from "./CapsGrid.astro";
+const variants = [
+  ["a", "Tabs and table"],
+  ["b", "Group tiles"],
+  ["c", "By app"],
+  ["d", "Coverage grid"],
+];
+---
+<div class="cv" data-variant="a"><Capabilities /></div>
+<div class="cv" data-variant="b" hidden><CapsGroups /></div>
+<div class="cv" data-variant="c" hidden><CapsApps /></div>
+<div class="cv" data-variant="d" hidden><CapsGrid /></div>
+<nav class="cv-switch" aria-label="Variant">
+  {variants.map(([k, name]) => <button type="button" data-k={k} title={name}>{k.toUpperCase()}<span>{name}</span></button>)}
+</nav>
+
+<script>
+  // Which variant shows, kept in the address. The switcher sits on <body>: the hero's
+  // animated column would hold a fixed element in place.
+  document.body.append(document.querySelector(".cv-switch")!);
+  const show = (k: string) => {
+    document.querySelectorAll<HTMLElement>(".cv").forEach((v) => (v.hidden = v.dataset.variant !== k));
+    document.querySelectorAll<HTMLElement>(".cv-switch button").forEach((b) => b.classList.toggle("on", b.dataset.k === k));
+    const u = new URL(location.href);
+    u.searchParams.set("caps", k);
+    history.replaceState(null, "", u);
+  };
+  show(new URLSearchParams(location.search).get("caps") ?? "a");
+  document.querySelectorAll<HTMLElement>(".cv-switch button").forEach((b) => b.addEventListener("click", () => show(b.dataset.k!)));
+
+  // Variants B to D: hovering (or tapping) a trigger opens its panel under the row.
+  for (const root of document.querySelectorAll<HTMLElement>("[data-menu]")) {
+    const triggers = [...root.querySelectorAll<HTMLElement>("[data-open]")];
+    const panels = [...root.querySelectorAll<HTMLElement>("[data-panel]")];
+    const drop = root.querySelector<HTMLElement>(".m-drop")!;
+    const fine = matchMedia("(hover: hover) and (pointer: fine)").matches;
+    let open = -1, hover: number | undefined, leave: number | undefined;
+    const pick = (i: number) => {
+      open = i;
+      triggers.forEach((t) => t.setAttribute("aria-expanded", String(+t.dataset.open! === i)));
+      panels.forEach((p) => (p.hidden = +p.dataset.panel! !== i));
+      drop.hidden = i < 0;
+      if (i >= 0) drop.scrollTop = 0;
+    };
+    triggers.forEach((t) => {
+      const i = +t.dataset.open!;
+      t.addEventListener("click", () => pick(open === i && !fine ? -1 : i));
+      t.addEventListener("mouseenter", () => { clearTimeout(hover); hover = window.setTimeout(() => pick(i), open < 0 ? 60 : 140); });
+      t.addEventListener("mouseleave", () => clearTimeout(hover));
+    });
+    if (fine) {
+      root.addEventListener("mouseleave", () => (leave = window.setTimeout(() => pick(-1), 350)));
+      root.addEventListener("mouseenter", () => clearTimeout(leave));
+    }
+    document.addEventListener("keydown", (e) => e.key === "Escape" && pick(-1));
+    document.addEventListener("click", (e) => { if (!root.contains(e.target as Node)) pick(-1); });
+  }
+</script>
+
+<style is:global>
+  [data-menu] {
+    position: relative;
+    z-index: 20;
+    text-align: left;
+  }
+  [data-menu] .m-drop {
+    position: absolute;
+    top: calc(100% + 10px);
+    left: 0;
+    right: 0;
+    max-height: min(70vh, 640px);
+    overflow: auto;
+    overscroll-behavior: contain;
+    background: var(--color-paper);
+    border: 1px solid var(--color-rule-2);
+    border-radius: var(--radius-card);
+    box-shadow: 0 24px 60px -12px rgb(0 0 0 / 0.35);
+  }
+  [data-menu] .m-drop[hidden] {
+    display: none;
+  }
+  [data-menu] .lede {
+    margin: 0;
+    padding: 14px 16px 6px;
+    font-size: var(--s-small);
+    color: var(--color-muted);
+  }
+  .cv-switch {
+    position: fixed;
+    right: 16px;
+    bottom: 16px;
+    z-index: 1000;
+    display: flex;
+    gap: 4px;
+    padding: 4px;
+    border-radius: 999px;
+    background: var(--color-ink);
+    box-shadow: 0 10px 30px rgb(0 0 0 / 0.3);
+  }
+  .cv-switch button {
+    border: 0;
+    border-radius: 999px;
+    min-width: 40px;
+    height: 36px;
+    padding: 0 12px;
+    background: none;
+    color: var(--color-paper);
+    font: inherit;
+    font-size: var(--s-small);
+    cursor: pointer;
+  }
+  .cv-switch button span {
+    margin-left: 6px;
+    opacity: 0.7;
+  }
+  .cv-switch button.on {
+    background: var(--color-paper);
+    color: var(--color-ink);
+  }
+  @media (max-width: 760px) {
+    .cv-switch button span {
+      display: none;
+    }
+  }
+</style>
