@@ -26,7 +26,7 @@ Each area's file holds its rules, file notes, and tests: read it before editing 
 | `crates/chat-router`: routing, checkpoints, the `Transport` trait | `crates/chat-router/AGENTS.md` |
 | `plugins/telegram` | `plugins/telegram/AGENTS.md` and `crates/chat-router/AGENTS.md` |
 | `plugins/discord` | `plugins/discord/AGENTS.md` and `crates/chat-router/AGENTS.md` |
-| `plugins/app` (the app transport, media, marks), `web/`, `ios/` | `docs/dev/apps.md` (beside it: `web-impact.md` e2e map, `apps-ios-checks.md`, `apps-command.md`) and `crates/chat-router/AGENTS.md` |
+| `plugins/app` (the app transport, media, marks), `web/`, `ios/` | `docs/dev/apps.md` (beside it: `web-impact.md` e2e map, `apps-ios-checks.md`, `apps-command.md`, `apps-ios-build.md`) and `crates/chat-router/AGENTS.md` |
 | `plugins/harness-claude` (the Mod in its `integrations/`), native bridges (`src/agents/native.rs`, `crates/harness/src/native.rs`) | `plugins/harness-claude/AGENTS.md` |
 | terminals and keys: `crates/terminal`, `crates/tmux`, `src/terminals/`, `plugins/terminal-*`, `plugins/shortcuts` | `crates/terminal/AGENTS.md` |
 | `plugins/hud`, `crates/hyprland-ui` | `plugins/hud/AGENTS.md` |
