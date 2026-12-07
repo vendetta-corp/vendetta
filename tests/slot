@@ -69,6 +69,10 @@ export CARGO_INCREMENTAL=${CARGO_INCREMENTAL:-0}
 if [ -z "${RUSTC_WRAPPER:-}" ]; then
   sc=$(command -v sccache || { [ -x "$HOME/.cargo/bin/sccache" ] && echo "$HOME/.cargo/bin/sccache"; })
   [ -n "$sc" ] && export RUSTC_WRAPPER=$sc SCCACHE_CACHE_SIZE=${SCCACHE_CACHE_SIZE:-40G}
+  # Its server is shared by every checkout, so it is started here without a check's marks:
+  # one a check's cargo started carries that check's VENDETTA_TEST_RUN, and run.py stops it
+  # with the check, failing every other build compiling through it.
+  [ -n "$sc" ] && env -u VENDETTA_TEST_RUN -u VENDETTA_TEST_OWNER "$sc" --start-server >/dev/null 2>&1
 fi
 dir=${VENDETTA_SLOT_LOCKS:-${XDG_RUNTIME_DIR:-/tmp}/vendetta-slots}
 mkdir -p "$dir"
