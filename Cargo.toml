@@ -93,10 +93,16 @@ vendetta-harness = { path = "crates/harness", features = ["conformance"] }
 vendetta-tmux = { path = "crates/tmux" }
 tempfile.workspace = true
 
+# Debug builds and tests keep file:line backtraces and no more: full debug info makes every
+# object and binary several times larger, which is most of what a build writes to disk.
+[profile.dev]
+debug = "line-tables-only"
+
 # Dependencies are built optimized in debug builds and tests: hashing, encoding, and parsing
 # megabytes of fixtures take seconds unoptimized; they rebuild rarely, and sccache keeps them.
 [profile.dev.package."*"]
 opt-level = 2
+debug = false
 
 # The harness socket carries answers of a hundred megabytes of images, serialized by generic
 # serde code compiled into this crate: unoptimized, one took longer than its call's deadline.
@@ -113,7 +119,6 @@ lto = "thin"
 inherits = "release"
 lto = false
 strip = false
-incremental = true
 codegen-units = 256
 
 # The kit's WebAssembly for the web client: small over fast.

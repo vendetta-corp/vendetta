@@ -62,10 +62,17 @@ case ":$PATH:" in *":$shim:"*) ;; *) export PATH=$shim:$PATH ;; esac
 quarter=$(( VENDETTA_CORES / 4 > 0 ? VENDETTA_CORES / 4 : 1 ))
 export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-$quarter}
 export NEXTEST_TEST_THREADS=${NEXTEST_TEST_THREADS:-$(( quarter * 2 ))}
+# No incremental compilation: its cache is rewritten on every build, gigabytes a checkout, and
+# sccache cannot keep crates compiled with it. Set CARGO_INCREMENTAL=1 to use it anyway.
+export CARGO_INCREMENTAL=${CARGO_INCREMENTAL:-0}
 # cargo shares compiled dependencies between checkouts through sccache when it is installed.
 if [ -z "${RUSTC_WRAPPER:-}" ]; then
   sc=$(command -v sccache || { [ -x "$HOME/.cargo/bin/sccache" ] && echo "$HOME/.cargo/bin/sccache"; })
   [ -n "$sc" ] && export RUSTC_WRAPPER=$sc SCCACHE_CACHE_SIZE=${SCCACHE_CACHE_SIZE:-40G}
+  # Its server is shared by every checkout, so it is started here without a check's marks:
+  # one a check's cargo started carries that check's VENDETTA_TEST_RUN, and run.py stops it
+  # with the check, failing every other build compiling through it.
+  [ -n "$sc" ] && env -u VENDETTA_TEST_RUN -u VENDETTA_TEST_OWNER "$sc" --start-server >/dev/null 2>&1
 fi
 dir=${VENDETTA_SLOT_LOCKS:-${XDG_RUNTIME_DIR:-/tmp}/vendetta-slots}
 mkdir -p "$dir"
