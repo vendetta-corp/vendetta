@@ -62,6 +62,9 @@ case ":$PATH:" in *":$shim:"*) ;; *) export PATH=$shim:$PATH ;; esac
 quarter=$(( VENDETTA_CORES / 4 > 0 ? VENDETTA_CORES / 4 : 1 ))
 export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-$quarter}
 export NEXTEST_TEST_THREADS=${NEXTEST_TEST_THREADS:-$(( quarter * 2 ))}
+# No incremental compilation: its cache is rewritten on every build, gigabytes a checkout, and
+# sccache cannot keep crates compiled with it. Set CARGO_INCREMENTAL=1 to use it anyway.
+export CARGO_INCREMENTAL=${CARGO_INCREMENTAL:-0}
 # cargo shares compiled dependencies between checkouts through sccache when it is installed.
 if [ -z "${RUSTC_WRAPPER:-}" ]; then
   sc=$(command -v sccache || { [ -x "$HOME/.cargo/bin/sccache" ] && echo "$HOME/.cargo/bin/sccache"; })
