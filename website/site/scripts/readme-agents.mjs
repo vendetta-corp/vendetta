@@ -1,12 +1,12 @@
-// Writes the README's row of supported agents, docs/images/readme/agents-{dark,light}.svg: the
-// homepage's agents strip (src/components/AgentsStrip.astro) as a picture, its marks from
-// src/lib/agent-marks.ts and its colors from shared/product-tokens.css. Run it after either
+// Writes the icons of the README's table of supported agents, docs/images/readme/agents/ID-{dark,light}.svg:
+// the tiles of the homepage's agents strip (src/components/AgentsStrip.astro), their marks from
+// src/lib/agent-marks.ts and their colors from shared/product-tokens.css. Run it after either
 // changes: node scripts/readme-agents.mjs
 import fs from "node:fs";
 import path from "node:path";
 import { marks } from "../src/lib/agent-marks.ts";
 
-const out = path.resolve("../../docs/images/readme");
+const out = path.resolve("../../docs/images/readme/agents");
 
 // oklch(L C H) to #rrggbb, as the tokens give them.
 function hex(l, c, h) {
@@ -41,17 +41,13 @@ function mix(a, b, t) {
 }
 
 const agents = [
-  { id: "claude", name: "Claude Code", via: "Mod", tint: marks.claude.color },
-  { id: "codex", name: "Codex", via: "Hooks" },
-  { id: "omp", name: "omp", via: "Extension", tint: "#9362f4" },
-  { id: "opencode", name: "OpenCode", via: "Plugin" },
-  { id: "gemini", name: "Gemini CLI", via: "Hooks", tint: "#9177c7" },
-  { id: "own", name: "Your agent", via: "Write a plugin" },
+  { id: "claude", name: "Claude Code", tint: marks.claude.color },
+  { id: "codex", name: "Codex" },
+  { id: "omp", name: "omp", tint: "#9362f4" },
+  { id: "opencode", name: "OpenCode" },
+  { id: "gemini", name: "Gemini CLI", tint: "#9177c7" },
+  { id: "own", name: "Your agent" },
 ];
-
-const W = 160, H = 64, GAP = 8, PAD = 1;
-const width = agents.length * W + (agents.length - 1) * GAP + PAD * 2;
-const font = `font-family="IBM Plex Sans, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif"`;
 
 function gradient(id, stops) {
   return `<linearGradient id="${id}" x1="0" y1="0" x2="1" y2="1">${stops
@@ -78,27 +74,18 @@ function mark(a, t, x, y) {
   return tile + glyph;
 }
 
-function svg(name) {
+// One tile, 36 square, on the page's own background.
+function svg(a, name) {
   const t = themes[name];
-  const cards = agents.map((a, i) => {
-    const x = PAD + i * (W + GAP), y = PAD;
-    const own = a.id === "own";
-    return `<g>
-  <rect x="${x + 0.5}" y="${y + 0.5}" width="${W - 1}" height="${H - 1}" rx="8" fill="${own ? "none" : t.card}" stroke="${own ? t.rule2 : t.rule}"${own ? ' stroke-dasharray="4 3"' : ""}/>
-  ${mark(a, t, x + 12, y + 14)}
-  <text x="${x + 60}" y="${y + 29}" fill="${t.ink}" font-size="15" font-weight="500" ${font}>${a.name}</text>
-  <text x="${x + 60}" y="${y + 48}" fill="${t.muted}" font-size="13" ${font}>${a.via}</text>
-</g>`;
-  }).join("\n");
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${H + PAD * 2}" viewBox="0 0 ${width} ${H + PAD * 2}" role="img" aria-label="Works with Claude Code, Codex, omp, OpenCode, Gemini CLI, and your own agent through a plugin">
-<defs>${gradient("gemini", marks.gemini.gradient)}${gradient("omp", marks.omp.gradient)}</defs>
-${cards}
+  const defs = { gemini: gradient("gemini", marks.gemini.gradient), omp: gradient("omp", marks.omp.gradient) }[a.id] ?? "";
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" role="img" aria-label="${a.name}">
+${defs ? `<defs>${defs}</defs>\n` : ""}${mark(a, t, 0, 0)}
 </svg>
 `;
 }
 
 fs.mkdirSync(out, { recursive: true });
-for (const name of Object.keys(themes)) {
-  fs.writeFileSync(path.join(out, `agents-${name}.svg`), svg(name));
+for (const a of agents) {
+  for (const name of Object.keys(themes)) fs.writeFileSync(path.join(out, `${a.id}-${name}.svg`), svg(a, name));
 }
-console.log(`readme-agents: wrote ${Object.keys(themes).map((n) => `agents-${n}.svg`).join(", ")}`);
+console.log(`readme-agents: wrote ${agents.length * 2} icons in docs/images/readme/agents`);

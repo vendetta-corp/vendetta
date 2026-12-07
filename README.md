@@ -61,16 +61,17 @@ Each feature, with screenshots: [vendetta.sh](https://vendetta.sh/#features).
 
 ## Works with
 
-<a href="https://docs.vendetta.sh/running/requirements/">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/agents-dark.svg">
-    <img alt="Claude Code through its Mod, Codex through hooks, omp through its extension, OpenCode through its plugin, Gemini CLI through hooks, and your own agent through a plugin you write" src="docs/images/readme/agents-light.svg" width="100%">
-  </picture>
-</a>
+<table>
+  <tr><th></th><th align="left">Agent</th><th align="left">Connects through</th></tr>
+  <tr><td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/agents/claude-dark.svg"><img alt="" src="docs/images/readme/agents/claude-light.svg" width="28" height="28"></picture></td><td>Claude Code</td><td>Its Mod</td></tr>
+  <tr><td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/agents/codex-dark.svg"><img alt="" src="docs/images/readme/agents/codex-light.svg" width="28" height="28"></picture></td><td>Codex</td><td>Hooks</td></tr>
+  <tr><td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/agents/omp-dark.svg"><img alt="" src="docs/images/readme/agents/omp-light.svg" width="28" height="28"></picture></td><td>omp</td><td>Its extension</td></tr>
+  <tr><td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/agents/opencode-dark.svg"><img alt="" src="docs/images/readme/agents/opencode-light.svg" width="28" height="28"></picture></td><td>OpenCode</td><td>Its plugin</td></tr>
+  <tr><td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/agents/gemini-dark.svg"><img alt="" src="docs/images/readme/agents/gemini-light.svg" width="28" height="28"></picture></td><td>Gemini CLI</td><td>Hooks</td></tr>
+  <tr><td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/agents/own-dark.svg"><img alt="" src="docs/images/readme/agents/own-light.svg" width="28" height="28"></picture></td><td>Your agent</td><td><a href="https://docs.vendetta.sh/building/plugin-reference/#writing-a-harness">A plugin you write</a></td></tr>
+</table>
 
 Versions and what each one supports: [requirements](https://docs.vendetta.sh/running/requirements/).
-Another agent program is one more plugin:
-[writing a harness](https://docs.vendetta.sh/building/plugin-reference/#writing-a-harness).
 
 ## Install
 
