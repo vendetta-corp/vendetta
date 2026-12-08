@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CHECK = ROOT / 'scripts/dev-hooks/check.py'
 PRE_COMMIT = ROOT / '.githooks/pre-commit'
 ENV = {key: value for key, value in os.environ.items() if key != 'VENDETTA_IN_SLICE'}
+ENV['VENDETTA_SCRUB_RULES'] = '/nonexistent/vendetta-scrub-rules'
 
 
 def run(action, stdin, *args, env=ENV):
@@ -101,10 +102,8 @@ def main():
 
         # The pre-commit hook checks staged Rust only.
         if shutil.which('rustfmt'):
-            hooks = repo / 'hooks'
-            hooks.mkdir()
-            shutil.copy(PRE_COMMIT, hooks / 'pre-commit')
-            git(repo, 'config', 'core.hooksPath', str(hooks))
+            # This checkout's hooks, as the owner's main checkout runs them; stand-in scrub rules.
+            git(repo, 'config', 'core.hooksPath', str(PRE_COMMIT.parent))
             (repo / 'clean.rs').write_text('fn main(){let x=1;}\n')
             git(repo, 'add', 'clean.rs')
             refused_commit = subprocess.run(['git', '-C', str(repo), '-c', 'user.name=T', '-c',

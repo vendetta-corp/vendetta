@@ -261,8 +261,8 @@ the project's agents on a private clone of it. It runs on this host or on an SSH
 them, keeps the projects, schedules, and teams they share, and updates them together. Agents
 keep running on their own workers when it is down.
 
-**Sandbox project.** A project whose agents run in its sandbox. Inside, Claude Code runs without asking for
-approvals, and the sandbox is the boundary. Sandboxes run Claude Code only, and a sandbox project has no Master inside it.
+**Sandbox project.** A project whose agents run in its sandbox. Inside, Claude Code and omp run without asking for
+approvals, and the sandbox is the boundary. Sandboxes run Claude Code and omp only, and a sandbox project has no Master inside it.
 
 **Share.** Giving another person on the same host a whole sandbox project. They prompt,
 answer, and start agents in it; stopping, deleting, and renaming its agents stay

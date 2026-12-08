@@ -184,7 +184,7 @@ that pauses agents and a message that resumes them · `vendetta config check`.
 | "View terminal" in the apps is a snapshot with Refresh, while the agents' skill says the owner can watch it live | Check which is true before any copy says "live terminal on your phone" |
 | The usage strip shows in the apps only, not in the terminal overview | Copy and clips show it in the apps |
 | The web client has push but no manifest and no offline shell | Don't call it installable |
-| Sandboxes run Claude only, and have no Master | Say so on /friends and /families, since their agents run in sandboxes |
+| Sandboxes run Claude and omp only, and have no Master | Say so on /friends and /families, since their agents run in sandboxes |
 | macOS: omp and OpenCode report no state there | The provider table gets a platform note |
 | There is no diagnostic command for a broken install | Worth adding before launch; issue templates need it |
 | On macOS dictation always pastes and never submits to an agent | The dictation card says so |
