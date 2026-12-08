@@ -8,6 +8,7 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File},
+    io::Read,
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
 };
@@ -156,7 +157,10 @@ fn read_private_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Opti
             && meta.len() <= 1024 * 1024,
         "Invalid private launch snapshot"
     );
-    Ok(Some(serde_json::from_reader(file)?))
+    // Read whole: `from_reader` on a bare file reads a byte per call.
+    let mut raw = Vec::with_capacity(meta.len() as usize);
+    file.take(1024 * 1024 + 1).read_to_end(&mut raw)?;
+    Ok(Some(serde_json::from_slice(&raw)?))
 }
 
 fn process_launch_path(server: &str, pid: u32, start: &str) -> Result<PathBuf> {
