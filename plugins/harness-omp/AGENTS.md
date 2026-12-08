@@ -36,7 +36,10 @@ These rules are the owner's: change them only when asked, and add new ones here,
   over omp's own stored login; the proxy drops it and adds the real token. Its usage meter
   (owner, #310) is a `usage` provider for `anthropic`: omp's own Claude usage reader with the
   placeholder and a fetch that lets out `GET /api/oauth/usage` on the socket alone, so it
-  shows the shared login's usage and never sends omp's own. Without the
+  shows the shared login's usage and never sends omp's own. omp refreshes an expiring
+  stored login before its usage fetch, so the provider's `supports`, which omp asks while
+  it builds each poll, puts the placeholder in the request (#312): no refresh, one read
+  for all stored accounts, reported as one account. Without the
   extension the base URL resolves nowhere. With no shared login nothing changes.
 - Native questions need omp 18.1.14+, and permission dialogs a release with
   `tool_approval_requested`. Only the owner makes approval decisions.

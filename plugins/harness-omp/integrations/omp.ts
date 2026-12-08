@@ -190,7 +190,12 @@ export function claudeFetch(original: typeof fetch, socket: string): typeof fetc
 // and a fetch that lets out `GET /api/oauth/usage` alone, on the socket, where
 // the proxy adds the login; anything else it asks (profile, saved resets, the
 // canonical host) is refused here, so the meter shows the shared login's usage.
+// omp asks `supports` of each stored login's request as it builds the poll, then
+// refreshes an expiring one before fetching; `supports` puts the placeholder in
+// the request's place, so the poll holds no refresh token and refreshes nothing,
+// and every stored account shares one cached read, reported as one account.
 export const claudeUsagePath = "/api/oauth/usage";
+export const claudeUsageAccount = "vendetta-shared-login";
 type Usage = NonNullable<ProviderConfig["usage"]>;
 const builtinClaudeUsage = async (): Promise<Usage | undefined> =>
   (await import("@oh-my-pi/pi-ai") as { claudeUsageProvider?: Usage }).claudeUsageProvider;
@@ -213,14 +218,19 @@ export function claudeUsage(routed: typeof fetch, builtin = builtinClaudeUsage):
   void loaded.then(value => { reader = value; });
   return {
     id: "anthropic",
-    supports: params => params.provider === "anthropic",
+    supports: params => {
+      if (params.provider !== "anthropic") return false;
+      Object.assign(params, { baseUrl: claudeOrigin, credential: { type: "oauth", accessToken: claudePlaceholder } });
+      return true;
+    },
     async fetchUsage(params, ctx) {
       const own = await loaded;
       if (!own || params.provider !== "anthropic") return null;
-      return own.fetchUsage(
+      const report = await own.fetchUsage(
         { ...params, baseUrl: claudeOrigin, credential: { type: "oauth", accessToken: claudePlaceholder } },
         { ...ctx, fetch: claudeUsageFetch(routed) },
       );
+      return report && { ...report, metadata: { ...report.metadata, accountId: claudeUsageAccount } };
     },
     parseRateLimitHeaders: (headers, now, context) => reader?.parseRateLimitHeaders?.(headers, now, context) ?? null,
   };
