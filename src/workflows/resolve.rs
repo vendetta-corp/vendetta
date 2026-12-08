@@ -477,7 +477,11 @@ pub(crate) fn named_role(
 /// The projects some enabled workflow names or skips: only theirs can
 /// differ from what every project reads.
 pub(crate) fn scoped_projects() -> std::collections::BTreeSet<String> {
-    loaded()
+    scoped(&loaded())
+}
+
+fn scoped(loaded: &[Loaded]) -> std::collections::BTreeSet<String> {
+    loaded
         .iter()
         .filter(|loaded| loaded.configured.enabled())
         .flat_map(|loaded| {
@@ -648,5 +652,43 @@ mod tests {
         assert!(text.contains("## two\n\nB."), "{text}");
         assert!(text.contains("ask your managers"), "{text}");
         assert!(compose(&applied, &[], &[Role::Agent]).is_empty());
+    }
+
+    #[test]
+    fn only_projects_a_workflow_names_or_skips_can_differ() {
+        let set = [
+            loaded(
+                "shop-only",
+                Configured {
+                    projects: Some(vec!["shop".into()]),
+                    ..Default::default()
+                },
+                &[],
+                Team::default(),
+            ),
+            loaded(
+                "not-web",
+                Configured {
+                    skip_projects: vec!["web".into()],
+                    ..Default::default()
+                },
+                &[],
+                Team::default(),
+            ),
+            loaded(
+                "off",
+                Configured {
+                    enabled: Some(false),
+                    projects: Some(vec!["old".into()]),
+                    ..Default::default()
+                },
+                &[],
+                Team::default(),
+            ),
+        ];
+        assert_eq!(
+            scoped(&set).into_iter().collect::<Vec<_>>(),
+            ["shop", "web"]
+        );
     }
 }

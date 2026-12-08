@@ -1,7 +1,7 @@
 // What agents run on: the model and effort pickers a new agent and a manager's
 // team share, and the dialog that changes what a manager's agents run with.
 import { useEffect, useRef, useState } from "react";
-import { type Choice, type LaunchProvider, defaultLabel, modelProblem, sameChoice, suggests, teamChoice } from "../kit/launch";
+import { type Choice, type LaunchOptions, type LaunchProvider, defaultLabel, modelProblem, projectTeam, sameChoice, suggests, teamChoice } from "../kit/launch";
 import { providerName } from "../kit/usage";
 import type * as Wire from "../kit/wire";
 import { displayName } from "../kit/chatState";
@@ -117,17 +117,18 @@ export function ChoicePicker({
   );
 }
 
-/** Where Default comes from for a manager's team: the workflows' team settings, else the provider's own. */
-export function teamDefaults(provider: LaunchProvider) {
+/** Where Default comes from for a manager's team in `project`: its workflows' team settings, else the provider's own. */
+export function teamDefaults(provider: LaunchProvider, options?: LaunchOptions, project?: string) {
+  const team = projectTeam(options, provider, project);
   return {
-    model: provider.team.model,
-    effort: provider.team.effort,
-    title: provider.team.model || provider.team.effort ? "Your workflows’ team settings" : `${providerName(provider.provider)}’s own default`,
+    model: team.model,
+    effort: team.effort,
+    title: team.model || team.effort ? "Your workflows’ team settings" : `${providerName(provider.provider)}’s own default`,
   };
 }
 
 /** One provider's line in the team dialog: its pickers, set on each pick or a typed model's Enter. */
-function TeamProvider({ topic, provider, saved, onSaved }: { topic: string; provider: LaunchProvider; saved: Choice; onSaved: (choices: Record<string, Wire.LaunchChoice>) => void }) {
+function TeamProvider({ topic, provider, defaults, saved, onSaved }: { topic: string; provider: LaunchProvider; defaults: ReturnType<typeof teamDefaults>; saved: Choice; onSaved: (choices: Record<string, Wire.LaunchChoice>) => void }) {
   /** What the owner picked or is typing, until the server's reply replaces it. */
   const [draft, setDraft] = useState<Choice>();
   const [saving, setSaving] = useState(false);
@@ -178,7 +179,7 @@ function TeamProvider({ topic, provider, saved, onSaved }: { topic: string; prov
           choice={choice}
           names={{ model: `${name} model`, effort: `${name} effort` }}
           shown={{ model: "Model", effort: "Effort" }}
-          defaults={teamDefaults(provider)}
+          defaults={defaults}
           disabled={saving}
           onChange={(next, how) => (how === "pick" ? void save(next) : setDraft(next))}
           onModelEnter={() => choice.model.trim() && void save(choice)}
@@ -206,6 +207,11 @@ function TeamProvider({ topic, provider, saved, onSaved }: { topic: string; prov
 export function TeamChoicesDialog({ topic, onClose }: { topic: string; onClose: () => void }) {
   const name = useApp((s) => displayName(s.state, topic));
   const options = useApp((s) => s.launchOptions);
+  // Its project's workflows decide Default.
+  const project = useApp((s) => {
+    const group = s.state.topics[topic]?.group;
+    return group ? s.state.groups[group]?.name : undefined;
+  });
   const online = useApp((s) => s.link.kind === "online");
   const [choices, setChoices] = useState<Record<string, Wire.LaunchChoice>>();
   const [error, setError] = useState<string>();
@@ -243,7 +249,7 @@ export function TeamChoicesDialog({ topic, onClose }: { topic: string; onClose: 
       ) : !options.providers.length ? (
         <Empty title="No providers">The server lists no provider to launch.</Empty>
       ) : (
-        options.providers.map((provider) => <TeamProvider key={provider.provider} topic={topic} provider={provider} saved={teamChoice(choices, provider.provider)} onSaved={setChoices} />)
+        options.providers.map((provider) => <TeamProvider key={provider.provider} topic={topic} provider={provider} defaults={teamDefaults(provider, options, project)} saved={teamChoice(choices, provider.provider)} onSaved={setChoices} />)
       )}
     </Dialog>
   );

@@ -797,19 +797,21 @@ struct NewAgentSheet: View {
     /// each unset showing the config's.
     @ViewBuilder
     private var teamChoices: some View {
-        if let choices = model.launchOptions?.choices(for: provider) {
+        if let options = model.launchOptions, let choices = options.choices(for: provider) {
+            // The project's workflows decide Default.
+            let team = options.team(choices, in: chosen ?? project)
             let layout = typeSize.isAccessibilitySize
                 ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
             layout {
                 ModelChoice(
-                    title: "Team model", id: "new-agent-team-model", choices: choices, fallback: choices.team.model,
+                    title: "Team model", id: "new-agent-team-model", choices: choices, fallback: team.model,
                     model: $teamPick.model
                 ) {
                     typeModel(teamPick.model, of: choices, team: true)
                 }
                 if !choices.efforts.isEmpty {
                     EffortChoice(
-                        title: "Team effort", id: "new-agent-team-effort", choices: choices, fallback: choices.team.effort,
+                        title: "Team effort", id: "new-agent-team-effort", choices: choices, fallback: team.effort,
                         effort: $teamPick.effort)
                 }
             }
@@ -1149,8 +1151,12 @@ struct TeamChoicesSheet: View {
         NavigationStack {
             List {
                 if editor.saved != nil, let options = model.launchOptions {
+                    // Its project's workflows decide Default.
+                    let project = model.state.topics[topic]?.group.flatMap { model.state.groups[$0]?.name }
                     ForEach(options.providers, id: \.provider) { choices in
-                        provider(choices, last: choices.provider == options.providers.last?.provider, manager: name)
+                        provider(
+                            choices, team: options.team(choices, in: project),
+                            last: choices.provider == options.providers.last?.provider, manager: name)
                     }
                 } else if let failure {
                     ContentUnavailableView(
@@ -1196,7 +1202,7 @@ struct TeamChoicesSheet: View {
     }
 
     /// One provider's model and effort, side by side; the last says what they are for.
-    private func provider(_ choices: LaunchChoices, last: Bool, manager: String) -> some View {
+    private func provider(_ choices: LaunchChoices, team: WireLaunchChoice, last: Bool, manager: String) -> some View {
         let name = choices.provider
         let shown = editor.shown(name)
         let layout = typeSize.isAccessibilitySize
@@ -1204,7 +1210,7 @@ struct TeamChoicesSheet: View {
         return Section {
             layout {
                 ModelChoice(
-                    title: "Model", id: "team-model-\(name)", choices: choices, fallback: choices.team.model,
+                    title: "Model", id: "team-model-\(name)", choices: choices, fallback: team.model,
                     model: Binding { editor.shown(name).model } set: { change(name, LaunchPick(model: $0, effort: editor.shown(name).effort)) }
                 ) {
                     typedModel = shown.model.flatMap { choices.suggests($0) ? nil : $0 } ?? ""
@@ -1213,7 +1219,7 @@ struct TeamChoicesSheet: View {
                 }
                 if !choices.efforts.isEmpty {
                     EffortChoice(
-                        title: "Effort", id: "team-effort-\(name)", choices: choices, fallback: choices.team.effort,
+                        title: "Effort", id: "team-effort-\(name)", choices: choices, fallback: team.effort,
                         effort: Binding { editor.shown(name).effort } set: { change(name, LaunchPick(model: editor.shown(name).model, effort: $0)) })
                 }
             }

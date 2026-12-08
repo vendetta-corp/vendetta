@@ -370,18 +370,29 @@ public struct LaunchOptions: Equatable, Sendable {
     public var providers: [LaunchChoices]
     /// How long an ephemeral conversation stays idle before it goes.
     public var ephemeralAfterMs: Int64
+    /// Per project, by provider, the team model and effort its workflows set
+    /// where they differ from each provider's `team`.
+    public var projectTeams: [String: [String: WireLaunchChoice]]
 
-    public init(defaultProvider: String, providers: [LaunchChoices], ephemeralAfterMs: Int64 = 30 * 60_000) {
+    public init(defaultProvider: String, providers: [LaunchChoices], ephemeralAfterMs: Int64 = 30 * 60_000, projectTeams: [String: [String: WireLaunchChoice]] = [:]) {
         self.defaultProvider = defaultProvider
         self.providers = providers
         self.ephemeralAfterMs = ephemeralAfterMs
+        self.projectTeams = projectTeams
     }
 
     public init?(_ value: JSON, harnesses: [WireHarness] = []) {
         guard let wire = try? value.decode(WireLaunchOptions.self) else { return nil }
         let providers = wire.providers.map { LaunchChoices(provider: $0.provider, models: $0.models, team: $0.team) }
-        self.init(defaultProvider: wire.default_provider, providers: providers, ephemeralAfterMs: wire.ephemeral_after_ms)
+        self.init(defaultProvider: wire.default_provider, providers: providers, ephemeralAfterMs: wire.ephemeral_after_ms,
+                  projectTeams: wire.project_teams ?? [:])
         self = with(harnesses: harnesses)
+    }
+
+    /// What a manager's agents of `choices`' provider run on in `project`
+    /// when its team chose nothing: that project's workflows' team settings.
+    public func team(_ choices: LaunchChoices, in project: String?) -> WireLaunchChoice {
+        project.flatMap { projectTeams[$0]?[choices.provider] } ?? choices.team
     }
 
     /// Each provider's choices as `harnesses` now say.

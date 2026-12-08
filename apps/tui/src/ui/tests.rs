@@ -1154,7 +1154,11 @@ fn the_team_choice_key_opens_on_a_manager_only() {
     );
     // The footer offers it on a manager.
     assert!(offered(rendered(&mut app, 220, 40)));
-    app.team_dialog = Some(crate::launch_ui::TeamDialog::new(manager.key, manager.name));
+    app.team_dialog = Some(crate::launch_ui::TeamDialog::new(
+        manager.key,
+        manager.name,
+        manager.project,
+    ));
     let screen = rendered(&mut app, 120, 30);
     assert!(screen.contains("Team model & effort"), "{screen}");
     assert!(screen.contains("Manager"), "{screen}");

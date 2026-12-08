@@ -391,7 +391,8 @@ extension AppModel {
                 return (nil, true)
             }
             Haptics.success()
-            let fallback = launchOptions?.choices(for: provider)?.team
+            let project = state.topics[topic]?.group.flatMap { state.groups[$0]?.name }
+            let fallback = launchOptions.flatMap { options in options.choices(for: provider).map { options.team($0, in: project) } }
             toast = Toast(text: "\(state.displayName(topic))'s \(name) agents run on \(choices.summary(provider, fallback: fallback))")
             return (choices, false)
         case .failed(let message):
