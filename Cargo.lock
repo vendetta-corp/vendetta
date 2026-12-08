@@ -4478,15 +4478,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "vendetta-harness-gemini"
-version = "0.1.0"
-dependencies = [
- "serde_json",
- "vendetta-harness",
- "vendetta-protocol",
-]
-
-[[package]]
 name = "vendetta-harness-omp"
 version = "0.1.0"
 dependencies = [

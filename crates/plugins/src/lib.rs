@@ -382,7 +382,7 @@ const SHIPPED: [(&str, Manifest); 34] = [
     ("harness-omp", HARNESS),
     ("harness-claude", HARNESS),
     ("harness-opencode", HARNESS),
-    ("harness-gemini", HARNESS),
+    ("harness-agy", HARNESS),
 ];
 
 /// The manifest of a plugin Vendetta ships.
@@ -577,7 +577,7 @@ fn serves(plugins: &Plugins, name: &str) -> bool {
 
 /// Whether a shipped harness without a table has its program to serve: the
 /// harness's own executable (`claude` for `harness-claude`) on `PATH`. One
-/// with none, such as Gemini where it is not installed, does not run, so no
+/// with none, such as Antigravity where it is not installed, does not run, so no
 /// process waits with nothing to do; a table runs it whatever `PATH` holds.
 /// The check is made as the plugins start and at each config reload.
 fn has_program(name: &str) -> bool {
@@ -1475,13 +1475,13 @@ mod tests {
                 "harness-omp",
                 "harness-claude",
                 "harness-opencode",
-                "harness-gemini"
+                "harness-agy"
             ]
         );
-        let gemini = configured(&config, "harness-gemini").unwrap();
-        assert!(gemini.manifest("harness-gemini").harness);
-        assert!(gemini.argv("harness-gemini").unwrap()[0].ends_with("vendetta-harness-gemini"));
-        let config = load("[plugins.harness-gemini]\nenabled = false\n").unwrap();
+        let agy = configured(&config, "harness-agy").unwrap();
+        assert!(agy.manifest("harness-agy").harness);
+        assert!(agy.argv("harness-agy").unwrap()[0].ends_with("vendetta-harness-agy"));
+        let config = load("[plugins.harness-agy]\nenabled = false\n").unwrap();
         assert_eq!(
             enabled(&config, true),
             [
@@ -1491,7 +1491,7 @@ mod tests {
                 "harness-opencode"
             ]
         );
-        assert!(!configured(&config, "harness-gemini").unwrap().enabled);
+        assert!(!configured(&config, "harness-agy").unwrap().enabled);
         assert!(configured(&config, "app").is_none());
     }
 
@@ -1521,10 +1521,10 @@ mod tests {
         // any plugin Vendetta does not ship.
         assert_eq!(
             enabled(
-                "[plugins.harness-gemini]\ncommand = ['gemini-harness']\n[plugins.app]\n\
+                "[plugins.harness-agy]\ncommand = ['agy-harness']\n[plugins.app]\n\
                  [plugins.pager]\ncommand = ['pager']\n"
             ),
-            ["harness-gemini", "pager"]
+            ["harness-agy", "pager"]
         );
     }
 
@@ -1571,22 +1571,22 @@ mod tests {
         TEST_PATH.set(Some(bin.path().into()));
         assert!(has_program("harness-claude"));
         assert!(!has_program("harness-codex"));
-        assert!(!has_program("harness-gemini"));
-        // Its launcher alone is no gemini.
-        let launcher = bin.path().join("vendetta-gemini");
+        assert!(!has_program("harness-agy"));
+        // Its launcher alone is no agy.
+        let launcher = bin.path().join("vendetta-agy");
         std::fs::write(&launcher, "#!/bin/sh\n").unwrap();
         std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(!has_program("harness-gemini"));
+        assert!(!has_program("harness-agy"));
         assert!(has_program("dashboard"));
         // A table runs it whatever PATH holds.
-        let config = load("[plugins.harness-gemini]\n").unwrap();
+        let config = load("[plugins.harness-agy]\n").unwrap();
         let named = |config: &Plugins| -> Vec<String> {
             enabled_where(config, |_| true)
                 .filter(|(name, _)| serves(config, name))
                 .map(|(name, _)| name.clone())
                 .collect()
         };
-        assert_eq!(named(&config), ["harness-gemini", "harness-claude"]);
+        assert_eq!(named(&config), ["harness-agy", "harness-claude"]);
         assert_eq!(named(&load("").unwrap()), ["harness-claude"]);
     }
 
