@@ -59,11 +59,14 @@ pub fn begin(payload: Value) -> Result<(u64, Receiver<Result<Value, String>>)> {
     Ok((call, answer))
 }
 
+/// What publishes an event to the worker's subscribers.
+type Publish = Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync>;
+
 /// What announces a call to the host's link: the worker's event hub.
-static ANNOUNCE: OnceLock<Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync>> = OnceLock::new();
+static ANNOUNCE: OnceLock<Publish> = OnceLock::new();
 
 /// How this worker announces the calls it holds; once per process.
-pub fn install(publish: Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync>) {
+pub fn install(publish: Publish) {
     let _ = ANNOUNCE.set(publish);
 }
 
