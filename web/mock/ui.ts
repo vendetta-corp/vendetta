@@ -13,7 +13,7 @@ import { connections, features, topics } from "./world";
 import { custom } from "./custom";
 import { diffAction, diffContributions, diffHooks, diffPage, diffRoute, resetDiff } from "./diff";
 import { forgesAction, forgesContributions, forgesPage, forgesRoute, resetForges } from "./forges";
-import { resetSecrets, secretsAct, secretsHooks, secretsPage, secretsRoute, settingsContributions } from "./secrets";
+import { backupsPage, resetSecrets, secretsAct, secretsHooks, secretsPage, secretsRoute, settingsContributions } from "./secrets";
 import { resetTools, toolsAct, toolsContributions, toolsHooks, toolsPage, toolsRoute } from "./tools";
 import { appsAction, appsContributions, appsPageOf, resetApps } from "./apps";
 import { resetResources, resourcesContributions, resourcesHooks, resourcesOverview, resourcesPage, resourcesRoute } from "./resources";
@@ -280,6 +280,7 @@ function builtPage(plugin: string, page: string) {
   if (plugin === "resources") return resourcesPage(page);
   // The worker's own Settings page (mock/secrets.ts).
   if (plugin === "vendetta" && page === "secrets") return secretsPage();
+  if (plugin === "backup" && page === "backups") return backupsPage();
   // The worker's MCP gateway pages (mock/tools.ts).
   if (plugin === "vendetta" && toolsPage(page)) return toolsPage(page);
   if (connections.owns(plugin)) return connections.page(plugin, page);
@@ -411,6 +412,10 @@ export function handleUi(ws: any, frame: J): boolean {
         const reply = (body: J) => out(ws, JSON.stringify({ type: "ui_action_result", request: frame.request, ...body }));
         if (typeof on?.action !== "string") return reply({ ok: false, message: "No such action" }), true;
         void Promise.resolve(connections.act(frame.plugin, frame.page, on.action, on.args ?? {}, frame.context ?? {})).then((body) => setTimeout(() => reply(body), 100));
+        return true;
+      }
+      if (frame.plugin === "backup") {
+        out(ws, JSON.stringify({ type: "ui_action_result", request: frame.request, ok: true, notice: "Saved" }));
         return true;
       }
       const known = frame.plugin === "notes" && frame.node === "note";
