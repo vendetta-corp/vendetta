@@ -321,9 +321,9 @@ vendetta agent answer KEY QUESTION_ID '[{"id": "0", "selected_options": ["Yes"]}
   folder you run it from; give `--cwd` to start it in a worktree.
 - Name an agent by the `process_key` or `conversation_key` from `list`. If a
   team command refuses a process key, use the conversation key.
-- An agent you `create` joins your team, muted, making you a manager if you were
-  not one: its finished turns, questions, and errors reach you, not the owner. See
-  *Managing a team*.
+- An agent you `create` joins your team, muted, from its start, making you a manager
+  if you were not one: its finished turns, questions, and errors reach you, not the
+  owner. `--in-team KEY` puts it in a sub-manager's team instead. See *Managing a team*.
 - `--place` starts it elsewhere: the project's sandbox, or, when your owner's hosts
   share a coordinator, another host (`--place desk`, `--place desk/SANDBOX`).
   `vendetta agent options` lists the places (`places`). There, `--cwd` is that

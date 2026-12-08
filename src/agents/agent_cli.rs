@@ -240,6 +240,11 @@ pub(crate) enum Command {
         /// manager, it starts a sub-manager in the caller's team, muted.
         #[arg(long)]
         manager: bool,
+        /// The manager whose team the new agent joins, muted, from its
+        /// start (default: the calling agent's). With --manager, a
+        /// sub-manager in that team.
+        #[arg(long = "in-team", value_name = "MANAGER", conflicts_with = "person")]
+        in_team: Option<String>,
         /// An agent for the new manager's team; repeat for more.
         #[arg(long = "member", requires = "manager")]
         members: Vec<String>,
@@ -677,6 +682,7 @@ fn run(client: &Client, command: Command) -> Result<Value> {
             effort,
             profile,
             manager,
+            in_team,
             members,
             task,
             team_model,
@@ -685,6 +691,9 @@ fn run(client: &Client, command: Command) -> Result<Value> {
             prompt,
             ephemeral,
         } => {
+            let in_team = in_team
+                .map(|manager| conversation(client, &manager))
+                .transpose()?;
             let prompt = match prompt.as_deref() {
                 Some("-") => Some(stdin()?),
                 prompt => prompt.map(str::to_owned),
@@ -729,6 +738,7 @@ fn run(client: &Client, command: Command) -> Result<Value> {
                     ("effort", json!(effort)),
                     ("session_profile", json!(profile)),
                     ("manager", json!(manager.then_some(true))),
+                    ("managed_by", json!(in_team)),
                     ("members", json!((!members.is_empty()).then_some(members))),
                     ("task", json!(task)),
                     ("prompt", json!(prompt)),

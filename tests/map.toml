@@ -408,6 +408,11 @@ paths = ["src/agents/teams.rs", "src/agents/overview.rs", "integrations/manager-
 before = ["itest"]
 
 [[test]]
+run = "python3 tests/team_create.py"
+paths = ["src/agents/joining.rs", "src/agents/teams.rs", "src/agents/mutes.rs", "src/control/methods/launch.rs", "src/people/sandboxes/route.rs", "src/worker/fleet.rs", "tests/team_create.py"]
+before = ["itest"]
+
+[[test]]
 run = "python3 tests/tmux_jump.py"
 paths = ["apps/tui/src/ui/switcher.rs", "apps/tui/src/ui/event_loop.rs", "apps/tui/src/ui/keys.rs", "crates/kit/src/switcher.rs", "tests/tmux_jump.py"]
 before = ["itest"]

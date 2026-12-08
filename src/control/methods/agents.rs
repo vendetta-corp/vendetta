@@ -642,7 +642,6 @@ fn wait_for_agent(control: &mut Control, _name: &str, arguments: Value) -> Resul
 /// process key in a team or muted follows its process to the conversation its
 /// provider since named, and one whose process ended unnamed leaves.
 fn place_in_teams(agents: &mut [Value]) {
-    let teams = crate::agents::teams::current();
     let named: Vec<(String, String)> = agents
         .iter()
         .filter_map(|agent| {
@@ -651,6 +650,8 @@ fn place_in_teams(agents: &mut [Value]) {
             (process != conversation).then(|| (process.to_owned(), conversation.to_owned()))
         })
         .collect();
+    crate::agents::joining::rename(&named);
+    let teams = crate::agents::teams::current();
     let stored = || {
         teams
             .managers
