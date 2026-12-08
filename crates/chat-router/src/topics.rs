@@ -739,13 +739,10 @@ impl Router {
         if !topic.session_known {
             older_key.clone_into(&mut topic.process_key);
         }
-        topic.final_reference = topic
-            .final_reference
-            .take()
-            .and_then(|reference| sandboxes::final_for_key(&reference, &older_key));
         topic.conversation_key = older_key;
         topic.deleted = true;
         topic.superseded = true;
+        topic.forget_delivery();
         topic.closed = true;
         topic.progress.clear();
         topic.running = None;

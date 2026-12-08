@@ -1011,15 +1011,29 @@ fn valid_destination(destination: &Destination) -> bool {
             .is_none_or(|group| destination.thread.is_some() && bounded(group, 256))
 }
 
+impl Topic {
+    /// A deleted topic is never routed again, and a conversation revived
+    /// later gets a new one: where its transcript was read to, and its last
+    /// delivered final, only weigh on every save of the state.
+    pub(crate) fn forget_delivery(&mut self) {
+        self.cursor = None;
+        self.final_reference = None;
+    }
+}
+
 impl State {
     /// The state as it loads: one topic out of step with its key never keeps
     /// the rest from loading. A delivered final's reference follows its
     /// topic's key, or is cleared when it names another conversation; records
     /// naming no topic of theirs go; and if the state still fails, the one
-    /// topic whose removal lets the rest load goes. Each is logged.
+    /// topic whose removal lets the rest load goes. Each is logged. A deleted
+    /// topic forgets its delivery ([`Topic::forget_delivery`]).
     pub(crate) fn repaired(mut self, transport: &dyn Transport) -> Result<Self> {
         let platform = self.platform.clone();
         for topic in &mut self.topics {
+            if topic.deleted && topic.pending.is_none() {
+                topic.forget_delivery();
+            }
             let Some(reference) = &topic.final_reference else {
                 continue;
             };

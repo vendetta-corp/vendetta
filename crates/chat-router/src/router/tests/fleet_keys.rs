@@ -128,10 +128,8 @@ fn of_two_topics_of_one_conversation_the_retired_one_loads_again_too() {
         .find(|topic| topic.deleted)
         .unwrap();
     assert_eq!(retired.conversation_key, on_b());
-    assert_eq!(
-        retired.final_reference.as_ref().unwrap().worker.as_deref(),
-        Some(B)
-    );
+    // Deleted, it keeps no final: no key it names can keep it from loading.
+    assert!(retired.final_reference.is_none() && retired.cursor.is_none());
     drop(router);
     let router = reopen(&directory, &harness);
     assert_eq!(live(&router).len(), 1);
