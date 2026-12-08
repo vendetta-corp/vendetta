@@ -632,8 +632,8 @@ pub(crate) fn options() -> Result<vendetta_protocol::rpc::agents::LaunchChoices>
                 provider: provider.to_string(),
                 models: harness.offered(provider),
                 team: TeamChoice {
-                    model: team.models.get(provider.as_str()).map(|o| o.value.clone()),
-                    effort: team.efforts.get(provider.as_str()).map(|o| o.value.clone()),
+                    model: team.models.get(provider).map(|o| o.value.clone()),
+                    effort: team.efforts.get(provider).map(|o| o.value.clone()),
                 },
             })
         })
