@@ -4,10 +4,12 @@ fixture agents that log their input.
 
 Checks: `agent_instructions` names a listed agent's roles (agent, manager,
 member) and its text, for the owner and for the agent itself through
-`vendetta workflow mine`; a harness with no system channel (Codex) gets its
-workflows once ahead of its first prompt, and a new manager ahead of its brief;
-one with a system channel (omp) gets none typed; a workflow's `max_members`
-and `sub_managers` refuse a manager's create.
+`vendetta workflow mine`; Codex, which takes them at launch, starts with them
+as `developer_instructions` and gets none typed, unless they are too long for
+a launch, when they go once ahead of its first prompt; one with a system
+channel (omp) gets none typed; a named role picks its harness and effort and
+adds its text to its base role's; a workflow's `max_members` and
+`sub_managers` refuse a manager's create.
 
 Usage, after cargo build --profile itest --locked: tests/workflow_delivery.py
 """
@@ -38,7 +40,16 @@ agent = "agent.md"
 [manager]
 max_members = 1
 sub_managers = false
+
+[roles.reviewer]
+base = "member"
+instructions = "reviewer.md"
+harness = "codex"
+codex = { effort = "high" }
 '''
+
+# Longer than a launch carries: a plain agent's text goes ahead of its prompt.
+PADDING = 'Keep each change small. ' * 400
 
 
 def main():
@@ -68,8 +79,9 @@ def main():
         rules = temp / 'rules'
         rules.mkdir()
         (rules / 'vendetta-workflow.toml').write_text(MANIFEST)
-        for role in ('manager', 'member', 'agent'):
+        for role in ('manager', 'member', 'reviewer'):
             (rules / f'{role}.md').write_text(f'{role.upper()} RULES\n')
+        (rules / 'agent.md').write_text(f'AGENT RULES\n{PADDING}\n')
         workdir = temp / 'work'
         workdir.mkdir()
         socket = str(temp / 'tmux.sock')
@@ -89,6 +101,20 @@ def main():
         def typed(pane):
             path = temp / f'input-{pane}'
             return path.read_bytes().decode(errors='replace') if path.exists() else ''
+
+        def cmdline(created):
+            # vendetta:process:v1/LEN:BOOT/LEN:PROVIDER/LEN:PID/LEN:START
+            rest, parts = created['process_key'].split(':v1', 1)[1], []
+            while rest:
+                length, rest = rest[1:].split(':', 1)
+                parts.append(rest[:int(length)])
+                rest = rest[int(length):]
+            return teams.argv(int(parts[2]))
+
+        def launched(created):
+            """The developer_instructions the agent's launch carried."""
+            return next((argument.split('=', 1)[1] for argument in cmdline(created)
+                         if argument.startswith('developer_instructions=')), '')
 
         def run_as(pid, *argv, code=0):
             (temp / f'run-{pid}').write_text(json.dumps([str(BINARY), *argv]))
@@ -123,13 +149,14 @@ def main():
                                  lambda: f'The first prompt was not typed: {typed(created["pane"])!r}', timeout=90)
                 assert first.count('AGENT RULES') == 1, first
                 assert first.index('AGENT RULES') < first.index('First task'), first
+                assert not launched(created), 'too long for a launch, yet carried'
                 omp = rpc.call('create_agent', {'provider': 'omp', 'cwd': str(workdir),
                                                 'project': 'work', 'prompt': 'Second task'}, timeout=90)
                 second = wait_for(lambda: 'Second task' in typed(omp['pane']) and typed(omp['pane']),
                                   'The omp prompt was not typed', timeout=90)
                 assert 'RULES' not in second, second
-                print('PASS a Codex agent gets its workflows once ahead of its first prompt; '
-                      'omp, with a system channel, gets none typed')
+                print('PASS a Codex agent whose workflows are too long for a launch gets them once '
+                      'ahead of its first prompt; omp, with a system channel, gets none typed')
 
                 manager = rpc.call('create_agent', {
                     'provider': 'codex', 'cwd': str(workdir), 'project': 'work', 'manager': True,
@@ -137,14 +164,33 @@ def main():
                 lead = manager['conversation_key']
                 brief = wait_for(lambda: 'Ship the release' in typed(manager['pane']) and typed(manager['pane']),
                                  lambda: f'The manager got no brief: {typed(manager["pane"])!r}', timeout=90)
-                assert brief.count('MANAGER RULES') == 1, brief
-                assert brief.index('MANAGER RULES') < brief.index('Ship the release'), brief
-                assert 'AGENT RULES' not in brief, brief
+                assert 'RULES' not in brief, brief
+                carried = launched(manager)
+                assert 'MANAGER RULES' in carried and 'AGENT RULES' not in carried, carried
                 assert rpc.call('agent_instructions', {'key': lead})['roles'] == ['manager']
                 member = rpc.call('agent_instructions', {'key': key})
                 assert member['roles'] == ['member'] and 'MEMBER RULES' in member['text'], member
-                print('PASS a new Codex manager gets its workflows once ahead of its brief; '
-                      'its member reads the member text')
+                print('PASS a new Codex manager starts with its workflows as developer_instructions, '
+                      'none typed ahead of its brief; its member reads the member text')
+
+                reviewer = rpc.call('create_agent', {'cwd': str(workdir), 'project': 'work',
+                                                     'role': 'reviewer', 'prompt': 'Review it'}, timeout=90)
+                assert reviewer['provider'] == 'codex', reviewer
+                review = wait_for(lambda: 'Review it' in typed(reviewer['pane']) and typed(reviewer['pane']),
+                                  'The reviewer got no prompt', timeout=90)
+                assert 'RULES' not in review, review
+                carried = launched(reviewer)
+                assert 'REVIEWER RULES' in carried and 'MEMBER RULES' in carried, carried
+                assert 'AGENT RULES' not in carried, carried
+                assert 'model_reasoning_effort="high"' in ' '.join(cmdline(reviewer)), cmdline(reviewer)
+                own = rpc.call('agent_instructions', {'key': reviewer['process_key']})
+                assert own['role'] == 'reviewer' and own['roles'] == ['member'], own
+                assert 'REVIEWER RULES' in own['text'], own
+                unknown = rpc.call('create_agent', {'cwd': str(workdir), 'project': 'work',
+                                                    'role': 'nobody'}, error=True)
+                assert 'declares the role nobody' in str(unknown), unknown
+                print('PASS a named role starts on its harness and effort and reads its text after '
+                      'its base role\'s; an unknown one is refused')
 
                 lead_pid = listed(lambda agent: agent['conversation_key'] == lead)['pid']
                 full = run_as(lead_pid, 'agent', 'create', '--provider', 'omp', '--project', 'work',

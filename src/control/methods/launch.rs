@@ -415,6 +415,30 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         !args.project.is_empty() && !args.project.chars().any(char::is_control),
         "Invalid project label"
     );
+    // A harness that takes the owner's workflows at launch starts with
+    // them, as the agent it will be: a manager, a member, or neither.
+    use vendetta_protocol::rpc::workflows::Role;
+    let new_roles = match (args.manager, manager.is_some()) {
+        (true, true) => vec![Role::Manager, Role::Member],
+        (true, false) => vec![Role::Manager],
+        (false, true) => vec![Role::Member],
+        (false, false) => vec![Role::Agent],
+    };
+    let carried = crate::workflows::launch::arguments(
+        provider,
+        &args.project,
+        &new_roles,
+        role.as_ref().map(|(name, _)| name.as_str()),
+    );
+    let named: Vec<&str> = named
+        .iter()
+        .copied()
+        .chain(
+            carried
+                .iter()
+                .flat_map(|(arguments, _)| arguments.iter().map(String::as_str)),
+        )
+        .collect();
     let destination = LaunchDestination::New {
         name: &args.project,
     };
@@ -499,6 +523,9 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
                 crate::agents::mutes::update(|mutes| crate::agents::mutes::set(mutes, key, true))
                     .is_ok();
         }
+    }
+    if let (Some((_, digest)), Ok(key)) = (&carried, &started) {
+        crate::workflows::launch::carried(key, digest);
     }
     // Its named role, before its first message reads it.
     let role_error = match (&role, &started) {
