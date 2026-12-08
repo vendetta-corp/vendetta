@@ -706,6 +706,7 @@ fn place_in_teams(agents: &mut [Value]) {
     let kept = crate::agents::kept::current();
     if !named.is_empty() {
         let _ = crate::agents::names::rename(&named);
+        crate::workflows::assigned::rename(&named);
     }
     // A session grant follows its process to the conversation it names.
     crate::secrets::worker().renamed(&named);

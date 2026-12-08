@@ -277,9 +277,8 @@ fn agent_instructions(control: &mut Control, name: &str, arguments: Value) -> Re
                 .with_context(|| format!("No listed agent {key}"))?
         }
     };
-    let roles = roles(control.master_project(), &entry);
+    let (roles, named, effective) = compose(control, &entry);
     let project = entry["project"].as_str().unwrap_or_default().to_owned();
-    let effective = resolve::effective(&project, &roles, &[]);
     let key = entry["conversation_key"]
         .as_str()
         .filter(|key| !key.is_empty())
@@ -290,10 +289,42 @@ fn agent_instructions(control: &mut Control, name: &str, arguments: Value) -> Re
         key,
         project,
         roles,
+        role: named,
         sections: effective.sections,
         text: effective.text,
         digest: effective.digest,
     })?)
+}
+
+/// What the listed agent `entry` reads: its roles, its named role, if it
+/// took one at its create, adding that role's base, and their text.
+fn compose(
+    control: &Control,
+    entry: &Value,
+) -> (
+    Vec<Role>,
+    Option<String>,
+    vendetta_protocol::rpc::workflows::Effective,
+) {
+    let mut roles = roles(control.master_project(), entry);
+    let project = entry["project"].as_str().unwrap_or_default();
+    let named = crate::workflows::assigned::of(
+        entry["conversation_key"].as_str().unwrap_or_default(),
+        entry["process_key"].as_str().unwrap_or_default(),
+    )
+    .filter(|_| roles != [Role::Master]);
+    if let Some(name) = &named
+        && let Some((_, role)) = resolve::named_role(project, name)
+    {
+        let base = role.base.unwrap_or(Role::Member);
+        if !roles.contains(&base) {
+            roles.retain(|role| *role != Role::Agent);
+            roles.push(base);
+            roles.sort_by_key(|role| Role::ALL.iter().position(|all| all == role));
+        }
+    }
+    let effective = resolve::effective(project, &roles, named.as_slice());
+    (roles, named, effective)
 }
 
 /// Refuses an agent's create its workflows' limits forbid: a sub-manager
@@ -349,9 +380,7 @@ pub(crate) fn preamble(control: &mut Control, id: &str) -> Option<String> {
     if crate::agents::harness::capabilities(provider).system_instructions {
         return None;
     }
-    let roles = roles(control.master_project(), &entry);
-    let project = entry["project"].as_str().unwrap_or_default();
-    let effective = resolve::effective(project, &roles, &[]);
+    let (_, _, effective) = compose(control, &entry);
     if effective.text.is_empty() {
         return None;
     }

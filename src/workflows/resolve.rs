@@ -460,6 +460,20 @@ pub(crate) fn team_settings(project: &str) -> Settings {
     settings(&applied(&loaded, project))
 }
 
+/// The named role `name` as the first workflow applying in `project` that
+/// has it declares it, with that workflow's name.
+pub(crate) fn named_role(
+    project: &str,
+    name: &str,
+) -> Option<(String, vendetta_protocol::rpc::workflows::NamedRole)> {
+    let loaded = loaded();
+    applied(&loaded, project).into_iter().find_map(|loaded| {
+        let workflow = loaded.workflow.as_ref().ok()?;
+        let role = workflow.manifest.roles.get(name)?;
+        Some((loaded.name.clone(), role.clone()))
+    })
+}
+
 /// The projects some enabled workflow names or skips: only theirs can
 /// differ from what every project reads.
 pub(crate) fn scoped_projects() -> std::collections::BTreeSet<String> {

@@ -455,6 +455,9 @@ pub struct Instructions {
     pub project: String,
     #[serde(default)]
     pub roles: Vec<Role>,
+    /// The named role it took at its create, whose text follows its roles'.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
     #[serde(default)]
     pub sections: Vec<Section>,
     #[serde(default)]
