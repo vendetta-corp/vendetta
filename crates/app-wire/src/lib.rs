@@ -3293,6 +3293,11 @@ pub struct LaunchOptions {
     /// How long an ephemeral conversation stays idle before it goes.
     pub ephemeral_after_ms: Millis,
     pub providers: Vec<LaunchProvider>,
+    /// Per project, the providers whose team model and effort there differ
+    /// from their `team`, as that project's workflows set them.
+    #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
+    pub project_teams:
+        std::collections::HashMap<String, std::collections::HashMap<String, LaunchChoice>>,
 }
 
 #[typeshare]

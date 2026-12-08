@@ -460,6 +460,24 @@ pub(crate) fn team_settings(project: &str) -> Settings {
     settings(&applied(&loaded, project))
 }
 
+/// The projects some enabled workflow names or skips: only theirs can
+/// differ from what every project reads.
+pub(crate) fn scoped_projects() -> std::collections::BTreeSet<String> {
+    loaded()
+        .iter()
+        .filter(|loaded| loaded.configured.enabled())
+        .flat_map(|loaded| {
+            let configured = &loaded.configured;
+            configured
+                .projects
+                .iter()
+                .flatten()
+                .chain(&configured.skip_projects)
+                .cloned()
+        })
+        .collect()
+}
+
 /// Every configured workflow as the apps and `vendetta workflow list` show it.
 pub(crate) fn entries() -> Vec<WorkflowEntry> {
     loaded().iter().map(Loaded::entry).collect()
