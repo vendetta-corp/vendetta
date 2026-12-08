@@ -242,6 +242,7 @@ mod tests {
             manager: false,
             managers: Vec::new(),
             team_working: false,
+            idle_member_ms: None,
             sandbox: None,
             worker: None,
             shared: None,
