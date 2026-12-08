@@ -159,12 +159,23 @@ a blocker, or a question. When no manager takes the prompt, or none runs, you ge
 alerts yourself.
 
 A manager that has not acted on a member's update (prompted, answered, renamed, released,
-or deleted it) gets one reminder later:
+or deleted it) gets one reminder later; `vendetta agent ack KEY` settles it without
+prompting the member. A member's turn that ends while its background work still runs
+waits for the member's next turn, which replaces it untold, and reaches its managers on
+its own only after `hold_background`. Members idle with nothing to do past `idle_after`
+are listed to their managers once per idle stretch, and the Overview marks them "Idle
+member, nothing to do".
 
 ```toml
 [teams]
-remind_after = "15m"   # "1h", "30s"; "off" or "0" never
+remind_after = "15m"      # "1h", "30s"; "off" or "0" never
+hold_background = "30m"   # "off": a turn with background work reaches managers at once
+idle_after = "2h"         # "off": idle members are never listed
 ```
+
+A manager that exits while its team still has members alerts you, naming how many; a
+muted sub-manager's exit tells its own managers the same. Resume it, or release or delete
+its members. Deleting a manager is refused while its team has members.
 
 A manager's reply to a team update is quiet: it shows in its chat but alerts you only
 when the manager flags it with `vendetta agent notify`. Replies to your own prompts

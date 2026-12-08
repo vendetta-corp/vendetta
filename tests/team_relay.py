@@ -13,7 +13,10 @@ reaches the sub-manager only; the sub-manager's quiet turn reaches nobody, and
 its flagged turn reaches the manager above it. With a short `[teams] remind_after`
 applied by a config reload, a manager that does not act on a member's finished
 turn is reminded of it once, and one that acts is not. A member's turn that ends with
-background work still running reaches its manager at once, saying so, and only once.
+background work still running is held for `[teams] hold_background`: told then, saying so,
+and only once, unless the member's next turn replaces it untold. With a short `[teams]
+idle_after`, members idle with nothing to do are listed to their manager once, but one it
+acknowledged (`vendetta agent ack`).
 Every agent is a harmless
 fixture that logs its input."""
 import fcntl
@@ -97,6 +100,8 @@ REPEAT = 1
 SCAN = .25
 # Two scans: long enough for the worker to see a state the test just observed.
 SEEN = 2 * SCAN
+# [teams] hold_background, in seconds.
+HOLD = 4
 
 
 def without_ages(text):
@@ -130,6 +135,7 @@ def main():
                'PI_CODING_AGENT_DIR': str(temp / 'omp'),
                'PATH': str(bin_dir) + os.pathsep + os.environ['PATH'],
                'VENDETTA_TEST_RELAY_WINDOW_MS': str(int(WINDOW * 1000)),
+               'VENDETTA_TEST_RELAY_IDLE_POLL_MS': '500',
                'VENDETTA_TEST_ALERT_REPEAT_MS': str(REPEAT * 1000),
                'VENDETTA_TEST_ALERT_HOLD_MS': '250',
                'VENDETTA_TEST_AGENT_SCAN_MS': str(int(SCAN * 1000))}
@@ -553,12 +559,16 @@ def main():
             # not acted on a member's finished turn is reminded of it once; one that acted is not.
             # The owned worker runs its own config file, which it watches.
             worker_config = Path(tmux_control.TMUX_TERMINALS[tmux_control.state_of(env)][1]) / 'worker.toml'
-            with worker_config.open('a') as stream:
-                stream.write('\n[teams]\nremind_after = "3s"\n')
-            reloaded = subprocess.run([str(BINARY), '--config', str(worker_config), 'config', 'reload'],
-                                      env=env, capture_output=True, text=True, timeout=30)
-            assert reloaded.returncode == 0, reloaded.stderr
-            assert 'teams' in reloaded.stdout or 'unchanged' in reloaded.stdout.lower(), reloaded.stdout
+            base_config = worker_config.read_text()
+
+            def teams_config(*lines):
+                worker_config.write_text(base_config + '\n[teams]\n' + ''.join(f'{line}\n' for line in lines))
+                reloaded = subprocess.run([str(BINARY), '--config', str(worker_config), 'config', 'reload'],
+                                          env=env, capture_output=True, text=True, timeout=30)
+                assert reloaded.returncode == 0, reloaded.stderr
+                assert 'teams' in reloaded.stdout or 'unchanged' in reloaded.stdout.lower(), reloaded.stdout
+
+            teams_config('remind_after = "3s"', f'hold_background = "{HOLD}s"')
             for name in ('manager', 'co'):
                 set_state(name, state='idle', question_pending=False, detail='Done')
                 wait_for(lambda name=name: state_of(name) == 'idle', f'{name} did not settle')
@@ -624,18 +634,21 @@ def main():
             assert link(key['finisher']) not in listed and 'RELAY_NOT_ACTED_ON' not in listed, listed
             print('PASS a later team update lists the idle member whose news the manager has not acted on')
 
-            # A member whose turn ends with background work still running reads running, yet its
-            # manager hears the turn finished at once, with what still runs; not again once it ends.
+            # A member whose turn ends with background work still running reads running; its
+            # manager hears the turn finished only after hold_background, with what still runs,
+            # and not again once that work ends.
             set_state('finisher', state='running', detail='Working', background=[])
             wait_for(lambda: state_of('finisher') == 'running', 'The finisher did not run')
             time.sleep(SEEN)
             reply('finisher', 'RELAY_WITH_BACKGROUND')
             before = typed(manager_pane)
+            ended = time.monotonic()
             set_state('finisher', state='idle', detail='Done',
                       background=[{'id': 'b1', 'kind': 'shell'}, {'id': 'a1', 'kind': 'subagent'}])
             told = wait_for(lambda: 'RELAY_WITH_BACKGROUND' in typed(manager_pane)[len(before):]
                             and typed(manager_pane)[len(before):],
-                            'The manager did not hear of a turn that ended with background work', timeout=40)
+                            'The manager did not hear of a held turn once its time came', timeout=40)
+            assert time.monotonic() - ended >= HOLD - 0.5, 'The held turn was told before its time'
             assert 'finished its turn; 2 background jobs still running: ' \
                    f'[reply]({link(key["finisher"], "RELAY_WITH_BACKGROUND")})' in told, told
             assert state_of('finisher') == 'running', agents()[fixtures['finisher'][1]]
@@ -659,8 +672,59 @@ def main():
             updates = [part for part in later.split(NOTICE) if 'Reminder:' not in part]
             assert not any('RELAY_WITH_BACKGROUND' in part for part in updates), \
                 f'Told the same turn again:\n{later}'
-            print('PASS a member\'s turn that ends with background work reaches its manager at once, '
-                  'saying what still runs, and is not told again once that work ends')
+            print('PASS a member\'s turn that ends with background work reaches its manager after '
+                  'hold_background, saying what still runs, and is not told again once that work ends')
+
+            # A held turn the member's next turn replaces is never told; the next one says so.
+            set_state('finisher', state='running', detail='Working', background=[])
+            wait_for(lambda: state_of('finisher') == 'running', 'The finisher did not run')
+            time.sleep(SEEN)
+            reply('finisher', 'RELAY_HELD_THEN_REPLACED')
+            before = typed(manager_pane)
+            set_state('finisher', state='idle', detail='Done', background=[{'id': 'b2', 'kind': 'shell'}])
+            wait_for(lambda: state_of('finisher') == 'running', 'The finisher did not read running')
+            time.sleep(SEEN)
+            reply('finisher', 'RELAY_REPLACES')
+            set_state('finisher', state='idle', detail='Done', background=[])
+            replaced = wait_for(lambda: 'RELAY_REPLACES' in typed(manager_pane)[len(before):]
+                                and typed(manager_pane)[len(before):],
+                                'The manager did not hear the turn that replaced a held one', timeout=40)
+            assert '(after 1 earlier turn ended with work running, untold)' in replaced, replaced
+            # Past the hold's time, a later event: the replaced turn never came.
+            time_past = time.monotonic() + HOLD
+            set_state('approver', state='running', detail='Working')
+            wait_for(lambda: state_of('approver') == 'running' and time.monotonic() > time_past,
+                     'The approver did not run', timeout=HOLD + 20)
+            reply('approver', 'RELAY_AFTER_REPLACED')
+            set_state('approver', state='idle', detail='Done')
+            wait_for(lambda: 'RELAY_AFTER_REPLACED' in typed(manager_pane)[len(before):],
+                     'The manager got no later notice', timeout=40)
+            assert 'RELAY_HELD_THEN_REPLACED' not in typed(manager_pane)[len(before):], \
+                typed(manager_pane)[len(before):]
+            print('PASS a held turn the member\'s next turn replaces is never told, and the next says so')
+
+            # Members idle with nothing to do are listed to their manager once; one it
+            # acknowledged is not.
+            acked = run_as_manager('ack', key['approver'])
+            assert acked['agents'] == [key['approver']] and not acked.get('rejected'), acked
+            refused = run_as_manager('ack', key['manager'])
+            assert refused['rejected'] is True, refused
+            before = typed(manager_pane)
+            teams_config('remind_after = "off"', 'hold_background = "off"', 'idle_after = "2s"')
+            idle_line = 'These members have been idle with nothing to do.'
+            listed = wait_for(lambda: idle_line in typed(manager_pane)[len(before):]
+                              and ENDS in typed(manager_pane)[len(before):].split(idle_line, 1)[1]
+                              and typed(manager_pane)[len(before):].split(idle_line, 1)[1],
+                              'The manager was not told of its idle members', timeout=40)
+            assert key['finisher'] in listed and link(key['finisher']) in listed, listed
+            assert key['approver'] not in listed, f'An acknowledged member was listed:\n{listed}'
+            marked = wait_for(lambda: agents()[fixtures['finisher'][1]].get('idle_member_ms'),
+                              'The listing did not mark the idle member')
+            assert isinstance(marked, int), marked
+            time.sleep(2)  # Past further polls: told once per idle stretch.
+            assert typed(manager_pane)[len(before):].count(idle_line) == 1, typed(manager_pane)[len(before):]
+            print('PASS members idle with nothing to do are listed to their manager once, '
+                  'but one it acknowledged')
         finally:
             subprocess.run([*tmux, 'kill-server'], env=env, capture_output=True, timeout=10)
             tmux_control.cleanup_servers(socket, env)
