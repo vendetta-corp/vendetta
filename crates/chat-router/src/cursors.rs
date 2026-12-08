@@ -1,16 +1,15 @@
 //! Transcript cursors move on every tick an agent writes, and a running turn's
-//! receipt changes around each edit of its message. A save that changes only a
-//! few topics writes them to a small file beside the state file,
-//! `<state>.cursors`, naming the write of the state file it applies to: the
-//! cursor alone where only it moved, else the whole topic. Any other change, or
-//! topics past [`SIDE_BYTES`], writes the whole state file under the next
-//! generation, which retires the small file. Each save is still one atomic
-//! write of everything it changed.
+//! receipt changes around each edit of its message. A save that changes only
+//! those delivery fields of a few topics ([`Delivery`]) writes them to a small
+//! file beside the state file, `<state>.cursors`, naming the write of the state
+//! file it applies to. Any other change writes the whole state file under the
+//! next generation, which retires the small file, so what other readers take
+//! from the state file (bindings, names, archived and deleted marks) is always
+//! there. Each save is still one atomic write of everything it changed.
 use super::*;
 use sha2::{Digest, Sha256};
 
-/// The most whole topics' bytes the small file carries before a save writes
-/// the state file instead.
+/// The most bytes the small file holds before a save writes the state file instead.
 const SIDE_BYTES: usize = 64 * 1024;
 
 /// What the state file on disk holds.
@@ -22,21 +21,74 @@ pub(super) struct Written {
     /// Everything but the topics, hashed; none before the first read or write,
     /// and after a read whose state writes differently from the file.
     rest: Option<[u8; 32]>,
-    /// Each topic's conversation, cursor, and hash as the state file holds them.
+    /// Each topic's conversation, delivery fields, and hash as the state file holds them.
     keys: Vec<String>,
-    base: Vec<Option<String>>,
+    base: Vec<Value>,
     topics: Vec<[u8; 32]>,
     /// The cursors file's bytes for this generation, once written or read.
     cursors: Option<Vec<u8>>,
+}
+
+/// A topic's fields that change as its agent writes and its running turn
+/// streams, which only the router reads.
+#[derive(Serialize)]
+struct Delivery<'a> {
+    cursor: &'a Option<String>,
+    #[serde(skip_serializing_if = "none")]
+    supported: &'a Option<bool>,
+    #[serde(skip_serializing_if = "empty")]
+    progress: &'a Vec<Progress>,
+    #[serde(skip_serializing_if = "none")]
+    running: &'a Option<RunningMessage>,
+}
+
+fn none<T>(value: &&Option<T>) -> bool {
+    value.is_none()
+}
+
+fn empty<T>(value: &&Vec<T>) -> bool {
+    value.is_empty()
+}
+
+#[derive(Deserialize)]
+struct DeliveryRead {
+    cursor: Option<String>,
+    #[serde(default)]
+    supported: Option<bool>,
+    #[serde(default)]
+    progress: Vec<Progress>,
+    #[serde(default)]
+    running: Option<RunningMessage>,
+}
+
+impl<'a> Delivery<'a> {
+    fn of(topic: &'a Topic) -> Self {
+        Self {
+            cursor: &topic.cursor,
+            supported: &topic.supported,
+            progress: &topic.progress,
+            running: &topic.running,
+        }
+    }
+}
+
+impl DeliveryRead {
+    /// Puts these fields in `topic`, and returns the ones it had.
+    fn swap(self, topic: &mut Topic) -> DeliveryRead {
+        DeliveryRead {
+            cursor: std::mem::replace(&mut topic.cursor, self.cursor),
+            supported: std::mem::replace(&mut topic.supported, self.supported),
+            progress: std::mem::replace(&mut topic.progress, self.progress),
+            running: std::mem::replace(&mut topic.running, self.running),
+        }
+    }
 }
 
 #[derive(Serialize)]
 struct Side<'a> {
     generation: u64,
     state: String,
-    cursors: Vec<Moved>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    topics: Vec<Changed<'a>>,
+    cursors: Vec<Moved<'a>>,
 }
 
 #[derive(Deserialize)]
@@ -46,32 +98,23 @@ struct SideRead {
     /// The state file it applies to; a file changed by hand since takes none.
     #[serde(default)]
     state: Option<String>,
-    cursors: Vec<Moved>,
-    #[serde(default)]
-    topics: Vec<ChangedRead>,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Moved {
-    topic: usize,
-    conversation_key: String,
-    cursor: Option<String>,
+    cursors: Vec<MovedRead>,
 }
 
 #[derive(Serialize)]
-struct Changed<'a> {
+struct Moved<'a> {
     topic: usize,
     conversation_key: &'a str,
-    value: &'a Topic,
+    #[serde(flatten)]
+    delivery: Delivery<'a>,
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ChangedRead {
+struct MovedRead {
     topic: usize,
     conversation_key: String,
-    value: Topic,
+    #[serde(flatten)]
+    delivery: DeliveryRead,
 }
 
 fn hash(value: &impl Serialize) -> Result<[u8; 32]> {
@@ -109,15 +152,15 @@ impl Written {
             base: state
                 .topics
                 .iter()
-                .map(|topic| topic.cursor.clone())
-                .collect(),
+                .map(|topic| serde_json::to_value(Delivery::of(topic)))
+                .collect::<Result<_, _>>()?,
             topics: state.topics.iter().map(hash).collect::<Result<_>>()?,
             cursors: None,
         })
     }
 
     /// The cursors file for `state` when it differs from the state file on disk
-    /// in a few topics alone; none when anything else changed.
+    /// in a few topics' delivery fields alone; none when anything else changed.
     pub(super) fn cursors_only(&self, state: &mut State) -> Result<Option<Vec<u8>>> {
         let Some(base_rest) = self.rest else {
             return Ok(None);
@@ -133,47 +176,36 @@ impl Written {
         {
             return Ok(None);
         }
-        let mut cursors = Vec::new();
-        let mut whole = Vec::new();
+        let mut moved = Vec::new();
         for (index, topic) in state.topics.iter_mut().enumerate() {
             if hash(&*topic)? == self.topics[index] {
                 continue;
             }
-            let base = &self.base[index];
-            let cursor = std::mem::replace(&mut topic.cursor, base.clone());
-            let moved_only = hash(&*topic)? == self.topics[index];
-            topic.cursor = cursor;
-            if moved_only {
-                cursors.push(Moved {
-                    topic: index,
-                    conversation_key: topic.conversation_key.clone(),
-                    cursor: topic.cursor.clone(),
-                });
-            } else {
-                whole.push(index);
+            let base: DeliveryRead = serde_json::from_value(self.base[index].clone())?;
+            let current = base.swap(topic);
+            let delivery_only = hash(&*topic)? == self.topics[index];
+            current.swap(topic);
+            if !delivery_only {
+                return Ok(None);
             }
+            moved.push(index);
         }
         let side = Side {
             generation: self.generation,
             state: hex(&self.file),
-            cursors,
-            topics: whole
+            cursors: moved
                 .iter()
-                .map(|&index| Changed {
+                .map(|&index| Moved {
                     topic: index,
                     conversation_key: &state.topics[index].conversation_key,
-                    value: &state.topics[index],
+                    delivery: Delivery::of(&state.topics[index]),
                 })
                 .collect(),
         };
         let raw = serde_json::to_vec(&side)?;
-        if !side.topics.is_empty() && raw.len() > SIDE_BYTES {
+        if raw.len() > SIDE_BYTES {
             return Ok(None);
         }
-        ensure!(
-            raw.len() as u64 <= MAX_STATE_BYTES,
-            "Messaging cursors exceed size limit"
-        );
         Ok(Some(raw))
     }
 }
@@ -207,21 +239,13 @@ impl StateFile {
         {
             return Ok(None);
         }
-        for changed in side.topics {
-            let topic = state
-                .topics
-                .get_mut(changed.topic)
-                .filter(|topic| topic.conversation_key == changed.conversation_key)
-                .context("Messaging cursors name a topic the state does not hold")?;
-            *topic = changed.value;
-        }
         for moved in side.cursors {
             let topic = state
                 .topics
                 .get_mut(moved.topic)
                 .filter(|topic| topic.conversation_key == moved.conversation_key)
                 .context("Messaging cursors name a topic the state does not hold")?;
-            topic.cursor = moved.cursor;
+            moved.delivery.swap(topic);
         }
         self.written.cursors = Some(raw.clone());
         Ok(Some(raw))
