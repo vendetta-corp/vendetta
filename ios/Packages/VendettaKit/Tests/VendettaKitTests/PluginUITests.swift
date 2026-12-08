@@ -259,6 +259,35 @@ final class PluginUITests: XCTestCase {
         XCTAssertEqual(many.fields.map(\.id), ["a", "b", "c", "d"], "at most four fields, as messaging takes")
     }
 
+    func testAnAsksMultilineFieldStartsWithItsValueAndKeepsItsLines() throws {
+        let ask = try XCTUnwrap(UiAsk([
+            "text": "What to skip",
+            "fields": [
+                ["id": "name", "label": "Name", "value": "nightly"],
+                ["id": "skip", "label": "Skipped", "kind": "multiline", "value": "node_modules\ntarget"],
+            ],
+            "choices": [["label": "Save", "on": ["action": "skip"]]],
+        ]))
+        XCTAssertEqual(ask.fields.map(\.multiline), [false, true])
+        XCTAssertEqual(ask.fields.map(\.text), ["nightly", "node_modules\ntarget"])
+        XCTAssertEqual(ask.context([:]), ["fields": ["name": "nightly", "skip": "node_modules\ntarget"]], "untouched, a field sends what it started with")
+        XCTAssertEqual(ask.context(["skip": "a\r\nb\n\n"]), ["fields": ["name": "nightly", "skip": "a\nb\n\n"]])
+        let long = String(repeating: "é\n", count: UiAsk.multilineMax)
+        XCTAssertEqual(ask.context(["skip": long])?["fields"]?["skip"].string?.unicodeScalars.count, UiAsk.multilineMax)
+    }
+
+    func testAnAskWithAFieldOfAnUnknownKindOffersOnlyCancel() throws {
+        let ask = try XCTUnwrap(UiAsk([
+            "text": "Pick a day",
+            "fields": [["id": "name", "label": "Name"], ["id": "day", "label": "Day", "kind": "date"]],
+            "choices": [["label": "Save", "on": ["action": "save"]]],
+        ]))
+        XCTAssertTrue(ask.unknown)
+        XCTAssertTrue(ask.choices.isEmpty)
+        XCTAssertTrue(ask.fields.isEmpty)
+        XCTAssertTrue(ask.message.hasSuffix("Update the app to answer this."))
+    }
+
     func testAnAsksToggleFieldGoesBackAsTrueOrFalse() throws {
         let ask = try XCTUnwrap(UiAsk([
             "title": "Add a source",
