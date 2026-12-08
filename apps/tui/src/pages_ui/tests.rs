@@ -1483,6 +1483,55 @@ fn an_ask_s_fields_are_typed_and_sent_with_the_choice() {
 }
 
 #[test]
+fn an_ask_s_multiline_field_is_written_in_the_editor_and_sent_with_its_lines() {
+    let (mut screen, log) = show_apps();
+    screen.view.as_mut().unwrap().focus = Some("add".into());
+    press(&mut screen, KeyCode::Enter);
+    let ask = crate::plugin_page::Ask::of(
+        &json!({"text": "What to skip", "choices": [{"label": "Save", "on": {"action": "source_add"}}],
+            "fields": [{"id": "skip", "label": "Skipped", "kind": "multiline",
+                "value": "node_modules\ntarget"}]}),
+        "Skip",
+    )
+    .unwrap();
+    screen.asking.as_mut().unwrap().ask = ask;
+    let drawn = draw(&screen, 120, 30);
+    assert!(
+        drawn.contains("node_modules") && drawn.contains("target"),
+        "{drawn}"
+    );
+    // Letters do not type here; Enter hands the text to the editor, once.
+    press(&mut screen, KeyCode::Char('x'));
+    assert_eq!(screen.take_edit(), None);
+    press(&mut screen, KeyCode::Enter);
+    assert_eq!(screen.take_edit().as_deref(), Some("node_modules\ntarget"));
+    assert_eq!(screen.take_edit(), None);
+    let field = |screen: &Screen| screen.asking.as_ref().unwrap().ask.fields[0].value.clone();
+    // Too long, or an editor that failed, leaves it as it was.
+    screen.edited(Ok(Some("x".repeat(vendetta_kit::ui::MULTILINE_MAX + 1))));
+    assert_eq!(field(&screen), "node_modules\ntarget");
+    screen.edited(Ok(None));
+    assert_eq!(field(&screen), "node_modules\ntarget");
+    let lines: Vec<String> = (1..=9).map(|n| format!("path-{n}")).collect();
+    screen.edited(Ok(Some(lines.join("\r\n"))));
+    assert_eq!(field(&screen), lines.join("\n"));
+    let drawn = draw(&screen, 120, 30);
+    assert!(
+        drawn.contains("path-6") && !drawn.contains("path-7"),
+        "{drawn}"
+    );
+    assert!(drawn.contains("… 3 more lines"), "{drawn}");
+    // Tab moves on to the choices; Enter sends the lines.
+    press(&mut screen, KeyCode::Tab);
+    press(&mut screen, KeyCode::Enter);
+    let call = wait(&log, "ui_call");
+    assert_eq!(
+        call["context"],
+        json!({"fields": {"skip": lines.join("\n")}})
+    );
+}
+
+#[test]
 fn a_nav_status_shows_in_its_tab_and_a_plugin_page_route_opens_that_tab() {
     let (mut screen, sender, _log) = screen();
     let path = format!(
