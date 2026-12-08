@@ -206,7 +206,39 @@ final class MockServer: SocketFactory, @unchecked Sendable {
         socket.server = self
         guard MockFleet.admit(url, socket) else { throw SessionError(message: "Unavailable") }
         MockSocket.live = socket
+        Task { @MainActor in MockArrivals.start() }
         return socket
+    }
+}
+
+/// A busy chat, as the Master is (`MUX_ARRIVALS=TOPIC`): every `MUX_ARRIVALS_MS` (1500) a
+/// message arrives in it, by turns the owner's from elsewhere (another device, a relay, an
+/// agent's send) and the agent's reply.
+@MainActor enum MockArrivals {
+    static let topic = ProcessInfo.processInfo.environment["MUX_ARRIVALS"]
+    static let every = Double(ProcessInfo.processInfo.environment["MUX_ARRIVALS_MS"] ?? "") ?? 1500
+    static var started = false
+
+    static func start() {
+        guard let topic, !started else { return }
+        started = true
+        Task { @MainActor in
+            var count = 0
+            while true {
+                try? await Task.sleep(nanoseconds: UInt64(every * 1e6))
+                guard let socket = MockSocket.live else { continue }
+                count += 1
+                let owner = count % 2 == 1
+                socket.event([
+                    "type": "message",
+                    "message": [
+                        "id": .string(socket.next()), "topic": .string(topic), "from": owner ? "owner" : "agent",
+                        "ts": socket.now(), "kind": "text", "format": "plain",
+                        "text": .string(owner ? "Note \(count) from elsewhere" : "Update \(count)"),
+                    ],
+                ])
+            }
+        }
     }
 }
 
