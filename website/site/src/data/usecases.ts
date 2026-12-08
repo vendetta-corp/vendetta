@@ -127,7 +127,7 @@ export const usecases: UseCase[] = [
       { title: "Work in the same chat", text: "Every message says who sent it, and the agent answers that person." },
       { title: "Keep stop and delete to yourself", slug: "end-share", text: "Only you can stop or delete the project's agents, and you can end the share whenever you like." },
     ],
-    note: "A shared project's agents run in a sandbox on your computer, and sandboxes run Claude Code only.",
+    note: "A shared project's agents run in a sandbox on your computer, and sandboxes run Claude Code and omp only.",
     needs: [
       ["One computer that stays on", "Yours. Linux, with rootless Podman for the sandboxes."],
       ["A way for your friends to reach it", "Each friend installs Tailscale on their phone and signs in. Invite them to your tailnet, or share the machine with them."],
@@ -155,7 +155,7 @@ export const usecases: UseCase[] = [
       { title: "Tick it at the shop", slug: "page-pinned", text: "The list is a checklist page, pinned in the chat. Tick things as they go in the basket. Your ticks stay on your own phone, so tell the agent what you bought and it updates the list for both of you." },
       { title: "Get asked on Friday", text: "Every Friday at 17:00 a schedule starts an agent in the shared project. It reads the list and asks you both if you need anything for the weekend." },
     ],
-    note: "A shared project's agents run in a sandbox on your computer, and sandboxes run Claude Code only.",
+    note: "A shared project's agents run in a sandbox on your computer, and sandboxes run Claude Code and omp only.",
     needs: [
       ["Who installs what", "You install Vendetta. They install Tailscale and accept your invite, then open a link and enter a code."],
       ["A computer that stays on", "Yours. Linux, with rootless Podman for the sandboxes."],

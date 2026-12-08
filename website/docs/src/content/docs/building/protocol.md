@@ -349,7 +349,9 @@ The worker restarts such an agent once, on its own, and sends again the prompt i
 the ten minutes before; a second refusal within 30 minutes is only noted. Each restart it
 makes adds a note to the agent's chat and a team update to its managers. With
 `[harnesses] restart_stale_when_idle`, it also restarts an agent idle for 10 minutes on an
-older build, once per build.
+older build, once per build. An agent whose native bridge reports `replaced` on `inspect`
+(omp's, once a deploy rewrote its extension and nothing is typed) is restarted once idle
+for a minute with no question open, once per process, so the new integration loads.
 
 ## Annotations and notes
 
@@ -801,7 +803,7 @@ Additional methods, for any client:
 | `read_agent_todos`, `read_agent_question`, `answer_agent_question`, `prepare_agent_messages` | Progress and native questions. `read_agent_todos {id}` answers `{id, supported, todos}`, the agent's Progress: the list the agent set (`set_agent_plan`), `supported: true`, unless its harness reported a different non-empty list since, else the harness's. Harness lists carry no `link` or `change`. |
 | `set_agent_plan {todos}` | Sets the calling agent's own plan, found from the caller and its ancestors; anyone else is refused. `todos` is `{phases: [{name, items: [{text, status, link?, change?}]}]}`, status `pending`, `in_progress`, `done`, `blocked`, or `abandoned`; `link`, who does the item, a reference link to a chat or one reply in it as `reference::link` writes it (`vendetta://conversation/HASH`, `…/reply/ANCHOR`), and `change`, the change holding its work, `vendetta://page/diff/change-ID`; at most 256 items and 64 KiB; `null` or no items clears it, hiding the harness's older list too. `{conversation_key, todos}`. Kept in memory while that process runs that conversation: a new conversation, another process, or a worker restart drops it. `vendetta agent plan set` and `clear` call it. The owner sees it as Progress; how the apps and chats show it: `docs/dev/plans/progress.md`. |
 | `agent_plan {}` | The calling agent's `{conversation_key, supported, todos}` as `read_agent_todos` answers. `vendetta agent plan show` calls it. |
-| `read_agent_approval {id}` | `{id, approval}`: the permission dialog a Claude Code session's main loop has open, which the owner can answer from an app, as `{id, tool, input, full, reason}` (`input` the first line of each string field of the call's input; `full` its `command`, `old_string`, `new_string`, and `content` whole, up to 2000 characters each), or `null`: none, a subagent's, or one only the terminal can answer. |
+| `read_agent_approval {id}` | `{id, approval}`: the permission dialog a Claude Code or omp session's main loop has open, which the owner can answer from an app, as `{id, tool, input, full, reason}` (`input` the first line of each string field of the call's input; `full` its `command`, `old_string`, `new_string`, and `content` whole, up to 2000 characters each), or `null`: none, a subagent's, or one only the terminal can answer. |
 | `read_final {reference}` | The exact final reply a `FinalReference` names. |
 | `read_agent_history {id, limit?, responses?, reasoning?}` | Up to 60 of the newest user prompts and exact final replies, oldest first: `{supported, messages:[{owner, text, ts_ms, key, response?, thinking?, anchor?, origin?}]}`. A Claude prompt delivered mid-turn, inside a tool result, is a prompt of its own, without Claude's line before it. A prompt whose text names its sender has `origin`, as `prompts` lists them: a team update `{kind:"worker", name:"Team update"}`, a plugin schedule's marked run `{kind:"schedule", name:<schedule id>}`; who sent the others, the `prompts` listing says while the worker remembers them. With `responses`, the agent's text between steps too, marked `response: true`. With `reasoning`, each readable thinking block too (OMP/Claude thinking text, Codex reasoning summaries), marked `response: true, thinking: true`, before its record's text. Reads a bounded transcript tail; tool text never appears. Each entry's text is at most 32 KiB; a final reply also has `anchor`, its reference anchor over all its text. |
 | `check_links {text}` | The `vendetta://` links in `text` (at most 256 KiB, the first 32 links) that surely open nothing: `{unresolved: [{link, reason}]}`. A chat link names no live or recorded conversation; a reply link's conversation has no such final among its whole history read; a page link names a page its running plugin neither publishes nor builds on request; any other `vendetta://` form is not one agents send. Unsure (a plugin not running, a history read past its newest 60 replies, the 2.5 s spent) passes. Claude's Mod and omp's extension run it on a final reply through `vendetta-harness-claude check-links` and `vendetta agent check-links`. |
@@ -1939,7 +1941,7 @@ The admin shares their own Claude Code skills and MCP tools one by one, as `skil
 every sandbox project, the admin's included), a person, or a project. The plugin that
 shares tools (its manifest's `shares_tools`; Vendetta ships `tools`) reads them as the admin
 and keeps, in each [target](#claude-proxy)'s folder, a Claude plugin the target's Claude loads
-(`CLAUDE_CODE_PLUGIN_DIRS`): `shared/plugin` with the target's resolved skills copied and,
+(`CLAUDE_CODE_PLUGIN_DIRS`), and the worker's own omp agents with `--plugin-dir`: `shared/plugin` with the target's resolved skills copied and,
 while any of its picks is a server's tool, one MCP entry, `vendetta`, running
 `vendetta mcp-bridge SOCKET` on the target's gateway socket (`shared/mcp/*.sock`, in the
 target's folder). Another gateway is an upstream too (`mcp:SERVER@PROVIDER`,

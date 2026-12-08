@@ -447,7 +447,9 @@ fn remember_launch<H: Terminal + ?Sized>(
 ) -> Result<LaunchReceipt> {
     // The coordinator's proxies, as they are now: never kept with the launch.
     let environment = crate::worker::proxies::launch_environment(provider);
-    let launched = crate::worker::proxies::launch_command(&environment, command);
+    let shared = crate::worker::proxies::launch_arguments(provider);
+    let mut launched = crate::worker::proxies::launch_command(&environment, command);
+    launched.extend(shared.iter().map(String::as_str));
     let receipt = command_with_resume(host, cwd, destination, &launched, resume)?;
     let root = host.master_receipt(&receipt.location())?;
     let saved = SavedLaunch {
