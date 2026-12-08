@@ -7,7 +7,7 @@
 //   /secrets/reset               everything as it started
 //   /secrets/pending[?off]       a config change waiting for Confirm, or none
 //   /secrets/provider?state=S    the provider's state: ready, locked, signed_out, error, none
-//   /secrets/other[?off]         another plugin's settings row ("Backups", plugin `backup`)
+//   /secrets/other[?off]         another plugin's settings row ("Backups", plugin `backup`, its page an ask with a multi-line field)
 //   /secrets-actions             the page actions taken, in order
 import { add, messages } from "./world";
 import { change, emit, out } from "./engine";
@@ -115,6 +115,30 @@ export const secretsContribution = (): J => ({
   ...(world.pending ? { badge: 1 } : {}),
   on: { page: "secrets" },
 });
+
+/** Another plugin's settings page (`/secrets/other`): an ask whose multi-line field starts with what the plugin holds. */
+export function backupsPage(): J {
+  return {
+    title: "Backups",
+    root: "top",
+    nodes: {
+      top: { kind: "stack", axis: "column", children: ["head", "skip"] },
+      head: { kind: "header", title: "Backups", subtitle: "Nightly to the NAS" },
+      skip: {
+        kind: "button",
+        label: "Edit what to skip",
+        style: "secondary",
+        on: { action: "skip" },
+        ask: {
+          title: "What to skip",
+          text: "One path or pattern a line.",
+          fields: [{ id: "skip", label: "Skipped", kind: "multiline", value: "node_modules\ntarget" }],
+          choices: [{ label: "Save", style: "primary", on: { action: "skip" } }],
+        },
+      },
+    },
+  };
+}
 
 export function secretsPage(): J {
   const nodes: Record<string, J> = {};

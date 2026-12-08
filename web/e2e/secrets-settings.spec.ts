@@ -60,6 +60,19 @@ test.describe("the settings slot", () => {
     await expect(other).toContainText("Backups");
     await expect(other).toContainText("from backup");
     await expect(page.getByTestId("settings-ui-vendetta-secrets")).not.toContainText("from");
+    // Its page's ask has a multi-line field: it starts with the plugin's text, Enter adds a line, and the lines are sent.
+    await other.getByRole("button", { name: "Open Backups" }).click();
+    await page.getByRole("button", { name: "Edit what to skip" }).click();
+    const skipped = ask(page).getByRole("textbox", { name: "Skipped" });
+    await expect(skipped).toHaveValue("node_modules\ntarget");
+    await skipped.press("Control+End");
+    await skipped.pressSequentially("\n.cache");
+    await skipped.press("Enter");
+    await skipped.pressSequentially("*.log");
+    await expect(ask(page)).toBeVisible();
+    await ask(page).getByRole("button", { name: "Save" }).click();
+    const sent = async () => ((await (await fetch(`${MOCK}/ui-actions`)).json()) as { plugin: string }[]).filter((call) => call.plugin === "backup");
+    await expect.poll(sent).toEqual([{ plugin: "backup", page: "backups", node: "skip", choice: 0, context: { fields: { skip: "node_modules\ntarget\n.cache\n*.log" } } }]);
   });
 
   test("a vault's switch calls agents_see with the vault; config's is locked, saying so", async ({ page }) => {

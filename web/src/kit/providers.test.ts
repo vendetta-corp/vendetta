@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { buttons, connectFlow, entryGroups, entryStatus, expiry, flowOf, flowUrl, iconSymbol, parseIcon, parseProviderItems, parseProviderNode, parseRows, statusLine, statusTone } from "./providers";
-import { askOf, providerKey } from "./ui";
+import { MULTILINE_MAX, askOf, providerKey } from "./ui";
 
 const base = { name: "Acme Code", icon: { symbol: "code" }, origin: "own", state: { status: "not_connected" }, actions: [{ id: "connect", on: { action: "connect" } }] };
 const node = (over: Record<string, unknown> = {}) => parseProviderNode({ kind: "provider", ...base, ...over })!;
@@ -169,6 +169,25 @@ describe("asks", () => {
       { id: "review", label: "Review", kind: "toggle", value: false },
       { id: "on", label: "On", kind: "toggle", value: true },
     ]);
+  });
+
+  test("fields: a prefill, a multiline one keeping its lines, each cut to its bound", () => {
+    const fields = askOf({
+      text: "Edit it?",
+      choices: [{ label: "Save", on: { action: "save" } }],
+      fields: [{ id: "name", label: "Name", value: "ana" }, { id: "notes", label: "Notes", kind: "multiline", value: "one\ntwo", placeholder: "Say how" }, { id: "long", label: "Long", kind: "multiline", value: "x".repeat(MULTILINE_MAX + 5) }],
+    })?.fields;
+    expect(fields?.slice(0, 2)).toEqual([
+      { id: "name", label: "Name", text: "ana" },
+      { id: "notes", label: "Notes", kind: "multiline", placeholder: "Say how", text: "one\ntwo" },
+    ]);
+    expect(fields?.[2]?.text).toHaveLength(MULTILINE_MAX);
+  });
+
+  test("a field of a kind this client does not know leaves the ask without choices or fields", () => {
+    const ask = askOf({ text: "Pick a date", choices: [{ label: "Save", on: { action: "save" } }], fields: [{ id: "name", label: "Name" }, { id: "day", label: "Day", kind: "date" }] });
+    expect(ask).toMatchObject({ text: "Pick a date", unknown: true, choices: [] });
+    expect(ask?.fields).toBeUndefined();
   });
 });
 
