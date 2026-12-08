@@ -66,6 +66,7 @@ impl Plugin for Omp {
                 ChangesModelLive,
                 SessionProfiles,
                 Sandboxes,
+                NamesAtLaunch,
                 Completes,
                 Talks,
                 Master,
@@ -156,6 +157,11 @@ impl Plugin for Omp {
         )
     }
 
+    /// One token, so an omp without the extension, which registers the flag
+    /// and names the new session with it, drops it whole.
+    fn name_arguments(&self, name: &str) -> Vec<String> {
+        vec![format!("--vendetta-name={name}")]
+    }
     fn effort_argument(&self, effort: &str) -> Option<String> {
         Some(format!("--thinking={effort}"))
     }

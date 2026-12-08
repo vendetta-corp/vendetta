@@ -475,6 +475,11 @@ export function sharedClaudeLogin(pi: Pick<ExtensionAPI, "registerProvider">, en
   });
 }
 
+/** A name Vendetta passes at launch: one line, 1 to 80 characters, trimmed. */
+export function launchName(name: string): boolean {
+  return name.length > 0 && name.trim() === name && [...name].length <= 80 && !/\p{Cc}/u.test(name);
+}
+
 export default function vendetta(pi: ExtensionAPI) {
   try { sharedClaudeLogin(pi); } catch { /* omp's own login stays; the base URL reaches nothing. */ }
   const owner = {};
@@ -1016,7 +1021,19 @@ export default function vendetta(pi: ExtensionAPI) {
     if (!root(ctx) || review?.review.reviewId !== event.reviewId) return;
     review = undefined; publish();
   });
-  pi.on("session_start", (_event, ctx) => { if (!session) start(ctx); });
+  // The display name Vendetta launched it with, given to its new session once.
+  try { pi.registerFlag("vendetta-name", { type: "string", description: "The name Vendetta gave this conversation" }); } catch { /* Unnamed. */ }
+  let named = false;
+  pi.on("session_start", async (_event, ctx) => {
+    const first = !session;
+    if (first) start(ctx);
+    if (!first || named) return;
+    named = true;
+    try {
+      const name = pi.getFlag("vendetta-name");
+      if (root(ctx) && typeof name === "string" && launchName(name) && !pi.getSessionName()) await pi.setSessionName(name);
+    } catch { /* Unnamed: its own title follows. */ }
+  });
   pi.on("session_switch", (_event, ctx) => start(ctx));
   pi.on("session_branch", (_event, ctx) => { if (host[ownerKey] === owner) start(ctx); });
   pi.on("session_tree", (_event, ctx) => { if (root(ctx)) invalidate(); });
