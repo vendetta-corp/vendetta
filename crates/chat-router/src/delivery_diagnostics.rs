@@ -139,6 +139,9 @@ enum Cause {
     Json,
     /// The worker refused it for a project sandbox; nothing was sent.
     Refused,
+    /// The conversation can't continue: neither the worker's history nor its
+    /// transcript holds it any more.
+    ConversationGone,
     /// The worker answered with an error of its own, by its code: the
     /// harness was not reachable, refused the call, or its transcript
     /// moved; or the agent the call named was not known.
@@ -156,8 +159,12 @@ impl Cause {
             if let Some(control) = source.downcast_ref::<ControlFailure>() {
                 return control.cause;
             }
-            if source.is::<super::sandboxes::SandboxRefused>() {
-                return Self::Refused;
+            if let Some(refused) = source.downcast_ref::<super::sandboxes::SandboxRefused>() {
+                return if refused.gone {
+                    Self::ConversationGone
+                } else {
+                    Self::Refused
+                };
             }
             if let Some(error) = source.downcast_ref::<std::io::Error>() {
                 return match error.kind() {
@@ -292,10 +299,10 @@ impl<'a> Record<'a> {
 
 impl<'a> Record<'a> {
     #[track_caller]
-    fn refused(update: &'a Incoming, reason: Refusal) -> Self {
+    fn refused(update: &'a Incoming, reason: Refusal, error: Option<&anyhow::Error>) -> Self {
         Self {
             reason: Some(reason),
-            ..Self::new(Event::Rejected, update, None)
+            ..Self::new(Event::Rejected, update, error)
         }
     }
 }
@@ -320,13 +327,14 @@ pub(super) fn emit(event: Event, update: &Incoming, error: Option<&anyhow::Error
     }
 }
 
-/// The record of refused input, with why.
+/// The record of refused input, with why, and what failed when an error
+/// refused it: its safe category, never its words.
 #[track_caller]
-pub(super) fn refused(update: &Incoming, reason: Refusal) {
+pub(super) fn refused(update: &Incoming, reason: Refusal, error: Option<&anyhow::Error>) {
     if update.authorized {
         let _ = write_record(
             &mut std::io::stderr().lock(),
-            &Record::refused(update, reason),
+            &Record::refused(update, reason, error),
         );
     }
 }
@@ -414,7 +422,11 @@ mod tests {
             }
         }
         let mut writes = Writes(Vec::new());
-        write_record(&mut writes, &Record::refused(&incoming(), Refusal::Deleted)).unwrap();
+        write_record(
+            &mut writes,
+            &Record::refused(&incoming(), Refusal::Deleted, None),
+        )
+        .unwrap();
         assert_eq!(writes.0.len(), 1);
         assert!(writes.0[0].starts_with(b"messaging_delivery {") && writes.0[0].ends_with(b"}\n"));
     }
@@ -424,7 +436,7 @@ mod tests {
         let update = incoming();
         let code = |reason| {
             let mut bytes = Vec::new();
-            write_record(&mut bytes, &Record::refused(&update, reason)).unwrap();
+            write_record(&mut bytes, &Record::refused(&update, reason, None)).unwrap();
             let output = String::from_utf8(bytes).unwrap();
             assert!(!output.contains("PRIVATE_"));
             let record: serde_json::Value =
@@ -450,6 +462,28 @@ mod tests {
         );
         let record = Record::new(Event::Received, &update, None);
         assert!(serde_json::to_value(&record).unwrap()["reason"].is_null());
+    }
+
+    #[test]
+    fn a_failed_resume_logs_its_cause_and_none_of_its_words() {
+        let update = incoming();
+        let cause = |error: anyhow::Error| {
+            let mut bytes = Vec::new();
+            let record = Record::refused(&update, Refusal::ResumeFailed, Some(&error));
+            write_record(&mut bytes, &record).unwrap();
+            let output = String::from_utf8(bytes).unwrap();
+            assert!(!output.contains("PRIVATE_"));
+            let record: serde_json::Value =
+                serde_json::from_str(output.strip_prefix("messaging_delivery ").unwrap()).unwrap();
+            assert_eq!(record["reason"], "resume_failed");
+            record["cause"].as_str().unwrap().to_owned()
+        };
+        let gone = crate::router::sandboxes::SandboxRefused::gone("PRIVATE_ gone");
+        assert_eq!(cause(gone.into()), "conversation_gone");
+        let refused = crate::router::sandboxes::SandboxRefused::new("PRIVATE_ refused");
+        assert_eq!(cause(refused.into()), "refused");
+        let worker = ControlFailure::new(&anyhow::anyhow!("not_found: PRIVATE_ record"));
+        assert_eq!(cause(worker.into()), "not_found");
     }
 
     #[test]

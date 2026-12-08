@@ -4,7 +4,7 @@ use crate::{
     agents::discovery::{Discovered, ranked_agents},
     terminals::terminal::Pane,
 };
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -15,7 +15,18 @@ use std::{
 use vendetta_harness::status::HookRecord;
 
 const JOURNAL_LIMIT: usize = 256;
+/// How long the history lists a conversation after its last activity.
 const MAX_AGE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+
+/// Which records a load reads.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Window {
+    /// The last seven days: what the history lists.
+    Week,
+    /// Every age: one conversation, looked up to resume it, stays resumable
+    /// while its transcript is kept.
+    Any,
+}
 
 struct Lock(fs::File);
 impl Drop for Lock {
@@ -32,6 +43,7 @@ pub(crate) use vendetta_protocol::history::{Activity, Entry};
 pub(crate) trait Recorded {
     fn recover_title(&mut self) -> bool;
     fn process_exited(&self) -> bool;
+    fn transcript_gone(&self) -> bool;
 }
 
 impl Recorded for Entry {
@@ -98,6 +110,25 @@ impl Recorded for Entry {
         }
         self.session_file = path.to_string_lossy().into_owned();
         true
+    }
+    /// Whether its harness keeps transcripts and says this one's is gone. A
+    /// sandbox's is its sandbox's to find; an unreachable harness says nothing.
+    fn transcript_gone(&self) -> bool {
+        let Some(provider) = crate::agents::harness::registry::id_of(&self.provider)
+            .filter(|p| crate::agents::harness::capabilities(p).transcripts)
+        else {
+            return false;
+        };
+        if crate::people::sandboxes::route::entry_sandbox(self).is_some()
+            || !crate::agents::harness::safe_session_id(&self.session_id)
+        {
+            return false;
+        }
+        let hint = (!self.session_file.is_empty()).then(|| Path::new(&self.session_file));
+        matches!(
+            crate::agents::harness::sessions::locate(provider, &self.session_id, hint),
+            Ok(None)
+        )
     }
     // A filtered or temporarily unreadable process is not an exited session.
     /// A sandbox's process is never looked for here: its sandbox said it
@@ -715,18 +746,82 @@ fn reclaim(path: &Path) {
         }
     } else {
         let lock_path = path.with_extension("lock");
-        if lock_path.exists() {
+        let _lock = if lock_path.exists() {
             let Ok(lock) = fs::OpenOptions::new().write(true).open(lock_path) else {
                 return;
             };
             if lock.try_lock().is_err() {
                 return;
             }
-            let _lock = Lock(lock);
-            let _ = fs::remove_file(path);
+            Some(Lock(lock))
         } else {
+            None
+        };
+        if keep_conversations(path, stem).is_ok() {
             let _ = fs::remove_file(path);
         }
+    }
+}
+
+/// Before an expired journal of an ended process goes, the newest record of
+/// each of its conversations moves to `kept-PROVIDER-PID-START.json`, dated as
+/// the journal was: a conversation stays resumable at any age, as long as its
+/// transcript is kept ([`prune_kept`]).
+fn keep_conversations(path: &Path, stem: &str) -> Result<()> {
+    let Some(entries) = read_journal(path) else {
+        // Unreadable: nothing in it could be resumed.
+        return Ok(());
+    };
+    let Some((_, identity)) = stem.split_once('-') else {
+        return Ok(());
+    };
+    let name = format!("kept-{identity}");
+    let destination = path.with_file_name(format!("{name}.json"));
+    let mut kept = read_journal(&destination).unwrap_or_default();
+    for entry in entries {
+        match kept.iter_mut().find(|saved| saved.same_agent(&entry)) {
+            Some(saved) if saved.updated_ms > entry.updated_ms => saved.fill_metadata(&entry),
+            Some(saved) => {
+                let older = std::mem::replace(saved, entry);
+                saved.fill_metadata(&older);
+            }
+            None => kept.push(entry),
+        }
+    }
+    if kept.is_empty() {
+        return Ok(());
+    }
+    let dir = path.parent().context("A journal has no folder")?;
+    save(dir, &name, &kept)?;
+    // Dated as its journal, so it never crowds the newest a listing reads.
+    if let Ok(modified) = fs::metadata(path).and_then(|metadata| metadata.modified()) {
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&destination)?
+            .set_modified(modified)?;
+    }
+    Ok(())
+}
+
+/// Removes expired kept and idle records whose every transcript is gone:
+/// nothing in them can be resumed. Kept records otherwise stay as long as
+/// their transcripts do.
+fn prune_kept(path: &Path) {
+    let Some(stem) = path.file_stem().and_then(|name| name.to_str()) else {
+        return;
+    };
+    if !stem.starts_with("kept-") && !stem.starts_with("idle-") {
+        return;
+    }
+    let Some(entries) = read_journal(path) else {
+        return;
+    };
+    if entries.iter().all(|entry| {
+        !entry.session_file.is_empty()
+            && fs::symlink_metadata(&entry.session_file)
+                .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+    }) {
+        let _ = fs::remove_file(path);
     }
 }
 
@@ -734,24 +829,24 @@ fn reclaim(path: &Path) {
 const LISTED_JOURNALS: usize = 256;
 
 fn load(dir: &Path, now: i64) -> Vec<Entry> {
-    load_newest(dir, now, LISTED_JOURNALS)
+    load_newest(dir, now, LISTED_JOURNALS, Window::Week)
 }
 
-/// The recorded entries of a conversation, from every journal of the last
-/// seven days, not only those a listing reads: one listed a moment ago
-/// stays known when newer journals move it out of that window.
+/// The recorded entries of a conversation, from every journal of any age,
+/// not only those a listing reads: one listed a moment ago stays known when
+/// newer journals move it out of that window, or it out of the week.
 pub(crate) fn recorded(key: &str) -> Vec<Entry> {
     recorded_in(&directory(), key, chrono::Utc::now().timestamp_millis())
 }
 
 fn recorded_in(dir: &Path, key: &str, now: i64) -> Vec<Entry> {
-    load_newest(dir, now, usize::MAX)
+    load_newest(dir, now, usize::MAX, Window::Any)
         .into_iter()
         .filter(|entry| crate::agents::lifecycle::conversation(entry) == key)
         .collect()
 }
 
-fn load_newest(dir: &Path, now: i64, journals: usize) -> Vec<Entry> {
+fn load_newest(dir: &Path, now: i64, journals: usize, window: Window) -> Vec<Entry> {
     // A journal renamed over during the listing is still read by its path.
     let journal = |path: &Path| {
         path.file_name().is_some_and(|name| name != "deleted.json")
@@ -784,10 +879,21 @@ fn load_newest(dir: &Path, now: i64, journals: usize) -> Vec<Entry> {
             let extension = path.extension()?;
             let modified = metadata.modified().ok()?;
             if expired(modified) {
-                if cleanup_lock.is_some() {
-                    reclaim(&path);
+                match window {
+                    Window::Week => {
+                        if cleanup_lock.is_some() {
+                            reclaim(&path);
+                        }
+                        return None;
+                    }
+                    Window::Any if cleanup_lock.is_some() && extension == "json" => {
+                        prune_kept(&path);
+                        if !path.exists() {
+                            return None;
+                        }
+                    }
+                    Window::Any => {}
                 }
-                return None;
             }
             (extension == "json").then(|| (modified, path, stamp(&metadata)))
         })
@@ -803,7 +909,7 @@ fn load_newest(dir: &Path, now: i64, journals: usize) -> Vec<Entry> {
     let mut entries: Vec<_> = journals
         .iter()
         .flat_map(|entries| entries.iter().rev().cloned())
-        .filter(|entry| entry.updated_ms >= now - MAX_AGE_MS)
+        .filter(|entry| window == Window::Any || entry.updated_ms >= now - MAX_AGE_MS)
         // Without its start time an observation names no process; its
         // process's own records hold the conversation.
         .filter(|entry| !entry.process_start.is_empty())
@@ -919,8 +1025,10 @@ pub(crate) fn refresh(panes: &[Pane], unplaced: &[Discovered], limit: usize) -> 
 }
 
 /// One conversation's entries as `refresh` lists them, from every journal of
-/// the last seven days rather than the newest a listing reads: a quiet
-/// conversation stays resumable after newer agents push it out of a listing.
+/// any age rather than the newest week a listing reads: a quiet conversation
+/// stays resumable after newer agents push it out of a listing, or after the
+/// week, while its transcript is kept. An exited one whose transcript is gone
+/// is left out: nothing can resume it.
 pub(crate) fn refresh_conversation(
     panes: &[Pane],
     unplaced: &[Discovered],
@@ -938,8 +1046,19 @@ fn conversation_from(
     key: &str,
     now: i64,
 ) -> Vec<Entry> {
-    let mut entries = refresh_journals(dir, panes, unplaced, usize::MAX, usize::MAX, now);
-    entries.retain(|entry| crate::agents::lifecycle::conversation(entry) == key);
+    let mut entries = refresh_journals(
+        dir,
+        panes,
+        unplaced,
+        usize::MAX,
+        usize::MAX,
+        now,
+        Window::Any,
+    );
+    entries.retain(|entry| {
+        crate::agents::lifecycle::conversation(entry) == key
+            && !(entry.exited && entry.transcript_gone())
+    });
     entries
 }
 
@@ -992,7 +1111,15 @@ fn refresh_from(
     limit: usize,
     now: i64,
 ) -> Vec<Entry> {
-    refresh_journals(dir, panes, unplaced, LISTED_JOURNALS, limit, now)
+    refresh_journals(
+        dir,
+        panes,
+        unplaced,
+        LISTED_JOURNALS,
+        limit,
+        now,
+        Window::Week,
+    )
 }
 
 fn refresh_journals(
@@ -1002,10 +1129,11 @@ fn refresh_journals(
     journals: usize,
     limit: usize,
     now: i64,
+    window: Window,
 ) -> Vec<Entry> {
     let mut saved: Vec<Entry> = Vec::new();
     let mut positions = std::collections::HashMap::new();
-    for entry in load_newest(dir, now, journals) {
+    for entry in load_newest(dir, now, journals, window) {
         let position = *positions.entry(entry.agent_key()).or_insert(saved.len());
         if let Some(latest) = saved.get_mut(position) {
             latest.fill_metadata(&entry);

@@ -457,7 +457,7 @@ impl Router {
                     "This conversation can't continue: its saved conversation is gone. Delete it or start a new chat"
                 }
             };
-            return Err(sandboxes::SandboxRefused::new(sentence).into());
+            return Err(sandboxes::SandboxRefused::gone(sentence).into());
         };
         ensure!(
             matching.next().is_none(),
