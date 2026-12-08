@@ -55,7 +55,8 @@ These rules are the owner's: change them only when asked, and add new ones here,
   preview follow configurable initial `focus` and the `--focus` override. If history
   is disabled, start on the tree. Popup launchers must pass the override through.
   Show the latest tracked event per live agent, matching the HUD's states, titles,
-  and recency, followed by recorded exited conversations. Initialize live agents
+  and recency, followed by recorded exited conversations; muted agents go below the
+  rest, each part in that order, and rank after them in the jump dialog (owner, 12-08). Initialize live agents
   in HUD running-first order and exited entries newest-first, then keep history
   order for the chooser's lifetime regardless of keyboard focus. Refresh entries
   in place and append new agents; reopening picks up the current ranking. The HUD

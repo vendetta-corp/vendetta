@@ -6,7 +6,7 @@ import type * as Wire from "./wire";
 import { engineTopic } from "../test/topic";
 
 const topic = (fields: Partial<Wire.Topic> = {}): Wire.Topic => ({ id: "t1", title: "fixer", state: "idle", master: false, manager: false, read: "0", created_ms: 0, muted: false, kept: false, ephemeral: false, reload_pending: false, ...fields });
-const entry = (fields: Partial<Wire.HistoryEntry> = {}): Wire.HistoryEntry => ({ id: "h1", title: "fixer", provider: "claude", project: "groceries", state: "idle", updated_ms: 0, conversation_key: "k1", kept: false, ephemeral: false, ...fields });
+const entry = (fields: Partial<Wire.HistoryEntry> = {}): Wire.HistoryEntry => ({ id: "h1", title: "fixer", provider: "claude", project: "groceries", state: "idle", updated_ms: 0, conversation_key: "k1", muted: false, kept: false, ephemeral: false, ...fields });
 
 describe("project sandboxes", () => {
   test("a sandbox has a name Vendetta would give; a state this client does not know reads unreachable", () => {

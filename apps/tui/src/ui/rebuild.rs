@@ -157,6 +157,20 @@ impl App {
             })
             .map(|(i, _)| i)
             .collect();
+        // Muted agents below the rest, each part in the history's order (owner, 2026-12-08).
+        let muted: Vec<bool> = self
+            .history_rows
+            .iter()
+            .map(|i| {
+                self.teams
+                    .muted
+                    .contains(&self.conversation(&self.history[*i]))
+            })
+            .collect();
+        self.history_rows = vendetta_kit::switcher::unmuted_first(&muted)
+            .into_iter()
+            .map(|at| self.history_rows[at])
+            .collect();
         self.history_selected =
             crate::select::within(self.history_selected, self.history_rows.len());
     }

@@ -34,6 +34,7 @@ Use the search field above the chat list. In the web client with a keyboard, the
 
 - Message search needs two characters and runs when you pause typing.
 - Exited conversations that match by title or project show under **Exited**.
+- Muted agents rank after the rest, in chats, messages, and exited conversations alike.
 - A result opens its chat. It opens at the chat's end, so use search in the chat to reach the message.
 - In the web client, <kbd>↑</kbd> and <kbd>↓</kbd> choose, <kbd>Enter</kbd> opens, and <kbd>Esc</kbd> closes. An exited conversation asks before it resumes.
 

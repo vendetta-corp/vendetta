@@ -2942,6 +2942,9 @@ pub struct HistoryEntry {
     pub topic: Option<String>,
     /// Vendetta's identity for the conversation, which notification links hash.
     pub conversation_key: String,
+    /// The agent is muted, by the owner or its manager: History lists it
+    /// below the rest, and searches rank it after them.
+    pub muted: bool,
     /// The owner keeps the conversation: auto-delete never removes it.
     pub kept: bool,
     /// It goes once idle for the server's `ephemeral_after_ms`; its
