@@ -165,10 +165,39 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     super::projects::refuse_unplaced(&args)?;
     crate::people::person::refuse_host("an agent")?;
     crate::people::sandboxes::refuse_clone(&args.cwd)?;
+    // An agent's create runs under the workflows of its own project: their
+    // default harness, team settings, and limits.
+    let team_creator = control.team_creator().is_some();
+    let creator = if team_creator {
+        control.calling_agent()
+    } else {
+        None
+    };
+    let workflow_project = creator
+        .as_ref()
+        .and_then(|entry| entry["project"].as_str())
+        .map(str::to_owned)
+        .or_else(|| (!args.project.is_empty()).then(|| args.project.clone()));
+    let workflow = workflow_project
+        .as_deref()
+        .filter(|_| team_creator)
+        .map(crate::workflows::resolve::team_settings)
+        .unwrap_or_default();
+    if creator.is_some() {
+        super::workflows::check_create(control, &workflow, args.manager)?;
+    }
     let provider = match (args.provider.take(), args.session_profile.as_ref()) {
         (Some(provider), _) => provider,
         (None, Some(profile)) => profile.provider.as_str().to_owned(),
-        (None, None) => crate::agents::harnesses::default_provider()?.to_string(),
+        (None, None) => match workflow.harness.as_ref().map(|origin| origin.value.clone()) {
+            Some(harness)
+                if crate::agents::harness::registry::id_of(&harness)
+                    .is_some_and(|id| crate::agents::harness::capabilities(id).launchable) =>
+            {
+                harness
+            }
+            _ => crate::agents::harnesses::default_provider()?.to_string(),
+        },
     };
     // A harness whose plugin is starting is waited for, as its launch is.
     if crate::agents::harness::registry::get(&provider).is_none() {
@@ -312,6 +341,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
                 provider,
                 chosen.clone(),
                 teams.choice(launcher, provider),
+                workflow_project.as_deref(),
             );
             if args
                 .session_profile

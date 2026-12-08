@@ -1692,6 +1692,7 @@ fn create(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<Opt
             provider,
             chosen,
             teams.choice(manager, provider),
+            forwarded["project"].as_str().filter(|p| !p.is_empty()),
         );
         forwarded["provider"] = json!(provider);
         forwarded["model"] = json!(choice.model);

@@ -10,6 +10,7 @@
 
 pub(crate) mod cli;
 pub(crate) mod config;
+pub(crate) mod fetch;
 pub(crate) mod first_party;
 pub(crate) mod index;
 pub(crate) mod manifest;
@@ -66,7 +67,7 @@ pub struct Reviewed {
     pub source: Source,
     pub commit: String,
     pub manifest: Manifest,
-    staged: PathBuf,
+    staged: fetch::Staged,
 }
 
 impl Reviewed {
@@ -75,7 +76,7 @@ impl Reviewed {
     }
 
     pub fn folder(&self) -> PathBuf {
-        self.source.folder(&self.staged)
+        self.staged.folder()
     }
 
     /// What it asks for, each line marked new where `before` lacked it.
@@ -88,12 +89,6 @@ impl Reviewed {
                 _ => ask,
             })
             .collect()
-    }
-}
-
-impl Drop for Reviewed {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.staged);
     }
 }
 
@@ -162,7 +157,7 @@ fn run(argv: &[String], cwd: Option<&Path>, limit: Duration, quiet: bool) -> Res
 }
 
 /// A new path in `folder` that nothing holds.
-fn tempfile_in(folder: &Path, what: &str) -> Result<PathBuf> {
+pub(crate) fn tempfile_in(folder: &Path, what: &str) -> Result<PathBuf> {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
     std::fs::create_dir_all(folder)?;
@@ -176,21 +171,14 @@ fn tempfile_in(folder: &Path, what: &str) -> Result<PathBuf> {
 
 /// Fetches `source` and reads its manifest, building nothing.
 pub fn review(source: &Source, quiet: bool) -> Result<Reviewed> {
-    let staged = tempfile_in(&root().join(STAGING), "clone")?;
+    let staged = fetch::stage(source, &root().join(STAGING), quiet)?;
     let mut reviewed = Reviewed {
         source: source.clone(),
-        commit: String::new(),
+        commit: staged.commit.clone(),
         manifest: Manifest::default(),
         staged,
     };
-    reviewed.commit = source.fetch(&reviewed.staged, quiet)?;
     let folder = reviewed.folder();
-    ensure!(
-        folder.is_dir(),
-        "{} has no folder {}",
-        source.url,
-        source.subdir.as_deref().unwrap_or_default()
-    );
     reviewed.manifest = Manifest::read(&folder)?;
     ensure!(
         reviewed.manifest.download_here().is_some()
@@ -313,7 +301,7 @@ pub fn install(reviewed: Reviewed, config_path: &Path, quiet: bool) -> Result<Re
     if checkout.exists() {
         std::fs::remove_dir_all(&checkout)?;
     }
-    std::fs::rename(&reviewed.staged, &checkout)?;
+    std::fs::rename(&reviewed.staged.dir, &checkout)?;
     let folder = reviewed.source.folder(&checkout);
     let mut table = reviewed.manifest.table(&folder)?;
     // An update keeps what the owner set: on or off, and its settings.
@@ -392,19 +380,5 @@ pub fn enabled(name: &str, config_path: &Path) -> bool {
 
 /// Removes clones and downloads a run that ended left behind.
 pub fn sweep_staging() {
-    let Ok(entries) = std::fs::read_dir(root().join(STAGING)) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let old = entry
-            .metadata()
-            .and_then(|meta| meta.modified())
-            .ok()
-            .and_then(|at| at.elapsed().ok())
-            .is_some_and(|age| age > Duration::from_secs(24 * 3600));
-        if old {
-            let path = entry.path();
-            let _ = std::fs::remove_dir_all(&path).or_else(|_| std::fs::remove_file(&path));
-        }
-    }
+    fetch::sweep(&root().join(STAGING));
 }

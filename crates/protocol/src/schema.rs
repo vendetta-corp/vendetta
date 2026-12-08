@@ -184,6 +184,7 @@ pub fn typed_methods() -> Vec<Typed> {
     .chain(rpc::hosts::schemas())
     .chain(rpc::plugins::schemas())
     .chain(rpc::ui::schemas())
+    .chain(rpc::workflows::schemas())
     .collect()
 }
 
@@ -295,6 +296,7 @@ mod tests {
             include_str!("rpc/schedules.rs"),
             include_str!("rpc/teams.rs"),
             include_str!("rpc/ui.rs"),
+            include_str!("rpc/workflows.rs"),
         ];
         let mut declared = BTreeSet::new();
         for source in sources {

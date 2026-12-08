@@ -8,7 +8,9 @@ to the commit they read. It applies everywhere or to chosen projects. Several st
 owner overrides any part of one in the config. Core, not a plugin, for now; the git and
 config code is the plugin installer's.
 
-Status: design, phase 1. Decisions waiting on the owner: [Open decisions](#open-decisions).
+Status: the owner accepted every recommendation (2026-12-08); phase 2 builds it in
+merges: core, delivery per harness, the apps, migration. Built so far: see
+`docs/dev/workflows.md`.
 
 ## What exists today
 
@@ -132,6 +134,10 @@ claude = { effort = "high" }
 max_members = 4
 ```
 
+Built differently from the first draft: order within a scope is an explicit `order`
+key (then name), not the config's table order, since edits rewrite a table at the end;
+the short source form is `OWNER/REPO/FOLDER` (`//FOLDER` follows a URL or path).
+
 A project's `vendetta.toml` may name workflows too, so they travel with the repository:
 
 ```toml
@@ -247,6 +253,29 @@ Greenfield: no shims.
 | 10 | Sandbox agents | a. host's workflows apply b. sandboxes apply none | a |
 | 11 | Index | a. `plugins.json` gains `workflows` b. its own index | a |
 | 12 | Conflicts | a. stack with a notice to ask b. later workflow's text replaces earlier for a role | a, as the owner said |
+
+## Vendetta's own workflow (#318)
+
+The proof of concept the owner filed: a general manager per project, a manager per issue,
+a pull request per issue reviewed by an independent bot in a loop of at most 10 rounds,
+and the general manager merging. The format expresses it so:
+
+- **Named roles** beyond the four: `[roles.reviewer]` with `base` (the built-in role whose
+  text it also reads), `instructions`, and its own `harness` and per-provider model and
+  effort, so the reviewer runs on another harness than the author. Parsed, checked, and
+  served now; an agent takes one at its create (`create_agent {role}`, `vendetta agent
+  create --role reviewer`), kept by conversation key as teams are: to build.
+- **Params**: `[params] review_rounds = 10`, read by the text as `{{review_rounds}}`, the
+  owner's `[workflows.NAME.params]` over it. Every placeholder must name a param. Built.
+  The limit is the manager's to keep, as written; the worker counts nothing.
+- **Starting agents**: `[agents.ID]` and `[schedules.ID]` as in `vendetta.toml` (a general
+  manager per project it applies in, declared and kept running by the project-file
+  reconciler, `role` naming a named role), and a schedule with no `cron`/`at` that only a
+  trigger runs. A webhook (`[plugins.webhooks.hooks.NAME] schedule = "workflow:NAME/ID"`)
+  runs it with the body as untrusted data, as webhooks run schedules today; its prompt
+  goes to a declared agent (`agent = "general"`), which starts a per-issue manager. These
+  sections need `vendetta_workflow = 2` and the project's trust, as a project file's
+  agents do. To build after the four merges.
 
 ## Phase 2 plan
 

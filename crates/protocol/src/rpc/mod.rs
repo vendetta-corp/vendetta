@@ -21,6 +21,7 @@ pub mod projects;
 pub mod schedules;
 pub mod teams;
 pub mod ui;
+pub mod workflows;
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
