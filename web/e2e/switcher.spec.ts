@@ -3,7 +3,7 @@
 import { type Page, expect } from "@playwright/test";
 import { open, row, test, online } from "./helpers";
 
-const switcher = (page: Page) => page.getByRole("dialog", { name: "Jump to a chat" });
+const switcher = (page: Page) => page.getByRole("dialog", { name: "Search" });
 const titles = (page: Page) => switcher(page).getByRole("option").locator(".switcher__title");
 
 test("nothing typed lists the chat visited before first and the one shown now second", async ({ page }) => {

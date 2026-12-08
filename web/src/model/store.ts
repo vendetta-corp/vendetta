@@ -430,6 +430,8 @@ export class AppStore {
   shortcuts: Overrides = readOverrides(readLocal<unknown>("shortcuts", null), MAC);
   /** The keyboard's own dialog open: the chat switcher or the shortcuts' cheat sheet. */
   keyboard?: "switcher" | "cheatSheet";
+  /** What the switcher opens with: the text typed in the chat list's search box. */
+  switcherQuery = "";
   /** Settings is recording a shortcut: no shortcut runs meanwhile. */
   recordingShortcut = false;
   /** The inspector's view beside a chat, kept across chats and reloads. */
@@ -1972,8 +1974,9 @@ export class AppStore {
   }
 
   /** Opens the chat switcher or the cheat sheet, or with nothing closes them. */
-  openKeyboard(which?: "switcher" | "cheatSheet") {
+  openKeyboard(which?: "switcher" | "cheatSheet", query = "") {
     this.keyboard = which;
+    this.switcherQuery = query;
     this.changed();
   }
 

@@ -172,8 +172,11 @@ test("hides exited agents once read until asked, and search still finds them", a
   await page.getByRole("menuitem", { name: "Show exited agents" }).click();
   await expect(row(page, "Product photos")).toHaveCount(1);
   await page.getByRole("button", { name: "Hide exited agents" }).click();
-  await page.getByLabel("Search chats").fill("product");
-  await expect(row(page, "Product photos")).toHaveCount(1);
+  // The search finds them anyway.
+  await page.getByLabel("Search chats").click();
+  const search = page.getByRole("dialog", { name: "Search" });
+  await search.getByRole("combobox").fill("product");
+  await expect(search.getByRole("option").filter({ hasText: "Product photos" })).toHaveCount(1);
 });
 
 test("opens a project with all its agents from its header", async ({ page }) => {

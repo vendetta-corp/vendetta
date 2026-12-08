@@ -8,7 +8,7 @@ import { CHATS } from "../kit/constants";
 import { type AgentState, needsAttention, onWorkers, stateLabel, workerNames } from "../kit/models";
 import type { BindingId } from "../kit/keymap";
 import type { UiStatus } from "../kit/ui";
-import { type MessageResults, type SearchScope, INITIAL_SCOPE, NO_MESSAGES, SCOPES, findsMessages, findsTitles, searchMessages, searchPrompt, searchable } from "../kit/search";
+import { type MessageResults, type SearchScope, INITIAL_SCOPE, NO_MESSAGES, SCOPES, findsMessages, findsTitles, searchMessages, searchPrompt, searchable, snippet } from "../kit/search";
 import { type HistoryEntry, arrange, entryProject, historyMatches, shownEntry } from "../kit/support";
 import { type FileNeed, type ProjectSummary, COUNTED_STATES, countsLabel, fileNeedSpoken, fileNeedTag, homeTree, inHomeOrder, matchingProjects, projectSummaries } from "../kit/projects";
 import { countIn, overdue } from "../kit/tasks";
@@ -605,14 +605,6 @@ function ProjectsList({ query, entered, onEnter, onNewAgent, onResume, onConfirm
   );
 }
 
-function snippet(text: string, query: string): string {
-  // Plain, as the chat list previews a message.
-  const flat = text.replaceAll("**", "").replaceAll("`", "").replace(/^#+\s*/gm, "").replace(/\s+/g, " ");
-  const at = flat.toLowerCase().indexOf(query.trim().toLowerCase());
-  if (at < 40) return flat.slice(0, 140);
-  return "…" + flat.slice(at - 30, at + 110);
-}
-
 /** What the owner can do with the agents chosen on the chat list. */
 function SelectionBar({ chosen, onNewManager, onAddTo, onConfirm }: { chosen: readonly string[]; onNewManager: (members: string[]) => void; onAddTo: (members: string[]) => void; onConfirm: (c: Confirmation) => void }) {
   const state = useApp((s) => s.state);
@@ -910,6 +902,14 @@ export function Sidebar() {
     if (value !== "chats") store.endSelecting();
   };
   const selecting = !!selection && tab === "chats";
+  // The chat list's search is the switcher's, with a keyboard: the box opens it with what was typed.
+  // History, agents being chosen, and a phone's list, as on iOS, filter in place.
+  const pops = (simple || tab === "chats") && !selecting && !phone;
+  const listQuery = pops ? "" : query;
+  const popUp = (text = "") => {
+    search.current?.blur();
+    store.openKeyboard("switcher", text);
+  };
   useEffect(() => {
     if (!selecting) return;
     const key = (event: KeyboardEvent) => {
@@ -921,6 +921,7 @@ export function Sidebar() {
     return () => window.removeEventListener("keydown", key);
   }, [selecting]);
   useShortcut("searchChats", () => {
+    if (pops) return store.openKeyboard("switcher");
     revealList();
     // A narrow window draws the list as it comes back.
     requestAnimationFrame(() => {
@@ -1095,9 +1096,11 @@ export function Sidebar() {
           <input
             ref={search}
             type="search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            value={listQuery}
+            onChange={(e) => (pops ? popUp(e.target.value) : setQuery(e.target.value))}
+            onFocus={() => pops && popUp()}
             onKeyDown={(e) => {
+              if (pops) return;
               if (e.key === "Escape" && query) {
                 // The search clears first; selecting goes on.
                 e.preventDefault();
@@ -1111,10 +1114,10 @@ export function Sidebar() {
                 else first.focus();
               }
             }}
-            placeholder={simple ? "Chats and projects" : tab !== "chats" ? "History" : projectsLayout ? (entered ? `Agents in ${entered}` : "Projects") : searchPrompt(scope)}
+            placeholder={pops ? "Chats, projects, messages" : simple ? "Chats and projects" : tab !== "chats" ? "History" : projectsLayout ? (entered ? `Agents in ${entered}` : "Projects") : searchPrompt(scope)}
             aria-label={simple ? "Search chats" : tab !== "chats" ? "Search history" : projectsLayout ? (entered ? "Search agents in the project" : "Search projects") : "Search chats"}
           />
-          {query ? (
+          {listQuery ? (
             <button type="button" className="search__clear" onClick={() => setQuery("")} aria-label="Clear search">
               <X size={14} />
             </button>
@@ -1122,7 +1125,7 @@ export function Sidebar() {
             searchHint && <HintChip keys={searchHint} />
           )}
         </span>
-        {tab === "chats" && !projectsLayout && query && !simple && (
+        {tab === "chats" && !projectsLayout && listQuery && !simple && (
           <Segmented
             size="sm"
             label="Search in"
@@ -1169,16 +1172,16 @@ export function Sidebar() {
       <div className="sidebar__list" ref={list}>
         {pull.indicator}
         {simple ? (
-          <SimpleList query={query} onNewAgent={(project) => setNewAgent({ project })} onConfirm={setConfirm} />
+          <SimpleList query={listQuery} onNewAgent={(project) => setNewAgent({ project })} onConfirm={setConfirm} />
         ) : tab === "history" ? (
-          <HistoryList query={query} onResume={onResume} onConfirm={setConfirm} />
+          <HistoryList query={listQuery} onResume={onResume} onConfirm={setConfirm} />
         ) : layout === "projects" ? (
-          <ProjectsList query={query} entered={entered} onEnter={setEntered} onNewAgent={(project) => setNewAgent({ project })} onResume={onResume} onConfirm={setConfirm} />
+          <ProjectsList query={listQuery} entered={entered} onEnter={setEntered} onNewAgent={(project) => setNewAgent({ project })} onResume={onResume} onConfirm={setConfirm} />
         ) : (
-          <ChatsList query={query} scope={scope} onNewAgent={(project) => setNewAgent({ project })} onResume={onResume} onConfirm={setConfirm} />
+          <ChatsList query={listQuery} scope={scope} onNewAgent={(project) => setNewAgent({ project })} onResume={onResume} onConfirm={setConfirm} />
         )}
         {/* Advanced ends its lists with a new project, as the menu and New agent offer it. */}
-        {!simple && tab === "chats" && !query.trim() && !entered && !selecting && (
+        {!simple && tab === "chats" && !listQuery.trim() && !entered && !selecting && (
           <button type="button" className="see-all list-end" onClick={() => setNewSandbox(true)}>
             <Plus size={15} aria-hidden /> New project
           </button>

@@ -40,20 +40,20 @@ test.describe("on a computer", () => {
     await expect(page).toHaveURL(/#\/schedules$/);
     await page.keyboard.press("s");
     await expect(page).toHaveURL(/#\/settings$/);
-    // The search field: "/" goes to it, and there a letter types.
+    // The search: "/" opens it, and there a letter types.
     await page.keyboard.press("/");
-    const search = page.locator(".sidebar__search input");
+    const search = page.getByRole("dialog", { name: "Search" }).getByRole("combobox");
     await expect(search).toBeFocused();
     await page.keyboard.type("so");
     await expect(search).toHaveValue("so");
     await expect(page).toHaveURL(/#\/settings$/);
     await page.keyboard.press("Escape");
-    await expect(search).toHaveValue("");
+    await expect(search).toHaveCount(0);
+    await expect(page.locator(".sidebar__search input")).not.toBeFocused();
     // A plugin's screen takes the letter its badge shows.
     const changes = page.locator(".sidebar .nav-item", { hasText: "Changes" });
     const letter = (await changes.getAttribute("data-key-badge"))!;
     expect(letter).toMatch(/^[A-Z]$/);
-    await search.blur();
     await page.keyboard.press(letter.toLowerCase());
     await expect(changes).toHaveAttribute("aria-current", "page");
   });
