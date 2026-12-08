@@ -409,8 +409,7 @@ Claude proxy socket: never another's, a worker's socket, or your files.
   finished turns, questions, and errors reach it. A manager inside a sandbox leads only
   members in that sandbox.
 - No Master, no session profiles, and only providers the image has (Claude and omp). A new
-  agent with none named takes your default harness when it is one of those, else the first
-  the sandbox has.
+  agent with none named takes your default harness when it is one of those, else Claude.
 - A [project file](project-file.md#sandbox-projects) in the clone runs its agents and
   teams in the sandbox, trusted from the host.
 - No terminal placement: sandbox agents always run in the sandbox's tmux.
