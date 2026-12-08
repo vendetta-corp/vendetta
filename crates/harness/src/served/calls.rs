@@ -354,7 +354,7 @@ mod tests {
 
     impl Plugin for Observed {
         fn id(&self) -> &'static str {
-            "gemini"
+            "agy"
         }
         fn declaration(&self) -> Declaration {
             serde_json::from_value(json!({
@@ -511,7 +511,7 @@ mod tests {
                 effort: None,
             };
             assert!(error(harness.live_commands(&choice)).contains("cannot change"));
-            let profile: Profile = serde_json::from_value(json!({"provider": "gemini"})).unwrap();
+            let profile: Profile = serde_json::from_value(json!({"provider": "agy"})).unwrap();
             assert!(error(harness.check_profile(&profile)).contains("no session profiles"));
             assert!(harness.models(&[]).unwrap().is_empty());
         });

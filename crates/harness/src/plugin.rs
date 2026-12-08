@@ -590,15 +590,15 @@ mod tests {
 
     impl Plugin for Observed {
         fn id(&self) -> &'static str {
-            "gemini"
+            "agy"
         }
         fn declaration(&self) -> Declaration {
             Declaration {
-                id: vendetta_protocol::ProviderId::new("gemini").unwrap(),
-                name: "Gemini".into(),
+                id: vendetta_protocol::ProviderId::new("agy").unwrap(),
+                name: "Antigravity".into(),
                 icon: vendetta_protocol::HarnessIcon {
-                    glyph: "G".into(),
-                    fallback: "Gemini".into(),
+                    glyph: "A".into(),
+                    fallback: "Antigravity".into(),
                     color: "#000000".into(),
                     large_glyph: false,
                     logo: None,
@@ -616,7 +616,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "gemini must declare how its agents are told apart")]
+    #[should_panic(expected = "agy must declare how its agents are told apart")]
     fn conformance_refuses_a_harness_that_names_no_agent() {
         conformance::run(&Observed, &conformance::Fixtures::default());
     }

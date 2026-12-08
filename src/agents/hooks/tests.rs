@@ -149,7 +149,7 @@ fn a_native_record_a_listing_missed_keeps_its_session() {
 #[test]
 fn the_history_gets_each_hook_record_once_and_each_later_change() {
     let record = |session: &str, updated_ms: i64| HookRecord {
-        provider: "gemini".into(),
+        provider: "agy".into(),
         pid: 7,
         process_start: "8".into(),
         session_id: session.into(),
