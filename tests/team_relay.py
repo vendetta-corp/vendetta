@@ -270,17 +270,17 @@ def main():
             # A reply the manager read already is not relayed again.
             manager_pid = fixtures['manager'][1]
 
-            def run_as(pid, *arguments):
+            def run_as(pid, *arguments, code=0):
                 (temp / f'run-{pid}').write_text(json.dumps([str(BINARY), 'agent', *arguments]))
                 ran = wait_for(lambda: (temp / f'ran-{pid}').exists()
                                and json.loads((temp / f'ran-{pid}').read_text()),
                                f'{pid} did not run {arguments}', timeout=60)
                 (temp / f'ran-{pid}').unlink()
-                assert ran['code'] == 0, ran
+                assert ran['code'] == code, ran
                 return json.loads(ran['stdout'])
 
-            def run_as_manager(*arguments):
-                return run_as(manager_pid, *arguments)
+            def run_as_manager(*arguments, code=0):
+                return run_as(manager_pid, *arguments, code=code)
 
             # What an agent sends another is the agent's, named by its title.
             sent = run_as_manager('send', key['loud'], 'ORIGIN_CHECK from the manager')
@@ -707,7 +707,8 @@ def main():
             # acknowledged is not.
             acked = run_as_manager('ack', key['approver'])
             assert acked['agents'] == [key['approver']] and not acked.get('rejected'), acked
-            refused = run_as_manager('ack', key['manager'])
+            # A refusal exits 1, printing why.
+            refused = run_as_manager('ack', key['manager'], code=1)
             assert refused['rejected'] is True, refused
             before = typed(manager_pane)
             teams_config('remind_after = "off"', 'hold_background = "off"', 'idle_after = "2s"')
