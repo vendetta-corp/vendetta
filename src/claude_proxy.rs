@@ -518,7 +518,7 @@ pub fn status_answer() -> ClaudeStatus {
                 ..std::default::Default::default()
             },
             login: LoginSource::Own,
-            detail: Some("Their own Claude login on this host".into()),
+            detail: Some("Claude and omp use their own logins on this host".into()),
         });
     }
     for target in listed

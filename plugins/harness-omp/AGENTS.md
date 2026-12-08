@@ -26,6 +26,14 @@ These rules are the owner's: change them only when asked, and add new ones here,
   `background` and republishes as they end. Its job snapshot names no process,
   so a server job cannot be told apart (`vendetta_harness::serving`) and counts.
 - A selector or view open in omp's terminal never holds a message, which goes natively; a slash command, which is typed, is refused while one covers the editor (`/tree`'s Enter switches the session) and the chat shows its text with Dismiss. `blocker` names only omp's titled selector frame closed on the last line; any other screen holds nothing.
+- omp on a host target that takes the coordinator's Claude login (owner, 2026-12-08) gets
+  `VENDETTA_ANTHROPIC_UNIX_SOCKET` (the worker's `claude.sock`) and `ANTHROPIC_BASE_URL`
+  `http://claude.vendetta.invalid` at launch (`src/worker/proxies.rs`
+  `claude_login_environment`), never a token. The extension (`sharedClaudeLogin`) routes
+  that origin to the socket with Bun's `unix` fetch (omp's https transport bypasses
+  `fetch`; plain http uses it) and registers an OAuth-shaped placeholder key, which wins
+  over omp's own stored login; the proxy drops it and adds the real token. Without the
+  extension the base URL resolves nowhere. With no shared login nothing changes.
 - Native questions need omp 18.1.14+, and permission dialogs a release with
   `tool_approval_requested`. Only the owner makes approval decisions.
 
@@ -33,4 +41,4 @@ These rules are the owner's: change them only when asked, and add new ones here,
 
 `bun test tests/omp.test.ts` (after `bun install --frozen-lockfile --ignore-scripts`) for the
 extension; `cargo test -p vendetta-harness-omp` for conformance and its records (`src/tests/`: usage, titles, and headers, each in process and over a socket); `cargo test -p vendetta-harness` for the shared transcript reader through omp's records (`crates/harness/tests/omp_transcripts`); live:
-`python3 tests/omp_subagents.py` (its task sub-agent listed while it works), `python3 tests/tmux_omp_submit.py`, `tests/tmux_native.py`, `tests/omp_unblock.py`, `tests/tmux_native_capacity.py`.
+`python3 tests/omp_subagents.py` (its task sub-agent listed while it works), `python3 tests/tmux_omp_submit.py`, `tests/tmux_native.py`, `tests/omp_unblock.py`, `tests/tmux_native_capacity.py`, `tests/omp_claude_login.py` (the coordinator's Claude login through the worker's socket, with a stand-in API).

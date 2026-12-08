@@ -162,7 +162,41 @@ const projectFileNotice = (path: string, error: string) =>
   `Vendetta: ${path} does not check: ${error}\n` +
   "Fix it before you commit and push it: Vendetta reads it from the default branch, and an invalid one changes nothing.";
 
+// The shared Claude login (src/worker/proxies.rs `launch_environment`): the
+// worker names the Claude proxy's socket and points ANTHROPIC_BASE_URL at
+// `claudeOrigin`, which resolves nowhere, so a request reaches the login only
+// through the socket. omp's https transport bypasses `fetch`; plain http goes
+// through it. Its own login stays stored and unused: the placeholder, an OAuth
+// one so omp sends what Claude's OAuth does, wins over it; the proxy drops it.
+export const claudeSocketVariable = "VENDETTA_ANTHROPIC_UNIX_SOCKET";
+export const claudeOrigin = "http://claude.vendetta.invalid";
+export const claudePlaceholder = "sk-ant-oat01-vendetta-placeholder";
+const claudeKey = Symbol.for("vendetta.omp.claude");
+
+export function claudeFetch(original: typeof fetch, socket: string): typeof fetch {
+  const routed = ((input: string | URL | Request, init?: RequestInit) => {
+    const href = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (!href.startsWith(`${claudeOrigin}/`)) return original(input, init);
+    const url = `http://localhost${href.slice(claudeOrigin.length)}`;
+    const request = input instanceof Request ? new Request(url, input) : url;
+    return original(request, { ...init, unix: socket } as RequestInit);
+  }) as typeof fetch;
+  return Object.assign(routed, original);
+}
+
+export function sharedClaudeLogin(pi: Pick<ExtensionAPI, "registerProvider">, env = process.env, target: { fetch: typeof fetch } = globalThis) {
+  const socket = env[claudeSocketVariable];
+  if (!socket) return;
+  const holder = target as typeof target & { [claudeKey]?: true };
+  if (!holder[claudeKey]) {
+    target.fetch = claudeFetch(target.fetch, socket);
+    holder[claudeKey] = true;
+  }
+  pi.registerProvider("anthropic", { apiKey: claudePlaceholder });
+}
+
 export default function vendetta(pi: ExtensionAPI) {
+  try { sharedClaudeLogin(pi); } catch { /* omp's own login stays; the base URL reaches nothing. */ }
   const owner = {};
   const dir = join(process.env.XDG_STATE_HOME || join(homedir(), ".local/state"), "vendetta");
   const destination = join(dir, `omp-${process.pid}.json`);
