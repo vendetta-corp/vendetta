@@ -1662,12 +1662,11 @@ fn create(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<Opt
         return Ok(Some(json!({"checked": true, "sandbox": name})));
     }
     let link = links.start_sandbox(&name)?;
-    // Unnamed: the image's first harness made for sandboxes, else the default.
+    // Unnamed: the default when the image runs it in sandboxes, else the
+    // image's first harness made for sandboxes, else the default.
     let fallback = || -> Result<String> {
-        match link.sandbox_provider() {
-            Some(id) => Ok(id),
-            None => Ok(crate::agents::harnesses::default_provider()?.to_string()),
-        }
+        let default = crate::agents::harnesses::default_provider()?.to_string();
+        Ok(link.sandbox_provider(&default).unwrap_or(default))
     };
     let provider = &match args["provider"].as_str() {
         Some(provider) => provider.to_owned(),

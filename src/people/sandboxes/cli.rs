@@ -966,12 +966,14 @@ impl Target {
             "vendetta-diff",
             "vendetta-apps",
             "vendetta-harness-claude",
+            "vendetta-harness-omp",
         ];
         const GUEST: &[&str] = &[
             "vendetta-terminal-tmux",
             "vendetta-diff",
             "vendetta-apps",
             "vendetta-harness-claude",
+            "vendetta-harness-omp",
             "vendetta-guest",
         ];
         const HOST: &[&str] = &[
@@ -979,6 +981,7 @@ impl Target {
             "vendetta-diff",
             "vendetta-apps",
             "vendetta-harness-claude",
+            "vendetta-harness-omp",
             "vendetta-guest",
             "vendetta-provision-podman",
         ];
@@ -1632,9 +1635,15 @@ fn verify(context: &Sandboxes, tag: &str, claude: Option<&str>) -> Result<()> {
     // Claude's socket mode (or token mode) must still reach the proxy.
     let scratch = super::proxy_check::scratch();
     let stand = super::proxy_check::Stand::start(&scratch);
-    let checked = stand.map(|stand| stand.check(&context.runtime, tag, mode, &scratch));
+    let checked = stand.map(|stand| {
+        let socket_mode = stand.check(&context.runtime, tag, mode, &scratch);
+        let omp = socket_mode
+            .is_ok()
+            .then(|| stand.check_omp(&context.runtime, tag, &scratch));
+        (socket_mode, omp)
+    });
     let _ = std::fs::remove_dir_all(&scratch);
-    let checked = match checked {
+    let (checked, omp) = match checked {
         Ok(checked) => checked,
         Err(error) => {
             reject(context, tag);
@@ -1657,6 +1666,12 @@ fn verify(context: &Sandboxes, tag: &str, claude: Option<&str>) -> Result<()> {
         );
     }
     println!("Checked the Claude proxy's {} mode", mode.name());
+    // omp, through the same socket, on the shared login.
+    if let Some(Err(error)) = omp {
+        reject(context, tag);
+        bail!("omp in the image does not reach Vendetta's Claude proxy: {error:#}");
+    }
+    println!("Checked omp on the Claude proxy");
     Ok(())
 }
 
@@ -2708,6 +2723,7 @@ mod tests {
             "vendetta-diff",
             "vendetta-apps",
             "vendetta-harness-claude",
+            "vendetta-harness-omp",
         ];
         for name in std::iter::once("vendetta").chain(sandbox_binaries) {
             std::fs::write(install.path().join(name), name).unwrap();
@@ -2731,6 +2747,7 @@ mod tests {
                 "vendetta-diff",
                 "vendetta-apps",
                 "vendetta-harness-claude",
+                "vendetta-harness-omp",
             ]
         );
         // A VM image without the agent installed says what to do.
@@ -2939,6 +2956,7 @@ mod tests {
             "vendetta-diff",
             "vendetta-apps",
             "vendetta-harness-claude",
+            "vendetta-harness-omp",
         ] {
             assert!(
                 packages.iter().any(|p| p == package),
@@ -2997,7 +3015,7 @@ mod tests {
         // Vendetta's and Claude's programs are root's, and nothing the agent
         // owns is on PATH.
         assert!(DOCKERFILE.contains(
-            "--chown=root:root --chmod=0755 /vendetta /vendetta-terminal-tmux /vendetta-diff /vendetta-apps /vendetta-harness-claude /usr/local/bin/"
+            "--chown=root:root --chmod=0755 /vendetta /vendetta-terminal-tmux /vendetta-diff /vendetta-apps /vendetta-harness-claude /vendetta-harness-omp /usr/local/bin/"
         ));
         assert!(
             DOCKERFILE
