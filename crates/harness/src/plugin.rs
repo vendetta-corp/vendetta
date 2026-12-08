@@ -76,6 +76,8 @@ pub struct Capabilities {
     pub system_instructions: bool,
     /// Its permission prompts show only on its screen.
     pub screen_prompts: bool,
+    /// Until its first status record, its process reads idle.
+    pub idle_until_recorded: bool,
 }
 
 /// The arguments and environment that start an agent without approval prompts.
@@ -118,6 +120,7 @@ impl Capabilities {
             master: has(Capability::Master),
             system_instructions: has(Capability::SystemInstructions),
             screen_prompts: has(Capability::ScreenPrompts),
+            idle_until_recorded: has(Capability::IdleUntilRecorded),
         }
     }
 }
@@ -239,6 +242,14 @@ pub trait Plugin: Send + Sync {
     /// What holds the terminal instead of the prompt, read off `screen`
     /// (plain text); `None` when the prompt shows or it cannot tell.
     fn blocker(&self, _screen: &str) -> Option<crate::native::Blocker> {
+        None
+    }
+
+    /// Why `screen` (plain text) shows the agent waiting at its prompt with
+    /// nothing running, for a harness that declares `screen_prompts`: the
+    /// worker reads a quiet running agent's screen, and this makes it idle.
+    /// `None` when it shows anything else or it cannot tell.
+    fn screen_idle(&self, _screen: &str) -> Option<String> {
         None
     }
 

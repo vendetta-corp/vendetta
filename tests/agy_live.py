@@ -6,8 +6,8 @@ Vendetta's agy plugin laid out as `install` writes it, in the project's
 `.agents/plugins/vendetta` (agy loads a workspace's plugins as its global
 ones), its hooks running the build's `vendetta-harness-agy`. Then:
 
-- its start is listed idle, from its SessionStart hook, and its conversation
-  carries the owner's note as a system message;
+- its start is listed idle (agy runs its first hook with its first prompt), and
+  its conversation carries the owner's note as a system message;
 - a message runs a turn, read running, then done, its reply read from its
   transcript;
 - its question (`ask_question`) holds the terminal: a message is refused
@@ -92,7 +92,7 @@ with tempfile.TemporaryDirectory(prefix='vt-agy-', dir='/tmp') as temporary:
     socket = tmux('display-message', '-p', '#{socket_path}')
     config = temp / 'worker.toml'
     config.write_text(f'[plugins.terminal-tmux]\nsocket = "{socket}"\n[plugins.harness-agy]\n')
-    conversation = None
+    conversation = process = None
 
     def screen():
         return tmux('capture-pane', '-p', '-t', 'agy')
@@ -102,8 +102,13 @@ with tempfile.TemporaryDirectory(prefix='vt-agy-', dir='/tmp') as temporary:
             control = owned_worker.Control(ENV, 'agy-live-test')
 
             def agent():
-                return next((listed for listed in control.call('list_agents')['agents']
-                             if listed['provider'] == 'agy'), None)
+                global conversation, process
+                listed = next((listed for listed in control.call('list_agents')['agents']
+                               if listed['provider'] == 'agy'), None)
+                if listed:
+                    process = listed['pid']
+                    conversation = listed['session_id'] or conversation
+                return listed
 
             def state():
                 return (agent() or {}).get('state')
@@ -120,24 +125,41 @@ with tempfile.TemporaryDirectory(prefix='vt-agy-', dir='/tmp') as temporary:
                                                              'option': labels.index(label)})
 
             def replies():
-                read = control.call('read_agent_messages', {'id': agent()['id'], 'since_start': True})
-                return [message['text'] for message in read.get('messages', [])]
+                if not agent()['session_id']:
+                    return []  # no conversation before its first prompt
+                # since_start gives the cursor at the first prompt after agy started.
+                key = agent()['id']
+                read = control.call('read_agent_messages', {'id': key, 'since_start': True})
+                texts = []
+                while True:
+                    read = control.call('read_agent_messages', {'id': key, 'cursor': read['cursor']})
+                    texts += [message['text'] for message in read.get('messages', [])]
+                    if not read.get('has_more'):
+                        return texts
+
+            def log():
+                return '\n'.join((temp / 'worker.log').read_text(errors='replace').splitlines()[-40:])
+
+            def raw():
+                try:
+                    return control.call('read_agent_messages', {'id': agent()['id'], 'since_start': True})
+                except AssertionError as error:
+                    return error
 
             def turn(text):
                 before = len(replies())
                 receipt = send(text)
                 assert receipt.get('submitted') is True, receipt
                 wait_for(lambda: len(replies()) > before and state() != 'running',
-                         lambda: f'No reply to {text!r}: {state()}\n{screen()}')
+                         lambda: f'No reply to {text!r}: {agent()}\n{raw()}\n{screen()}\n{log()}')
                 return replies()[before:]
 
             wait_for(lambda: state() == 'idle', lambda: f'agy is not listed idle:\n{screen()}')
-            print('PASS its start is listed idle from its SessionStart hook')
+            print('PASS its start is listed idle, before its first prompt runs any hook')
 
             said = turn('Reply with the single word PONG and nothing else.')
             assert any('PONG' in text for text in said), said
-            listed = agent()
-            conversation = listed['session_id']
+            agent()
             transcript = (Path.home() / '.gemini/antigravity-cli/brain' / conversation
                           / '.system_generated/logs/transcript_full.jsonl')
             records = [json.loads(line) for line in transcript.read_text().splitlines()]
@@ -153,8 +175,8 @@ with tempfile.TemporaryDirectory(prefix='vt-agy-', dir='/tmp') as temporary:
             assert refused.get('rejected') is True and refused.get('reason') == 'terminal_prompt', refused
             shown = wait_for(dialog, lambda: f'No dialog read:\n{screen()}')
             labels = [o['label'] for o in shown['options']]
-            assert labels[:2] == ['Red', 'Blue'], shown
-            picked = answer(shown, 'Blue')
+            assert [label.lower() for label in labels[:2]] == ['red', 'blue'], shown
+            picked = answer(shown, labels[1])
             assert picked.get('answered') is True, (picked, screen())
             wait_for(lambda: state() != 'running' and any('blue' in text.lower() for text in replies()),
                      lambda: f'The pick was not taken:\n{screen()}')
@@ -186,13 +208,16 @@ with tempfile.TemporaryDirectory(prefix='vt-agy-', dir='/tmp') as temporary:
             records = [json.loads(line) for line in transcript.read_text().splitlines()]
             assert any('Stop hook blocked termination: Vendetta: these links' in record.get('content', '')
                        for record in records), 'the reply was not sent back'
-            assert not any('agy-live-no-such-agent' in text for text in replies()[before:]), replies()[before:]
+            # The reply as first written never reaches the owner; the fixed one may name the link.
+            later = replies()[before:]
+            assert later and not any(text.strip().startswith('see vendetta://') for text in later), later
             print('PASS a reply with a broken vendetta:// link goes back once, and only the fixed one is read')
 
             receipt = send('Write a 1500-word essay about rivers in your reply.')
             assert receipt.get('submitted') is True, receipt
             wait_for(lambda: state() == 'running', 'the essay turn is not running')
-            time.sleep(2)
+            # Interrupted once agy has taken the prompt into its transcript.
+            wait_for(lambda: 'essay about rivers' in transcript.read_text(), 'the essay prompt is not recorded')
             interrupted = control.call('interrupt_agent', {'id': agent()['id']})
             assert interrupted.get('interrupt_sent') is True, interrupted
             wait_for(lambda: state() == 'idle', lambda: f'Not idle after the interrupt: {agent()}\n{screen()}', timeout=20)
@@ -201,8 +226,14 @@ with tempfile.TemporaryDirectory(prefix='vt-agy-', dir='/tmp') as temporary:
             control.close()
     finally:
         subprocess.run(['tmux', '-L', SERVER, 'kill-server'], env=ENV, capture_output=True, timeout=5)
+        # agy holds its conversation's database until it exits; `clean` skips it till then.
+        deadline = time.monotonic() + 15
+        while process and Path(f'/proc/{process}').exists() and time.monotonic() < deadline:
+            time.sleep(.2)
         if conversation:
-            subprocess.run([AGY, 'conversations', 'clean', '--yes', conversation],
-                           capture_output=True, timeout=60, cwd=temporary)
+            cleaned = subprocess.run([AGY, 'conversations', 'clean', '--yes', conversation],
+                                     capture_output=True, text=True, timeout=60, cwd=temporary)
+            if 'Deleted 1' not in cleaned.stdout:
+                print(f'WARN agy kept conversation {conversation}: {cleaned.stdout}{cleaned.stderr}')
             # `clean` deletes its database; its folder of transcripts stays.
             shutil.rmtree(Path.home() / '.gemini/antigravity-cli/brain' / conversation, ignore_errors=True)

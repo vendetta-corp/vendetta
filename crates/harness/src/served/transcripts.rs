@@ -1420,10 +1420,15 @@ fn sent_back_maybe(provider: &Kit, value: &Value) -> bool {
                 }))
 }
 
-fn links_waited_out(value: &Value) -> bool {
+/// When a record was written: its `timestamp`, or agy's `created_at`.
+fn stamp(value: &Value) -> Option<&str> {
     value["timestamp"]
         .as_str()
         .or_else(|| value["created_at"].as_str())
+}
+
+fn links_waited_out(value: &Value) -> bool {
+    stamp(value)
         .and_then(|stamp| chrono::DateTime::parse_from_rfc3339(stamp).ok())
         .is_none_or(|stamp| {
             chrono::Utc::now().timestamp_millis() - stamp.timestamp_millis() >= LINKS_WAIT_MS
@@ -1573,8 +1578,7 @@ fn scan(
         if let Some(since) = result.awaiting_user_since_ms {
             let user = value.as_ref().is_some_and(|value| {
                 provider.is_user_input(value)
-                    && value["timestamp"]
-                        .as_str()
+                    && stamp(value)
                         .and_then(|timestamp| chrono::DateTime::parse_from_rfc3339(timestamp).ok())
                         .is_some_and(|timestamp| timestamp.timestamp_millis() >= since)
             });
