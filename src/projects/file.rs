@@ -2132,7 +2132,7 @@ prompt = "Deps"
         for (text, why) in [
             ("[agents.a]\nbogus = 1", "unknown field"),
             ("[agents.A]", "a-z"),
-            ("[agents.a]\nprovider = \"gemini\"", "cannot be declared"),
+            ("[agents.a]\nprovider = \"agy\"", "cannot be declared"),
             ("[agents.a]\ncwd = \"..\"", "leaves the project folder"),
             ("[agents.a]\nmanager = \"b\"", "not an agent"),
             (

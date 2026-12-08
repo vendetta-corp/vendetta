@@ -432,7 +432,7 @@ fn final_reads_and_replacement_checks_validate_their_arguments() {
         "{error}"
     );
     let mut invalid = reference.clone();
-    invalid["provider"] = json!("gemini");
+    invalid["provider"] = json!("agy");
     assert_eq!(
         control
             .call("read_final", json!({"reference":invalid}))

@@ -138,9 +138,9 @@ pub(crate) mod tests {
                 &[]
             ),
             harness(
-                "gemini",
-                "Gemini",
-                ["\u{f005}", "Gemini", "#89b4fa"],
+                "agy",
+                "Antigravity",
+                ["\u{f135}", "Antigravity", "#89b4fa"],
                 &[],
                 &[]
             ),

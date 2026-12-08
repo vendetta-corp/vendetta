@@ -296,14 +296,14 @@ mod tests {
 
     #[test]
     fn a_harness_a_plugin_serves_is_configured_before_it_declares_itself() {
-        // Gemini's plugin is on without a table; its harness never launches,
-        // which only its declaration says.
-        parse("[harnesses.gemini]\nargs = []").unwrap();
-        parse("[harnesses]\ndefault = \"gemini\"").unwrap();
+        // Antigravity's plugin is on without a table; what its harness can do
+        // only its declaration says.
+        parse("[harnesses.agy]\nargs = []").unwrap();
+        parse("[harnesses]\ndefault = \"agy\"").unwrap();
         // Turned off, its id names nothing.
-        let off = "[plugins.harness-gemini]\nenabled = false\n";
-        assert!(parse(&format!("{off}[harnesses.gemini]\nargs = []")).is_err());
-        assert!(parse(&format!("{off}[harnesses]\ndefault = \"gemini\"")).is_err());
+        let off = "[plugins.harness-agy]\nenabled = false\n";
+        assert!(parse(&format!("{off}[harnesses.agy]\nargs = []")).is_err());
+        assert!(parse(&format!("{off}[harnesses]\ndefault = \"agy\"")).is_err());
     }
 
     #[test]
