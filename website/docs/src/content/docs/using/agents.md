@@ -1,7 +1,7 @@
 ---
 title: "Managed agents"
 description: "Agents Vendetta starts run in native panes inside one pinned Agents tab (window 0) per project, on your tmux server."
-lastUpdated: 2026-12-06
+lastUpdated: 2026-12-08
 lead: false
 ---
 
@@ -61,7 +61,6 @@ args = []
 # command = ["claude1"]         # the program this host runs; unset: claude on PATH
 # models = ["opus", "sonnet"]   # offered at creation; any other may be typed
 # env = { NAME = "value" }      # only for the launched process
-# team = { model = "sonnet", effort = "high" }   # a manager's agents (master.md#managers)
 ```
 
 To have a provider's host agents run without asking (YOLO), give it its flag. Tools are

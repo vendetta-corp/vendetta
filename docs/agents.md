@@ -54,7 +54,6 @@ args = []
 # command = ["claude1"]         # the program this host runs; unset: claude on PATH
 # models = ["opus", "sonnet"]   # offered at creation; any other may be typed
 # env = { NAME = "value" }      # only for the launched process
-# team = { model = "sonnet", effort = "high" }   # a manager's agents (master.md#managers)
 ```
 
 To have a provider's host agents run without asking (YOLO), give it its flag. Tools are
