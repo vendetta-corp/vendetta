@@ -140,11 +140,11 @@ vendetta agent adopt KEY...                 # a manager takes agents into its ow
 
 Agents a manager creates run on its team's model and effort, which you set when you
 create it in the chooser or the apps and change there later (**E** in the chooser), or
-tell it to change with `vendetta agent team-defaults`. Unset, they are per provider:
+tell it to change with `vendetta agent team-defaults`. Unset, they are your workflows' team settings, per provider ([Workflows](workflows.md)):
 
 ```toml
-[harnesses.claude]
-team = { model = "sonnet", effort = "high" }
+[workflows.default.team]
+claude = { model = "sonnet", effort = "high" }
 ```
 
 Ask a manager for another model or effort for one agent and it passes `--model` and

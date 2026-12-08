@@ -70,7 +70,9 @@ default = "claude"
 
 [harnesses.claude]
 command = ["claude"]
-team = { model = "opus", effort = "medium" }
+
+[workflows.default.team]
+claude = { model = "opus", effort = "medium" }   # what a manager's agents run on
 ```
 
 What `args` and `env` do to approvals: [Launch arguments](agents.md#launch-arguments).
