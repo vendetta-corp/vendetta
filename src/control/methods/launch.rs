@@ -547,8 +547,8 @@ fn resume_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         .context("Unknown history handle; call list_history first")?
         .clone();
     let (_, panes) = control.snapshot()?;
-    // Every journal of the conversation's seven days, not only the
-    // newest a listing reads, as its handle may have come from a
+    // Every journal of the conversation, of any age, not only the newest
+    // week a listing reads, as its handle may have come from a
     // `conversation_key` listing.
     let key = crate::agents::lifecycle::conversation(&entry);
     let current = history::refresh_conversation(&panes, &control.unplaced, &key)
@@ -556,7 +556,9 @@ fn resume_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         .find(|current| {
             current.agent_key() == entry.agent_key() && current.session_id == entry.session_id
         })
-        .context("History entry no longer exists")?;
+        .context(
+            "This conversation can't be resumed: its history record or its transcript is gone",
+        )?;
     ensure!(current.exited, "Conversation is already running");
     ensure!(
         !panes

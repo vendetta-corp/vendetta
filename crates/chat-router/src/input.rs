@@ -616,9 +616,10 @@ impl Router {
                         let process = error.downcast::<idle_timeout::ResumeNotReady>().unwrap().0;
                         return done(self.hold_resume_prompt(update, &key, process));
                     }
-                    Err(error) => return done(self.rejected_input(
+                    Err(error) => return done(self.rejected_by(
                         update,
                         Refusal::ResumeFailed,
+                        &error,
                         &format!(
                             "Nothing was submitted and this prompt will not be replayed. {error}"
                         ),
@@ -1477,7 +1478,7 @@ impl Router {
     /// that refused it.
     #[track_caller]
     pub(super) fn refuse_input(&mut self, update: &Incoming, reason: Refusal) -> Result<()> {
-        super::delivery_diagnostics::refused(update, reason);
+        super::delivery_diagnostics::refused(update, reason, None);
         self.input_outcome(update, InputOutcome::Rejected)
     }
 
@@ -1617,6 +1618,20 @@ impl Router {
         message: &str,
     ) -> Result<()> {
         self.refuse_input(update, reason)?;
+        self.notice(&update.destination, message)
+    }
+
+    /// [`Self::rejected_input`] for an `error`, whose cause the delivery log names.
+    #[track_caller]
+    pub(super) fn rejected_by(
+        &mut self,
+        update: &Incoming,
+        reason: Refusal,
+        error: &anyhow::Error,
+        message: &str,
+    ) -> Result<()> {
+        super::delivery_diagnostics::refused(update, reason, Some(error));
+        self.input_outcome(update, InputOutcome::Rejected)?;
         self.notice(&update.destination, message)
     }
 
