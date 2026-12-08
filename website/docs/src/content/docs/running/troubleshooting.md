@@ -138,6 +138,10 @@ For a person's device, the code comes from their Vendetta: `vendetta people conn
 
 Voice needs `[plugins.speech.transcription]`. Without it the apps hide voice mode and say "Voice is off: Vendetta has no transcription set up." On Linux, recordings that are not 16-bit mono WAV also need `ffmpeg`. See [Voice](/using/voice/).
 
+### Keyboard shortcuts do nothing in the web client
+
+A keyboard extension such as Vimium takes the keys first. Exclude the web client's address in the extension's settings, or turn the extension off there.
+
 ### The apps open on the chat list, with no overview
 
 `[plugins.dashboard]` is off, or the device is in [Simple](/using/simple-advanced/).
