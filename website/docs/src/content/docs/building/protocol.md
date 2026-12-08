@@ -1,7 +1,7 @@
 ---
 title: "Control protocol"
 description: "The reference for the notification worker's control socket, the only way plugins reach Vendetta."
-lastUpdated: 2026-12-06
+lastUpdated: 2026-12-08
 lead: false
 ---
 
@@ -225,9 +225,10 @@ refused.
 | `previous_agent {viewport?}` | The most recently focused live agent other than the one `viewport` shows, else the first other in the HUD's order: `{location}`, `null` when no other runs. `vendetta last-agent` shows it. |
 | `open_project {entry}` | The owner's: a project header's session for a `list_history` entry: `{location}`, the existing session named for its project, else a new shell session in the directory it recorded. It never resumes a conversation. |
 
-`list_history {limit?, conversation_key?}` lists the newest conversations; with
-`conversation_key`, only that conversation, found in every record of the history's
-seven days, so one that newer agents pushed out of a listing can still be resumed.
+`list_history {limit?, conversation_key?}` lists the newest conversations of the last
+seven days; with `conversation_key`, only that conversation, found in every record of
+any age, so one that newer agents pushed out of a listing, or older than the week, can
+still be resumed; past the week, only while its transcript exists.
 
 `rename_agent {id | conversation_key, name}` keeps an owner's name for a live or
 recorded conversation in the state directory's `names.json`; `list_agents`,
