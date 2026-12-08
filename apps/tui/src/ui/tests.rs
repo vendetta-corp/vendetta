@@ -849,6 +849,19 @@ fn history_lists_muted_agents_below_the_rest_and_the_jump_dialog_ranks_them_last
     };
     // The muted one first in the history's order goes below; the rest keep theirs.
     assert_eq!(titles(&app), ["Fix plain", "Fix other", "Fix muted"]);
+    // A Muted line parts them; a click on it picks nothing, one below it the muted row.
+    let screen = rendered(&mut app, 160, 40);
+    assert!(screen.contains(" Muted ─"), "{screen}");
+    assert_eq!(app.history_muted_line(), Some(2));
+    assert_eq!(app.history_row_at(1), Some(1));
+    assert_eq!(app.history_row_at(2), None);
+    assert_eq!(app.history_row_at(3), Some(2));
+    // A panel too short for all three scrolls the muted row into view below the line.
+    app.history_height = 3;
+    app.history_selected = 2;
+    app.keep_visible();
+    assert_eq!(app.history_offset, 1);
+    assert_eq!(app.history_row_at(2), Some(2));
     // A filter keeps the split.
     app.query = "fix".into();
     app.rebuild();
