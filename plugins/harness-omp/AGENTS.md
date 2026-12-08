@@ -74,6 +74,8 @@ These rules are the owner's: change them only when asked, and add new ones here,
   Asked once per digest, and only once the send was taken.
 - A model or effort change goes natively (`choice`: `ctx.models.resolve`, `setModel`,
   `setThinkingLevel`), even mid-turn and outside tmux; refused while a question or approval is open.
+- A name given at launch is `--vendetta-name=NAME`, one token, which the extension registers
+  and gives the new root session with `setSessionName` once, unless it has a name.
 - omp starts with `--plugin-dir` on the worker's shared tools plugin when it exists
   (`src/worker/proxies.rs` `launch_arguments`): the shared skills and MCP servers, taken at start.
 

@@ -6,7 +6,7 @@ import { createConnection } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import type { AskToolInput, ExtensionAPI, ExtensionContext, ToolDefinition } from "@oh-my-pi/pi-coding-agent";
 import { createInteractiveBridge, kernel, type Identity, type Question, type Request } from "../crates/harness/integrations/interactive";
-import extension, { claudeModelsPath, claudeOrigin, claudePlaceholder, claudeUsageAccount, claudeUsagePath, sharedClaudeLogin, workflowReader } from "../plugins/harness-omp/integrations/omp";
+import extension, { launchName, claudeModelsPath, claudeOrigin, claudePlaceholder, claudeUsageAccount, claudeUsagePath, sharedClaudeLogin, workflowReader } from "../plugins/harness-omp/integrations/omp";
 import { createServer } from "node:net";
 
 test.each([true, false])("omp tracks root lifecycle without child interference (hasUI=%s)", async (hasUI) => {
@@ -233,7 +233,7 @@ function rpc(path: string, request: Request): Promise<Reply> {
   });
 }
 
-async function interactiveFixture() {
+async function interactiveFixture(extra: Record<string, unknown> = {}) {
   const dir = mkdtempSync(join(tmpdir(), "vendetta-omp-interactive-"));
   const previous = process.env.XDG_STATE_HOME;
   process.env.XDG_STATE_HOME = dir;
@@ -270,6 +270,7 @@ async function interactiveFixture() {
       messages.push(content);
       deliveries.push(options);
     },
+    ...extra,
   };
   const emit = async (name: string, event = {}, context = ctx) => handlers.get(name)!(event, context);
   extension(api as unknown as ExtensionAPI);
@@ -1469,5 +1470,30 @@ test("omp changes model and effort natively, mid-turn too", async () => {
     expect((await f.request({ op: "choice" } as never)).error).toBe("invalid_request");
     expect((await f.request({ op: "choice", model: "--flag" } as never)).error).toBe("invalid_request");
     expect(set).toHaveLength(3);
+  } finally { await f.close(); global[ownerKey] = owner; }
+});
+
+test("omp names its new session from --vendetta-name once", async () => {
+  const ownerKey = Symbol.for("vendetta.omp.observer");
+  const global = globalThis as Record<symbol, unknown>;
+  const owner = global[ownerKey];
+  delete global[ownerKey];
+  const flags = new Map<string, unknown>();
+  let name: string | undefined;
+  const named: string[] = [];
+  const f = await interactiveFixture({
+    registerFlag: (flag: string, options: { type: string }) => { flags.set(flag, options.type); },
+    getFlag: (flag: string) => flag === "vendetta-name" ? "Fix the login" : undefined,
+    getSessionName: () => name,
+    setSessionName: async (value: string) => { name = value; named.push(value); },
+  });
+  try {
+    expect(flags.get("vendetta-name")).toBe("string");
+    expect(named).toEqual(["Fix the login"]);
+    await f.switchSession("other");
+    await f.emit("session_start");
+    expect(named).toEqual(["Fix the login"]);
+    expect([launchName("ok"), launchName(" padded"), launchName("two\nlines"), launchName(""), launchName("x".repeat(81))])
+      .toEqual([true, false, false, false, false]);
   } finally { await f.close(); global[ownerKey] = owner; }
 });
