@@ -206,5 +206,63 @@ class MasterSelection(unittest.TestCase):
                 self.agent, self.workspace, self.state, self.sessions / "missing.jsonl")
 
 
+class MasterPrompt(unittest.TestCase):
+    """omp's Master takes the Master prompt file as Claude's does."""
+
+    def launch(self, *arguments, prompt=True):
+        tmp = tempfile.TemporaryDirectory(prefix='vt-mp-')
+        self.addCleanup(tmp.cleanup)
+        home = Path(tmp.name)
+        profile = home / '.omp/profiles/vendetta-master/agent'
+        profile.mkdir(parents=True)
+        (profile / 'config.yml').write_text('{}\n')
+        config = home / 'config'
+        own = config / 'vendetta/master-prompt.md'
+        if prompt:
+            own.parent.mkdir(parents=True)
+            own.write_text('Owned master prompt.\n')
+        launched = []
+
+        class Child:
+            def wait(self, timeout=None):
+                return 0
+
+            def poll(self):
+                return 0
+
+        def popen(command, env=None):
+            launched.append(command)
+            return Child()
+
+        env = {'HOME': str(home), 'XDG_CONFIG_HOME': str(config), 'XDG_DATA_HOME': str(home / 'data'),
+               'XDG_STATE_HOME': str(home / 'state'), 'PATH': os.environ.get('PATH', '')}
+        with patch.dict(os.environ, env, clear=True), patch.object(launcher.Path, 'home', return_value=home), \
+                patch.object(launcher, 'start_auth_broker'), patch.object(launcher.subprocess, 'Popen', popen), \
+                patch.object(launcher.sys, 'argv', ['omp-master', *arguments]):
+            code = launcher.main()
+        return code, launched, own
+
+    def test_appends_the_owner_s_master_prompt(self):
+        code, launched, own = self.launch('--model', 'fixture')
+        self.assertEqual(code, 0)
+        command = launched[0]
+        index = command.index('--append-system-prompt')
+        self.assertEqual(command[index + 1], str(own))
+        self.assertEqual(command[-2:], ['--model', 'fixture'])
+
+    def test_prompt_file_names_another(self):
+        other = Path(tempfile.mkdtemp(prefix='vt-mp-other-')) / 'prompt.md'
+        other.write_text('Other prompt.\n')
+        self.addCleanup(other.unlink)
+        _, launched, _ = self.launch('--prompt-file', str(other))
+        command = launched[0]
+        self.assertEqual(command[command.index('--append-system-prompt') + 1], str(other))
+        self.assertNotIn('--prompt-file', command)
+
+    def test_refuses_without_a_prompt(self):
+        with self.assertRaises(RuntimeError):
+            self.launch(prompt=False)
+
+
 if __name__ == '__main__':
     unittest.main()
