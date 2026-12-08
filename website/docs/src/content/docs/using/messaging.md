@@ -301,4 +301,4 @@ retry.
 
 `worker.log` records each message's handling as `messaging_delivery` lines with IDs
 and fixed categories, never content; a `rejected` line's `reason` says why, such as
-`question_open` or `worker_not_running`. Bot chats are not end-to-end encrypted.
+`question_open` or `worker_not_running`. [Delivery log](/running/delivery-log/) lists every code. Bot chats are not end-to-end encrypted.

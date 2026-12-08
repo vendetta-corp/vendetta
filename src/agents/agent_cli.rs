@@ -182,7 +182,7 @@ pub(crate) fn with_outputs(agent: clap::Command) -> clap::Command {
     let output = |path: &str| -> Option<String> {
         if path == "find" {
             return Some(
-                "Prints JSON:\n{matches: [entry]}, each entry as `list` or `history` gives it, \
+                "Prints the `find` matches as JSON:\n{matches: [entry]}, each entry as `list` or `history` gives it, \
                  with its `link`."
                     .into(),
             );
