@@ -201,7 +201,8 @@ worker's own from the others.
 
 
 - **Skills** are copied into each target's `shared/plugin`, a Claude plugin its Claude
-  loads (`CLAUDE_CODE_PLUGIN_DIRS`), listed as `shared:NAME`. A skill with a file named like
+  loads (`CLAUDE_CODE_PLUGIN_DIRS`), listed as `shared:NAME`. On a host, Antigravity's
+  Vendetta plugin links the worker's own agents' skills and `vendetta` server too. A skill with a file named like
   a credential (`.env`, `*.pem`, `*credentials*`, …), something shaped like a token or a
   private key, a link outside it, or more than 32 MiB or 4,000 files is never shared; the
   picker says which file. A flagged file you checked is cleared by its path and its
