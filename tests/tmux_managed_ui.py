@@ -233,9 +233,10 @@ def main():
             local_hook = tmux('show-hooks', '-t', alpha_session, 'client-session-changed[8]')
             client_name = attach('alpha')
             other_client = attach('alpha')
-            # Reopen chooser with an explicit public client so Enter is exact.
+            # Reopen chooser with an explicit public client so Enter is exact, as a picker, as the
+            # terminal's key launches it: there Enter on an agent goes to its pane, not its chat.
             tmux('respawn-pane', '-k', '-t', chooser, str(binary.with_name("vendetta-tui")), '--socket', socket,
-                 '--client', client_name, '--config', str(config))
+                 '--client', client_name, '--config', str(config), '--picker')
             wait(lambda: "▾ literal ' cwd" in screen(), 'managed projects missing after chooser reopen')
             key('/')
             text('beta')
