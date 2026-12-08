@@ -750,7 +750,7 @@ def harnesses(client, first, env):
     assert claude['efforts'][-1] == 'max' and by_id['opencode']['efforts'] == [], listed
     assert 'changes_model_live' in claude['capabilities'], claude
     assert 'changes_model_live' not in by_id['codex']['capabilities'], by_id['codex']
-    assert not by_id['agy']['launchable'], by_id['agy']
+    assert by_id['agy']['launchable'] and 'screen_prompts' in by_id['agy']['capabilities'], by_id['agy']
     logo = by_id['codex']['logo']
     for blob, mime, lead in ((logo['png'], 'image/png', b'\x89PNG'), (logo['svg_dark'], 'image/svg+xml', b'<svg')):
         client.send({'type': 'fetch', 'blob': blob, 'request': blob})

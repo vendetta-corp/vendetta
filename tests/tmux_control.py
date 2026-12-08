@@ -739,7 +739,7 @@ while True:
                 call('create_agent', {'provider': provider, 'cwd': str(workdir), 'project': project,
                                       'new_session_name': project}, error=True)
                 assert len(launches()) == count + 1, 'removed placement field launched another process'
-            for invalid in ({'provider': 'agy', 'cwd': str(workdir), 'project': 'invalid'},
+            for invalid in ({'provider': 'absent', 'cwd': str(workdir), 'project': 'invalid'},
                             {'provider': 'codex', 'cwd': 'relative', 'project': 'invalid'},
                             {'provider': 'codex', 'cwd': str(workdir), 'project': 'invalid\nname'}):
                 call('create_agent', invalid, error=True)
