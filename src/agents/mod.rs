@@ -35,6 +35,7 @@ pub(crate) mod programs;
 pub(crate) mod prompts;
 pub(crate) mod relay;
 pub(crate) mod restarts;
+pub(crate) mod screen_prompts;
 pub(crate) mod session_profiles;
 pub(crate) mod stopping;
 pub(crate) mod teams;

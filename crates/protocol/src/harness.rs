@@ -209,6 +209,9 @@ pub enum Capability {
     /// Its agents' status comes from the transcript each holds open, which
     /// the worker finds by `open_transcript_prefix` and the harness watches.
     TranscriptStatus,
+    /// Its permission prompts show only on its screen: a quiet running agent's
+    /// tmux pane is read for one, which then reads as input.
+    ScreenPrompts,
     /// One this build does not know.
     #[serde(other)]
     Other,
@@ -267,7 +270,8 @@ pub struct Declaration {
     /// speak: one word, such as `hook`, `extension`, or `plugin`.
     #[serde(default = "hook")]
     pub status_source: String,
-    /// How its live transcript is named among an agent's open files.
+    /// How its live transcript is named among an agent's open files: the
+    /// start of its name, or `FOLDER/START` for one in a folder `FOLDER`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub open_transcript_prefix: Option<String>,
     /// How its pane's title reads as the agent's.

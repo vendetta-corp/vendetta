@@ -1048,6 +1048,7 @@ impl Control {
         self.terminals.observe_master_start(&server, &panes);
         let master = self.master_project();
         for pane in &mut panes {
+            crate::agents::screen_prompts::apply(pane, &*self.terminals);
             let project = pane.project().to_owned();
             for agent in &mut pane.agents {
                 if crate::agents::master_start::is_master(master, &project, &agent.cwd) {

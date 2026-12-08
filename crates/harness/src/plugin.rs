@@ -74,6 +74,8 @@ pub struct Capabilities {
     /// Its extension or Mod puts the owner's workflows in each root
     /// session's system prompt.
     pub system_instructions: bool,
+    /// Its permission prompts show only on its screen.
+    pub screen_prompts: bool,
 }
 
 /// The arguments and environment that start an agent without approval prompts.
@@ -115,6 +117,7 @@ impl Capabilities {
             talks: has(Capability::Talks),
             master: has(Capability::Master),
             system_instructions: has(Capability::SystemInstructions),
+            screen_prompts: has(Capability::ScreenPrompts),
         }
     }
 }
@@ -275,6 +278,19 @@ pub trait Plugin: Send + Sync {
         None
     }
 
+    /// The transcript an open file of its agent stands for, where its live
+    /// transcript is not what it holds open (`open_transcript_prefix` names
+    /// that file): none for an open file that stands for none.
+    fn open_transcript(&self, open: &Path) -> Option<PathBuf> {
+        Some(open.to_owned())
+    }
+
+    /// The conversation a transcript is, by its path, for a harness whose
+    /// transcripts do not name theirs.
+    fn transcript_session(&self, _transcript: &Path) -> Option<String> {
+        None
+    }
+
     /// A fresh reader of what one transcript says of its agent's status,
     /// for a harness that declares `transcript_status`.
     fn status_records(&self) -> Option<Box<dyn StatusRecords>> {
@@ -404,6 +420,12 @@ pub trait Plugin: Send + Sync {
 
     /// The text the owner typed, from a user-input record.
     fn user_text(&self, _value: &Value) -> Option<String> {
+        None
+    }
+
+    /// The owner's prompt a record holds, for a harness that wraps it in
+    /// text of its own; others are read from `reminder_content`.
+    fn history_text(&self, _value: &Value) -> Option<String> {
         None
     }
 

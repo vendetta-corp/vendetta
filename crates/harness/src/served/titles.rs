@@ -78,7 +78,13 @@ pub(super) fn titles(
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     for query in sessions {
-        let (title, index) = title(kit, &mut indexes, &query.path, &query.session_id);
+        let Some(path) = kit.open_transcript(&query.path) else {
+            continue;
+        };
+        let (title, index) = title(kit, &mut indexes, &path, &query.session_id);
+        // A transcript other than the open file names its title elsewhere:
+        // its change asks again.
+        let index = index.or_else(|| (path != query.path).then(|| path.clone()));
         if let Some(index) = index.filter(|index| !found.watch.contains(index)) {
             found.watch.push(index);
         }
