@@ -507,9 +507,16 @@ impl Plugin {
 /// An executable next to this one. A replaced binary's `/proc` link carries a
 /// " (deleted)" suffix that is not part of its path.
 pub fn sibling(name: &str) -> Result<PathBuf> {
-    let current = std::env::current_exe()?;
-    let text = current.to_string_lossy();
-    let current = PathBuf::from(text.strip_suffix(" (deleted)").unwrap_or(&text));
+    // Its path never changes, and listing the plugins asks for every one's.
+    static CURRENT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    let current = match CURRENT.get() {
+        Some(current) => current,
+        None => {
+            let current = std::env::current_exe()?;
+            let text = current.to_string_lossy();
+            CURRENT.get_or_init(|| PathBuf::from(text.strip_suffix(" (deleted)").unwrap_or(&text)))
+        }
+    };
     Ok(current.with_file_name(name))
 }
 
@@ -579,7 +586,8 @@ fn serves(plugins: &Plugins, name: &str) -> bool {
 /// harness's own executable (`claude` for `harness-claude`) on `PATH`. One
 /// with none, such as Gemini where it is not installed, does not run, so no
 /// process waits with nothing to do; a table runs it whatever `PATH` holds.
-/// The check is made as the plugins start and at each config reload.
+/// The check is made as the plugins start and at each config reload, its
+/// answer kept 10 s.
 fn has_program(name: &str) -> bool {
     let Some(program) = name.strip_prefix("harness-") else {
         return true;
@@ -592,13 +600,34 @@ fn has_program(name: &str) -> bool {
         .or_else(|| std::env::var_os("PATH"));
     #[cfg(not(test))]
     let path = std::env::var_os("PATH");
-    path.is_some_and(|path| {
+    let found = |path: std::ffi::OsString| {
         std::env::split_paths(&path).any(|directory| {
             use std::os::unix::fs::PermissionsExt;
             std::fs::metadata(directory.join(program))
                 .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
         })
-    })
+    };
+    #[cfg(test)]
+    return path.is_some_and(found);
+    // Listing the plugins asks several times a second: the answer is kept a while.
+    #[cfg(not(test))]
+    {
+        type Found = std::collections::HashMap<String, (bool, std::time::Instant)>;
+        static FOUND: std::sync::Mutex<Option<Found>> = std::sync::Mutex::new(None);
+        const KEPT: std::time::Duration = std::time::Duration::from_secs(10);
+        let mut kept = FOUND
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let kept = kept.get_or_insert_with(Default::default);
+        if let Some((here, at)) = kept.get(program)
+            && at.elapsed() < KEPT
+        {
+            return *here;
+        }
+        let here = path.is_some_and(found);
+        kept.insert(program.to_owned(), (here, std::time::Instant::now()));
+        here
+    }
 }
 
 #[cfg(test)]
