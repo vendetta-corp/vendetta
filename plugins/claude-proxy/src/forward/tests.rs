@@ -26,12 +26,15 @@ fn the_allow_list_is_exact() {
         route("GET", "/v1/models?limit=1000"),
         Route::Forward
     ));
+    assert!(matches!(route("GET", "/api/oauth/usage"), Route::Forward));
     assert!(matches!(route("HEAD", "/api/hello"), Route::Hello));
     for (method, path) in [
         ("GET", "/v1/messages"),
         ("POST", "/v1/messages/batches"),
         ("GET", "/api/oauth/profile"),
-        ("GET", "/api/oauth/usage"),
+        ("POST", "/api/oauth/usage"),
+        ("GET", "/api/oauth/usage/../profile"),
+        ("GET", "/api/oauth/claude_cli/roles"),
         ("POST", "/api/oauth/claude_cli/create_api_key"),
         ("POST", "/v1/files"),
         ("POST", "/v1/messages/../files"),

@@ -56,6 +56,9 @@ LIMITS = {
     'anthropic-ratelimit-unified-reset': str(RESET),
 }
 REPLY = 'SYNTHETIC PROXIED REPLY'
+# The login's usage meter (`GET /api/oauth/usage`), as Anthropic answers it.
+USAGE = {'five_hour': {'utilization': 42.0, 'resets_at': '2099-01-01T00:00:00Z'},
+         'seven_day': {'utilization': 17.0, 'resets_at': '2099-01-05T00:00:00Z'}}
 seen = []
 
 
@@ -92,6 +95,8 @@ class Upstream(http.server.BaseHTTPRequestHandler):
             return self.reply('application/json', b'{"restrictions":{}}')
         if self.path.startswith('/v1/models'):
             return self.reply('application/json', b'{"data":[],"has_more":false}')
+        if self.path == '/api/oauth/usage':
+            return self.reply('application/json', json.dumps(USAGE).encode())
         self.reply('application/json', b'{}', 404)
 
     def do_POST(self):

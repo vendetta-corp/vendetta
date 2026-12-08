@@ -1,18 +1,23 @@
 // Keyboard shortcuts: the keys every screen listens for, the list's numbered rows, the chat switcher, the cheat sheet, and their Settings panel.
-import { Keyboard, RotateCcw, Search } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Keyboard, MessageSquareText, Play, RotateCcw, Search } from "lucide-react";
+import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import * as chat from "../kit/chatState";
+import type { SearchHit } from "../kit/chatState";
 import { ACTIONS, type BindingId, FIXED, type Group, MAC, type NavEntry, type NavId, type Overrides, clash, conflicts, fromEvent, hint, label, match, refusal, resolve, rowIndex, rowKey, warning } from "../kit/keymap";
 import { stateLabel, type Topic } from "../kit/models";
 import { chatNextWaiting } from "../kit/rust";
 import { groupTitle } from "../kit/sharing";
-import { arrange } from "../kit/support";
+import { type HistoryEntry, arrange, historyMatches, shownEntry } from "../kit/support";
+import { type MessageResults, type SearchScope, INITIAL_SCOPE, NO_MESSAGES, SCOPES, findsMessages, findsTitles, searchMessages, searchPrompt, searchable, snippet } from "../kit/search";
 import { type SwitcherEntry, chatVisit, projectVisit, rankSwitcher } from "../kit/switcher";
 import { above, foldTeams } from "../kit/teams";
+import { relative } from "../kit/time";
 import { homeOf, slotted } from "../kit/ui";
 import { store, useApp } from "../model/store";
 import { mediaOpen } from "../model/viewer";
-import { Button, ChatMark, Dialog, ProjectTile, ProviderIcon, SectionLabel, StateDot, Switch, cx, providerName } from "./common";
+import { resumeConfirmation } from "./chatActions";
+import { Button, ChatMark, type Confirmation, ConfirmDialog, Dialog, ProjectTile, ProviderIcon, SectionLabel, Segmented, StateDot, Switch, TeamTags, cx, providerName } from "./common";
+import { highlight } from "./TopicRow";
 import { isTextField, keyboardAtHand, mayFocusComposer } from "./viewport";
 
 // MARK: Actions
@@ -278,6 +283,7 @@ function openRow(key: string): boolean {
 export function KeyboardHost() {
   useAppShortcuts();
   const which = useApp((s) => s.keyboard);
+  const [confirm, setConfirm] = useState<Confirmation>();
   const hintsShown = useHintsShown();
   const pages = useApp((s) => {
     void s.shortcuts;
@@ -360,8 +366,10 @@ export function KeyboardHost() {
       setPage();
     };
   }, []);
-  if (which === "switcher") return <Switcher onClose={() => store.openKeyboard()} />;
+  if (which === "switcher") return <Switcher onClose={() => store.openKeyboard()} onConfirm={setConfirm} />;
   if (which === "cheatSheet") return <CheatSheet onClose={() => store.openKeyboard()} />;
+  // An ended conversation chosen in the switcher asks before it resumes.
+  if (confirm) return <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />;
   return null;
 }
 
@@ -427,8 +435,15 @@ if (typeof window !== "undefined") {
 /** A chat or a project the switcher lists. */
 type Choice = ({ kind: "chat"; topic: Topic } | { kind: "project"; agents: number }) & { key: string; title: string; project?: string; activity: number; exited: boolean };
 
-/** Jumps to any chat or project by its name, or a chat's project's, from the keyboard; with nothing typed, the last visited first. */
-function Switcher({ onClose }: { onClose: () => void }) {
+/** What the switcher offers: a chat or project by name, a message found, or an ended conversation to resume. */
+type Option = { kind: "choice"; key: string; choice: Choice } | { kind: "hit"; key: string; hit: SearchHit } | { kind: "resume"; key: string; entry: HistoryEntry };
+
+/**
+ * The one search of chats: jumps to any chat or project by its name, or a chat's project's, from
+ * the keyboard or the chat list's search box; with nothing typed, the last visited first. Messages
+ * and ended conversations are found as the chat list found them.
+ */
+function Switcher({ onClose, onConfirm }: { onClose: () => void; onConfirm: (c: Confirmation) => void }) {
   const state = useApp((s) => s.state);
   const starting = useApp((s) => s.resuming);
   const history = useApp((s) => s.history);
@@ -436,15 +451,32 @@ function Switcher({ onClose }: { onClose: () => void }) {
   const sandboxes = useApp((s) => s.sandboxes[""]);
   const visits = useApp((s) => s.visits);
   const route = useApp((s) => s.route);
+  const online = useApp((s) => s.isOnline);
+  const historyError = useApp((s) => s.historyError);
   const hintsShown = useHintsShown();
-  const [query, setQuery] = useState("");
+  const [query, setQueryText] = useState(() => {
+    const typed = store.switcherQuery;
+    store.switcherQuery = "";
+    return typed;
+  });
+  // Each search starts on titles; clearing it forgets a picked scope.
+  const [scope, setScope] = useState<SearchScope>(INITIAL_SCOPE);
+  const setQuery = (value: string) => {
+    setQueryText(value);
+    if (!value) setScope(INITIAL_SCOPE);
+  };
   const [active, setActive] = useState(0);
   const list = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
-  // After the dialog opened, which puts the focus on its first button.
-  useEffect(() => input.current?.focus(), []);
+  // After the dialog opened, which puts the focus on its first button; the caret after the text carried over.
   useEffect(() => {
-    // Which provider each chat runs comes from the history.
+    const field = input.current;
+    if (!field) return;
+    field.focus();
+    field.setSelectionRange(field.value.length, field.value.length);
+  }, []);
+  useEffect(() => {
+    // Which provider each chat runs comes from the history, as do ended conversations.
     if (!store.history && !store.historyLoading) void store.refreshHistory();
   }, []);
   const all = useMemo(() => {
@@ -470,7 +502,10 @@ function Switcher({ onClose }: { onClose: () => void }) {
     return out;
   }, [state, starting, sandboxes]);
   const providers = useMemo(() => new Map((history ?? []).map((e) => [e.topic, e.provider] as const)), [history]);
-  const shown = useMemo(() => {
+  const searching = searchable(query);
+  const titles = !searching || findsTitles(scope);
+  const named = useMemo(() => {
+    if (!titles) return [];
     const shownTopic = route.kind === "topic" ? route.topic : undefined;
     const shownProject = route.kind === "project" ? route.project : undefined;
     const entries: SwitcherEntry[] = all.map((c) => {
@@ -479,35 +514,68 @@ function Switcher({ onClose }: { onClose: () => void }) {
       return { title: c.title, project: c.project, activity: c.activity, exited: c.exited, isProject: c.kind === "project", visited: visits[visit], current };
     });
     return rankSwitcher(entries, query, 60).map((i) => all[i]);
-  }, [all, query, visits, route]);
-  useEffect(() => setActive(0), [query]);
+  }, [all, query, visits, route, titles]);
+  // Messages wait for a pause in typing, and a newer query cancels them.
+  const [found, setFound] = useState<MessageResults>(NO_MESSAGES);
+  useEffect(() => searchMessages(() => store.view, query, scope, setFound), [query, scope]);
+  const scanning = searching && findsMessages(scope);
+  const hits = scanning ? found.hits : [];
+  // Ended conversations without a chat, ready to resume; one whose chat is listed is found as its chat.
+  const exited = useMemo(
+    () =>
+      searching && titles
+        ? (history ?? [])
+            .filter((e) => e.exited && historyMatches(e, query) && !(e.topic && state.topics[e.topic]))
+            .slice(0, 20)
+            .map((e) => shownEntry(e, starting, state.topics))
+        : [],
+    [searching, titles, history, query, state, starting],
+  );
+  const loadingHistory = searching && titles && !history && !historyError && online;
+  const options: Option[] = useMemo(
+    () => [
+      ...named.map((choice) => ({ kind: "choice" as const, key: choice.key, choice })),
+      ...hits.map((hit) => ({ kind: "hit" as const, key: `hit:${hit.topic ?? ""}:${hit.message.id}`, hit })),
+      ...exited.map((entry) => ({ kind: "resume" as const, key: `resume:${entry.id}`, entry })),
+    ],
+    [named, hits, exited],
+  );
+  useEffect(() => setActive(0), [query, scope]);
   useEffect(() => {
     list.current?.querySelector<HTMLElement>(`[data-index="${active}"]`)?.scrollIntoView({ block: "nearest" });
   }, [active]);
-  const open = (pick: Choice) => {
+  const open = (pick: Option) => {
     onClose();
-    if (pick.kind === "project") return store.show({ kind: "project", project: pick.title });
-    store.show({ kind: "topic", topic: pick.topic.id });
+    if (pick.kind === "resume") return onConfirm(resumeConfirmation(pick.entry));
+    if (pick.kind === "hit") {
+      store.show({ kind: "topic", topic: pick.hit.topic });
+      return focusComposerSoon(true);
+    }
+    const choice = pick.choice;
+    if (choice.kind === "project") return store.show({ kind: "project", project: choice.title });
+    store.show({ kind: "topic", topic: choice.topic.id });
     focusComposerSoon(true);
   };
   const optionId = (i: number) => `switcher-option-${i}`;
+  const labelled = (i: number) => (i === named.length && hits.length ? "Messages" : i === named.length + hits.length && exited.length ? "Exited" : undefined);
+  const busy = (scanning && found.query !== query) || loadingHistory;
   return (
-    <Dialog title="Jump to a chat" onClose={onClose} className="switcher">
+    <Dialog title="Search" onClose={onClose} className="switcher">
       <span className="search">
         <Search size={15} aria-hidden />
         <input
           ref={input}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Chat or project"
-          aria-label="Chat or project"
+          placeholder={searchPrompt(scope)}
+          aria-label={scope === "messages" ? "Search messages" : "Chat, project, or message"}
           role="combobox"
           aria-expanded
           aria-controls="switcher-list"
-          aria-activedescendant={shown.length ? optionId(active) : undefined}
+          aria-activedescendant={options.length ? optionId(active) : undefined}
           spellCheck={false}
           onKeyDown={(e) => {
-            const count = shown.length;
+            const count = options.length;
             if (e.key === "ArrowDown" || e.key === "ArrowUp") {
               e.preventDefault();
               if (count) setActive((active + (e.key === "ArrowDown" ? 1 : count - 1)) % count);
@@ -516,54 +584,115 @@ function Switcher({ onClose }: { onClose: () => void }) {
               if (count) setActive(Math.max(0, Math.min(count - 1, active + (e.key === "PageDown" ? 8 : -8))));
             } else if (e.key === "Enter" && !e.nativeEvent.isComposing) {
               e.preventDefault();
-              const pick = shown[active];
+              const pick = options[active];
               if (pick) open(pick);
             }
           }}
         />
       </span>
-      <div className="switcher__list" role="listbox" id="switcher-list" aria-label="Chats and projects" ref={list}>
-        {!shown.length && <p className="muted switcher__none">{all.length ? "Nothing matches." : "No chats yet."}</p>}
-        {shown.map((c, i) => {
+      {query && !simple && <Segmented
+          size="sm"
+          label="Search in"
+          value={scope}
+          onChange={(value) => {
+            setScope(value);
+            // The arrows and Enter go on choosing from the field.
+            input.current?.focus();
+          }}
+          options={SCOPES}
+        />}
+      <div className="switcher__list" role="listbox" id="switcher-list" aria-label="Chats, projects, and messages" aria-busy={busy} ref={list}>
+        {!options.length && !busy && <p className="muted switcher__none">{all.length || query ? "Nothing matches." : "No chats yet."}</p>}
+        {options.map((o, i) => {
           const common = {
             id: optionId(i),
             "data-index": i,
             role: "option",
             "aria-selected": i === active,
             onMouseMove: () => i !== active && setActive(i),
-            onClick: () => open(c),
+            onClick: () => open(o),
           } as const;
-          if (c.kind === "project") {
+          const heading = labelled(i);
+          const row = (() => {
+            if (o.kind === "hit") {
+              const hit = o.hit;
+              return (
+                <div key={o.key} {...common} className={cx("switcher__option", "is-hit", i === active && "is-active")}>
+                  <MessageSquareText size={15} aria-hidden className="switcher__glyph" />
+                  <span className="switcher__text">
+                    <span className="switcher__title">{hit.topic && state.topics[hit.topic]?.master ? "Master" : chat.displayName(state, hit.topic)}</span>
+                    <span className="switcher__where small muted">
+                      <TeamTags topic={hit.topic} className="line-tag" />
+                      {highlight(snippet(hit.message.text || hit.message.transcript || "", found.query), found.query)}
+                    </span>
+                  </span>
+                  <span className="switcher__state small num">{relative(hit.message.ts)}</span>
+                </div>
+              );
+            }
+            if (o.kind === "resume") {
+              const entry = o.entry;
+              return (
+                <div key={o.key} {...common} className={cx("switcher__option", "is-exited", "is-resume", i === active && "is-active")}>
+                  <ChatMark state="exited" />
+                  <span className="switcher__text">
+                    <span className="switcher__title">{entry.title}</span>
+                    <span className="switcher__where small muted">
+                      {!simple && <ProviderIcon provider={entry.provider} decorative />}
+                      {entry.project}
+                    </span>
+                  </span>
+                  <span className="switcher__state small">
+                    <Play size={12} aria-hidden /> Resume
+                  </span>
+                </div>
+              );
+            }
+            const c = o.choice;
+            if (c.kind === "project") {
+              return (
+                <div key={o.key} {...common} className={cx("switcher__option", "is-project", i === active && "is-active")}>
+                  <ProjectTile project={c.title} />
+                  <span className="switcher__text">
+                    <span className="switcher__title">{c.title}</span>
+                    <span className="switcher__where small muted">Project</span>
+                  </span>
+                  <span className="switcher__state small">{c.agents === 1 ? "1 agent" : `${c.agents} agents`}</span>
+                </div>
+              );
+            }
+            const provider = providers.get(c.topic.id);
+            const topicState = c.topic.state;
             return (
-              <div key={c.key} {...common} className={cx("switcher__option", "is-project", i === active && "is-active")}>
-                <ProjectTile project={c.title} />
+              <div key={o.key} {...common} className={cx("switcher__option", i === active && "is-active", topicState === "exited" && "is-exited")}>
+                <ChatMark state={topicState} master={c.topic.master} avatar={c.topic.avatar} />
                 <span className="switcher__text">
                   <span className="switcher__title">{c.title}</span>
-                  <span className="switcher__where small muted">Project</span>
+                  <span className="switcher__where small muted">
+                    {provider && !simple && <ProviderIcon provider={provider} decorative />}
+                    {c.topic.master ? "Master" : c.project ?? "Other"}
+                    {provider && !simple && <span className="visually-hidden">, {providerName(provider)}</span>}
+                    <TeamTags topic={c.topic.id} className="line-tag" />
+                  </span>
                 </span>
-                <span className="switcher__state small">{c.agents === 1 ? "1 agent" : `${c.agents} agents`}</span>
+                <span className="switcher__state small">
+                  <StateDot state={topicState} size={7} /> {stateLabel[topicState]}
+                </span>
               </div>
             );
-          }
-          const provider = providers.get(c.topic.id);
-          const state = c.topic.state;
-          return (
-            <div key={c.key} {...common} className={cx("switcher__option", i === active && "is-active", state === "exited" && "is-exited")}>
-              <ChatMark state={state} master={c.topic.master} avatar={c.topic.avatar} />
-              <span className="switcher__text">
-                <span className="switcher__title">{c.title}</span>
-                <span className="switcher__where small muted">
-                  {provider && !simple && <ProviderIcon provider={provider} decorative />}
-                  {c.topic.master ? "Master" : c.project ?? "Other"}
-                  {provider && !simple && <span className="visually-hidden">, {providerName(provider)}</span>}
-                </span>
-              </span>
-              <span className="switcher__state small">
-                <StateDot state={state} size={7} /> {stateLabel[state]}
-              </span>
-            </div>
+          })();
+          return heading ? (
+            <Fragment key={o.key}>
+              <div className="switcher__label small muted" role="presentation">
+                {heading}
+              </div>
+              {row}
+            </Fragment>
+          ) : (
+            row
           );
         })}
+        {busy && !options.length && <p className="muted switcher__none">Searching…</p>}
       </div>
       {hintsShown && (
         <p className="switcher__help small muted">
