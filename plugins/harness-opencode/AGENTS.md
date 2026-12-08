@@ -15,6 +15,7 @@ These rules are the owner's: change them only when asked, and add new ones here,
 - Questions need OpenCode's v2 SDK APIs; with `opencode attach` the plugin runs in the
   server, so that pane is process-only. Only the owner makes approval decisions.
 - A dialog open in OpenCode's terminal never holds a message, which goes natively; a slash command, which is typed, is refused while one shows and the chat shows its text with Dismiss. `blocker` names only a dialog's header row; any other screen holds nothing.
+- A root session's system prompt gets the owner's workflows (`vendetta workflow mine`, read at most every 30 s) through `experimental.chat.system.transform`; a subagent's gets none. The plugin file exports only the plugin: OpenCode calls each export as one.
 - The first start after a plugin appears in a config folder waits while OpenCode installs its plugin package there from npm (about a minute, any plugin); later starts draw at once.
 
 ## Validation

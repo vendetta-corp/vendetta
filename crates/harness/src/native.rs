@@ -367,6 +367,24 @@ pub fn check_project(path: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `workflows`, run by a harness's integration as it composes a root
+/// session's system prompt: the worker's `agent_instructions` for the
+/// calling agent on stdout, else `{"error": ...}`, and its last text stands.
+pub fn workflows() -> anyhow::Result<()> {
+    let answer = vendetta_protocol::socket_path()
+        .and_then(|socket| vendetta_protocol::Client::connect(&socket, "workflows"))
+        .and_then(|client| {
+            client.call_timeout(
+                "agent_instructions",
+                serde_json::json!({}),
+                std::time::Duration::from_secs(3),
+            )
+        })
+        .unwrap_or_else(|error| serde_json::json!({ "error": format!("{error:#}") }));
+    println!("{answer}");
+    Ok(())
+}
+
 /// `check-links`, run by a harness's integration on a final reply before its
 /// turn ends: the reply's text on stdin, the worker's `check_links` answer
 /// on stdout. Without a worker, nothing is broken.

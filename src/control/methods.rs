@@ -1172,6 +1172,7 @@ impl Control {
     /// [`tell_manager`] with a new manager's brief, which names the manager
     /// only from the owner's request, if it came with one.
     fn brief(&mut self, manager: &str, text: &str, request: Option<&str>) -> Option<String> {
+        let text = &workflows::with_preamble(self, manager, text);
         self.tell(manager, text, false, "Manager brief", request)
     }
 
@@ -1744,6 +1745,7 @@ impl Control {
         provider: &str,
         images: &[vendetta_media::Image],
     ) -> std::result::Result<(), String> {
+        let prompt = &workflows::with_preamble(self, id, prompt);
         let sent =
             if images.is_empty() || crate::agents::harness::capabilities(provider).native_images {
                 if images.is_empty() {

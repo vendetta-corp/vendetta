@@ -56,6 +56,14 @@ A named role's text and settings are read and shown; giving an agent one at its 
 not built yet. Each file is plain text, at most 16 KiB; a workflow at most 64 KiB. `vendetta workflow new
 DIR NAME` starts one; `vendetta workflow check DIR` checks it.
 
+## How agents get it
+
+Claude, omp, and OpenCode sessions read their workflows in their system prompt, read again
+at most every 30 seconds, so a change or a new role applies to the next turn. A Codex agent
+Vendetta starts gets them once, ahead of its first prompt, and a new manager ahead of its
+brief. A harness's own subagents and teammates get none. `vendetta workflow mine` prints
+what the calling agent reads.
+
 ## Installing and trust
 
 A workflow's text reaches your agents as your own instructions, so nothing applies before

@@ -71,6 +71,7 @@ impl Plugin for Omp {
                 ReadsSinceStart,
                 RewritesTranscripts,
                 ConversationTitles,
+                SystemInstructions,
             ],
             detect: Detect {
                 names: owned(&["omp"]),

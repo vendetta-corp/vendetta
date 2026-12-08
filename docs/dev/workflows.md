@@ -16,6 +16,11 @@ and its decisions: `docs/dev/plans/workflows.md`; the methods: docs/protocol.md,
   settings with origins. `cli.rs`: `vendetta workflow`.
 - `src/control/methods/workflows.rs`: the methods, `roles` of a listed agent, and
   `check_create` (`max_members`, `sub_managers`) for `create_agent`.
+- Delivery: a harness declaring `system_instructions` reads `agent_instructions` itself
+  (the Mod's `prompt.compose` section `vendetta:workflows` through the helper's `workflows`,
+  omp's `before_agent_start`, OpenCode's `experimental.chat.system.transform`; root sessions
+  only, 30 s cache, the last text kept on a failed read). Others get `workflows::preamble`
+  ahead of `send_first` and `brief`, once per process and digest.
 - Team settings reach `harnesses::team_choice` (a team's choice, then the workflows', then
   `[harnesses.P] team`), `create_agent`'s default harness for an agent's create, and the
   relay's reminders (`relay::remind_ms`, by the member's project).
@@ -36,6 +41,9 @@ and its decisions: `docs/dev/plans/workflows.md`; the methods: docs/protocol.md,
 
 ## Validation
 
-`cargo nextest run -p vendetta workflows team_choice relay plugins::install`, and
+`cargo nextest run -p vendetta workflows team_choice relay plugins::install`,
 `python3 tests/workflows.py` (owned worker, a local repository: review, install, a live
-folder, stacking, settings, the owner's text and params, scope, reload, update, remove).
+folder, stacking, settings, the owner's text and params, scope, reload, update, remove),
+`python3 tests/workflow_delivery.py` (fixture agents: roles, the preamble, team limits), and
+the extensions' tests (`tests/omp.test.ts`, `tests/opencode.test.ts`, the Mod's
+`bridge.test.mjs`).

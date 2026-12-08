@@ -410,7 +410,9 @@ id no harness has as the id itself with their generic agent icon.
   `{argv, env}` of its own launcher; `program`, the worker's `[harnesses.ID] command`
   resolved, is what the launcher runs in place of the harness's name), `defers_baseline`, `reads_since_start` (`read_agent_messages` `since_start` reads from the agent's process start), `rewrites_transcripts`, `conversation_titles`, `index_titles`,
   `titles_pane`, `transcript_cwd`, `repeats_finals`, `idle_bookkeeping`, `transcript_status`
-  (its agents' status is the transcript each holds open).
+  (its agents' status is the transcript each holds open), `system_instructions` (its extension
+  or Mod adds the owner's workflows to each root session's system prompt; otherwise the worker
+  sends them ahead of a first prompt or brief).
 - `efforts`: what a launch's `effort` takes, lowest first; empty for none.
 - `launchable`: it has `launch`, the config launches it, and its program (its
   `[harnesses.ID] command`, else its id) is found.
