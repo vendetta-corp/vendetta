@@ -42,6 +42,8 @@ thread, so a step that needs the mock's answer waits for the screen (`drive`, `u
 `MUX_LONG_CHAT=N` gives the mock a running chat, `t-long`, of N messages, its agent's replies long
 Markdown (`MUX_LONG_ITEMS` list items each, 8; 0 for short ones), all but the newest 20 held as older pages: for how a
 long chat draws. isim lays out few of them in reasonable time; keep N and the items small there.
+`MUX_ARRIVALS=TOPIC` makes a chat busy, as the Master is: a message every `MUX_ARRIVALS_MS` (1500),
+by turns the owner's from elsewhere and the agent's.
 
 Pages (`WKWebView`) draw in isim only with its web engine, `isim-webkit`, which isim's releases
 do not ship: build it from isim's `isim/runtime/isim-webkit.c` at the installed release's tag

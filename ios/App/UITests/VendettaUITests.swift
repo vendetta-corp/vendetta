@@ -593,4 +593,37 @@ final class VendettaUITests: XCTestCase {
         }
         screenshot(app, "long-chat-top")
     }
+
+    /// A busy chat, as the Master is: messages arrive every 1.5 s, by turns the owner's from
+    /// elsewhere and the agent's. Scrolled up, the reader stays where they are; a photo
+    /// opened there stays open as they arrive, and closed, the chat is still where it was;
+    /// back at the end, it follows them.
+    func testABusyChatLeavesAScrolledUpReaderAndAnOpenPhotoInPlace() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-UITestScenario", "paired"]
+        app.launchEnvironment["MUX_ARRIVALS"] = "t-media"
+        app.launch()
+        launched = app
+        openChat(app, "topic-t-media")
+        let photo = element(app, "photo-m-img-plot")
+        for _ in 0..<12 where !(photo.exists && photo.isHittable) { app.swipeDown() }
+        XCTAssertTrue(photo.isHittable, "scrolled up to the photo")
+        let place = photo.frame.minY
+        // Two arrivals or more, one the owner's from elsewhere.
+        Thread.sleep(forTimeInterval: 4)
+        XCTAssertEqual(photo.frame.minY, place, accuracy: 2, "scrolled up, the chat stays put")
+        XCTAssertTrue(element(app, "jump-to-latest").exists)
+        photo.tap()
+        let pager = element(app, "media-pager")
+        XCTAssertTrue(pager.waitForExistence(timeout: 5), "the photo opens")
+        Thread.sleep(forTimeInterval: 4)
+        XCTAssertTrue(pager.exists, "the photo stays open as messages arrive")
+        screenshot(app, "busy-chat-photo")
+        app.buttons["Done"].tap()
+        XCTAssertTrue(photo.waitForExistence(timeout: 5))
+        XCTAssertEqual(photo.frame.minY, place, accuracy: 2, "closed, the chat is where it was")
+        element(app, "jump-to-latest").tap()
+        Thread.sleep(forTimeInterval: 4)
+        XCTAssertFalse(element(app, "jump-to-latest").exists, "at the end, the chat follows what arrives")
+    }
 }
