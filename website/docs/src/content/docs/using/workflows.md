@@ -104,7 +104,9 @@ review_rounds = 5
 claude = { effort = "high" }
 ```
 
-`vendetta workflow scope`, `add`, `param`, `enable`, and `disable` write these for you.
+`vendetta workflow scope`, `add`, `param`, `enable`, and `disable` write these for you, as
+does Settings → Workflows in the Vendetta app: review and install, your text for each
+role, where each applies, Update, and Remove.
 
 Workflows for every project come first, then those for chosen projects; within each, by
 `order`, then name. An agent reads each one's text under a heading naming it; when several
