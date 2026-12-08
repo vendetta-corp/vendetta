@@ -121,7 +121,7 @@ listen = "{relay_socket}"
 
             def replied():
                 listed = [a for a in sandbox_agents(owner) if a['id'] == handle]
-                if not listed or listed[0]['state'] != 'idle':
+                if not listed or listed[0]['state'] not in ('idle', 'input'):
                     return None
                 read = owner.call('read_agent_messages', {'id': handle, 'cursor': cursor})
                 return any('SYNTHETIC REPLY' in m.get('text', '') for m in read['messages']) and read
