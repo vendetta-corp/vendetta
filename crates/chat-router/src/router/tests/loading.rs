@@ -8,7 +8,7 @@ fn one_inconsistent_topic_never_keeps_the_rest_from_loading() {
     router.tick().unwrap();
     drop(router);
     let path = directory.path().join("state.json");
-    let mut state: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let mut state = on_disk(&path);
     let topic = state["topics"][0].clone();
     let copy = |key: &str, thread: &str| {
         let mut copy = topic.clone();
