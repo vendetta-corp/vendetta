@@ -1,7 +1,7 @@
 ---
 title: "Native app protocol"
 description: "The app messaging transport serves one WebSocket endpoint, /v1, on a loopback address."
-lastUpdated: 2026-12-08
+lastUpdated: 2026-12-09
 lead: false
 ---
 
@@ -1464,8 +1464,9 @@ worktrees, `gone` once its folder is), `project_set {id, name?, color?, default_
 (`project_set`: sets each field given, `color` 0 to 11, `default_place` one of its
 `places`; replies `{}`, and a `projects` event and the group's `group` event follow),
 `options` (`launch_options`, replied as
-`{default_provider, ephemeral_after_ms, providers:[{provider, models, team:{model?, effort?}}]}`:
-what `create` may take; its efforts are the [harness](#harnesses)'s, and a running agent of one
+`{default_provider, ephemeral_after_ms, providers:[{provider, models, team:{model?, effort?}}], project_teams?}`:
+what `create` may take, `project_teams` (`{PROJECT: {PROVIDER: {model?, effort?}}}`) a
+project's team settings where its workflows set others than `team`; its efforts are the [harness](#harnesses)'s, and a running agent of one
 with `changes_model_live` takes `set_choice`), `history` (`list_history`,
 replied as `entries:[{id,title,provider,project,state,updated_ms,topic?,conversation_key,kept,ephemeral,deletes_ms?}]`,
 live agents first with running ones leading, then by recent activity; an entry

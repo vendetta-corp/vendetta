@@ -23,8 +23,17 @@ and its decisions: `docs/dev/plans/workflows.md`; the methods: docs/protocol.md,
 - Delivery: a harness declaring `system_instructions` reads `agent_instructions` itself
   (the Mod's `prompt.compose` section `vendetta:workflows` through the helper's `workflows`,
   omp's `before_agent_start`, OpenCode's `experimental.chat.system.transform`; root sessions
-  only, 30 s cache, the last text kept on a failed read). Others get `workflows::preamble`
-  ahead of `send_first` and `brief`, once per process and digest.
+  only, 30 s cache, the last text kept on a failed read). One declaring `launch_instructions`
+  (Codex) gets them as launch arguments at create and at each restore
+  (`src/workflows/launch.rs`, at most 8 KiB, never in the launch journal), noted by process
+  or conversation key and digest. Others, and any whose text changed since, get
+  `workflows::preamble` ahead of `send_first` and `brief`, once per process and digest.
+- Named roles: `create_agent {role}` checks a workflow applying in the project declares it,
+  takes its harness, model, and effort under the create's own, and saves it by key
+  (`src/workflows/assigned.rs`, `workflow-roles.json`, renamed and forgotten as mutes are).
+  Composition adds the role's `base` (member unless named) and its text.
+- `launch_options` `project_teams`: each project a workflow names or skips whose team
+  settings differ from every project's (`resolve::scoped_projects`), for the creation sheets.
 - Team settings reach `harnesses::team_choice` (a team's choice, then the workflows'), `create_agent`'s default harness for an agent's create, and the
   relay's reminders (`relay::remind_ms`, by the member's project).
 

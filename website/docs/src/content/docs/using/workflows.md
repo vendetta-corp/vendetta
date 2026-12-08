@@ -1,7 +1,7 @@
 ---
 title: "Workflows"
 description: "A workflow is a folder in a git repository holding instructions for your agents by role, and settings for teams."
-lastUpdated: 2026-12-08
+lastUpdated: 2026-12-09
 lead: false
 ---
 
@@ -59,16 +59,19 @@ max_members = 6           # a manager's create refused past it
 sub_managers = true       # whether a manager may start sub-managers
 ```
 
-A named role's text and settings are read and shown; giving an agent one at its create is
-not built yet. Each file is plain text, at most 16 KiB; a workflow at most 64 KiB. `vendetta workflow new
+An agent takes a named role at its create: `vendetta agent create --role reviewer`, or
+`role` in `create_agent`. It reads the role's text after its base role's, and starts on the
+role's harness, model, and effort unless the create names them. Each file is plain text, at most 16 KiB; a workflow at most 64 KiB. `vendetta workflow new
 DIR NAME` starts one; `vendetta workflow check DIR` checks it.
 
 ## How agents get it
 
 Claude, omp, and OpenCode sessions read their workflows in their system prompt, read again
 at most every 30 seconds, so a change or a new role applies to the next turn. A Codex agent
-Vendetta starts gets them once, ahead of its first prompt, and a new manager ahead of its
-brief. A harness's own subagents and teammates get none. `vendetta workflow mine` prints
+Vendetta starts or resumes gets them as its developer instructions, which outlast
+compaction; past 8 KiB, or when its role changes, they go once ahead of its next prompt or
+brief. Other harnesses get them once, ahead of the first prompt Vendetta sends. A harness's
+own subagents and teammates get none. `vendetta workflow mine` prints
 what the calling agent reads.
 
 ## Vendetta's own: default
