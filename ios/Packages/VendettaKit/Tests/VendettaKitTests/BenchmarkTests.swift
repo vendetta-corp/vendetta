@@ -29,6 +29,7 @@ enum Bench {
             "id": .string("t\(index)"), "title": .string("Agent \(index) on the checkout"), "state": .string(state),
             "group": .string("g\(index % 20)"), "master": .bool(index == 0), "manager": false, "read": "0",
             "created_ms": .number(1_700_000_000_000), "muted": false, "reload_pending": false,
+            "ephemeral": false, "kept": false,
         ]
         if tools > 0 {
             topic["tools"] = .array((0..<tools).map { ["name": "Bash", "detail": .string("cargo test -p crate\($0)")] })
@@ -115,11 +116,13 @@ enum Bench {
 
     /// The best of `runs` timings of `body`, in milliseconds, printed with `label`.
     @discardableResult
-    static func time(_ label: String, runs: Int = 5, _ body: () -> Void) -> Double {
+    static func time(_ label: String, runs: Int = 5, setup: () -> Void = {}, _ body: () -> Void) -> Double {
+        setup()
         body()
         let clock = ContinuousClock()
         var best = Duration.seconds(1000)
         for _ in 0..<runs {
+            setup()
             let start = clock.now
             body()
             best = min(best, clock.now - start)
@@ -177,18 +180,21 @@ final class BenchmarkTests: XCTestCase {
     }
 
     /// One running turn streams: an edit per update, a topic event per tool
-    /// call, each applied as AppModel.handle applies it: to a copy, compared
-    /// with the state before.
+    /// call, each applied in place as AppModel.handle applies it. Each run
+    /// starts from the held state, its engine already its own: the engine
+    /// keeps the last seq it applied and skips frames at or below it.
     func testBenchmarkStreaming() throws {
-        var state = Bench.heldState()
+        let held = Bench.heldState()
+        var state = held
+        func fresh() {
+            state = held
+            _ = state.own()
+        }
         var seq = 2000
         let id = 7 * 10_000 + 199
         func handle(_ text: String) {
             guard let frame = try? JSON.parse(text) else { return }
-            let before = state
-            var next = state
-            _ = next.apply(frame)
-            if next != before { state = next }
+            _ = state.applying(frame, text: text)
         }
         for responses in [1, 10, 30] {
             let edits = (0..<50).map { _ -> String in
@@ -196,38 +202,33 @@ final class BenchmarkTests: XCTestCase {
                 return Bench.progressEdit(id: id, topic: "t7", responses: responses, seq: seq)
             }
             let size = edits[0].utf8.count
-            Bench.time("streaming edit, \(responses) responses (\(size) B): parse+apply+compare, 50 edits", runs: 3) {
-                state.seq = 0
+            Bench.time("streaming edit, \(responses) responses (\(size) B): parse+apply, 50 edits", runs: 3, setup: fresh) {
                 for edit in edits { handle(edit) }
             }
+            XCTAssertEqual(state.find("t7", id: String(id))?.responses?.count, responses)
             // Per edit, not per batch.
-            var parse = 0.0, apply = 0.0, compare = 0.0
+            var parse = 0.0, apply = 0.0
             let clock = ContinuousClock()
-            state.seq = 0
+            fresh()
             for edit in edits {
                 let a = clock.now
                 let frame = try! JSON.parse(edit)
                 let b = clock.now
-                var next = state
-                _ = next.apply(frame)
+                _ = state.applying(frame, text: edit)
                 let c = clock.now
-                _ = next != state
-                let d = clock.now
                 parse += Double((b - a).components.attoseconds) / 1e15
                 apply += Double((c - b).components.attoseconds) / 1e15
-                compare += Double((d - c).components.attoseconds) / 1e15
-                state = next
             }
-            print(String(format: "benchmark   split per edit: parse %.3f, apply %.3f, compare %.3f ms", parse / 50, apply / 50, compare / 50))
+            print(String(format: "benchmark   split per edit: parse %.3f, apply %.3f ms", parse / 50, apply / 50))
         }
         let topics = (0..<50).map { i -> String in
             seq += 1
             return Bench.topicEvent(7, tools: 1 + i % 3, seq: seq)
         }
-        Bench.time("topic event (tools), 50 events", runs: 3) {
-            state.seq = 0
+        Bench.time("topic event (tools), 50 events", runs: 3, setup: fresh) {
             for event in topics { handle(event) }
         }
+        XCTAssertEqual(state.topics["t7"]?.tools.count, 2)
     }
 
     /// One turn streaming 30 responses, as 29 full edits and as 29 progress
@@ -262,26 +263,23 @@ final class BenchmarkTests: XCTestCase {
         }
         print("benchmark 30-response turn bytes: full edits \(edits.reduce(0) { $0 + $1.utf8.count } / 1024) KiB, deltas \(deltas.reduce(0) { $0 + $1.utf8.count } / 1024) KiB")
         func handle(_ text: String) {
-            let before = state
-            var next = state
-            _ = next.apply(try! JSON.parse(text))
-            if next != before { state = next }
+            _ = state.applying(try! JSON.parse(text), text: text)
         }
-        // The turn starts from its first response, at revision 1; 29 updates follow.
+        // The turn starts from its first response, at revision 1; 29 updates
+        // follow. Each run starts from the held state with that message, its
+        // engine already its own.
         let start = JSON.object(["type": "message", "seq": 1, "message": message(1)])
+        var held = state
+        held.upsert(Message(json: start["message"])!)
         func begin() {
-            state.seq = 0
-            state.upsert(Message(json: start["message"])!)
-            state.seq = 2
+            state = held
+            _ = state.own()
         }
-        Bench.time("30-response turn as full edits, parse+apply+compare", runs: 5) {
-            begin()
+        Bench.time("30-response turn as full edits, parse+apply", runs: 5, setup: begin) {
             for edit in edits { handle(edit) }
         }
         XCTAssertEqual(state.find("t7", id: String(id))?.responses?.count, 30)
-        Bench.time("30-response turn as progress deltas, parse+apply+compare", runs: 5) {
-            begin()
-            state.seq = 2
+        Bench.time("30-response turn as progress deltas, parse+apply", runs: 5, setup: begin) {
             for delta in deltas { handle(delta) }
         }
         XCTAssertEqual(state.find("t7", id: String(id))?.responses, parts)
@@ -314,6 +312,7 @@ final class BenchmarkTests: XCTestCase {
         // and each chat's summary where its chat changed.
         let listing = Listing(state)
         Bench.time("Listing(state) and compare") { _ = Listing(state) == listing }
+        Bench.time("Listing.holds, one chat's tools changed") { _ = listing.holds(["t7"], of: state) }
         Bench.time("ChatSummary for one chat") { _ = ChatSummary(state, topic: "t3") }
         Bench.time("old != new messages, one chat edited") {
             var other = state
