@@ -29,7 +29,8 @@ These rules are the owner's: change them only when asked, and add new ones here,
 - omp on a host target that takes the coordinator's Claude login (owner, 2026-12-08) gets
   `VENDETTA_ANTHROPIC_UNIX_SOCKET` (the worker's `claude.sock`) and `ANTHROPIC_BASE_URL`
   `http://claude.vendetta.invalid` at launch (`src/worker/proxies.rs`
-  `claude_login_environment`), never a token. The extension (`sharedClaudeLogin`) routes
+  `claude_login_environment`), never a token, with Claude's socket-mode variables, which
+  omp ignores, so a `claude` its shell runs takes the same login. The extension (`sharedClaudeLogin`) routes
   that origin to the socket with Bun's `unix` fetch (omp's https transport bypasses
   `fetch`; plain http uses it) and registers an OAuth-shaped placeholder key, which wins
   over omp's own stored login; the proxy drops it and adds the real token. Without the

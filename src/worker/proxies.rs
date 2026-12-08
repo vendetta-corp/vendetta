@@ -193,25 +193,29 @@ pub const OMP_CLAUDE_ORIGIN: &str = "http://claude.vendetta.invalid";
 pub const OMP_CLAUDE_SOCKET: &str = "VENDETTA_ANTHROPIC_UNIX_SOCKET";
 
 /// The variables that give `provider` the Claude login behind `socket`:
-/// Claude's socket mode with a placeholder token, or omp's base URL and the
-/// socket its extension routes it to. Neither holds a credential.
+/// Claude's socket mode with a placeholder token; for omp, its base URL and
+/// the socket its extension routes it to as well, Claude's own kept so a
+/// `claude` omp runs takes the same login (omp reads none of them). None
+/// holds a credential.
 pub fn claude_login_environment(provider: &str, socket: &Path) -> Vec<String> {
-    match provider {
-        "claude" => vec![
-            format!("ANTHROPIC_UNIX_SOCKET={}", socket.display()),
-            "ANTHROPIC_BASE_URL=http://localhost".into(),
-            format!(
-                "CLAUDE_CODE_OAUTH_TOKEN={}",
-                crate::claude_proxy::PLACEHOLDER
-            ),
-            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1".into(),
-        ],
-        "omp" => vec![
-            format!("{OMP_CLAUDE_SOCKET}={}", socket.display()),
-            format!("ANTHROPIC_BASE_URL={OMP_CLAUDE_ORIGIN}"),
-        ],
-        _ => Vec::new(),
+    let base = match provider {
+        "claude" => "http://localhost",
+        "omp" => OMP_CLAUDE_ORIGIN,
+        _ => return Vec::new(),
+    };
+    let mut environment = vec![
+        format!("ANTHROPIC_UNIX_SOCKET={}", socket.display()),
+        format!("ANTHROPIC_BASE_URL={base}"),
+        format!(
+            "CLAUDE_CODE_OAUTH_TOKEN={}",
+            crate::claude_proxy::PLACEHOLDER
+        ),
+        "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1".into(),
+    ];
+    if provider == "omp" {
+        environment.push(format!("{OMP_CLAUDE_SOCKET}={}", socket.display()));
     }
+    environment
 }
 
 /// Where the agents this worker starts on its host take their Claude login.
@@ -671,12 +675,16 @@ mod tests {
         let socket = Path::new("/run/x/claude.sock");
         let claude = claude_login_environment("claude", socket);
         assert!(claude.contains(&"ANTHROPIC_UNIX_SOCKET=/run/x/claude.sock".to_owned()));
+        // omp's own base URL; Claude's socket mode kept for a `claude` omp runs.
         let omp = claude_login_environment("omp", socket);
         assert_eq!(
             omp,
             [
+                "ANTHROPIC_UNIX_SOCKET=/run/x/claude.sock",
+                "ANTHROPIC_BASE_URL=http://claude.vendetta.invalid",
+                "CLAUDE_CODE_OAUTH_TOKEN=ssh-placeholder",
+                "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
                 "VENDETTA_ANTHROPIC_UNIX_SOCKET=/run/x/claude.sock",
-                "ANTHROPIC_BASE_URL=http://claude.vendetta.invalid"
             ]
         );
         assert!(claude_login_environment("codex", socket).is_empty());
