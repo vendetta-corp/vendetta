@@ -410,7 +410,9 @@ id no harness has as the id itself with their generic agent icon.
   `{argv, env}` of its own launcher; `program`, the worker's `[harnesses.ID] command`
   resolved, is what the launcher runs in place of the harness's name), `defers_baseline`, `reads_since_start` (`read_agent_messages` `since_start` reads from the agent's process start), `rewrites_transcripts`, `conversation_titles`, `index_titles`,
   `titles_pane`, `transcript_cwd`, `repeats_finals`, `idle_bookkeeping`, `transcript_status`
-  (its agents' status is the transcript each holds open).
+  (its agents' status is the transcript each holds open), `system_instructions` (its extension
+  or Mod adds the owner's workflows to each root session's system prompt; otherwise the worker
+  sends them ahead of a first prompt or brief).
 - `efforts`: what a launch's `effort` takes, lowest first; empty for none.
 - `launchable`: it has `launch`, the config launches it, and its program (its
   `[harnesses.ID] command`, else its id) is found.
@@ -677,6 +679,28 @@ through `send_message` from anyone but the owner and supervised plugins; the own
 `close_agent` pauses it, and their `resume_agent` starts it as `start_declared` does.
 One stopped while idle (`idle_stopped`) is the exception to `resume_agent`: anyone may
 resume it, unless it is also paused or failed.
+
+## Workflows
+
+Workflows ([Workflows](workflows.md)) give agents instructions by role and managers team
+settings. A workflow's entry is `{name, version, description, source, ref?, commit?,
+local, builtin, enabled, order, scope: {projects?, skip_projects, roles?}, instructions:
+{PART: text}, added: {PART: text}, team: {harness?, PROVIDER: {model?, effort?}},
+manager: {remind_after?, max_members?, sub_managers?}, roles: {NAME: {description, base?,
+instructions?, harness?, PROVIDER: {model?, effort?}}}, params: {NAME: value}, error?}`:
+`PART` is `all`, `master`, `manager`, `member`, or `agent`; `projects` absent means every
+project; `params` the owner's values over the workflow's.
+
+| Method | Notes |
+|---|---|
+| `workflows {}` | `{workflows: [entry]}`: every `[workflows.NAME]` in the config, read; `error` says why one applies nowhere. Any client. |
+| `workflow_review {source, ref?}` | Fetches `source` (`OWNER/REPO[/FOLDER]`, `HOST/OWNER/REPO[/FOLDER]`, or a git URL or path with `//FOLDER`) and reads it, installing nothing: `{name, version, description, source, ref?, commit, instructions, team, manager, roles, params, installed?, changes}`, `changes` a unified diff per changed file against the installed commit. Takes up to minutes. Any client. |
+| `workflow_install {source, ref?, commit?, live, projects?}` | Installs the workflow at `commit` (refused with `changed` when the source moved), its files under the data folder and its table in the config; `live` adds a local folder (an absolute path) read as it changes instead. `projects` absent: every project; `[]`: nowhere yet. The owner, or a plugin relaying them (`owner_only` otherwise). The entry. |
+| `workflow_update {name, commit}` | Moves an installed workflow to `commit` of its source and ref, the owner's settings kept. Same callers. |
+| `workflow_remove {name}` | Its files and its table. Same callers. `{}`. |
+| `workflow_set {name, enabled?, order?, scope?, add?, team?, manager?, params?}` | The owner's settings: `scope` replaces where it applies, `add` sets the owner's text by part (an empty one removes it), `team`, `manager`, and `params` replace the owner's. Same callers. The entry. |
+| `workflow_effective {project, roles}` | What applies in `project` to an agent of `roles`: `{sections: [{workflow, commit, text}], text, digest, settings: {harness?, models, efforts, remind_after?, max_members?, sub_managers?}}`, each setting `{value, from}`. Any client. |
+| `agent_instructions {key?}` | A listed agent's: `{key, project, roles, sections, text, digest}`, `roles` from the teams and the Master. An agent asks for its own (no `key`); supervised plugins and the owner for any. `text` is empty when none applies. |
 
 ## Auto-delete
 

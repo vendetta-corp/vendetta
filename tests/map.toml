@@ -249,7 +249,7 @@ run = "python3 tests/omp_claude_login.py"
 paths = ["src/worker/proxies.rs", "src/claude_proxy.rs", "plugins/harness-omp/integrations/omp.ts", "plugins/claude-proxy/src/forward.rs", "src/agents/launch.rs", "tests/omp_claude_login.py"]
 before = ["itest"]
 needs = "omp"
-note = "omp on the coordinator's Claude login: an owned coordinator with the real Claude proxy on a synthetic login and a stand-in API, an owned worker joined to it starting omp through create_agent; the launch names claude.sock and an unresolvable base URL, no token; the real omp with Vendetta's extension answers through the socket with the coordinator's token and the OAuth beta, its own login never sent; on the host's own login omp launches as before."
+note = "omp on the coordinator's Claude login: an owned coordinator with the real Claude proxy on a synthetic login and a stand-in API, an owned worker joined to it starting omp through create_agent; the launch names claude.sock and an unresolvable base URL, no token; the real omp with Vendetta's extension answers through the socket with the coordinator's token and the OAuth beta, its own login never sent; its usage meter reads the shared login once for two expired stored logins, offline and traced: no refresh, no connect but the socket; its Anthropic model list is the login's, GET /v1/models through the socket, a model omp's catalog lacks listed beside its bundled ones, its turn reaching no api.anthropic.com address; on the host's own login omp launches as before."
 
 [[test]]
 run = "python3 tests/shared_tools.py --coordinator"
@@ -892,6 +892,10 @@ run = "python3 tests/dev_hooks.py"
 paths = ["scripts/dev-hooks/**", ".githooks/**", "tests/dev_hooks.py"]
 
 [[test]]
+run = "python3 tests/scrub_hooks.py"
+paths = ["scripts/scrub/**", ".githooks/**", ".gitleaks.toml", "tests/scrub_hooks.py"]
+
+[[test]]
 run = "python3 tests/claude_dev_hooks.py"
 paths = [".claude/settings.json", "scripts/dev-hooks/**", "plugins/harness-claude/integrations/hooks/register.js", "crates/harness/src/served/transcripts.rs", "plugins/harness-claude/src/lib.rs", "tests/claude_dev_hooks.py"]
 before = ["itest"]
@@ -1375,6 +1379,18 @@ paths = ["src/plugins/install/**", "src/control/server.rs", "src/control/methods
 before = ["itest"]
 
 [[test]]
+run = "python3 tests/workflows.py"
+note = "Workflows on an owned worker and a local repository: review, install, a live folder, stacking, team settings, the owner's text and params, scope, reload, update, and remove."
+paths = ["src/workflows/**", "src/control/methods/workflows.rs", "crates/protocol/src/rpc/workflows.rs", "src/plugins/install/{config,fetch,source,mod}.rs", "tests/workflows.py", "docs/dev/workflows.md", "docs/workflows.md"]
+before = ["itest"]
+
+[[test]]
+run = "python3 tests/workflow_delivery.py"
+note = "Workflow delivery with fixture agents: agent_instructions roles, a Codex agent's first prompt and manager's brief carrying the workflows once, none typed to omp, and max_members and sub_managers refusing a manager's create."
+paths = ["src/control/methods/workflows.rs", "src/control/methods.rs", "src/control/methods/launch.rs", "src/workflows/resolve.rs", "crates/harness/src/plugin.rs", "plugins/harness-{codex,omp,opencode,claude}/src/lib.rs", "tests/workflow_delivery.py", "tests/teams.py"]
+before = ["itest"]
+
+[[test]]
 run = "python3 tests/plugin_commands.py"
 note = "vendetta NAME runs plugins' commands: stdin, arguments, exit code, help, clashes, and vendetta tui in an owned session."
 paths = ["crates/plugins/src/commands.rs", "crates/plugins/src/lib.rs", "crates/plugins/src/supervision.rs", "src/plugins.rs", "src/main.rs", "apps/tui/src/main.rs", "plugins/app/src/main.rs", "plugins/telegram/src/main.rs", "plugins/discord/src/main.rs", "crates/chat-router/src/plugin.rs", "docs/plugins.md"]
@@ -1677,3 +1693,11 @@ run = "python3 tests/held_restart.py"
 paths = ["src/agents/held.rs", "src/agents/annotations.rs", "src/control/methods.rs", "src/worker/notifications.rs", "tests/held_restart.py"]
 before = ["itest"]
 note = "omp stand-ins that stay starting, on an owned worker and tmux server: create_agent's first message and a new manager's brief are held and recorded in held.json by key and kind only; after a worker restart each conversation has its not-sent note, the holds are forgotten, and once the agents take input only a later message arrives."
+
+[[test]]
+run = "python3 tests/sandbox_omp.py"
+paths = ["plugins/harness-omp/src/lib.rs", "plugins/harness-omp/integrations/omp.ts", "src/worker/proxies.rs", "src/people/sandboxes/proxy_check.rs", "src/people/sandboxes/cli.rs", "src/people/sandboxes/link.rs", "src/people/sandboxes/route.rs", "integrations/sandbox/**", "tests/fixtures/sandbox_build.py", "tests/sandbox_omp.py"]
+before = ["itest", "sandbox"]
+needs = "Docker or Podman, and omp"
+dirs = "real"  # rootless Podman
+note = "omp in an owned sandbox on the admin's Claude login: the image build checks it through the stand-in socket, it starts with the sandbox's claude.sock and omp's origin and no credential, its extension in the state volume, and answers through the owned worker's proxy from a loopback model."

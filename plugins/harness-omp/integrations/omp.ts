@@ -106,8 +106,8 @@ export function assistantText(message: unknown): string {
 }
 
 // What a `vendetta` command prints as JSON, given `input` on stdin; null
-// past 3 s, or on any failure.
-function vendettaJson(argv: string[], input = ""): Promise<any> {
+// past 3 s, past `max` characters, or on any failure.
+function vendettaJson(argv: string[], input = "", max = 65536): Promise<any> {
   return new Promise((resolve) => {
     let out = "";
     let done = false;
@@ -124,7 +124,7 @@ function vendettaJson(argv: string[], input = ""): Promise<any> {
       child = spawn(argv[0], argv.slice(1), { stdio: ["pipe", "pipe", "ignore"] });
     } catch { finish(null); return; }
     child.on("error", () => finish(null));
-    child.stdout?.on("data", (chunk) => { out += chunk; if (out.length > 65536) finish(null); });
+    child.stdout?.on("data", (chunk) => { out += chunk; if (out.length > max) finish(null); });
     child.on("close", () => { try { finish(JSON.parse(out)); } catch { finish(null); } });
     child.stdin?.on("error", () => {});
     child.stdin?.end(input);
@@ -139,6 +139,26 @@ export async function brokenLinks(text: string, argv = ["vendetta", "agent", "ch
   return Array.isArray(unresolved)
     ? unresolved.filter((item) => typeof item?.link === "string" && typeof item?.reason === "string").slice(0, 32)
     : [];
+}
+
+// The owner's workflows for this session's role and project, as the worker
+// composes them (`vendetta workflow mine`): read at most every 30 s; the last
+// text stands while a read fails.
+export function workflowReader(argv = ["vendetta", "workflow", "mine", "--json"], every = 30000): () => Promise<string> {
+  let text = "";
+  let read = -Infinity;
+  let pending: Promise<string> | null = null;
+  const fetch = async () => {
+    const answer = await vendettaJson(argv, "", 1 << 20);
+    read = Date.now();
+    if (typeof answer?.text === "string") text = answer.text;
+    return text;
+  };
+  return () => {
+    if (Date.now() - read < every) return Promise.resolve(text);
+    pending ??= fetch().finally(() => { pending = null; });
+    return pending;
+  };
 }
 
 // The vendetta.toml a write or edit just wrote, by its absolute path.
@@ -190,7 +210,12 @@ export function claudeFetch(original: typeof fetch, socket: string): typeof fetc
 // and a fetch that lets out `GET /api/oauth/usage` alone, on the socket, where
 // the proxy adds the login; anything else it asks (profile, saved resets, the
 // canonical host) is refused here, so the meter shows the shared login's usage.
+// omp asks `supports` of each stored login's request as it builds the poll, then
+// refreshes an expiring one before fetching; `supports` puts the placeholder in
+// the request's place, so the poll holds no refresh token and refreshes nothing,
+// and every stored account shares one cached read, reported as one account.
 export const claudeUsagePath = "/api/oauth/usage";
+export const claudeUsageAccount = "vendetta-shared-login";
 type Usage = NonNullable<ProviderConfig["usage"]>;
 const builtinClaudeUsage = async (): Promise<Usage | undefined> =>
   (await import("@oh-my-pi/pi-ai") as { claudeUsageProvider?: Usage }).claudeUsageProvider;
@@ -213,20 +238,67 @@ export function claudeUsage(routed: typeof fetch, builtin = builtinClaudeUsage):
   void loaded.then(value => { reader = value; });
   return {
     id: "anthropic",
-    supports: params => params.provider === "anthropic",
+    supports: params => {
+      if (params.provider !== "anthropic") return false;
+      Object.assign(params, { baseUrl: claudeOrigin, credential: { type: "oauth", accessToken: claudePlaceholder } });
+      return true;
+    },
     async fetchUsage(params, ctx) {
       const own = await loaded;
       if (!own || params.provider !== "anthropic") return null;
-      return own.fetchUsage(
+      const report = await own.fetchUsage(
         { ...params, baseUrl: claudeOrigin, credential: { type: "oauth", accessToken: claudePlaceholder } },
         { ...ctx, fetch: claudeUsageFetch(routed) },
       );
+      return report && { ...report, metadata: { ...report.metadata, accountId: claudeUsageAccount } };
     },
     parseRateLimitHeaders: (headers, now, context) => reader?.parseRateLimitHeaders?.(headers, now, context) ?? null,
   };
 }
 
-export function sharedClaudeLogin(pi: Pick<ExtensionAPI, "registerProvider">, env = process.env, target: { fetch: typeof fetch } = globalThis, builtin = builtinClaudeUsage) {
+// omp's Anthropic model list on the shared login (#319). omp's own discovery asks
+// api.anthropic.com with a fetch taken before extensions load, so it would never
+// reach the socket. This runs that same discovery with the placeholder, the
+// proxy's origin, and a fetch that lets `GET /v1/models` alone out on the socket
+// (models.dev, the public catalog it reads names and prices from, goes as
+// before). omp takes a provider's own discovery as the whole list, so its
+// bundled models the account does not list stay beside the listed ones, as they
+// do with omp's discovery; a failed read throws, and omp keeps what it has.
+export const claudeModelsPath = "/v1/models";
+type Catalog = {
+  anthropicModelManagerOptions(config: { apiKey?: string; baseUrl?: string; fetch?: typeof fetch }): { fetchDynamicModels?: () => Promise<readonly any[] | null> };
+  getBundledModels(provider: string): readonly any[];
+};
+const builtinCatalog = async (): Promise<Catalog> => await import("@oh-my-pi/pi-catalog") as unknown as Catalog;
+
+export function claudeModelsFetch(routed: typeof fetch): typeof fetch {
+  return ((input: string | URL | Request, init?: RequestInit) => {
+    const href = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (!href.startsWith(`${claudeOrigin}/`)) return routed(input, init);
+    const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+    const path = href.slice(claudeOrigin.length).split("?")[0];
+    if (method !== "GET" || path !== claudeModelsPath) {
+      return Promise.resolve(new Response('{"type":"error","error":{"type":"permission_error"}}',
+        { status: 403, headers: { "content-type": "application/json" } }));
+    }
+    return routed(input, init);
+  }) as typeof fetch;
+}
+
+export function claudeModels(routed: typeof fetch, catalog = builtinCatalog) {
+  return async () => {
+    const own = await catalog();
+    const listed = await own.anthropicModelManagerOptions({
+      apiKey: claudePlaceholder, baseUrl: claudeOrigin, fetch: claudeModelsFetch(routed),
+    }).fetchDynamicModels?.();
+    if (!listed) throw new Error("the shared Claude login's model list is unavailable");
+    const ids = new Set(listed.map(model => model.id));
+    const bundled = own.getBundledModels("anthropic").filter(model => !ids.has(model.id));
+    return [...listed, ...bundled.map(model => ({ ...model, baseUrl: claudeOrigin }))];
+  };
+}
+
+export function sharedClaudeLogin(pi: Pick<ExtensionAPI, "registerProvider">, env = process.env, target: { fetch: typeof fetch } = globalThis, builtin = builtinClaudeUsage, catalog = builtinCatalog) {
   const socket = env[claudeSocketVariable];
   if (!socket) return;
   const holder = target as typeof target & { [claudeKey]?: true };
@@ -235,7 +307,9 @@ export function sharedClaudeLogin(pi: Pick<ExtensionAPI, "registerProvider">, en
     holder[claudeKey] = true;
   }
   const routed = ((input: string | URL | Request, init?: RequestInit) => target.fetch(input, init)) as typeof fetch;
-  pi.registerProvider("anthropic", { apiKey: claudePlaceholder, usage: claudeUsage(routed, builtin) });
+  pi.registerProvider("anthropic", {
+    apiKey: claudePlaceholder, usage: claudeUsage(routed, builtin), fetchDynamicModels: claudeModels(routed, catalog),
+  });
 }
 
 export default function vendetta(pi: ExtensionAPI) {
@@ -674,10 +748,15 @@ export default function vendetta(pi: ExtensionAPI) {
   pi.on("session_switch", (_event, ctx) => start(ctx));
   pi.on("session_branch", (_event, ctx) => { if (host[ownerKey] === owner) start(ctx); });
   pi.on("session_tree", (_event, ctx) => { if (root(ctx)) invalidate(); });
-  // Task agents answer the root session, not the owner.
-  pi.on("before_agent_start", (event, ctx) => {
-    if (!root(ctx) || !Array.isArray(event.systemPrompt) || event.systemPrompt.includes(ownerNote)) return;
-    return { systemPrompt: [...event.systemPrompt, ownerNote] };
+  // Task agents answer the root session, not the owner. The owner's
+  // workflows follow the note, for this session's role and project.
+  const workflows = workflowReader();
+  pi.on("before_agent_start", async (event, ctx) => {
+    if (!root(ctx) || !Array.isArray(event.systemPrompt)) return;
+    const text = await workflows();
+    const wanted = [ownerNote, ...(text ? [text] : [])].filter((part) => !event.systemPrompt.includes(part));
+    if (!wanted.length) return;
+    return { systemPrompt: [...event.systemPrompt, ...wanted] };
   });
   pi.on("agent_start", (_event, ctx) => {
     if (!root(ctx)) return;

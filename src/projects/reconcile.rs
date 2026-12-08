@@ -1182,7 +1182,7 @@ impl Reconciler {
             ..spec.clone()
         };
         let spec = &placed;
-        let choice = choice_for(spec, store, &declared.folder);
+        let choice = choice_for(spec, store, &declared.folder, project);
         let result = match (&declared.session_id, &sandbox) {
             (Some(_), Some(place)) if worker.is_some() => {
                 self.resume_elsewhere(declared, spec, place, heartbeat)
@@ -2450,6 +2450,7 @@ fn choice_for(
     spec: &file::Agent,
     store: &file::Store,
     folder: &str,
+    project: &str,
 ) -> crate::agents::harnesses::Choice {
     let chosen = crate::agents::harnesses::Choice {
         model: spec.model.clone(),
@@ -2466,6 +2467,7 @@ fn choice_for(
         manager_key
             .as_deref()
             .and_then(|key| teams.choice(key, spec.provider.as_str())),
+        Some(project),
     )
 }
 

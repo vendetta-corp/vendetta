@@ -1,0 +1,582 @@
+//! What applies where: the workflows the config names, read once per config
+//! change (a local folder again at most every few seconds), stacked for a
+//! project and roles, and the team settings they set with their origins.
+//! Composed text lives in memory only.
+
+use super::Configured;
+use super::manifest::{self, Workflow};
+use super::store::{self, Record};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use vendetta_protocol::rpc::workflows::{
+    Effective, Manager, Origin, Part, Role, Section, Settings, Team, WorkflowEntry,
+};
+
+/// How long a local folder's read serves before it is read again.
+const LIVE_FOR: Duration = Duration::from_secs(3);
+/// The most workflows one agent's instructions stack.
+pub const MAX_APPLIED: usize = 16;
+
+/// One configured workflow as read.
+#[derive(Clone, Debug)]
+pub struct Loaded {
+    pub name: String,
+    pub configured: Configured,
+    pub workflow: Result<Workflow, String>,
+    pub record: Option<Record>,
+    pub read_at: Instant,
+}
+
+impl Loaded {
+    fn read(name: &str, configured: &Configured) -> Self {
+        let (workflow, record) = match &configured.path {
+            Some(path) => {
+                let folder = expand(path);
+                (
+                    manifest::load(&folder).and_then(|workflow| {
+                        anyhow::ensure!(
+                            workflow.manifest.name == name,
+                            "{} names itself {}, not {name}",
+                            folder.display(),
+                            workflow.manifest.name
+                        );
+                        Ok(workflow)
+                    }),
+                    None,
+                )
+            }
+            None => match store::installed(name) {
+                Ok((record, workflow)) => (Ok(workflow), Some(record)),
+                Err(error) => (Err(error), None),
+            },
+        };
+        Self {
+            name: name.to_owned(),
+            configured: configured.clone(),
+            workflow: workflow.map_err(|error| format!("{error:#}")),
+            record,
+            read_at: Instant::now(),
+        }
+    }
+
+    /// Where it ranks: every project's first, then those scoped to projects.
+    fn rank(&self) -> u8 {
+        if self.configured.projects.is_some() {
+            2
+        } else {
+            0
+        }
+    }
+
+    /// Its heading's origin: the source at its commit, or its folder.
+    fn origin(&self) -> (String, String) {
+        match (&self.record, &self.configured.path) {
+            (Some(record), _) => (record.source.text.clone(), record.short_commit().to_owned()),
+            (None, Some(path)) => (path.clone(), "local".to_owned()),
+            (None, None) => (String::new(), String::new()),
+        }
+    }
+
+    /// Its params as they apply: the owner's over the workflow's own.
+    pub fn params(&self) -> BTreeMap<String, vendetta_protocol::rpc::workflows::Param> {
+        let mut params = self
+            .workflow
+            .as_ref()
+            .map(|w| w.manifest.params.clone())
+            .unwrap_or_default();
+        for (name, value) in &self.configured.params {
+            if params.contains_key(name) {
+                params.insert(name.clone(), value.clone());
+            }
+        }
+        params
+    }
+
+    pub fn entry(&self) -> WorkflowEntry {
+        let workflow = self.workflow.as_ref().ok();
+        let (source, _) = self.origin();
+        WorkflowEntry {
+            name: self.name.clone(),
+            version: workflow
+                .map(|w| w.manifest.version.clone())
+                .unwrap_or_default(),
+            description: workflow
+                .map(|w| w.manifest.description.clone())
+                .unwrap_or_default(),
+            source: self.configured.source.clone().unwrap_or(source),
+            git_ref: self.configured.git_ref.clone(),
+            commit: self.record.as_ref().map(|record| record.commit.clone()),
+            local: self.configured.path.is_some(),
+            builtin: false,
+            enabled: self.configured.enabled(),
+            order: self.configured.order,
+            scope: vendetta_protocol::rpc::workflows::Scope {
+                projects: self.configured.projects.clone(),
+                skip_projects: self.configured.skip_projects.clone(),
+                roles: self.configured.roles.clone(),
+            },
+            instructions: workflow.map(|w| w.texts.clone()).unwrap_or_default(),
+            added: self.configured.add.clone(),
+            team: workflow
+                .map(|w| w.manifest.team.clone())
+                .unwrap_or_default(),
+            manager: workflow
+                .map(|w| w.manifest.manager.clone())
+                .unwrap_or_default(),
+            roles: workflow
+                .map(|w| {
+                    w.manifest
+                        .roles
+                        .iter()
+                        .map(|(name, role)| {
+                            let mut role = role.clone();
+                            role.instructions = w.role_texts.get(name).cloned();
+                            (name.clone(), role)
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+            params: self.params(),
+            error: self.workflow.as_ref().err().cloned(),
+        }
+    }
+}
+
+fn expand(path: &str) -> std::path::PathBuf {
+    match path.strip_prefix("~/") {
+        Some(rest) => vendetta_protocol::dirs::var_os("HOME")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_default()
+            .join(rest),
+        None => std::path::PathBuf::from(path),
+    }
+}
+
+#[derive(Default)]
+struct State {
+    configured: BTreeMap<String, Configured>,
+    loaded: Arc<Vec<Loaded>>,
+}
+
+static STATE: Mutex<Option<State>> = Mutex::new(None);
+
+fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
+    let mut guard = STATE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    f(guard.get_or_insert_with(State::default))
+}
+
+/// Takes `[workflows]` at start and on each config reload, reading each.
+pub(crate) fn configure(workflows: &BTreeMap<String, Configured>) {
+    let loaded: Vec<Loaded> = workflows
+        .iter()
+        .map(|(name, configured)| Loaded::read(name, configured))
+        .collect();
+    with(|state| {
+        state.configured = workflows.clone();
+        state.loaded = Arc::new(loaded);
+    });
+}
+
+/// Reads every workflow again, as after an install the config has not yet
+/// reloaded: `configured` is what was just written.
+pub(crate) fn refresh(name: &str, configured: Option<&Configured>) {
+    let mut workflows = with(|state| state.configured.clone());
+    match configured {
+        Some(table) => {
+            workflows.insert(name.to_owned(), table.clone());
+        }
+        None => {
+            workflows.remove(name);
+        }
+    }
+    configure(&workflows);
+}
+
+/// Every configured workflow, local folders read again once stale.
+pub(crate) fn loaded() -> Arc<Vec<Loaded>> {
+    let current = with(|state| state.loaded.clone());
+    if !current
+        .iter()
+        .any(|loaded| loaded.configured.path.is_some() && loaded.read_at.elapsed() > LIVE_FOR)
+    {
+        return current;
+    }
+    let fresh: Vec<Loaded> = current
+        .iter()
+        .map(|loaded| {
+            if loaded.configured.path.is_some() && loaded.read_at.elapsed() > LIVE_FOR {
+                Loaded::read(&loaded.name, &loaded.configured)
+            } else {
+                loaded.clone()
+            }
+        })
+        .collect();
+    let fresh = Arc::new(fresh);
+    with(|state| {
+        if Arc::ptr_eq(&state.loaded, &current) {
+            state.loaded = fresh.clone();
+        }
+    });
+    fresh
+}
+
+/// The workflows that apply in `project`, in order.
+fn applied<'a>(loaded: &'a [Loaded], project: &str) -> Vec<&'a Loaded> {
+    let mut applied: Vec<&Loaded> = loaded
+        .iter()
+        .filter(|loaded| loaded.workflow.is_ok() && loaded.configured.in_project(project))
+        .collect();
+    applied.sort_by(|a, b| {
+        (a.rank(), a.configured.order, &a.name).cmp(&(b.rank(), b.configured.order, &b.name))
+    });
+    applied.truncate(MAX_APPLIED);
+    applied
+}
+
+/// The parts `roles` read, `all` first, each once.
+fn parts(roles: &[Role]) -> Vec<Part> {
+    let mut parts = vec![Part::All];
+    for role in Role::ALL {
+        if roles.contains(&role) {
+            parts.push(Part::role(role));
+        }
+    }
+    parts
+}
+
+/// One workflow's text for `roles` and the named roles `named` it has, its
+/// own then the owner's, part by part, its params filled in.
+fn section_text(loaded: &Loaded, roles: &[Role], named: &[String]) -> String {
+    let Ok(workflow) = &loaded.workflow else {
+        return String::new();
+    };
+    let reaches = |part: Part| match part {
+        Part::All => roles.iter().any(|role| loaded.configured.for_role(*role)),
+        Part::Master => loaded.configured.for_role(Role::Master),
+        Part::Manager => loaded.configured.for_role(Role::Manager),
+        Part::Member => loaded.configured.for_role(Role::Member),
+        Part::Agent => loaded.configured.for_role(Role::Agent),
+    };
+    let mut texts = Vec::new();
+    for part in parts(roles).into_iter().filter(|part| reaches(*part)) {
+        if let Some(text) = workflow.texts.get(&part) {
+            texts.push(text.trim().to_owned());
+        }
+        if let Some(text) = loaded.configured.add.get(&part).map(|text| text.trim())
+            && !text.is_empty()
+        {
+            texts.push(text.to_owned());
+        }
+    }
+    for name in named {
+        if let Some(text) = workflow.role_texts.get(name) {
+            texts.push(text.clone());
+        }
+    }
+    manifest::substitute(&texts.join("\n\n"), &loaded.params())
+}
+
+/// The team settings `applied` set, later ones over earlier, each workflow's
+/// own under the owner's for it.
+fn settings(applied: &[&Loaded]) -> Settings {
+    let mut settings = Settings::default();
+    for loaded in applied {
+        let Ok(workflow) = &loaded.workflow else {
+            continue;
+        };
+        let from = || loaded.name.clone();
+        for (team, manager) in [
+            (&workflow.manifest.team, &workflow.manifest.manager),
+            (&loaded.configured.team, &loaded.configured.manager),
+        ] {
+            apply_team(&mut settings, team, &from());
+            apply_manager(&mut settings, manager, &from());
+        }
+    }
+    settings
+}
+
+fn apply_team(settings: &mut Settings, team: &Team, from: &str) {
+    if let Some(harness) = &team.harness {
+        settings.harness = Some(Origin {
+            value: harness.clone(),
+            from: from.to_owned(),
+        });
+    }
+    for (provider, choice) in &team.providers {
+        if let Some(model) = &choice.model {
+            settings.models.insert(
+                provider.clone(),
+                Origin {
+                    value: model.clone(),
+                    from: from.to_owned(),
+                },
+            );
+        }
+        if let Some(effort) = &choice.effort {
+            settings.efforts.insert(
+                provider.clone(),
+                Origin {
+                    value: effort.clone(),
+                    from: from.to_owned(),
+                },
+            );
+        }
+    }
+}
+
+fn apply_manager(settings: &mut Settings, manager: &Manager, from: &str) {
+    let origin = |value| Origin {
+        value,
+        from: from.to_owned(),
+    };
+    if let Some(remind) = &manager.remind_after {
+        settings.remind_after = Some(origin(remind.clone()));
+    }
+    if let Some(max) = manager.max_members {
+        settings.max_members = Some(Origin {
+            value: max,
+            from: from.to_owned(),
+        });
+    }
+    if let Some(sub) = manager.sub_managers {
+        settings.sub_managers = Some(Origin {
+            value: sub,
+            from: from.to_owned(),
+        });
+    }
+}
+
+/// What applies in `project` to an agent of `roles`: its text, its digest,
+/// and the team settings.
+pub(crate) fn effective(project: &str, roles: &[Role], named: &[String]) -> Effective {
+    let loaded = loaded();
+    let applied = applied(&loaded, project);
+    let sections: Vec<Section> = applied
+        .iter()
+        .filter_map(|loaded| {
+            let text = section_text(loaded, roles, named);
+            (!text.is_empty()).then(|| Section {
+                workflow: loaded.name.clone(),
+                commit: loaded.origin().1,
+                text,
+            })
+        })
+        .collect();
+    let text = compose(&applied, &sections, roles);
+    let digest = if text.is_empty() {
+        String::new()
+    } else {
+        manifest::hex(&Sha256::digest(text.as_bytes()))
+    };
+    Effective {
+        sections,
+        text,
+        digest,
+        settings: settings(&applied),
+    }
+}
+
+/// The text an agent reads: a lead, then each section under its heading.
+fn compose(applied: &[&Loaded], sections: &[Section], roles: &[Role]) -> String {
+    if sections.is_empty() {
+        return String::new();
+    }
+    let mut text = String::from(
+        "# The owner's workflows\n\nThe owner chose these workflows for your work: follow them \
+         with your other instructions.",
+    );
+    if sections.len() > 1 {
+        text.push_str(if roles.contains(&Role::Member) {
+            " They come from several workflows: where two conflict, ask your managers which holds."
+        } else {
+            " They come from several workflows: where two conflict, ask the owner which holds."
+        });
+    }
+    for section in sections {
+        let (source, commit) = applied
+            .iter()
+            .find(|loaded| loaded.name == section.workflow)
+            .map(|loaded| loaded.origin())
+            .unwrap_or_default();
+        let origin = match (source.is_empty(), commit.as_str()) {
+            (true, _) => String::new(),
+            (false, "local") => format!(" ({source})"),
+            (false, _) => format!(" ({source} at {commit})"),
+        };
+        text.push_str(&format!(
+            "\n\n## {}{origin}\n\n{}",
+            section.workflow, section.text
+        ));
+    }
+    text
+}
+
+/// The team settings that apply in `project`.
+pub(crate) fn team_settings(project: &str) -> Settings {
+    let loaded = loaded();
+    settings(&applied(&loaded, project))
+}
+
+/// Every configured workflow as the apps and `vendetta workflow list` show it.
+pub(crate) fn entries() -> Vec<WorkflowEntry> {
+    loaded().iter().map(Loaded::entry).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn loaded(name: &str, configured: Configured, texts: &[(Part, &str)], team: Team) -> Loaded {
+        Loaded {
+            name: name.into(),
+            configured,
+            workflow: Ok(Workflow {
+                manifest: manifest::Manifest {
+                    vendetta_workflow: 1,
+                    name: name.into(),
+                    team,
+                    ..Default::default()
+                },
+                texts: texts
+                    .iter()
+                    .map(|(part, text)| (*part, (*text).to_owned()))
+                    .collect(),
+                role_texts: BTreeMap::new(),
+                digest: String::new(),
+            }),
+            record: None,
+            read_at: Instant::now(),
+        }
+    }
+
+    fn team(harness: Option<&str>, provider: &str, effort: &str) -> Team {
+        let mut team = Team {
+            harness: harness.map(str::to_owned),
+            ..Team::default()
+        };
+        team.providers.insert(
+            provider.into(),
+            vendetta_protocol::rpc::launch::Choice {
+                model: None,
+                effort: Some(effort.into()),
+            },
+        );
+        team
+    }
+
+    #[test]
+    fn workflows_stack_global_first_then_project_ones_in_order() {
+        let set = vec![
+            loaded(
+                "shop-rules",
+                Configured {
+                    projects: Some(vec!["shop".into()]),
+                    ..Default::default()
+                },
+                &[(Part::Manager, "Shop manager.")],
+                team(None, "claude", "high"),
+            ),
+            loaded(
+                "b-global",
+                Configured::default(),
+                &[(Part::All, "Everyone B."), (Part::Member, "Member B.")],
+                team(Some("codex"), "claude", "low"),
+            ),
+            loaded(
+                "a-global",
+                Configured {
+                    order: 5,
+                    add: [(Part::Manager, "Owner's own.".to_owned())].into(),
+                    ..Default::default()
+                },
+                &[(Part::Manager, "Manager A.")],
+                Team::default(),
+            ),
+            loaded(
+                "off",
+                Configured {
+                    enabled: Some(false),
+                    ..Default::default()
+                },
+                &[(Part::All, "Never.")],
+                Team::default(),
+            ),
+        ];
+        let applied = applied(&set, "shop");
+        let names: Vec<&str> = applied.iter().map(|l| l.name.as_str()).collect();
+        assert_eq!(names, ["b-global", "a-global", "shop-rules"]);
+        let roles = [Role::Manager, Role::Member];
+        assert_eq!(
+            section_text(applied[0], &roles, &[]),
+            "Everyone B.\n\nMember B."
+        );
+        assert_eq!(
+            section_text(applied[1], &roles, &[]),
+            "Manager A.\n\nOwner's own."
+        );
+        assert_eq!(section_text(applied[0], &[Role::Agent], &[]), "Everyone B.");
+        assert_eq!(section_text(applied[2], &[Role::Agent], &[]), "");
+        let settings = settings(&applied);
+        assert_eq!(settings.harness.as_ref().unwrap().value, "codex");
+        assert_eq!(settings.efforts["claude"].value, "high");
+        assert_eq!(settings.efforts["claude"].from, "shop-rules");
+        // Elsewhere, the shop's own workflow is left out.
+        let other: Vec<&str> = super::applied(&set, "other")
+            .iter()
+            .map(|l| l.name.as_str())
+            .collect();
+        assert_eq!(other, ["b-global", "a-global"]);
+    }
+
+    #[test]
+    fn a_role_filter_keeps_text_from_other_roles() {
+        let one = loaded(
+            "managers-only",
+            Configured {
+                roles: Some(vec![Role::Manager]),
+                ..Default::default()
+            },
+            &[(Part::All, "All."), (Part::Manager, "Lead.")],
+            Team::default(),
+        );
+        assert_eq!(section_text(&one, &[Role::Agent], &[]), "");
+        assert_eq!(section_text(&one, &[Role::Manager], &[]), "All.\n\nLead.");
+    }
+
+    #[test]
+    fn the_text_names_each_workflow_and_says_to_ask_on_conflicts() {
+        let set = [
+            loaded(
+                "one",
+                Configured::default(),
+                &[(Part::All, "A.")],
+                Team::default(),
+            ),
+            loaded(
+                "two",
+                Configured::default(),
+                &[(Part::All, "B.")],
+                Team::default(),
+            ),
+        ];
+        let applied = applied(&set, "p");
+        let sections: Vec<Section> = applied
+            .iter()
+            .map(|l| Section {
+                workflow: l.name.clone(),
+                commit: String::new(),
+                text: section_text(l, &[Role::Member], &[]),
+            })
+            .collect();
+        let text = compose(&applied, &sections, &[Role::Member]);
+        assert!(text.contains("## one\n\nA."), "{text}");
+        assert!(text.contains("## two\n\nB."), "{text}");
+        assert!(text.contains("ask your managers"), "{text}");
+        assert!(compose(&applied, &[], &[Role::Agent]).is_empty());
+    }
+}

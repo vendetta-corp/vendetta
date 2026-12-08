@@ -15,6 +15,9 @@ Rules for `plugins/harness-omp`.
 
 These rules are the owner's: change them only when asked, and add new ones here, not to the root `AGENTS.md`.
 
+- A root session's system prompt gets the `vendetta` skill line and the owner's workflows
+  (`vendetta workflow mine`, read at most every 30 s, the last text kept on a failed read) in
+  `before_agent_start`; a task agent's gets neither.
 - A final reply whose `vendetta://` links open nothing is sent back once per turn
   from `session_stop` (`vendetta agent check-links`, 3 s in all, any failure passing);
   omp ends that loop with `willContinue`, so the turn ends once, and the reader
@@ -36,8 +39,22 @@ These rules are the owner's: change them only when asked, and add new ones here,
   over omp's own stored login; the proxy drops it and adds the real token. Its usage meter
   (owner, #310) is a `usage` provider for `anthropic`: omp's own Claude usage reader with the
   placeholder and a fetch that lets out `GET /api/oauth/usage` on the socket alone, so it
-  shows the shared login's usage and never sends omp's own. Without the
+  shows the shared login's usage and never sends omp's own. omp refreshes an expiring
+  stored login before its usage fetch, so the provider's `supports`, which omp asks while
+  it builds each poll, puts the placeholder in the request (#312): no refresh, one read
+  for all stored accounts, reported as one account. Its Anthropic model list (#319) is a
+  `fetchDynamicModels` for `anthropic`, which replaces omp's own discovery (that one asks
+  api.anthropic.com with a fetch taken before extensions load): omp's own Anthropic
+  discovery from `@oh-my-pi/pi-catalog`, with the placeholder, the proxy's origin, and a
+  fetch that lets `GET /v1/models` alone out on the socket; omp's bundled models the list
+  lacks stay; a failed read throws, so omp keeps what it has. Without the
   extension the base URL resolves nowhere. With no shared login nothing changes.
+- omp runs in sandboxes (#300): the image pins omp by version and checksum beside
+  `vendetta-harness-omp`, keeps omp's folder in the state volume (`PI_CODING_AGENT_DIR`,
+  where `install` writes the extension, at each start), and the sandbox's worker launches
+  it with the same two variables on the sandbox's `claude.sock` (`/run/vendetta-link/claude`),
+  in token mode too; a sandbox with its own login (`VENDETTA_CLAUDE_PROXY=own`) gives none.
+  The image build runs omp through the stand-in socket (`proxy_check.rs` `check_omp`).
 - Native questions need omp 18.1.14+, and permission dialogs a release with
   `tool_approval_requested`. Only the owner makes approval decisions.
 
@@ -45,4 +62,4 @@ These rules are the owner's: change them only when asked, and add new ones here,
 
 `bun test tests/omp.test.ts` (after `bun install --frozen-lockfile --ignore-scripts`) for the
 extension; `cargo test -p vendetta-harness-omp` for conformance and its records (`src/tests/`: usage, titles, and headers, each in process and over a socket); `cargo test -p vendetta-harness` for the shared transcript reader through omp's records (`crates/harness/tests/omp_transcripts`); live:
-`python3 tests/omp_subagents.py` (its task sub-agent listed while it works), `python3 tests/tmux_omp_submit.py`, `tests/tmux_native.py`, `tests/omp_unblock.py`, `tests/tmux_native_capacity.py`, `tests/omp_claude_login.py` (the coordinator's Claude login through the worker's socket, with a stand-in API).
+`python3 tests/omp_subagents.py` (its task sub-agent listed while it works), `python3 tests/tmux_omp_submit.py`, `tests/tmux_native.py`, `tests/omp_unblock.py`, `tests/tmux_native_capacity.py`, `tests/omp_claude_login.py` (the coordinator's Claude login through the worker's socket, with a stand-in API), `tests/sandbox_omp.py` (omp in a sandbox on the admin's login through the proxy).

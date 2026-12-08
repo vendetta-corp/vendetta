@@ -639,6 +639,16 @@ events = ["started", "working", "input", "approval", "completed", "limited", "in
 # "15m", "1h", "30s"; "off" or "0" never.
 remind_after = "15m"
 
+# Workflows (docs/workflows.md): instructions by role and team settings from a
+# repository. `vendetta workflow install SOURCE` writes a table; these are its keys.
+# [workflows.careful-teams]
+# source = "me/workflows/careful-teams"
+# ref = "v1"
+# projects = ["shop"]          # absent: every project
+# roles = ["manager", "member"]
+# [workflows.careful-teams.add]
+# manager = "Merge only after I say go."
+
 [auto_delete]
 # The worker deletes a conversation stopped longer than `after` from Vendetta, as x
 # does: its history entry, Telegram topics, Discord channels, and app chats. Files stay.

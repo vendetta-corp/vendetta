@@ -101,7 +101,7 @@ vendetta sandbox project add --existing ~/projects/trail-maps
 
 The agents work on a private clone inside the sandbox, never your checkout. Bring
 their branches into your repository with `vendetta sandbox fetch trail-maps`.
-Sandbox projects run Claude Code only.
+Sandbox projects run Claude Code and omp only.
 
 ### Share it
 

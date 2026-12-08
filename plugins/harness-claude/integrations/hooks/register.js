@@ -1,4 +1,4 @@
-import { NativeBridge, ComposerReadiness, heldBand, describeConfirmation, describeElicitation, brokenLinks, linksNotice, writtenProjectFile, projectFileError, projectFileNotice, limitHit, authFailed } from './bridge.js';
+import { NativeBridge, ComposerReadiness, heldBand, describeConfirmation, describeElicitation, brokenLinks, linksNotice, writtenProjectFile, projectFileError, projectFileNotice, Workflows, limitHit, authFailed } from './bridge.js';
 import { Continuation, isContinuation } from './continuation.js';
 
 // The native compiler follows $ only into same-file top-level functions.
@@ -220,12 +220,18 @@ export const register = on => {
     } catch (error) { bridge.state = 'unknown'; void bridge.publish(api); throw error; }
   });
 
-  // A --bare session keeps its one-line prompt; a teammate answers its lead, not the owner.
+  // A --bare session keeps its one-line prompt; a teammate answers its lead,
+  // not the owner. The owner's workflows follow the note, for this
+  // session's role and project as the worker reads them.
+  const workflows = new Workflows();
   on('prompt.compose', async ($, e, next) => {
     const result = await next(e);
     if (e.traits.includes('bare') || e.traits.includes('teammate') ||
         result.sections.some(section => section.id === 'vendetta:owner')) return result;
-    return { sections: [...result.sections, { id: 'vendetta:owner', text: OWNER_NOTE, scope: 'session' }] };
+    const sections = [...result.sections, { id: 'vendetta:owner', text: OWNER_NOTE, scope: 'session' }];
+    const text = await workflows.current(nativeApi($));
+    if (text) sections.push({ id: 'vendetta:workflows', text, scope: 'session' });
+    return { sections };
   });
 
   // Observed: what the status line reads, after each turn and as a limit moves.

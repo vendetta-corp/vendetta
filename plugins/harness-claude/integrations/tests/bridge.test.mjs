@@ -1938,6 +1938,43 @@ test('sessions are pointed at the vendetta skill once, after the engine\'s secti
     assert.equal(await compose({}, { traits: [trait] }, async () => engine), engine);
 });
 
+test('a root session reads the owner\'s workflows after the note, at most every 30 s; the last text stands while a read fails', async () => {
+  const hooks = [];
+  register((event, matcher, fn) => { hooks.push({ event, matcher: fn ? matcher : null, fn: fn ?? matcher }); });
+  const compose = hooks.find(h => h.event === 'prompt.compose').fn;
+  let now = 1000;
+  const reads = [];
+  let answer = { text: '# The owner\'s workflows\n## careful\nReview first.' };
+  const $ = {
+    clock: { now: async () => now, after: () => ({ cancel() {} }) },
+    process: { spawn: async function* ({ argv }) {
+      reads.push(argv.slice(1));
+      if (answer) yield { stream: 'stdout', text: JSON.stringify(answer) + '\n' };
+      return { code: answer ? 0 : 1 };
+    } },
+  };
+  const engine = { sections: [{ id: 'intro', text: 'Intro', scope: 'shared' }] };
+  const first = await compose($, { traits: [] }, async () => engine);
+  assert.deepEqual(first.sections.map(section => section.id), ['intro', 'vendetta:owner', 'vendetta:workflows']);
+  assert.equal(first.sections[2].text, answer.text);
+  assert.equal(first.sections[2].scope, 'session');
+  assert.deepEqual(reads, [['workflows']]);
+  now += 10000;
+  assert.equal((await compose($, { traits: [] }, async () => engine)).sections[2].text, answer.text);
+  assert.equal(reads.length, 1);
+  const kept = answer.text;
+  answer = null;
+  now += 30000;
+  assert.equal((await compose($, { traits: [] }, async () => engine)).sections[2].text, kept);
+  assert.equal(reads.length, 2);
+  answer = { text: '' };
+  now += 30000;
+  assert.deepEqual((await compose($, { traits: [] }, async () => engine)).sections.map(section => section.id), ['intro', 'vendetta:owner']);
+  for (const trait of ['bare', 'teammate'])
+    assert.equal(await compose($, { traits: [trait] }, async () => engine), engine);
+  assert.equal(reads.length, 3);
+});
+
 test('an interrupt aborts only the running main turn, once, and settles by the abort', async () => {
   const interrupt = { id: commandId, session_id: 'session', op: 'interrupt' };
   const settled = calls => calls.filter(call => call.url.endsWith('/settle')).map(call => call.body.status);

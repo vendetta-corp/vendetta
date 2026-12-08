@@ -125,6 +125,7 @@ impl Plugin for Claude {
                 TranscriptCwd,
                 RepeatsFinals,
                 IdleBookkeeping,
+                SystemInstructions,
             ],
             detect: Detect {
                 names: owned(&["claude"]),
