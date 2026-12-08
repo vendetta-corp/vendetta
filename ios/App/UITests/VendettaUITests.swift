@@ -401,10 +401,13 @@ final class VendettaUITests: XCTestCase {
         let app = launch()
         XCTAssertTrue(app.buttons["topic-master"].waitForExistence(timeout: 5))
         app.swipeDown()
+        // The list's search field opens the one search over chats, projects, and messages.
         let search = app.searchFields.firstMatch
         XCTAssertTrue(search.waitForExistence(timeout: 5))
         search.tap()
-        search.typeText("retry")
+        let field = app.textFields["search-field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("retry")
         // Titles are searched first; the Messages scope finds what was said.
         let messages = app.buttons["Messages"]
         XCTAssertTrue(messages.waitForExistence(timeout: 5))

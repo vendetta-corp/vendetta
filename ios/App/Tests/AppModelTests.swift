@@ -446,6 +446,31 @@ final class AppModelTests: XCTestCase {
         XCTAssertFalse(moved.muted.contains { $0.topic == "t-running" })
     }
 
+    /// The search lists the chats and projects this device showed last first:
+    /// each screen shown is a visit, kept across launches; Cmd+K and the
+    /// list's field open it, the field with what was typed.
+    func testTheSearchListsTheLastVisitedFirstAndOpensWithWhatWasTyped() async throws {
+        let saved = UserDefaults.standard.data(forKey: AppModel.visitsKey)
+        defer { UserDefaults.standard.set(saved, forKey: AppModel.visitsKey) }
+        UserDefaults.standard.removeObject(forKey: AppModel.visitsKey)
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        model.noteVisit(.topic("t-lead"), at: Date(timeIntervalSince1970: 10))
+        model.noteVisit(.project("shop"), at: Date(timeIntervalSince1970: 20))
+        model.noteVisit(.settings, at: Date(timeIntervalSince1970: 30))
+        XCTAssertEqual(model.visits, ["chat:t-lead": 10_000, "project:shop": 20_000])
+        XCTAssertEqual(AppModel.readVisits(), model.visits)
+        let listing = model.listing
+        let choices = Switcher.choices(listing.tree(filter: "", exited: true), listing: listing)
+        let shown = Switcher.ranked(choices, query: "", visits: model.visits, current: nil).map(\.visit)
+        XCTAssertEqual(Array(shown.prefix(2)), ["project:shop", "chat:t-lead"])
+        XCTAssertFalse(model.searchOpen)
+        model.openSearch("fix")
+        XCTAssertTrue(model.searchOpen)
+        XCTAssertEqual(model.searchQuery, "fix")
+    }
+
     /// History orders and dates conversations by their activity, which the app
     /// hears of only through chat events: a chat's change of state, such as a
     /// turn's end, has the history held read again; a rename does not.
