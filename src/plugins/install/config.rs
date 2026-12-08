@@ -8,6 +8,19 @@ use std::path::Path;
 /// The comment above a table `vendetta plugin` wrote.
 const MARK: &str = "# Installed by `vendetta plugin install`";
 
+/// A section of the config whose tables an install writes, one per name:
+/// `[plugins.NAME]` or `[workflows.NAME]`, and the comment above each.
+#[derive(Clone, Copy)]
+pub struct Section {
+    pub name: &'static str,
+    pub mark: &'static str,
+}
+
+pub const PLUGINS: Section = Section {
+    name: "plugins",
+    mark: MARK,
+};
+
 fn is_header(line: &str) -> bool {
     let trimmed = line.trim_start();
     trimmed.starts_with('[')
@@ -35,21 +48,21 @@ fn header_name(line: &str) -> Option<String> {
     )
 }
 
-fn ours(line: &str, name: &str) -> bool {
+fn ours(section: Section, line: &str, name: &str) -> bool {
     is_header(line)
         && header_name(line).is_some_and(|header| {
-            let table = format!("plugins.{name}");
+            let table = format!("{}.{name}", section.name);
             header == table || header.starts_with(&format!("{table}."))
         })
 }
 
-/// The config's tables, `plugins.NAME` taken out.
-fn without(table: &toml::Table, name: &str) -> toml::Table {
+/// The config's tables, `SECTION.NAME` taken out.
+fn without(section: Section, table: &toml::Table, name: &str) -> toml::Table {
     let mut table = table.clone();
-    if let Some(toml::Value::Table(plugins)) = table.get_mut("plugins") {
-        plugins.remove(name);
-        if plugins.is_empty() {
-            table.remove("plugins");
+    if let Some(toml::Value::Table(tables)) = table.get_mut(section.name) {
+        tables.remove(name);
+        if tables.is_empty() {
+            table.remove(section.name);
         }
     }
     table
@@ -57,17 +70,23 @@ fn without(table: &toml::Table, name: &str) -> toml::Table {
 
 /// `text` without `[plugins.NAME]` and its subtables, and the mark above it.
 pub fn remove_text(text: &str, name: &str) -> Result<String> {
+    remove_in(PLUGINS, text, name)
+}
+
+/// `text` without `[SECTION.NAME]` and its subtables, and the mark above it.
+pub fn remove_in(section: Section, text: &str, name: &str) -> Result<String> {
+    let s = section.name;
     let before: toml::Table = toml::from_str(text).context("Your config does not parse")?;
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
     let mut kept: Vec<&str> = Vec::new();
     let mut skipping = false;
     for line in lines {
         if is_header(line) {
-            skipping = ours(line, name);
+            skipping = ours(section, line, name);
             if skipping {
                 while kept
                     .last()
-                    .is_some_and(|last| last.trim().is_empty() || last.trim() == MARK)
+                    .is_some_and(|last| last.trim().is_empty() || last.trim() == section.mark)
                 {
                     kept.pop();
                 }
@@ -83,32 +102,34 @@ pub fn remove_text(text: &str, name: &str) -> Result<String> {
     }
     let parsed: toml::Table = toml::from_str(&after).context("The result does not parse")?;
     ensure!(
-        parsed == without(&before, name),
-        "[plugins.{name}] is written so that it can't be changed alone: edit it by hand"
+        parsed == without(section, &before, name),
+        "[{s}.{name}] is written so that it can't be changed alone: edit it by hand"
     );
     Ok(after)
 }
 
 /// `text` with `[plugins.NAME]` as `table`, at the end, in place of any.
 pub fn set_text(text: &str, name: &str, table: &toml::Table) -> Result<String> {
+    set_in(PLUGINS, text, name, table)
+}
+
+/// `text` with `[SECTION.NAME]` as `table`, at the end, in place of any.
+pub fn set_in(section: Section, text: &str, name: &str, table: &toml::Table) -> Result<String> {
+    let s = section.name;
     let before: toml::Table = if text.trim().is_empty() {
         toml::Table::new()
     } else {
         toml::from_str(text).context("Your config does not parse")?
     };
-    let mut after = if before
-        .get("plugins")
-        .and_then(|plugins| plugins.get(name))
-        .is_some()
-    {
-        remove_text(text, name)?
+    let mut after = if before.get(s).and_then(|tables| tables.get(name)).is_some() {
+        remove_in(section, text, name)?
     } else {
         text.to_owned()
     };
-    let mut plugins = toml::Table::new();
-    plugins.insert(name.to_owned(), toml::Value::Table(table.clone()));
+    let mut tables = toml::Table::new();
+    tables.insert(name.to_owned(), toml::Value::Table(table.clone()));
     let mut wrapper = toml::Table::new();
-    wrapper.insert("plugins".into(), toml::Value::Table(plugins));
+    wrapper.insert(s.into(), toml::Value::Table(tables));
     let written = toml::to_string(&wrapper)?;
     if !after.is_empty() && !after.ends_with('\n') {
         after.push('\n');
@@ -116,51 +137,67 @@ pub fn set_text(text: &str, name: &str, table: &toml::Table) -> Result<String> {
     if !after.trim().is_empty() {
         after.push('\n');
     }
-    after.push_str(MARK);
+    after.push_str(section.mark);
     after.push('\n');
-    after.push_str(written.trim_start_matches("[plugins]\n"));
+    after.push_str(written.trim_start_matches(&format!("[{s}]\n")));
     let parsed: toml::Table = toml::from_str(&after).context("The result does not parse")?;
-    let mut expected = without(&before, name);
+    let mut expected = without(section, &before, name);
     expected
-        .entry("plugins")
+        .entry(s)
         .or_insert_with(|| toml::Value::Table(toml::Table::new()))
         .as_table_mut()
-        .context("Your config's plugins is not a table")?
+        .with_context(|| format!("Your config's {s} is not a table"))?
         .insert(name.to_owned(), toml::Value::Table(table.clone()));
     ensure!(
         parsed == expected,
-        "[plugins.{name}] can't be written alone: edit your config by hand"
+        "[{s}.{name}] can't be written alone: edit your config by hand"
     );
     Ok(after)
 }
 
 /// `text` with `[plugins.NAME] enabled` set to `on`, every other line kept.
 pub fn enable_text(text: &str, name: &str, on: bool) -> Result<String> {
+    set_key_in(PLUGINS, text, name, "enabled", &on.to_string())
+}
+
+/// `text` with `[SECTION.NAME] KEY` set to `value` (TOML), every other line kept.
+pub fn set_key_in(
+    section: Section,
+    text: &str,
+    name: &str,
+    key: &str,
+    value: &str,
+) -> Result<String> {
+    let s = section.name;
+    let parsed_value: toml::Value = toml::from_str::<toml::Table>(&format!("v = {value}"))
+        .context("A value that does not parse")?
+        .remove("v")
+        .context("A value that does not parse")?;
     let before: toml::Table = toml::from_str(text).context("Your config does not parse")?;
     ensure!(
         before
-            .get("plugins")
-            .and_then(|plugins| plugins.get(name))
+            .get(s)
+            .and_then(|tables| tables.get(name))
             .is_some_and(toml::Value::is_table),
-        "Your config has no [plugins.{name}]"
+        "Your config has no [{s}.{name}]"
     );
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
     let start = lines
         .iter()
-        .position(|line| is_header(line) && header_name(line) == Some(format!("plugins.{name}")))
-        .with_context(|| format!("[plugins.{name}] is written inline: edit it by hand"))?;
+        .position(|line| is_header(line) && header_name(line) == Some(format!("{s}.{name}")))
+        .with_context(|| format!("[{s}.{name}] is written inline: edit it by hand"))?;
     let end = lines[start + 1..]
         .iter()
         .position(|line| is_header(line))
         .map_or(lines.len(), |at| start + 1 + at);
-    let line = format!("enabled = {on}\n");
+    let line = format!("{key} = {value}\n");
     let mut out: Vec<String> = lines.iter().map(|line| (*line).to_owned()).collect();
     if !out[start].ends_with('\n') {
         out[start].push('\n');
     }
     match (start + 1..end).find(|&at| {
-        let key = lines[at].trim_start();
-        key.strip_prefix("enabled")
+        let line = lines[at].trim_start();
+        line.strip_prefix(key)
             .is_some_and(|rest| rest.trim_start().starts_with('='))
     }) {
         Some(at) => out[at] = line,
@@ -170,21 +207,26 @@ pub fn enable_text(text: &str, name: &str, on: bool) -> Result<String> {
     let parsed: toml::Table = toml::from_str(&after).context("The result does not parse")?;
     let mut expected = before.clone();
     if let Some(table) = expected
-        .get_mut("plugins")
-        .and_then(|plugins| plugins.get_mut(name))
+        .get_mut(s)
+        .and_then(|tables| tables.get_mut(name))
         .and_then(toml::Value::as_table_mut)
     {
-        table.insert("enabled".into(), on.into());
+        table.insert(key.into(), parsed_value);
     }
     ensure!(
         parsed == expected,
-        "[plugins.{name}] can't be switched alone: edit your config by hand"
+        "[{s}.{name}] {key} can't be set alone: edit your config by hand"
     );
     Ok(after)
 }
 
 /// The owner's `[plugins.NAME]`, if any.
 pub fn table(path: &Path, name: &str) -> Result<Option<toml::Table>> {
+    table_in(PLUGINS, path, name)
+}
+
+/// The owner's `[SECTION.NAME]`, if any.
+pub fn table_in(section: Section, path: &Path, name: &str) -> Result<Option<toml::Table>> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -192,8 +234,8 @@ pub fn table(path: &Path, name: &str) -> Result<Option<toml::Table>> {
     };
     let table: toml::Table = toml::from_str(&text).context("Your config does not parse")?;
     Ok(table
-        .get("plugins")
-        .and_then(|plugins| plugins.get(name))
+        .get(section.name)
+        .and_then(|tables| tables.get(name))
         .and_then(toml::Value::as_table)
         .cloned())
 }

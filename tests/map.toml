@@ -1375,6 +1375,12 @@ paths = ["src/plugins/install/**", "src/control/server.rs", "src/control/methods
 before = ["itest"]
 
 [[test]]
+run = "python3 tests/workflows.py"
+note = "Workflows on an owned worker and a local repository: review, install, a live folder, stacking, team settings, the owner's text and params, scope, reload, update, and remove."
+paths = ["src/workflows/**", "src/control/methods/workflows.rs", "crates/protocol/src/rpc/workflows.rs", "src/plugins/install/{config,fetch,source,mod}.rs", "tests/workflows.py", "docs/dev/workflows.md", "docs/workflows.md"]
+before = ["itest"]
+
+[[test]]
 run = "python3 tests/plugin_commands.py"
 note = "vendetta NAME runs plugins' commands: stdin, arguments, exit code, help, clashes, and vendetta tui in an owned session."
 paths = ["crates/plugins/src/commands.rs", "crates/plugins/src/lib.rs", "crates/plugins/src/supervision.rs", "src/plugins.rs", "src/main.rs", "apps/tui/src/main.rs", "plugins/app/src/main.rs", "plugins/telegram/src/main.rs", "plugins/discord/src/main.rs", "crates/chat-router/src/plugin.rs", "docs/plugins.md"]

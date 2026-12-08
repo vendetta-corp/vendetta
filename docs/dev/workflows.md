@@ -1,43 +1,41 @@
 # Workflows
 
-Draft (phase 1): rules for `src/workflows/` once built. The design, its survey, and the
-open decisions: `docs/dev/plans/workflows.md`.
+Rules for `src/workflows/`, `src/control/methods/workflows.rs`, and
+`crates/protocol/src/rpc/workflows.rs`. The owner's guide: `docs/workflows.md`; the design
+and its decisions: `docs/dev/plans/workflows.md`; the methods: docs/protocol.md, "Workflows".
 
-A workflow is a repository folder holding `vendetta-workflow.toml`: instructions for the
-Master, managers, members, and plain agents, and team settings (default harness, model and
-effort per provider, `remind_after`, `max_members`, `sub_managers`). Installed like a
-plugin, it applies to every project or to chosen ones; several stack.
+## Files
 
-## Files (planned)
-
-- `src/plugins/install/fetch.rs`: a source fetched to staging and its commit, shared by
-  plugins and workflows.
-- `src/workflows/manifest.rs`: the manifest and its bounds. `store.rs`: installed
-  workflows (`<data>/workflows/NAME/COMMIT/`, `install.json`), local folders, the
-  `[workflows.NAME]` tables. `resolve.rs`: what applies to an agent, by scope and role, and
-  the effective settings with their origins. `page.rs`: Settings → Workflows. `cli.rs`:
-  `vendetta workflow`.
-- `workflows/ID/`: Vendetta's own workflows, `default` holding the manager instructions.
+- `src/plugins/install/fetch.rs`: a source cloned to staging and its commit, shared with
+  plugins; `config.rs`'s `*_in` edits take a `Section` (`[plugins.*]`, `[workflows.*]`).
+- `src/workflows/mod.rs`: `[workflows.NAME]` (`Configured`) and its checks.
+  `manifest.rs`: `vendetta-workflow.toml`, its files, bounds, params, named roles, digest.
+  `store.rs`: installs under `<data>/workflows/NAME/COMMIT12/` with `install.json`, local
+  folders, updates with their diff, fork, remove. `resolve.rs`: the workflows read per config
+  change (local folders again after 3 s), stacked for a project and roles, and the team
+  settings with origins. `cli.rs`: `vendetta workflow`.
+- `src/control/methods/workflows.rs`: the methods, `roles` of a listed agent, and
+  `check_create` (`max_members`, `sub_managers`) for `create_agent`.
+- Team settings reach `harnesses::team_choice` (a team's choice, then the workflows', then
+  `[harnesses.P] team`), `create_agent`'s default harness for an agent's create, and the
+  relay's reminders (`relay::remind_ms`, by the member's project).
 
 ## Behavior to preserve
 
-- Nothing from a repository applies before the owner saw that commit's text; an update
-  waits for the owner while the approved commit applies. Local folders are the owner's
-  and read live. Only the owner installs, updates, enables, scopes, edits, or removes.
-- A project file's workflows apply only once the project is trusted, each at the commit or
-  digest approved.
-- Text stacks in order (base, global, project file, owner's project-scoped), each under a
-  heading naming its workflow and commit, never merged. Settings take the last scope that
-  sets a key, then the owner's tables, a team's owner-set choices, and the create's own.
-- Composed instructions live in memory only: state keeps names, commits, and digests. A
-  launch file is in the runtime folder, 0600, removed when its agent exits; the launch
-  journal holds its digest, never its text.
+- Nothing from a repository applies before the owner saw that commit's text: install and
+  update name the commit and are refused (`changed`) when the source moved. Local folders are
+  the owner's and read live. Only the owner installs, updates, sets, or removes
+  (`require_owner_decision`); anyone may list, review, and read what applies.
+- Text stacks: every-project workflows, then project-scoped ones, by `order` then name, each
+  under a heading naming it and its commit, its own text then the owner's `add`, params
+  filled in; never merged. Several get a line to ask on conflicts.
+- Composed text lives in memory only; state keeps names, commits, and digests.
 - A harness's own subagents and teammates get no workflow text, as with the skill line.
-- Fetches run in threads of their own, never in a watched loop; `agent_instructions`
-  reads only what the worker holds.
+- Fetches run in a method's connection thread or a page job, never a watched loop;
+  `agent_instructions` and `team_settings` read only what the worker holds.
 
-## Validation (planned)
+## Validation
 
-`cargo nextest run -p vendetta workflows`, `python3 tests/workflows.py` (owned worker, a
-local repository: install, scope, stack, update, remove; fixture agents get their roles'
-text), and the harness tests of each channel changed.
+`cargo nextest run -p vendetta workflows team_choice relay plugins::install`, and
+`python3 tests/workflows.py` (owned worker, a local repository: review, install, a live
+folder, stacking, settings, the owner's text and params, scope, reload, update, remove).

@@ -4606,6 +4606,7 @@ mod resources;
 mod restart;
 mod schedules;
 mod teams;
+mod workflows;
 
 /// One worker method: its handler gets the method's name and arguments.
 type Method = (&'static str, fn(&mut Control, &str, Value) -> Result<Value>);
@@ -4627,6 +4628,7 @@ const METHODS: &[&[Method]] = &[
     resources::METHODS,
     schedules::METHODS,
     teams::METHODS,
+    workflows::METHODS,
 ];
 
 #[cfg(test)]

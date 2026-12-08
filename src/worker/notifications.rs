@@ -897,6 +897,9 @@ fn reload(
     }
     // Cheap, and read as each reminder is set or due.
     crate::agents::relay::configure(&new.config.teams);
+    if plan.sections.contains("workflows") {
+        crate::workflows::configure(&new.config.workflows);
+    }
     crate::agents::terminal::configure_plugins(&new.config.plugins);
     crate::claude_proxy::configure(&new.config.claude);
     if plan.launch {
