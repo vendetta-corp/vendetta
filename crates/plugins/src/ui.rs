@@ -12,7 +12,7 @@ use std::{
     sync::{Mutex, OnceLock, mpsc::Receiver},
     time::Duration,
 };
-use vendetta_kit::ui::{Page, Patch, VERSION};
+use vendetta_kit::ui::{self, Page, Patch, VERSION};
 use vendetta_protocol::rpc::ui::{ContributionList, PagePatches, PageRead};
 
 const MAX_CONTRIBUTIONS: usize = 16;
@@ -303,6 +303,84 @@ fn check_ask(ask: &Value) -> Result<()> {
             check_on(&choice["on"]).context("A choice's on")?;
         }
     }
+    // A field's prefill, bounded as what it sends; a kind added later is
+    // the apps' to skip.
+    for field in ask["fields"].as_array().into_iter().flatten() {
+        let value = &field["value"];
+        match field["kind"].as_str() {
+            Some("toggle") => ensure!(
+                value.is_null() || value.is_boolean(),
+                "A switch's value is true or false"
+            ),
+            None | Some("multiline") if !value.is_null() => {
+                let multiline = field["kind"] == "multiline";
+                ensure!(
+                    value
+                        .as_str()
+                        .is_some_and(|text| ui::field_text(text, multiline)),
+                    "A field's value: at most {} characters{}",
+                    if multiline {
+                        ui::MULTILINE_MAX
+                    } else {
+                        ui::FIELD_MAX
+                    },
+                    if multiline { "" } else { ", one line" }
+                );
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// The bytes of a node's `multiline` prefills, which its 16 KiB leaves out.
+fn multiline_values(node: &Value) -> usize {
+    std::iter::once(&node["ask"])
+        .chain(
+            node["actions"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|action| &action["ask"]),
+        )
+        .flat_map(|ask| ask["fields"].as_array().into_iter().flatten())
+        .filter(|field| field["kind"] == "multiline")
+        .filter_map(|field| field["value"].as_str())
+        .map(|text| serde_json::to_string(text).map_or(0, |json| json.len()))
+        .sum()
+}
+
+/// A call's `context.fields`: `{ID: text}`, each fitting its field as the
+/// node's `ask` declares it; the rest of the context at most 4 KiB.
+fn check_context(context: &Value, ask: &Value) -> Result<()> {
+    let mut rest = context.clone();
+    let fields = rest.as_object_mut().and_then(|rest| rest.remove("fields"));
+    ensure!(
+        rest.to_string().len() <= MAX_ARGS,
+        "ui_call context: at most 4 KiB"
+    );
+    let Some(fields) = fields else {
+        return Ok(());
+    };
+    let fields = fields
+        .as_object()
+        .context("ui_call context.fields is an object")?;
+    ensure!(fields.len() <= 4, "context.fields: at most 4");
+    let multiline = ui::multiline_fields(ask);
+    for (id, text) in fields {
+        let multiline = multiline.contains(id);
+        ensure!(
+            text.as_str()
+                .is_some_and(|text| ui::field_text(text, multiline)),
+            "context.fields.{id}: at most {} characters{}",
+            if multiline {
+                ui::MULTILINE_MAX
+            } else {
+                ui::FIELD_MAX
+            },
+            if multiline { "" } else { ", one line" }
+        );
+    }
     Ok(())
 }
 
@@ -426,7 +504,10 @@ fn page(params: &Value) -> Result<Page> {
             "Node {key} has no kind"
         );
         let length = serde_json::to_string(node)?.len();
-        ensure!(length <= MAX_NODE, "Node {key} is over 16 KiB");
+        ensure!(
+            length - multiline_values(node) <= MAX_NODE,
+            "Node {key} is over 16 KiB"
+        );
         size += length + key.len();
         for field in ["children", "footer", "trailing"] {
             for child in keys(node, field) {
@@ -865,10 +946,6 @@ pub fn begin(params: &Value, caller: Value) -> Result<(u64, String, Answer, Dura
         context @ Value::Object(_) => context.clone(),
         _ => bail!("ui_call context is an object"),
     };
-    ensure!(
-        context.to_string().len() <= MAX_ARGS,
-        "ui_call context: at most 4 KiB"
-    );
     let mut registry = registry().lock().unwrap();
     let published = registry
         .plugins
@@ -900,6 +977,7 @@ pub fn begin(params: &Value, caller: Value) -> Result<(u64, String, Answer, Dura
         Some(choice) => picked["ask"]["choices"][usize::try_from(choice)?]["on"].clone(),
         None => picked["on"].clone(),
     };
+    check_context(&context, &picked["ask"])?;
     let action = on["action"]
         .as_str()
         .with_context(|| format!("ui_unknown: {node} calls no action"))?
@@ -948,6 +1026,9 @@ pub fn worker_action(params: &Value) -> Result<(String, String, Value)> {
         Some(choice) => &picked["ask"]["choices"][usize::try_from(choice)?]["on"],
         None => &picked["on"],
     };
+    if !params["context"].is_null() {
+        check_context(&params["context"], &picked["ask"])?;
+    }
     let action = on["action"]
         .as_str()
         .with_context(|| format!("ui_unknown: {node} calls no action"))?;
@@ -1250,6 +1331,63 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn ask_fields_bound_their_prefill_and_what_a_call_sends() {
+        set_contributions(
+            905,
+            "p-five",
+            &json!([{"id": "conn", "slot": "connections", "label": "Notes",
+                "on": {"page": "notes"}}]),
+            &Value::Null,
+            &Value::Null,
+        )
+        .unwrap();
+        let long = "line\n".repeat(ui::MULTILINE_MAX / 5);
+        let page = |fields: Value| {
+            json!({"page": "notes", "root": "edit", "nodes": {"edit": {
+                "kind": "button", "label": "Edit",
+                "ask": {"text": "Notes", "fields": fields,
+                    "choices": [{"label": "Save", "on": {"action": "save"}}]}}}})
+        };
+        // A multiline prefill past the node's 16 KiB is its own to bound.
+        let fields = json!([{"id": "name", "label": "Name", "value": "ana"},
+            {"id": "notes", "label": "Notes", "kind": "multiline", "value": long}]);
+        set_page(905, "p-five", &page(fields)).unwrap();
+        for bad in [
+            json!([{"id": "name", "label": "Name", "value": "a\nb"}]),
+            json!([{"id": "name", "label": "Name", "value": "x".repeat(ui::FIELD_MAX + 1)}]),
+            json!([{"id": "n", "label": "N", "kind": "multiline",
+                "value": "x".repeat(ui::MULTILINE_MAX + 1)}]),
+            json!([{"id": "on", "label": "On", "kind": "toggle", "value": "yes"}]),
+        ] {
+            assert!(
+                set_page(905, "p-five", &page(bad.clone())).is_err(),
+                "{bad}"
+            );
+        }
+        let call = |fields: Value| {
+            begin(
+                &json!({"plugin": "p-five", "page": "notes", "node": "edit", "choice": 0,
+                    "context": {"fields": fields}}),
+                json!({"owner": true}),
+            )
+        };
+        let (sent, _, _, _) = call(json!({"name": "ana", "notes": long})).unwrap();
+        assert_eq!(
+            take(905, sent).unwrap()["context"]["fields"]["notes"],
+            json!(long)
+        );
+        abandon(sent);
+        for bad in [
+            json!({"name": "a\nb"}),
+            json!({"notes": "x".repeat(ui::MULTILINE_MAX + 1)}),
+            json!({"other": "a\nb"}),
+            json!({"notes": 1}),
+        ] {
+            assert!(call(bad.clone()).is_err(), "{bad}");
+        }
     }
 
     #[test]
