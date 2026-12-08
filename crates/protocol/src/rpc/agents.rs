@@ -84,6 +84,10 @@ pub struct LaunchChoices {
     /// `WORKER/SANDBOX` for its sandboxes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub places: Vec<String>,
+    /// Per project, the providers whose team model and effort there differ
+    /// from their `team`: the workflows that project reads set them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub project_teams: BTreeMap<String, BTreeMap<String, TeamChoice>>,
 }
 
 /// One provider a new agent can run.

@@ -619,7 +619,12 @@ fn launchable_ids() -> String {
 pub(crate) fn options() -> Result<vendetta_protocol::rpc::agents::LaunchChoices> {
     use vendetta_protocol::rpc::agents::{LaunchChoices, LaunchProvider, TeamChoice};
     let settings = settings();
-    // What every project's workflows set; a project's own are its creates'.
+    let choice =
+        |settings: &vendetta_protocol::rpc::workflows::Settings, provider: &str| TeamChoice {
+            model: settings.models.get(provider).map(|o| o.value.clone()),
+            effort: settings.efforts.get(provider).map(|o| o.value.clone()),
+        };
+    // What every project's workflows set; `project_teams` where one's differ.
     let team = crate::workflows::resolve::team_settings("");
     let providers: Vec<_> = registry::launchable()
         .filter_map(|registered| {
@@ -631,14 +636,26 @@ pub(crate) fn options() -> Result<vendetta_protocol::rpc::agents::LaunchChoices>
             Some(LaunchProvider {
                 provider: provider.to_string(),
                 models: harness.offered(provider),
-                team: TeamChoice {
-                    model: team.models.get(provider).map(|o| o.value.clone()),
-                    effort: team.efforts.get(provider).map(|o| o.value.clone()),
-                },
+                team: choice(&team, provider),
             })
         })
         .collect();
+    let project_teams = crate::workflows::resolve::scoped_projects()
+        .into_iter()
+        .filter_map(|project| {
+            let there = crate::workflows::resolve::team_settings(&project);
+            let differ: BTreeMap<String, TeamChoice> = providers
+                .iter()
+                .filter_map(|listed| {
+                    let choice = choice(&there, &listed.provider);
+                    (choice != listed.team).then(|| (listed.provider.clone(), choice))
+                })
+                .collect();
+            (!differ.is_empty()).then_some((project, differ))
+        })
+        .collect();
     Ok(LaunchChoices {
+        project_teams,
         default_provider: settings.default_provider()?.as_str().to_owned(),
         ephemeral_after_ms: crate::agents::auto_delete::ephemeral_after_ms(),
         providers,
