@@ -13,7 +13,7 @@ reach the app, and what each app frame type cost on the wire.
 Usage, after cargo build --profile itest --locked (or --release, naming target/release):
     python3 tests/server_bench.py [BINARY_DIR] [--agents N] [--history N] [--running N]
                                   [--managed N] [--seconds S] [--no-extra] [--keep]
-                                  [--prose] [--claude-records N] [--peer] [--scan-ms MS]
+                                  [--prose] [--claude-records N] [--claude-beat S] [--peer] [--scan-ms MS]
                                   [--strace THREAD] [--perf THREAD] [--processes N]
                                   [--lifecycle N] [--peer-polls HZ] [--listers HZ]
                                   [--connections N] [--runtimes N] [--dir PATH] [--router-trace MS]
@@ -22,8 +22,8 @@ more keep status bursts from phase-locking with the worker's scan grid.
 
 --prose writes transcripts of varied words, which compress as real replies do (the
 default repeats one phrase, which deflate erases). --claude-records N keeps N native
-Claude status records rewritten about 30 times a second with only their heartbeat
-changing, as Claude's helpers do. --peer adds a person (tests/people.py) linked to the
+Claude status records rewritten with only their heartbeat changing, every
+--claude-beat seconds (5, as Claude's helpers do; 0.25 as they did before). --peer adds a person (tests/people.py) linked to the
 bench's worker, so it serves a peer while the windows run. --scan-ms sets the worker's
 agent discovery cadence (VENDETTA_TEST_AGENT_SCAN_MS) to compare cadences. --strace
 THREAD counts the syscalls of the worker's threads so named over the idle window
@@ -270,8 +270,8 @@ def thread_cpu(pids, names):
     return total
 
 
-def churn_claude_records(state, count, stop):
-    """Native Claude records rewritten about 30 times a second, only their
+def churn_claude_records(state, count, beat, stop):
+    """Native Claude records rewritten every `beat` seconds, only their
     heartbeat changing, as Claude's helpers do between real transitions."""
     records = []
     for i in range(count):
@@ -286,7 +286,7 @@ def churn_claude_records(state, count, stop):
             temporary.write_text(json.dumps(record))
             temporary.chmod(0o600)
             temporary.replace(path)
-        stop.wait(1 / 30)
+        stop.wait(beat)
 
 
 def message(role, text, stop='stop'):
@@ -385,7 +385,9 @@ def main():
     parser.add_argument('--keep', action='store_true', help='keep the owned state directory')
     parser.add_argument('--prose', action='store_true', help='transcripts of varied prose, compressing as real ones do')
     parser.add_argument('--claude-records', type=int, default=0, metavar='N',
-                        help='N native Claude records rewritten ~30 times a second, heartbeat only')
+                        help='N native Claude records rewritten every --claude-beat seconds, heartbeat only')
+    parser.add_argument('--claude-beat', type=float, default=5.0, metavar='S',
+                        help="seconds between a Claude record's heartbeat-only rewrites")
     parser.add_argument('--blobs', action='store_true',
                         help="the app plugin's memory after 50 uploads, 20 pages and 20 voice clips")
     parser.add_argument('--peer', action='store_true', help='a person linked to the worker while the windows run')
@@ -761,7 +763,7 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop, 
             lister.call(method)
             calls[method] += 1
         threading.Thread(target=every, args=(args.listers, lists), daemon=True).start()
-    churn = threading.Thread(target=churn_claude_records, args=(state, args.claude_records, stop), daemon=True)
+    churn = threading.Thread(target=churn_claude_records, args=(state, args.claude_records, args.claude_beat, stop), daemon=True)
     if args.claude_records:
         churn.start()
     idle = Client(port)
