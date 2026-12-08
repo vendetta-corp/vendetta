@@ -4,6 +4,7 @@
 
 pub(crate) mod assigned;
 pub(crate) mod cli;
+pub(crate) mod launch;
 pub(crate) mod manifest;
 pub(crate) mod page;
 pub(crate) mod resolve;

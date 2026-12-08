@@ -563,6 +563,17 @@ pub(crate) fn name_arguments(provider: &str, name: &str) -> Result<Vec<String>> 
         .arguments)
 }
 
+/// The arguments that give `provider`'s new process the owner's workflows `text`.
+pub(crate) fn instructions_arguments(provider: &str, text: &str) -> Result<Vec<String>> {
+    Ok(harness_link::held(provider)?
+        .get()
+        .launch(&LaunchRequest {
+            instructions: Some(text.into()),
+            ..LaunchRequest::default()
+        })?
+        .arguments)
+}
+
 /// `choice` as a harness takes it.
 pub(crate) fn wire(choice: &Choice) -> vendetta_harness::wire::Choice {
     vendetta_harness::wire::Choice {

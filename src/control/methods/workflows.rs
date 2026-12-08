@@ -306,23 +306,14 @@ fn compose(
     Option<String>,
     vendetta_protocol::rpc::workflows::Effective,
 ) {
-    let mut roles = roles(control.master_project(), entry);
+    let roles = roles(control.master_project(), entry);
     let project = entry["project"].as_str().unwrap_or_default();
     let named = crate::workflows::assigned::of(
         entry["conversation_key"].as_str().unwrap_or_default(),
         entry["process_key"].as_str().unwrap_or_default(),
     )
     .filter(|_| roles != [Role::Master]);
-    if let Some(name) = &named
-        && let Some((_, role)) = resolve::named_role(project, name)
-    {
-        let base = role.base.unwrap_or(Role::Member);
-        if !roles.contains(&base) {
-            roles.retain(|role| *role != Role::Agent);
-            roles.push(base);
-            roles.sort_by_key(|role| Role::ALL.iter().position(|all| all == role));
-        }
-    }
+    let roles = crate::workflows::launch::with_base(project, roles, named.as_deref());
     let effective = resolve::effective(project, &roles, named.as_slice());
     (roles, named, effective)
 }
@@ -385,6 +376,11 @@ pub(crate) fn preamble(control: &mut Control, id: &str) -> Option<String> {
         return None;
     }
     let process = entry["process_key"].as_str().unwrap_or(id).to_owned();
+    let conversation = entry["conversation_key"].as_str().unwrap_or_default();
+    // Its launch carried them.
+    if crate::workflows::launch::has(&[&process, conversation], &effective.digest) {
+        return None;
+    }
     let mut sent = SENT.lock().unwrap_or_else(|poison| poison.into_inner());
     if sent
         .iter()
