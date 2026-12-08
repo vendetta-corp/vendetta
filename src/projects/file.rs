@@ -2213,7 +2213,10 @@ prompt = "Deps"
             ("workflows = [\"a\", \"a\"]", "named twice"),
             ("workflows = \"a\"", "invalid type"),
         ] {
-            let error = format!("{:#}", check(&folder, bad, None, Some("shop")).unwrap_err());
+            let error = check(&folder, bad, None, Some("shop"))
+                .err()
+                .map(|error| format!("{error:#}"))
+                .unwrap_or_default();
             assert!(error.contains(why), "{bad}: {error}");
         }
         let many = (0..17)
