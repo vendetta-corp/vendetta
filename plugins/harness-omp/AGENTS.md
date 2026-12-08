@@ -68,6 +68,11 @@ These rules are the owner's: change them only when asked, and add new ones here,
   Prompts wait while it is open.
 - A refused login (401, expired or revoked token, `/login`; never a usage limit) at a turn's
   end is `auth_failed` while omp sits idle, until its next turn starts.
+- A deploy that rewrites the extension: `inspect` reports `replaced` (its file's digest
+  differs from the one loaded, and the editor is empty), and the worker
+  (`src/agents/restarts.rs`) restarts the agent once idle a minute with no question open,
+  once per process (`tests/omp_reload.py`). omp cannot restart itself: the worker refuses
+  input from inside an agent's own terminal, and extensions get no restart call.
 - A model or effort change goes natively (`choice`: `ctx.models.resolve`, `setModel`,
   `setThinkingLevel`), even mid-turn and outside tmux; refused while a question or approval is open.
 - A name given at launch is `--vendetta-name=NAME`, one token, which the extension registers

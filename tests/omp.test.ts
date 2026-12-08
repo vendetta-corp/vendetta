@@ -6,7 +6,7 @@ import { createConnection } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import type { AskToolInput, ExtensionAPI, ExtensionContext, ToolDefinition } from "@oh-my-pi/pi-coding-agent";
 import { createInteractiveBridge, kernel, type Identity, type Question, type Request } from "../crates/harness/integrations/interactive";
-import extension, { launchName, offeredModels, claudeModelsPath, claudeOrigin, claudePlaceholder, claudeUsageAccount, claudeUsagePath, sharedClaudeLogin, workflowReader } from "../plugins/harness-omp/integrations/omp";
+import extension, { integrationReplaced, launchName, offeredModels, sourceDigest, claudeModelsPath, claudeOrigin, claudePlaceholder, claudeUsageAccount, claudeUsagePath, sharedClaudeLogin, workflowReader } from "../plugins/harness-omp/integrations/omp";
 import { createServer } from "node:net";
 
 test.each([true, false])("omp tracks root lifecycle without child interference (hasUI=%s)", async (hasUI) => {
@@ -1489,5 +1489,30 @@ test("omp offers its session's models to Vendetta's picker", async () => {
     await f.switchSession("listed");
     expect(JSON.parse(readFileSync(join(f.dir, "vendetta", "omp-models.json"), "utf8")))
       .toEqual([{ id: "openai/fixture", name: "Fixture" }]);
+  } finally { await f.close(); global[ownerKey] = owner; }
+});
+
+test("omp says a deploy replaced its extension only when nothing is typed", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "vendetta-omp-replaced-"));
+  try {
+    const file = join(dir, "vendetta.ts");
+    writeFileSync(file, "loaded");
+    const loaded = sourceDigest(file);
+    expect(integrationReplaced(file, loaded, "")).toBe(false);
+    writeFileSync(file, "deployed");
+    expect(integrationReplaced(file, loaded, "")).toBe(true);
+    expect(integrationReplaced(file, loaded, "half typed")).toBe(false);
+    expect(integrationReplaced(file, loaded, undefined)).toBe(false);
+    expect(integrationReplaced(file, "", "")).toBe(false);
+    rmSync(file);
+    expect(integrationReplaced(file, loaded, "")).toBe(false);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+  const ownerKey = Symbol.for("vendetta.omp.observer");
+  const global = globalThis as Record<symbol, unknown>;
+  const owner = global[ownerKey];
+  delete global[ownerKey];
+  const f = await interactiveFixture();
+  try {
+    expect((await f.request({ op: "inspect" })) as Record<string, unknown>).not.toHaveProperty("replaced");
   } finally { await f.close(); global[ownerKey] = owner; }
 });
