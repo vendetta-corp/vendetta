@@ -283,6 +283,9 @@ struct Reconciler {
     /// The last pass started an agent.
     started: bool,
     born: Instant,
+    /// Each folder's repository's default branch, as last read with the
+    /// files: each pass asks twice for every trusted root.
+    refs: std::cell::RefCell<HashMap<String, Option<crate::projects::branch::DefaultRef>>>,
 }
 
 impl Reconciler {
@@ -310,6 +313,7 @@ impl Reconciler {
             first: true,
             woken: false,
             started: false,
+            refs: Default::default(),
             born: Instant::now(),
         }
     }
@@ -410,6 +414,7 @@ impl Reconciler {
         let read = due || trust_changed || new_roots;
         if read {
             self.read_at = Some(now);
+            self.refs.get_mut().clear();
             self.read_files();
         }
         // A trusted project's default branch moving, by a fetch or a push.
@@ -418,11 +423,10 @@ impl Reconciler {
             .iter()
             .filter(|root| trust.trusts(root))
             .filter_map(|root| {
-                let repository = crate::projects::identity::root(&file::repository_of(root))?;
-                let at = crate::projects::branch::default_ref(&repository.common)?;
+                let at = self.default_ref(root)?;
                 Some(match &at.remote {
-                    Some(remote) => repository.common.join("refs/remotes").join(remote),
-                    None => repository.common.join("refs/heads"),
+                    Some(remote) => at.common.join("refs/remotes").join(remote),
+                    None => at.common.join("refs/heads"),
                 })
             })
             .collect();
@@ -746,8 +750,10 @@ impl Reconciler {
         heartbeat: &vendetta_protocol::Heartbeat,
     ) -> Result<()> {
         let live = self.everyone();
-        let store = file::store()?;
+        let store = file::current().map_err(anyhow::Error::msg)?;
         let now = Instant::now();
+        // Whether this worker runs each folder's project's file, asked once a pass.
+        let mut runs_here: HashMap<String, bool> = HashMap::new();
         while self
             .starts
             .front()
@@ -774,9 +780,10 @@ impl Reconciler {
                 continue;
             }
             // Another worker runs its project's file now.
-            if file::project_key(&declared.folder)
-                .is_some_and(|id| !crate::projects::registry::store().runs_declared(&id))
-            {
+            if !*runs_here.entry(declared.folder.clone()).or_insert_with(|| {
+                file::project_key(&declared.folder)
+                    .is_none_or(|id| crate::projects::registry::store().runs_declared(&id))
+            }) {
                 continue;
             }
             // The file's agent, else (the file gone or invalid, as after a
@@ -2010,8 +2017,20 @@ impl Reconciler {
             .map(|(name, up)| (name.to_owned(), up))
     }
 
+    /// Where `folder`'s repository's default branch is, read again with the files.
+    fn default_ref(&self, folder: &str) -> Option<crate::projects::branch::DefaultRef> {
+        self.refs
+            .borrow_mut()
+            .entry(folder.to_owned())
+            .or_insert_with(|| {
+                let repository = crate::projects::identity::root(&file::repository_of(folder))?;
+                crate::projects::branch::default_ref(&repository.common)
+            })
+            .clone()
+    }
+
     fn publish(&self, trust: &file::Trust) {
-        let store = file::store().unwrap_or_default();
+        let store = file::current().unwrap_or_default();
         let live = self.everyone();
         let mut files = Vec::new();
         for (folder, seen) in &self.files {
@@ -2139,8 +2158,8 @@ impl Reconciler {
                     old.conversation_key.clone(),
                 ));
             }
-            let branch = crate::projects::identity::root(&file::repository_of(folder))
-                .and_then(|root| crate::projects::branch::default_ref(&root.common))
+            let branch = self
+                .default_ref(folder)
                 .map(|at| match at.remote {
                     Some(remote) => format!("{remote}/{}", at.branch),
                     None => at.branch,
