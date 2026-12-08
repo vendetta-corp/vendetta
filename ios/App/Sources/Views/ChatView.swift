@@ -60,6 +60,13 @@ struct ChatView: View {
     /// A new list for the chat, after its lazy stack left the screen blank (`PullTracker.rebuild`).
     @State private var listGeneration = 0
 
+    /// Whether a new newest message takes the chat to its end: while it follows, or one
+    /// this device just sent. Owner messages from elsewhere (another device, a relay,
+    /// an agent's send to the Master) leave a scrolled-up reader where they are.
+    static func follows(_ newest: Message?, following: Bool) -> Bool {
+        following || newest?.id.hasPrefix("local-") == true
+    }
+
     /// Where the rows always laid out start among `rows`: the first sent at or after `from`.
     static func eagerStart(_ rows: [ChatRow], from: Int64?) -> Int {
         guard let from else { return 0 }
@@ -251,7 +258,7 @@ struct ChatView: View {
                     }
                 }
                 // On the stack, which stays laid out wherever the reader scrolls.
-                .background(ScrollViewProbe { puller.attach($0) })
+                .background(ScrollViewProbe(found: { puller.attach($0) }, shown: { puller.covered = !$0 }))
                 .scrollTargetLayout()
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
@@ -325,7 +332,7 @@ struct ChatView: View {
                 if previous == nil || messages.last?.isHistory == true {
                     // History fills in at once, already at the end, rather than scrolling past.
                     if wasAtBottom { settle(proxy) }
-                } else if wasAtBottom || messages.last?.from == .owner {
+                } else if Self.follows(messages.last, following: wasAtBottom) {
                     follow(proxy)
                 }
                 if model.isViewing(topic) { model.markRead(topic) }
@@ -1482,6 +1489,12 @@ final class PullTracker {
     @ObservationIgnored var reveal: ((String?) -> Void)?
     /// The chat has rows to show; an empty one shows its placeholder instead.
     @ObservationIgnored var holdsRows = false
+    /// Something full screen covers the chat, as a photo opened from one of its rows:
+    /// UIKit takes the chat out of its window and SwiftUI says its rows left, which
+    /// they did not. Nothing is checked or moved meanwhile.
+    @ObservationIgnored var covered = false {
+        didSet { if oldValue && !covered { settled() } }
+    }
     /// Blank checks in a row that moved the chat, which stop after a few
     /// until it shows rows again, so a chat that stays blank is not moved forever.
     @ObservationIgnored private var revealing = 0
@@ -1556,7 +1569,9 @@ final class PullTracker {
     /// now, and the row the reader reads kept in place.
     private func takeIn() {
         takingIn = false
-        let changes = reportedRows, added = reportedAdded, resized = reportedSize
+        // Covered, rows only seem to leave: those already reported stay where they were.
+        let changes = covered ? reportedRows.filter { $0.value != nil } : reportedRows
+        let added = reportedAdded, resized = reportedSize
         reportedRows = [:]
         reportedAdded = 0
         reportedSize = false
@@ -1626,6 +1641,7 @@ final class PullTracker {
 
     /// A row no longer laid out; if it was the anchor, the next top row is.
     func removed(_ id: String) {
+        guard !covered else { return }
         reportedRows[id] = .some(nil)
         reported()
     }
@@ -1636,8 +1652,8 @@ final class PullTracker {
             anchor = nil
             return
         }
-        let top = scroll.contentOffset.y + scroll.adjustedContentInset.top
-        let first = rows.filter { $0.value.maxY > top && $0.value.height > 0 }.min { $0.value.minY < $1.value.minY }
+        // Only a row that shows: one laid out below the screen is not what the reader reads.
+        let first = rows.filter { Self.shows($0.value, scroll) }.min { $0.value.minY < $1.value.minY }
         anchor = first.map { ($0.key, $0.value.minY - scroll.contentOffset.y) }
     }
 
@@ -1735,6 +1751,13 @@ final class PullTracker {
         return true
     }
 
+    /// Part of the row, laid out, is on screen.
+    private static func shows(_ frame: CGRect?, _ scroll: UIScrollView) -> Bool {
+        guard let frame, frame.height > 0 else { return false }
+        return frame.maxY > scroll.contentOffset.y + scroll.adjustedContentInset.top
+            && frame.minY < scroll.contentOffset.y + scroll.bounds.height - scroll.adjustedContentInset.bottom
+    }
+
     /// The anchor row is not laid out, or still where it was on screen: what
     /// grew above has not moved it yet.
     private static func unmoved(_ anchor: (id: String, offset: CGFloat), _ frame: CGRect?, _ scroll: UIScrollView) -> Bool {
@@ -1811,7 +1834,7 @@ final class PullTracker {
     /// SwiftUI's lazy stack laid them out around an offset it was not told of,
     /// such as one set while it laid out the content, and leaves the rest blank.
     func blank() -> Bool {
-        guard let scroll = scrollView, !scroll.isDragging, !scroll.isDecelerating, holdsRows else { return false }
+        guard let scroll = scrollView, !covered, !scroll.isDragging, !scroll.isDecelerating, holdsRows else { return false }
         if let animating, Date.now < animating.until { return false }
         // The stack laid out no row at all, as around an offset past the content
         // when the chat shrank under it (a new turn folding the last one's responses).
@@ -1842,6 +1865,18 @@ final class PullTracker {
             rebuilds = 0
             return
         }
+        // Scrolled up, the place is the reader's whatever the check finds: never the end and
+        // never a new list, which would also close a photo opened from one of its rows. Only
+        // the row they read, no longer laid out, is shown again. A chat with no row laid out,
+        // or scrolled past its end, shows its end as before.
+        if !following, let scroll = scrollView, !rows.isEmpty, scroll.contentOffset.y <= Self.end(of: scroll) + 1 {
+            guard revealing < 3, let id = anchor?.id, !Self.shows(rows[id], scroll) else { return }
+            revealing += 1
+            release()
+            reveal?(id)
+            recheck()
+            return
+        }
         // Checked again until it shows rows, a reveal or rebuild moving it or not.
         defer { if revealing < 3 || rebuilds < Self.rebuildsMost { recheck() } }
         // Still blank after a reveal: a new list, which opens at the end.
@@ -1859,11 +1894,6 @@ final class PullTracker {
         }
         guard revealing < 3 else { return }
         revealing += 1
-        if !following, let id = anchor?.id {
-            release()
-            reveal?(id)
-            return
-        }
         anchor = nil
         following = true
         settlingUntil = max(settlingUntil, .now.addingTimeInterval(0.5))
@@ -2137,15 +2167,22 @@ extension View {
 /// Finds, from inside a ScrollView's content, the UIKit scroll view it draws with.
 struct ScrollViewProbe: UIViewRepresentable {
     var found: (UIScrollView) -> Void
+    /// Whether it is in a window: a full-screen cover takes it out.
+    var shown: (Bool) -> Void = { _ in }
 
-    func makeUIView(context: Context) -> Probe { Probe(found: found) }
-    func updateUIView(_ view: Probe, context: Context) { view.found = found }
+    func makeUIView(context: Context) -> Probe { Probe(found: found, shown: shown) }
+    func updateUIView(_ view: Probe, context: Context) {
+        view.found = found
+        view.shown = shown
+    }
 
     final class Probe: UIView {
         var found: (UIScrollView) -> Void
+        var shown: (Bool) -> Void
 
-        init(found: @escaping (UIScrollView) -> Void) {
+        init(found: @escaping (UIScrollView) -> Void, shown: @escaping (Bool) -> Void) {
             self.found = found
+            self.shown = shown
             super.init(frame: .zero)
             isUserInteractionEnabled = false
         }
@@ -2154,6 +2191,7 @@ struct ScrollViewProbe: UIViewRepresentable {
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
+            shown(window != nil)
             guard window != nil else { return }
             var view = superview
             while let current = view {

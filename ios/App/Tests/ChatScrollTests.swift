@@ -925,4 +925,64 @@ final class ChatScrollTests: XCTestCase {
         XCTAssertEqual(chat.scroll.contentOffset.y, offset, accuracy: 0.5)
         XCTAssertFalse(chat.tracker.following)
     }
+
+    /// Scrolled up in a busy chat, rows that show are missing from the tracker's books, as
+    /// rows a lazy stack laid out again without reporting: a check at rest never takes the
+    /// reader to the end, never builds a new list (which closes a photo opened from a row),
+    /// and leaves what shows where it is.
+    func testScrolledUpABlankCheckNeverMovesTheReader() {
+        let chat = LazyChat(rows: 300)
+        var rebuilt = 0
+        chat.tracker.rebuild = { rebuilt += 1 }
+        chat.drag(up: 5000) { _, _, _ in }
+        XCTAssertFalse(chat.tracker.following)
+        let offset = chat.scroll.contentOffset.y
+        let top = offset + chat.scroll.adjustedContentInset.top
+        let bottom = offset + chat.scroll.bounds.height
+        // The rows that show leave the books; the stand-in stack still has them laid out.
+        for (id, frame) in chat.reported where frame.maxY > top && frame.minY < bottom { chat.tracker.removed(id) }
+        XCTAssertTrue(chat.tracker.blank(), "the check sees a gap")
+        for _ in 0..<6 { chat.rest() }
+        XCTAssertEqual(chat.scroll.contentOffset.y, offset, accuracy: 0.5)
+        XCTAssertFalse(chat.tracker.following)
+        XCTAssertEqual(rebuilt, 0)
+    }
+
+    /// A photo opened from a row covers the chat full screen: UIKit takes the chat out of
+    /// its window and SwiftUI says every row left. Nothing moves or is rebuilt under the
+    /// viewer, scrolled up or following, and once it closes the chat is where it was.
+    func testAFullScreenPhotoLeavesTheChatAsItWas() {
+        for scrolledUp in [true, false] {
+            let chat = LazyChat(rows: 300)
+            var rebuilt = 0
+            chat.tracker.rebuild = { rebuilt += 1 }
+            if scrolledUp { chat.drag(up: 5000) { _, _, _ in } }
+            let offset = chat.scroll.contentOffset.y
+            chat.tracker.covered = true
+            // Laid out where they were, they report no new place when they show again.
+            for id in chat.reported.keys { chat.tracker.removed(id) }
+            for _ in 0..<6 { chat.rest() }
+            XCTAssertEqual(chat.scroll.contentOffset.y, offset, accuracy: 0.5, "scrolled up \(scrolledUp)")
+            XCTAssertEqual(rebuilt, 0, "scrolled up \(scrolledUp)")
+            chat.tracker.covered = false
+            XCTAssertFalse(chat.tracker.blank(), "scrolled up \(scrolledUp)")
+            for _ in 0..<6 { chat.rest() }
+            XCTAssertEqual(chat.scroll.contentOffset.y, offset, accuracy: 0.5, "scrolled up \(scrolledUp)")
+            XCTAssertEqual(chat.tracker.following, !scrolledUp)
+            XCTAssertEqual(rebuilt, 0, "scrolled up \(scrolledUp)")
+        }
+    }
+
+    /// A new newest message takes the chat to its end only while it follows, or when this
+    /// device sent it; owner messages from elsewhere, as a busy Master chat gets, do not.
+    func testOnlyThisDevicesSendTakesAScrolledUpChatToItsEnd() {
+        let sent = Message(id: "local-c1", topic: "t", from: .owner, ts: 1, text: "hi")
+        let relayed = Message(id: "41", topic: "t", from: .owner, ts: 2, text: "from a teammate")
+        let reply = Message(id: "42", topic: "t", from: .agent, ts: 3, text: "on it")
+        XCTAssertTrue(ChatView.follows(sent, following: false))
+        XCTAssertFalse(ChatView.follows(relayed, following: false))
+        XCTAssertFalse(ChatView.follows(reply, following: false))
+        XCTAssertTrue(ChatView.follows(relayed, following: true))
+        XCTAssertTrue(ChatView.follows(reply, following: true))
+    }
 }

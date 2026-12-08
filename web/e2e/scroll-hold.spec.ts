@@ -72,6 +72,8 @@ test("scrolled up, new messages, Activity edits, Progress cards and updates, and
     () => live({ message: { topic: "t4", text: "Progress 1/3 · ✓ Fix the retry race", format: "progress_update", progress_update: { plan: "p-hold", done: 1, total: 3, changes: [{ kind: "done", item: item("1", "Fix the retry race", "done") }] } } }),
     () => expect(chat.getByRole("group", { name: "Progress update" }).last()).toBeAttached(),
   );
+  // As a busy Master chat gets them: the owner's from another device, a relay, an agent's send.
+  await holds(page, "an owner message from elsewhere", anchor, () => live({ message: { topic: "t4", from: "owner", text: "A note from another device." } }), attached("A note from another device."));
   for (let i = 0; i < 5; i++) await holds(page, `burst ${i}`, anchor, () => live({ message: { topic: "t4", text: `Burst reply ${i}.` } }), attached(`Burst reply ${i}.`));
   // A message above what shows grows by several lines.
   const above = await scroller.evaluate((el) => {
@@ -100,4 +102,14 @@ test("at the end, the chat follows what arrives", async ({ page }) => {
   await live({ message: { topic: "t4", text: "Progress 0/3", format: "progress_card", progress: plan } });
   await expect(chat.getByText("Ship it")).toBeVisible();
   await expect.poll(atEnd).toBeLessThan(2);
+});
+
+test("an open photo stays open as messages arrive, the owner's from elsewhere too", async ({ page }) => {
+  await open(page, "#/topic/t5");
+  await page.locator(".tile").first().click();
+  const viewer = page.getByRole("dialog", { name: "Photos and videos" });
+  await expect(viewer).toBeVisible();
+  for (let i = 0; i < 4; i++) await live({ message: { topic: "t5", from: i % 2 ? "agent" : "owner", text: `Arrival ${i}.` } });
+  await expect(page.getByRole("main", { name: "Product photos" }).getByText("Arrival 3.")).toBeAttached();
+  await expect(viewer).toBeVisible();
 });
