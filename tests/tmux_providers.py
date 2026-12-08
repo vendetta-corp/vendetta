@@ -79,8 +79,13 @@ while True:
             return {agent['provider']: agent for pane in snapshot() for agent in pane['agents']}
 
         wait_for(lambda: set(agents()) == set(providers), 'native provider detection failed')
-        assert all(agent['state'] == 'unknown' and agent['source'] == 'process' for agent in agents().values())
-        print('PASS native Claude/OpenCode/Antigravity detection without guessed activity')
+        listed = agents()
+        assert all(agent['source'] == 'process' for agent in listed.values()), listed
+        # agy runs its first hook with its first prompt: until then it waits for one.
+        assert all(agent['state'] == ('idle' if provider == 'agy' else 'unknown')
+                   for provider, agent in listed.items()), listed
+        assert listed['agy']['detail'] == 'Ready for a prompt', listed['agy']
+        print('PASS native Claude/OpenCode/Antigravity detection without guessed activity; agy waits for its first prompt')
         elsewhere = [str(BINARY), '--socket', str(temp / 'other-server'), '--config', str(config), 'snapshot']
         assert json.loads(subprocess.check_output(elsewhere, env=ENV, text=True, timeout=5)) == [], \
             'A process naming another tmux server reached this one'
@@ -98,9 +103,9 @@ while True:
             scratch.replace(path)
 
         record('agy', 'approval', claimed='omp')
-        assert agents()['agy']['state'] == 'unknown', 'cross-provider status leaked'
+        assert agents()['agy']['state'] == 'idle', 'cross-provider status leaked'
         record('agy', 'approval', stale=True)
-        assert agents()['agy']['state'] == 'unknown', 'reused PID accepted'
+        assert agents()['agy']['state'] == 'idle', 'reused PID accepted'
         record('agy', 'approval')
         # Claude status comes only from its native helper, never classic hook records.
         record('claude', 'approval')
