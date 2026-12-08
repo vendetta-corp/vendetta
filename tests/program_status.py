@@ -163,9 +163,19 @@ with tempfile.TemporaryDirectory(prefix='vt-ps-', dir='/tmp') as temporary:
             assert not any(listed['provider'] == 'program'
                            for listed in control.call('list_agents')['agents']), 'the owned pane was read'
             print("PASS a pane the owner pipes keeps its own pipe")
+
+            # The server pipes a new pane itself, from the host's hooks: well
+            # before the host would list the panes again on its own.
+            split = tmux('split-window', '-d', '-P', '-F', '#{pane_id}', '-t', shell,
+                         'bash', '--norc', '--noprofile')
+            wait_for(lambda: piped(split), 'the hooks did not pipe a new pane', timeout=5)
+            tmux('kill-pane', '-t', split)
+            print('PASS a new pane is piped as the server makes it')
             control.close()
         wait_for(lambda: not piped(shell), 'the host left its pipe open after it ended')
+        assert not [line for line in tmux('show-hooks', '-g').splitlines() if '[112]' in line], \
+            "the host's hooks stayed after it ended"
         assert piped(owned), "the owner's pipe closed with the host"
-        print("PASS the host's pipes close with it")
+        print("PASS the host's pipes and hooks close with it")
     finally:
         subprocess.run(['tmux', '-L', SERVER, 'kill-server'], env=ENV, capture_output=True, timeout=5)
