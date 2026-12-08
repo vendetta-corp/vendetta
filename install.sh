@@ -850,6 +850,11 @@ main() {
     else
         unset VENDETTA_REVISION VENDETTA_IMAGE_SOURCES
     fi
+    # The checkout's hooks refuse commits and pushes with secrets or private text
+    # (docs/dev/dev-hooks.md); a hooks path already set is kept.
+    if [[ -n "$head" && -z "$(git config core.hooksPath 2>/dev/null)" ]]; then
+        git config core.hooksPath .githooks || true
+    fi
     local kind name package packages=() names=() data=() skipped_groups=()
     while read -r kind name package; do
         case "$kind" in
