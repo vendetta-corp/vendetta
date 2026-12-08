@@ -1860,6 +1860,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             let ran = [args["model"].string, args["effort"].string].compactMap { $0 }
             let named = ran.isEmpty ? "New agent" : "New agent (\(ran.joined(separator: ", ")))"
             if !manager && !members.isEmpty { return refuse("Only a manager starts with a team") }
+            if let lead = args["in_team"].string, Self.teams[lead] == nil { return refuse("A chosen chat has no agent conversation") }
             // A received shared project's group, for a Collaborator of its share.
             let group = args["group"].string ?? groups[project] ?? Self.newGroups[project] ?? "g-\(project)"
             let shared = args["group"].string != nil
@@ -1877,6 +1878,11 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 Self.teams[id] = []
                 for member in members { Self.link(id, member) }
                 if case .object(let choices) = args["team"] { Self.teamChoices[id] = choices }
+            }
+            // In a manager's team from its first frame, muted, as the worker places it.
+            if let lead = args["in_team"].string {
+                Self.link(lead, id)
+                Self.muted.insert(id)
             }
             // As the server: the chat and its first message, then the answer, then the start.
             beginStart(id, manager: manager, args: args)
