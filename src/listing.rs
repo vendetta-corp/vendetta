@@ -8,7 +8,8 @@
 //! Since every record is replaced by a rename, a directory whose own inode,
 //! modification and change times are as they were holds the same files with
 //! the same metadata: [`list_reusing`] then answers from its last listing
-//! instead of statting every file again.
+//! instead of statting every file again, for up to [`REUSE`], so a file a
+//! writer changed in place is seen soon all the same.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -16,7 +17,7 @@ use std::{
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::{LazyLock, Mutex},
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 /// Each directory's files as its last listing returned them.
@@ -28,6 +29,9 @@ static SEEN: LazyLock<Mutex<HashMap<PathBuf, HashSet<PathBuf>>>> =
 /// tick as the listing could keep them.
 const QUIET: Duration = Duration::from_millis(50);
 
+/// The longest a listing is reused.
+const REUSE: Duration = Duration::from_secs(2);
+
 /// A directory's identity and times, which any rename, creation, or removal
 /// in it changes.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -38,12 +42,12 @@ struct Stamp {
 }
 
 /// Each directory's last listing that may be reused, by the caller's name.
-type Reused = HashMap<(PathBuf, &'static str), (Stamp, Vec<(PathBuf, fs::Metadata)>)>;
+type Reused = HashMap<(PathBuf, &'static str), (Stamp, Instant, Vec<(PathBuf, fs::Metadata)>)>;
 static REUSED: LazyLock<Mutex<Reused>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// As [`list`], for a directory whose files are only ever replaced by a
 /// rename: while the directory itself is unchanged, the last listing this
-/// `site` made of it, without statting each file again.
+/// `site` made of it within [`REUSE`], without statting each file again.
 pub fn list_reusing(
     dir: &Path,
     site: &'static str,
@@ -56,11 +60,12 @@ pub fn list_reusing(
         changed: (metadata.ctime(), metadata.ctime_nsec()),
     };
     let key = (dir.to_owned(), site);
-    if let Some((at, files)) = REUSED
+    if let Some((at, listed, files)) = REUSED
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .get(&key)
         && *at == stamp
+        && listed.elapsed() < REUSE
     {
         return Some(files.clone());
     }
@@ -74,7 +79,7 @@ pub fn list_reusing(
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     if quiet {
-        reused.insert(key, (stamp, files.clone()));
+        reused.insert(key, (stamp, Instant::now(), files.clone()));
     } else {
         reused.remove(&key);
     }
@@ -166,6 +171,7 @@ mod tests {
         fs::write(dir.path().join("a.tmp"), b"{\"renamed\": 22}").unwrap();
         fs::rename(dir.path().join("a.tmp"), dir.path().join("a.json")).unwrap();
         let renamed = list_reusing(dir.path(), "test", json).unwrap();
+        // (The in-place change would show past REUSE as well.)
         assert_eq!(renamed[0].1.len(), 15);
         // Listed within the coarse clock's reach of a change, it is not kept.
         fs::write(dir.path().join("b.json"), b"{}").unwrap();
