@@ -57,6 +57,7 @@ Every command of the `vendetta` binary. This page is written from `vendetta 0.1.
 | [`vendetta update`](#vendetta-update) | Install a release, or return to what the last one replaced |
 | [`vendetta api`](#vendetta-api) | The control socket's and app protocol's machine-readable schemas |
 | [`vendetta plugin`](#vendetta-plugin) | Plugins from a Git repository: install, list, update, remove, turn on or off, and search the public index |
+| [`vendetta workflow`](#vendetta-workflow) | Workflows: instructions for the Master, managers, members, and agents, and team settings, from a repository; install, scope, and edit them |
 | [`vendetta app`](#vendetta-app) | Pair and manage app devices (pair, devices, revoke) and inspect the app's recovery |
 | [`vendetta apps`](#vendetta-apps) | Apps: ready-made pages from the marketplace, used by your chat |
 | [`vendetta claude-proxy`](#vendetta-claude-proxy) | The Claude proxy: the admin's Claude login for sandboxes and instances (status) |
@@ -2736,6 +2737,257 @@ Arguments:
 Options:
       --tag <TAG>        
       --json             
+```
+
+## `vendetta workflow`
+
+Workflows: instructions for the Master, managers, members, and agents, and team settings, from a repository; install, scope, and edit them
+
+```text
+vendetta workflow [OPTIONS] <COMMAND>
+```
+
+### `vendetta workflow list`
+
+Workflows in your config: name, scope, version, source and commit
+
+```text
+vendetta workflow list [OPTIONS]
+```
+
+```text
+Options:
+      --json             
+```
+
+### `vendetta workflow review`
+
+Fetch a workflow and print it whole: its text for each role, its team settings, and the commit an install pins. Installs nothing
+
+```text
+vendetta workflow review [OPTIONS] <SOURCE>
+```
+
+```text
+Arguments:
+  <SOURCE>  OWNER/REPO[/FOLDER] on GitHub, HOST/OWNER/REPO[/FOLDER], or a git URL or path with //FOLDER after it
+```
+
+```text
+Options:
+      --ref <GIT_REF>    
+      --json             
+```
+
+### `vendetta workflow install`
+
+Review a workflow, then, once you confirm, install it at that commit
+
+```text
+vendetta workflow install [OPTIONS] <SOURCE>
+```
+
+```text
+Arguments:
+  <SOURCE>  
+```
+
+```text
+Options:
+      --ref <GIT_REF>       
+      --live                Read a local folder live instead of pinning a commit
+      --project <PROJECTS>  Apply it only in these projects; every project when none
+      --nowhere             Install it applying nowhere yet
+      --yes                 
+```
+
+### `vendetta workflow update`
+
+Fetch an installed workflow again; once you confirm what changed, move it to the new commit. Your settings stay
+
+```text
+vendetta workflow update [OPTIONS] <NAME>
+```
+
+```text
+Arguments:
+  <NAME>  
+```
+
+```text
+Options:
+      --check            Only say whether it changed
+      --yes              
+```
+
+### `vendetta workflow remove`
+
+Remove a workflow: its files and its table
+
+```text
+vendetta workflow remove [OPTIONS] <NAME>
+```
+
+```text
+Arguments:
+  <NAME>  
+```
+
+```text
+Options:
+      --yes              
+```
+
+### `vendetta workflow enable`
+
+Turn a workflow on
+
+```text
+vendetta workflow enable [OPTIONS] <NAME>
+```
+
+```text
+Arguments:
+  <NAME>  
+```
+
+### `vendetta workflow disable`
+
+Turn a workflow off: installed, applying nowhere
+
+```text
+vendetta workflow disable [OPTIONS] <NAME>
+```
+
+```text
+Arguments:
+  <NAME>  
+```
+
+### `vendetta workflow scope`
+
+Where a workflow applies: every project, or those named; which roles
+
+```text
+vendetta workflow scope [OPTIONS] <NAME>
+```
+
+```text
+Arguments:
+  <NAME>  
+```
+
+```text
+Options:
+      --all                 Every project
+      --project <PROJECTS>  
+      --skip <SKIP>         
+      --role <ROLES>        master, manager, member, agent; every role when none
+      --order <ORDER>       Its place among workflows of its scope: lower first
+```
+
+### `vendetta workflow add`
+
+Your own text after a workflow's, for a part: all, master, manager, member, agent. Read from FILE, or `-` for standard input; an empty text removes it
+
+```text
+vendetta workflow add [OPTIONS] <NAME> <PART> <FILE>
+```
+
+```text
+Arguments:
+  <NAME>  
+  <PART>  
+  <FILE>  
+```
+
+### `vendetta workflow param`
+
+Set a workflow's param, which its text reads as {{NAME}}
+
+```text
+vendetta workflow param [OPTIONS] <NAME> <PARAM> <VALUE>
+```
+
+```text
+Arguments:
+  <NAME>   
+  <PARAM>  
+  <VALUE>  
+```
+
+### `vendetta workflow show`
+
+What applies in a project to a role: the text, in order, and the team settings with where each comes from
+
+```text
+vendetta workflow show [OPTIONS] --project <PROJECT>
+```
+
+```text
+Options:
+      --project <PROJECT>  
+      --role <ROLES>       [default: agent]
+      --json               
+```
+
+### `vendetta workflow mine`
+
+The instructions an agent gets: yours, or KEY's
+
+```text
+vendetta workflow mine [OPTIONS] [KEY]
+```
+
+```text
+Arguments:
+  [KEY]  
+```
+
+```text
+Options:
+      --json             
+```
+
+### `vendetta workflow fork`
+
+Copy an installed workflow to FOLDER and read it from there, live: all of it yours to edit
+
+```text
+vendetta workflow fork [OPTIONS] <NAME> <FOLDER>
+```
+
+```text
+Arguments:
+  <NAME>    
+  <FOLDER>  
+```
+
+### `vendetta workflow new`
+
+Start a workflow in FOLDER: a manifest and a file per role
+
+```text
+vendetta workflow new [OPTIONS] <FOLDER> <NAME>
+```
+
+```text
+Arguments:
+  <FOLDER>  
+  <NAME>    
+```
+
+### `vendetta workflow check`
+
+Check a workflow folder as an install would
+
+```text
+vendetta workflow check [OPTIONS] <FOLDER>
+```
+
+```text
+Arguments:
+  <FOLDER>  
 ```
 
 ## `vendetta app`
