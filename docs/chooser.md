@@ -223,8 +223,10 @@ stopped reporting reads unknown, with how long ("status stale for 3h").
 - **!** in history shows agents that asked for something: questions, approvals,
   completions, usage limits, and errors.
 
-Journals live in `~/.local/state/vendetta/history` for seven days. They hold states and
-target metadata, never prompts, messages, or tool arguments.
+Journals live in `~/.local/state/vendetta/history`, and history lists the last seven days.
+After that, each ended conversation keeps one record there while its transcript exists, so
+the apps and `vendetta agent send` can still resume it. They hold states and target
+metadata, never prompts, messages, or tool arguments.
 
 ## Without a terminal
 

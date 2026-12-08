@@ -1097,6 +1097,11 @@ fn resolve_entry(client: &Client, reference: &str, scope: Scope) -> Result<(Valu
         let history = client.call("list_history", json!({"limit": 2000}))?;
         found = matching(&history["entries"], scope == Scope::Exited);
     }
+    // Past the week the history lists, a conversation is still found by its key.
+    if found.is_empty() && scope != Scope::Live {
+        let history = conversation_history(client, reference)?;
+        found = matching(&history["entries"], scope == Scope::Exited);
+    }
     match found.len() {
         1 => Ok(found.remove(0)),
         0 => bail!(match scope {
@@ -1108,6 +1113,15 @@ fn resolve_entry(client: &Client, reference: &str, scope: Scope) -> Result<(Valu
         }),
         count => bail!("{count} agents have that key; name one by its process_key"),
     }
+}
+
+/// The history of the one conversation `reference` keys, of any age; none
+/// for a reference too long to be a key.
+fn conversation_history(client: &Client, reference: &str) -> Result<Value> {
+    if reference.len() > 8192 {
+        return Ok(json!({"entries": []}));
+    }
+    client.call("list_history", json!({"conversation_key": reference}))
 }
 
 /// What `send` names: a live agent's handle, else its exited conversation's
@@ -1127,15 +1141,23 @@ fn live_or_exited(client: &Client, reference: &str) -> Result<Target> {
         !reference.trim().is_empty(),
         "Name an agent by its process_key or conversation_key"
     );
-    let history = client.call("list_history", json!({"limit": 2000}))?;
-    let mut found: Vec<Value> = history["entries"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|entry| entry["exited"] == true)
-        .filter(|entry| entry["process_key"] == reference || entry["conversation_key"] == reference)
-        .cloned()
-        .collect();
+    let exited = |history: &Value| -> Vec<Value> {
+        history["entries"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|entry| entry["exited"] == true)
+            .filter(|entry| {
+                entry["process_key"] == reference || entry["conversation_key"] == reference
+            })
+            .cloned()
+            .collect()
+    };
+    let mut found = exited(&client.call("list_history", json!({"limit": 2000}))?);
+    // Past the week the history lists, a conversation is still found by its key.
+    if found.is_empty() {
+        found = exited(&conversation_history(client, reference)?);
+    }
     match found.len() {
         0 => bail!(
             "No live agent or exited conversation has that key; see `vendetta agent list` and `vendetta agent history`"

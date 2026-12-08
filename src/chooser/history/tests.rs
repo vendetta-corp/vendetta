@@ -651,6 +651,68 @@ fn a_conversation_beyond_the_listed_journals_is_still_recorded() {
 }
 
 #[test]
+fn a_conversation_older_than_the_week_stays_resumable_while_its_transcript_is_kept() {
+    let dir = crate::test_support::tempdir().unwrap();
+    let transcript = dir.path().join("thread.jsonl");
+    fs::write(&transcript, b"{}").unwrap();
+    let now = chrono::Utc::now().timestamp_millis();
+    let mut old = entry();
+    old.state = State::Idle;
+    old.updated_ms = now - MAX_AGE_MS - 6 * 24 * 60 * 60 * 1000;
+    old.session_file = transcript.to_string_lossy().into_owned();
+    old.cwd = dir.path().to_string_lossy().into_owned();
+    let key = crate::agents::lifecycle::conversation(&old);
+    let journal = dir.path().join("hook-codex-4294967295-99.json");
+    fs::write(&journal, serde_json::to_vec(&vec![&old]).unwrap()).unwrap();
+    let aged = std::time::SystemTime::now()
+        - std::time::Duration::from_millis((now - old.updated_ms) as u64);
+    fs::File::options()
+        .write(true)
+        .open(&journal)
+        .unwrap()
+        .set_modified(aged)
+        .unwrap();
+    // The history lists the week; its journal's expiry keeps the conversation.
+    assert!(refresh_from(dir.path(), &[], &[], usize::MAX, now).is_empty());
+    assert!(!journal.exists());
+    let kept = dir.path().join("kept-codex-4294967295-99.json");
+    assert!(kept.exists());
+    assert!(
+        fs::metadata(&kept)
+            .unwrap()
+            .modified()
+            .unwrap()
+            .elapsed()
+            .unwrap()
+            .as_millis()
+            >= MAX_AGE_MS as u128
+    );
+    assert!(load(dir.path(), now).is_empty());
+    // Asked by its key, as a resume asks, it is there, exited.
+    let resumable = conversation_from(dir.path(), &[], &[], &key, now);
+    assert_eq!(resumable.len(), 1);
+    assert!(resumable[0].exited);
+    assert_eq!(resumable[0].session_id, old.session_id);
+    assert_eq!(recorded_in(dir.path(), &key, now).len(), 1);
+    // A later expiry of the same process's other journal merges into it.
+    let observed = dir.path().join("observed-codex-4294967295-99.json");
+    fs::write(&observed, serde_json::to_vec(&vec![&old]).unwrap()).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&observed)
+        .unwrap()
+        .set_modified(aged)
+        .unwrap();
+    load(dir.path(), now);
+    assert!(!observed.exists());
+    assert_eq!(read_journal(&kept).unwrap().len(), 1);
+    // Once its transcript is gone nothing resumes it, and its record goes.
+    fs::remove_file(&transcript).unwrap();
+    assert!(conversation_from(dir.path(), &[], &[], &key, now).is_empty());
+    assert!(!kept.exists());
+}
+
+#[test]
 fn journals_bound_retention_and_ignore_damaged_files() {
     let dir = crate::test_support::tempdir().unwrap();
     let mut e = entry();

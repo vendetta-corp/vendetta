@@ -22,6 +22,8 @@ const MAX_PAGES: usize = 3;
 #[derive(Debug)]
 pub(super) struct SandboxRefused {
     sentence: String,
+    /// The conversation it names can't continue: its record or transcript is gone.
+    pub(super) gone: bool,
 }
 
 impl SandboxRefused {
@@ -29,6 +31,15 @@ impl SandboxRefused {
     pub(crate) fn new(sentence: &str) -> Self {
         Self {
             sentence: sentence.to_owned(),
+            gone: false,
+        }
+    }
+
+    /// [`Self::new`], for a conversation that can't continue.
+    pub(crate) fn gone(sentence: &str) -> Self {
+        Self {
+            gone: true,
+            ..Self::new(sentence)
         }
     }
 
@@ -42,6 +53,7 @@ impl SandboxRefused {
                 .map(|ch| if ch.is_control() { ' ' } else { ch })
                 .take(300)
                 .collect(),
+            gone: false,
         })
     }
 }
