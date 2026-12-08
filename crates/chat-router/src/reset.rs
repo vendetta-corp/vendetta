@@ -673,6 +673,7 @@ impl Router {
         topic.closed = true;
         topic.closing = false;
         topic.pending = None;
+        topic.forget_delivery();
         topic.progress.clear();
         topic.running = None;
         topic.question_id = None;

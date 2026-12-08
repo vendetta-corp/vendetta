@@ -402,6 +402,7 @@ fn settle(state: &mut State, index: usize, disposition: Disposition) -> Result<(
             topic.deleted = true;
             topic.closed = true;
             topic.closing = false;
+            topic.forget_delivery();
             topic.progress.clear();
             topic.running = None;
             topic.question_id = None;

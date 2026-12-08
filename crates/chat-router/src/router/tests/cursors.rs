@@ -152,3 +152,23 @@ fn a_running_turn_s_progress_edits_leave_the_state_file() {
     let (_, reopened) = StateFile::open(path).unwrap();
     assert!(reopened.unwrap().topics[0].running.is_some());
 }
+
+#[test]
+fn a_deleted_topic_keeps_no_cursor_or_final_from_its_load_on() {
+    let (_directory, harness, mut router) = platform_fixture("idle", true);
+    router.tick().unwrap();
+    router.persist().unwrap();
+    let path = router.store.path.clone();
+    // As a build before this one left a deleted topic.
+    let mut raw: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    raw["topics"][0]["deleted"] = json!(true);
+    raw["topics"][0]["closed"] = json!(true);
+    raw["topics"][0]["cursor"] = json!("c".repeat(4096));
+    fs::write(&path, serde_json::to_vec(&raw).unwrap()).unwrap();
+    let (_, state) = StateFile::open(path).unwrap();
+    let state = state
+        .unwrap()
+        .repaired(&FakeTransport(harness.clone()))
+        .unwrap();
+    assert!(state.topics[0].deleted && state.topics[0].cursor.is_none());
+}
