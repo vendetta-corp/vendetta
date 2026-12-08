@@ -363,8 +363,8 @@ fn read_agent_question(control: &mut Control, _name: &str, arguments: Value) -> 
     })?)
 }
 
-/// The main loop's permission dialog a Mod-bridged agent has open, which
-/// the owner can answer from the app.
+/// The main loop's permission dialog a natively bridged agent has open,
+/// which the owner can answer from the app.
 fn read_agent_approval(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let args: ReadAgentApproval = serde_json::from_value(arguments)?;
     let (_, agent) = control.resolve(&args.id)?;
@@ -783,9 +783,41 @@ fn set_agent_choice(control: &mut Control, name: &str, arguments: Value) -> Resu
             applied: None,
         })?)
     };
+    // A bridge that changes them itself (omp's) does so at once, mid-turn too,
+    // never as text a prompt would carry.
+    let start = control
+        .agents
+        .get(&id)
+        .context("Agent identity unavailable")?
+        .start
+        .clone();
+    let capabilities = crate::agents::harness::capabilities(agent.provider.as_str());
+    if !capabilities.has_mod
+        && capabilities.native_interaction
+        && crate::agents::interactive::inspect(&agent, &start)
+            .ok()
+            .flatten()
+            .is_some_and(|inspection| inspection.choice_supported)
+    {
+        if agent.question_pending || agent.state == State::Approval {
+            return reject(InputBlockReason::QuestionPending);
+        }
+        if let Err(error) = crate::agents::interactive::choose(
+            &agent,
+            &start,
+            choice.model.as_deref(),
+            choice.effort.as_deref(),
+        ) {
+            if crate::agents::interactive::rejected(&error) {
+                return reject(InputBlockReason::Unavailable);
+            }
+            return Err(error);
+        }
+        return chosen(control, id, choice, false);
+    }
     // Typed commands would reach a working agent's turn: only while idle.
     let queued = agent.state == State::Running;
-    if queued && !crate::agents::harness::capabilities(agent.provider.as_str()).has_mod {
+    if queued && !capabilities.has_mod {
         return reject(InputBlockReason::Working);
     }
     for command in &commands {
@@ -833,6 +865,16 @@ fn set_agent_choice(control: &mut Control, name: &str, arguments: Value) -> Resu
             }
         }
     }
+    chosen(control, id, choice, queued)
+}
+
+/// The receipt of a change that reached the agent, its saved launch updated.
+fn chosen(
+    control: &mut Control,
+    id: String,
+    choice: crate::agents::harnesses::Choice,
+    queued: bool,
+) -> Result<Value> {
     control.prompted(&id);
     let identity = control
         .agents

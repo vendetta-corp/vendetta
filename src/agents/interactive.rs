@@ -46,6 +46,10 @@ pub(crate) struct Inspection {
     /// until someone types there.
     #[serde(default)]
     pub(crate) stopped: bool,
+    /// The bridge moves the session to another model or effort itself,
+    /// running or not.
+    #[serde(default)]
+    pub(crate) choice_supported: bool,
     /// The slash command whose dialog waits for an answer in the terminal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) terminal_prompt: Option<String>,
@@ -81,6 +85,8 @@ struct Response {
     images_supported: bool,
     #[serde(default)]
     text_supported: bool,
+    #[serde(default)]
+    choice_supported: bool,
     #[serde(default)]
     can_submit: Option<bool>,
     #[serde(default)]
@@ -175,6 +181,12 @@ enum Operation<'a> {
     Approve {
         approval_id: &'a str,
         allow: bool,
+    },
+    Choice {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        model: Option<&'a str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        effort: Option<&'a str>,
     },
     Withdraw {
         prompt: &'a str,
@@ -480,13 +492,15 @@ pub(crate) fn read_dialog(
     Ok(inspect(agent, start)?.and_then(|inspection| inspection.dialog))
 }
 
-/// The main loop's permission dialog a Mod-bridged agent has open now, which the
-/// owner can answer from Vendetta; `None` when there is none to answer.
+/// The main loop's permission dialog a natively bridged agent has open now,
+/// which the owner can answer from Vendetta; `None` when there is none to
+/// answer, or its bridge offers none (the dialog stays its terminal's).
 pub(crate) fn read_approval(
     agent: &Agent,
     start: &str,
 ) -> Result<Option<vendetta_harness::native::Approval>> {
-    if !crate::agents::harness::capabilities(agent.provider.as_str()).has_mod {
+    let capabilities = crate::agents::harness::capabilities(agent.provider.as_str());
+    if !capabilities.has_mod && !capabilities.native_interaction {
         return Ok(None);
     }
     let client = Client::new(agent, start, directory()?)?;
@@ -500,8 +514,9 @@ pub(crate) fn read_approval(
 }
 
 /// The owner's answer to that dialog, once: the Mod ends the call it asks
-/// about, refused, or, approved, unrun for the agent to make again. Accepted
-/// only once the call has ended.
+/// about, refused, or, approved, unrun for the agent to make again; omp's
+/// extension closes its dialog as that answer. Accepted only once the bridge
+/// has.
 pub(crate) fn approve(agent: &Agent, start: &str, approval_id: &str, allow: bool) -> Result<()> {
     let client = directory()
         .and_then(|directory| Client::new(agent, start, directory))
@@ -517,6 +532,32 @@ pub(crate) fn approve(agent: &Agent, start: &str, approval_id: &str, allow: bool
     ensure!(
         response.submitted == Some(true),
         "Native approval was not acknowledged"
+    );
+    Ok(())
+}
+
+/// Moves the agent to `model`, `effort`, or both through its native bridge,
+/// which applies them from its next request, mid-turn too. Accepted once the
+/// bridge has.
+pub(crate) fn choose(
+    agent: &Agent,
+    start: &str,
+    model: Option<&str>,
+    effort: Option<&str>,
+) -> Result<()> {
+    ensure!(
+        model.is_some() || effort.is_some(),
+        "Give a model or an effort"
+    );
+    let client = directory()
+        .and_then(|directory| Client::new(agent, start, directory))
+        .map_err(|_| rejection("Native choice target is unavailable"))?;
+    let response = client
+        .exchange(Operation::Choice { model, effort })?
+        .context("Native choice outcome is unknown")?;
+    ensure!(
+        response.submitted == Some(true),
+        "Native choice was not acknowledged"
     );
     Ok(())
 }
@@ -621,6 +662,7 @@ impl Client {
             can_submit: response.can_submit,
             text_supported: response.text_supported,
             stopped: response.stopped,
+            choice_supported: response.choice_supported,
             terminal_prompt: response.terminal_prompt,
             dialog: response.dialog.filter(|dialog| dialog.validate().is_ok()),
         }))
