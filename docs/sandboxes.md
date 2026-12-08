@@ -306,7 +306,7 @@ Git LFS included.
 
 ## Skills and MCP servers
 
-Each start writes the `vendetta`, `vendetta-pages`, and `vendetta-alerts` skills at the
+Each start writes the `vendetta`, `vendetta-teams`, `vendetta-pages`, and `vendetta-alerts` skills at the
 sandbox's Vendetta version into its `~/.claude/skills`, so a recreate onto a new image brings
 them up to date. A skill of one of those names that an agent wrote itself stays.
 

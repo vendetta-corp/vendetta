@@ -20,6 +20,9 @@ answer: no page.
   multi-way comparison, a plan with choices, data with a shape.
 - The owner should fill something in or tick things off and send it back: a
   session to log, a checklist, a form, a tracker they come back to.
+- A report that needs more than one table, or a table wider than four short
+  columns: on a phone, Markdown tables wrap and scroll sideways. Lead the reply with
+  the outcome in a few lines and link a page with the tables.
 - Not for short answers, command output, casual chat, or code the owner will
   paste.
 - Made here, not with your harness's own artifact, document, or publishing tools:

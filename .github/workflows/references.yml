@@ -1,0 +1,49 @@
+# References generated from the code, and the skills that name them (#311): the control
+# socket's and app protocol's schemas, the configuration keys, the command reference
+# (from the binaries' --help, with what each `vendetta agent` command prints), the
+# delivery log's codes, and the skills' generated blocks. Fails when a committed copy
+# differs from what the code generates, or when a skill names a command, flag, config
+# key, or field that no longer exists. Regenerate: UPDATE_SCHEMA=1 cargo test -p
+# vendetta-protocol -p vendetta-app-wire schema_file_is_current; UPDATE_SCHEMA=1 cargo
+# test -p vendetta config_reference_is_current; in website/docs, VENDETTA_BIN=../../target/debug/vendetta
+# bun scripts/commands.ts; then python3 tests/references.py --write.
+name: references
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: references-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CARGO_TERM_COLOR: always
+  BUN_VERSION: 1.4.5
+jobs:
+  references:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - name: Protocol schemas and configuration keys
+        run: |
+          cargo test --locked -p vendetta-protocol -p vendetta-app-wire schema_file_is_current
+          cargo test --locked -p vendetta --bin vendetta config_reference_is_current
+      - name: Command reference
+        run: |
+          cargo build --locked -p vendetta -p vendetta-app -p vendetta-apps -p vendetta-claude-proxy \
+            -p vendetta-diff -p vendetta-discord -p vendetta-git-proxy-plugin -p vendetta-telegram \
+            -p vendetta-tui
+          cd website/docs
+          bun install --frozen-lockfile
+          VENDETTA_BIN=../../target/debug/vendetta bun scripts/commands.ts --check
+      - name: Delivery log, skills' generated blocks, and the names skills use
+        run: python3 tests/references.py

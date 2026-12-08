@@ -284,7 +284,9 @@ fn list_agents(control: &mut Control, _name: &str, arguments: Value) -> Result<V
     );
     crate::agents::auto_delete::mark(&mut agents, control.master_project());
     crate::projects::file::mark(&mut agents);
-    crate::agents::relay::observe_quiet(&mut agents, chrono::Utc::now().timestamp_millis());
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    crate::agents::relay::observe_quiet(&mut agents, now_ms);
+    crate::agents::idle_members::observe(&mut agents, now_ms);
     crate::agents::annotations::mark(&mut agents);
     Ok(json!({"agents":agents}))
 }
