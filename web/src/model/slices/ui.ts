@@ -88,9 +88,12 @@ export class UiSlice {
    */
   takeUi(this: AppStore, frame: Record<string, unknown>): boolean {
     switch (frame.type) {
-      case "ui":
-        this.uiSlots = parseContributions(frame.contributions);
+      case "ui": {
+        // As on iOS: the same list keeps its identity, so nothing redraws.
+        const list = parseContributions(frame.contributions);
+        if (JSON.stringify(list) !== JSON.stringify(this.uiSlots)) this.uiSlots = list;
         return true;
+      }
       case "ui_page": {
         const plugin = String(frame.plugin ?? "");
         const page = String(frame.page ?? "");

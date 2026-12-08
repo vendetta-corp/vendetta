@@ -1239,6 +1239,17 @@ describe("plugin pages", () => {
     expect(sent.some((f) => f.type === "ui_open")).toBe(true);
   });
 
+  it("keeps the contributions it holds when the same list comes again", () => {
+    const { store, receive } = connected();
+    const frame = { type: "ui", version: 1, contributions: [{ plugin: "notes", id: "note", slot: "chat_menu", label: "Add note", on: { action: "note" } }] };
+    receive(frame);
+    const held = store.uiSlots;
+    receive({ ...frame, seq: 9 });
+    expect(store.uiSlots).toBe(held);
+    receive({ ...frame, contributions: [{ ...frame.contributions[0], label: "Note" }] });
+    expect(store.uiSlots).not.toBe(held);
+  });
+
   it("runs an action and shows its notice", async () => {
     const { store, sent, receive } = connected();
     const shown: string[] = [];
