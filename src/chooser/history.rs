@@ -1027,8 +1027,8 @@ pub(crate) fn refresh(panes: &[Pane], unplaced: &[Discovered], limit: usize) -> 
 /// One conversation's entries as `refresh` lists them, from every journal of
 /// any age rather than the newest week a listing reads: a quiet conversation
 /// stays resumable after newer agents push it out of a listing, or after the
-/// week, while its transcript is kept. An exited one whose transcript is gone
-/// is left out: nothing can resume it.
+/// week, while its transcript is kept. An exited one past the week whose
+/// transcript is gone is left out: nothing can resume it.
 pub(crate) fn refresh_conversation(
     panes: &[Pane],
     unplaced: &[Discovered],
@@ -1055,9 +1055,11 @@ fn conversation_from(
         now,
         Window::Any,
     );
+    // Inside the week a record resumes as the history lists it; past it, only
+    // while its transcript is kept.
     entries.retain(|entry| {
         crate::agents::lifecycle::conversation(entry) == key
-            && !(entry.exited && entry.transcript_gone())
+            && !(entry.exited && entry.updated_ms < now - MAX_AGE_MS && entry.transcript_gone())
     });
     entries
 }
