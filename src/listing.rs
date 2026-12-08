@@ -4,17 +4,82 @@
 //! listing that runs during the rename may miss the name entirely (btrfs does,
 //! in large directories), so a record seen in the previous listing of the same
 //! directory is looked up by its path before it is treated as gone.
+//!
+//! Since every record is replaced by a rename, a directory whose own inode,
+//! modification and change times are as they were holds the same files with
+//! the same metadata: [`list_reusing`] then answers from its last listing
+//! instead of statting every file again.
 
 use std::{
     collections::{HashMap, HashSet},
     fs,
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::{LazyLock, Mutex},
+    time::{Duration, SystemTime},
 };
 
 /// Each directory's files as its last listing returned them.
 static SEEN: LazyLock<Mutex<HashMap<PathBuf, HashSet<PathBuf>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// How long a directory must have been left alone before its listing is
+/// reused: its times come from a coarse clock, so a change within the same
+/// tick as the listing could keep them.
+const QUIET: Duration = Duration::from_millis(50);
+
+/// A directory's identity and times, which any rename, creation, or removal
+/// in it changes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Stamp {
+    inode: u64,
+    modified: (i64, i64),
+    changed: (i64, i64),
+}
+
+/// Each directory's last listing that may be reused, by the caller's name.
+type Reused = HashMap<(PathBuf, &'static str), (Stamp, Vec<(PathBuf, fs::Metadata)>)>;
+static REUSED: LazyLock<Mutex<Reused>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// As [`list`], for a directory whose files are only ever replaced by a
+/// rename: while the directory itself is unchanged, the last listing this
+/// `site` made of it, without statting each file again.
+pub fn list_reusing(
+    dir: &Path,
+    site: &'static str,
+    keep: impl Fn(&Path) -> bool,
+) -> Option<Vec<(PathBuf, fs::Metadata)>> {
+    let metadata = fs::metadata(dir).ok()?;
+    let stamp = Stamp {
+        inode: metadata.ino(),
+        modified: (metadata.mtime(), metadata.mtime_nsec()),
+        changed: (metadata.ctime(), metadata.ctime_nsec()),
+    };
+    let key = (dir.to_owned(), site);
+    if let Some((at, files)) = REUSED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(&key)
+        && *at == stamp
+    {
+        return Some(files.clone());
+    }
+    let files = list(dir, keep)?;
+    let quiet = metadata
+        .modified()
+        .ok()
+        .and_then(|modified| SystemTime::now().duration_since(modified).ok())
+        .is_some_and(|age| age >= QUIET);
+    let mut reused = REUSED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if quiet {
+        reused.insert(key, (stamp, files.clone()));
+    } else {
+        reused.remove(&key);
+    }
+    Some(files)
+}
 
 /// The files in `dir` that `keep` accepts, with their metadata (not followed
 /// through links), including any the previous listing returned that this one
@@ -82,6 +147,36 @@ mod tests {
         fs::remove_file(&record).unwrap();
         assert!(complete(Vec::new(), &mut seen, all).is_empty());
         assert!(seen.is_empty());
+    }
+
+    #[test]
+    fn an_unchanged_directory_s_listing_is_reused_and_a_rename_ends_that() {
+        let dir = crate::test_support::tempdir().unwrap();
+        let json = |path: &Path| path.extension().is_some_and(|ext| ext == "json");
+        fs::write(dir.path().join("a.json"), b"{}").unwrap();
+        std::thread::sleep(QUIET * 2);
+        let first = list_reusing(dir.path(), "test", json).unwrap();
+        assert_eq!(first.len(), 1);
+        // Read from the last listing: the file's own change, which a writer
+        // never makes in place, is not seen.
+        fs::write(dir.path().join("a.json"), b"{\"changed\": 1}").unwrap();
+        let again = list_reusing(dir.path(), "test", json).unwrap();
+        assert_eq!(again[0].1.len(), first[0].1.len());
+        // A record renamed over it changes the directory: listed afresh.
+        fs::write(dir.path().join("a.tmp"), b"{\"renamed\": 22}").unwrap();
+        fs::rename(dir.path().join("a.tmp"), dir.path().join("a.json")).unwrap();
+        let renamed = list_reusing(dir.path(), "test", json).unwrap();
+        assert_eq!(renamed[0].1.len(), 15);
+        // Listed within the coarse clock's reach of a change, it is not kept.
+        fs::write(dir.path().join("b.json"), b"{}").unwrap();
+        assert_eq!(list_reusing(dir.path(), "test", json).unwrap().len(), 2);
+        assert!(
+            REUSED
+                .lock()
+                .unwrap()
+                .get(&(dir.path().to_owned(), "test"))
+                .is_none()
+        );
     }
 
     #[test]

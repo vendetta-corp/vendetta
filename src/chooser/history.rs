@@ -854,7 +854,7 @@ fn load_newest(dir: &Path, now: i64, journals: usize, window: Window) -> Vec<Ent
                 .extension()
                 .is_some_and(|extension| extension == "json" || extension == "lock")
     };
-    let Some(files) = crate::listing::list(dir, journal) else {
+    let Some(files) = crate::listing::list_reusing(dir, "history journals", journal) else {
         return vec![];
     };
     let cleanup_lock = fs::File::open(dir)
@@ -1003,7 +1003,7 @@ fn own_session_file(
             .and_then(|name| name.to_str())
             .is_some_and(|name| name.ends_with(&suffix))
     };
-    crate::listing::list(directory, named)?
+    crate::listing::list_reusing(directory, "history named", named)?
         .into_iter()
         .filter(|(_, metadata)| metadata.modified().is_ok_and(|modified| !expired(modified)))
         .filter_map(|(path, _)| fs::read(path).ok())
