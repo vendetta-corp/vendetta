@@ -39,7 +39,6 @@ The state folder holds this worker's identity key, a GitHub token if you connect
 | --- | --- |
 | `config.toml` | Every setting. Tokens belong in your password manager (`{ secret = "pass://…" }`), an environment variable, or a command the file names, never in the file. |
 | `master-prompt.md` | The Master's instructions |
-| `manager-prompt.md` | A manager's instructions |
 
 `install.sh` creates these when absent and never overwrites them.
 

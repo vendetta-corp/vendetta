@@ -2426,7 +2426,7 @@ fn declared_in(store: &file::Store, folder: &str, name: &str) -> Vec<String> {
 }
 
 /// What a declared agent runs with: its file's choice, else a member's
-/// manager's team choices, else `[harnesses.PROVIDER] team`'s.
+/// manager's team choices, else the workflows' `[team]`.
 fn choice_for(
     spec: &file::Agent,
     store: &file::Store,

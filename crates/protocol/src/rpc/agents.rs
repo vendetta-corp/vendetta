@@ -93,7 +93,7 @@ pub struct LaunchProvider {
     /// The models its harness's picker offers.
     pub models: Vec<crate::relayed::OfferedModel>,
     /// What a manager's agents of this provider run with when its team chose
-    /// nothing: `[harnesses.PROVIDER] team`.
+    /// nothing: the team settings of the workflows every project reads.
     pub team: TeamChoice,
 }
 

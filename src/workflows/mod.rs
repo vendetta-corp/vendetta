@@ -105,6 +105,11 @@ pub fn check(name: &str, table: &Configured) -> Result<()> {
         !(table.source.is_some() && table.path.is_some()),
         "[workflows.{name}]: a source or a path, not both"
     );
+    ensure!(
+        name != resolve::DEFAULT || (table.source.is_none() && table.path.is_none()),
+        "[workflows.default] is Vendetta's own: it takes your settings (enabled, projects, \
+         roles, order, add, team, manager), not a source or path"
+    );
     if let Some(source) = &table.source {
         crate::plugins::install::source::Source::parse(source, table.git_ref.as_deref())
             .map_err(|error| anyhow::anyhow!("[workflows.{name}] source: {error:#}"))?;

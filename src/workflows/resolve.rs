@@ -29,8 +29,36 @@ pub struct Loaded {
     pub read_at: Instant,
 }
 
+/// Vendetta's own workflow: how its managers lead their teams, shipped
+/// with each build and applied everywhere unless the owner turns it off.
+pub const DEFAULT: &str = "default";
+
+/// The default workflow as this build ships it.
+pub fn builtin() -> Workflow {
+    manifest::from_files(&[
+        (
+            manifest::FILE.to_owned(),
+            include_str!("../../workflows/default/vendetta-workflow.toml").to_owned(),
+        ),
+        (
+            "manager.md".to_owned(),
+            include_str!("../../workflows/default/manager.md").to_owned(),
+        ),
+    ])
+    .expect("the default workflow reads")
+}
+
 impl Loaded {
     fn read(name: &str, configured: &Configured) -> Self {
+        if name == DEFAULT {
+            return Self {
+                name: name.to_owned(),
+                configured: configured.clone(),
+                workflow: Ok(builtin()),
+                record: None,
+                read_at: Instant::now(),
+            };
+        }
         let (workflow, record) = match &configured.path {
             Some(path) => {
                 let folder = expand(path);
@@ -72,6 +100,9 @@ impl Loaded {
 
     /// Its heading's origin: the source at its commit, or its folder.
     fn origin(&self) -> (String, String) {
+        if self.name == DEFAULT {
+            return ("Vendetta's own".to_owned(), "local".to_owned());
+        }
         match (&self.record, &self.configured.path) {
             (Some(record), _) => (record.source.text.clone(), record.short_commit().to_owned()),
             (None, Some(path)) => (path.clone(), "local".to_owned()),
@@ -109,7 +140,7 @@ impl Loaded {
             git_ref: self.configured.git_ref.clone(),
             commit: self.record.as_ref().map(|record| record.commit.clone()),
             local: self.configured.path.is_some(),
-            builtin: false,
+            builtin: self.name == DEFAULT,
             enabled: self.configured.enabled(),
             order: self.configured.order,
             scope: vendetta_protocol::rpc::workflows::Scope {
@@ -171,10 +202,17 @@ fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
 
 /// Takes `[workflows]` at start and on each config reload, reading each.
 pub(crate) fn configure(workflows: &BTreeMap<String, Configured>) {
-    let loaded: Vec<Loaded> = workflows
-        .iter()
-        .map(|(name, configured)| Loaded::read(name, configured))
-        .collect();
+    let default = Configured::default();
+    let loaded: Vec<Loaded> =
+        std::iter::once((DEFAULT, workflows.get(DEFAULT).unwrap_or(&default)))
+            .chain(
+                workflows
+                    .iter()
+                    .filter(|(name, _)| name.as_str() != DEFAULT)
+                    .map(|(name, configured)| (name.as_str(), configured)),
+            )
+            .map(|(name, configured)| Loaded::read(name, configured))
+            .collect();
     with(|state| {
         state.configured = workflows.clone();
         state.loaded = Arc::new(loaded);

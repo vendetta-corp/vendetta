@@ -85,7 +85,6 @@ def main():
         hooks.chmod(0o700)
         config_home = temp / 'config'
         (config_home / 'vendetta').mkdir(parents=True)
-        (config_home / 'vendetta/manager-prompt.md').write_text('OWNED MANAGER INSTRUCTIONS\n')
         sessions = temp / 'omp/sessions/work'
         sessions.mkdir(parents=True)
         bin_dir = temp / 'bin'
@@ -194,7 +193,7 @@ command = ["{sys.executable}", "{temp / 'commander.py'}", "{commander_log}", "{r
                 assigned = rpc.call('assign_agents', {'manager': key['lead'], 'members': [key['member'], key['loose']]})
                 assert assigned['notified'] is True, assigned
                 rpc.call('mute_agents', {'agents': [key['member']], 'muted': True})
-                wait_for(lambda: 'OWNED MANAGER INSTRUCTIONS' in typed('lead'), 'No brief')
+                wait_for(lambda: 'You are the manager for the' in typed('lead'), 'No brief')
 
                 def turn(name, text):
                     set_state(name, state='running', detail='Working')

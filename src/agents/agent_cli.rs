@@ -224,7 +224,7 @@ pub(crate) enum Command {
         #[arg(long)]
         name: Option<String>,
         /// The provider's model, such as opus or gpt-5.5 (default: the
-        /// provider's, or for a manager's agent, [harnesses.PROVIDER] team's).
+        /// provider's, or for a manager's agent, its workflows' team setting).
         #[arg(long)]
         model: Option<String>,
         /// The provider's effort, such as high; `vendetta agent options` lists
@@ -247,7 +247,7 @@ pub(crate) enum Command {
         #[arg(long, requires = "manager")]
         task: Option<String>,
         /// The model the new manager's agents of its --provider run with
-        /// (default: [harnesses.PROVIDER] team's); `team-defaults` changes it.
+        /// (default: its workflows' team setting); `team-defaults` changes it.
         #[arg(long, requires = "manager")]
         team_model: Option<String>,
         /// The effort the new manager's agents run with, as --team-model.
@@ -271,7 +271,7 @@ pub(crate) enum Command {
     /// its create names none. Without --manager, the calling agent's team; an
     /// agent changes only its own, when the owner asks. Without --model or
     /// --effort, shows them; "default" leaves that part to
-    /// [harnesses.PROVIDER] team.
+    /// the workflows' team setting.
     TeamDefaults {
         #[arg(long)]
         manager: Option<String>,

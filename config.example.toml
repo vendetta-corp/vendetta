@@ -88,10 +88,6 @@ resume_after_limit = false
 restart_stale_when_idle = false
 # models: offered when creating an agent in the chooser and apps, replacing what the
 # provider's own picker offers (Claude's and Codex's); any other may be typed.
-# team: the model and effort of agents a manager creates, unless it names its own or
-# its team has its own (set at its creation, or later from the chooser and apps).
-# Efforts: claude low|medium|high|xhigh|max, codex minimal|low|medium|high|xhigh,
-# omp off|minimal|low|medium|high|xhigh|max; opencode takes none.
 # Agents Vendetta starts on this host ask for approval as their provider does,
 # and Codex keeps Codex's sandbox; agents in sandboxes never ask. args and env are passed
 # literally. command: the program this host runs for the harness, then leading
@@ -101,14 +97,12 @@ restart_stale_when_idle = false
 # Codex without Codex's sandbox; only for projects you trust), uncomment its line:
 [harnesses.codex]
 # args = ["--dangerously-bypass-approvals-and-sandbox"]
-# team = { model = "gpt-5.5", effort = "high" }
 [harnesses.omp]
 # args = ["--approval-mode=yolo"]
 [harnesses.claude]
 # command = ["claude1"]
 # args = ["--dangerously-skip-permissions"]
 # models = ["opus", "sonnet"]
-team = { effort = "high" }
 [harnesses.opencode]
 # env = { OPENCODE_PERMISSION = '"allow"' }
 
@@ -641,6 +635,15 @@ remind_after = "15m"
 
 # Workflows (docs/workflows.md): instructions by role and team settings from a
 # repository. `vendetta workflow install SOURCE` writes a table; these are its keys.
+# Vendetta's own, default, applies everywhere: how managers lead. Its team table is
+# the model and effort of agents a manager creates, unless it names its own or its
+# team has its own (set at its creation, or later from the chooser and apps).
+# Efforts: claude low|medium|high|xhigh|max, codex minimal|low|medium|high|xhigh,
+# omp off|minimal|low|medium|high|xhigh|max; opencode takes none.
+[workflows.default.team]
+claude = { effort = "high" }
+# [workflows.default.add]
+# manager = "Merge only after I say go."
 # [workflows.careful-teams]
 # source = "me/workflows/careful-teams"
 # ref = "v1"

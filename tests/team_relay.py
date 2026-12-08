@@ -115,7 +115,6 @@ def main():
         hooks.chmod(0o700)
         config_home = temp / 'config'
         (config_home / 'vendetta').mkdir(parents=True)
-        (config_home / 'vendetta/manager-prompt.md').write_text('OWNED MANAGER INSTRUCTIONS\n')
         sessions = temp / 'omp/sessions/work'
         sessions.mkdir(parents=True)
         bin_dir = temp / 'bin'
@@ -199,7 +198,7 @@ def main():
             muted = rpc.call('mute_agents', {'agents': [*members, key['quiet']], 'muted': True})
             assert muted['agents'] == [*members, key['quiet']], muted
             manager_pane = fixtures['manager'][0]
-            wait_for(lambda: 'OWNED MANAGER INSTRUCTIONS' in typed(manager_pane), 'No brief')
+            wait_for(lambda: 'You are the manager for the' in typed(manager_pane), 'No brief')
             print('PASS a manager with four muted members, and a muted agent with no manager')
 
             # Workers keep notifications only while a connection subscribes to them.
@@ -461,7 +460,7 @@ def main():
             rpc.call('mute_agents', {'agents': [key['sub'], key['deep']], 'muted': True})
             assert rpc.call('assign_agents', {'manager': key['sub'], 'members': [key['deep']]})[
                 'notified'] is True
-            sub_brief = wait_for(lambda: 'OWNED MANAGER INSTRUCTIONS' in typed(sub_pane)
+            sub_brief = wait_for(lambda: 'You are the manager for the' in typed(sub_pane)
                                  and typed(sub_pane), 'The sub-manager got no brief')
             assert f"team ({key['manager']})" in sub_brief and 'never the owner' in sub_brief, sub_brief
             print('PASS a muted member made a manager is briefed as a sub-manager, naming its manager')
@@ -500,7 +499,7 @@ def main():
             co_pane = fixtures['co'][0]
             joined = rpc.call('assign_agents', {'manager': key['co'], 'members': [key['finisher']]})
             assert joined['members'] == [key['finisher']] and joined['notified'] is True, joined
-            wait_for(lambda: 'OWNED MANAGER INSTRUCTIONS' in typed(co_pane), 'co got no brief')
+            wait_for(lambda: 'You are the manager for the' in typed(co_pane), 'co got no brief')
             assert agents()[fixtures['finisher'][1]]['managers'] == [key['manager'], key['co']]
             for name in ('manager', 'co'):
                 set_state(name, state='idle', question_pending=False, detail='Done')
