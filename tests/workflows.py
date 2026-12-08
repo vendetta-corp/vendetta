@@ -88,7 +88,8 @@ def main():
             env[variable] = str(directory)
         config = Path(env['XDG_CONFIG_HOME']) / 'vendetta/config.toml'
         config.parent.mkdir()
-        config.write_text("# the owner's\n[master]\n")
+        # Vendetta's own default workflow is off, so only the installed ones stack.
+        config.write_text("# the owner's\n[master]\n\n[workflows.default]\nenabled = false\n")
         data = Path(env['XDG_DATA_HOME']) / 'vendetta/workflows'
 
         repo = root / 'repo'
@@ -160,12 +161,15 @@ def main():
             careful = table('careful')
             assert careful == {'source': source}, careful
             assert config.read_text().startswith("# the owner's\n[master]\n"), config.read_text()
+            assert '[workflows.default]\nenabled = false' in config.read_text(), config.read_text()
             record = json.loads((data / 'careful/install.json').read_text())
             assert record['commit'] == first, record
             assert (data / 'careful' / first[:12] / 'reviewer.md').read_text() == 'Approve or list fixes.\n'
 
             listed = json.loads(vendetta('workflow', 'list', '--json').stdout)
-            assert [(e['name'], e['enabled'], e['commit']) for e in listed] == [('careful', True, first)], listed
+            default = listed[0]
+            assert default['name'] == 'default' and default['builtin'] and not default['enabled'], default
+            assert [(e['name'], e['enabled'], e['commit']) for e in listed[1:]] == [('careful', True, first)], listed
 
             # Applied: params filled in, the role's text, the team's settings.
             effective = control.call('workflow_effective', {'project': 'shop', 'roles': ['manager']})
@@ -334,7 +338,7 @@ def main():
             # Remove: files and table.
             vendetta('workflow', 'remove', 'careful', '--yes')
             assert table('careful') is None and not (data / 'careful').exists()
-            assert [e['name'] for e in control.call('workflows')['workflows']] == ['shop-rules']
+            assert [e['name'] for e in control.call('workflows')['workflows']] == ['default', 'shop-rules']
             vendetta('workflow', 'remove', 'shop-rules', '--yes')
             assert local.exists(), 'a live folder is the owner\'s: it stays'
 

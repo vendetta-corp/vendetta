@@ -1,8 +1,8 @@
 #!/bin/sh
-# Refuses a commit whose staged Rust files rustfmt would change, checking what is
-# staged, not the working copy. Opt in once for every checkout of this repository:
-#   git -C ~/projects/vendetta config core.hooksPath .githooks
-# `git commit --no-verify` skips it.
+# Refuses a commit that would publish private text or a secret (scripts/scrub/check.py),
+# or whose staged Rust files rustfmt would change, checking what is staged, not the
+# working copy. install.sh enables these hooks (core.hooksPath); never skip them.
+python3 "$(dirname "$0")/../scripts/scrub/check.py" staged || exit 1
 command -v rustfmt >/dev/null 2>&1 || exit 0
 files=$(git diff --cached --name-only --diff-filter=ACMR -- '*.rs' ':!third_party/**') || exit 0
 [ -n "$files" ] || exit 0

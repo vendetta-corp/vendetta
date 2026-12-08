@@ -3,9 +3,10 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync, unlinkSync } from "
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { execFileSync, spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
-import { boundedQuestion, boundedTodos, createInteractiveBridge, logicalProject, preflightRejection, processIdentity, rejection, type CommandInspection, type Identity, type InteractiveBridge, type Question, type Request, type Subagent, type TodoInspection, type TodoSnapshot } from "./.vendetta/interactive";
-import type { AskToolDetails, AskToolInput, ExtensionAPI, ExtensionContext, ProviderConfig, QuestionResult, ToolDefinition } from "@oh-my-pi/pi-coding-agent";
+import { createHash, randomBytes } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import { boundedApproval, boundedQuestion, boundedTodos, createInteractiveBridge, logicalProject, preflightRejection, processIdentity, rejection, type Approval, type CommandInspection, type Identity, type InteractiveBridge, type Question, type Request, type Subagent, type TodoInspection, type TodoSnapshot } from "./.vendetta/interactive";
+import type { AskToolDetails, AskToolInput, ExtensionAPI, ExtensionApprovalAnswer, ExtensionApprovalPrompt, ExtensionContext, ExtensionUIContext, ExtensionUIDialogOptions, ProviderConfig, QuestionResult, ToolDefinition } from "@oh-my-pi/pi-coding-agent";
 
 type AskResult = { content: Array<{ type: "text"; text: string }>; details: AskToolDetails };
 
@@ -17,6 +18,13 @@ const USAGE_LIMIT = /usage[ _-]?limit|hit your (?:[\w-]+ )?limit|insufficient_qu
 export function usageLimited(message: { stopReason?: string; errorMessage?: string } | undefined): boolean {
   return message?.stopReason === "error" && typeof message.errorMessage === "string"
     && USAGE_LIMIT.test(message.errorMessage);
+}
+// A provider error that says the login itself was refused (expired, revoked, or
+// signed out): the session waits for the owner to sign in again with /login.
+const AUTH_FAILED = /\b401\b|authentication[_ ]error|authentication failed|invalid[ _-]?(?:x-)?api[ _-]?key|(?:oauth|access) token (?:has )?(?:expired|been revoked)|\/login\b|not logged in|unauthori[sz]ed/i;
+export function authFailed(message: { stopReason?: string; errorMessage?: string } | undefined): boolean {
+  return message?.stopReason === "error" && typeof message.errorMessage === "string"
+    && !usageLimited(message) && AUTH_FAILED.test(message.errorMessage);
 }
 type Signal = {
   provider: string; pid: number; process_start: string; session_id: string;
@@ -88,6 +96,122 @@ function remoteResult(question: Question, request: Request): AskResult {
     : `User added note: ${details.note}`);
   return { content: [{ type: "text" as const, text: parts.length ? parts.join("\n") : "User did not select any options" }], details };
 }
+
+// The owner answers omp's permission dialog from the apps (the Claude Mod's
+// `answer_agent_approval`). omp asks through its UI's `approve`, one prompt for
+// any session sharing that UI, so the extension wraps it: a prompt the root
+// session's one open approval raised, as its `Allow tool:` line and reason say,
+// is offered with the call's input, and the owner's answer closes omp's dialog
+// as that answer. Any other prompt, or one beside another open approval, stays
+// the terminal's alone.
+type ApprovalRequest = { tool: string; reason?: string; input?: Record<string, unknown> };
+export type OpenApproval = { approval: Approval; call: string; answer(allow: boolean): void };
+type Approve = NonNullable<ExtensionUIContext["approve"]>;
+const approveKey = Symbol.for("vendetta.omp.approve");
+type Claim = (prompt: ExtensionApprovalPrompt, answer: (allow: boolean) => void) => OpenApproval | undefined;
+const approveHost = globalThis as typeof globalThis & { [approveKey]?: { claim?: Claim; release?: (open: OpenApproval) => void } };
+
+const firstLine = (value: unknown) => typeof value === "string" ? value.split("\n").map(part => part.trim()).find(Boolean) ?? "" : "";
+const flat = (text: string, chars: number) => {
+  const all = [...text.replace(/\p{Cc}/gu, " ").trim()];
+  return all.length <= chars ? all.join("") : all.slice(0, chars - 1).join("").trimEnd() + "\u2026";
+};
+const block = (text: string) => {
+  const all = [...text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "")];
+  return all.length <= 2000 ? all.join("") : all.slice(0, 1999).join("") + "\u2026";
+};
+// The input fields shown whole to the owner deciding, by the worker's names.
+const WHOLE: Record<string, string> = { command: "command", content: "content", old_string: "old_string", new_string: "new_string", old_text: "old_string", new_text: "new_string" };
+
+/** The approval the owner is shown for a call: its tool, each string field's
+ * first line, the command or text whole, and why omp asks. */
+export function describeApproval(id: string, request: ApprovalRequest): Approval {
+  const input: Record<string, string> = {};
+  const full: Record<string, string> = {};
+  for (const [key, value] of Object.entries(request.input ?? {})) {
+    if (typeof value !== "string" || !key) continue;
+    if (Object.keys(input).length < 16 && [...key].length <= 64 && !/\p{Cc}/u.test(key)) {
+      const line = firstLine(value);
+      if (line) input[key] = flat(line, 200);
+    }
+    const whole = WHOLE[key];
+    if (whole && !(whole in full) && value.trim()) full[whole] = block(value);
+  }
+  const reason = request.reason ? flat(firstLine(request.reason), 300) : "";
+  return { id, tool: flat(request.tool, 128) || "tool", input, full, reason: reason || null };
+}
+
+/** Whether `prompt` is the one omp raised for `request`. */
+export function promptFor(prompt: ExtensionApprovalPrompt, request: ApprovalRequest): boolean {
+  const lines = (prompt?.full ?? "").split("\n");
+  return lines[0] === `Allow tool: ${request.tool}` && (!request.reason || lines.includes(`Reason: ${request.reason}`));
+}
+
+/** `ui.approve`, wrapped once per UI so that a dialog the owner answers from
+ * the apps closes as that answer; omp's own dialog answers it otherwise. */
+export function wrapApprove(ui: Pick<ExtensionUIContext, "approve"> | undefined, host: { claim?: Claim; release?: (open: OpenApproval) => void } = (approveHost[approveKey] ??= {})) {
+  const original = ui?.approve as (Approve & { [approveKey]?: true }) | undefined;
+  if (!ui || typeof original !== "function" || original[approveKey]) return;
+  const wrapped = (async (prompt: ExtensionApprovalPrompt, options?: ExtensionUIDialogOptions): Promise<ExtensionApprovalAnswer> => {
+    const local = new AbortController();
+    let remote: ExtensionApprovalAnswer | undefined;
+    let open: OpenApproval | undefined;
+    try {
+      open = host.claim?.(prompt, allow => {
+        remote ??= allow ? "once" : "deny";
+        local.abort();
+      });
+    } catch { open = undefined; }
+    const signal = options?.signal ? AbortSignal.any([options.signal, local.signal]) : local.signal;
+    try {
+      const answer = await original.call(ui, prompt, { ...options, signal });
+      return remote ?? answer;
+    } catch (error) {
+      if (remote) return remote;
+      throw error;
+    } finally {
+      if (open) try { host.release?.(open); } catch { /* Display only. */ }
+    }
+  }) as Approve & { [approveKey]?: true };
+  wrapped[approveKey] = true;
+  ui.approve = wrapped;
+}
+
+// omp's plan review (plan mode's next step) as a native question the owner
+// answers from the apps, as Claude's plan approval is: its title and plan, one
+// option per choice it offers, and the owner's own words as Refine's feedback.
+export type PlanReview = {
+  reviewId: string; title?: string; planContent?: string;
+  options: Array<{ id: string; label: string; disabled?: boolean }>;
+};
+const PLAN_BYTES = 48 * 1024;
+export function planQuestion(id: string, review: PlanReview): Question | undefined {
+  const options = review.options.filter(option => !option.disabled && option.id !== "refine" && option.label);
+  const refine = review.options.some(option => option.id === "refine" && !option.disabled);
+  if (!options.length || options.length > 16) return;
+  let plan = review.planContent ?? "";
+  if (Buffer.byteLength(plan) > PLAN_BYTES) plan = Buffer.from(plan).subarray(0, PLAN_BYTES).toString("utf8").replace(/\uFFFD$/, "") + "\n\u2026";
+  const question = [review.title?.trim(), plan.trim()].filter(Boolean).join("\n\n") || "Plan review";
+  return { id, questions: [{ id: "plan", header: "Plan review", question,
+    options: options.map(option => ({ label: option.label })), custom: refine }] };
+}
+/** The choice an answer to `planQuestion` makes, and Refine's feedback. */
+export function planChoice(review: PlanReview, request: Request): { choice: string; feedback?: string } {
+  const answer = request.answers?.length === 1 ? request.answers[0] : undefined;
+  if (!answer || answer.id !== "plan") throw rejection("invalid_answer");
+  const custom = answer.custom_input?.trim();
+  if (custom && !answer.selected_options.length) {
+    if (!review.options.some(option => option.id === "refine" && !option.disabled)) throw rejection("invalid_answer");
+    return { choice: "refine", feedback: custom };
+  }
+  const option = answer.selected_options.length === 1 && custom === undefined
+    ? review.options.find(option => option.label === answer.selected_options[0] && !option.disabled && option.id !== "refine") : undefined;
+  if (!option) throw rejection("invalid_answer");
+  return { choice: option.id };
+}
+
+// omp's thinking levels, as plugins/harness-omp/src/lib.rs EFFORTS.
+const EFFORTS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
 // What the agent is told of a final reply's links that open nothing; begins
 // as LINKS_NOTICE does in crates/harness/src/native.rs, and as the Claude Mod's.
@@ -314,9 +438,48 @@ export function sharedClaudeLogin(pi: Pick<ExtensionAPI, "registerProvider">, en
   });
 }
 
+/** The SHA-256 of a file, or "" when it cannot be read. */
+export function sourceDigest(path: string): string {
+  try { return createHash("sha256").update(readFileSync(path)).digest("hex"); } catch { return ""; }
+}
+
+/** Whether the file at `path` is no longer the one loaded (`loaded`, its digest
+ * then) and the editor holds nothing (`typed` is ""), so a restart loses nothing. */
+export function integrationReplaced(path: string, loaded: string, typed: unknown): boolean {
+  if (!path || !loaded || typed !== "") return false;
+  const current = sourceDigest(path);
+  return !!current && current !== loaded;
+}
+
+/** The models a session can run, as Vendetta's model picker offers them: at most
+ * 512, each `provider/id` (what `--model` takes) and its name, one line each. */
+export function offeredModels(models: Array<{ provider?: unknown; id?: unknown; name?: unknown }>): Array<{ id: string; name: string }> {
+  const offered: Array<{ id: string; name: string }> = [];
+  const seen = new Set<string>();
+  for (const model of models) {
+    if (typeof model?.provider !== "string" || typeof model.id !== "string") continue;
+    const id = `${model.provider}/${model.id}`;
+    if (seen.has(id) || id.length > 256 || /\s|\p{Cc}/u.test(id) || id.startsWith("-")) continue;
+    const name = typeof model.name === "string" && model.name.trim() && model.name.length <= 256 && !/\p{Cc}/u.test(model.name)
+      ? model.name.trim() : id;
+    seen.add(id);
+    offered.push({ id, name });
+    if (offered.length >= 512) break;
+  }
+  return offered;
+}
+
+/** A name Vendetta passes at launch: one line, 1 to 80 characters, trimmed. */
+export function launchName(name: string): boolean {
+  return name.length > 0 && name.trim() === name && [...name].length <= 80 && !/\p{Cc}/u.test(name);
+}
+
 export default function vendetta(pi: ExtensionAPI) {
   try { sharedClaudeLogin(pi); } catch { /* omp's own login stays; the base URL reaches nothing. */ }
   const owner = {};
+  let selfPath = "";
+  try { selfPath = fileURLToPath(import.meta.url); } catch { /* Not a file: never replaced. */ }
+  const loadedDigest = selfPath ? sourceDigest(selfPath) : "";
   const dir = join(process.env.XDG_STATE_HOME || join(homedir(), ".local/state"), "vendetta");
   const destination = join(dir, `omp-${process.pid}.json`);
   const temporary = join(dir, `.omp-${process.pid}.tmp`);
@@ -326,9 +489,18 @@ export default function vendetta(pi: ExtensionAPI) {
   let active = false;
   let phase: Activity = "started";
   let detail = "Ready for a prompt";
+  // The last turn ended on its login refused, until another starts.
+  let refused = false;
   let historyLast = "";
   const questions = new Set<string>();
   const approvals = new Set<string>();
+  // The root session's calls' inputs, by call, while they may ask; its approvals
+  // asked by call; the one the owner can answer from the apps.
+  const callInputs = new Map<string, Record<string, unknown>>();
+  const requested = new Map<string, ApprovalRequest>();
+  let answerable: OpenApproval | undefined;
+  // The plan review open in the root session, as the owner's question.
+  let review: { review: PlanReview; question: Question; ctx: ExtensionContext } | undefined;
   let context: ExtensionContext | undefined;
   let processStart = "";
   let bridge: InteractiveBridge | undefined;
@@ -443,6 +615,53 @@ export default function vendetta(pi: ExtensionAPI) {
     } catch { /* Older SDKs and unavailable native tools remain entirely local. */ }
   }
 
+  // A prompt is the root's open approval's when it is the only one open, its
+  // dialog not yet claimed, and the prompt names its tool and reason.
+  function claimApproval(prompt: ExtensionApprovalPrompt, answer: (allow: boolean) => void): OpenApproval | undefined {
+    if (answerable || requested.size !== 1 || approvals.size !== 1) return;
+    const [call, request] = [...requested][0];
+    if (!approvals.has(call) || !promptFor(prompt, request)) return;
+    const approval = describeApproval(randomBytes(16).toString("hex"), { ...request, input: callInputs.get(call) });
+    if (!boundedApproval(approval)) return;
+    answerable = { approval, call, answer };
+    return answerable;
+  }
+  function releaseApproval(open: OpenApproval) {
+    if (answerable === open) answerable = undefined;
+  }
+
+  /** Moves the session to a model, an effort, or both, as `/switch` and
+   * `/effort` do, from its next request: mid-turn too. */
+  async function choose(request: Request) {
+    const current = identity();
+    if (!context || !current || current.session_id !== request.identity.session_id) throw rejection("stale_identity");
+    if (typeof pi.setModel !== "function" || typeof pi.setThinkingLevel !== "function") throw rejection("unsupported");
+    if (request.effort !== undefined && !EFFORTS.includes(request.effort)) throw rejection("invalid_request");
+    let model;
+    if (request.model !== undefined) {
+      try { model = context.models?.resolve(request.model); } catch { model = undefined; }
+      if (!model) throw rejection("invalid_request");
+    }
+    if (model) {
+      let changed = false;
+      try { changed = await pi.setModel(model); } catch { throw new Error("internal"); }
+      if (!changed) throw rejection("unavailable");
+    }
+    if (request.effort !== undefined) {
+      try { pi.setThinkingLevel(request.effort as never); } catch { throw new Error("internal"); }
+    }
+  }
+
+  /** The owner's answer to the open approval, once: omp's dialog closes as it. */
+  async function approve(request: Request) {
+    const current = identity();
+    if (!context || !current || current.session_id !== request.identity.session_id) throw rejection("stale_identity");
+    const open = answerable;
+    if (!open || open.approval.id !== request.approval_id || !approvals.has(open.call)) throw rejection("stale_question");
+    answerable = undefined;
+    try { open.answer(request.allow === true); } catch { throw new Error("internal"); }
+  }
+
   function readTodos(): TodoInspection {
     if (!context || !root(context)) throw rejection("stale_identity");
     const manager = context.sessionManager;
@@ -503,7 +722,6 @@ export default function vendetta(pi: ExtensionAPI) {
   // The task tool's sub-agents as its progress last told them, by their id, and
   // the call that runs them: display only, kept in memory while they work.
   const taskAgents = new Map<string, { call: string; background: boolean; row: Subagent }>();
-  const firstLine = (value: unknown) => typeof value === "string" ? value.split("\n").map(part => part.trim()).find(Boolean) ?? "" : "";
   function taskProgress(call: string, result: unknown, background = false) {
     const details = (result as { details?: { progress?: unknown; async?: unknown } } | undefined)?.details;
     if (!Array.isArray(details?.progress)) return;
@@ -569,8 +787,25 @@ export default function vendetta(pi: ExtensionAPI) {
       todos: readTodos,
       subagents: readSubagents,
       commands: readCommands,
-      inspect: () => ({ question: approvals.size ? null : pending?.question ?? null, images_supported: typeof pi.sendUserMessage === "function" }),
+      inspect: () => ({ question: approvals.size ? null : pending?.question ?? review?.question ?? null, images_supported: typeof pi.sendUserMessage === "function",
+        approval: approvals.size === 1 && answerable && approvals.has(answerable.call) ? answerable.approval : null,
+        replaced: replaced() }),
+      approve,
+      choice: choose,
       answer: async request => {
+        const open = review;
+        if (!pending && open && request.question_id === open.question.id) {
+          if (request.cancel) throw rejection("invalid_answer");
+          const { choice, feedback } = planChoice(open.review, request);
+          let resolved = false;
+          try {
+            resolved = open.ctx.resolvePlanReview(open.review.reviewId, choice as never, feedback ? { feedback } : undefined);
+          } catch { throw new Error("internal"); }
+          if (!resolved) throw rejection("stale_question");
+          if (review === open) review = undefined;
+          publish();
+          return;
+        }
         const current = pending;
         if (!current || request.question_id !== current.question.id) throw rejection("stale_question");
         current.accept(request);
@@ -584,7 +819,7 @@ export default function vendetta(pi: ExtensionAPI) {
   async function interrupt(request: Request) {
     const current = identity();
     if (!context || !current || current.session_id !== request.identity.session_id) throw rejection("stale_identity");
-    if (asks || pending || questions.size || approvals.size) throw rejection("busy");
+    if (asks || pending || questions.size || approvals.size || review) throw rejection("busy");
     if (!active || context.isIdle()) throw rejection("idle");
     try { context.abort(); } catch { throw new Error("internal"); }
   }
@@ -593,7 +828,7 @@ export default function vendetta(pi: ExtensionAPI) {
   async function submit(request: Request) {
     const current = identity();
     if (!current || current.session_id !== request.identity.session_id) throw rejection("stale_identity");
-    if (!context || asks || pending || questions.size || approvals.size || imageReserved) throw rejection("busy");
+    if (!context || asks || pending || questions.size || approvals.size || review || imageReserved) throw rejection("busy");
     if (request.op === "image" ? !request.images : !request.text) throw rejection("invalid_request");
     const target = context;
     const model = target.model;
@@ -606,7 +841,7 @@ export default function vendetta(pi: ExtensionAPI) {
     // before the void SDK call, including races with questions and switches.
     if (context !== target || lifecycle.aborted || target.model !== model
       || identity()?.session_id !== request.identity.session_id) throw rejection("stale_identity");
-    if (asks || pending || questions.size || approvals.size || imageReserved) throw rejection("busy");
+    if (asks || pending || questions.size || approvals.size || review || imageReserved) throw rejection("busy");
     // Reserve during dispatch and retain the reservation if enqueueing throws.
     // Successful calls use the native queue, not a whole-turn bridge lock.
     // Omitted delivery mode matches Enter: start idle, steer while running.
@@ -695,6 +930,7 @@ export default function vendetta(pi: ExtensionAPI) {
       .slice(0, 64).map(job => ({ id: job.id.slice(0, 128),
         kind: job.type === "task" ? "subagent" as const : job.type === "bash" || job.type === "eval" ? "shell" as const : "task" as const }));
   }
+
   // While jobs run, their ends are published: one may end without waking the session.
   let backgroundKey = "[]";
   let backgroundTimer: ReturnType<typeof setInterval> | undefined;
@@ -711,17 +947,22 @@ export default function vendetta(pi: ExtensionAPI) {
     try {
       const process_start = processStart || ownStart();
       if (!process_start) return;
-      const activity: Activity = approvals.size ? "approval" : questions.size ? "input" : active ? "working" : phase;
+      const asking = questions.size > 0 || !!review;
+      const activity: Activity = approvals.size ? "approval" : asking ? "input" : active ? "working" : phase;
       const state = activity === "approval" ? "approval" : activity === "working" ? "running"
         : activity === "limited" ? "limited"
         : activity === "input" || activity === "completed" || activity === "error" ? "input" : "idle";
-      const message = approvals.size ? "Permission requested" : questions.size ? "Question needs an answer" : detail;
+      const message = approvals.size ? "Permission requested" : review && !questions.size ? "Plan review needs an answer"
+        : asking ? "Question needs an answer" : detail;
       mkdirSync(dir, { recursive: true, mode: 0o700 });
       const work = background();
       backgroundKey = JSON.stringify(work);
       const signal = { provider: "omp", pid: process.pid, process_start,
-      session_id: session, state, activity, question_pending: questions.size > 0, detail: message, updated_ms: Date.now(),
-      ...(work.length ? { background: work } : {}) };
+      session_id: session, state, activity, question_pending: asking, detail: message, updated_ms: Date.now(),
+      ...(work.length ? { background: work } : {}),
+      // omp reads its stored login again for each request: signing in again
+      // needs no new process, so the login never reads renewed.
+      ...(refused && !active && (state === "input" || state === "idle") ? { auth_failed: { login_renewed: false } } : {}) };
       writeFileSync(temporary, JSON.stringify(signal), { mode: 0o600 });
       renameSync(temporary, destination);
       journal(signal);
@@ -733,6 +974,10 @@ export default function vendetta(pi: ExtensionAPI) {
     if (host[ownerKey] && host[ownerKey] !== owner) return;
     invalidate();
     host[ownerKey] = owner;
+    const approving = approveHost[approveKey] ??= {};
+    approving.claim = claimApproval;
+    approving.release = releaseApproval;
+    callInputs.clear(); requested.clear(); answerable = undefined; review = undefined;
     session = ctx.sessionManager.getSessionId();
     context = ctx;
     imageReserved = false;
@@ -741,12 +986,58 @@ export default function vendetta(pi: ExtensionAPI) {
     sessionFile = ctx.sessionManager.getSessionFile() ?? "";
     active = !ctx.isIdle();
     phase = "started";
+    refused = false;
     detail = active ? "Working" : "Ready for a prompt";
     questions.clear(); approvals.clear(); publish();
     registerAsk();
     startBridge();
+    try { const open = ctx.getPendingPlanReview?.(); if (open) openReview(open, ctx); } catch { /* The terminal answers it. */ }
+    offerModels(ctx);
   }
-  pi.on("session_start", (_event, ctx) => { if (!session) start(ctx); });
+  // A deploy rewrote this file since omp loaded it, and nothing is typed: the
+  // worker restarts the session once idle, so the new one loads.
+  function replaced(): boolean {
+    let typed: unknown;
+    try { typed = context?.hasUI === true ? context.ui?.getEditorText?.() : undefined; } catch { typed = undefined; }
+    return integrationReplaced(selfPath, loadedDigest, typed);
+  }
+  // What Vendetta's model picker offers for omp: this session's models.
+  function offerModels(ctx: ExtensionContext) {
+    try {
+      const listed = ctx.models?.list?.();
+      if (!Array.isArray(listed) || !listed.length) return;
+      const models = join(dir, "omp-models.json");
+      const staged = join(dir, `.omp-models-${process.pid}.tmp`);
+      writeFileSync(staged, JSON.stringify(offeredModels(listed)), { mode: 0o600 });
+      renameSync(staged, models);
+    } catch { /* The picker keeps the last list. */ }
+  }
+  function openReview(event: PlanReview & { sessionId?: string }, ctx: ExtensionContext) {
+    if (!root(ctx) || typeof ctx.resolvePlanReview !== "function") return;
+    const question = planQuestion(randomBytes(16).toString("hex"), event);
+    if (!question || !boundedQuestion(question)) return;
+    review = { review: { reviewId: event.reviewId, title: event.title, planContent: event.planContent,
+      options: event.options.map(option => ({ id: option.id, label: option.label, disabled: option.disabled })) }, question, ctx };
+    publish();
+  }
+  pi.on("plan_review_requested", (event, ctx) => { try { openReview(event, ctx); } catch { /* The terminal answers it. */ } });
+  pi.on("plan_review_resolved", (event, ctx) => {
+    if (!root(ctx) || review?.review.reviewId !== event.reviewId) return;
+    review = undefined; publish();
+  });
+  // The display name Vendetta launched it with, given to its new session once.
+  try { pi.registerFlag("vendetta-name", { type: "string", description: "The name Vendetta gave this conversation" }); } catch { /* Unnamed. */ }
+  let named = false;
+  pi.on("session_start", async (_event, ctx) => {
+    const first = !session;
+    if (first) start(ctx);
+    if (!first || named) return;
+    named = true;
+    try {
+      const name = pi.getFlag("vendetta-name");
+      if (root(ctx) && typeof name === "string" && launchName(name) && !pi.getSessionName()) await pi.setSessionName(name);
+    } catch { /* Unnamed: its own title follows. */ }
+  });
   pi.on("session_switch", (_event, ctx) => start(ctx));
   pi.on("session_branch", (_event, ctx) => { if (host[ownerKey] === owner) start(ctx); });
   pi.on("session_tree", (_event, ctx) => { if (root(ctx)) invalidate(); });
@@ -762,6 +1053,7 @@ export default function vendetta(pi: ExtensionAPI) {
   });
   pi.on("agent_start", (_event, ctx) => {
     if (!root(ctx)) return;
+    refused = false;
     active = true; phase = "working"; detail = "Working"; publish();
   });
   pi.on("agent_end", (event, ctx) => {
@@ -776,11 +1068,13 @@ export default function vendetta(pi: ExtensionAPI) {
     invalidate();
     imageReserved = false;
     active = false;
-    questions.clear(); approvals.clear();
+    questions.clear(); approvals.clear(); requested.clear(); callInputs.clear(); answerable = undefined;
     const last = event.messages.findLast((message) => message.role === "assistant");
     phase = last?.role === "assistant" && usageLimited(last) ? "limited"
       : last?.role === "assistant" && last.stopReason === "error" ? "error" : "completed";
+    refused = last?.role === "assistant" && authFailed(last);
     detail = phase === "limited" ? "Usage limit reached"
+      : refused ? "Login refused · sign in again with /login"
       : phase === "error" ? "Agent error · needs attention" : "Turn complete · ready for you";
     publish();
   });
@@ -812,8 +1106,14 @@ export default function vendetta(pi: ExtensionAPI) {
     if (!root(ctx) || event.toolName !== "task") return;
     try { taskProgress(event.toolCallId, event.partialResult); } catch { /* Display only. */ }
   });
+  pi.on("tool_call", (event, ctx) => {
+    if (!root(ctx) || !event.input || typeof event.input !== "object") return;
+    callInputs.set(event.toolCallId, event.input as Record<string, unknown>);
+    while (callInputs.size > 64) callInputs.delete(callInputs.keys().next().value!);
+  });
   pi.on("tool_execution_end", (event, ctx) => {
     if (!root(ctx)) return;
+    callInputs.delete(event.toolCallId);
     if (event.toolName === "task") try { taskEnded(event.toolCallId, event.result); } catch { /* Display only. */ }
     if (pending?.toolCallId === event.toolCallId) invalidate();
     questions.delete(event.toolCallId); detail = "Working"; publish();
@@ -822,10 +1122,14 @@ export default function vendetta(pi: ExtensionAPI) {
   // agent/tool lifecycle and ask; they cannot report the native approval dialog.
   pi.on("tool_approval_requested", (event, ctx) => {
     if (!root(ctx)) return;
+    try { wrapApprove(ctx.ui); } catch { /* The terminal alone answers it. */ }
+    requested.set(event.toolCallId, { tool: event.toolName, ...(event.reason ? { reason: event.reason } : {}) });
     approvals.add(event.toolCallId); publish();
   });
   pi.on("tool_approval_resolved", (event, ctx) => {
     if (!root(ctx)) return;
+    requested.delete(event.toolCallId);
+    if (answerable?.call === event.toolCallId) answerable = undefined;
     approvals.delete(event.toolCallId); publish();
   });
   pi.on("auto_retry_start", (_event, ctx) => {
@@ -838,7 +1142,10 @@ export default function vendetta(pi: ExtensionAPI) {
     bridge?.close(); bridge = undefined;
     context = undefined;
     active = false; phase = "stopped"; detail = "Session ended";
-    questions.clear(); approvals.clear(); taskAgents.clear(); publish();
+    questions.clear(); approvals.clear(); requested.clear(); callInputs.clear(); answerable = undefined; review = undefined;
+    taskAgents.clear(); publish();
+    const approving = approveHost[approveKey];
+    if (approving?.claim === claimApproval) { approving.claim = undefined; approving.release = undefined; }
     if (backgroundTimer) { clearInterval(backgroundTimer); backgroundTimer = undefined; }
     try { unlinkSync(destination); } catch { /* Already removed. */ }
     session = "";

@@ -1,7 +1,7 @@
 ---
 title: "Voice"
 description: "The speech plugin transcribes voice notes and dictation and reads replies aloud."
-lastUpdated: 2026-12-06
+lastUpdated: 2026-12-08
 lead: false
 ---
 
@@ -130,7 +130,8 @@ A call lasts up to `max_minutes`, and a dropped connection ends it.
 ### Set it up
 
 The app plugin holds the call. `voice-elevenlabs` hears you and speaks through
-ElevenLabs. `voice-brain` decides what is said, with a model on your Claude login.
+ElevenLabs. `voice-brain` decides what is said, with a model on your Claude login, or through omp
+with `model_harness = "omp"`.
 
 ```toml
 [plugins.app.voice]
@@ -149,7 +150,7 @@ voice = "JBFqnCBsd6RMkjVDRZzb"   # ElevenLabs voice ID
 # eagerness = "normal"           # patient | normal | eager: how soon a pause ends your turn
 
 [plugins.voice-brain]
-# model_harness = "claude"       # a harness that can hold a call; Claude for now
+# model_harness = "claude"       # a harness that can hold a call: claude or omp
 # model = "sonnet"
 # effort = "low"
 # progress_seconds = 45          # 15–300: how often it tells you how the work goes
@@ -181,14 +182,15 @@ calls signed with your key, for a conversation started here, are taken.
 ### Cost and privacy
 
 ElevenLabs bills a call by the minute, including the quiet while an agent works; end a call
-you no longer need. The brain runs on your Claude subscription.
+you no longer need. The brain runs on your Claude subscription, or omp's login with
+`model_harness = "omp"`.
 
 Vendetta keeps nothing said: words and turns live in memory for the call, and only what the
 brain sends an agent reaches a chat. Audio goes between your device and ElevenLabs, never
 through Vendetta. The engine records no voice and has retention set to 0 days, with
 transcripts and audio deleted. ElevenLabs offers no zero-retention mode for Speech Engine
-yet. What you say and the agent's context also reach the brain's model, as any Claude
-prompt does.
+yet. What you say and the agent's context also reach the brain's model, as any prompt
+to it does.
 
 ## Dictation
 

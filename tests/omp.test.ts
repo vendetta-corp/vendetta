@@ -6,7 +6,7 @@ import { createConnection } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import type { AskToolInput, ExtensionAPI, ExtensionContext, ToolDefinition } from "@oh-my-pi/pi-coding-agent";
 import { createInteractiveBridge, kernel, type Identity, type Question, type Request } from "../crates/harness/integrations/interactive";
-import extension, { claudeModelsPath, claudeOrigin, claudePlaceholder, claudeUsageAccount, claudeUsagePath, sharedClaudeLogin, workflowReader } from "../plugins/harness-omp/integrations/omp";
+import extension, { integrationReplaced, launchName, offeredModels, sourceDigest, claudeModelsPath, claudeOrigin, claudePlaceholder, claudeUsageAccount, claudeUsagePath, sharedClaudeLogin, workflowReader } from "../plugins/harness-omp/integrations/omp";
 import { createServer } from "node:net";
 
 test.each([true, false])("omp tracks root lifecycle without child interference (hasUI=%s)", async (hasUI) => {
@@ -233,7 +233,7 @@ function rpc(path: string, request: Request): Promise<Reply> {
   });
 }
 
-async function interactiveFixture() {
+async function interactiveFixture(extra: Record<string, unknown> = {}) {
   const dir = mkdtempSync(join(tmpdir(), "vendetta-omp-interactive-"));
   const previous = process.env.XDG_STATE_HOME;
   process.env.XDG_STATE_HOME = dir;
@@ -270,6 +270,7 @@ async function interactiveFixture() {
       messages.push(content);
       deliveries.push(options);
     },
+    ...extra,
   };
   const emit = async (name: string, event = {}, context = ctx) => handlers.get(name)!(event, context);
   extension(api as unknown as ExtensionAPI);
@@ -1256,4 +1257,262 @@ test("omp takes the shared Claude login only through the socket the worker names
     server.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// A fake omp approval dialog: open until the owner answers in the terminal
+// (`answer`) or its signal closes it, which omp reads as a denial.
+function approvalDialog() {
+  const open: Array<{ prompt: { full: string }; answer: (value: string) => void }> = [];
+  const approve = (prompt: { full: string; compact: string }, options?: { signal?: AbortSignal }) =>
+    new Promise<string>(resolve => {
+      const entry = { prompt, answer: resolve };
+      open.push(entry);
+      options?.signal?.addEventListener("abort", () => resolve("deny"), { once: true });
+    });
+  return { ui: { approve }, open };
+}
+
+test("omp approvals: the owner answers the root's one open dialog from the apps", async () => {
+  const ownerKey = Symbol.for("vendetta.omp.observer");
+  const global = globalThis as Record<symbol, unknown>;
+  const owner = global[ownerKey];
+  delete global[ownerKey];
+  const f = await interactiveFixture();
+  const dialog = approvalDialog();
+  const ctx = f.ctx as typeof f.ctx & { ui?: unknown };
+  ctx.ui = dialog.ui;
+  const ask = async (call: string, command: string, reason?: string) => {
+    await f.emit("tool_call", { type: "tool_call", toolCallId: call, toolName: "bash", input: { command, timeout: 30 } });
+    await f.emit("tool_approval_requested", { toolCallId: call, toolName: "bash", ...(reason ? { reason } : {}) });
+    return (ctx.ui as typeof dialog.ui).approve({ full: `Allow tool: bash${reason ? `\nReason: ${reason}` : ""}\n${command}`, compact: "" });
+  };
+  const resolved = (call: string) => f.emit("tool_approval_resolved", { toolCallId: call, toolName: "bash" });
+  try {
+    // Allowed from the apps: omp's dialog closes as approved once.
+    const first = ask("c1", "rm -rf build\nls", "outside the workspace");
+    const open = (await f.request({ op: "inspect" })).approval!;
+    const wrapped = (ctx.ui as { approve: Function }).approve;
+    expect(open).toMatchObject({ tool: "bash", input: { command: "rm -rf build" },
+      full: { command: "rm -rf build\nls" }, reason: "outside the workspace" });
+    expect(JSON.parse(readFileSync(f.stateFile, "utf8")).state).toBe("approval");
+    expect(await f.request({ op: "approve", approval_id: "f".repeat(32), allow: true }))
+      .toMatchObject({ ok: false, error: "stale_question", rejected: true });
+    expect(await f.request({ op: "approve", approval_id: open.id, allow: true })).toMatchObject({ ok: true, submitted: true });
+    expect(await first).toBe("once");
+    expect(await f.request({ op: "approve", approval_id: open.id, allow: true }))
+      .toMatchObject({ ok: false, error: "stale_question" });
+    await resolved("c1");
+
+    // Denied from the apps.
+    const second = ask("c2", "git push --force");
+    const denied = (await f.request({ op: "inspect" })).approval!;
+    expect(denied.id).not.toBe(open.id);
+    expect((await f.request({ op: "approve", approval_id: denied.id, allow: false })).ok).toBe(true);
+    expect(await second).toBe("deny");
+    await resolved("c2");
+
+    // Answered in the terminal: the apps' approval goes with it.
+    const third = ask("c3", "make deploy");
+    expect((await f.request({ op: "inspect" })).approval).toBeTruthy();
+    dialog.open.at(-1)!.answer("session");
+    expect(await third).toBe("session");
+    await resolved("c3");
+    expect((await f.request({ op: "inspect" })).approval).toBeUndefined();
+
+    // Two open at once, or a prompt another session raised: the terminal's alone.
+    await f.emit("tool_call", { type: "tool_call", toolCallId: "c4", toolName: "bash", input: { command: "one" } });
+    await f.emit("tool_call", { type: "tool_call", toolCallId: "c5", toolName: "bash", input: { command: "two" } });
+    await f.emit("tool_approval_requested", { toolCallId: "c4", toolName: "bash" });
+    await f.emit("tool_approval_requested", { toolCallId: "c5", toolName: "bash" });
+    const both = dialog.ui.approve({ full: "Allow tool: bash\none", compact: "" });
+    expect((await f.request({ op: "inspect" })).approval).toBeUndefined();
+    dialog.open.at(-1)!.answer("deny");
+    expect(await both).toBe("deny");
+    await resolved("c4"); await resolved("c5");
+    await f.emit("tool_approval_requested", { toolCallId: "c6", toolName: "bash" });
+    const other = (ctx.ui as typeof dialog.ui).approve({ full: "Allow tool: write\n/tmp/x", compact: "" });
+    expect((await f.request({ op: "inspect" })).approval).toBeUndefined();
+    dialog.open.at(-1)!.answer("once");
+    expect(await other).toBe("once");
+    await resolved("c6");
+    // The UI is wrapped once however many approvals it shows.
+    expect((ctx.ui as { approve: Function }).approve).toBe(wrapped);
+  } finally { await f.close(); global[ownerKey] = owner; }
+});
+
+test("omp plan review: the owner picks its next step, or refines it, from the apps", async () => {
+  const ownerKey = Symbol.for("vendetta.omp.observer");
+  const global = globalThis as Record<symbol, unknown>;
+  const owner = global[ownerKey];
+  delete global[ownerKey];
+  const f = await interactiveFixture();
+  const picks: Array<[string, string, unknown]> = [];
+  const ctx = f.ctx as typeof f.ctx & { resolvePlanReview?: Function };
+  ctx.resolvePlanReview = (id: string, choice: string, input?: unknown) => {
+    picks.push([id, choice, input]);
+    return id === "review-1" || id === "review-2";
+  };
+  const options = [
+    { id: "execute", label: "Approve and execute", disabled: false },
+    { id: "keep", label: "Approve and keep context", disabled: true },
+    { id: "refine", label: "Refine", disabled: false },
+  ];
+  const state = () => JSON.parse(readFileSync(f.stateFile, "utf8"));
+  try {
+    await f.emit("plan_review_requested", { reviewId: "review-1", sessionId: "root", title: "Ship it",
+      planFilePath: "/p.md", planContent: "1. Build\n2. Test", options });
+    expect(state()).toMatchObject({ state: "input", question_pending: true });
+    const question = (await f.request({ op: "inspect" })).question!;
+    expect(question.questions).toEqual([{ id: "plan", header: "Plan review", question: "Ship it\n\n1. Build\n2. Test",
+      options: [{ label: "Approve and execute" }], custom: true }]);
+    // A prompt waits for the review; a choice it does not offer is refused.
+    expect((await f.request({ op: "text", text: "hello" })).error).toBe("busy");
+    for (const answer of [{ id: "plan", selected_options: ["Approve and keep context"] }, { id: "plan", selected_options: ["Refine"] }]) {
+      expect((await f.request({ op: "answer", question_id: question.id, answers: [answer] })).error).toBe("invalid_answer");
+    }
+    expect((await f.request({ op: "answer", question_id: question.id,
+      answers: [{ id: "plan", selected_options: ["Approve and execute"] }] })).ok).toBe(true);
+    expect(picks.at(-1)).toEqual(["review-1", "execute", undefined]);
+    expect((await f.request({ op: "inspect" })).question).toBeNull();
+    expect(state().question_pending).toBe(false);
+
+    // The owner's own words refine the plan.
+    await f.emit("plan_review_requested", { reviewId: "review-2", sessionId: "root", title: "", planFilePath: "/p.md",
+      planContent: "Plan", options });
+    const refine = (await f.request({ op: "inspect" })).question!;
+    expect((await f.request({ op: "answer", question_id: refine.id,
+      answers: [{ id: "plan", selected_options: [], custom_input: "Add a rollback step" }] })).ok).toBe(true);
+    expect(picks.at(-1)).toEqual(["review-2", "refine", { feedback: "Add a rollback step" }]);
+
+    // Closed in the terminal: the question goes; one omp no longer holds is stale.
+    await f.emit("plan_review_requested", { reviewId: "review-3", sessionId: "root", title: "", planFilePath: "/p.md",
+      planContent: "Plan", options });
+    const stale = (await f.request({ op: "inspect" })).question!;
+    expect((await f.request({ op: "answer", question_id: stale.id,
+      answers: [{ id: "plan", selected_options: ["Approve and execute"] }] })).error).toBe("stale_question");
+    await f.emit("plan_review_resolved", { reviewId: "review-3", sessionId: "root", choice: "execute", by: "local" });
+    expect((await f.request({ op: "inspect" })).question).toBeNull();
+  } finally { await f.close(); global[ownerKey] = owner; }
+});
+
+test("omp: a turn that ends on its login refused reads auth_failed until the next starts", async () => {
+  const ownerKey = Symbol.for("vendetta.omp.observer");
+  const global = globalThis as Record<symbol, unknown>;
+  const owner = global[ownerKey];
+  delete global[ownerKey];
+  const f = await interactiveFixture();
+  const state = () => JSON.parse(readFileSync(f.stateFile, "utf8"));
+  const end = (errorMessage: string) => f.emit("agent_end", { messages: [{ role: "assistant", stopReason: "error", errorMessage }] });
+  try {
+    await f.emit("agent_start");
+    await end('401 {"type":"error","error":{"type":"authentication_error","message":"OAuth token has expired"}}');
+    expect(state()).toMatchObject({ state: "input", activity: "error", auth_failed: { login_renewed: false } });
+    expect(state().detail).toContain("/login");
+    await f.emit("agent_start");
+    expect(state().auth_failed).toBeUndefined();
+    await end("You have hit your usage limit");
+    expect(state()).toMatchObject({ state: "limited" });
+    expect(state().auth_failed).toBeUndefined();
+    await f.emit("agent_start");
+    await end("500 internal server error");
+    expect(state().auth_failed).toBeUndefined();
+  } finally { await f.close(); global[ownerKey] = owner; }
+});
+
+test("omp changes model and effort natively, mid-turn too", async () => {
+  const ownerKey = Symbol.for("vendetta.omp.observer");
+  const global = globalThis as Record<symbol, unknown>;
+  const owner = global[ownerKey];
+  delete global[ownerKey];
+  const f = await interactiveFixture();
+  const set: unknown[] = [];
+  const api = f.api as Record<string, unknown>;
+  api.setModel = async (model: { id: string }) => { set.push(["model", model.id]); return model.id !== "keyless"; };
+  api.setThinkingLevel = (level: string) => { set.push(["effort", level]); };
+  (f.ctx as Record<string, unknown>).models = { resolve: (spec: string) => spec === "missing" ? undefined : { id: spec.split("/").at(-1) } };
+  try {
+    expect((await f.request({ op: "inspect" })) as Record<string, unknown>).toMatchObject({ choice_supported: true });
+    f.setIdle(false);
+    await f.emit("agent_start");
+    expect((await f.request({ op: "choice", model: "anthropic/claude-x", effort: "high" } as never)).ok).toBe(true);
+    expect(set).toEqual([["model", "claude-x"], ["effort", "high"]]);
+    expect((await f.request({ op: "choice", effort: "loud" } as never)).error).toBe("invalid_request");
+    expect((await f.request({ op: "choice", model: "missing" } as never)).error).toBe("invalid_request");
+    expect((await f.request({ op: "choice", model: "keyless" } as never)).error).toBe("unavailable");
+    expect((await f.request({ op: "choice" } as never)).error).toBe("invalid_request");
+    expect((await f.request({ op: "choice", model: "--flag" } as never)).error).toBe("invalid_request");
+    expect(set).toHaveLength(3);
+  } finally { await f.close(); global[ownerKey] = owner; }
+});
+
+test("omp names its new session from --vendetta-name once", async () => {
+  const ownerKey = Symbol.for("vendetta.omp.observer");
+  const global = globalThis as Record<symbol, unknown>;
+  const owner = global[ownerKey];
+  delete global[ownerKey];
+  const flags = new Map<string, unknown>();
+  let name: string | undefined;
+  const named: string[] = [];
+  const f = await interactiveFixture({
+    registerFlag: (flag: string, options: { type: string }) => { flags.set(flag, options.type); },
+    getFlag: (flag: string) => flag === "vendetta-name" ? "Fix the login" : undefined,
+    getSessionName: () => name,
+    setSessionName: async (value: string) => { name = value; named.push(value); },
+  });
+  try {
+    expect(flags.get("vendetta-name")).toBe("string");
+    expect(named).toEqual(["Fix the login"]);
+    await f.switchSession("other");
+    await f.emit("session_start");
+    expect(named).toEqual(["Fix the login"]);
+    expect([launchName("ok"), launchName(" padded"), launchName("two\nlines"), launchName(""), launchName("x".repeat(81))])
+      .toEqual([true, false, false, false, false]);
+  } finally { await f.close(); global[ownerKey] = owner; }
+});
+
+test("omp offers its session's models to Vendetta's picker", async () => {
+  expect(offeredModels([
+    { provider: "anthropic", id: "claude-x", name: "Claude X" },
+    { provider: "anthropic", id: "claude-x", name: "Again" },
+    { provider: "openai", id: "gpt y", name: "Spaced" },
+    { provider: "-p", id: "x" },
+    { provider: "google", id: "gemini", name: "" },
+    { id: "orphan" },
+  ])).toEqual([{ id: "anthropic/claude-x", name: "Claude X" }, { id: "google/gemini", name: "google/gemini" }]);
+  const ownerKey = Symbol.for("vendetta.omp.observer");
+  const global = globalThis as Record<symbol, unknown>;
+  const owner = global[ownerKey];
+  delete global[ownerKey];
+  const f = await interactiveFixture();
+  try {
+    (f.ctx as Record<string, unknown>).models = { list: () => [{ provider: "openai", id: "fixture", name: "Fixture" }] };
+    await f.switchSession("listed");
+    expect(JSON.parse(readFileSync(join(f.dir, "vendetta", "omp-models.json"), "utf8")))
+      .toEqual([{ id: "openai/fixture", name: "Fixture" }]);
+  } finally { await f.close(); global[ownerKey] = owner; }
+});
+
+test("omp says a deploy replaced its extension only when nothing is typed", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "vendetta-omp-replaced-"));
+  try {
+    const file = join(dir, "vendetta.ts");
+    writeFileSync(file, "loaded");
+    const loaded = sourceDigest(file);
+    expect(integrationReplaced(file, loaded, "")).toBe(false);
+    writeFileSync(file, "deployed");
+    expect(integrationReplaced(file, loaded, "")).toBe(true);
+    expect(integrationReplaced(file, loaded, "half typed")).toBe(false);
+    expect(integrationReplaced(file, loaded, undefined)).toBe(false);
+    expect(integrationReplaced(file, "", "")).toBe(false);
+    rmSync(file);
+    expect(integrationReplaced(file, loaded, "")).toBe(false);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+  const ownerKey = Symbol.for("vendetta.omp.observer");
+  const global = globalThis as Record<symbol, unknown>;
+  const owner = global[ownerKey];
+  delete global[ownerKey];
+  const f = await interactiveFixture();
+  try {
+    expect((await f.request({ op: "inspect" })) as Record<string, unknown>).not.toHaveProperty("replaced");
+  } finally { await f.close(); global[ownerKey] = owner; }
 });
