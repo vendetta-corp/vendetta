@@ -87,8 +87,12 @@ def assert_preserved(before, after, retired):
         for key, value in old.items():
             if old['name'] == retired and key in ('pending', 'superseded', 'retired_operations'):
                 continue
-            # An uncertain deletion retires as deleted and closed.
+            # An uncertain deletion retires as deleted and closed, and keeps
+            # no transcript cursor or delivered final.
             if old['name'] == retired == 'delete_topic' and key in ('deleted', 'closed'):
+                continue
+            if old['name'] == retired == 'delete_topic' and key in ('cursor', 'final_reference'):
+                assert new.get(key) is None, (key, new.get(key))
                 continue
             assert preserved(value, new[key]), (old['name'], key, new[key], value)
         if old['name'] != retired:
