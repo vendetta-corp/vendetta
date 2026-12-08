@@ -192,3 +192,37 @@ fn its_open_database_stands_for_the_transcript() {
     );
     assert!(Agy.transcript_session(Path::new("/tmp/t.jsonl")).is_none());
 }
+
+#[test]
+fn a_running_conversations_folder_comes_from_its_hook_records() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(hooked_cwd(dir.path(), ID).is_none());
+    std::fs::write(
+        dir.path().join(format!("7-{ID}.json")),
+        r#"{"cwd": "/w/app"}"#,
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("7-other.json"), r#"{"cwd": "/elsewhere"}"#).unwrap();
+    assert_eq!(hooked_cwd(dir.path(), ID).as_deref(), Some("/w/app"));
+}
+
+#[test]
+fn a_running_conversation_not_yet_indexed_is_found() {
+    let data = index::data_dir(None).unwrap();
+    let logs = data.join(format!("brain/{ID}/.system_generated/logs"));
+    std::fs::create_dir_all(&logs).unwrap();
+    let input = json!({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE",
+        "created_at": "2026-12-08T20:03:04Z", "content": "<USER_REQUEST>\nhi\n</USER_REQUEST>"});
+    std::fs::write(logs.join(TRANSCRIPT), format!("{input}\n")).unwrap();
+    let state = vendetta_protocol::state_directory();
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(state.join(format!("7-{ID}.json")), r#"{"cwd": "/w/app"}"#).unwrap();
+    let found = vendetta_harness::served::find_session(&Agy, &Agy.session_roots(None), ID).unwrap();
+    assert_eq!(
+        found,
+        Some((
+            std::fs::canonicalize(logs.join(TRANSCRIPT)).unwrap(),
+            "/w/app".into()
+        ))
+    );
+}

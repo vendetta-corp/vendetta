@@ -57,6 +57,25 @@ pub(crate) fn blocker(screen: &str) -> Option<Blocker> {
     })
 }
 
+/// What agy draws under a turn it cut short: Esc or Ctrl+C, which runs no hook.
+const INTERRUPTED: &str = "Interrupted \u{b7} What should";
+
+/// Why the screen shows agy at its prompt with nothing running: the last
+/// thing above its empty prompt box says its turn was interrupted.
+pub(crate) fn screen_idle(screen: &str) -> Option<String> {
+    let lines: Vec<&str> = screen
+        .lines()
+        .map(str::trim_end)
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    // The prompt box: a rule, the prompt's lines, a rule, then its footer.
+    let bottom = lines.iter().rposition(|line| is_rule(line))?;
+    let top = lines[..bottom].iter().rposition(|line| is_rule(line))?;
+    let empty = lines[top + 1..bottom].iter().all(|line| line.trim() == ">");
+    let above = lines[..top].last()?;
+    (empty && top + 1 < bottom && above.contains(INTERRUPTED)).then(|| "Interrupted".to_owned())
+}
+
 /// A rule across the screen: box-drawing dashes only.
 fn is_rule(line: &str) -> bool {
     let line = line.trim();
@@ -105,6 +124,22 @@ fn text(lines: &[&str]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_interrupt_above_an_empty_prompt_is_idle() {
+        let interrupted = format!(
+            "> Write an essay\n  \u{23bf}  Interrupted \u{b7} What should Antigravity CLI do instead?\n{RULE}\n>\n{RULE}\n? for shortcuts      Gemini 4 Hydrogen \u{b7} low\n"
+        );
+        assert_eq!(screen_idle(&interrupted).as_deref(), Some("Interrupted"));
+        // Text typed into the prompt: still at it, but no longer only waiting.
+        let typed = interrupted.replace(&format!("{RULE}\n>\n"), &format!("{RULE}\n> next\n"));
+        assert!(screen_idle(&typed).is_none());
+        let again = format!(
+            "  \u{23bf}  Interrupted \u{b7} What should Antigravity CLI do instead?\n{RULE}\n> Write more\n  \u{280b} Working\n{RULE}\n>\n{RULE}\n? for shortcuts\n"
+        );
+        assert!(screen_idle(&again).is_none());
+        assert!(screen_idle("plain text").is_none());
+    }
 
     const RULE: &str = "────────────────────────────────────────";
     const STATUS: &str = "esc to cancel                         Gemini 4 Hydrogen · high";

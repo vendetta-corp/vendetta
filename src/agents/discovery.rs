@@ -537,6 +537,9 @@ impl Monitor {
                     }
                 });
                 source = &harness.declaration.status_source;
+            } else if harness.capabilities.idle_until_recorded {
+                signal.state = State::Idle;
+                signal.detail = "Ready for a prompt".into();
             }
             let now = chrono::Utc::now().timestamp_millis();
             let signal = limit_shown(signal, now);

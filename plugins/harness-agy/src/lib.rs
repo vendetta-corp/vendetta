@@ -123,6 +123,8 @@ impl Plugin for Agy {
                 SystemInstructions,
                 TranscriptStatus,
                 ScreenPrompts,
+                IdleUntilRecorded,
+                DefersBaseline,
             ],
             detect: Detect {
                 names: owned(&["agy"]),
@@ -181,6 +183,10 @@ impl Plugin for Agy {
         blocker::blocker(screen)
     }
 
+    fn screen_idle(&self, screen: &str) -> Option<String> {
+        blocker::screen_idle(screen)
+    }
+
     // Sessions.
 
     fn session_roots(&self, home: Option<&Path>) -> Vec<PathBuf> {
@@ -222,7 +228,11 @@ impl Plugin for Agy {
         if !first["step_index"].is_u64() || !first["type"].is_string() {
             return None;
         }
-        let cwd = index::entry(&index::data_dir(None)?, id)?.cwd?;
+        // agy indexes a conversation some time after it starts; its hooks'
+        // records name the folder of one still running.
+        let cwd = index::data_dir(None)
+            .and_then(|data| index::entry(&data, id)?.cwd)
+            .or_else(|| hooked_cwd(&vendetta_protocol::state_directory(), id))?;
         vendetta_harness::header_identity(id, &cwd, id, valid_id)
     }
 
@@ -385,6 +395,31 @@ pub fn transcript(data: &Path, id: &str) -> PathBuf {
 }
 
 /// A conversation id as agy writes them: a UUID.
+/// The working folder the newest hook record of conversation `id` names, in
+/// the status `directory` (`PID-ID.json`).
+pub fn hooked_cwd(directory: &Path, id: &str) -> Option<String> {
+    let suffix = format!("-{id}.json");
+    std::fs::read_dir(directory)
+        .ok()?
+        .flatten()
+        .filter(|file| {
+            file.file_name()
+                .to_str()
+                .is_some_and(|name| name.ends_with(&suffix))
+        })
+        .filter_map(|file| {
+            let modified = file.metadata().ok()?.modified().ok()?;
+            let record: Value = serde_json::from_slice(&std::fs::read(file.path()).ok()?).ok()?;
+            let cwd = record["cwd"]
+                .as_str()
+                .filter(|cwd| !cwd.is_empty())?
+                .to_owned();
+            Some((modified, cwd))
+        })
+        .max()
+        .map(|(_, cwd)| cwd)
+}
+
 pub fn valid_id(id: &str) -> bool {
     id.len() == 36
         && id.bytes().enumerate().all(|(index, byte)| match index {

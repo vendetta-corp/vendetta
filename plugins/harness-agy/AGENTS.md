@@ -40,12 +40,18 @@ These rules are the owner's: change them only when asked, and add new ones here,
 - A final reply whose `vendetta://` links open nothing goes back once (`executionNum` 0;
   `continuationActive` stays false across agy's blocks); agy writes the block as a
   `SYSTEM_MESSAGE` that the reader skips the final for.
+- agy runs `SessionStart` with its first prompt, not at its start, and writes its transcript
+  then too: it declares `idle_until_recorded` (a process with no record reads idle, "Ready for
+  a prompt") and `defers_baseline`.
 - Questions (`ask_question`) and permission prompts are answered from the apps off the screen
   (`blocker`), the owner alone, by the option's digit: `question_pending` stays false so the
   worker reads the dialog. agy has no event for its permission prompt, so it declares
   `screen_prompts`: a running agent quiet for a second has its tmux pane read, at most once a
   second (`src/agents/screen_prompts.rs`), and reads as input, "Permission needed", while a
-  numbered picker shows.
+  numbered picker shows. An interrupt (Esc, Ctrl+C) runs no hook either: one cut short mid-step
+  leaves a `CANCELED` record (`src/status.rs`); one before agy's first step leaves nothing, so the
+  same pane reading makes it idle while "Interrupted · What should…" sits right above an empty
+  prompt box (`blocker::screen_idle`).
 - A `vendetta.toml` a write tool wrote is checked (`check_project_file`, 3 s); its error
   replaces the tool's result (agy gives hooks no result to add to).
 

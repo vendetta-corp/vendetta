@@ -209,9 +209,13 @@ pub enum Capability {
     /// Its agents' status comes from the transcript each holds open, which
     /// the worker finds by `open_transcript_prefix` and the harness watches.
     TranscriptStatus,
-    /// Its permission prompts show only on its screen: a quiet running agent's
-    /// tmux pane is read for one, which then reads as input.
+    /// Its permission prompts and interrupts show only on its screen: a quiet
+    /// running agent's tmux pane is read, and reads as input while a prompt
+    /// shows, or idle while the harness reads it waiting at its prompt.
     ScreenPrompts,
+    /// Its first status record comes with its first prompt: until one, its
+    /// process reads idle, ready for a prompt.
+    IdleUntilRecorded,
     /// One this build does not know.
     #[serde(other)]
     Other,
