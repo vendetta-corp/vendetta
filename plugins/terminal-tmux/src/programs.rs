@@ -2,7 +2,9 @@
 //! output is piped (`pipe-pane -O`) to `vendetta-terminal-tmux tap`, which hands
 //! the pipe to this plugin over a socket and exits, so one process reads
 //! every pane. A pane already piped elsewhere is left alone; this plugin's
-//! pipes close with it.
+//! pipes close with it. The server pipes each new pane itself, from hooks
+//! ([`HOOKS`]); panes are listed when a pipe arrives for one not listed yet or
+//! closes, when the server changes, and every [`BACKSTOP`] for what no hook saw.
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     collections::{BTreeSet, HashMap},
@@ -11,6 +13,7 @@ use std::{
         unix::net::{UnixListener, UnixStream},
     },
     path::{Path, PathBuf},
+    sync::Condvar,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -19,8 +22,16 @@ use vendetta_terminal::program::{Programs, Terminal};
 use vendetta_tmux::Tmux;
 use vendetta_ui_common::plugin::terminating;
 
-/// How often new panes get a pipe.
-const PIPE_EVERY: Duration = Duration::from_millis(500);
+/// How often the server is checked for a restart, without running tmux.
+const SERVER_EVERY: Duration = Duration::from_secs(1);
+/// How often panes are listed when nothing asked for it.
+const BACKSTOP: Duration = Duration::from_secs(30);
+/// The hooks by which the server pipes a new pane as it makes it.
+const HOOKS: [&str; 3] = [
+    "after-new-session[112]",
+    "after-new-window[112]",
+    "after-split-window[112]",
+];
 /// How long a pipe asked for may take to arrive before it is asked again.
 const PIPE_WAIT: Duration = Duration::from_secs(10);
 /// The most read from a pane at once.
@@ -45,6 +56,9 @@ pub struct Taps {
     left: Mutex<Option<BTreeSet<String>>>,
     /// What [`Piped`] last wrote.
     written: Mutex<Option<Piped>>,
+    /// Set when the panes should be listed now: a pipe came for a pane not
+    /// listed yet, or one closed.
+    wake: (Mutex<bool>, Condvar),
 }
 
 impl Programs for Taps {
@@ -118,8 +132,11 @@ impl Taps {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .get(&pane)
-            .copied()
-            .unwrap_or(0);
+            .copied();
+        if pane_pid.is_none() {
+            self.wake();
+        }
+        let pane_pid = pane_pid.unwrap_or(0);
         set_nonblocking(&pipe)?;
         self.asked
             .lock()
@@ -202,18 +219,64 @@ impl Taps {
                 }
                 if closed {
                     taps.remove(&pane);
+                    self.wake();
                 }
             }
         }
     }
 
-    /// Pipe each pane not piped yet, every [`PIPE_EVERY`].
+    /// Lists the panes at the next chance.
+    fn wake(&self) {
+        let (woken, bell) = &self.wake;
+        *woken
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = true;
+        bell.notify_one();
+    }
+
+    /// Waits up to `timeout` for [`Taps::wake`]; whether it came.
+    fn woken(&self, timeout: Duration) -> bool {
+        let (woken, bell) = &self.wake;
+        let guard = woken
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (mut guard, _) = bell
+            .wait_timeout_while(guard, timeout, |woken| !*woken)
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        std::mem::take(&mut *guard)
+    }
+
+    /// Pipe each pane not piped yet: the server's hooks pipe new panes, and
+    /// panes are listed as [`Taps::wake`], a new server, or [`BACKSTOP`] ask.
     fn pipe(&self, tmux: &Tmux, program: &Path, socket: &Path) {
         let heartbeat = Heartbeat::new("Program pipes", Duration::from_secs(120));
         let mut reported = String::new();
+        let mut hooked: Option<String> = None;
+        let mut listed: Option<Instant> = None;
+        let mut woken = true;
         while !terminating() {
             heartbeat.beat();
-            let message = match self.pipe_new(tmux, program, socket) {
+            let result = (|| -> Result<()> {
+                if !tmux.server_running()? {
+                    hooked = None;
+                    return Ok(());
+                }
+                let server = tmux.server_key()?;
+                let again = hooked.as_deref() != Some(server.as_str());
+                // Without hooks, the backstop still pipes new panes.
+                let hooks = if again {
+                    hooked = Some(server.clone());
+                    hook(tmux, program, socket)
+                } else {
+                    Ok(())
+                };
+                if again || woken || listed.is_none_or(|at| at.elapsed() >= BACKSTOP) {
+                    listed = Some(Instant::now());
+                    self.pipe_new(tmux, &server, program, socket)?;
+                }
+                hooks
+            })();
+            let message = match result {
                 Ok(()) => String::new(),
                 Err(error) => format!("{error:#}"),
             };
@@ -221,15 +284,12 @@ impl Taps {
                 eprintln!("vendetta-terminal-tmux: program status: {message}");
             }
             reported = message;
-            std::thread::sleep(PIPE_EVERY);
+            woken = self.woken(SERVER_EVERY);
         }
     }
 
-    fn pipe_new(&self, tmux: &Tmux, program: &Path, socket: &Path) -> Result<()> {
-        if !tmux.server_running()? {
-            return Ok(());
-        }
-        let server = tmux.server_key()?;
+    fn pipe_new(&self, tmux: &Tmux, server: &str, program: &Path, socket: &Path) -> Result<()> {
+        let server = server.to_owned();
         let listed = tmux.call(&[
             "list-panes",
             "-a",
@@ -334,8 +394,9 @@ impl Taps {
         Ok(())
     }
 
-    /// Close this terminal's pipes, as it ends.
+    /// Close this terminal's pipes, and its hooks, as it ends.
     pub fn close(&self, tmux: &Tmux) {
+        unhook(tmux);
         let panes: Vec<String> = self
             .taps
             .lock()
@@ -383,6 +444,28 @@ impl Piped {
 }
 
 /// The shell command tmux runs for a pane's pipe, its pane ID to follow.
+/// Has the server pipe each pane it makes from now on, as [`Taps::pipe_new`] does.
+fn hook(tmux: &Tmux, program: &Path, socket: &Path) -> Result<()> {
+    // Its paths hold no quote ([`tap_command`]), and `-o` never replaces a pipe.
+    let command = format!(
+        "pipe-pane -O -o '{} #{{pane_id}}'",
+        tap_command(program, socket)?
+    );
+    for name in HOOKS {
+        tmux.call(&["set-hook", "-g", name, &command])?;
+    }
+    Ok(())
+}
+
+/// Takes this plugin's hooks out of the server.
+pub fn unhook(tmux: &Tmux) {
+    if tmux.server_running().unwrap_or(false) {
+        for name in HOOKS {
+            let _ = tmux.call(&["set-hook", "-gu", name]);
+        }
+    }
+}
+
 fn tap_command(program: &Path, socket: &Path) -> Result<String> {
     let word = |path: &Path| -> Result<String> {
         let text = path.to_str().context("Non-UTF8 path")?;

@@ -126,6 +126,10 @@ fn run() -> Result<()> {
         .inspect_err(|error| eprintln!("vendetta-terminal-tmux: program status: {error:#}"))
         .ok()
         .flatten();
+    // Off, it leaves no hooks an earlier run set to pipe new panes.
+    if !settings.program_status {
+        programs::unhook(&Tmux::new(Some(socket.clone()))?);
+    }
     let programs = taps
         .clone()
         .map(|taps| taps as Arc<dyn vendetta_terminal::program::Programs>);
