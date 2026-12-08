@@ -1,7 +1,7 @@
 ---
 title: "Plugins"
 description: "A plugin is a separate program that the worker starts, keeps running, and stops with itself."
-lastUpdated: 2026-12-06
+lastUpdated: 2026-12-08
 lead: false
 ---
 
@@ -208,7 +208,8 @@ worker's own from the others.
 
 
 - **Skills** are copied into each target's `shared/plugin`, a Claude plugin its Claude
-  loads (`CLAUDE_CODE_PLUGIN_DIRS`), listed as `shared:NAME`. A skill with a file named like
+  loads (`CLAUDE_CODE_PLUGIN_DIRS`), and omp too (`--plugin-dir`, from its next start),
+  listed as `shared:NAME`. A skill with a file named like
   a credential (`.env`, `*.pem`, `*credentials*`, …), something shaped like a token or a
   private key, a link outside it, or more than 32 MiB or 4,000 files is never shared; the
   picker says which file. A flagged file you checked is cleared by its path and its
