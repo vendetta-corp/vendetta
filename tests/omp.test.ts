@@ -6,7 +6,8 @@ import { createConnection } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import type { AskToolInput, ExtensionAPI, ExtensionContext, ToolDefinition } from "@oh-my-pi/pi-coding-agent";
 import { createInteractiveBridge, kernel, type Identity, type Question, type Request } from "../crates/harness/integrations/interactive";
-import extension from "../plugins/harness-omp/integrations/omp";
+import extension, { claudeOrigin, claudePlaceholder, sharedClaudeLogin } from "../plugins/harness-omp/integrations/omp";
+import { createServer } from "node:net";
 
 test.each([true, false])("omp tracks root lifecycle without child interference (hasUI=%s)", async (hasUI) => {
   const dir = mkdtempSync(join(tmpdir(), "vendetta-omp-test-"));
@@ -1056,6 +1057,57 @@ test("omp names its running async jobs as background work while they run", async
     await emit("session_shutdown").catch(() => {});
     global[ownerKey] = owner;
     if (previous === undefined) delete process.env.XDG_STATE_HOME; else process.env.XDG_STATE_HOME = previous;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("omp takes the shared Claude login only through the socket the worker names", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "vendetta-omp-claude-"));
+  const socket = join(dir, "claude.sock");
+  const heads: string[] = [];
+  const server = createServer(connection => {
+    let data = "";
+    connection.on("data", chunk => {
+      data += chunk;
+      if (!data.includes("\r\n\r\n")) return;
+      heads.push(data.split("\r\n\r\n")[0]);
+      connection.end("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}");
+    });
+  });
+  await new Promise<void>(resolve => server.listen(socket, resolve));
+  try {
+    const registered: Array<[string, unknown]> = [];
+    const pi = { registerProvider: (name: string, config: unknown) => registered.push([name, config]) };
+    const passed: string[] = [];
+    const target = { fetch: (async (input: string | URL | Request) => { passed.push(String(input)); return new Response("direct"); }) as typeof fetch };
+
+    // Without the worker's word, omp keeps its own login and transport.
+    sharedClaudeLogin(pi as never, {}, target);
+    expect(registered).toEqual([]);
+    await target.fetch(`${claudeOrigin}/v1/messages`);
+    expect(passed).toEqual([`${claudeOrigin}/v1/messages`]);
+
+    const routed: string[] = [];
+    const wrapped = { fetch: ((input: string | URL | Request, init?: RequestInit & { unix?: string }) => {
+      if (init?.unix) return globalThis.fetch(input, init);
+      routed.push(String(input));
+      return Promise.resolve(new Response("direct"));
+    }) as typeof fetch };
+    sharedClaudeLogin(pi as never, { VENDETTA_ANTHROPIC_UNIX_SOCKET: socket }, wrapped);
+    sharedClaudeLogin(pi as never, { VENDETTA_ANTHROPIC_UNIX_SOCKET: socket }, wrapped);
+    expect(registered).toEqual([["anthropic", { apiKey: claudePlaceholder }], ["anthropic", { apiKey: claudePlaceholder }]]);
+    const response = await wrapped.fetch(`${claudeOrigin}/v1/messages?beta=true`, {
+      method: "POST", headers: { authorization: `Bearer ${claudePlaceholder}` }, body: "{}",
+    });
+    expect(response.status).toBe(200);
+    expect(heads).toHaveLength(1);
+    expect(heads[0]).toStartWith("POST /v1/messages?beta=true HTTP/1.1");
+    // Every other request goes as before, through one wrapper however often the factory runs.
+    await wrapped.fetch("http://localhost:3000/");
+    await wrapped.fetch("https://api.anthropic.com/v1/messages");
+    expect(routed).toEqual(["http://localhost:3000/", "https://api.anthropic.com/v1/messages"]);
+  } finally {
+    server.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });

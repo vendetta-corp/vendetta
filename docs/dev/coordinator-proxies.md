@@ -44,9 +44,10 @@ These rules are the owner's (2026-11-29): change them only when asked.
 - A worker keeps a proxy's reports only from the side that runs it for it now, and forgets
   them when it moves either way; the Claude proxy's two sides' reports are kept apart, each
   for its own targets.
-- Agents it starts on its host get Claude's socket mode (while `host` takes the
-  coordinator's login) and an include of the `gitconfig` in their launch environment, added
-  at launch and never kept in the saved launch.
+- Agents it starts on its host get Claude's socket mode, or omp's routed base URL
+  (`plugins/harness-omp/AGENTS.md`), while `host` takes the coordinator's login, and an
+  include of the `gitconfig` in their launch environment, added at launch and never kept
+  in the saved launch.
 - Only bytes and the proxies' own files cross: a worker never holds a token or a shared
   server's definition; the coordinator's proxy adds them.
 

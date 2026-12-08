@@ -1,7 +1,7 @@
 ---
 title: "Coordinator"
 description: "A coordinator links your workers: one per host, each running its own agents."
-lastUpdated: 2026-12-06
+lastUpdated: 2026-12-08
 lead: false
 ---
 
@@ -222,6 +222,11 @@ coordinator: while any target takes its own login, its Claude proxy keeps runnin
 those targets alone. A worker's agents on its own login use that host's `claude` login
 directly. Only this worker or the coordinator can be a source, so one place refreshes each
 login, and nothing is copied into sandboxes: they reach a login only through a proxy.
+
+omp agents on the host take the host's source too. On the coordinator's login, omp's
+Anthropic models go through the same proxy, whatever omp's own `/login` holds; its other
+providers are untouched. On this worker's own login, omp uses its own `/login`, as
+before. This needs Vendetta's omp extension (`vendetta install omp`).
 
 While the coordinator is down, or this worker is not joined, or the coordinator runs no
 Claude proxy, a target that takes the coordinator's login gets an error from Claude saying

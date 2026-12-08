@@ -306,7 +306,7 @@ mod tests {
                  "last_used_ms": null, "requests": 0, "input_tokens": 0, "output_tokens": 0,
                  "error": "The coordinator is unreachable"},
                 {"id": "host", "kind": "worker", "instance": null, "sandbox": null,
-                 "login": "own", "state": "ready", "detail": "Their own Claude login on this host"},
+                 "login": "own", "state": "ready", "detail": "Claude and omp use their own logins on this host"},
             ],
         });
         let names = BTreeMap::from([("ana".to_owned(), "Ana".to_owned())]);
