@@ -2241,8 +2241,7 @@ struct ForwardSheet: View {
     @State private var query = ""
 
     var body: some View {
-        let state = model.state
-        let live = state.tree(filter: query, exited: false).sections.flatMap(\.topics).filter { $0.state != .exited }
+        let live = model.listing.tree(filter: query, exited: false).sections.flatMap(\.topics).filter { $0.state != .exited }
         NavigationStack {
             List {
                 Section {
@@ -2273,7 +2272,7 @@ struct ForwardSheet: View {
     }
 
     private func row(_ topic: Topic) -> some View {
-        let state = model.state
+        let state = model.listing
         return Button {
             Haptics.select()
             dismiss()

@@ -316,17 +316,21 @@ final class AppModelTests: XCTestCase {
         _ = await model.request("people", "list")
         let running = model.feed("t-running"), master = model.feed("t-master")
         let state = Redraws { _ = model.state }
+        // The home list and its menu read only the listing.
         let list = Redraws {
-            _ = model.listing
+            _ = model.listing.tree()
+            _ = model.listing.admin
             _ = model.synced
         }
         let runningRow = Redraws {
             _ = running.latest
             _ = running.unread
+            _ = model.rowPreview("t-running", state: .idle)
         }
         let masterRow = Redraws {
             _ = master.latest
             _ = master.unread
+            _ = model.rowPreview("t-master", state: .idle)
         }
         func chat(_ feed: ChatFeed) -> Redraws {
             Redraws {

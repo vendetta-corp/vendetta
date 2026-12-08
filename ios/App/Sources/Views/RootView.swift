@@ -89,7 +89,7 @@ struct RootView: View {
                         model.show(.topic(id))
                         model.startVoiceMode(topic: id)
                     } else {
-                        model.startVoiceMode(topic: model.state.tree(filter: "").master?.id)
+                        model.startVoiceMode(topic: model.listing.tree().master?.id)
                     }
                 } else if let page = HomePinLink.page(url) {
                     // vendetta://pin/PAGE, as the Home Screen widget opens it: the page alone.
@@ -531,7 +531,7 @@ struct VoicePill: View {
                 model.show(.topic(voice.topic))
             } label: {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(model.state.displayName(voice.topic)).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Text(model.listing.displayName(voice.topic)).font(.subheadline.weight(.semibold)).lineLimit(1)
                     Text(title).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
