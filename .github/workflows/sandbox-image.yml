@@ -13,6 +13,8 @@ on:
       - plugins/terminal-tmux/**
       - plugins/diff/**
       - plugins/apps/**
+      - plugins/harness-claude/**
+      - plugins/harness-omp/**
       - integrations/**
       - fixtures/**
       - config.example.toml

@@ -23,10 +23,9 @@ What has to be true before the repository is public and the site says "Install".
 
 ## Repository
 
-- A GitHub organisation or account to publish under, and the repository name.
-- Forgejo stays the working repository and pushes to GitHub, or GitHub becomes primary.
-  Pick one place for issues. Recommendation: GitHub for issues and pull requests, since
-  that's where visitors are.
+- GitHub (`vendetta-corp/vendetta`) is the repository and the place for issues; Forgejo
+  pulls a read-only mirror. Commit and push hooks and CI refuse private text
+  (docs/dev/dev-hooks.md).
 - History: the tree was rewritten on 2026-11-16. Before publishing, scan the whole
   history for secrets and for the owner's hostnames, tailnet name, email, and other
   people's names. Today the tree still names the owner's git host and tailnet in about

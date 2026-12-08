@@ -29,12 +29,28 @@ One checker, `scripts/dev-hooks/check.py`, holds the rules; each harness calls i
   same block.
 - Any error of the checker's own is silent: a hook never blocks for a bug here.
 - `.githooks/pre-commit` refuses a commit whose staged Rust files rustfmt would change, reading
-  what is staged; `third_party/` keeps upstream's formatting. The owner opts in once for every checkout:
-  `git -C ~/projects/vendetta config core.hooksPath .githooks`; agents never set it.
+  what is staged; `third_party/` keeps upstream's formatting.
+- The scrub hooks (`scripts/scrub/check.py`) refuse, never rewrite: `pre-commit` and
+  `pre-merge-commit` check what is staged, `commit-msg` the message, `pre-push` every commit the
+  remote lacks (messages, added paths, each new blob whole) and run gitleaks on them. Public rules
+  are tracked: `.gitleaks.toml` and `scripts/scrub/public.txt` (path prefixes, blob IDs). Private
+  rules name what they guard, so they stay outside the repository in `$VENDETTA_SCRUB_RULES`
+  (default `~/.local/share/vendetta-publish`): `gate.txt` regexes, `replace.txt` and
+  `messages.txt` left sides, `paths.txt`, `strip.txt`. Hashes would not hide them: the guarded
+  words are short and a hash of one falls to a dictionary in seconds. A finding names the place
+  and the rule's file and line, never the text; a path that itself matches is not named. With
+  private rules, gitleaks must be on PATH.
+- CI (`.github/workflows/scrub.yml`) runs the same check on each pull request and push to main:
+  gitleaks and the public rules, plus the private gate when the repository secret `SCRUB_GATE`
+  holds `gate.txt`.
+- `install.sh` sets `core.hooksPath` to `.githooks` when it is unset; by hand:
+  `git -C ~/projects/vendetta config core.hooksPath "$PWD/.githooks"` from the main checkout, so
+  every worktree runs main's hooks whatever its branch. Agents never change it or pass `--no-verify`.
 
 ## Validation
 
-`python3 tests/dev_hooks.py` checks the rules on synthetic input and owned repositories;
+`python3 tests/scrub_hooks.py` checks the scrub hooks on owned repositories with stand-in
+rules; `python3 tests/dev_hooks.py` checks the rules on synthetic input and owned repositories;
 `python3 tests/claude_dev_hooks.py` under real Claude Code with the hooks copied into an owned
 project (a refused build; a turn sent back once that ends once, with one reply); and
 `bun test tests/omp.test.ts` the omp extension.

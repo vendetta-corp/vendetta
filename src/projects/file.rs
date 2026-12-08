@@ -360,7 +360,12 @@ pub(super) fn check(
     let sandbox = link.as_ref().map(|link| link.sandbox.name.clone());
     // An agent naming no harness takes the one a launch there would: in a
     // sandbox, its image's.
-    let unnamed = link.as_ref().and_then(|link| link.sandbox_provider());
+    let unnamed = link.as_ref().and_then(|link| {
+        let default = crate::agents::harnesses::default_provider()
+            .map(|provider| provider.to_string())
+            .unwrap_or_default();
+        link.sandbox_provider(&default)
+    });
     let (project, note) = match &sandbox {
         Some(sandbox) => in_sandbox(raw_project.as_deref(), sandbox),
         None => {
