@@ -1,7 +1,7 @@
 ---
 title: "The chooser"
 description: "The chooser is Vendetta's screen in your terminal."
-lastUpdated: 2026-12-06
+lastUpdated: 2026-12-08
 lead: false
 ---
 
@@ -230,8 +230,10 @@ stopped reporting reads unknown, with how long ("status stale for 3h").
 - **!** in history shows agents that asked for something: questions, approvals,
   completions, usage limits, and errors.
 
-Journals live in `~/.local/state/vendetta/history` for seven days. They hold states and
-target metadata, never prompts, messages, or tool arguments.
+Journals live in `~/.local/state/vendetta/history`, and history lists the last seven days.
+After that, each ended conversation keeps one record there while its transcript exists, so
+the apps and `vendetta agent send` can still resume it. They hold states and target
+metadata, never prompts, messages, or tool arguments.
 
 ## Without a terminal
 

@@ -221,7 +221,7 @@ refused.
 `list_history {limit?, conversation_key?}` lists the newest conversations of the last
 seven days; with `conversation_key`, only that conversation, found in every record of
 any age, so one that newer agents pushed out of a listing, or older than the week, can
-still be resumed while its transcript exists. One whose transcript is gone is left out.
+still be resumed; past the week, only while its transcript exists.
 
 `rename_agent {id | conversation_key, name}` keeps an owner's name for a live or
 recorded conversation in the state directory's `names.json`; `list_agents`,
