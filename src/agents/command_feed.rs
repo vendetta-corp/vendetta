@@ -376,6 +376,9 @@ mod tests {
             at_ms: 0,
             change: None,
             background: 0,
+            hold: false,
+            superseded: 0,
+            members_left: 0,
             fallback: None,
         }
     }

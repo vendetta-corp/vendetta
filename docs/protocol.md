@@ -311,6 +311,11 @@ show `team_working` as its own status, "Team working", wherever they show an age
 A manager is done only when it and its whole tree are idle. `list_history` marks live entries
 the same way. A member's change is an `agents` event, so its managers' marks change with it.
 
+`idle_member_ms` is on a team member idle with nothing to do (`state` `idle`, no team at
+work, no question, not kept) past `[teams] idle_after`: when that idle stretch began. Its
+managers are told once per stretch in a team update; `overview` gives it the detail "Idle
+member, nothing to do".
+
 `close_agent {id, guard_state?}` stops an agent with one SIGTERM to its exact process and
 waits up to 5 s for its exit: `{id, terminated: true}` once it exited, `{id, terminated:
 false, rejected: true}` when nothing was signaled, and `{id, terminated: false, stopping:

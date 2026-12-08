@@ -1766,6 +1766,47 @@ struct Happened<'a> {
     muted: bool,
 }
 
+/// The members an exited manager leaves in its team.
+fn members_left(happened: &Happened) -> usize {
+    let teams = crate::agents::teams::current();
+    [&happened.key, &happened.process]
+        .iter()
+        .map(|key| teams.members(key).len())
+        .max()
+        .unwrap_or(0)
+}
+
+/// The owner's alert that a manager exited with members still in its team.
+fn manager_left(happened: &Happened, left: usize, settings: &Settings) -> Alert {
+    let name = Some(display_title(happened.title))
+        .filter(|name| settings.include_title && !name.is_empty())
+        .unwrap_or_else(|| "A manager".into());
+    let members = if left == 1 { "1 member" } else { "members" };
+    let mut body = format!(
+        "{} still in its team. Resume it, or release or delete them.",
+        if left == 1 {
+            "1 member is".to_owned()
+        } else {
+            format!("{left} members are")
+        }
+    );
+    if !settings.label.is_empty() {
+        body.push('\n');
+        body.push_str(settings.label.trim());
+    }
+    Alert {
+        key: happened.key.clone(),
+        updated_ms: happened.updated_ms,
+        message: Arc::new(Message {
+            title: format!("{name} · exited with {members} left"),
+            body,
+            chat: Some(chat_link(&happened.key)),
+        }),
+        hud: None,
+        expiry: happened.expiry,
+    }
+}
+
 /// An alert for the owner: what the HUD shows and what is held for the
 /// plugins that push it.
 struct Alert {
@@ -1846,8 +1887,16 @@ impl Router<'_> {
         // A manager's reply to a team update alerts nobody unless it flagged it.
         let quiet =
             happened.activity == Activity::Completed && crate::agents::relay::quiet(&happened.key);
-        // The owner hears of no exit, and of nothing a muted agent with no
-        // manager does.
+        // A manager that exits with members left, in no team itself, tells
+        // the owner: nobody else hears of them now.
+        if exited && manager.is_none() && !muted && !master {
+            let left = members_left(&happened);
+            if left > 0 {
+                self.alert_owner(manager_left(&happened, left, self.settings), awaiting);
+            }
+        }
+        // The owner hears of no other exit, and of nothing a muted agent with
+        // no manager does.
         let silent = quiet || muted && manager.is_none() || exited && manager.is_none();
         let wanted = self.control.is_some_and(Server::notifications_wanted);
         let read = if silent {
@@ -1950,9 +1999,13 @@ impl Router<'_> {
                     self.alert_owner(owner, awaiting);
                     owner_alerted = true;
                 }
-                // A turn its managers heard of while its background work ran is
-                // not told again when that work ends.
+                // A turn that ended with background work running waits for the
+                // member's next event, or `hold_background`; a turn its managers
+                // heard of while its background work ran is not told again when
+                // that work ends.
+                let hold = early && relay::hold_ms() > 0;
                 let told = kind != relay::Kind::Finished
+                    || hold
                     || relay::first_telling(&happened.key, &anchor, &text);
                 if told {
                     relayed.clone_from(&managers);
@@ -1969,6 +2022,9 @@ impl Router<'_> {
                         at_ms: happened.updated_ms,
                         change: None,
                         background: happened.background,
+                        hold,
+                        superseded: 0,
+                        members_left: if exited { members_left(&happened) } else { 0 },
                         fallback: alert,
                     };
                     if let Some(alert) = relay.relay(event) {
@@ -2013,6 +2069,9 @@ impl Router<'_> {
             at_ms: happened.updated_ms,
             change: None,
             background: happened.background,
+            hold: false,
+            superseded: 0,
+            members_left: 0,
             fallback: None,
         }
     }
