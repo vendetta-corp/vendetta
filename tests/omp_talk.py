@@ -28,7 +28,8 @@ def answer(request):
     seen.append(request)
     messages = request.get('messages', [])
     last = messages[-1]['content'] if messages else ''
-    last = last if isinstance(last, str) else ' '.join(p.get('text', '') for p in last)
+    # omp sends a dated reminder before the turn's own text.
+    last = last if isinstance(last, str) else last[-1].get('text', '')
     if 'slow' in last:
         return openai_model.lines('slow ' * 400, pause=.05)
     return openai_model.lines(f'Heard: {last.strip()}.\n', pause=.01)
@@ -73,7 +74,8 @@ def main():
 
     try:
         send(1, 'hello')
-        assert until_end(1) == 'Heard: hello.\n'
+        got = until_end(1)
+        assert got == 'Heard: hello.\n', (got, seen[-1:])
         system = json.dumps(seen[-1]['messages'][0])
         assert 'OWNED TALK INSTRUCTIONS' in system, system
         assert not seen[-1].get('tools'), 'talk offers omp no tools'
