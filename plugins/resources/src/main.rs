@@ -311,7 +311,7 @@ fn run() -> Result<()> {
     let mut host = host::Host::new(hostname());
     host.sample();
     host.slow(None);
-    let mut nav = Value::Null;
+    let mut nav = page::Nav::default();
     publish(&client, &host, &remote, &mut nav)?;
     client.call("report_health", json!({"state": "running"}))?;
     let heartbeat = Heartbeat::new("resources", Duration::from_secs(120));
@@ -336,23 +336,22 @@ fn run() -> Result<()> {
     Ok(())
 }
 
-/// Publishes the page, and the nav entry when its status changed.
+/// Publishes the page, and the nav entry when its status changed enough
+/// ([`page::Nav`]).
 fn publish(
     client: &Client,
     host: &host::Host,
     remote: &Mutex<Remote>,
-    nav: &mut Value,
+    nav: &mut page::Nav,
 ) -> Result<()> {
     let hosts = views(&host.snapshot, &remote.lock().unwrap());
     client.call_timeout("ui_set_page", page::build(&hosts, now_ms()), CALL_TIME)?;
-    let entry = page::contribution(&hosts);
-    if *nav != entry {
+    if let Some(entry) = nav.next(&hosts, Instant::now()) {
         client.call_timeout(
             "ui_set_contributions",
-            json!({"contributions": [entry.clone()]}),
+            json!({"contributions": [entry]}),
             CALL_TIME,
         )?;
-        *nav = entry;
     }
     Ok(())
 }
