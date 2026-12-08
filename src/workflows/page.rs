@@ -873,9 +873,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_page_shows_installed_workflows_their_text_what_waits_and_the_index() {
-        let input = Input {
+    fn sample() -> Input {
+        Input {
             installed: vec![entry("careful")],
             jobs: vec![
                 JobView {
@@ -920,8 +919,31 @@ mod tests {
                 tags: vec![],
             }])),
             index_location: "https://vendetta.sh/plugins.json".into(),
-        };
-        let page = page(&input);
+        }
+    }
+
+    /// The page the web mock serves (`web/mock/workflows.ts`), as the worker
+    /// builds it; `UPDATE_FIXTURES=1` writes it again.
+    #[test]
+    fn the_apps_fixture_is_current() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/web/mock/fixtures/workflows-page.json"
+        );
+        let built = serde_json::to_string_pretty(&page(&sample())).unwrap() + "\n";
+        if std::env::var_os("UPDATE_FIXTURES").is_some() {
+            std::fs::write(path, &built).unwrap();
+        }
+        assert_eq!(
+            std::fs::read_to_string(path).unwrap_or_default(),
+            built,
+            "{path} is stale: run UPDATE_FIXTURES=1 cargo nextest run -p vendetta workflows::page"
+        );
+    }
+
+    #[test]
+    fn the_page_shows_installed_workflows_their_text_what_waits_and_the_index() {
+        let page = page(&sample());
         vendetta_plugins::ui::set_page(u64::MAX - 9, "workflows-page-test", &page)
             .expect("the page passes");
         let nodes = &page["nodes"];
