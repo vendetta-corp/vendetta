@@ -1,7 +1,7 @@
 ---
 title: "Native app protocol"
 description: "The app messaging transport serves one WebSocket endpoint, /v1, on a loopback address."
-lastUpdated: 2026-12-06
+lastUpdated: 2026-12-08
 lead: false
 ---
 
@@ -1298,7 +1298,8 @@ kinds, and how to draw them). Nothing here is replayed after a reconnect: open p
   `ui_action_result {request, ok, notice?, on?, items?, cursor?, message?}`. `context`
   is `{topic}` from a chat's menu, a chat of this person's (the plugin gets its
   conversation too), `{secret}` from a secret flow, `{query?, cursor?}` from a source's
-  search; nothing else reaches the plugin. `choice` is the picked choice of the node's
+  search, `{fields}` from an `ask`'s fields (one line of 2,000 characters each, 16,384 with
+  newlines for a `multiline` one); nothing else reaches the plugin. `choice` is the picked choice of the node's
   (or with `item`, that action's) `ask`. Show `notice`, follow `on` (a `page` or a
   `navigate`).
 
