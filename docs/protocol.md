@@ -167,6 +167,7 @@ Agent tools, which `vendetta agent` calls (its `--help` describes their argument
 `bind_session_profile`, `list_history`, `resume_agent`, `rename_agent`,
 `wait_for_agent`, the team tools `team`, `assign_agents`, `release_agents`, and
 `mute_agents`, `keep_agents`, `ephemeral_agents`, `delete_agent`, `auto_delete_plan`, `notify_reply`,
+`acknowledge_members`,
 `set_agent_plan`, `agent_plan`,
 `launch_options`, `harnesses`, and
 the schedule tools: `list_schedules`, `create_schedule`,
@@ -525,6 +526,7 @@ managers flags it.
 | Method | Notes |
 |---|---|
 | `notify_reply {}` | Flags the calling agent's quiet turn, found from the caller and its ancestors, as needing the owner: `quiet` turns false and the reply alerts as any does. `{conversation_key, flagged: true}`; `flagged: false, rejected: true` with a `reason`, changing nothing, outside a running quiet turn. `vendetta agent notify` calls it. |
+| `acknowledge_members {agents}` | Settles the reminders a team update would bring the calling manager of these members (`[teams] remind_after`), as prompting them would, without prompting them: `{agents}`. `rejected: true` with a `reason`, settling nothing, when one is not a member of the caller's team. The owner's call settles every manager's. `vendetta agent ack` calls it. |
 
 | Method | Notes |
 |---|---|

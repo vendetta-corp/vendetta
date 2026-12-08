@@ -61,6 +61,7 @@ pub fn typed_methods() -> Vec<Typed> {
     vec![
         pair::<crate::Hello, crate::Welcome>("hello"),
         pair::<crate::Subscribe, rpc::plugins::Done>("subscribe"),
+        typed::<rpc::teams::AcknowledgeMembers>(),
         typed::<rpc::activity::ActivityRead>(),
         typed::<rpc::agents::AgentCommands>(),
         typed::<rpc::agents::AgentInfo>(),
