@@ -181,10 +181,12 @@ def cpu(pid):
     return sum(int(fields[i]) for i in (11, 12, 13, 14)) / os.sysconf('SC_CLK_TCK')
 
 
-def pss(pid):
+def pss(pid, field='Pss'):
+    """A process's proportional memory in MB: `field` Pss, or Pss_Anon (its heap and
+    stacks) or Pss_File (its code and mapped files)."""
     try:
         for line in Path(f'/proc/{pid}/smaps_rollup').read_text().splitlines():
-            if line.startswith('Pss:'):
+            if line.startswith(f'{field}:'):
                 return int(line.split()[1]) / 1024
     except OSError:
         pass
@@ -721,6 +723,10 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop, 
         for pid in after:
             memory[names[pid]] += pss(pid)
         print(f'PSS MB {label}: ' + '  '.join(f'{name}={v:.1f}' for name, v in memory.most_common(12)))
+        anon = collections.Counter()
+        for pid in after:
+            anon[names[pid]] += pss(pid, 'Pss_Anon')
+        print(f'PSS anon MB {label}: ' + '  '.join(f'{name}={anon[name]:.1f}' for name, _ in memory.most_common(12)))
         threads = collections.Counter({key: value - threads_before.get(key, 0)
                                        for key, value in threads_after.items()})
         print(f'thread CPU {label}: ' + '  '.join(f'{process}/{thread}={100 * v / args.seconds:.2f}%'
