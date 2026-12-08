@@ -1,7 +1,7 @@
 ---
 title: "Install"
 description: "Vendetta runs on Linux (x8664 and arm64) and on macOS 13 or newer (Apple silicon)."
-lastUpdated: 2026-12-06
+lastUpdated: 2026-12-08
 lead: false
 ---
 
@@ -86,7 +86,7 @@ at the commit Vendetta was built from.
 - puts their binaries into `~/.local/bin`, with `vt` as a short name for `vendetta`;
   `vendetta-hud` only on macOS and on Linux with GTK layer shell, and
   `vendetta-dictation-hyprland` only on the latter;
-- creates `~/.config/vendetta/config.toml`, `master-prompt.md`, and `manager-prompt.md`
+- creates `~/.config/vendetta/config.toml` and `master-prompt.md`
   when they are absent;
 - installs each provider's integration, keeping your settings and backing up any provider
   file it replaces; a provider that is missing or too old is skipped with a note;

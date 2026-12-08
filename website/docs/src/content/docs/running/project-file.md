@@ -1,7 +1,7 @@
 ---
 title: "Project file"
 description: "A vendetta.toml at a project's root declares agents that always run, or run on demand, and schedules for that project."
-lastUpdated: 2026-12-06
+lastUpdated: 2026-12-08
 lead: false
 ---
 
@@ -135,7 +135,7 @@ again.
   conversation with its brief. Auto-delete never deletes one.
 - **`name`** is its name everywhere; rename it in the file, as clients refuse to.
 - **`model`** and **`effort`** apply from its next start or resume. A member without
-  them takes its manager's team choices, else `[harnesses.PROVIDER] team`'s.
+  them takes its manager's team choices, else its workflows' `[team]`.
 - **`provider`** or **`cwd`** changed, or the agent removed from the file: the
   running conversation is left running as an ordinary agent, marked superseded, and
   a changed agent starts fresh.
