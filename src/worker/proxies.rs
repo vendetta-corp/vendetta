@@ -157,7 +157,7 @@ pub fn remember(proxies: &Proxies) {
 }
 
 /// What an agent this worker starts on its host runs with: `provider`'s
-/// Claude in socket mode on the coordinator's proxy, and git to its hosts
+/// Claude login from the coordinator's proxy, and git to its hosts
 /// through the coordinator's, by an include of this worker's `gitconfig`.
 /// Empty with no coordinator proxy. Sandboxes take theirs from the image.
 pub fn launch_environment(provider: &str) -> Vec<String> {
@@ -170,19 +170,10 @@ pub fn launch_environment(provider: &str) -> Vec<String> {
     let dir = dir();
     // The coordinator's login, when this worker's agents take it: a refusal
     // naming why while it cannot serve them.
-    if provider == "claude" && host_login() == crate::claude_proxy::Login::Coordinator {
-        environment.extend([
-            format!(
-                "ANTHROPIC_UNIX_SOCKET={}",
-                dir.join(CLAUDE_SOCKET).display()
-            ),
-            "ANTHROPIC_BASE_URL=http://localhost".into(),
-            format!(
-                "CLAUDE_CODE_OAUTH_TOKEN={}",
-                crate::claude_proxy::PLACEHOLDER
-            ),
-            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1".into(),
-        ]);
+    if matches!(provider, "claude" | "omp")
+        && host_login() == crate::claude_proxy::Login::Coordinator
+    {
+        environment.extend(claude_login_environment(provider, &dir.join(CLAUDE_SOCKET)));
     }
     if git() {
         environment.extend([
@@ -192,6 +183,35 @@ pub fn launch_environment(provider: &str) -> Vec<String> {
         ]);
     }
     environment
+}
+
+/// Where omp's Anthropic requests go while it takes a proxied login: a host
+/// that resolves nowhere, which Vendetta's omp extension sends to the socket
+/// (`plugins/harness-omp/integrations/omp.ts`), so without it they fail.
+pub const OMP_CLAUDE_ORIGIN: &str = "http://claude.vendetta.invalid";
+/// The variable naming that socket to the extension.
+pub const OMP_CLAUDE_SOCKET: &str = "VENDETTA_ANTHROPIC_UNIX_SOCKET";
+
+/// The variables that give `provider` the Claude login behind `socket`:
+/// Claude's socket mode with a placeholder token, or omp's base URL and the
+/// socket its extension routes it to. Neither holds a credential.
+pub fn claude_login_environment(provider: &str, socket: &Path) -> Vec<String> {
+    match provider {
+        "claude" => vec![
+            format!("ANTHROPIC_UNIX_SOCKET={}", socket.display()),
+            "ANTHROPIC_BASE_URL=http://localhost".into(),
+            format!(
+                "CLAUDE_CODE_OAUTH_TOKEN={}",
+                crate::claude_proxy::PLACEHOLDER
+            ),
+            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1".into(),
+        ],
+        "omp" => vec![
+            format!("{OMP_CLAUDE_SOCKET}={}", socket.display()),
+            format!("ANTHROPIC_BASE_URL={OMP_CLAUDE_ORIGIN}"),
+        ],
+        _ => Vec::new(),
+    }
 }
 
 /// Where the agents this worker starts on its host take their Claude login.
@@ -644,6 +664,22 @@ mod tests {
             ["env", "--", "A=1", "claude", "--x"]
         );
         assert_eq!(launch_command(&[], &["claude"]), ["claude"]);
+    }
+
+    #[test]
+    fn claude_and_omp_reach_the_login_only_through_the_socket() {
+        let socket = Path::new("/run/x/claude.sock");
+        let claude = claude_login_environment("claude", socket);
+        assert!(claude.contains(&"ANTHROPIC_UNIX_SOCKET=/run/x/claude.sock".to_owned()));
+        let omp = claude_login_environment("omp", socket);
+        assert_eq!(
+            omp,
+            [
+                "VENDETTA_ANTHROPIC_UNIX_SOCKET=/run/x/claude.sock",
+                "ANTHROPIC_BASE_URL=http://claude.vendetta.invalid"
+            ]
+        );
+        assert!(claude_login_environment("codex", socket).is_empty());
     }
 
     #[test]
