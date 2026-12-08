@@ -101,10 +101,10 @@ With **Show shortcut hints** on in Settings → Shortcuts, each screen and row s
 | :kbd[Ctrl+Enter] | Add to the queue |
 | <kbd>Esc</kbd> | Leave the message box |
 | :kbd[Ctrl+B], <kbd>I</kbd>, <kbd>E</kbd> | Bold, italic, code |
-| :kbd[Ctrl+K] | Link the selected text. With nothing selected, it jumps to a chat. |
+| :kbd[Ctrl+K] | Link the selected text. With nothing selected, it opens the search. |
 | :kbd[Ctrl+Shift+X] | Strikethrough |
 
-These are fixed. In the full-screen editor <kbd>Enter</kbd> is a new line and :kbd[Ctrl+Enter] sends.
+These are fixed. The iPhone app's message box takes :kbd[Cmd+B], <kbd>I</kbd>, <kbd>E</kbd>, :kbd[Cmd+K], and :kbd[Cmd+Shift+X] the same way on a hardware keyboard. In the full-screen editor <kbd>Enter</kbd> is a new line and :kbd[Ctrl+Enter] sends.
 
 ### On the overview
 
