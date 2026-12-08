@@ -264,6 +264,8 @@ so a sandbox's Claude starts without waiting on it. Everything else is refused.
   use, requests, tokens, and whose login it takes (this worker's or, joined, the
   [coordinator's](coordinator.md#where-each-claude-login-comes-from)). The apps show the
   same in Settings, Claude Login.
+- Sandboxes run Claude only. omp on the host can take the [coordinator's
+  login](coordinator.md#where-each-claude-login-comes-from) the same way.
 - `sandbox image build` checks that the image's Claude still works with the proxy: its
   Claude, with no network, must answer through a stand-in socket. If a Claude version
   breaks socket mode, the build fails and says so. Build with an older `--claude`, or set
