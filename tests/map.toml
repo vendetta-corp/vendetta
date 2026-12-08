@@ -1722,3 +1722,13 @@ paths = ["src/agents/restarts.rs", "src/control/methods/restart.rs", "src/agents
 before = ["itest"]
 needs = "omp"
 note = "Real omp whose extension a deploy rewrites: never restarted mid-turn; once idle the worker restarts it onto the new extension, resuming its conversation, once."
+
+[[test]]
+run = "python3 tests/references.py"
+paths = ["integrations/skills/**", "tests/references.py", "docs/configuration-keys.md", "docs/delivery-log.md", "docs/schema/**", "website/docs/src/content/docs/running/commands.md", "crates/chat-router/src/delivery_diagnostics.rs", "crates/chat-router/src/album.rs", "crates/protocol/src/messages.rs"]
+note = "Fails when a generated reference or a skill's generated block is stale, or a skill names a command, flag, config key, or field that no longer exists: run python3 tests/references.py --write after regenerating commands.md."
+
+[[test]]
+run = "cargo test --locked -p vendetta --bin vendetta config_reference_is_current"
+paths = ["src/config.rs", "src/config_keys.rs", "src/**/*.rs", "crates/protocol/src/**/*.rs", "crates/vm/src/settings.rs", "docs/configuration-keys.md"]
+note = "Fails when docs/configuration-keys.md differs from the config types: UPDATE_SCHEMA=1 cargo test -p vendetta config_reference."
