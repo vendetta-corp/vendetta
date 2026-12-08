@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+"""omp on the coordinator's Claude login, on owned processes, a synthetic login, and a
+loopback stand-in API only: never the owner's logins. An owned coordinator runs the
+real `vendetta-claude-proxy`; an owned worker with no proxy or login of its own joins
+it, so its host's agents take the coordinator's login. The worker starts omp through
+`create_agent`, a stand-in on PATH that records its launch environment and runs the
+real omp, in print mode, with Vendetta's extension as installed and a stand-in login
+of omp's own in its environment. Checks: the launch names the worker's `claude.sock`
+and the base URL that resolves nowhere, with no token; omp's request reaches the API
+through the socket with the coordinator's token and the OAuth beta, its own login
+never sent; and with the host set to its own login, omp launches with neither, as
+before. No synthetic token in the worker's state or any log.
+
+Run after the itest build: python3 tests/omp_claude_login.py"""
+import contextlib
+import http.server
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import owned_worker  # noqa: E402
+import coordinator as base  # noqa: E402
+import claude_proxy as proxy  # noqa: E402
+from fixtures import build, omp_extension, waiting  # noqa: E402
+
+BINARY = build.BIN / 'vendetta'
+PLUGIN = build.BIN / 'vendetta-claude-proxy'
+CLAUDE_TOKEN = 'sk-ant-oat01-SYNTHETIC-coordinator-' + 'c' * 40
+# omp's own login, which a launch on the coordinator's never sends.
+OWN_TOKEN = 'sk-ant-oat01-SYNTHETIC-omp-own-' + 'o' * 40
+
+
+class Server(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+
+
+WAIT_S = float(os.environ.get('VENDETTA_TEST_OMP_CLAUDE_LOGIN_MS', '90000')) / 1000
+
+# The agent omp's harness starts: records its environment, and with the shared
+# login runs the real omp once in print mode, then stays until told to exit.
+FAKE = '''#!{python}
+import json, os, pathlib, subprocess, time
+temp = pathlib.Path({temp!r})
+pid = os.getpid()
+names = ("VENDETTA_ANTHROPIC_UNIX_SOCKET", "ANTHROPIC_BASE_URL", "ANTHROPIC_UNIX_SOCKET",
+         "CLAUDE_CODE_OAUTH_TOKEN")
+(temp / ("env-" + str(pid))).write_text(json.dumps({{n: os.environ.get(n) for n in names}}))
+if os.environ.get("VENDETTA_ANTHROPIC_UNIX_SOCKET"):
+    done = subprocess.run([{omp!r}, "--no-extensions", "-e", {extension!r},
+                           "--model", "anthropic/claude-haiku-4-5", "-p", "Reply with the fixture text."],
+                          stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+    (temp / ("out-" + str(pid))).write_text(json.dumps(dict(code=done.returncode, stdout=done.stdout,
+                                                             stderr=done.stderr[-4000:])))
+while not (temp / "exit").exists():
+    time.sleep(.1)
+'''
+
+
+def main():
+    omp = shutil.which('omp')
+    for binary in (BINARY, PLUGIN):
+        assert binary.exists(), f'Build first: cargo build --profile itest --locked ({binary.name})'
+    assert omp, 'Install omp'
+    upstream = Server(('127.0.0.1', 0), proxy.Upstream)
+    threading.Thread(target=upstream.serve_forever, daemon=True).start()
+    with tempfile.TemporaryDirectory(prefix='vo-') as temporary, contextlib.ExitStack() as stack:
+        temp = Path(temporary)
+
+        def logs_on_failure(kind, *_):
+            if kind is not None:
+                for log in sorted(temp.glob('*.log')):
+                    print(f'--- {log.name}\n' + log.read_text(errors='replace')[-3000:], file=sys.stderr)
+        stack.push(logs_on_failure)
+        stack.callback(upstream.shutdown)
+        stack.callback(lambda: (temp / 'exit').touch())
+        environ = {key: value for key, value in os.environ.items()
+                   if not key.startswith(('CLAUDE', 'ANTHROPIC', 'TMUX', 'OMP_', 'PI_', 'VENDETTA_ANTHROPIC'))}
+        environ.pop('VENDETTA_SESSION_PROFILE', None)
+        timers = {'VENDETTA_TEST_COORDINATOR_POLL_MS': '200', 'VENDETTA_TEST_CLAUDE_SOURCES_MS': '300'}
+
+        def environment(name):
+            env = {**environ, **timers, 'XDG_STATE_HOME': str(temp / name / 'state'),
+                   'XDG_CONFIG_HOME': str(temp / name / 'config'),
+                   'XDG_DATA_HOME': str(temp / name / 'data'), 'DISABLE_AUTOUPDATER': '1'}
+            (temp / name / 'config/vendetta').mkdir(parents=True)
+            return env
+
+        login = temp / 'c/claude/.credentials.json'
+        login.parent.mkdir(parents=True)
+        proxy.credentials(login, CLAUDE_TOKEN, int(time.time() * 1000) + 8 * 3600 * 1000)
+        no_refresh = temp / 'c/claude-stand-in'
+        no_refresh.write_text('#!/bin/sh\nexit 1\n')
+        no_refresh.chmod(0o755)
+        coordinator_env = environment('c')
+        coordinator_env['HOME'] = str(temp / 'c/home')
+        (temp / 'c/home').mkdir()
+        port = waiting.free_port()
+        (temp / 'c/config/vendetta/coordinator.toml').write_text(f'''[coordinator]
+listen = "127.0.0.1:{port}"
+
+[plugins.claude-proxy]
+credentials = "{login}"
+claude = "{no_refresh}"
+upstream = "http://127.0.0.1:{upstream.server_address[1]}"
+''')
+        coordinator_log = temp / 'coordinator.log'
+        with open(coordinator_log, 'ab') as log:
+            coordinator = subprocess.Popen([str(BINARY), 'coordinator', 'run'], env=coordinator_env,
+                                           stdout=log, stderr=log)
+
+        def stop_coordinator():
+            if coordinator.poll() is None:
+                coordinator.terminate()
+                coordinator.wait(timeout=30)
+        stack.callback(stop_coordinator)
+        waiting.wait(lambda: 'Coordinator running' in coordinator_log.read_text(),
+                     'the coordinator did not start', 30)
+
+        env = environment('w')
+        bin_dir = temp / 'bin'
+        bin_dir.mkdir()
+        fake = bin_dir / 'omp'
+        fake.write_text(FAKE.format(python=sys.executable, temp=str(temp), omp=omp,
+                                    extension=omp_extension.path()))
+        fake.chmod(0o755)
+        workdir = temp / 'work'
+        workdir.mkdir()
+        env.update(TERM='xterm-256color', PATH=f'{bin_dir}{os.pathsep}{os.environ["PATH"]}',
+                   CLAUDE_CONFIG_DIR=str(temp / 'claude'), PI_CODING_AGENT_DIR=str(temp / 'omp-agent'),
+                   ANTHROPIC_OAUTH_TOKEN=OWN_TOKEN)
+        socket = str(temp / 'tmux.sock')
+        config = temp / 'w/worker.toml'
+        config.write_text(owned_worker.tmux_table(socket))
+        subprocess.run(['tmux', '-S', socket, '-f', '/dev/null', 'new-session', '-d', '-s', 'work',
+                        '-x', '160', '-y', '40', '-c', str(workdir), 'sleep 900'], env=env, check=True)
+        stack.callback(lambda: subprocess.run(['tmux', '-S', socket, 'kill-server'], env=env,
+                                              capture_output=True))
+        worker_log = temp / 'worker.log'
+        stack.enter_context(owned_worker.worker(BINARY, socket, config, env, worker_log))
+        control = owned_worker.Control(env, 'omp-claude-login')
+        claude_socket = temp / 'w/state/vendetta/coordinator/proxies/claude.sock'
+
+        invited = subprocess.run([str(BINARY), 'coordinator', 'invite'], env=coordinator_env,
+                                 capture_output=True, text=True, timeout=30)
+        joined = base.cli(env, config, 'coordinator', 'join', f'http://127.0.0.1:{port}',
+                          invited.stdout.strip(), '--name', 'w')
+        assert joined.returncode == 0, joined
+        waiting.wait(lambda: claude_socket.exists(), 'the worker serves no claude.sock', 30)
+
+        def launch():
+            before = set(temp.glob('env-*'))
+            control.call('create_agent', {'provider': 'omp', 'cwd': str(workdir), 'project': 'work'},
+                         timeout=90)
+            found = waiting.wait(lambda: set(temp.glob('env-*')) - before, 'omp did not start', 30)
+            path, = found
+            return path.name.removeprefix('env-'), json.loads(path.read_text())
+
+        pid, launched = launch()
+        assert launched == {'VENDETTA_ANTHROPIC_UNIX_SOCKET': str(claude_socket),
+                            'ANTHROPIC_BASE_URL': 'http://claude.vendetta.invalid',
+                            'ANTHROPIC_UNIX_SOCKET': None, 'CLAUDE_CODE_OAUTH_TOKEN': None}, launched
+        out = temp / f'out-{pid}'
+        result = json.loads(waiting.wait(lambda: out.exists() and out.read_text(),
+                                         'omp did not finish', WAIT_S))
+        assert result['code'] == 0 and proxy.REPLY in result['stdout'], result
+        messages = [request for request in proxy.seen if request['path'].startswith('/v1/messages')]
+        assert messages, proxy.seen
+        for request in messages:
+            assert request['authorization'] == f'Bearer {CLAUDE_TOKEN}', request
+            assert request['x-api-key'] is None, request
+            assert 'oauth-2025-04-20' in (request['beta'] or ''), request
+        assert not any(OWN_TOKEN in json.dumps(request) for request in proxy.seen), proxy.seen
+        print("PASS omp on the host takes the coordinator's login through the worker's claude.sock, "
+              'its own never sent')
+
+        shared = base.cli(env, config, 'share', 'host', '--claude-login', 'own')
+        assert shared.returncode == 0, shared
+        sent = len(proxy.seen)
+        _, launched = launch()
+        assert launched == dict.fromkeys(launched), launched
+        assert len(proxy.seen) == sent, proxy.seen[sent:]
+        print('PASS on its own login, omp launches as before: no socket and no base URL')
+
+        stored = [path for path in (temp / 'w').rglob('*') if path.is_file() and not path.is_socket()]
+        for path in [*stored, *temp.glob('*.log')]:
+            with contextlib.suppress(OSError):
+                assert CLAUDE_TOKEN.encode() not in path.read_bytes(), path
+        print("PASS no coordinator token in the worker's state or a log")
+
+
+if __name__ == '__main__':
+    main()

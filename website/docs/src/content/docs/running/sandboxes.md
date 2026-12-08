@@ -1,7 +1,7 @@
 ---
 title: "Sandboxes"
 description: "A project can run its agents in a sandbox: one container per project, on a private clone of the project, never your checkout."
-lastUpdated: 2026-12-06
+lastUpdated: 2026-12-08
 lead: false
 ---
 
@@ -273,6 +273,8 @@ so a sandbox's Claude starts without waiting on it. Everything else is refused.
   use, requests, tokens, and whose login it takes (this worker's or, joined, the
   [coordinator's](/running/coordinator/#where-each-claude-login-comes-from)). The apps show the
   same in Settings, Claude Login.
+- Sandboxes run Claude only. omp on the host can take the [coordinator's
+  login](/running/coordinator/#where-each-claude-login-comes-from) the same way.
 - `sandbox image build` checks that the image's Claude still works with the proxy: its
   Claude, with no network, must answer through a stand-in socket. If a Claude version
   breaks socket mode, the build fails and says so. Build with an older `--claude`, or set
