@@ -222,9 +222,9 @@ note = "An owned coordinator and two owned workers with their own tmux servers a
 
 [[test]]
 run = "python3 tests/coordinator_projects.py"
-paths = ["src/coordinator/places.rs", "src/coordinator/projects.rs", "src/coordinator/serve.rs", "src/worker/coordinator.rs", "src/worker/fleet.rs", "src/projects/**", "src/control/methods/projects.rs", "crates/protocol/src/rpc/projects.rs", "crates/protocol/src/rpc/coordinator.rs", "tests/coordinator_projects.py"]
+paths = ["src/coordinator/places.rs", "src/coordinator/projects.rs", "src/coordinator/serve.rs", "src/worker/coordinator.rs", "src/worker/fleet.rs", "src/projects/**", "src/control/methods/projects.rs", "crates/protocol/src/rpc/projects.rs", "crates/protocol/src/rpc/coordinator.rs", "src/workflows/resolve.rs", "tests/coordinator_projects.py"]
 before = ["itest"]
-note = "An owned coordinator and two owned workers with checkouts of one fixture repository: one record with both checkouts, a launch from A on place b starting on B, a declared agent with on = { place = \"b\" } placed on B and kept there across A's restart, and the coordinator down refusing project_set and trust while a new checkout reaches B on relink."
+note = "An owned coordinator and two owned workers with checkouts of one fixture repository: one record with both checkouts, a launch from A on place b starting on B, a declared agent with on = { place = \"b\" } placed on B and kept there across A's restart, the file's workflow reaching B's agents, and the coordinator down refusing project_set and trust while a new checkout reaches B on relink."
 
 [[test]]
 run = "python3 tests/coordinator_fleet_places.py"
