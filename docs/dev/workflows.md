@@ -43,6 +43,9 @@ and its decisions: `docs/dev/plans/workflows.md`; the methods: docs/protocol.md,
   does not check. The owner's `enabled = false` and `skip_projects` hold over a file. A name
   not installed goes in the file's `note`. Stacking: every project's, the file's in its
   order, then the owner's for the project.
+- With a coordinator, the worker that runs a file (`runs_declared`) sends its applied names
+  (`projects_workflows`) when they change; every other worker takes them from the sync
+  (`registry::shared_workflows`) for that project's name, its own files first.
 - Inside a sandbox, `agent_instructions`, the preamble, and `team_settings` are the host's
   (decision 10): never the sandbox's own config.
 

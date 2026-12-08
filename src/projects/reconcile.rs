@@ -437,14 +437,26 @@ impl Reconciler {
         }
         self.tell_sandboxes();
         self.publish(&trust);
-        self.publish_workflows(&trust);
+        self.publish_workflows(&trust, heartbeat);
         Ok(())
     }
 
     /// The workflows each trusted file applies, by its project, as the
     /// owner approved them: a file that stopped checking keeps its last.
-    fn publish_workflows(&self, trust: &file::Trust) {
+    /// With a coordinator, those of the files this worker runs are sent up,
+    /// and those other workers run are taken from it, so a project's agents
+    /// read them on every worker.
+    fn publish_workflows(&self, trust: &file::Trust, heartbeat: &vendetta_protocol::Heartbeat) {
         let mut projects: HashMap<String, Vec<String>> = HashMap::new();
+        let mut add = |project: String, workflows: &[String]| {
+            let names = projects.entry(project).or_default();
+            for name in workflows {
+                if !names.contains(name) {
+                    names.push(name.clone());
+                }
+            }
+        };
+        let mut own: HashMap<String, Vec<String>> = HashMap::new();
         for (folder, seen) in &self.files {
             let Some(applied) = seen.applied.as_ref().filter(|_| trust.trusts(folder)) else {
                 continue;
@@ -452,18 +464,45 @@ impl Reconciler {
             if applied.workflows.is_empty() {
                 continue;
             }
-            let named =
-                file::project_key(folder).and_then(|id| crate::projects::registry::name_of(&id));
+            let id = file::project_key(folder);
+            let named = id.as_deref().and_then(crate::projects::registry::name_of);
             for project in std::iter::once(applied.project.clone()).chain(named) {
-                let names = projects.entry(project).or_default();
-                for name in &applied.workflows {
-                    if !names.contains(name) {
-                        names.push(name.clone());
-                    }
-                }
+                add(project, &applied.workflows);
+            }
+            if let Some(id) = id {
+                own.insert(id, applied.workflows.clone());
+            }
+        }
+        let shared = crate::projects::registry::shared_workflows();
+        for (id, workflows) in &shared {
+            if own.contains_key(id) || !trust.projects.contains_key(id) {
+                continue;
+            }
+            if let Some(project) = crate::projects::registry::name_of(id) {
+                add(project, workflows);
             }
         }
         crate::workflows::resolve::set_project_files(projects);
+        if !crate::projects::registry::coordinated() || !crate::worker::fleet::linked() {
+            return;
+        }
+        let store = crate::projects::registry::store();
+        let runs: BTreeSet<String> = self
+            .roots
+            .iter()
+            .filter_map(|root| file::project_key(root))
+            .filter(|id| store.runs_declared(id))
+            .collect();
+        for id in runs {
+            let want = own.get(&id).cloned().unwrap_or_default();
+            if shared.get(&id).cloned().unwrap_or_default() == want {
+                continue;
+            }
+            heartbeat.beat();
+            if let Err(error) = crate::projects::registry::share_workflows(&id, want) {
+                eprintln!("Project files: workflows of {id} not sent: {error:#}");
+            }
+        }
     }
 
     /// The roots of the projects the worker knows: of agents running and

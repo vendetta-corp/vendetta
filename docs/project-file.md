@@ -235,7 +235,8 @@ They apply to the project's agents beside those your config scopes there, once y
 the file; a name added after you trusted it waits for your approval, as an added agent
 does, and one taken out stops applying. Your config still decides: a workflow you turned
 off or whose `skip_projects` lists the project stays off. A name you have not installed
-is shown in the file's note and applies nothing.
+is shown in the file's note and applies nothing. With a [coordinator](coordinator.md), the names
+reach the project's agents on every linked worker, each applying those it has installed.
 
 ## Errors
 
