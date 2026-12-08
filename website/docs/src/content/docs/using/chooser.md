@@ -1,7 +1,7 @@
 ---
 title: "The chooser"
 description: "The chooser is Vendetta's screen in your terminal."
-lastUpdated: 2026-12-08
+lastUpdated: 2026-12-09
 lead: false
 ---
 
@@ -217,8 +217,8 @@ row per member. `[tui.preview] show = "chat"` shows the chat first.
 
 ## Activity history
 
-History lists every live agent, running first, then exited conversations, newest first;
-**g** focuses it. The order stays fixed while the chooser is open. A Claude whose Mod
+History lists every live agent, running first, then exited conversations, newest first,
+and the muted agents below them in the same order; **g** focuses it. The order stays fixed while the chooser is open. A Claude whose Mod
 stopped reporting reads unknown, with how long ("status stale for 3h").
 
 - **Enter on an exited conversation** restores it in a fresh pane of its project's Agents

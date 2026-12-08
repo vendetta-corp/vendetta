@@ -87,6 +87,63 @@ pub fn approval_group_places(approvals: Vec<bool>) -> Vec<crate::approval::Group
     crate::approval::group_places(&approvals)
 }
 
+/// One entry of the search popup's list (`switcher::Choice`): a chat, or a project.
+#[derive(uniffi::Record)]
+pub struct SwitcherChoice {
+    pub title: String,
+    /// A chat's project; empty for a project, the Master, or a chat in none.
+    pub project: String,
+    /// When it was last active, in milliseconds; a project's newest chat's.
+    pub activity: i64,
+    pub exited: bool,
+    pub muted: bool,
+    pub is_project: bool,
+    /// When this device last showed it, in milliseconds; none if never.
+    pub visited: Option<i64>,
+    /// It is the one shown now.
+    pub current: bool,
+}
+
+/// The search popup's order for `query`, at most `limit`: indexes into `choices`.
+#[uniffi::export]
+pub fn switcher_rank(choices: Vec<SwitcherChoice>, query: String, limit: u32) -> Vec<u32> {
+    let choices: Vec<crate::switcher::Choice> = choices
+        .iter()
+        .map(|c| crate::switcher::Choice {
+            title: &c.title,
+            project: Some(c.project.as_str()).filter(|p| !p.is_empty()),
+            activity: c.activity,
+            exited: c.exited,
+            muted: c.muted,
+            is_project: c.is_project,
+            visited: c.visited,
+            current: c.current,
+        })
+        .collect();
+    crate::switcher::rank(&choices, &query, limit as usize)
+        .into_iter()
+        .map(|i| i as u32)
+        .collect()
+}
+
+/// A list's order with its muted entries after the rest, each keeping its order.
+#[uniffi::export]
+pub fn unmuted_first(muted: Vec<bool>) -> Vec<u32> {
+    crate::switcher::unmuted_first(&muted)
+        .into_iter()
+        .map(|i| i as u32)
+        .collect()
+}
+
+/// Found messages' order: unmuted chats' first, each newest first, at most `limit`.
+#[uniffi::export]
+pub fn rank_hits(times: Vec<i64>, muted: Vec<bool>, limit: u32) -> Vec<u32> {
+    crate::switcher::rank_hits(&times, &muted, limit as usize)
+        .into_iter()
+        .map(|i| i as u32)
+        .collect()
+}
+
 /// Whether the text has the query, ignoring case and diacritics.
 #[uniffi::export]
 pub fn fold_matches(query: String, text: String) -> bool {
