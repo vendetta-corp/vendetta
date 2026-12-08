@@ -172,3 +172,50 @@ final class SearchTests: XCTestCase {
         }
     }
 }
+
+/// Muted agents go after the rest: in History's sections and in what a search
+/// finds (owner, 2026-12-08), in the kit's order.
+final class MutedLastTests: XCTestCase {
+    func testMessagesInMutedChatsComeAfterTheRestEachNewestFirst() {
+        var state = ChatState()
+        state.topics["t1"] = Topic(id: "t1", title: "Lead", state: .idle, group: "g")
+        state.topics["t2"] = Topic(id: "t2", title: "Member", state: .idle, group: "g", muted: true)
+        state.messages["t1"] = [1, 2].map { Message(id: "a\($0)", topic: "t1", from: .agent, ts: $0, text: "fix \($0)") }
+        state.messages["t2"] = [3, 4].map { Message(id: "b\($0)", topic: "t2", from: .agent, ts: $0, text: "fix \($0)") }
+        XCTAssertEqual(state.search("fix").map(\.id), ["a2", "a1", "b4", "b3"])
+        XCTAssertEqual(state.search("fix", limit: 3).map(\.id), ["a2", "a1", "b4"])
+    }
+
+    func testHistorySectionsPutTheMutedBelowEachInTheOrderGiven() {
+        func entry(_ id: String, exited: Bool, muted: Bool, topic: String? = nil) -> HistoryEntry {
+            HistoryEntry(wire: WireHistoryEntry(
+                id: id, title: id, provider: "claude", project: "p", state: exited ? .exited : .idle, updated_ms: 1, topic: topic,
+                conversation_key: "k-\(id)", muted: muted, kept: false, ephemeral: false, deletes_ms: nil, sandbox: nil,
+                declared: nil, shared: nil))
+        }
+        let entries = [
+            entry("a", exited: false, muted: true), entry("b", exited: false, muted: false), entry("c", exited: true, muted: true),
+            entry("d", exited: true, muted: false), entry("e", exited: false, muted: false),
+        ]
+        let sections = HistoryEntry.sections(entries)
+        XCTAssertEqual(sections.live.map(\.id), ["b", "e"])
+        XCTAssertEqual(sections.exited.map(\.id), ["d"])
+        XCTAssertEqual(sections.muted.map(\.id), ["a", "c"])
+        XCTAssertEqual(entries.mutedLast(\.muted).map(\.id), ["b", "d", "e", "a", "c"])
+        // A chat muted or unmuted since history was read moves its entry.
+        let listed = entry("f", exited: false, muted: false, topic: "t1")
+        XCTAssertTrue(listed.following(Topic(id: "t1", title: "f", state: .idle, group: "g", muted: true)).muted)
+        XCTAssertFalse(entry("g", exited: false, muted: true, topic: "t2").following(Topic(id: "t2", title: "g", state: .idle, group: "g")).muted)
+    }
+
+    func testTheSearchPopupRanksMutedAfterTheUnmutedItOutranks() {
+        func choice(_ title: String, activity: Int64, muted: Bool = false) -> SwitcherChoice {
+            SwitcherChoice(
+                title: title, project: "p", activity: activity, exited: false, muted: muted, isProject: false, visited: nil,
+                current: false)
+        }
+        let choices = [choice("Deploy web", activity: 50, muted: true), choice("Old web", activity: 2), choice("Other", activity: 40)]
+        XCTAssertEqual(switcherRank(choices: choices, query: "web", limit: 60), [1, 0])
+        XCTAssertEqual(switcherRank(choices: choices, query: "", limit: 60), [2, 1, 0])
+    }
+}

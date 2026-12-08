@@ -415,7 +415,7 @@ struct TopicListView: View {
             // resume; one whose chat is listed is found as its chat.
             let exited = model.history.filter { entry in
                 entry.exited && entry.matches(query) && !(entry.topic.map { model.listing.topics[$0] != nil } ?? false)
-            }.prefix(20)
+            }.mutedLast(\.muted).prefix(20)
             if !exited.isEmpty {
                 Section("Exited") {
                     ForEach(Array(exited)) { entry in
