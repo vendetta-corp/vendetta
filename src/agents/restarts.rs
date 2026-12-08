@@ -85,7 +85,11 @@ impl Seen {
 }
 
 /// Reads listings every `CHECK` and restarts each agent due.
-pub(crate) fn start(tmux_socket: PathBuf) -> std::io::Result<()> {
+/// `scans`: the worker's, whose newest listing a check reuses.
+pub(crate) fn start(
+    tmux_socket: PathBuf,
+    scans: Option<crate::control::methods::SharedScan>,
+) -> std::io::Result<()> {
     std::thread::Builder::new()
         .name("agent-restarts".into())
         .spawn(move || {
@@ -105,12 +109,19 @@ pub(crate) fn start(tmux_socket: PathBuf) -> std::io::Result<()> {
                 if control.is_none() {
                     control = crate::terminals::terminal::open(Some(tmux_socket.clone()))
                         .ok()
-                        .map(|host| crate::control::methods::Control::new(host).local_only());
+                        .map(|host| {
+                            let control = crate::control::methods::Control::new(host).local_only();
+                            match scans.clone() {
+                                Some(scans) => control.sharing_scans(scans),
+                                None => control,
+                            }
+                        });
                 }
                 let Some(control) = control.as_mut() else {
                     continue;
                 };
-                let Ok(listing) = control.call("list_agents", json!({})) else {
+                let Ok(listing) = control.read(|control| control.call("list_agents", json!({})))
+                else {
                     continue;
                 };
                 let stale_when_idle = crate::agents::harnesses::restart_stale_when_idle();

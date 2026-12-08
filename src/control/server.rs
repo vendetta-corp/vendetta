@@ -495,6 +495,12 @@ impl Server {
     }
 
     /// Agent listings as they change, keeping the scan running without plugins.
+    /// The worker's newest scan, for in-process readers whose listings may be
+    /// a moment old, as subscribed connections' are.
+    pub(crate) fn scans(&self) -> crate::control::methods::SharedScan {
+        self.hub.lock().unwrap().scans.clone()
+    }
+
     pub(crate) fn watch_agents(&self) -> Receiver<Listing> {
         let (sender, receiver) = mpsc::sync_channel(8);
         self.hub.lock().unwrap().watchers.push(sender);
