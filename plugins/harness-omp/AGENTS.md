@@ -72,6 +72,8 @@ These rules are the owner's: change them only when asked, and add new ones here,
   `setThinkingLevel`), even mid-turn and outside tmux; refused while a question or approval is open.
 - A name given at launch is `--vendetta-name=NAME`, one token, which the extension registers
   and gives the new root session with `setSessionName` once, unless it has a name.
+- The model picker offers what the last root session started could run (`ctx.models.list()`,
+  written to `omp-models.json` in the state directory, 512 at most); the plugin reads it.
 - omp starts with `--plugin-dir` on the worker's shared tools plugin when it exists
   (`src/worker/proxies.rs` `launch_arguments`): the shared skills and MCP servers, taken at start.
 

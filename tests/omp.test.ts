@@ -6,7 +6,7 @@ import { createConnection } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import type { AskToolInput, ExtensionAPI, ExtensionContext, ToolDefinition } from "@oh-my-pi/pi-coding-agent";
 import { createInteractiveBridge, kernel, type Identity, type Question, type Request } from "../crates/harness/integrations/interactive";
-import extension, { launchName, claudeModelsPath, claudeOrigin, claudePlaceholder, claudeUsageAccount, claudeUsagePath, sharedClaudeLogin, workflowReader } from "../plugins/harness-omp/integrations/omp";
+import extension, { launchName, offeredModels, claudeModelsPath, claudeOrigin, claudePlaceholder, claudeUsageAccount, claudeUsagePath, sharedClaudeLogin, workflowReader } from "../plugins/harness-omp/integrations/omp";
 import { createServer } from "node:net";
 
 test.each([true, false])("omp tracks root lifecycle without child interference (hasUI=%s)", async (hasUI) => {
@@ -1467,5 +1467,27 @@ test("omp names its new session from --vendetta-name once", async () => {
     expect(named).toEqual(["Fix the login"]);
     expect([launchName("ok"), launchName(" padded"), launchName("two\nlines"), launchName(""), launchName("x".repeat(81))])
       .toEqual([true, false, false, false, false]);
+  } finally { await f.close(); global[ownerKey] = owner; }
+});
+
+test("omp offers its session's models to Vendetta's picker", async () => {
+  expect(offeredModels([
+    { provider: "anthropic", id: "claude-x", name: "Claude X" },
+    { provider: "anthropic", id: "claude-x", name: "Again" },
+    { provider: "openai", id: "gpt y", name: "Spaced" },
+    { provider: "-p", id: "x" },
+    { provider: "google", id: "gemini", name: "" },
+    { id: "orphan" },
+  ])).toEqual([{ id: "anthropic/claude-x", name: "Claude X" }, { id: "google/gemini", name: "google/gemini" }]);
+  const ownerKey = Symbol.for("vendetta.omp.observer");
+  const global = globalThis as Record<symbol, unknown>;
+  const owner = global[ownerKey];
+  delete global[ownerKey];
+  const f = await interactiveFixture();
+  try {
+    (f.ctx as Record<string, unknown>).models = { list: () => [{ provider: "openai", id: "fixture", name: "Fixture" }] };
+    await f.switchSession("listed");
+    expect(JSON.parse(readFileSync(join(f.dir, "vendetta", "omp-models.json"), "utf8")))
+      .toEqual([{ id: "openai/fixture", name: "Fixture" }]);
   } finally { await f.close(); global[ownerKey] = owner; }
 });
