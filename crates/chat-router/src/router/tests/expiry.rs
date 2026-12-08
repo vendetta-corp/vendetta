@@ -30,8 +30,7 @@ fn uncertain_topic_deletion_expires_as_deleted_without_another_request() {
             .iter()
             .any(|text| text.contains("could not be confirmed"))
     );
-    let persisted: Value =
-        serde_json::from_slice(&fs::read(directory.path().join("state.json")).unwrap()).unwrap();
+    let persisted: Value = on_disk(&directory.path().join("state.json"));
     assert_eq!(
         persisted["topics"][0]["retired_operations"][0]["disposition"],
         "expired"
@@ -56,8 +55,7 @@ fn unconfirmed_input_settles_at_the_first_look_with_one_notice_and_is_never_rese
         .collect();
     assert_eq!(notices.len(), 1, "{notices:?}");
     assert!(mutations(&harness).is_empty());
-    let persisted: Value =
-        serde_json::from_slice(&fs::read(directory.path().join("state.json")).unwrap()).unwrap();
+    let persisted: Value = on_disk(&directory.path().join("state.json"));
     assert_eq!(
         persisted["topics"][0]["retired_operations"][0]["disposition"],
         "unconfirmed"

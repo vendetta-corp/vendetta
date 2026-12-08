@@ -826,14 +826,14 @@ pub struct StateFile {
     path: PathBuf,
     /// Its writes, synced at once or soon after (`writes.rs`).
     disk: writes::Disk,
-    /// What the file on disk holds, so a save that moves only cursors writes
-    /// the small cursors file alone (`cursors.rs`).
+    /// What the file on disk holds, so a save that changes only a few topics
+    /// writes the small cursors file alone (`cursors.rs`).
     written: cursors::Written,
     #[cfg(feature = "testing")]
     pub broken: bool,
     #[cfg(not(feature = "testing"))]
     pub(crate) broken: bool,
-    /// Whole-file writes, for tests that count them.
+    /// Writes of the state file or its cursors file, for tests that count them.
     #[cfg(test)]
     pub(crate) writes: usize,
 }
@@ -894,7 +894,7 @@ impl StateFile {
             anyhow::anyhow!("Messaging state is corrupt or incompatible; it was not overwritten")
         })?;
         store.disk = writes::Disk::new(store.path.clone(), Some(Stamp::from(&meta)));
-        store.written = cursors::Written::loaded(&raw, &state);
+        store.written = cursors::Written::loaded(&raw, &mut state, false)?;
         let cursors = store.apply_cursors(&mut state)?;
         if let Some(revision) = revision {
             *revision = match cursors {
@@ -942,17 +942,17 @@ impl StateFile {
             "Messaging state exceeds size limit"
         );
         self.write(&self.path.clone(), &raw, durable)?;
-        #[cfg(test)]
-        {
-            self.writes += 1;
-        }
-        self.written = cursors::Written::loaded(&raw, state);
+        self.written = cursors::Written::loaded(&raw, state, true)?;
         Ok(())
     }
 
     /// Writes `raw` to `target` atomically, never over a state file that
     /// changed since this router read or wrote it: synced now, or soon.
     fn write(&mut self, target: &Path, raw: &[u8], durable: bool) -> Result<()> {
+        #[cfg(test)]
+        {
+            self.writes += 1;
+        }
         if durable {
             self.disk.write_now(target, raw)
         } else {

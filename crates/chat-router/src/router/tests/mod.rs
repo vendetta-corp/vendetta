@@ -16,6 +16,12 @@ use super::harness::{
     todo_plan, update, voice_fixture, wizard_click,
 };
 
+/// The state a next process would read from `path`: the state file with the
+/// small file beside it applied (`cursors.rs`).
+fn on_disk(path: &Path) -> Value {
+    serde_json::to_value(StateFile::open(path.to_owned()).unwrap().1.unwrap()).unwrap()
+}
+
 mod albums;
 mod chats_project;
 mod commits;

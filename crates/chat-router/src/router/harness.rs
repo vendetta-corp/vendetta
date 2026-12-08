@@ -478,7 +478,7 @@ impl Transport for FakeTransport {
     ) -> Result<()> {
         let mut harness = self.0.lock();
         if let Some(path) = &harness.acknowledgment_state_path {
-            let state: State = serde_json::from_slice(&fs::read(path)?)?;
+            let state: State = on_disk(path)?;
             assert!(state.update.is_none());
             assert!(state.offset.is_some());
             assert!(
@@ -526,7 +526,7 @@ impl Transport for FakeTransport {
     ) -> Result<super::super::StatusCreateOutcome> {
         let mut harness = self.0.lock();
         if let Some(path) = &harness.status_state_path {
-            let state: State = serde_json::from_slice(&fs::read(path)?)?;
+            let state: State = on_disk(path)?;
             let receipt = if destination.thread.is_some() {
                 state
                     .topics
@@ -570,7 +570,7 @@ impl Transport for FakeTransport {
     ) -> Result<bool> {
         let mut harness = self.0.lock();
         if let Some(path) = &harness.status_state_path {
-            let state: State = serde_json::from_slice(&fs::read(path)?)?;
+            let state: State = on_disk(path)?;
             assert!(
                 state
                     .topics
@@ -1237,7 +1237,7 @@ pub fn open_with(
                 // The worker starts what its own `[master.start]` says.
                 assert_eq!(args, json!({}));
                 if let Some(path) = &harness.master_start_state {
-                    let state: State = serde_json::from_slice(&fs::read(path)?)?;
+                    let state: State = on_disk(path)?;
                     assert_eq!(state.offset, Some(2));
                     assert_eq!(state.update.as_ref().unwrap().sequence, 1);
                 }
@@ -1406,7 +1406,7 @@ pub fn open_with(
             }
             "resume_agent" => {
                 if let Some(path) = &harness.resume_state_path {
-                    let state: State = serde_json::from_slice(&fs::read(path)?)?;
+                    let state: State = on_disk(path)?;
                     assert!(matches!(
                         state.topics[0].pending,
                         Some(Pending::Resume { sequence: 1, .. })
@@ -1587,7 +1587,7 @@ pub fn open_with(
             "send_message" | "send_image" => {
                 if args["text"] == "/new" && args["require_idle"] == true {
                     if let Some(path) = &harness.reset_state_path {
-                        let state: State = serde_json::from_slice(&fs::read(path)?)?;
+                        let state: State = on_disk(path)?;
                         assert!(matches!(
                             state.topics[0].pending,
                             Some(Pending::ConversationReset {
@@ -1634,7 +1634,7 @@ pub fn open_with(
                 .unwrap_or_else(|| json!({"prompt":args["prompt"],"cancelled":true}))),
             "interrupt_agent" => {
                 if let Some(path) = &harness.status_state_path {
-                    let state: State = serde_json::from_slice(&fs::read(path)?)?;
+                    let state: State = on_disk(path)?;
                     assert!(matches!(
                         state.topics[0].pending,
                         Some(Pending::Interrupt { .. })
@@ -1697,7 +1697,7 @@ pub fn open_with(
                 if name == "close_idle_agent"
                     && let Some(path) = &harness.idle_state_path
                 {
-                    let state: Value = serde_json::from_slice(&fs::read(path)?)?;
+                    let state: Value = serde_json::to_value(on_disk(path)?)?;
                     assert_eq!(state["idle_stops"][0]["phase"], "requested");
                     assert_eq!(
                         state["idle_stops"][0]["process_key"],
@@ -1768,6 +1768,14 @@ pub fn open_with(
 }
 
 /// The router on the state file in `directory`, as the plugin opens it at each start.
+/// The state a next process would read from `path`: the state file with the
+/// small file beside it applied (`cursors.rs`).
+fn on_disk(path: &Path) -> Result<State> {
+    StateFile::open(path.to_owned())?
+        .1
+        .context("no messaging state")
+}
+
 pub fn reopen(directory: &TempDir, harness: &Arc<Mutex<Harness>>) -> Router {
     let mut router = open(
         directory.path().join("state.json"),
