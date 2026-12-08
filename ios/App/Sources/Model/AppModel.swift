@@ -739,7 +739,12 @@ final class AppModel {
         let hub = chat.personalHub
         var changes = Changes()
         withMutation(keyPath: \.state) { changes = body(&chat) }
-        project(changes, listing: !changes.topics.isEmpty || changes.groups || !changes.chats.isEmpty || hub != chat.personalHub)
+        // A working agent's tool calls change its chat every few seconds; the
+        // listing leaves them out, so it stays unless something else changed.
+        let stays = !changes.groups && changes.chats.isEmpty && hub == chat.personalHub
+            && chat.transcription == listing.transcription
+            && listing.holds(changes.topics, of: chat)
+        project(changes, listing: !changes.topics.isEmpty || changes.groups || !changes.chats.isEmpty || hub != chat.personalHub, stays: stays)
         return changes
     }
 
@@ -760,7 +765,7 @@ final class AppModel {
 
     /// Brings the feeds and the listing up to what changed, setting only what
     /// differs, so only the views showing it redraw.
-    private func project(_ changes: Changes, listing changed: Bool) {
+    private func project(_ changes: Changes, listing changed: Bool, stays: Bool = false) {
         // Every chat has its feed before a view asks, so asking never reads the state.
         for id in chat.topics.keys where feeds[id] == nil { feeds[id] = ChatFeed(topic: id, state: chat) }
         if feeds[ChatState.rootKey] == nil { feeds[ChatState.rootKey] = ChatFeed(topic: nil, state: chat) }
@@ -770,7 +775,7 @@ final class AppModel {
         }
         if !changes.topics.isEmpty || changes.groups { covers = [:] }
         if changed {
-            let next = Listing(chat)
+            let next = stays ? listing : Listing(chat)
             if next != listing {
                 if !history.isEmpty && next.historyMoved(since: listing) { historySoon() }
                 listing = next
