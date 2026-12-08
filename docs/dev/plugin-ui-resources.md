@@ -35,7 +35,9 @@ for owned tests.
 
 `nav` contribution `resources`: label "Resources", icon `chart`, `key: "f"`, `order` 40,
 `on {page: "resources"}`, `status` the busiest host's CPU over the last 10 s (`"34%"`), `tone: ask` while any
-host has a warning. Set again only when its text or tone changes.
+host has a warning. Every change reaches each app as a whole contributions list, so it is
+set again when its tone changes, its CPU moves 5 points from the figure shown, or a minute
+after a smaller change (`page::Nav`).
 
 ## Nodes
 

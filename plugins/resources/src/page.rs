@@ -8,6 +8,7 @@ use crate::{
     snapshot::{SandboxUsage, Snapshot, Usage},
 };
 use serde_json::{Map, Value, json};
+use std::time::{Duration, Instant};
 
 /// The page's id, and the nav contribution's.
 pub const PAGE: &str = "resources";
@@ -520,21 +521,62 @@ pub fn build(hosts: &[HostView], now_ms: i64) -> Value {
 }
 
 /// The nav entry: the busiest host's CPU, warning while any host warns.
+#[cfg(test)]
 pub fn contribution(hosts: &[HostView]) -> Value {
-    let busiest = hosts
+    entry(busiest(hosts), warns(hosts))
+}
+
+fn busiest(hosts: &[HostView]) -> Option<f64> {
+    hosts
         .iter()
         .filter(|h| h.measured())
         .filter_map(|h| h.snapshot.cpu_avg.or(h.snapshot.cpu))
-        .max_by(f64::total_cmp);
+        .max_by(f64::total_cmp)
+}
+
+fn warns(hosts: &[HostView]) -> bool {
+    hosts.iter().any(|h| !h.warnings().is_empty())
+}
+
+fn entry(cpu: Option<f64>, warn: bool) -> Value {
     let mut entry = json!({"id": PAGE, "slot": "nav", "label": "Resources",
         "icon": {"symbol": "chart"}, "key": "f", "order": 40, "on": {"page": PAGE}});
-    if let Some(cpu) = busiest {
-        entry["status"] = with_tone(
-            json!({"text": format::percent(cpu)}),
-            tone(hosts.iter().any(|h| !h.warnings().is_empty())),
-        );
+    if let Some(cpu) = cpu {
+        entry["status"] = with_tone(json!({"text": format::percent(cpu)}), tone(warn));
     }
     entry
+}
+
+/// The nav entry as published. Every change of it reaches every app as a new
+/// contributions list, so its figure follows the CPU by [`Nav::STEP`] or after
+/// [`Nav::HOLD`], never by each point it wavers.
+#[derive(Default)]
+pub struct Nav {
+    shown: Option<(Option<f64>, bool, Instant)>,
+}
+
+impl Nav {
+    const STEP: f64 = 0.05;
+    const HOLD: Duration = Duration::from_secs(60);
+
+    /// The entry to publish for `hosts` at `now`, when it changed enough.
+    pub fn next(&mut self, hosts: &[HostView], now: Instant) -> Option<Value> {
+        let (cpu, warn) = (busiest(hosts), warns(hosts));
+        if let Some((shown, shown_warn, at)) = self.shown {
+            let same = shown.map(format::percent) == cpu.map(format::percent);
+            let near = match (shown, cpu) {
+                (Some(shown), Some(cpu)) => {
+                    (shown - cpu).abs() < Self::STEP && now.duration_since(at) < Self::HOLD
+                }
+                _ => false,
+            };
+            if shown_warn == warn && (same || near) {
+                return None;
+            }
+        }
+        self.shown = Some((cpu, warn, now));
+        Some(entry(cpu, warn))
+    }
 }
 
 #[cfg(test)]
@@ -844,6 +886,36 @@ mod tests {
         let nav = contribution(&hosts[1..2]);
         assert_eq!(nav["status"], json!({"text": "7%"}));
         assert!(contribution(&[]).get("status").is_none());
+    }
+
+    #[test]
+    fn the_nav_figure_follows_by_steps_or_after_a_while() {
+        let mut hosts = sample_hosts();
+        hosts.truncate(1);
+        let set = |hosts: &mut Vec<HostView>, cpu: f64| {
+            hosts[0].snapshot.cpu_avg = Some(cpu);
+            hosts[0].snapshot.cpu = Some(cpu);
+        };
+        let start = Instant::now();
+        let mut nav = Nav::default();
+        set(&mut hosts, 0.16);
+        let first = nav.next(&hosts, start).unwrap();
+        assert_eq!(first["status"]["text"], "16%");
+        // Wavering by a point or two is held.
+        set(&mut hosts, 0.15);
+        assert!(nav.next(&hosts, start + Duration::from_secs(2)).is_none());
+        set(&mut hosts, 0.18);
+        assert!(nav.next(&hosts, start + Duration::from_secs(4)).is_none());
+        // A step shows at once.
+        set(&mut hosts, 0.40);
+        let step = nav.next(&hosts, start + Duration::from_secs(6)).unwrap();
+        assert_eq!(step["status"]["text"], "40%");
+        // A small change shows after a minute; the same figure never again.
+        set(&mut hosts, 0.42);
+        assert!(nav.next(&hosts, start + Duration::from_secs(30)).is_none());
+        let later = nav.next(&hosts, start + Duration::from_secs(70)).unwrap();
+        assert_eq!(later["status"]["text"], "42%");
+        assert!(nav.next(&hosts, start + Duration::from_secs(200)).is_none());
     }
 
     #[test]
