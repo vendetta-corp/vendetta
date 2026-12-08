@@ -45,7 +45,7 @@ pub(crate) struct Team {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) unnamed: bool,
     /// What the agents it creates run with, by provider, unless its create
-    /// names its own; a part left out is `[harnesses.PROVIDER] team`'s.
+    /// names its own; a part left out is the workflows' `[team]`'s.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) choices: BTreeMap<String, crate::agents::harnesses::Choice>,
 }
@@ -270,7 +270,7 @@ impl Teams {
     }
 
     /// Sets what `manager`'s team runs `provider` agents with; an empty
-    /// choice leaves it to `[harnesses.PROVIDER] team`.
+    /// choice leaves it to the workflows' `[team]`.
     pub(crate) fn set_choice(
         &mut self,
         manager: &str,

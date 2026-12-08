@@ -2,7 +2,7 @@
 
 Rules for managers, their teams, mutes, and the relay of muted members' events
 (`src/agents/teams.rs`, `src/agents/mutes.rs`, `src/agents/relay.rs`, the relay's routing in
-`src/worker/notifications.rs`, `integrations/manager-prompt.md`). Launches and the rest of
+`src/worker/notifications.rs`, `workflows/default/manager.md`). Launches and the rest of
 the agents area: `docs/dev/agents.md`.
 
 `src/agents/command_feed.rs` holds the devices in command mode (`set_command_mode`) and prompts
@@ -19,7 +19,7 @@ These rules are the owner's: change them only when asked, and add new ones here.
   manager's chat; beneath a manager elsewhere it shows its own project's name. The kit
   marks both (`Row.managed_by`, `Row.elsewhere` in `crates/kit/src/tree.rs`). Its brief tells it to delete members it
   no longer needs. Agents it creates take its team's model and effort for their provider,
-  else `[harnesses.PROVIDER] team`'s, unless it names them; the owner sets a team's in the
+  else its workflows' `[team]` (`[workflows.default.team]` for the owner's own), unless it names them; the owner sets a team's in the
   chooser and apps, at the manager's creation or later, and a manager sets only its own,
   when the owner asks. The chooser and apps offer a model and effort at creation. An
   agent may have several managers, kept oldest first: `assign_agents` adds one, never

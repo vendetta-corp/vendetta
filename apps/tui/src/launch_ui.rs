@@ -192,7 +192,7 @@ fn checked_model(model: &str) -> anyhow::Result<Option<&str>> {
     Ok(Some(model))
 }
 
-/// "Default", naming `[harnesses.PROVIDER] team`'s fallback when it has one.
+/// "Default", naming the workflows' team setting when there is one.
 fn team_default(fallback: Option<&str>) -> String {
     fallback.map_or_else(
         || "Default".to_owned(),
@@ -224,9 +224,9 @@ pub struct Dialog {
     /// The provider's effort, 1-based; 0 is its default.
     effort: usize,
     /// A new manager's team model for the provider; empty leaves it to
-    /// `[harnesses.PROVIDER] team`.
+    /// the workflows' team setting.
     team_model: String,
-    /// A new manager's team effort, 1-based; 0 leaves it to the config.
+    /// A new manager's team effort, 1-based; 0 leaves it to the workflows.
     team_effort: usize,
     field: usize,
     confirming: bool,

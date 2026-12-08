@@ -109,7 +109,7 @@ pub struct CreateAgent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// The provider's model; its default when absent, or for an agent a
-    /// manager creates, `[harnesses.PROVIDER] team`'s.
+    /// manager creates, its workflows' team setting.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     /// The provider's effort, as `model`.

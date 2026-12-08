@@ -62,7 +62,7 @@ hosts may run the same harness through different programs.
 | `[harnesses.ID] command` | The program, then leading arguments | the ID on `PATH` |
 | `[harnesses.ID] args`, `env` | Launch arguments and environment | none |
 | `[harnesses.ID] models` | Models the pickers offer | the harness's own list |
-| `[harnesses.ID] team` | `{model, effort}` for agents a manager starts | none |
+| `[workflows.default.team] ID` | `{model, effort}` for agents a manager starts ([Workflows](workflows.md)) | none |
 
 ```toml
 [harnesses]

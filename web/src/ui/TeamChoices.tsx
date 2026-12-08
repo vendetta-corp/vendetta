@@ -117,12 +117,12 @@ export function ChoicePicker({
   );
 }
 
-/** Where Default comes from for a manager's team: the config's `team`, else the provider's own. */
+/** Where Default comes from for a manager's team: the workflows' team settings, else the provider's own. */
 export function teamDefaults(provider: LaunchProvider) {
   return {
     model: provider.team.model,
     effort: provider.team.effort,
-    title: provider.team.model || provider.team.effort ? `The server’s config: [harnesses.${provider.provider}] team` : `${providerName(provider.provider)}’s own default`,
+    title: provider.team.model || provider.team.effort ? "Your workflows’ team settings" : `${providerName(provider.provider)}’s own default`,
   };
 }
 
@@ -201,7 +201,7 @@ function TeamProvider({ topic, provider, saved, onSaved }: { topic: string; prov
 /**
  * Team model & effort: what the agents a manager starts run with, by provider,
  * unless it names its own. Each provider shows its choice, Default where the
- * server's config decides; a pick sets it at once.
+ * workflows' team settings decide; a pick sets it at once.
  */
 export function TeamChoicesDialog({ topic, onClose }: { topic: string; onClose: () => void }) {
   const name = useApp((s) => displayName(s.state, topic));
@@ -230,7 +230,7 @@ export function TeamChoicesDialog({ topic, onClose }: { topic: string; onClose: 
   return (
     <Dialog title="Team model & effort" className="dialog--team" onClose={onClose}>
       <p className="muted small team-choices__intro">
-        What agents <strong>{name}</strong> starts run on, unless it names others. Default is the server’s config.
+        What agents <strong>{name}</strong> starts run on, unless it names others. Default is your workflows’ team setting.
       </p>
       {error && !loaded ? (
         <Empty title="Team settings unavailable" action={<Button onClick={() => setReading((n) => n + 1)}>Try again</Button>}>

@@ -36,7 +36,6 @@ def main():
                    'VENDETTA_TEST_COORDINATOR_POLL_MS': '200', 'VENDETTA_TEST_RELAY_WINDOW_MS': '1500',
                    'VENDETTA_TEST_ALERT_HOLD_MS': '250', 'VENDETTA_TEST_AGENT_SCAN_MS': '250'}
             (temp / name / 'c/vendetta').mkdir(parents=True)
-            (temp / name / 'c/vendetta/manager-prompt.md').write_text('OWNED MANAGER INSTRUCTIONS\n')
             return env
 
         coordinator_env = environment('coordinator')
@@ -169,7 +168,7 @@ def main():
         assert helper_muted(), 'A\'s own mute was lost at its first link'
         print('PASS a worker\'s first link merges the mutes it held alone')
         changed(a, 'assign_agents', {'manager': lead_key, 'members': [helper['conversation_key']]})
-        waiting.wait(lambda: 'OWNED MANAGER INSTRUCTIONS' in typed(), 'The manager was not briefed', 30)
+        waiting.wait(lambda: 'You are the manager for the' in typed(), 'The manager was not briefed', 30)
 
         # The places a manager can name, and its team's model and effort for omp.
         options = a['control'].call('launch_options')

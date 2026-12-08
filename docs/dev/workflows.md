@@ -8,6 +8,8 @@ and its decisions: `docs/dev/plans/workflows.md`; the methods: docs/protocol.md,
 
 - `src/plugins/install/fetch.rs`: a source cloned to staging and its commit, shared with
   plugins; `config.rs`'s `*_in` edits take a `Section` (`[plugins.*]`, `[workflows.*]`).
+- `workflows/default/`: the built-in `default` (`resolve::DEFAULT`, `resolve::builtin`), the
+  manager's text, compiled in; always loaded, `[workflows.default]` its settings alone.
 - `src/workflows/mod.rs`: `[workflows.NAME]` (`Configured`) and its checks.
   `manifest.rs`: `vendetta-workflow.toml`, its files, bounds, params, named roles, digest.
   `store.rs`: installs under `<data>/workflows/NAME/COMMIT12/` with `install.json`, local
@@ -23,8 +25,7 @@ and its decisions: `docs/dev/plans/workflows.md`; the methods: docs/protocol.md,
   omp's `before_agent_start`, OpenCode's `experimental.chat.system.transform`; root sessions
   only, 30 s cache, the last text kept on a failed read). Others get `workflows::preamble`
   ahead of `send_first` and `brief`, once per process and digest.
-- Team settings reach `harnesses::team_choice` (a team's choice, then the workflows', then
-  `[harnesses.P] team`), `create_agent`'s default harness for an agent's create, and the
+- Team settings reach `harnesses::team_choice` (a team's choice, then the workflows'), `create_agent`'s default harness for an agent's create, and the
   relay's reminders (`relay::remind_ms`, by the member's project).
 
 ## Behavior to preserve

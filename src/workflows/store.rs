@@ -159,6 +159,10 @@ pub fn install(
             review.staged.short_commit()
         );
     }
+    ensure!(
+        name != super::resolve::DEFAULT,
+        "default is Vendetta's own workflow: name yours another way"
+    );
     let before = record(&name)?;
     let existing = configured(config_path, &name)?;
     if let Some(existing) = &existing {
@@ -218,6 +222,10 @@ pub fn install_live(
     let workflow = manifest::load(&folder)?;
     let name = workflow.manifest.name.clone();
     ensure!(
+        name != super::resolve::DEFAULT,
+        "default is Vendetta's own workflow: name yours another way"
+    );
+    ensure!(
         record(&name)?.is_none(),
         "{name} is installed from a repository: remove it first"
     );
@@ -235,6 +243,10 @@ pub fn install_live(
 /// Removes a workflow: its files and its table.
 pub fn remove(name: &str, config_path: &Path) -> Result<()> {
     ensure!(manifest::valid_name(name), "{name}: not a workflow name");
+    ensure!(
+        name != super::resolve::DEFAULT,
+        "default ships with Vendetta: turn it off with `vendetta workflow disable default`"
+    );
     let had_table = edits::table_in(SECTION, config_path, name)?.is_some();
     let had_record = record(name)?.is_some();
     ensure!(had_table || had_record, "No workflow {name}");
@@ -254,8 +266,12 @@ pub fn change(
     config_path: &Path,
     change: impl FnOnce(&mut Configured) -> Result<()>,
 ) -> Result<Configured> {
-    let mut table =
-        configured(config_path, name)?.with_context(|| format!("No [workflows.{name}]"))?;
+    let mut table = match configured(config_path, name)? {
+        Some(table) => table,
+        // Vendetta's own has a table once the owner sets something of it.
+        None if name == super::resolve::DEFAULT => Configured::default(),
+        None => bail!("No [workflows.{name}]"),
+    };
     change(&mut table)?;
     super::check(name, &table)?;
     write_table(config_path, name, &table)?;
@@ -265,6 +281,11 @@ pub fn change(
 /// Copies a pinned workflow's files to `folder` and reads it from there,
 /// live, from now on: the whole of it the owner's to edit.
 pub fn fork(name: &str, folder: &Path, config_path: &Path) -> Result<()> {
+    ensure!(
+        name != super::resolve::DEFAULT,
+        "default ships with Vendetta: add your text to it (`vendetta workflow add default`), or \
+         turn it off and install a workflow of yours"
+    );
     let (record, _) = installed(name)?;
     ensure!(
         !folder.exists()
