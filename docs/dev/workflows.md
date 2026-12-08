@@ -18,7 +18,7 @@ and its decisions: `docs/dev/plans/workflows.md`; the methods: docs/protocol.md,
   settings with origins; the names each trusted project file applies, by project, which the
   reconciler sets each pass (`set_project_files`), so a read is a map lookup. `cli.rs`:
   `vendetta workflow`. `host.rs`: a sandbox's asks to its host (`host_calls`, payload
-  `{workflows: instructions|team}`), each answer kept 30 s and asked again in the background,
+  `{workflows: instructions|team, args}`), each answer kept 30 s and asked again in the background,
   a first one waited for 5 s, none on failure; the host's side (`serve`, from
   `link.rs`'s `serve_host_call`) takes only the agent's key, finds it in the sandbox's
   listing, and composes for its project as the host lists it (`route::listed_as`) and its
