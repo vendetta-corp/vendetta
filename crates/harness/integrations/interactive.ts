@@ -56,11 +56,16 @@ export type Question = {
 };
 export type Answer = { id: string; selected_options: string[]; custom_input?: string; note?: string };
 export type Request = {
-  v: 1; identity: Identity; op: "inspect" | "todos" | "commands" | "tools" | "answer" | "image" | "text" | "interrupt";
+  v: 1; identity: Identity; op: "inspect" | "todos" | "commands" | "tools" | "answer" | "image" | "text" | "interrupt" | "approve" | "choice";
   question_id?: string; answers?: Answer[]; cancel?: boolean;
   images?: Array<{ mime_type: string; data: string }>; text?: string;
+  approval_id?: string; allow?: boolean; model?: string; effort?: string;
 };
-export type Inspection = { question: Question | null; images_supported: boolean };
+/** The main loop's permission dialog the owner can answer: `vendetta_protocol::relayed::Approval`. */
+export type Approval = {
+  id: string; tool: string; input: Record<string, string>; full: Record<string, string>; reason: string | null;
+};
+export type Inspection = { question: Question | null; images_supported: boolean; approval?: Approval | null };
 /** A sub-agent the session runs now, as the apps list it: `vendetta_harness::native::Subagent`. */
 export type Subagent = {
   id: string; description: string; status: "pending" | "running" | "waiting";
@@ -87,6 +92,10 @@ type Options = {
   text?: (request: Request) => Promise<void>;
   /** End the running turn, as Escape does; never with a question or approval open. */
   interrupt?: (request: Request) => Promise<void>;
+  /** The owner's answer to the open permission dialog `inspect` names. */
+  approve?: (request: Request) => Promise<void>;
+  /** Move the session to `model`, `effort`, or both, from its next request. */
+  choice?: (request: Request) => Promise<void>;
 };
 
 const MAX_BODY = 24 * 1024 * 1024;
@@ -138,6 +147,18 @@ function validRequest(value: unknown): value is Request {
         && (answer.custom_input === undefined || text(answer.custom_input, 16 * 1024))
         && (answer.note === undefined || text(answer.note, 16 * 1024)));
   }
+  if (value.op === "approve") {
+    return keys(value, ["v", "identity", "op", "approval_id", "allow"])
+      && typeof value.approval_id === "string" && /^[a-f0-9]{32}$/.test(value.approval_id)
+      && typeof value.allow === "boolean";
+  }
+  if (value.op === "choice") {
+    const word = (item: unknown) => typeof item === "string" && item.length > 0 && item.length <= 256
+      && !item.startsWith("-") && !/[\s\p{Cc}]/u.test(item);
+    return keys(value, ["v", "identity", "op", "model", "effort"])
+      && (value.model !== undefined || value.effort !== undefined)
+      && (value.model === undefined || word(value.model)) && (value.effort === undefined || word(value.effort));
+  }
   if (value.op === "text") {
     return keys(value, ["v", "identity", "op", "text"]) && text(value.text, 64 * 1024)
       && (value.text as string).trim().length > 0;
@@ -182,6 +203,20 @@ export function boundedQuestion(question: Question): boolean {
     }
   }
   return Buffer.byteLength(JSON.stringify(question)) <= 64 * 1024;
+}
+
+/** An approval as the worker takes it (`Approval::validate`); never a clipped one. */
+export function boundedApproval(value: unknown): value is Approval {
+  const flat = (text: unknown, chars: number) => typeof text === "string" && [...text].length <= chars && !/\p{Cc}/u.test(text);
+  const block = (text: unknown) => typeof text === "string" && [...text].length <= 2000 && !/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/.test(text);
+  if (!record(value) || !keys(value, ["id", "tool", "input", "full", "reason"])) return false;
+  const { id, tool, input, full, reason } = value;
+  return typeof id === "string" && /^[a-f0-9]{32}$/.test(id) && typeof tool === "string" && !!tool && flat(tool, 128)
+    && record(input) && Object.keys(input).length <= 16
+    && Object.entries(input).every(([key, text]) => !!key && flat(key, 64) && flat(text, 200))
+    && record(full) && Object.entries(full).every(([key, text]) =>
+      ["command", "old_string", "new_string", "content"].includes(key) && block(text))
+    && (reason === null || flat(reason, 300));
 }
 
 /** Validate the entire native snapshot; never export a truncated plan. */
@@ -359,7 +394,8 @@ export function createInteractiveBridge(options: Options): InteractiveBridge {
           images_supported: !!adapter.image, supported: result.supported, todos: result.todos }) + "\n");
       } else if (value.op !== "inspect") {
         const handler = value.op === "answer" ? adapter.answer : value.op === "text" ? adapter.text
-          : value.op === "interrupt" ? adapter.interrupt : adapter.image;
+          : value.op === "interrupt" ? adapter.interrupt : value.op === "approve" ? adapter.approve
+          : value.op === "choice" ? adapter.choice : adapter.image;
         if (!handler) throw rejection("unsupported");
         // No await between this check and adapter entry. Async adapters must repeat
         // their own identity/pending checks after their final provider read.
@@ -375,8 +411,11 @@ export function createInteractiveBridge(options: Options): InteractiveBridge {
           || !sameIdentity(adapter.identity(), identity)) throw rejection("stale_identity");
         if (inspection.question !== null && !boundedQuestion(inspection.question)) throw rejection("invalid_question");
         const question = inspection.question;
+        // An approval the worker would refuse is left out: the terminal still answers it.
+        const approval = adapter.approve && inspection.approval && boundedApproval(inspection.approval) ? inspection.approval : undefined;
         if (!socket.destroyed) socket.end(JSON.stringify({ v: 1, identity, ok: true, question,
-          images_supported: !!adapter.image && inspection.images_supported, text_supported: !!adapter.text }) + "\n");
+          images_supported: !!adapter.image && inspection.images_supported, text_supported: !!adapter.text,
+          ...(adapter.choice ? { choice_supported: true } : {}), ...(approval ? { approval } : {}) }) + "\n");
       }
     } catch (error) {
       const failure = enteredAdapter ? error : preflightRejection(error);
