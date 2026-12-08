@@ -110,6 +110,8 @@ holds: nothing applies before the owner saw that commit's text. Agents may `revi
 
 ## Scope, stacking, overrides
 
+Decided (owner, 2026-12-08): workflows apply both globally and per project.
+
 ```toml
 [workflows.careful-teams]
 source = "vendetta-corp/workflows//careful-teams"
