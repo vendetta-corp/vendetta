@@ -158,7 +158,7 @@ fn roles(master: bool, entry: &Value, wrapped: &[String]) -> Vec<Role> {
     let host = |check: &dyn Fn(&crate::agents::teams::Teams, &str) -> bool| {
         teams
             .as_ref()
-            .is_some_and(|teams| wrapped.iter().any(|key| check(&**teams, key)))
+            .is_some_and(|teams| wrapped.iter().any(|key| check(teams, key)))
     };
     let mut roles = Vec::new();
     if entry["manager"] == true || host(&|teams, key| teams.is_manager(key)) {
