@@ -908,7 +908,7 @@ export function Sidebar() {
   const listQuery = pops ? "" : query;
   const popUp = (text = "") => {
     search.current?.blur();
-    store.openKeyboard("switcher", text);
+    store.openSearch(text);
   };
   useEffect(() => {
     if (!selecting) return;
@@ -921,7 +921,7 @@ export function Sidebar() {
     return () => window.removeEventListener("keydown", key);
   }, [selecting]);
   useShortcut("searchChats", () => {
-    if (pops) return store.openKeyboard("switcher");
+    if (pops) return store.openSearch();
     revealList();
     // A narrow window draws the list as it comes back.
     requestAnimationFrame(() => {
