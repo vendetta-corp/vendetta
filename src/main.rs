@@ -6,6 +6,8 @@ mod chooser;
 mod claude_login;
 mod claude_proxy;
 mod config;
+#[cfg(test)]
+mod config_keys;
 mod control;
 mod coordinator;
 mod git_proxy;

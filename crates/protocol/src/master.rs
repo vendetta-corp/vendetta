@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 /// How the Master starts: its harness's own launcher, given `arguments`, or a
 /// `command` of the owner's instead. It runs in Chats, in the Master's folder
 /// ([`crate::master_directory`]).
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MasterStart {
     /// The harness whose launcher starts it, by id; the default harness
@@ -52,10 +52,11 @@ impl MasterStart {
 
 /// The core-owned `[master]` table: how to start the Master, which is on when
 /// `start` is set, and the session capability profiles.
-#[derive(Clone, Default, Deserialize)]
+#[derive(Clone, Default, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Master {
     pub start: Option<MasterStart>,
+    /// Session profiles for the Master's launches.
     pub sessions: SessionSettings,
 }
 

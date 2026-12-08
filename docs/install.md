@@ -86,7 +86,7 @@ at the commit Vendetta was built from.
 - builds the web client with the app plugin, when Bun and `wasm-bindgen` are installed
   (otherwise it says what to install at the end), and installs the official
   [apps](marketplace.md);
-- installs the `vendetta`, `vendetta-pages`, and `vendetta-alerts` agent skills into
+- installs the `vendetta`, `vendetta-teams`, `vendetta-pages`, and `vendetta-alerts` agent skills into
   `~/.agents/skills`, linked from `~/.claude/skills` and `~/.codex/skills` when those exist;
 - runs the scheduler at login: a systemd user service on Linux, a launchd agent on macOS,
   where launchd runs the worker too;

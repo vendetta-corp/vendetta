@@ -8,7 +8,7 @@ use std::{
     sync::LazyLock,
 };
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Settings {
     /// The argv that opens a terminal window; the agent command is appended and

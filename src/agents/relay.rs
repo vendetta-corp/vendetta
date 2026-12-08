@@ -88,7 +88,7 @@ pub(crate) struct Event<T> {
 }
 
 /// `[teams]`: how the worker follows up the team updates it sends.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Settings {
     /// How long after a team update a manager that has not acted on a member's
