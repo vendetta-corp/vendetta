@@ -125,8 +125,14 @@ listen = "{relay_socket}"
                     return None
                 read = owner.call('read_agent_messages', {'id': handle, 'cursor': cursor})
                 return any('SYNTHETIC REPLY' in m.get('text', '') for m in read['messages']) and read
-            wait(replied, lambda: f'omp\'s reply; model log: {(scratch / "model.log").read_text()[-1500:]}',
-                 timeout=WAIT_S)
+
+            def stuck():
+                screen = run([*inside, 'tmux', '-L', 'vendetta', 'capture-pane', '-p', '-t', name],
+                             check=False).stdout
+                read = owner.call('read_agent_messages', {'id': handle, 'cursor': cursor})
+                return (f'omp\'s reply; agents: {sandbox_agents(owner)}\nread: {read}\nscreen:\n{screen}\n'
+                        f'model log: {(scratch / "model.log").read_text()[-1500:]}')
+            wait(replied, stuck, timeout=WAIT_S)
             assert 'POST /v1/messages' in (scratch / 'model.log').read_text()
 
             def counted():
