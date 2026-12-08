@@ -50,6 +50,10 @@ pub(crate) struct Inspection {
     /// running or not.
     #[serde(default)]
     pub(crate) choice_supported: bool,
+    /// Its integration on disk is no longer the one it loaded, and nothing is
+    /// typed in its terminal: the worker restarts it once idle.
+    #[serde(default)]
+    pub(crate) replaced: bool,
     /// The slash command whose dialog waits for an answer in the terminal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) terminal_prompt: Option<String>,
@@ -87,6 +91,8 @@ struct Response {
     text_supported: bool,
     #[serde(default)]
     choice_supported: bool,
+    #[serde(default)]
+    replaced: bool,
     #[serde(default)]
     can_submit: Option<bool>,
     #[serde(default)]
@@ -663,6 +669,7 @@ impl Client {
             text_supported: response.text_supported,
             stopped: response.stopped,
             choice_supported: response.choice_supported,
+            replaced: response.replaced,
             terminal_prompt: response.terminal_prompt,
             dialog: response.dialog.filter(|dialog| dialog.validate().is_ok()),
         }))

@@ -65,7 +65,9 @@ export type Request = {
 export type Approval = {
   id: string; tool: string; input: Record<string, string>; full: Record<string, string>; reason: string | null;
 };
-export type Inspection = { question: Question | null; images_supported: boolean; approval?: Approval | null };
+/** `replaced`: the integration on disk is no longer the one this process loaded,
+ * and nothing is typed in its terminal; the worker restarts it once idle. */
+export type Inspection = { question: Question | null; images_supported: boolean; approval?: Approval | null; replaced?: boolean };
 /** A sub-agent the session runs now, as the apps list it: `vendetta_harness::native::Subagent`. */
 export type Subagent = {
   id: string; description: string; status: "pending" | "running" | "waiting";
@@ -415,7 +417,8 @@ export function createInteractiveBridge(options: Options): InteractiveBridge {
         const approval = adapter.approve && inspection.approval && boundedApproval(inspection.approval) ? inspection.approval : undefined;
         if (!socket.destroyed) socket.end(JSON.stringify({ v: 1, identity, ok: true, question,
           images_supported: !!adapter.image && inspection.images_supported, text_supported: !!adapter.text,
-          ...(adapter.choice ? { choice_supported: true } : {}), ...(approval ? { approval } : {}) }) + "\n");
+          ...(adapter.choice ? { choice_supported: true } : {}), ...(approval ? { approval } : {}),
+          ...(inspection.replaced === true ? { replaced: true } : {}) }) + "\n");
       }
     } catch (error) {
       const failure = enteredAdapter ? error : preflightRejection(error);

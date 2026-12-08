@@ -349,7 +349,9 @@ The worker restarts such an agent once, on its own, and sends again the prompt i
 the ten minutes before; a second refusal within 30 minutes is only noted. Each restart it
 makes adds a note to the agent's chat and a team update to its managers. With
 `[harnesses] restart_stale_when_idle`, it also restarts an agent idle for 10 minutes on an
-older build, once per build.
+older build, once per build. An agent whose native bridge reports `replaced` on `inspect`
+(omp's, once a deploy rewrote its extension and nothing is typed) is restarted once idle
+for a minute with no question open, once per process, so the new integration loads.
 
 ## Annotations and notes
 

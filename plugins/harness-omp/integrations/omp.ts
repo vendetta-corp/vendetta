@@ -3,7 +3,8 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync, unlinkSync } from "
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { execFileSync, spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
+import { fileURLToPath } from "node:url";
 import { boundedApproval, boundedQuestion, boundedTodos, createInteractiveBridge, logicalProject, preflightRejection, processIdentity, rejection, type Approval, type CommandInspection, type Identity, type InteractiveBridge, type Question, type Request, type Subagent, type TodoInspection, type TodoSnapshot } from "./.vendetta/interactive";
 import type { AskToolDetails, AskToolInput, ExtensionAPI, ExtensionApprovalAnswer, ExtensionApprovalPrompt, ExtensionContext, ExtensionUIContext, ExtensionUIDialogOptions, ProviderConfig, QuestionResult, ToolDefinition } from "@oh-my-pi/pi-coding-agent";
 
@@ -435,6 +436,19 @@ export function sharedClaudeLogin(pi: Pick<ExtensionAPI, "registerProvider">, en
   });
 }
 
+/** The SHA-256 of a file, or "" when it cannot be read. */
+export function sourceDigest(path: string): string {
+  try { return createHash("sha256").update(readFileSync(path)).digest("hex"); } catch { return ""; }
+}
+
+/** Whether the file at `path` is no longer the one loaded (`loaded`, its digest
+ * then) and the editor holds nothing (`typed` is ""), so a restart loses nothing. */
+export function integrationReplaced(path: string, loaded: string, typed: unknown): boolean {
+  if (!path || !loaded || typed !== "") return false;
+  const current = sourceDigest(path);
+  return !!current && current !== loaded;
+}
+
 /** The models a session can run, as Vendetta's model picker offers them: at most
  * 512, each `provider/id` (what `--model` takes) and its name, one line each. */
 export function offeredModels(models: Array<{ provider?: unknown; id?: unknown; name?: unknown }>): Array<{ id: string; name: string }> {
@@ -461,6 +475,9 @@ export function launchName(name: string): boolean {
 export default function vendetta(pi: ExtensionAPI) {
   try { sharedClaudeLogin(pi); } catch { /* omp's own login stays; the base URL reaches nothing. */ }
   const owner = {};
+  let selfPath = "";
+  try { selfPath = fileURLToPath(import.meta.url); } catch { /* Not a file: never replaced. */ }
+  const loadedDigest = selfPath ? sourceDigest(selfPath) : "";
   const dir = join(process.env.XDG_STATE_HOME || join(homedir(), ".local/state"), "vendetta");
   const destination = join(dir, `omp-${process.pid}.json`);
   const temporary = join(dir, `.omp-${process.pid}.tmp`);
@@ -769,7 +786,8 @@ export default function vendetta(pi: ExtensionAPI) {
       subagents: readSubagents,
       commands: readCommands,
       inspect: () => ({ question: approvals.size ? null : pending?.question ?? review?.question ?? null, images_supported: typeof pi.sendUserMessage === "function",
-        approval: approvals.size === 1 && answerable && approvals.has(answerable.call) ? answerable.approval : null }),
+        approval: approvals.size === 1 && answerable && approvals.has(answerable.call) ? answerable.approval : null,
+        replaced: replaced() }),
       approve,
       choice: choose,
       answer: async request => {
@@ -973,6 +991,13 @@ export default function vendetta(pi: ExtensionAPI) {
     startBridge();
     try { const open = ctx.getPendingPlanReview?.(); if (open) openReview(open, ctx); } catch { /* The terminal answers it. */ }
     offerModels(ctx);
+  }
+  // A deploy rewrote this file since omp loaded it, and nothing is typed: the
+  // worker restarts the session once idle, so the new one loads.
+  function replaced(): boolean {
+    let typed: unknown;
+    try { typed = context?.hasUI === true ? context.ui?.getEditorText?.() : undefined; } catch { typed = undefined; }
+    return integrationReplaced(selfPath, loadedDigest, typed);
   }
   // What Vendetta's model picker offers for omp: this session's models.
   function offerModels(ctx: ExtensionContext) {
