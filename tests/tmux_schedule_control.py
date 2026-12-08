@@ -4,7 +4,7 @@ on owned state and an absent tmux socket.
 
 Run after the integration build: python3 tests/tmux_schedule_control.py --binary PATH.
 No user agents, provider launches, model requests, or live schedules are used.
-The only dispatch targets a nonexistent gemini conversation (launch unsupported).
+The only dispatch targets a nonexistent agy conversation (launch unsupported).
 """
 import argparse
 import fcntl
@@ -111,7 +111,7 @@ def main():
             assert call('scheduler_status')['running'] is False
             assert call('stop_scheduler') == {'running': False}
 
-            config = dict(id='owned-job', cron='0 0 29 2 *', provider='gemini',
+            config = dict(id='owned-job', cron='0 0 29 2 *', provider='agy',
                           session_id='owned-absent-conversation', cwd=str(project),
                           tmux_session='owned-placement', prompt='Never delivered: owned fixture')
             created = call('create_schedule', config)
@@ -143,7 +143,7 @@ def main():
                 unchanged_on_error(name, {'unexpected': True})
             missing_mode = {key: value for key, value in config.items() if key != 'session_id'}
             unchanged_on_error('update_schedule', missing_mode)
-            unchanged_on_error('update_schedule', {**missing_mode, 'new': True})  # gemini cannot launch
+            unchanged_on_error('update_schedule', {**missing_mode, 'new': True})  # agy cannot launch
 
             # Shared CLI/API update is full replacement, not enable or a new record.
             disabled = call('disable_schedule', {'id': config['id']})
@@ -156,7 +156,7 @@ def main():
             assert {key: value for key, value in after.items() if key != 'schedule'} == {
                 key: value for key, value in original.items() if key != 'schedule'}
 
-            # Manual disabled dispatch fails before startup: gemini has no resume/new launcher.
+            # Manual disabled dispatch fails before startup: agy has no resume/new launcher.
             assert call('run_schedule', {'id': config['id']}) == [{'id': config['id'], 'status': 'failed'}]
             failed = record()
             assert failed['recovery_needed'] is True and failed['schedule']['enabled'] is False
@@ -266,7 +266,7 @@ def main():
             call('delete_schedule', {'id': fresh['id']})
 
             # One-time dates share CLI and worker validation, normalized absolute time,
-            # and durable no-replay history. The absent Gemini target is never launched.
+            # and durable no-replay history. The absent Antigravity target is never launched.
             future = (datetime.now(timezone.utc) + timedelta(days=1)).replace(microsecond=0)
             once = {key: value for key, value in config.items() if key != 'cron'}
             once.update(id='owned-once', at=future.astimezone(
