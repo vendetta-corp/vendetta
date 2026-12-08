@@ -106,8 +106,8 @@ export function assistantText(message: unknown): string {
 }
 
 // What a `vendetta` command prints as JSON, given `input` on stdin; null
-// past 3 s, or on any failure.
-function vendettaJson(argv: string[], input = ""): Promise<any> {
+// past 3 s, past `max` characters, or on any failure.
+function vendettaJson(argv: string[], input = "", max = 65536): Promise<any> {
   return new Promise((resolve) => {
     let out = "";
     let done = false;
@@ -124,7 +124,7 @@ function vendettaJson(argv: string[], input = ""): Promise<any> {
       child = spawn(argv[0], argv.slice(1), { stdio: ["pipe", "pipe", "ignore"] });
     } catch { finish(null); return; }
     child.on("error", () => finish(null));
-    child.stdout?.on("data", (chunk) => { out += chunk; if (out.length > 65536) finish(null); });
+    child.stdout?.on("data", (chunk) => { out += chunk; if (out.length > max) finish(null); });
     child.on("close", () => { try { finish(JSON.parse(out)); } catch { finish(null); } });
     child.stdin?.on("error", () => {});
     child.stdin?.end(input);
@@ -139,6 +139,26 @@ export async function brokenLinks(text: string, argv = ["vendetta", "agent", "ch
   return Array.isArray(unresolved)
     ? unresolved.filter((item) => typeof item?.link === "string" && typeof item?.reason === "string").slice(0, 32)
     : [];
+}
+
+// The owner's workflows for this session's role and project, as the worker
+// composes them (`vendetta workflow mine`): read at most every 30 s; the last
+// text stands while a read fails.
+export function workflowReader(argv = ["vendetta", "workflow", "mine", "--json"], every = 30000): () => Promise<string> {
+  let text = "";
+  let read = -Infinity;
+  let pending: Promise<string> | null = null;
+  const fetch = async () => {
+    const answer = await vendettaJson(argv, "", 1 << 20);
+    read = Date.now();
+    if (typeof answer?.text === "string") text = answer.text;
+    return text;
+  };
+  return () => {
+    if (Date.now() - read < every) return Promise.resolve(text);
+    pending ??= fetch().finally(() => { pending = null; });
+    return pending;
+  };
 }
 
 // The vendetta.toml a write or edit just wrote, by its absolute path.
@@ -674,10 +694,15 @@ export default function vendetta(pi: ExtensionAPI) {
   pi.on("session_switch", (_event, ctx) => start(ctx));
   pi.on("session_branch", (_event, ctx) => { if (host[ownerKey] === owner) start(ctx); });
   pi.on("session_tree", (_event, ctx) => { if (root(ctx)) invalidate(); });
-  // Task agents answer the root session, not the owner.
-  pi.on("before_agent_start", (event, ctx) => {
-    if (!root(ctx) || !Array.isArray(event.systemPrompt) || event.systemPrompt.includes(ownerNote)) return;
-    return { systemPrompt: [...event.systemPrompt, ownerNote] };
+  // Task agents answer the root session, not the owner. The owner's
+  // workflows follow the note, for this session's role and project.
+  const workflows = workflowReader();
+  pi.on("before_agent_start", async (event, ctx) => {
+    if (!root(ctx) || !Array.isArray(event.systemPrompt)) return;
+    const text = await workflows();
+    const wanted = [ownerNote, ...(text ? [text] : [])].filter((part) => !event.systemPrompt.includes(part));
+    if (!wanted.length) return;
+    return { systemPrompt: [...event.systemPrompt, ...wanted] };
   });
   pi.on("agent_start", (_event, ctx) => {
     if (!root(ctx)) return;

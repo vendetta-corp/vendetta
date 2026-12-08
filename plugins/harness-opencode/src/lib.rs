@@ -36,6 +36,7 @@ impl Plugin for OpenCode {
                 Capability::Launch,
                 Capability::NativeImages,
                 Capability::NativeInteraction,
+                Capability::SystemInstructions,
             ],
             detect: Detect {
                 names: vendetta_harness::owned(&["opencode"]),

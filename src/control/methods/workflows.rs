@@ -332,3 +332,54 @@ pub(crate) fn check_create(
     }
     Ok(())
 }
+
+/// The digests of workflow text already sent at the head of a message, by
+/// process: a manager's brief after its first prompt repeats none of it.
+static SENT: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+
+/// The owner's workflows for the listed agent `id` (its listing id, process,
+/// or conversation key), to go ahead of a message the worker sends it, where
+/// its harness has no system channel for them. Once per process and text.
+pub(crate) fn preamble(control: &mut Control, id: &str) -> Option<String> {
+    let listing = control.call("list_agents", json!({})).ok()?;
+    let entry = listing["agents"]
+        .as_array()?
+        .iter()
+        .find(|entry| {
+            entry["id"] == id || entry["process_key"] == id || entry["conversation_key"] == id
+        })?
+        .clone();
+    let provider = entry["provider"]
+        .as_str()
+        .and_then(crate::agents::harness::registry::id_of)?;
+    if crate::agents::harness::capabilities(provider).system_instructions {
+        return None;
+    }
+    let roles = roles(control.master_project(), &entry);
+    let project = entry["project"].as_str().unwrap_or_default();
+    let effective = resolve::effective(project, &roles, &[]);
+    if effective.text.is_empty() {
+        return None;
+    }
+    let process = entry["process_key"].as_str().unwrap_or(id).to_owned();
+    let mut sent = SENT.lock().unwrap_or_else(|poison| poison.into_inner());
+    if sent
+        .iter()
+        .any(|(key, digest)| *key == process && *digest == effective.digest)
+    {
+        return None;
+    }
+    if sent.len() >= 512 {
+        sent.remove(0);
+    }
+    sent.push((process, effective.digest));
+    Some(effective.text)
+}
+
+/// `text` with the agent's workflows ahead of it, where they go that way.
+pub(crate) fn with_preamble(control: &mut Control, id: &str, text: &str) -> String {
+    match preamble(control, id) {
+        Some(head) => format!("{head}\n\n---\n\n{text}"),
+        None => text.to_owned(),
+    }
+}

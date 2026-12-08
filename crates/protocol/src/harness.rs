@@ -196,6 +196,10 @@ pub enum Capability {
     IndexTitles,
     /// It titles its pane with the conversation's name.
     TitlesPane,
+    /// Its extension or Mod adds the owner's workflows (`agent_instructions`)
+    /// to each root session's system prompt; otherwise the first prompt
+    /// carries them.
+    SystemInstructions,
     /// The transcript header holds the working directory a conversation resumes in.
     TranscriptCwd,
     /// It may write a final answer again; the record's identity dedupes it.

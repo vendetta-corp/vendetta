@@ -6,7 +6,7 @@ import { createConnection } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import type { AskToolInput, ExtensionAPI, ExtensionContext, ToolDefinition } from "@oh-my-pi/pi-coding-agent";
 import { createInteractiveBridge, kernel, type Identity, type Question, type Request } from "../crates/harness/integrations/interactive";
-import extension, { claudeOrigin, claudePlaceholder, claudeUsagePath, sharedClaudeLogin } from "../plugins/harness-omp/integrations/omp";
+import extension, { claudeOrigin, claudePlaceholder, claudeUsagePath, sharedClaudeLogin, workflowReader } from "../plugins/harness-omp/integrations/omp";
 import { createServer } from "node:net";
 
 test.each([true, false])("omp tracks root lifecycle without child interference (hasUI=%s)", async (hasUI) => {
@@ -863,18 +863,43 @@ test("omp lists its extension, prompt, and skill commands read-only and bounded"
   } finally { await f.close(); }
 });
 
-test("omp points the root session's system prompt at the vendetta skill once, never a task agent's", async () => {
+test("omp points the root session's system prompt at the vendetta skill and its workflows once, never a task agent's", async () => {
+  // A stand-in `vendetta workflow mine --json`, counting its reads.
+  const bin = mkdtempSync(join(tmpdir(), "vendetta-omp-workflows-"));
+  writeFileSync(join(bin, "vendetta"), `#!/bin/sh\necho "$*" >> ${join(bin, "reads")}\nprintf '%s\\n' '{"text":"# The owner\\u0027s workflows\\n## careful\\nReview first."}'\n`);
+  chmodSync(join(bin, "vendetta"), 0o755);
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}:${path}`;
   const f = await interactiveFixture();
   try {
     const base = ["Owned system prompt."];
     const result = await f.emit("before_agent_start", { prompt: "hi", systemPrompt: base });
     expect(result.systemPrompt.slice(0, 1)).toEqual(base);
-    expect(result.systemPrompt).toHaveLength(2);
+    expect(result.systemPrompt).toHaveLength(3);
     expect(result.systemPrompt[1]).toContain("`vendetta` skill");
+    expect(result.systemPrompt[2]).toBe("# The owner's workflows\n## careful\nReview first.");
     expect(await f.emit("before_agent_start", { prompt: "again", systemPrompt: result.systemPrompt })).toBeUndefined();
     const child = { ...f.ctx, sessionManager: { ...f.ctx.sessionManager, getSessionId: () => "child" } };
     expect(await f.emit("before_agent_start", { prompt: "task", systemPrompt: base }, child)).toBeUndefined();
-  } finally { await f.close(); }
+    // Read once, then from memory.
+    expect(readFileSync(join(bin, "reads"), "utf8")).toBe("workflow mine --json\n");
+  } finally {
+    process.env.PATH = path;
+    await f.close();
+  }
+});
+
+test("omp's workflow reader keeps the last text while a read fails", async () => {
+  const bin = mkdtempSync(join(tmpdir(), "vendetta-omp-reader-"));
+  const script = join(bin, "mine");
+  writeFileSync(script, `#!/bin/sh\necho '{"text":"Rules."}'\n`);
+  chmodSync(script, 0o755);
+  const read = workflowReader([script], 0);
+  expect(await read()).toBe("Rules.");
+  writeFileSync(script, `#!/bin/sh\nexit 1\n`);
+  expect(await read()).toBe("Rules.");
+  writeFileSync(script, `#!/bin/sh\necho '{"text":""}'\n`);
+  expect(await read()).toBe("");
 });
 
 test("omp interrupts only a running root turn with no question or approval, through the native abort", async () => {

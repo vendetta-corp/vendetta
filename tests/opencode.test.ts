@@ -876,3 +876,29 @@ test("opencode interrupts only a busy root session with no question or permissio
     expect(await rpc({ op: "interrupt" })).toMatchObject({ ok: false, rejected: false, error: "internal" });
   });
 });
+
+test("opencode adds the owner's workflows to a root session's system prompt, never a subagent's", async () => {
+  // A stand-in `vendetta workflow mine --json`, counting its reads.
+  const bin = mkdtempSync(join(tmpdir(), "vendetta-opencode-workflows-"));
+  writeFileSync(join(bin, "vendetta"), `#!/bin/sh\necho "$*" >> ${join(bin, "reads")}\nprintf '%s\\n' '{"text":"## careful\\nReview first."}'\n`, { mode: 0o755 });
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}:${path}`;
+  try {
+    await withPlugin(async ({ hooks, metadata }) => {
+      metadata.set("root", { id: "root" });
+      metadata.set("child", { id: "child", parentID: "root" });
+      const transform = (hooks as Record<string, Function>)["experimental.chat.system.transform"];
+      const root = { system: ["Base."] };
+      await transform({ sessionID: "root" }, root);
+      expect(root.system).toEqual(["Base.", "## careful\nReview first."]);
+      await transform({ sessionID: "root" }, root);
+      expect(root.system).toHaveLength(2);
+      const child = { system: ["Base."] };
+      await transform({ sessionID: "child" }, child);
+      expect(child.system).toEqual(["Base."]);
+      await transform({}, child);
+      expect(child.system).toEqual(["Base."]);
+      expect(readFileSync(join(bin, "reads"), "utf8")).toBe("workflow mine --json\n");
+    });
+  } finally { process.env.PATH = path; }
+});

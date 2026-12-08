@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync, unlinkSync } from "
 import { randomBytes, randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import type { Plugin } from "@opencode-ai/plugin";
 import { createInteractiveBridge, logicalProject, preflightRejection, processIdentity, rejection } from "./.vendetta/interactive.ts";
 import type { Identity, InteractiveBridge, Question, Request } from "./.vendetta/interactive.ts";
@@ -45,6 +45,31 @@ function managedProject(owner: string, metadata: string, rootPid: string): strin
     const start = processIdentity([rootPid]).starts.get(rootPid);
     if (start && start === saved.start) return saved.project;
   } catch { /* Invalid provenance is never a logical project. */ }
+}
+
+// The owner's workflows for this session's role and project, as the worker
+// composes them (`vendetta workflow mine`): read at most every `every` ms,
+// each read bounded by 3 s; the last text stands while a read fails. Not
+// exported: OpenCode calls each export of a plugin file as a plugin.
+function workflowReader(argv = ["vendetta", "workflow", "mine", "--json"], every = 30000): () => Promise<string> {
+  let text = "";
+  let read = -Infinity;
+  let pending: Promise<string> | null = null;
+  const fetch = () => new Promise<string>((resolve) => {
+    execFile(argv[0], argv.slice(1), { timeout: 3000, maxBuffer: 1 << 20 }, (error, stdout) => {
+      read = Date.now();
+      try {
+        const answer = error ? undefined : JSON.parse(String(stdout));
+        if (typeof answer?.text === "string") text = answer.text;
+      } catch { /* the last text stands */ }
+      resolve(text);
+    });
+  });
+  return () => {
+    if (Date.now() - read < every) return Promise.resolve(text);
+    pending ??= fetch().finally(() => { pending = null; });
+    return pending;
+  };
 }
 
 const vendetta: Plugin = async ({ client, directory }) => {
@@ -521,7 +546,19 @@ const vendetta: Plugin = async ({ client, directory }) => {
     return queue;
   }
 
+  const workflows = workflowReader();
+
   return {
+    // The owner's workflows in a root session's system prompt; a subagent's
+    // answers its parent, not the owner.
+    "experimental.chat.system.transform": async (input: unknown, output: unknown) => {
+      try {
+        if (!record(input) || !identifier(input.sessionID) || !record(output) || !Array.isArray(output.system)) return;
+        if (!(await isRoot(input.sessionID))) return;
+        const text = await workflows();
+        if (text && !output.system.includes(text)) output.system.push(text);
+      } catch { /* Never break the provider's prompt. */ }
+    },
     event: async ({ event }) => {
       try {
         // Plugin's SDK v1 Event union lags the actual permission/question bus.
