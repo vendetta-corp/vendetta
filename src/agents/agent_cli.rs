@@ -56,6 +56,109 @@ nothing, and exits 1, as errors do. Exit 2 means the outcome is uncertain:
 the worker may have acted. Inspect the agent before deciding again; never
 blindly repeat a send, interrupt, close, create, or resume.";
 
+/// The method whose JSON answer each `agent` command prints, for its --help
+/// (`with_outputs`). `key` prints the key alone; `team-defaults` its own.
+const OUTPUTS: &[(&str, &str)] = {
+    use vendetta_protocol::rpc::{
+        agents::{
+            AgentCommands, AgentInfo, BindSessionProfile, CloseAgent, LaunchOptions, ListAgents,
+            ListHistory, ListTmuxSessions, ReadAgent, RenameAgent, RestartAgent, WaitForAgent,
+        },
+        control::{CheckLinks, NotifyReply},
+        conversation::{
+            AgentPlan, AnswerAgentQuestion, InterruptAgent, ReadAgentHistory, ReadAgentMessages,
+            ReadAgentProgress, ReadAgentQuestion, ReadAgentTodos, SendMessage, SetAgentPlan,
+        },
+        deletions::AutoDeletePlan,
+        launch::{CreateAgent, ResumeAgent},
+        plugins::SendImage,
+        teams::{
+            AssignAgents, DeleteAgent, EphemeralAgents, KeepAgents, MuteAgents, ReleaseAgents,
+            SetManagers, Team,
+        },
+    };
+    &[
+        ("list", ListAgents::METHOD),
+        ("check-links", CheckLinks::METHOD),
+        ("sessions", ListTmuxSessions::METHOD),
+        ("history", ListHistory::METHOD),
+        ("read", ReadAgent::METHOD),
+        ("messages", ReadAgentMessages::METHOD),
+        ("transcript", ReadAgentHistory::METHOD),
+        ("progress", ReadAgentProgress::METHOD),
+        ("todos", ReadAgentTodos::METHOD),
+        ("plan set", SetAgentPlan::METHOD),
+        ("plan clear", SetAgentPlan::METHOD),
+        ("plan show", AgentPlan::METHOD),
+        ("question", ReadAgentQuestion::METHOD),
+        ("answer", AnswerAgentQuestion::METHOD),
+        ("send", SendMessage::METHOD),
+        ("image", SendImage::METHOD),
+        ("interrupt", InterruptAgent::METHOD),
+        ("wait", WaitForAgent::METHOD),
+        ("create", CreateAgent::METHOD),
+        ("team", Team::METHOD),
+        ("adopt", AssignAgents::METHOD),
+        ("assign", AssignAgents::METHOD),
+        ("release", ReleaseAgents::METHOD),
+        ("managers", SetManagers::METHOD),
+        ("notify", NotifyReply::METHOD),
+        ("mute", MuteAgents::METHOD),
+        ("unmute", MuteAgents::METHOD),
+        ("keep", KeepAgents::METHOD),
+        ("unkeep", KeepAgents::METHOD),
+        ("ephemeral", EphemeralAgents::METHOD),
+        ("auto-delete", AutoDeletePlan::METHOD),
+        ("resume", ResumeAgent::METHOD),
+        ("rename", RenameAgent::METHOD),
+        ("close", CloseAgent::METHOD),
+        ("restart", RestartAgent::METHOD),
+        ("delete", DeleteAgent::METHOD),
+        ("info", AgentInfo::METHOD),
+        ("options", LaunchOptions::METHOD),
+        ("commands", AgentCommands::METHOD),
+        ("bind-profile", BindSessionProfile::METHOD),
+    ]
+};
+
+/// Commands whose answers carry `link`s (`with_links`).
+const LINKED: &[&str] = &["list", "history", "team", "messages", "transcript"];
+
+/// `vendetta agent` with each command's --help ending in the JSON it prints,
+/// from the protocol's schema: built only when help is asked for.
+pub(crate) fn with_outputs(agent: clap::Command) -> clap::Command {
+    let document = vendetta_protocol::schema::control();
+    let output = |path: &str| -> Option<String> {
+        let method = OUTPUTS.iter().find(|(name, _)| *name == path)?.1;
+        let shape = vendetta_protocol::schema::reply_shape(&document, method)?;
+        let mut text = format!("Prints the `{method}` answer as JSON");
+        if shape.is_empty() {
+            text.push('.');
+        } else {
+            text.push_str(&format!(":\n{shape}"));
+        }
+        if LINKED.contains(&path) {
+            text.push_str(
+                "\nEach agent and final reply also has `link`, which opens it in the owner's apps.",
+            );
+        }
+        Some(text)
+    };
+    agent.mut_subcommands(|command| {
+        let name = command.get_name().to_owned();
+        let command = command.mut_subcommands(|inner| {
+            match output(&format!("{name} {}", inner.get_name())) {
+                Some(text) => inner.after_long_help(text),
+                None => inner,
+            }
+        });
+        match output(&name) {
+            Some(text) => command.after_long_help(text),
+            None => command,
+        }
+    })
+}
+
 #[derive(clap::Subcommand)]
 #[allow(clippy::large_enum_variant)]
 pub(crate) enum Command {
@@ -1380,6 +1483,54 @@ fn stdin() -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every `agent` command names the method it prints, one the schema has,
+    /// and its --help shows that answer's fields.
+    #[test]
+    fn every_command_says_what_it_prints() {
+        use clap::CommandFactory;
+        #[derive(clap::Parser)]
+        struct Cli {
+            #[command(subcommand)]
+            command: Command,
+        }
+        let methods = vendetta_protocol::schema::methods();
+        for (path, method) in OUTPUTS {
+            assert!(methods.contains(method), "{path}: {method} is not a method");
+        }
+        let agent = with_outputs(Cli::command());
+        let mut missing = Vec::new();
+        for command in agent.get_subcommands() {
+            let leaves: Vec<(String, &clap::Command)> = match command.has_subcommands() {
+                true => command
+                    .get_subcommands()
+                    .map(|inner| {
+                        (
+                            format!("{} {}", command.get_name(), inner.get_name()),
+                            inner,
+                        )
+                    })
+                    .collect(),
+                false => vec![(command.get_name().to_owned(), command)],
+            };
+            for (path, leaf) in leaves {
+                if ["key", "team-defaults"].contains(&path.as_str()) {
+                    continue;
+                }
+                if leaf.get_after_long_help().is_none() {
+                    missing.push(path);
+                }
+            }
+        }
+        assert!(missing.is_empty(), "no output in --help: {missing:?}");
+        let list = agent.find_subcommand("list").unwrap();
+        let help = list.get_after_long_help().unwrap().to_string();
+        assert!(
+            help.contains("{agents: [{") && help.contains("conversation_key"),
+            "{help}"
+        );
+        assert!(help.contains("`link`"), "{help}");
+    }
 
     #[test]
     fn a_key_only_a_team_holds_names_its_manager_or_member() {

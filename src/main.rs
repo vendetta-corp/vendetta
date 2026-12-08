@@ -443,6 +443,12 @@ fn main() -> Result<()> {
     {
         command = command.after_help(help);
     }
+    // `vendetta agent … --help` ends with the JSON each command prints.
+    if words.first().is_some_and(|word| word == "agent")
+        && std::env::args().any(|argument| argument == "--help" || argument == "help")
+    {
+        command = command.mut_subcommand("agent", agents::agent_cli::with_outputs);
+    }
     let cli = match Cli::from_arg_matches(&command.clone().get_matches()) {
         Ok(cli) => cli,
         Err(error) => error.exit(),

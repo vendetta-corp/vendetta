@@ -225,6 +225,94 @@ pub fn control() -> Value {
     })
 }
 
+/// What `method` answers, in one line: its fields, and the fields of the
+/// objects and lists it holds, four levels down: `{agents: [{conversation_key,
+/// state, …}]}`, read from `document`, which is [`control`]'s. What
+/// `vendetta agent COMMAND --help` prints as its output.
+pub fn reply_shape(document: &Value, method: &str) -> Option<String> {
+    let schemas = &document["components"]["schemas"];
+    let result = document["methods"]
+        .as_array()?
+        .iter()
+        .find(|entry| entry["name"] == method)?["result"]["schema"]
+        .clone();
+    Some(shape(schemas, &result, 4))
+}
+
+fn resolved<'a>(schemas: &'a Value, mut schema: &'a Value) -> &'a Value {
+    for _ in 0..16 {
+        let Some(name) = schema["$ref"]
+            .as_str()
+            .and_then(|path| path.rsplit('/').next())
+        else {
+            break;
+        };
+        schema = &schemas[name];
+    }
+    // `X or null`, and a lone `allOf`, read as X.
+    for key in ["anyOf", "oneOf", "allOf"] {
+        if let Some(choices) = schema[key].as_array() {
+            let real: Vec<&Value> = choices
+                .iter()
+                .filter(|choice| choice["type"] != "null")
+                .collect();
+            if let [only] = real.as_slice() {
+                return resolved(schemas, only);
+            }
+        }
+    }
+    schema
+}
+
+fn shape(schemas: &Value, schema: &Value, depth: usize) -> String {
+    let schema = resolved(schemas, schema);
+    if let Some(properties) = schema["properties"].as_object() {
+        if depth == 0 {
+            return "{…}".into();
+        }
+        let fields: Vec<String> = properties
+            .iter()
+            .map(|(name, field)| {
+                let inner = shape(schemas, field, depth - 1);
+                if inner.is_empty() {
+                    name.clone()
+                } else {
+                    format!("{name}: {inner}")
+                }
+            })
+            .collect();
+        return format!("{{{}}}", fields.join(", "));
+    }
+    let array = schema["type"] == "array"
+        || schema["type"]
+            .as_array()
+            .is_some_and(|kinds| kinds.iter().any(|kind| kind == "array"));
+    if array {
+        let inner = shape(schemas, &schema["items"], depth);
+        return if inner.is_empty() {
+            inner
+        } else {
+            format!("[{inner}]")
+        };
+    }
+    if let Some(map) = schema["additionalProperties"]
+        .as_object()
+        .filter(|_| schema["type"] == "object")
+    {
+        let inner = shape(
+            schemas,
+            &Value::Object(map.clone()),
+            depth.saturating_sub(1),
+        );
+        return if inner.is_empty() {
+            inner
+        } else {
+            format!("{{NAME: {inner}}}")
+        };
+    }
+    String::new()
+}
+
 /// A method whose arguments are a type: each property one by-name parameter,
 /// and the whole as `x-arguments`, to check a call's `params` with.
 fn typed_method(name: &str, mut arguments: Value, result: Value) -> Value {
