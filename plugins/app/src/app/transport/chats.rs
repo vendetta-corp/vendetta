@@ -86,6 +86,17 @@ impl App {
     }
 
     pub(super) fn create(&mut self, name: &str, group: Option<&str>) -> Result<Destination> {
+        self.open_topic(name, group, None)
+    }
+
+    /// A new chat; `agent`'s, when the router opens it for one, shows under
+    /// its listed managers, muted as listed, from its first `topic` event.
+    pub(super) fn open_topic(
+        &mut self,
+        name: &str,
+        group: Option<&str>,
+        agent: Option<&crate::router::Agent>,
+    ) -> Result<Destination> {
         let mut state = self.hub.lock();
         ensure!(
             state.persisted.topics.len() < MAX_TOPICS,
@@ -114,6 +125,9 @@ impl App {
         };
         state.persisted.topics.insert(id.clone(), topic.clone());
         state.save()?;
+        if let Some(agent) = agent {
+            state.listed_for(&id, agent);
+        }
         state.emit_topic(&topic);
         drop(state);
         self.hub.changed.notify_all();
@@ -235,6 +249,7 @@ impl App {
                     stopping_ms: chat.stopping_ms,
                     stale_build: chat.stale_build.clone(),
                     master: chat.master,
+                    managers: chat.managers.clone(),
                 })
             })
             .collect::<Vec<BoundChat>>();

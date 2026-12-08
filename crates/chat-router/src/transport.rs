@@ -752,6 +752,8 @@ pub struct Chat {
     pub stale_build: Option<vendetta_protocol::StaleBuild>,
     /// It is the Master's chat, by the worker's `master` flag.
     pub master: bool,
+    /// Its managers' conversations, oldest first, as the worker lists them.
+    pub managers: Vec<String>,
 }
 
 /// A note between the people of a shared chat, as the sharer's worker lists it.
@@ -996,6 +998,16 @@ pub trait Transport: Send {
         Opened::None
     }
     fn create(&mut self, name: &str, group: Option<&str>) -> Result<Destination>;
+    /// [`Transport::create`] for `agent`'s chat: a platform that shows teams
+    /// places it with its listed managers and muted flag from the start.
+    fn create_for(
+        &mut self,
+        name: &str,
+        group: Option<&str>,
+        _agent: &crate::router::Agent,
+    ) -> Result<Destination> {
+        self.create(name, group)
+    }
     /// Errors guarantee that no rename mutation was attempted.
     fn rename(&mut self, destination: &Destination, name: &str) -> Result<RenameOutcome>;
     /// Read-only confirmation; unsupported platforms return false.
