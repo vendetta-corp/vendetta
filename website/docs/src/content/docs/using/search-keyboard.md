@@ -24,7 +24,7 @@ Pick **Search in chat** from the chat's menu. In the web client in Advanced ther
 
 ## Search across chats
 
-Use the search field above the chat list. In the web client, <kbd>/</kbd> goes to it.
+Use the search field above the chat list. In the web client with a keyboard, the field, <kbd>/</kbd>, and :kbd[Ctrl+K] open one search over the chat list; what you type carries over. With nothing typed, it lists the chats and projects you opened last first. On History, in the Projects layout, while selecting agents, and on a phone, the field filters the list in place.
 
 | Scope | Finds |
 | --- | --- |
@@ -35,7 +35,7 @@ Use the search field above the chat list. In the web client, <kbd>/</kbd> goes t
 - Message search needs two characters and runs when you pause typing.
 - Exited conversations that match by title or project show under **Exited**.
 - A result opens its chat. It opens at the chat's end, so use search in the chat to reach the message.
-- In the web client, <kbd>Enter</kbd> opens the top result, <kbd>↓</kbd> moves into the list, and <kbd>Esc</kbd> clears.
+- In the web client, <kbd>↑</kbd> and <kbd>↓</kbd> choose, <kbd>Enter</kbd> opens, and <kbd>Esc</kbd> closes. An exited conversation asks before it resumes.
 
 Search runs on the device, over the messages that device holds. Nothing is sent to the host to search, and a device that has loaded less of a chat finds less.
 
@@ -63,7 +63,7 @@ A plugin's screen takes the letter its plugin asks for when it is free (Resource
 | Key | Does |
 | --- | --- |
 | <kbd>Backspace</kbd> or :kbd[Alt+←] | Back: out of a project in the list, then off the screen |
-| :kbd[Ctrl+K] | Jump to a chat or project by a few letters of its name; with nothing typed, the last opened first |
+| :kbd[Ctrl+K] | Search chats, projects, and messages, as <kbd>/</kbd> does; with nothing typed, the last opened first |
 | <kbd>N</kbd> | New agent |
 | <kbd>X</kbd> | Select agents |
 | <kbd>V</kbd> | Talk to Master |

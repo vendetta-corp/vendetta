@@ -50,3 +50,11 @@ export function searchMessages(read: () => ChatState, query: string, scope: Sear
   const timer = setTimeout(() => done({ query, hits: search(read(), query) }), delay);
   return () => clearTimeout(timer);
 }
+
+/** A found message's text around the query, plain, as the chat list previews a message. */
+export function snippet(text: string, query: string): string {
+  const flat = text.replaceAll("**", "").replaceAll("`", "").replace(/^#+\s*/gm, "").replace(/\s+/g, " ");
+  const at = flat.toLowerCase().indexOf(query.trim().toLowerCase());
+  if (at < 40) return flat.slice(0, 140);
+  return "…" + flat.slice(at - 30, at + 110);
+}

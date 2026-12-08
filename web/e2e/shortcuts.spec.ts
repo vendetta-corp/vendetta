@@ -46,9 +46,9 @@ test.describe("on a computer", () => {
     // The chat that spoke last comes first of those not visited here; the one shown is second.
     await fetch(`${MOCK}/say?topic=t3&text=${encodeURIComponent("Fresh news")}`);
     await page.keyboard.press("Control+k");
-    const switcher = page.getByRole("dialog", { name: "Jump to a chat" });
+    const switcher = page.getByRole("dialog", { name: "Search" });
     await expect(switcher).toBeVisible();
-    const input = switcher.getByRole("combobox", { name: "Chat or project" });
+    const input = switcher.getByRole("combobox", { name: "Chat, project, or message" });
     await expect(input).toBeFocused();
     // Every chat is listed, with its project, provider, and state.
     await expect(switcher.getByRole("option").first().locator(".switcher__title")).toHaveText("Release notes");
@@ -73,9 +73,9 @@ test.describe("on a computer", () => {
     // Escape closes it, and nothing opens.
     await page.keyboard.press("Control+k");
     await page.keyboard.type("zzzz");
-    await expect(page.getByRole("dialog", { name: "Jump to a chat" })).toContainText("Nothing matches.");
+    await expect(page.getByRole("dialog", { name: "Search" })).toContainText("Nothing matches.");
     await page.keyboard.press("Escape");
-    await expect(page.getByRole("dialog", { name: "Jump to a chat" })).toHaveCount(0);
+    await expect(page.getByRole("dialog", { name: "Search" })).toHaveCount(0);
   });
 
   test("the old Alt keys and the leader are gone: M goes to the Master alone", async ({ page }) => {
@@ -134,10 +134,10 @@ test.describe("on a computer", () => {
     await expect(field(page)).toBeFocused();
     await page.keyboard.press("Control+k");
     await page.waitForTimeout(200);
-    await expect(page.getByRole("dialog", { name: "Jump to a chat" })).toHaveCount(0);
+    await expect(page.getByRole("dialog", { name: "Search" })).toHaveCount(0);
     // From the message box too: the key has a modifier.
     await page.keyboard.press("Alt+p");
-    await expect(page.getByRole("dialog", { name: "Jump to a chat" })).toBeVisible();
+    await expect(page.getByRole("dialog", { name: "Search" })).toBeVisible();
     await page.keyboard.press("Escape");
 
     // Cleared, it does nothing; Reset all brings back every default.
@@ -223,7 +223,8 @@ test("Shift+Enter sends the open chat's message from anywhere but a text box", a
   // Another text box keeps its own Shift+Enter.
   await field.focus();
   await page.keyboard.type("kept for later");
-  await page.getByLabel("Search chats").focus();
+  await page.getByRole("radio", { name: "History" }).click();
+  await page.getByLabel("Search history").focus();
   await page.keyboard.press("Shift+Enter");
   await page.waitForTimeout(300);
   await expect(sent("kept for later")).toHaveCount(0);
