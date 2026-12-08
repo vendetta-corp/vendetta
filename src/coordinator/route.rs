@@ -298,6 +298,14 @@ impl Router {
             .with_context(|| format!("worker_unreachable: no worker {name} is linked"))?;
         let mut args = params.get("params").cloned().unwrap_or_else(|| json!({}));
         unwrap_keys(&id, &mut args)?;
+        // A manager on any worker: that worker's own key unwrapped, as the
+        // teams it shares hold it.
+        if let Some(Value::String(manager)) = args.get_mut("managed_by")
+            && let Some((owner, inner)) = worker_identity(manager)
+            && owner == id
+        {
+            *manager = inner.to_owned();
+        }
         let mut result = link.lease()?.call(
             "create_agent",
             args.clone(),

@@ -19,6 +19,7 @@ pub(crate) mod harnesses;
 pub(crate) mod held;
 pub(crate) mod hooks;
 pub(crate) mod interactive;
+pub(crate) mod joining;
 pub(crate) mod kept;
 pub(crate) mod launch;
 pub(crate) mod lifecycle;
