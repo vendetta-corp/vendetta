@@ -60,9 +60,8 @@ People the admin adds need only a phone or a browser. See
 | A phone or another computer | A private way to reach your host, such as a :term[tailnet] |
 | People and sandbox projects | Docker or Podman, or for a [VM sandbox](/running/sandboxes/#in-a-vm) a writable `/dev/kvm` and `passt`; people's projects always run in rootless Podman |
 
-Questions arrive as buttons from Claude Code, omp, and OpenCode. Vendetta starts and
-resumes Claude Code, Codex, omp, and OpenCode; Antigravity CLI is listed when you
-start it. [Requirements and platforms](/running/requirements/) has the full list
+Questions arrive as buttons from Claude Code, omp, OpenCode, and Antigravity CLI.
+Vendetta starts and resumes all five. [Requirements and platforms](/running/requirements/) has the full list
 for each feature, platform, and provider.
 
 ## What it doesn't do

@@ -1146,7 +1146,7 @@
       },
       "chat": {
        "level": "partial",
-       "how": "omp/Codex/Claude replies from transcripts; OpenCode/Antigravity as labelled terminal snapshots"
+       "how": "omp/Codex/Claude/Antigravity replies from transcripts; OpenCode as labelled terminal snapshots"
       },
       "desktop": {
        "level": "partial",
