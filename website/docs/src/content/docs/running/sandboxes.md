@@ -16,8 +16,9 @@ apps. Projects stay local unless you list them. A sandbox is a container or a [V
 [another host](#on-another-host) your worker reaches over SSH; it is one of its
 project's [places](/using/projects/#where-agents-run).
 
-Inside, Claude Code runs with `bypassPermissions`: it never asks for approval, whatever
-your `[harnesses]` say for agents on this host, and the container is the boundary. It uses your Claude login through the [Claude
+Inside, Claude Code runs with `bypassPermissions` and omp with `--approval-mode=yolo`: neither
+asks for approval, whatever your `[harnesses]` say for agents on this host, and the container is
+the boundary. Both use your Claude login through the [Claude
 proxy](#your-claude-login), and git to your git hosts uses your [git
 login](#your-git-login): no token is ever inside the sandbox.
 
@@ -273,10 +274,14 @@ so a sandbox's Claude starts without waiting on it. Everything else is refused.
   use, requests, tokens, and whose login it takes (this worker's or, joined, the
   [coordinator's](/running/coordinator/#where-each-claude-login-comes-from)). The apps show the
   same in Settings, Claude Login.
-- Sandboxes run Claude only. omp on the host can take the [coordinator's
+- omp in a sandbox takes the same login through the same socket: the sandbox's worker starts
+  it with `VENDETTA_ANTHROPIC_UNIX_SOCKET` naming the socket and `ANTHROPIC_BASE_URL`
+  `http://claude.vendetta.invalid`, which Vendetta's omp extension sends to it. omp's own
+  `/login` is never used there. A sandbox with its own Claude login gives omp none: omp
+  keeps its own. omp on the host can take the [coordinator's
   login](/running/coordinator/#where-each-claude-login-comes-from) the same way.
-- `sandbox image build` checks that the image's Claude still works with the proxy: its
-  Claude, with no network, must answer through a stand-in socket. If a Claude version
+- `sandbox image build` checks that the image's Claude and omp still work with the proxy:
+  each, with no network, must answer through a stand-in socket. If a Claude version
   breaks socket mode, the build fails and says so. Build with an older `--claude`, or set
   `[sandboxes] claude_proxy = "token"`, where Claude sends a fixed dummy token to a
   forwarder inside the sandbox, which relays it to the same socket. In token mode
@@ -345,8 +350,11 @@ shell prompt that shows git status is enough.
 
 ## Inside the image
 
-Debian, tmux, git, a pinned Claude Code with its autoupdater off, and Vendetta's worker,
-tmux plugin, changes and apps plugins, and Claude harness, all root's in `/usr/local/bin`. The worker runs inside with the Claude Mod.
+Debian, tmux, git, a pinned Claude Code with its autoupdater off, a pinned omp, and Vendetta's
+worker, tmux plugin, changes and apps plugins, and Claude and omp harnesses, all root's in
+`/usr/local/bin`. The worker runs inside with the Claude Mod, and each start installs Vendetta's
+omp extension. omp's folder (`PI_CODING_AGENT_DIR`, its sessions and extensions) is in the state
+volume, so a recreate keeps its conversations.
 There is no sudo, so agents cannot become root inside.
 
 It also holds what Playwright's `install-deps chromium` installs on Debian 13 (Chromium's
@@ -409,7 +417,9 @@ Claude proxy socket: never another's, a worker's socket, or your files.
 - **Teams.** A host agent's agents in a sandbox join its team, muted, as on the host: their
   finished turns, questions, and errors reach it. A manager inside a sandbox leads only
   members in that sandbox.
-- No Master, no session profiles, and only providers the image has (Claude).
+- No Master, no session profiles, and only providers the image has (Claude and omp). A new
+  agent with none named takes your default harness when it is one of those, else the first
+  the sandbox has.
 - A [project file](/running/project-file/#sandbox-projects) in the clone runs its agents and
   teams in the sandbox, trusted from the host.
 - No terminal placement: sandbox agents always run in the sandbox's tmux.

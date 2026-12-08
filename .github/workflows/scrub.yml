@@ -1,0 +1,51 @@
+# Refuses private text and secrets in new commits, as the local hooks do (scripts/scrub/check.py):
+# gitleaks with .gitleaks.toml, the public rules in scripts/scrub/public.txt, and, when the
+# repository secret SCRUB_GATE holds the private gate's regexes, those too. Findings name the
+# place and the rule, never the text.
+name: scrub
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: scrub-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  scrub:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install gitleaks
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/gitleaks.tgz" \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $RUNNER_TEMP/gitleaks.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/gitleaks.tgz" -C "$RUNNER_TEMP" gitleaks
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Check the new commits
+        env:
+          SCRUB_GATE: ${{ secrets.SCRUB_GATE }}
+          EVENT: ${{ github.event_name }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -n "$SCRUB_GATE" ]; then
+            mkdir -p "$RUNNER_TEMP/rules"
+            printf '%s\n' "$SCRUB_GATE" > "$RUNNER_TEMP/rules/gate.txt"
+            export VENDETTA_SCRUB_RULES="$RUNNER_TEMP/rules"
+          else
+            export VENDETTA_SCRUB_RULES="$RUNNER_TEMP/none"
+          fi
+          if [ -n "$BASE_SHA" ] && [ "$BASE_SHA" != 0000000000000000000000000000000000000000 ] \
+            && git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+            python3 scripts/scrub/check.py range "$HEAD_SHA" --not "$BASE_SHA"
+          else
+            python3 scripts/scrub/check.py range -1 "$HEAD_SHA"
+          fi

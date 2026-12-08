@@ -216,6 +216,26 @@ impl Control {
         })
     }
 
+    /// Whether agent `id`'s native bridge says its integration on disk was
+    /// replaced since it loaded, with nothing typed in its terminal; never for a
+    /// harness with a Mod, which reloads its own.
+    pub(crate) fn integration_replaced(&mut self, id: &str) -> bool {
+        let Ok((_, agent)) = self.resolve(id) else {
+            return false;
+        };
+        let capabilities = crate::agents::harness::capabilities(agent.provider.as_str());
+        if capabilities.has_mod || !capabilities.native_interaction {
+            return false;
+        }
+        let Some(start) = self.agents.get(id).map(|identity| identity.start.clone()) else {
+            return false;
+        };
+        crate::agents::interactive::inspect(&agent, &start)
+            .ok()
+            .flatten()
+            .is_some_and(|inspection| inspection.replaced)
+    }
+
     /// The prompts a restart sends again: each its bridge still held,
     /// withdrawn so it never runs twice, after the one a refused login failed.
     fn withdraw_for_restart(
