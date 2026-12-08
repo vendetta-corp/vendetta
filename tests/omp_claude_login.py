@@ -12,7 +12,10 @@ reaches the API through the socket with the coordinator's token and the OAuth be
 its own login never sent; omp's usage meter (`omp usage`) reads the coordinator's
 login through the socket, `GET /api/oauth/usage` alone with its token, once for its
 two stored accounts, as one report, and neither refreshes nor rewrites its stored
-login: its connects, traced, reach nothing but the socket; and with the host set to its own
+login: its connects, traced, reach nothing but the socket; omp's Anthropic model list
+(`omp models`) is the account's, `GET /v1/models` through the socket with its token, a
+model omp's catalog lacks listed beside its bundled ones, and its turn connects nowhere
+api.anthropic.com resolves to; and with the host set to its own
 login, omp launches with neither, as before. No synthetic token in the worker's state or any log.
 
 Run after the itest build: python3 tests/omp_claude_login.py"""
@@ -22,6 +25,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import socket as socket_module
 import subprocess
 import sys
 import tempfile
@@ -46,8 +50,23 @@ STORED = [{'provider': 'anthropic', 'credential': {
     'email': f'stored-{n}@example.invalid', 'accountId': f'stored-{n}'}} for n in range(2)]
 
 
+# A model the account lists that omp's bundled catalog does not know.
+NEW_MODEL = 'claude-vendetta-synthetic-9'
+
+
 class Server(http.server.ThreadingHTTPServer):
     daemon_threads = True
+
+
+class Upstream(proxy.Upstream):
+    """The stand-in API, whose model list holds a model omp does not know."""
+
+    def do_GET(self):
+        if not self.path.startswith('/v1/models'):
+            return super().do_GET()
+        self.note()
+        models = [{'type': 'model', 'id': model, 'display_name': model} for model in (NEW_MODEL, 'claude-haiku-4-5')]
+        self.reply('application/json', json.dumps({'data': models, 'has_more': False}).encode())
 
 
 WAIT_S = float(os.environ.get('VENDETTA_TEST_OMP_CLAUDE_LOGIN_MS', '90000')) / 1000
@@ -60,21 +79,27 @@ import json, os, pathlib, subprocess, time
 temp = pathlib.Path({temp!r})
 pid = os.getpid()
 offline = [{unshare!r}, "-rn"]
-traced = [*offline, {strace!r}, "-f", "-qq", "-e", "trace=connect", "-o", str(temp / ("trace-" + str(pid)))]
+traced = lambda name: [*offline, {strace!r}, "-f", "-qq", "-e", "trace=connect",
+                       "-o", str(temp / (name + "-trace-" + str(pid)))]
 names = ("VENDETTA_ANTHROPIC_UNIX_SOCKET", "ANTHROPIC_BASE_URL", "ANTHROPIC_UNIX_SOCKET",
          "CLAUDE_CODE_OAUTH_TOKEN")
 (temp / ("env-" + str(pid))).write_text(json.dumps({{n: os.environ.get(n) for n in names}}))
 if os.environ.get("VENDETTA_ANTHROPIC_UNIX_SOCKET"):
-    done = subprocess.run([*offline, {omp!r}, "--no-extensions", "-e", {extension!r},
+    done = subprocess.run([*traced("out"), {omp!r}, "--no-extensions", "-e", {extension!r},
                            "--model", "anthropic/claude-haiku-4-5", "-p", "Reply with the fixture text."],
                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
     (temp / ("out-" + str(pid))).write_text(json.dumps(dict(code=done.returncode, stdout=done.stdout,
                                                              stderr=done.stderr[-4000:])))
-    usage = subprocess.run([*traced, {omp!r}, "usage", "--json", "--provider", "anthropic", "--no-extensions",
+    usage = subprocess.run([*traced("usage"), {omp!r}, "usage", "--json", "--provider", "anthropic", "--no-extensions",
                             "-e", {extension!r}],
                            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
     (temp / ("usage-" + str(pid))).write_text(json.dumps(dict(code=usage.returncode, stdout=usage.stdout,
                                                                stderr=usage.stderr[-4000:])))
+    models = subprocess.run([*offline, {omp!r}, "models", "ls", "anthropic", "--json", "--no-extensions",
+                             "-e", {extension!r}],
+                            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+    (temp / ("models-" + str(pid))).write_text(json.dumps(dict(code=models.returncode, stdout=models.stdout,
+                                                                stderr=models.stderr[-4000:])))
 while not (temp / "exit").exists():
     time.sleep(.1)
 '''
@@ -87,7 +112,7 @@ def main():
     assert omp, 'Install omp'
     unshare, strace = shutil.which('unshare'), shutil.which('strace')
     assert unshare and strace, 'Install util-linux and strace'
-    upstream = Server(('127.0.0.1', 0), proxy.Upstream)
+    upstream = Server(('127.0.0.1', 0), Upstream)
     threading.Thread(target=upstream.serve_forever, daemon=True).start()
     with tempfile.TemporaryDirectory(prefix='vo-') as temporary, contextlib.ExitStack() as stack:
         temp = Path(temporary)
@@ -220,13 +245,32 @@ upstream = "http://127.0.0.1:{upstream.server_address[1]}"
         own = [OWN_TOKEN, *(entry['credential'][key] for entry in STORED for key in ('access', 'refresh'))]
         assert not any(token in json.dumps(request) for request in proxy.seen for token in own), proxy.seen
         assert stored_login('export') == login_before, "omp rewrote its stored login"
-        # The usage poll's connects: none, so no refresh left. (omp's turn connects for its
-        # model catalog, with or without a stored login, so only the poll is traced.)
-        connects = [line for line in (temp / f'trace-{pid}').read_text().splitlines() if 'AF_INET' in line]
+        # The usage poll's connects: none, so no refresh left.
+        connects = [line for line in (temp / f'usage-trace-{pid}').read_text().splitlines() if 'AF_INET' in line]
         assert not connects, connects
         print("PASS omp's usage meter reads the coordinator's login through claude.sock: "
               'GET /api/oauth/usage once for two stored accounts, its own login neither sent nor refreshed, '
               'no connect but the socket')
+
+        # omp's Anthropic model list: the account's, through the socket (#319).
+        models = temp / f'models-{pid}'
+        result = json.loads(waiting.wait(lambda: models.exists() and models.read_text(),
+                                         'omp models did not finish', WAIT_S))
+        assert result['code'] == 0, result
+        listed = json.loads(result['stdout'])
+        ids = {model['id'] for model in (listed.get('models', []) if isinstance(listed, dict) else listed)}
+        # The account's new model, beside omp's bundled ones it does not list.
+        assert {NEW_MODEL, 'claude-haiku-4-5', 'claude-opus-4-1'} <= ids, sorted(ids)
+        catalog = [request for request in proxy.seen if request['path'].startswith('/v1/models')]
+        assert catalog and all(request == {**request, 'method': 'GET', 'authorization': f'Bearer {CLAUDE_TOKEN}'}
+                               for request in catalog), catalog
+        # omp's own discovery asked api.anthropic.com; nothing reaches it now.
+        with contextlib.suppress(OSError):
+            anthropic = {info[4][0] for info in socket_module.getaddrinfo('api.anthropic.com', 443)}
+            turn = (temp / f'out-trace-{pid}').read_text()
+            assert not [address for address in anthropic if f'"{address}"' in turn], (anthropic, turn)
+        print("PASS omp's Anthropic model list is the coordinator's login's, through claude.sock: "
+              'GET /v1/models with its token, a model omp did not know listed, its bundled ones kept')
 
         shared = base.cli(env, config, 'share', 'host', '--claude-login', 'own')
         assert shared.returncode == 0, shared
