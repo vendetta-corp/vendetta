@@ -2,6 +2,7 @@
 //! role and team settings from a repository folder, installed as plugins
 //! are, applied everywhere or to chosen projects, stacked in order.
 
+pub(crate) mod assigned;
 pub(crate) mod cli;
 pub(crate) mod manifest;
 pub(crate) mod page;

@@ -127,6 +127,11 @@ pub struct CreateAgent {
     /// What the new manager's agents run with, by provider.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub team: BTreeMap<String, Choice>,
+    /// A named role a workflow applying in its project declares
+    /// (`[roles.NAME]`): the agent reads its text after its base role's, and
+    /// starts on its harness, model, and effort unless the create names them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
     /// A first prompt for a new agent (not a manager, whose is `task`): sent
     /// once it takes input, through `send_message`'s guards, never replayed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -242,6 +247,9 @@ pub struct Managed {
     pub team: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub team_error: Option<String>,
+    /// Why its named role was not saved, when it was not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role_error: Option<String>,
     /// Started in a project sandbox: `target` and `pane` are the host's
     /// attach pane, and this the sandbox's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -266,6 +266,11 @@ pub(crate) enum Command {
         /// [auto_delete] ephemeral_after (default 30m), stopping it first.
         #[arg(long, conflicts_with = "person")]
         ephemeral: bool,
+        /// A named role a workflow applying in the project declares, such as
+        /// reviewer: the agent reads its text and starts on its harness,
+        /// model, and effort unless given here.
+        #[arg(long, conflicts_with = "person")]
+        role: Option<String>,
     },
     /// The model and effort a manager's agents of one provider run with when
     /// its create names none. Without --manager, the calling agent's team; an
@@ -684,6 +689,7 @@ fn run(client: &Client, command: Command) -> Result<Value> {
             person: None,
             prompt,
             ephemeral,
+            role,
         } => {
             let prompt = match prompt.as_deref() {
                 Some("-") => Some(stdin()?),
@@ -733,6 +739,7 @@ fn run(client: &Client, command: Command) -> Result<Value> {
                     ("task", json!(task)),
                     ("prompt", json!(prompt)),
                     ("ephemeral", json!(ephemeral.then_some(true))),
+                    ("role", json!(role)),
                     (
                         "team",
                         json!(
