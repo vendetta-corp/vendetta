@@ -93,13 +93,13 @@ fn asked(slot: &str, payload: Value) -> Value {
     match plan(slot, Instant::now()) {
         Plan::Kept(value) => value,
         Plan::Refresh(value) => {
-            let slot = slot.to_owned();
+            let asking = slot.to_owned();
             let spawned = std::thread::Builder::new()
                 .name("workflows-host".into())
-                .spawn(move || keep(&slot, ask_host(payload)));
+                .spawn(move || keep(&asking, ask_host(payload)));
             if spawned.is_err() {
                 with(|kept| {
-                    if let Some(held) = kept.get_mut(slot.as_str()) {
+                    if let Some(held) = kept.get_mut(slot) {
                         held.asking = false;
                     }
                 });
