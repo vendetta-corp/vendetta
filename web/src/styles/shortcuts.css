@@ -50,6 +50,18 @@
   gap: 5px;
   color: var(--color-muted);
 }
+/* Where the found messages and the ended conversations start. */
+.switcher__label {
+  padding: var(--space-xs) var(--space-xs) 2px;
+}
+.switcher__glyph {
+  flex: none;
+  width: 22px;
+  color: var(--color-muted);
+}
+.switcher__option.is-resume .switcher__state {
+  color: var(--color-text);
+}
 .switcher__none {
   padding: var(--space-sm) var(--space-xs);
 }
