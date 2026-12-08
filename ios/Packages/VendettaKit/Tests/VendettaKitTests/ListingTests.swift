@@ -43,6 +43,20 @@ final class ListingTests: XCTestCase {
         XCTAssertTrue(Listing(state).historyMoved(since: before))
     }
 
+    /// A working agent's tool calls change its chat every few seconds: the
+    /// listing holds it as it was, and anything else it shows does not.
+    func testAListingHoldsAChatWhoseToolCallsAloneChanged() {
+        var state = state()
+        let listing = Listing(state)
+        let id = state.topics.keys.sorted()[0]
+        XCTAssertTrue(listing.holds([id], of: state))
+        state.topics[id]?.tools = [ToolCall(name: "Bash", detail: "cargo test")]
+        XCTAssertTrue(listing.holds([id], of: state))
+        state.topics[id]?.title = "renamed"
+        XCTAssertFalse(listing.holds([id], of: state))
+        XCTAssertFalse(listing.holds(["gone"], of: state))
+    }
+
     /// The chat lists show the listing's tree as they showed the state's, with
     /// the same chats in the same order, only without tool calls.
     func testTheListingsTreeIsTheStatesWithoutToolCalls() {

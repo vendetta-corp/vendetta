@@ -23,18 +23,31 @@ public struct Listing: Equatable, Sendable {
     public init() {}
 
     public init(_ state: ChatState) {
-        topics = state.topics.mapValues { topic in
-            var listed = topic
-            listed.tools = []
-            listed.subagents = []
-            return listed
-        }
+        topics = state.topics.mapValues(Self.listed)
         groups = state.groups
         activity = state.topics.mapValues(state.activity)
         unreadExited = Set(
             state.topics.values.filter { $0.state == .exited && !$0.muted && state.unread($0.id) > 0 }.map(\.id))
         personalHub = state.personalHub
         transcription = state.transcription
+    }
+
+    /// A chat as the lists hold it: without what a working agent changes all the time.
+    static func listed(_ topic: Topic) -> Topic {
+        var listed = topic
+        listed.tools = []
+        listed.subagents = []
+        return listed
+    }
+
+    /// Whether `state`'s chats `ids` are as this listing holds them, once
+    /// their tool calls and subagents are left out: a change to those alone,
+    /// as each tool a working agent starts is, leaves the listing as it is.
+    public func holds(_ ids: Set<String>, of state: ChatState) -> Bool {
+        ids.allSatisfy { id in
+            guard let topic = state.topics[id], let held = topics[id] else { return false }
+            return Self.listed(topic) == held
+        }
     }
 
     /// The chats by project, as `ChatState.tree` has them.
