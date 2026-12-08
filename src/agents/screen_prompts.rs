@@ -23,8 +23,10 @@ const KEPT: Duration = Duration::from_secs(60);
 
 pub(crate) const DETAIL: &str = "Permission needed";
 
-/// The last reading of each agent's pane: when, and whether a prompt showed.
-static READ: Mutex<Option<HashMap<(u32, String), (Instant, bool)>>> = Mutex::new(None);
+/// The last reading of each agent's pane, by its PID and pane: when, and
+/// whether a prompt showed.
+type Readings = HashMap<(u32, String), (Instant, bool)>;
+static READ: Mutex<Option<Readings>> = Mutex::new(None);
 
 /// Reads each agent in `pane` as input while the pane shows a prompt its
 /// harness tells of nowhere else.

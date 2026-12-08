@@ -65,7 +65,7 @@ impl UsageRecords for Usage {
                 .model
                 .as_deref()
                 .map(|id| vendetta_harness::usage::model(id, Some("google".into()))),
-            context: self.context.clone(),
+            context: self.context,
             session: complete.then(|| self.totals.session(self.responses, None)),
             limits: QUOTA
                 .get()
