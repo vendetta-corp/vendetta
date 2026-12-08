@@ -261,6 +261,27 @@ mod tests {
         }
     }
 
+    /// A harness of no transcripts of its own.
+    struct Plain;
+
+    impl crate::Plugin for Plain {
+        fn id(&self) -> &'static str {
+            "plain"
+        }
+        fn declaration(&self) -> vendetta_protocol::Declaration {
+            serde_json::from_value(serde_json::json!({
+                "id": "plain", "name": "Plain",
+                "icon": {"glyph": "P", "fallback": "Plain", "color": "#000000"},
+                "capabilities": [], "detect": {"names": ["plain"]},
+            }))
+            .unwrap()
+        }
+    }
+
+    fn kit() -> Kit {
+        super::super::Served::new(&Plain).kit
+    }
+
     fn state(reader: &Reader) -> Option<State> {
         reader.records.status().map(|status| status.state)
     }
@@ -276,7 +297,7 @@ mod tests {
         .unwrap();
         writeln!(file, "{}", serde_json::json!({"state":"input"})).unwrap();
         let mut reader = reader();
-        reader.read(file.path()).unwrap();
+        reader.read(&kit(), file.path()).unwrap();
         assert_eq!(reader.header, Some(("root".into(), true)));
         assert_eq!(state(&reader), Some(State::Input));
     }
@@ -287,10 +308,10 @@ mod tests {
         writeln!(file, "{}", serde_json::json!({"id":"root"})).unwrap();
         write!(file, "{{\"state\":").unwrap();
         let mut reader = reader();
-        reader.read(file.path()).unwrap();
+        reader.read(&kit(), file.path()).unwrap();
         assert_eq!(state(&reader), None);
         writeln!(file, "\"running\"}}").unwrap();
-        reader.read(file.path()).unwrap();
+        reader.read(&kit(), file.path()).unwrap();
         assert_eq!(state(&reader), Some(State::Running));
     }
 }
