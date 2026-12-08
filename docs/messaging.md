@@ -133,7 +133,7 @@ Other slash commands go to the provider literally. Claude's built-ins that open 
   Escape in its terminal, turns 👎 with a "Not delivered" notice (Discord gives
   the notice alone); send it again to retry. Nothing is resent for you.
 - **Replies** from omp, Codex, and Claude come from their transcripts, formatted.
-  OpenCode and Gemini send labelled terminal snapshots instead.
+  OpenCode and Antigravity send labelled terminal snapshots instead.
 - **While it works**, one message is edited as the agent goes; the apps label it
   Activity. It holds commentary and quoted reasoning:
 

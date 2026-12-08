@@ -39,7 +39,7 @@ Plugins restart with the worker. Agents keep running.
 | omp | Restart omp and resume. `/reload` does not reload extensions. |
 | OpenCode | Restart OpenCode. |
 | Codex | Approve the rewritten hooks under `/hooks` in Codex. `install.sh` points them at the new binary. |
-| Gemini CLI | Nothing. Its hooks use the new binary on their next event. |
+| Antigravity CLI | Nothing. Its hooks use the new binary on their next event. |
 
 ### People and sandboxes
 

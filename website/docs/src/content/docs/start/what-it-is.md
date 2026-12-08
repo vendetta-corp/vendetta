@@ -10,7 +10,7 @@ page says what it does and whether it fits you; to try it, go to [Install](/star
 
 ## What it does
 
-Vendetta finds the Claude Code, Codex, omp, OpenCode, and Gemini CLI sessions on
+Vendetta finds the Claude Code, Codex, omp, OpenCode, and Antigravity CLI sessions on
 your host, in tmux or in any other terminal. It shows which are working and which
 wait for you, and gives each one a chat you can reach from:
 
@@ -61,7 +61,7 @@ People the admin adds need only a phone or a browser. See
 | People and sandbox projects | Docker or Podman, or for a [VM sandbox](/running/sandboxes/#in-a-vm) a writable `/dev/kvm` and `passt`; people's projects always run in rootless Podman |
 
 Questions arrive as buttons from Claude Code, omp, and OpenCode. Vendetta starts and
-resumes Claude Code, Codex, omp, and OpenCode; Gemini CLI is listed when you
+resumes Claude Code, Codex, omp, and OpenCode; Antigravity CLI is listed when you
 start it. [Requirements and platforms](/running/requirements/) has the full list
 for each feature, platform, and provider.
 

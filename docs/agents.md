@@ -10,7 +10,7 @@ apps, and the Master all use the same launcher, unless you ask for a
   the `[harnesses] default` provider: an omp or Claude profile, a model and effort
   (←/→ cycles the provider's suggestions, or type any), and the
   [place](projects.md#starting-an-agent) it runs. Codex, omp, Claude Code, and OpenCode
-  can be launched; Gemini is listed when you start it yourself.
+  can be launched; Antigravity is listed when you start it yourself.
 - **`N`** creates an ordinary tmux session (a name and an existing folder) without an
   agent.
 - **Enter** on an agent selects and zooms its pane; scrollback and copy-mode work as

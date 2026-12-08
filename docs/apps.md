@@ -69,7 +69,7 @@ bubble says what the agent did with it:
   whenever the chat takes a prompt. Nothing is resent for you.
 - **Cancelled**: you took it back.
 
-Messages to OpenCode and Gemini agents, photos, and slash commands show only how they
+Messages to OpenCode and Antigravity agents, photos, and slash commands show only how they
 arrived. A mark the worker forgets in a restart goes away; it never turns into Read.
 
 **Queue** (Ctrl+Enter on a keyboard) holds up to 50 messages for after the turn;
