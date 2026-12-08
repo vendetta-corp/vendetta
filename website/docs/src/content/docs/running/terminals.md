@@ -125,8 +125,8 @@ harness shows that harness's status instead.
 
 Kitty 0.50 or later keeps these records itself. tmux drops them, so with
 `program_status` the tmux plugin pipes each pane's output to itself (`pipe-pane -O`) and
-reads them there; a pane you already pipe keeps your pipe and is not read, and the plugin's
-pipes close when it stops.
+reads them there, with server hooks that pipe each new pane as tmux makes it; a pane you
+already pipe keeps your pipe and is not read, and the plugin's pipes and hooks go when it stops.
 
 ## Kitty
 
