@@ -1578,7 +1578,8 @@ impl App {
         match self.team_choice_manager() {
             Ok(manager) => {
                 self.team_dialog = Some(
-                    crate::launch_ui::TeamDialog::new(manager.key, manager.name).load(terminals),
+                    crate::launch_ui::TeamDialog::new(manager.key, manager.name, manager.project)
+                        .load(terminals),
                 );
             }
             Err(error) => self.error = error,

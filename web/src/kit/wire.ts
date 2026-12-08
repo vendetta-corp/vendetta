@@ -2020,6 +2020,11 @@ export interface LaunchOptions {
 	/** How long an ephemeral conversation stays idle before it goes. */
 	ephemeral_after_ms: number;
 	providers: LaunchProvider[];
+	/**
+	 * Per project, the providers whose team model and effort there differ
+	 * from their `team`, as that project's workflows set them.
+	 */
+	project_teams?: Record<string, Record<string, LaunchChoice>>;
 }
 
 /** One message of an overview peek, as one plain paragraph. */

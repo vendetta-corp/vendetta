@@ -3241,11 +3241,15 @@ public struct WireLaunchOptions: Codable, Equatable, Sendable {
 	/// How long an ephemeral conversation stays idle before it goes.
 	public let ephemeral_after_ms: Int64
 	public let providers: [WireLaunchProvider]
+	/// Per project, the providers whose team model and effort there differ
+	/// from their `team`, as that project's workflows set them.
+	public let project_teams: [String: [String: WireLaunchChoice]]?
 
-	public init(default_provider: String, ephemeral_after_ms: Int64, providers: [WireLaunchProvider]) {
+	public init(default_provider: String, ephemeral_after_ms: Int64, providers: [WireLaunchProvider], project_teams: [String: [String: WireLaunchChoice]]?) {
 		self.default_provider = default_provider
 		self.ephemeral_after_ms = ephemeral_after_ms
 		self.providers = providers
+		self.project_teams = project_teams
 	}
 }
 

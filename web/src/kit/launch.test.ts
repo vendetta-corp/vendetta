@@ -1,5 +1,5 @@
 import { describe, expect, it, test } from "vitest";
-import { choiceOffered, choiceSummary, defaultProject, parseChoiceChange, idleWords, choiceArgs, defaultLabel, keepChoice, launchKey, launchNote, launchPlace, launchProjects, launchWhere, CHATS_PROJECT, resumeNote, modelProblem, parseHarnesses, parseLaunchOptions, parseTeamChoices, providerChoices, rankProjects, sameChoice, shortPath, modelName, suggests, teamArg, teamChoice, teamChoiceArgs, withHarnesses } from "./launch";
+import { choiceOffered, choiceSummary, defaultProject, parseChoiceChange, idleWords, choiceArgs, defaultLabel, keepChoice, launchKey, launchNote, launchPlace, launchProjects, launchWhere, CHATS_PROJECT, resumeNote, modelProblem, parseHarnesses, parseLaunchOptions, parseTeamChoices, projectTeam, providerChoices, rankProjects, sameChoice, shortPath, modelName, suggests, teamArg, teamChoice, teamChoiceArgs, withHarnesses } from "./launch";
 
 const harness = (id: string, efforts: string[], capabilities: string[] = []) => ({ id, name: id, capabilities: ["launch", ...capabilities], efforts, launchable: true, running: true });
 const harnesses = [
@@ -106,6 +106,19 @@ describe("launch options", () => {
 });
 
 describe("a manager's team model and effort", () => {
+  it("shows a project's workflows' team settings where they differ, else every project's", () => {
+    const parsed = parseLaunchOptions({
+      default_provider: "claude",
+      providers: [{ provider: "claude", models: [], team: { model: "sonnet" } }],
+      project_teams: { shop: { claude: { effort: "high" } }, bad: "x" },
+    });
+    const claude = parsed.providers[0];
+    expect(projectTeam(parsed, claude, "shop")).toEqual({ effort: "high" });
+    expect(projectTeam(parsed, claude, "web")).toEqual({ model: "sonnet" });
+    expect(projectTeam(parsed, claude, undefined)).toEqual({ model: "sonnet" });
+    expect(parsed.project_teams).toEqual({ shop: { claude: { effort: "high" } } });
+  });
+
   it("sends a new manager's team choice for its provider with only the parts set, or none", () => {
     expect(teamArg("claude", { model: " opus ", effort: "" })).toEqual({ claude: { model: "opus" } });
     expect(teamArg("codex", { model: "", effort: "high" })).toEqual({ codex: { effort: "high" } });
