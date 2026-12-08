@@ -2,6 +2,15 @@
 import { type Page, expect } from "@playwright/test";
 import { MOCK, open, row, selectionBar, projectGroup, titled, launched, online, test, recordId } from "./helpers";
 
+/** Opens the search from the chat list's box and types into it. */
+async function searchFor(page: Page, text: string) {
+  await page.getByLabel("Search chats").click();
+  await page.getByRole("dialog", { name: "Search" }).getByRole("combobox").fill(text);
+}
+
+/** A chat the search found, by its exact title. */
+const found = (page: Page, title: string) => page.getByRole("dialog", { name: "Search" }).getByRole("option").filter({ has: page.locator(".switcher__title", { hasText: new RegExp(`^${title}$`) }) });
+
 test("nests a manager's team beneath it, marks the manager, and never the Master", async ({ page }) => {
   await open(page);
   const manager = row(page, "Fix the HUD resize");
@@ -37,15 +46,14 @@ test("tags managers wherever their names show, and members wherever they are not
   await expect(page.locator(".sidebar .row--member .team-tag--member")).toHaveCount(0);
   // In its own project it heads its own row, managed by its manager elsewhere.
   await expect(titled(projectGroup(page, "acme-art.shop"), "Changelog sweep").locator(".managed-by")).toHaveText("Managed by Docs lead");
-  // A search that leaves its manager out lists it once, in its own project, managed by its manager.
-  await page.getByLabel("Search chats").fill("sweep");
-  const alone = page.locator(".sidebar .row").filter({ has: page.locator(".row__title", { hasText: /^Changelog sweep$/ }) });
-  await expect(alone).not.toHaveClass(/row--member/);
+  // The search lists it once, with its manager's name.
+  await searchFor(page, "sweep");
+  const alone = found(page, "Changelog sweep");
+  await expect(alone).toHaveCount(1);
   const tag = alone.locator(".team-tag--member");
-  await expect(tag).toHaveText("Managed by Docs lead");
-  await expect(tag).toHaveAccessibleName("Managed by Docs lead");
+  await expect(tag).toContainText("Docs lead");
   await expect(tag).toBeVisible();
-  await page.getByLabel("Search chats").fill("");
+  await page.keyboard.press("Escape");
   // History lists every agent away from its manager.
   await page.getByRole("radio", { name: "History" }).click();
   const history = (title: string) => page.locator(".sidebar .row--history").filter({ has: page.locator(".row__title", { hasText: new RegExp(`^${title}$`) }) });
@@ -92,11 +100,9 @@ test("a manager's name keeps its row's first line at 1280 wide, its tag leading 
   await expect(manager.locator(".row__top .team-tag")).toHaveCount(0);
   // The whole name shows beside only the time and its marks.
   expect(await manager.locator(".row__title").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
-  // A member listed alone leads its second line with its manager's name.
-  await page.getByLabel("Search chats").fill("parity");
-  const alone = page.locator(".sidebar .row").filter({ has: page.locator(".row__title", { hasText: /^Web client parity$/ }) });
-  await expect(alone.locator(".row__bottom .team-tag--member")).toContainText("Review team agents");
-  await expect(alone.locator(".row__top .team-tag")).toHaveCount(0);
+  // The search shows a member's manager by name.
+  await searchFor(page, "parity");
+  await expect(found(page, "Web client parity").locator(".team-tag--member")).toContainText("Review team agents");
 });
 
 test("a chat header keeps the Manager tag beside a name that fits, and moves it beneath one that does not", async ({ page }) => {
@@ -145,14 +151,10 @@ test("folds a manager's team beneath it, says what it hides, remembers it, and a
   await expect(manager.locator(".row__folded")).toHaveText("2 hidden");
   await expect(row(page, "Web client parity")).toHaveCount(0);
   expect(await page.evaluate(() => localStorage.getItem("vendetta.foldedTeams"))).toBe(JSON.stringify(["t2"]));
-  // A search shows matching members anyway: alone, or beneath their manager.
-  const search = page.getByLabel("Search chats");
-  await search.fill("parity");
-  await expect(row(page, "Web client parity")).toBeVisible();
-  await search.fill("vendetta");
-  await expect(row(page, "Web client parity")).toHaveClass(/row--member/);
-  await expect(manager.getByRole("button", { name: "Hide Fix the HUD resize’s team" })).toBeDisabled();
-  await search.fill("");
+  // The search finds hidden members anyway, and the list keeps them hidden.
+  await searchFor(page, "parity");
+  await expect(found(page, "Web client parity")).toHaveCount(1);
+  await page.keyboard.press("Escape");
   await expect(row(page, "Web client parity")).toHaveCount(0);
   // Alt+Down steps over the hidden members.
   await row(page, "Fix the HUD resize").click();
@@ -198,17 +200,15 @@ test("nests a sub-manager's team beneath it, three levels deep, in the chat list
   await expect(sub.locator(".team-tag--member")).toHaveCount(0);
   await expect(sub.getByRole("button", { name: "Hide API reference lead’s team" })).toBeVisible();
   await expect(row(page, "Docs lead").locator(".team-tag--manager").first()).toHaveAttribute("title", "Manager of 2 agents");
-  // A member stands alone in a search, tagged with its direct manager.
-  await page.getByLabel("Search chats").fill("error codes");
-  const alone = page.locator(".sidebar .row").filter({ has: page.locator(".row__title", { hasText: /^Error codes table$/ }) });
-  await expect(alone).not.toHaveClass(/row--member/);
-  await expect(alone.locator(".team-tag--member")).toContainText("API reference lead");
-  // The sub-manager alone wears both tags.
-  await page.getByLabel("Search chats").fill("API reference");
-  const subAlone = page.locator(".sidebar .row").filter({ has: page.locator(".row__title", { hasText: /^API reference lead$/ }) });
-  await expect(subAlone.locator(".team-tag--manager")).toHaveText("Manager");
-  await expect(subAlone.locator(".team-tag--member")).toContainText("Docs lead");
-  await page.getByLabel("Search chats").fill("");
+  // The search tags a member with its direct manager.
+  await searchFor(page, "error codes");
+  await expect(found(page, "Error codes table").locator(".team-tag--member")).toContainText("API reference lead");
+  // The sub-manager wears both tags.
+  await page.getByRole("dialog", { name: "Search" }).getByRole("combobox").fill("API reference");
+  const subFound = found(page, "API reference lead");
+  await expect(subFound.locator(".team-tag--manager")).toHaveText("Manager");
+  await expect(subFound.locator(".team-tag--member")).toContainText("Docs lead");
+  await page.keyboard.press("Escape");
   // The project's own page nests them the same way, and its search keeps the chain above a match.
   await page.locator(".project__toggle", { hasText: "docs-site" }).click();
   const main = page.getByRole("main", { name: "docs-site" });
@@ -762,10 +762,9 @@ test("a member's row menu opens its manager", async ({ page }) => {
   await expect(menu.getByRole("menuitem").nth(1)).toHaveText("Open manager");
   await menu.getByRole("menuitem", { name: "Open manager" }).click();
   await expect(page).toHaveURL(/#\/topic\/t2$/);
-  // The chat list's own menu has it too, where the row is away from its manager: as a search lists it.
+  // The chat list's own menu has it too, where the row is away from its manager: in its own project.
   await page.getByRole("radio", { name: "Chats" }).click();
-  await page.getByLabel("Search chats").fill("Changelog");
-  const alone = page.locator(".sidebar .row", { has: page.locator(".row__title", { hasText: /^Changelog sweep$/ }) }).filter({ has: page.locator(".team-tag--member") });
+  const alone = titled(projectGroup(page, "acme-art.shop"), "Changelog sweep");
   await alone.click({ button: "right" });
   await expect(page.getByRole("menu").getByRole("menuitem", { name: "Open manager" })).toBeVisible();
 });

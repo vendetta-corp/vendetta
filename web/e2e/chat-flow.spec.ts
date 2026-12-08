@@ -339,13 +339,14 @@ test("shows tool calls in flight only in the overview card, never above the comp
   await expect(page.locator(".inspector")).toBeVisible();
   await expect(page.locator(".inspector")).not.toContainText(needle);
   // Searching never finds one, in titles or messages.
-  const search = page.getByLabel("Search chats");
-  await search.fill(needle);
-  await page.getByRole("radio", { name: "All" }).click();
-  await expect(page.locator(".sidebar .list")).toHaveAttribute("aria-busy", "false");
-  await expect(row(page, "Web client parity")).toHaveCount(0);
-  await expect(page.locator(".hit")).toHaveCount(0);
-  await search.fill("");
+  await page.getByLabel("Search chats").click();
+  const found = page.getByRole("dialog", { name: "Search" });
+  await found.getByRole("combobox").fill(needle);
+  await found.getByRole("radio", { name: "All" }).click();
+  await expect(found.getByRole("listbox")).toHaveAttribute("aria-busy", "false");
+  await expect(found.getByRole("option")).toHaveCount(0);
+  await expect(found).toContainText("Nothing matches.");
+  await page.keyboard.press("Escape");
   await expect(row(page, "Web client parity")).toBeVisible();
   // Nor does another chat, the overview, or history.
   await row(page, "Checkout copy").click();
