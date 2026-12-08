@@ -421,6 +421,31 @@ final class AppModelTests: XCTestCase {
         XCTAssertFalse(model.shown(docsEntry).kept)
     }
 
+    /// History lists muted agents below the rest: entries carry `muted` as the
+    /// worker lists it, and follow their chat's newer mute or unmute.
+    func testHistoryListsMutedAgentsBelowTheRestFollowingTheirChats() async throws {
+        let seeded = MockSocket.muted
+        defer { MockSocket.muted = seeded }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        await model.refreshHistory()
+        let running = try XCTUnwrap(model.history.first { $0.topic == "t-running" })
+        XCTAssertTrue(running.muted, "Fix flaky tests starts muted")
+        XCTAssertFalse(try XCTUnwrap(model.history.first { $0.topic == "t-lead" }).muted)
+        let sections = HistoryEntry.sections(model.history.map(model.shown))
+        XCTAssertTrue(sections.muted.contains { $0.topic == "t-running" })
+        XCTAssertFalse(sections.live.contains { $0.topic == "t-running" })
+        XCTAssertTrue(sections.live.contains { $0.topic == "t-lead" })
+        // Unmuted, its entry moves up at once, before history is read again.
+        await model.setMuted(topic: "t-running", false)
+        let unmuted = await wait { model.listing.topics["t-running"]?.muted == false }
+        XCTAssertTrue(unmuted)
+        let moved = HistoryEntry.sections(model.history.map(model.shown))
+        XCTAssertTrue(moved.live.contains { $0.topic == "t-running" })
+        XCTAssertFalse(moved.muted.contains { $0.topic == "t-running" })
+    }
+
     /// History orders and dates conversations by their activity, which the app
     /// hears of only through chat events: a chat's change of state, such as a
     /// turn's end, has the history held read again; a rename does not.

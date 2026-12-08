@@ -15,6 +15,9 @@ public struct HistoryEntry: Equatable, Sendable, Identifiable {
     public var topic: String?
     /// Vendetta's identity for the conversation, which notification links hash.
     public var conversationKey: String
+    /// Muted by the owner or its manager: History lists it below the rest,
+    /// and searches rank it after them.
+    public var muted: Bool
     /// The owner keeps the conversation: auto-delete never removes it.
     public var kept: Bool
     /// It goes once idle for the server's `ephemeral_after_ms`.
@@ -37,6 +40,7 @@ public struct HistoryEntry: Equatable, Sendable, Identifiable {
         updated = Date(timeIntervalSince1970: TimeInterval(wire.updated_ms) / 1000)
         topic = wire.topic
         conversationKey = wire.conversation_key
+        muted = wire.muted
         kept = wire.kept
         ephemeral = wire.ephemeral && !wire.kept
         deletesMs = (exited || ephemeral) && !wire.kept ? wire.deletes_ms : nil
@@ -45,11 +49,12 @@ public struct HistoryEntry: Equatable, Sendable, Identifiable {
     }
 
     /// The entry as shown beside its chat: the chat's topic events are newer
-    /// than the history read, so keeping and its sandbox follow them, and a chat live again,
+    /// than the history read, so keeping, muting, and its sandbox follow them, and a chat live again,
     /// or one this device is resuming, is no longer deleted.
     public func following(_ chat: Topic?, resuming: Bool = false) -> HistoryEntry {
         var entry = self
         if let chat {
+            entry.muted = chat.muted
             entry.kept = chat.kept
             entry.ephemeral = chat.ephemeral
             entry.deletesMs = chat.deletesMs
@@ -64,6 +69,12 @@ public struct HistoryEntry: Equatable, Sendable, Identifiable {
     /// History in the server's order: live first, running leading, then by activity.
     public static func list(_ value: JSON) -> [HistoryEntry] {
         ((try? value["entries"].decode([WireHistoryEntry].self)) ?? []).map(HistoryEntry.init(wire:))
+    }
+
+    /// History's sections: the unmuted on top, live then exited, and the
+    /// muted below them (owner, 2026-12-08), each in the order given.
+    public static func sections(_ entries: [HistoryEntry]) -> (live: [HistoryEntry], exited: [HistoryEntry], muted: [HistoryEntry]) {
+        (entries.filter { !$0.muted && !$0.exited }, entries.filter { !$0.muted && $0.exited }, entries.filter(\.muted))
     }
 
     public func matches(_ query: String) -> Bool {

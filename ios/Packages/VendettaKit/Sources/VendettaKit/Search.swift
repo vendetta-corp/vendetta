@@ -48,8 +48,9 @@ extension ChatState {
     }
 
     /// Messages whose text, transcript, or responses contain the query,
-    /// ignoring case and diacritics, newest first. A cancelled task stops
-    /// early with what it has.
+    /// ignoring case and diacritics: those in unmuted chats first, each
+    /// newest first, as the kit ranks them. A cancelled task stops early with
+    /// what it has.
     public func search(_ query: String, limit: Int = 50) -> [SearchHit] {
         let query = query.trimmingCharacters(in: .whitespaces)
         guard query.count >= 2 else { return [] }
@@ -65,8 +66,18 @@ extension ChatState {
                 hits.append(SearchHit(topic: key.isEmpty ? nil : key, message: message))
             }
         }
-        hits.sort { $0.message.ts > $1.message.ts }
-        return Array(hits.prefix(limit))
+        let order = rankHits(
+            times: hits.map { Int64($0.message.ts) }, muted: hits.map { $0.topic.flatMap { topics[$0] }?.muted == true },
+            limit: UInt32(max(0, limit)))
+        return order.map { hits[Int($0)] }
+    }
+}
+
+extension Array {
+    /// The elements with the muted after the rest, each keeping its order,
+    /// as the kit ranks History and searches (owner, 2026-12-08).
+    public func mutedLast(_ muted: (Element) -> Bool) -> [Element] {
+        unmutedFirst(muted: map(muted)).map { self[Int($0)] }
     }
 }
 
