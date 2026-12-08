@@ -12,7 +12,8 @@ Rules for `plugins/harness-agy`: the Antigravity CLI (`agy`).
   `PLANNER_RESPONSE`, `SYSTEM_MESSAGE`). `src/main.rs` runs `hook` itself, else `run`.
 - `src/hook.rs`: what each hook event records of the root conversation's status and what it
   prints back to agy. `src/install.rs`: the plugin `install` writes,
-  `~/.gemini/config/plugins/vendetta/{plugin.json,hooks.json}`, and the trust a launch gives its
+  `~/.gemini/config/plugins/vendetta/{plugin.json,hooks.json}` with links (`skills`,
+  `mcp_config.json`) into the tools plugin's `tools/host/shared/plugin`, and the trust a launch gives its
   folder and git root in agy's `settings.json` (`trustedWorkspaces`).
 - `src/index.rs`: agy's conversation index (`antigravity-cli/cache/conversation_metadata.json`),
   each conversation's workspace and title: its transcripts name neither.

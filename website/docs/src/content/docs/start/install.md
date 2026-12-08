@@ -137,7 +137,8 @@ unknown and it takes no remote input. Codex falls back to its rollout files.
 - **OpenCode** questions need its v2 SDK APIs. With `opencode attach` the plugin runs in
   the server, so that pane is process-only.
 - **Antigravity CLI** gets a Vendetta plugin in `~/.gemini/config/plugins/vendetta/`: its
-  `hooks.json`. It reads the Vendetta skills where `install.sh` puts them, `~/.agents/skills`. Its transcripts are
+  `hooks.json`, and links to the skills and MCP tools you share with this worker's own
+  agents. It reads the Vendetta skills where `install.sh` puts them, `~/.agents/skills`. Its transcripts are
   read from `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript_full.jsonl`.
   Its questions and permission prompts are answered from the apps. agy runs only Google
   models, on its own login. Agents Vendetta launches have their folder added to agy's
