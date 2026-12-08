@@ -1,7 +1,8 @@
 //! `vendetta-harness-claude`: Claude Code as a Vendetta harness. `bridge` is
 //! the helper the Claude Mod starts in each session (`bridge`); `install`
 //! installs the Mod (`install`); `check-links` checks a final reply's
-//! links for the Mod; `complete` answers one prompt headless as
+//! links for the Mod; `workflows` reads the owner's workflows for it;
+//! `complete` answers one prompt headless as
 //! plain text; `talk` is a voice call's model process; the rest is the
 //! harness SDK's `run`.
 
@@ -34,6 +35,8 @@ fn main() -> ExitCode {
             Some(path) => vendetta_harness::native::check_project(&path),
             None => Err(anyhow::anyhow!("check-project takes a path")),
         },
+        // The Mod's read of the owner's workflows for its session.
+        Some("workflows") => vendetta_harness::native::workflows(),
         Some("complete") => complete::run(&std::env::args().skip(2).collect::<Vec<_>>()),
         Some("talk") => talk::run(&std::env::args().skip(2).collect::<Vec<_>>()),
         // Served to the worker: the harness, and beside it the shared tools.

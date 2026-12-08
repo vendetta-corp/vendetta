@@ -6,7 +6,7 @@ import { createConnection } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import type { AskToolInput, ExtensionAPI, ExtensionContext, ToolDefinition } from "@oh-my-pi/pi-coding-agent";
 import { createInteractiveBridge, kernel, type Identity, type Question, type Request } from "../crates/harness/integrations/interactive";
-import extension, { claudeOrigin, claudePlaceholder, claudeUsagePath, sharedClaudeLogin } from "../plugins/harness-omp/integrations/omp";
+import extension, { claudeModelsPath, claudeOrigin, claudePlaceholder, claudeUsageAccount, claudeUsagePath, sharedClaudeLogin, workflowReader } from "../plugins/harness-omp/integrations/omp";
 import { createServer } from "node:net";
 
 test.each([true, false])("omp tracks root lifecycle without child interference (hasUI=%s)", async (hasUI) => {
@@ -863,18 +863,43 @@ test("omp lists its extension, prompt, and skill commands read-only and bounded"
   } finally { await f.close(); }
 });
 
-test("omp points the root session's system prompt at the vendetta skill once, never a task agent's", async () => {
+test("omp points the root session's system prompt at the vendetta skill and its workflows once, never a task agent's", async () => {
+  // A stand-in `vendetta workflow mine --json`, counting its reads.
+  const bin = mkdtempSync(join(tmpdir(), "vendetta-omp-workflows-"));
+  writeFileSync(join(bin, "vendetta"), `#!/bin/sh\necho "$*" >> ${join(bin, "reads")}\nprintf '%s\\n' '{"text":"# The owner\\u0027s workflows\\n## careful\\nReview first."}'\n`);
+  chmodSync(join(bin, "vendetta"), 0o755);
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}:${path}`;
   const f = await interactiveFixture();
   try {
     const base = ["Owned system prompt."];
     const result = await f.emit("before_agent_start", { prompt: "hi", systemPrompt: base });
     expect(result.systemPrompt.slice(0, 1)).toEqual(base);
-    expect(result.systemPrompt).toHaveLength(2);
+    expect(result.systemPrompt).toHaveLength(3);
     expect(result.systemPrompt[1]).toContain("`vendetta` skill");
+    expect(result.systemPrompt[2]).toBe("# The owner's workflows\n## careful\nReview first.");
     expect(await f.emit("before_agent_start", { prompt: "again", systemPrompt: result.systemPrompt })).toBeUndefined();
     const child = { ...f.ctx, sessionManager: { ...f.ctx.sessionManager, getSessionId: () => "child" } };
     expect(await f.emit("before_agent_start", { prompt: "task", systemPrompt: base }, child)).toBeUndefined();
-  } finally { await f.close(); }
+    // Read once, then from memory.
+    expect(readFileSync(join(bin, "reads"), "utf8")).toBe("workflow mine --json\n");
+  } finally {
+    process.env.PATH = path;
+    await f.close();
+  }
+});
+
+test("omp's workflow reader keeps the last text while a read fails", async () => {
+  const bin = mkdtempSync(join(tmpdir(), "vendetta-omp-reader-"));
+  const script = join(bin, "mine");
+  writeFileSync(script, `#!/bin/sh\necho '{"text":"Rules."}'\n`);
+  chmodSync(script, 0o755);
+  const read = workflowReader([script], 0);
+  expect(await read()).toBe("Rules.");
+  writeFileSync(script, `#!/bin/sh\nexit 1\n`);
+  expect(await read()).toBe("Rules.");
+  writeFileSync(script, `#!/bin/sh\necho '{"text":""}'\n`);
+  expect(await read()).toBe("");
 });
 
 test("omp interrupts only a running root turn with no question or approval, through the native abort", async () => {
@@ -1061,6 +1086,79 @@ test("omp names its running async jobs as background work while they run", async
   }
 });
 
+test("omp's Anthropic model list on the shared login is the account's, through the socket", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "vendetta-omp-models-"));
+  const socket = join(dir, "claude.sock");
+  const heads: string[] = [];
+  const server = createServer(connection => {
+    let data = "";
+    connection.on("data", chunk => {
+      data += chunk;
+      if (!data.includes("\r\n\r\n")) return;
+      heads.push(data.split("\r\n\r\n")[0]);
+      const body = JSON.stringify({ data: [{ id: "claude-new" }, { id: "claude-haiku-4-5" }] });
+      connection.end(`HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: ${body.length}\r\nconnection: close\r\n\r\n${body}`);
+    });
+  });
+  await new Promise<void>(resolve => server.listen(socket, resolve));
+  try {
+    const routed: string[] = [];
+    const target = { fetch: ((input: string | URL | Request, init?: RequestInit & { unix?: string }) => {
+      if (init?.unix) return globalThis.fetch(input, init);
+      routed.push(String(input));
+      return Promise.resolve(new Response("{}"));
+    }) as typeof fetch };
+    // omp's own Anthropic discovery and bundled catalog, as the extension finds them in omp.
+    const asked: any[] = [];
+    let listing = true;
+    const catalog = async () => ({
+      anthropicModelManagerOptions: (config: { apiKey: string; baseUrl: string; fetch: typeof fetch }) => ({
+        async fetchDynamicModels() {
+          asked.push(config);
+          const models = await config.fetch(`${config.baseUrl}${claudeModelsPath}`, { headers: { authorization: `Bearer ${config.apiKey}` } });
+          const refused = [
+            (await config.fetch(`${config.baseUrl}/v1/messages`, { method: "POST", body: "{}" })).status,
+            (await config.fetch(`${config.baseUrl}${claudeModelsPath}`, { method: "POST" })).status,
+          ];
+          await config.fetch("https://models.dev/api.json");
+          if (!listing) return null;
+          const { data } = await models.json() as { data: Array<{ id: string }> };
+          return data.map(({ id }) => ({ id, name: id, baseUrl: config.baseUrl, refused }));
+        },
+      }),
+      getBundledModels: (provider: string) => provider === "anthropic"
+        ? [{ id: "claude-haiku-4-5", name: "bundled", baseUrl: "https://api.anthropic.com" }, { id: "claude-old", name: "old", baseUrl: "https://api.anthropic.com" }]
+        : [],
+    });
+    const registered: Array<[string, any]> = [];
+    sharedClaudeLogin({ registerProvider: (name: string, config: unknown) => registered.push([name, config]) } as never,
+      { VENDETTA_ANTHROPIC_UNIX_SOCKET: socket }, target, (async () => undefined) as never, catalog as never);
+    const [[name, config]] = registered;
+    expect(name).toBe("anthropic");
+    const models = await config.fetchDynamicModels(undefined);
+    // omp's discovery runs with the placeholder at the proxy's origin; only
+    // `GET /v1/models` reaches the socket, the public catalog goes as before.
+    expect(asked[0].apiKey).toBe(claudePlaceholder);
+    expect(asked[0].baseUrl).toBe(claudeOrigin);
+    expect(heads).toHaveLength(1);
+    expect(heads[0]).toStartWith(`GET ${claudeModelsPath} HTTP/1.1`);
+    expect(routed).toEqual(["https://models.dev/api.json"]);
+    // The listed models, then omp's bundled ones the account does not list, at the proxy's origin.
+    expect(models.map((model: any) => [model.id, model.name, model.baseUrl])).toEqual([
+      ["claude-new", "claude-new", claudeOrigin],
+      ["claude-haiku-4-5", "claude-haiku-4-5", claudeOrigin],
+      ["claude-old", "old", claudeOrigin],
+    ]);
+    expect(models[0].refused).toEqual([403, 403]);
+    // A failed read throws, so omp keeps the models it has.
+    listing = false;
+    await expect(config.fetchDynamicModels(undefined)).rejects.toThrow();
+  } finally {
+    server.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("omp takes the shared Claude login only through the socket the worker names", async () => {
   const dir = mkdtempSync(join(tmpdir(), "vendetta-omp-claude-"));
   const socket = join(dir, "claude.sock");
@@ -1105,7 +1203,7 @@ test("omp takes the shared Claude login only through the socket the worker names
           await ctx.fetch(`${params.baseUrl}${claudeUsagePath}`, { method: "POST" }),
         ];
         asked.push({ params, fetched });
-        return { provider: "anthropic", fetchedAt: 1, limits: [] };
+        return { provider: "anthropic", fetchedAt: 1, limits: [], metadata: { source: "own" } };
       },
       parseRateLimitHeaders: () => ({ provider: "anthropic", fetchedAt: 2, limits: [] }),
     });
@@ -1127,12 +1225,19 @@ test("omp takes the shared Claude login only through the socket the worker names
     // placeholder for whatever login omp holds, reaches the socket with
     // `GET /api/oauth/usage` alone; nothing else it asks leaves.
     const usage = (registered[0][1] as { usage: any }).usage;
-    expect(usage.supports({ provider: "anthropic", credential: { type: "oauth", accessToken: "own" } })).toBe(true);
+    // omp asks `supports` of each stored login's request, then refreshes an
+    // expiring one before fetching: the request it keeps holds the placeholder,
+    // with nothing to refresh, the same for every stored account.
+    const stored = { provider: "anthropic", credential: { type: "oauth", accessToken: "own", refreshToken: "own-refresh", expiresAt: 1, email: "own@example.com" } };
+    expect(usage.supports(stored)).toBe(true);
+    expect(stored).toEqual({ provider: "anthropic", baseUrl: claudeOrigin, credential: { type: "oauth", accessToken: claudePlaceholder } } as never);
+    expect(usage.supports({ provider: "openai", credential: { type: "oauth", accessToken: "other" } })).toBe(false);
     const report = await usage.fetchUsage(
       { provider: "anthropic", credential: { type: "oauth", accessToken: "own", email: "own@example.com" } },
       { fetch: () => { throw new Error("omp's own fetch is never used"); } },
     );
-    expect(report).toEqual({ provider: "anthropic", fetchedAt: 1, limits: [] });
+    // One account, however many logins omp holds, so omp merges their reports.
+    expect(report).toEqual({ provider: "anthropic", fetchedAt: 1, limits: [], metadata: { source: "own", accountId: claudeUsageAccount } });
     expect(asked[0].params.baseUrl).toBe(claudeOrigin);
     expect(asked[0].params.credential).toEqual({ type: "oauth", accessToken: claudePlaceholder });
     expect(asked[0].fetched.map(r => r.status)).toEqual([200, 403, 403, 403]);

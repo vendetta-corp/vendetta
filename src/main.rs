@@ -21,6 +21,7 @@ mod terminals;
 mod tools;
 mod update;
 mod worker;
+mod workflows;
 
 use vendetta_media as media;
 
@@ -314,6 +315,12 @@ enum Action {
         #[command(subcommand)]
         command: plugins::install::cli::Command,
     },
+    /// Workflows: instructions for the Master, managers, members, and agents,
+    /// and team settings, from a repository; install, scope, and edit them.
+    Workflow {
+        #[command(subcommand)]
+        command: workflows::cli::Command,
+    },
     /// A command a plugin registers, such as `tui`.
     #[command(external_subcommand)]
     Plugin(Vec<String>),
@@ -481,6 +488,9 @@ fn main() -> Result<()> {
     if let Some(Action::PluginInstall { command }) = cli.command {
         return plugins::install::cli::run(command, cli.config);
     }
+    if let Some(Action::Workflow { command }) = cli.command {
+        return workflows::cli::run(command, cli.config);
+    }
     if matches!(cli.command, Some(Action::SandboxReport)) {
         return people::sandboxes::report::run();
     }
@@ -608,6 +618,7 @@ fn main() -> Result<()> {
     agents::terminal::configure_plugins(&config.plugins);
     claude_proxy::configure(&config.claude);
     agents::relay::configure(&config.teams);
+    workflows::configure(&config.workflows);
     if let Some(Action::Pair { json }) = cli.command {
         use std::os::unix::process::CommandExt;
         let argv = vendetta_plugins::pairing(&config.plugins, cli.config.as_deref(), json)?;

@@ -1,0 +1,49 @@
+# Workflows
+
+Rules for `src/workflows/`, `src/control/methods/workflows.rs`, and
+`crates/protocol/src/rpc/workflows.rs`. The owner's guide: `docs/workflows.md`; the design
+and its decisions: `docs/dev/plans/workflows.md`; the methods: docs/protocol.md, "Workflows".
+
+## Files
+
+- `src/plugins/install/fetch.rs`: a source cloned to staging and its commit, shared with
+  plugins; `config.rs`'s `*_in` edits take a `Section` (`[plugins.*]`, `[workflows.*]`).
+- `src/workflows/mod.rs`: `[workflows.NAME]` (`Configured`) and its checks.
+  `manifest.rs`: `vendetta-workflow.toml`, its files, bounds, params, named roles, digest.
+  `store.rs`: installs under `<data>/workflows/NAME/COMMIT12/` with `install.json`, local
+  folders, updates with their diff, fork, remove. `resolve.rs`: the workflows read per config
+  change (local folders again after 3 s), stacked for a project and roles, and the team
+  settings with origins. `cli.rs`: `vendetta workflow`.
+- `src/control/methods/workflows.rs`: the methods, `roles` of a listed agent, and
+  `check_create` (`max_members`, `sub_managers`) for `create_agent`.
+- Delivery: a harness declaring `system_instructions` reads `agent_instructions` itself
+  (the Mod's `prompt.compose` section `vendetta:workflows` through the helper's `workflows`,
+  omp's `before_agent_start`, OpenCode's `experimental.chat.system.transform`; root sessions
+  only, 30 s cache, the last text kept on a failed read). Others get `workflows::preamble`
+  ahead of `send_first` and `brief`, once per process and digest.
+- Team settings reach `harnesses::team_choice` (a team's choice, then the workflows', then
+  `[harnesses.P] team`), `create_agent`'s default harness for an agent's create, and the
+  relay's reminders (`relay::remind_ms`, by the member's project).
+
+## Behavior to preserve
+
+- Nothing from a repository applies before the owner saw that commit's text: install and
+  update name the commit and are refused (`changed`) when the source moved. Local folders are
+  the owner's and read live. Only the owner installs, updates, sets, or removes
+  (`require_owner_decision`); anyone may list, review, and read what applies.
+- Text stacks: every-project workflows, then project-scoped ones, by `order` then name, each
+  under a heading naming it and its commit, its own text then the owner's `add`, params
+  filled in; never merged. Several get a line to ask on conflicts.
+- Composed text lives in memory only; state keeps names, commits, and digests.
+- A harness's own subagents and teammates get no workflow text, as with the skill line.
+- Fetches run in a method's connection thread or a page job, never a watched loop;
+  `agent_instructions` and `team_settings` read only what the worker holds.
+
+## Validation
+
+`cargo nextest run -p vendetta workflows team_choice relay plugins::install`,
+`python3 tests/workflows.py` (owned worker, a local repository: review, install, a live
+folder, stacking, settings, the owner's text and params, scope, reload, update, remove),
+`python3 tests/workflow_delivery.py` (fixture agents: roles, the preamble, team limits), and
+the extensions' tests (`tests/omp.test.ts`, `tests/opencode.test.ts`, the Mod's
+`bridge.test.mjs`).

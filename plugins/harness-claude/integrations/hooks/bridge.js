@@ -368,6 +368,52 @@ export async function projectFileError(api, path) {
   }
 }
 
+// The owner's workflows for this session's role and project, as the worker
+// composes them (the helper's `workflows`): read at most every WORKFLOWS_MS,
+// each read bounded by LINKS_MS; the last text stands while a read fails.
+const WORKFLOWS_MS = 30000;
+const MAX_WORKFLOWS_OUT = 1 << 20;
+export class Workflows {
+  constructor() { this.text = ''; this.read = -Infinity; this.pending = null; }
+
+  async current(api) {
+    let now;
+    try { now = await api.clock.now(); } catch { return this.text; }
+    if (now - this.read < WORKFLOWS_MS) return this.text;
+    this.pending ??= this.fetch(api, now).finally(() => { this.pending = null; });
+    return this.pending;
+  }
+
+  async fetch(api, now) {
+    let child;
+    let timer;
+    try {
+      child = api.process.spawn({ argv: [executable, 'workflows'] });
+      let out = '';
+      const read = (async () => {
+        for await (const chunk of child) {
+          if (chunk.stream !== 'stdout') continue;
+          out += chunk.text;
+          if (out.length > MAX_WORKFLOWS_OUT) return null;
+        }
+        return out;
+      })();
+      const late = new Promise(resolve => { timer = api.clock.after(LINKS_MS, () => resolve(null)); });
+      const answer = await Promise.race([read, late]);
+      if (typeof answer !== 'string') return this.text;
+      // Answered, even with a refusal: no new read before WORKFLOWS_MS.
+      this.read = now;
+      const text = JSON.parse(answer).text;
+      if (typeof text === 'string') this.text = text;
+    } catch { /* not a listed agent, or no worker: the last text stands */ }
+    finally {
+      timer?.cancel?.();
+      void child?.return?.().catch(() => {});
+    }
+    return this.text;
+  }
+}
+
 // What the agent is told of it, with the tool's result.
 export function projectFileNotice(path, error) {
   return `Vendetta: ${path} does not check: ${error}\n` +

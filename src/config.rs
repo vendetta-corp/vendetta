@@ -64,6 +64,8 @@ pub struct Config {
     pub updates: Updates,
     /// Where targets' Claude login comes from by default (`[claude] login`).
     pub claude: crate::claude_proxy::Settings,
+    /// Workflows (`[workflows.NAME]`): instructions and team settings.
+    pub workflows: std::collections::BTreeMap<String, crate::workflows::Configured>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
@@ -127,6 +129,7 @@ impl Default for Config {
             worker: Worker::default(),
             updates: Updates::default(),
             claude: crate::claude_proxy::Settings::default(),
+            workflows: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -203,6 +206,7 @@ impl Config {
         crate::people::sandboxes::validate(&config.sandboxes)?;
         crate::people::sandboxes::validate_tags("worker.tags", &config.worker.tags)?;
         crate::worker::coordinator::validate(&config.coordinator)?;
+        crate::workflows::validate(&config.workflows)?;
         Ok(config)
     }
 }

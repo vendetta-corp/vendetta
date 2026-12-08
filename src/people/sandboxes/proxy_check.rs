@@ -1,7 +1,8 @@
-//! The image check for the Claude proxy: a fresh image's Claude, with no
-//! network, asks a stand-in on a socket like the proxy's and must get its
-//! reply. It needs no runtime network and no credentials. A Claude version
-//! whose socket mode changed fails here, not in a sandbox.
+//! The image check for the Claude proxy: a fresh image's Claude, then its omp
+//! with Vendetta's extension, with no network, ask a stand-in on a socket like
+//! the proxy's and must get its reply. It needs no runtime network and no
+//! credentials. A Claude version whose socket mode changed, or an omp the
+//! extension no longer routes, fails here, not in a sandbox.
 
 use super::{ProxyMode, provisioner::Runtime};
 use anyhow::{Context, Result, ensure};
@@ -164,6 +165,33 @@ pub fn judge(mode: ProxyMode, seen: &[Seen], output: &str) -> Result<()> {
     Ok(())
 }
 
+/// Whether what the stand-in saw is omp on the shared login: its turn's
+/// request, with no credential but the extension's placeholder, and the reply
+/// printed.
+pub fn judge_omp(seen: &[Seen], output: &str) -> Result<()> {
+    let placeholder = crate::worker::proxies::OMP_PLACEHOLDER;
+    for request in seen {
+        if let Some(credential) = &request.authorization {
+            ensure!(
+                credential == &format!("Bearer {placeholder}") || credential == placeholder,
+                "omp sent a credential other than its placeholder on {} {}",
+                request.method,
+                request.path
+            );
+        }
+    }
+    ensure!(
+        seen.iter()
+            .any(|request| request.method == "POST" && request.path.starts_with("/v1/messages")),
+        "omp sent no /v1/messages request on the socket"
+    );
+    ensure!(
+        output.contains(REPLY),
+        "omp did not print the stand-in's reply"
+    );
+    Ok(())
+}
+
 /// The stand-in, listening in `scratch` (a private folder, removed after).
 pub struct Stand {
     seen: Arc<Mutex<Vec<Seen>>>,
@@ -230,6 +258,47 @@ impl Stand {
     }
 }
 
+impl Stand {
+    /// Runs image `tag`'s omp, its extension installed as a sandbox's start
+    /// installs it and launched as a sandbox's worker launches it
+    /// (`claude_login_environment`), against the stand-in in `scratch`.
+    pub fn check_omp(&self, runtime: &Runtime, tag: &str, scratch: &Path) -> Result<()> {
+        use super::provisioner::{VENDETTA, check_binds};
+        let socket = Path::new(crate::claude_proxy::LINK).join(crate::claude_proxy::SOCKET);
+        let environment = crate::worker::proxies::claude_login_environment("omp", &socket);
+        let script = format!(
+            "{VENDETTA} install omp >/dev/null && exec env {} omp --model {OMP_MODEL} -p ok",
+            environment.join(" ")
+        );
+        self.seen.lock().unwrap().clear();
+        let output = runtime.run_once(
+            tag,
+            "/bin/sh",
+            &["-c", &script],
+            check_binds(scratch),
+            Vec::new(),
+            false,
+            Duration::from_secs(120),
+        )?;
+        let seen = self.seen.lock().unwrap().clone();
+        let judged = judge_omp(&seen, &output.stdout);
+        ensure!(
+            output.success() || judged.is_ok(),
+            "omp exited with code {} in the check: {}",
+            output.code,
+            format!("{}{}", output.stdout, output.stderr)
+                .trim()
+                .chars()
+                .take(400)
+                .collect::<String>()
+        );
+        judged
+    }
+}
+
+/// The model omp's check asks for: one omp's bundled catalog has.
+const OMP_MODEL: &str = "anthropic/claude-haiku-4-5";
+
 /// A short private folder for the check's socket: Unix socket paths are
 /// short, and the state folder may be deep.
 pub fn scratch() -> std::path::PathBuf {
@@ -275,6 +344,28 @@ mod tests {
             seen("/v1/messages", Some("Bearer sk-ant-oat01-x")),
         ];
         assert!(judge(ProxyMode::Socket, &leaked, REPLY).is_err());
+    }
+
+    #[test]
+    fn omps_judge_wants_its_turn_and_only_its_placeholder() {
+        let placeholder = format!("Bearer {}", crate::worker::proxies::OMP_PLACEHOLDER);
+        let turn = Seen {
+            method: "POST".into(),
+            path: "/v1/messages?beta=true".into(),
+            authorization: Some(placeholder.clone()),
+        };
+        judge_omp(
+            &[seen("/v1/models", Some(&placeholder)), turn.clone()],
+            REPLY,
+        )
+        .unwrap();
+        assert!(judge_omp(std::slice::from_ref(&turn), "nothing").is_err());
+        assert!(judge_omp(&[seen("/v1/models", Some(&placeholder))], REPLY).is_err());
+        let leaked = Seen {
+            authorization: Some("Bearer sk-ant-oat01-own".into()),
+            ..turn
+        };
+        assert!(judge_omp(&[leaked], REPLY).is_err());
     }
 
     #[test]

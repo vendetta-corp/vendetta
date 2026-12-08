@@ -576,18 +576,33 @@ pub(crate) fn wire(choice: &Choice) -> vendetta_harness::wire::Choice {
     }
 }
 
-/// What an agent its manager creates runs with, each part on its own: what
-/// the create names, else the manager's team's for the provider, else
+/// What an agent its manager creates in `project` runs with, each part on
+/// its own: what the create names, else the manager's team's for the
+/// provider, else the workflows' that apply there, else
 /// `[harnesses.PROVIDER] team`'s.
-pub(crate) fn team_choice(provider: &str, chosen: Choice, manager: Option<&Choice>) -> Choice {
+pub(crate) fn team_choice(
+    provider: &str,
+    chosen: Choice,
+    manager: Option<&Choice>,
+    project: Option<&str>,
+) -> Choice {
     let team = settings()
         .harness(provider)
         .map(|harness| harness.team.clone())
         .unwrap_or_default();
     let manager = manager.cloned().unwrap_or_default();
+    let (model, effort) = project
+        .map(|project| {
+            let settings = crate::workflows::resolve::team_settings(project);
+            (
+                settings.models.get(provider).map(|o| o.value.clone()),
+                settings.efforts.get(provider).map(|o| o.value.clone()),
+            )
+        })
+        .unwrap_or_default();
     Choice {
-        model: chosen.model.or(manager.model).or(team.model),
-        effort: chosen.effort.or(manager.effort).or(team.effort),
+        model: chosen.model.or(manager.model).or(model).or(team.model),
+        effort: chosen.effort.or(manager.effort).or(effort).or(team.effort),
     }
 }
 
@@ -734,6 +749,48 @@ mod tests {
         ] {
             assert!(toml::from_str::<Settings>(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_team_choice_takes_the_workflows_of_its_project_under_the_managers() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(
+            folder.path().join("vendetta-workflow.toml"),
+            "vendetta_workflow = 1\nname = \"shop\"\n[team]\nfixture = { model = \"m1\", effort = \"high\" }\n",
+        )
+        .unwrap();
+        let workflows: std::collections::BTreeMap<String, crate::workflows::Configured> =
+            toml::from_str(&format!(
+                "[shop]\npath = \"{}\"\nprojects = [\"shop\"]\n",
+                folder.path().display()
+            ))
+            .unwrap();
+        crate::workflows::configure(&workflows);
+        let none = Choice::default();
+        let manager = Choice {
+            model: None,
+            effort: Some("low".into()),
+        };
+        // In its project, the workflow's, under the manager's own.
+        let chosen = team_choice("fixture", none.clone(), Some(&manager), Some("shop"));
+        assert_eq!(chosen.model.as_deref(), Some("m1"));
+        assert_eq!(chosen.effort.as_deref(), Some("low"));
+        // Elsewhere, none of it; the create's own wins over all.
+        assert_eq!(
+            team_choice("fixture", none.clone(), None, Some("other")),
+            none
+        );
+        let named = Choice {
+            model: Some("m2".into()),
+            effort: None,
+        };
+        assert_eq!(
+            team_choice("fixture", named, None, Some("shop"))
+                .model
+                .as_deref(),
+            Some("m2")
+        );
+        crate::workflows::configure(&Default::default());
     }
 
     fn cwd() -> &'static Path {

@@ -102,7 +102,7 @@ static REMIND_AFTER_MS: AtomicI64 = AtomicI64::new(DEFAULT_REMIND_MS);
 
 /// `remind_after` in milliseconds, 0 when off: days, hours, and minutes as
 /// auto-delete's durations, or whole seconds (`30s`).
-fn remind_after_ms(text: &str) -> anyhow::Result<i64> {
+pub(crate) fn remind_after_ms(text: &str) -> anyhow::Result<i64> {
     let text = text.trim();
     if text == "off" || text == "0" {
         return Ok(0);
@@ -176,7 +176,10 @@ fn arm(manager: &str, events: &[Event<()>], now_ms: i64) {
         let excess = waiting.len().saturating_sub(REMINDERS_MAX);
         waiting.drain(..excess);
     }
-    let after = REMIND_AFTER_MS.load(Ordering::Relaxed);
+    let after = events.first().map_or_else(
+        || REMIND_AFTER_MS.load(Ordering::Relaxed),
+        |event| remind_ms(&event.project),
+    );
     if after <= 0 {
         return;
     }
@@ -234,15 +237,24 @@ fn waiting(manager: &str, idle: &HashSet<String>, shown: &[Event<()>]) -> Vec<Ev
         .collect()
 }
 
+/// How long after a team update its member's news reminds the manager in
+/// `project`: its workflows' `remind_after`, else `[teams]`'s; 0 when off.
+fn remind_ms(project: &str) -> i64 {
+    crate::workflows::resolve::team_settings(project)
+        .remind_after
+        .and_then(|origin| remind_after_ms(&origin.value).ok())
+        .unwrap_or_else(|| REMIND_AFTER_MS.load(Ordering::Relaxed))
+}
+
 /// The reminders due by `now_ms`, by manager, taken: each is sent once.
-/// None while reminders are off, which drops those waiting.
+/// None while reminders are off for its project, which drops those waiting.
 fn take_due(now_ms: i64) -> Vec<(String, Vec<Event<()>>)> {
-    let off = REMIND_AFTER_MS.load(Ordering::Relaxed) <= 0;
     reminders(|list| {
-        if off {
-            list.clear();
-            return Vec::new();
-        }
+        let mut on: HashMap<String, bool> = HashMap::new();
+        list.retain(|reminder| {
+            *on.entry(reminder.event.project.clone())
+                .or_insert_with(|| remind_ms(&reminder.event.project) > 0)
+        });
         let (due, waiting): (Vec<Reminder>, Vec<Reminder>) = std::mem::take(list)
             .into_iter()
             .partition(|reminder| reminder.due_ms <= now_ms);

@@ -71,6 +71,9 @@ pub struct Capabilities {
     pub talks: bool,
     /// Runs as the Master (`master_command`).
     pub master: bool,
+    /// Its extension or Mod puts the owner's workflows in each root
+    /// session's system prompt.
+    pub system_instructions: bool,
 }
 
 /// The arguments and environment that start an agent without approval prompts.
@@ -111,6 +114,7 @@ impl Capabilities {
             completes: has(Capability::Completes),
             talks: has(Capability::Talks),
             master: has(Capability::Master),
+            system_instructions: has(Capability::SystemInstructions),
         }
     }
 }
