@@ -1,0 +1,3 @@
+#!/bin/sh
+# Refuses a merge commit that would publish private text or a secret.
+exec python3 "$(dirname "$0")/../scripts/scrub/check.py" staged

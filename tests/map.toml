@@ -892,6 +892,10 @@ run = "python3 tests/dev_hooks.py"
 paths = ["scripts/dev-hooks/**", ".githooks/**", "tests/dev_hooks.py"]
 
 [[test]]
+run = "python3 tests/scrub_hooks.py"
+paths = ["scripts/scrub/**", ".githooks/**", ".gitleaks.toml", "tests/scrub_hooks.py"]
+
+[[test]]
 run = "python3 tests/claude_dev_hooks.py"
 paths = [".claude/settings.json", "scripts/dev-hooks/**", "plugins/harness-claude/integrations/hooks/register.js", "crates/harness/src/served/transcripts.rs", "plugins/harness-claude/src/lib.rs", "tests/claude_dev_hooks.py"]
 before = ["itest"]

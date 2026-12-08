@@ -1,0 +1,3 @@
+#!/bin/sh
+# Refuses a commit message that would publish private text.
+exec python3 "$(dirname "$0")/../scripts/scrub/check.py" message "$1"
