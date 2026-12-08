@@ -25,7 +25,8 @@ These rules are the owner's: change them only when asked, and add new ones here,
   has its own socket in a private folder, served into that sandbox alone by its link
   (`src/people/sandboxes/sockets.rs`, at `/run/vendetta-link/claude`), accepting only
   this account (`SO_PEERCRED`), connections limited per target and per person, and forwards only the allow
-  list (`/v1/messages`, `count_tokens`, `/v1/models`, `policy_limits`). Only Claude
+  list (`/v1/messages`, `count_tokens`, `/v1/models`, `policy_limits`, and, for omp's usage
+  meter (owner, #310), `GET /api/oauth/usage`, read-only). Only Claude
   refreshes the login (`claude auth status`, once per expiry). One exception, the owner's in #39 ("the coordinator leases refresh to one
   sandbox, which pushes the new sealed token back; the others pick it up"): only once the
   owner has synced the `claude` credential (`vendetta secret sync add claude`, off by

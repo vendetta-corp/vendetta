@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { boundedQuestion, boundedTodos, createInteractiveBridge, logicalProject, preflightRejection, processIdentity, rejection, type CommandInspection, type Identity, type InteractiveBridge, type Question, type Request, type Subagent, type TodoInspection, type TodoSnapshot } from "./.vendetta/interactive";
-import type { AskToolDetails, AskToolInput, ExtensionAPI, ExtensionContext, QuestionResult, ToolDefinition } from "@oh-my-pi/pi-coding-agent";
+import type { AskToolDetails, AskToolInput, ExtensionAPI, ExtensionContext, ProviderConfig, QuestionResult, ToolDefinition } from "@oh-my-pi/pi-coding-agent";
 
 type AskResult = { content: Array<{ type: "text"; text: string }>; details: AskToolDetails };
 
@@ -184,7 +184,49 @@ export function claudeFetch(original: typeof fetch, socket: string): typeof fetc
   return Object.assign(routed, original);
 }
 
-export function sharedClaudeLogin(pi: Pick<ExtensionAPI, "registerProvider">, env = process.env, target: { fetch: typeof fetch } = globalThis) {
+// omp's usage meter on the shared login. omp polls with its own stored login and
+// a fetch taken before extensions load, so it would read that account at
+// api.anthropic.com. This runs omp's own Claude usage reader with the placeholder
+// and a fetch that lets out `GET /api/oauth/usage` alone, on the socket, where
+// the proxy adds the login; anything else it asks (profile, saved resets, the
+// canonical host) is refused here, so the meter shows the shared login's usage.
+export const claudeUsagePath = "/api/oauth/usage";
+type Usage = NonNullable<ProviderConfig["usage"]>;
+const builtinClaudeUsage = async (): Promise<Usage | undefined> =>
+  (await import("@oh-my-pi/pi-ai") as { claudeUsageProvider?: Usage }).claudeUsageProvider;
+
+export function claudeUsageFetch(routed: typeof fetch): typeof fetch {
+  return ((input: string | URL | Request, init?: RequestInit) => {
+    const href = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+    if (method !== "GET" || href !== `${claudeOrigin}${claudeUsagePath}`) {
+      return Promise.resolve(new Response('{"type":"error","error":{"type":"permission_error"}}',
+        { status: 403, headers: { "content-type": "application/json" } }));
+    }
+    return routed(input, init);
+  }) as typeof fetch;
+}
+
+export function claudeUsage(routed: typeof fetch, builtin = builtinClaudeUsage): Usage {
+  const loaded = builtin().catch(() => undefined);
+  let reader: Usage | undefined;
+  void loaded.then(value => { reader = value; });
+  return {
+    id: "anthropic",
+    supports: params => params.provider === "anthropic",
+    async fetchUsage(params, ctx) {
+      const own = await loaded;
+      if (!own || params.provider !== "anthropic") return null;
+      return own.fetchUsage(
+        { ...params, baseUrl: claudeOrigin, credential: { type: "oauth", accessToken: claudePlaceholder } },
+        { ...ctx, fetch: claudeUsageFetch(routed) },
+      );
+    },
+    parseRateLimitHeaders: (headers, now, context) => reader?.parseRateLimitHeaders?.(headers, now, context) ?? null,
+  };
+}
+
+export function sharedClaudeLogin(pi: Pick<ExtensionAPI, "registerProvider">, env = process.env, target: { fetch: typeof fetch } = globalThis, builtin = builtinClaudeUsage) {
   const socket = env[claudeSocketVariable];
   if (!socket) return;
   const holder = target as typeof target & { [claudeKey]?: true };
@@ -192,7 +234,8 @@ export function sharedClaudeLogin(pi: Pick<ExtensionAPI, "registerProvider">, en
     target.fetch = claudeFetch(target.fetch, socket);
     holder[claudeKey] = true;
   }
-  pi.registerProvider("anthropic", { apiKey: claudePlaceholder });
+  const routed = ((input: string | URL | Request, init?: RequestInit) => target.fetch(input, init)) as typeof fetch;
+  pi.registerProvider("anthropic", { apiKey: claudePlaceholder, usage: claudeUsage(routed, builtin) });
 }
 
 export default function vendetta(pi: ExtensionAPI) {
