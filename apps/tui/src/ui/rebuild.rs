@@ -171,6 +171,8 @@ impl App {
             .into_iter()
             .map(|at| self.history_rows[at])
             .collect();
+        let unmuted = muted.iter().filter(|muted| !**muted).count();
+        self.history_muted_from = (unmuted > 0 && unmuted < muted.len()).then_some(unmuted);
         self.history_selected =
             crate::select::within(self.history_selected, self.history_rows.len());
     }

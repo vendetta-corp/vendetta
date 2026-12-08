@@ -920,6 +920,9 @@ struct App {
     history_offset: usize,
     history_height: usize,
     history_area: Rect,
+    /// Where the muted agents start in `history_rows`, below a Muted line; none
+    /// unless both groups have rows.
+    history_muted_from: Option<usize>,
     focus: Focus,
     rows: Vec<Row>,
     selected: usize,
@@ -1353,6 +1356,7 @@ impl App {
             history_offset: 0,
             history_height: 20,
             history_area: Rect::default(),
+            history_muted_from: None,
             focus: if config.history.enabled && config.layout.has(Panel::History) {
                 config.focus
             } else {
