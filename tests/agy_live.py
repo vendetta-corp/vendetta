@@ -17,6 +17,7 @@ ones), its hooks running the build's `vendetta-harness-agy`. Then:
 - a reply naming a `vendetta://` link that opens nothing goes back once, and
   only the fixed reply is read;
 - an interrupt (Ctrl+C) leaves it idle, `Interrupted`, though agy runs no hook.
+- its permission prompt, which no hook tells of either, reads as input.
 
 Needs `agy` signed in; it uses the account's quota on its cheapest model.
 Its conversation is deleted from agy at the end.
@@ -193,6 +194,9 @@ with tempfile.TemporaryDirectory(prefix='vt-agy-', dir='/tmp') as temporary:
             receipt = send(f'Run exactly this shell command and nothing else: touch {made}')
             assert receipt.get('submitted') is True, receipt
             wait_for(lambda: 'Requesting permission' in screen(), lambda: f'No permission prompt:\n{screen()}')
+            # No hook tells of it: the worker reads it off the pane.
+            wait_for(lambda: (agent() or {}).get('detail') == 'Permission needed' and state() == 'input',
+                     lambda: f'Not read as a permission prompt: {agent()}', timeout=20)
             refused = send('SENT OVER THE PROMPT')
             assert refused.get('reason') == 'terminal_prompt', refused
             shown = wait_for(dialog, lambda: f'No dialog read:\n{screen()}')
@@ -201,7 +205,7 @@ with tempfile.TemporaryDirectory(prefix='vt-agy-', dir='/tmp') as temporary:
             assert answer(shown, yes).get('answered') is True, screen()
             wait_for(made.exists, lambda: f'The command did not run:\n{screen()}')
             wait_for(lambda: state() != 'running', lambda: f'The turn did not end:\n{screen()}')
-            print('PASS a permission prompt is answered from the dialog, and its command runs')
+            print('PASS a permission prompt reads as input off the pane, is answered from the dialog, and its command runs')
 
             before = len(replies())
             said = turn('Reply with exactly this line: see vendetta://conversation/agy-live-no-such-agent')
@@ -222,7 +226,7 @@ with tempfile.TemporaryDirectory(prefix='vt-agy-', dir='/tmp') as temporary:
             assert interrupted.get('interrupt_sent') is True, interrupted
             wait_for(lambda: state() == 'idle', lambda: f'Not idle after the interrupt: {agent()}\n{screen()}', timeout=20)
             assert 'Interrupted' in (agent().get('detail') or ''), agent()
-            print('PASS an interrupt leaves it idle, read off its transcript')
+            print('PASS an interrupt leaves it idle, read off its transcript or screen')
             control.close()
     finally:
         subprocess.run(['tmux', '-L', SERVER, 'kill-server'], env=ENV, capture_output=True, timeout=5)
