@@ -104,3 +104,27 @@ fn a_rewrite_runs_print_mode_with_nothing_of_the_users() {
     );
     assert_eq!(command.stdin.as_deref(), Some("Rewrite this"));
 }
+
+#[test]
+fn the_extension_goes_where_omp_loads_it() {
+    let home = Some("/home/a".into());
+    assert_eq!(
+        agent_dir(None, home.clone()).unwrap(),
+        PathBuf::from("/home/a/.omp/agent")
+    );
+    assert_eq!(
+        agent_dir(Some("".into()), home.clone()).unwrap(),
+        PathBuf::from("/home/a/.omp/agent")
+    );
+    // A sandbox keeps omp's folder in its state volume.
+    assert_eq!(
+        agent_dir(Some("/home/agent/.local/state/omp/agent".into()), home).unwrap(),
+        PathBuf::from("/home/agent/.local/state/omp/agent")
+    );
+    assert!(agent_dir(None, None).is_err());
+}
+
+#[test]
+fn it_runs_in_sandboxes() {
+    assert!(Omp.declaration().has(Capability::Sandboxes));
+}

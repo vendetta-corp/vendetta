@@ -84,7 +84,8 @@ The harness starts it with its own launcher, given `arguments`:
   conversation in its folder, preferring ones bound to messaging, never deleted ones.
   `--resume ID` picks a conversation, `--prompt-file PATH` another prompt; other
   arguments go to `claude`.
-- **omp.** It runs an isolated `vendetta-master` omp profile in YOLO mode. Model logins
+- **omp.** It runs an isolated `vendetta-master` omp profile in YOLO mode, with the same
+  `master-prompt.md` appended to its system prompt (`--prompt-file PATH` for another). Model logins
   come from the auth broker: on Linux, install `integrations/vendetta-auth-broker.service`
   as a systemd user unit, which the launcher starts; on macOS, `install.sh` places
   `dev.vendetta.auth-broker`, which the launcher enables. Point the profile's
