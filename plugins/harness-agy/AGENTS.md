@@ -1,0 +1,55 @@
+# Antigravity harness
+
+Rules for `plugins/harness-agy`: the Antigravity CLI (`agy`).
+
+## Files
+
+- `src/lib.rs`: agy as a harness: its declaration (launched, transcripts, quota, titles, live
+  model and effort, workflows through its hooks), how its processes are told apart (`agy`, its
+  subcommands excluded), resume (`--conversation ID`), `--model`/`--effort`, the unattended
+  `--dangerously-skip-permissions`, and its transcript records
+  (`~/.gemini/antigravity-cli/brain/ID/.system_generated/logs/transcript_full.jsonl`: `USER_INPUT`,
+  `PLANNER_RESPONSE`, `SYSTEM_MESSAGE`). `src/main.rs` runs `hook` itself, else `run`.
+- `src/hook.rs`: what each hook event records of the root conversation's status and what it
+  prints back to agy. `src/install.rs`: the plugin `install` writes,
+  `~/.gemini/config/plugins/vendetta/{plugin.json,hooks.json}`, and the trust a launch gives its
+  folder and git root in agy's `settings.json` (`trustedWorkspaces`).
+- `src/index.rs`: agy's conversation index (`antigravity-cli/cache/conversation_metadata.json`),
+  each conversation's workspace and title: its transcripts name neither.
+- `src/blocker.rs`: a picker over agy's `↑/↓ Navigate` footer, read off its screen: numbered
+  options (a question, a permission prompt) as a choice, any other as its text.
+- `src/usage.rs`, `src/cached.rs`, `src/commands.rs`: tokens from model responses, the quota
+  from `agy usage --json` and models from `agy models` (each run in the background, at most
+  every 5 and 10 minutes, 20 s each), and the built-ins a message may run.
+
+## Behavior to preserve
+
+These rules are the owner's: change them only when asked, and add new ones here, not to the root `AGENTS.md`.
+
+- A hook never fails agy: on any failure it prints nothing. PreToolUse prints nothing ever:
+  agy reads any JSON there without a `decision` as a refusal of the call.
+- A subagent's events (`conversationId` other than `rootConversationId`) record nothing and get
+  nothing. A status names agy's tool at most, never a prompt, answer, or argument.
+- A root conversation's start gets the owner's note (the `vendetta` skill line) and its
+  workflows (`agent_instructions`) as a system message; each turn's first model call gets them
+  again only when their digest changed, kept in the conversation's
+  `scratch/.vendetta-workflows`.
+- A turn's Stop with work still running (`fullyIdle` false) reads running; agy wakes the agent
+  when that work ends and stops again.
+- A final reply whose `vendetta://` links open nothing goes back once (`executionNum` 0;
+  `continuationActive` stays false across agy's blocks); agy writes the block as a
+  `SYSTEM_MESSAGE` that the reader skips the final for.
+- Questions (`ask_question`) and permission prompts are answered from the apps off the screen
+  (`blocker`), the owner alone, by the option's digit: `question_pending` stays false so the
+  worker reads the dialog. agy has no event for its permission prompt, so it declares
+  `screen_prompts`: a running agent quiet for a second has its tmux pane read, at most once a
+  second (`src/agents/screen_prompts.rs`), and reads as input, "Permission needed", while a
+  numbered picker shows.
+- A `vendetta.toml` a write tool wrote is checked (`check_project_file`, 3 s); its error
+  replaces the tool's result (agy gives hooks no result to add to).
+
+## Validation
+
+`cargo nextest run -p vendetta-harness-agy`: conformance, the hook mapping and answers, the
+plugin and trust writes, transcripts, the screen reader, usage. Live, with the real `agy`:
+`python3 tests/agy_live.py` (hooks laid out in its own workspace's `.agents/`, an owned worker).

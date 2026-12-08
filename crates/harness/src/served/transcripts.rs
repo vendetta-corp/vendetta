@@ -158,14 +158,18 @@ pub(crate) fn read_final(provider: &Kit, reference: &FinalReference) -> Result<S
                 "Final record changed"
             );
             let (content, text_type) = provider.final_text_blocks(&value);
-            let text_bytes: usize = content
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|block| block["type"] == text_type)
-                .filter_map(|block| block["text"].as_str())
-                .map(str::len)
-                .sum();
+            // A harness whose final is plain text says so by its blocks' field.
+            let text_bytes: usize = match content {
+                Value::String(text) => text.len(),
+                content => content
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|block| block["type"] == text_type)
+                    .filter_map(|block| block["text"].as_str())
+                    .map(str::len)
+                    .sum(),
+            };
             ensure!(
                 text_bytes > 0 && text_bytes <= MAX_FINAL_TEXT_BYTES,
                 "Full final text exceeds the speech reference limit or is empty"
@@ -499,6 +503,10 @@ fn history_response(provider: &Kit, value: &Value) -> Option<String> {
 fn history_prompt(provider: &Kit, value: &Value) -> Option<String> {
     if !provider.is_logged_prompt(value) {
         return None;
+    }
+    if let Some(text) = provider.history_text(value) {
+        let text = text.trim();
+        return (!text.is_empty()).then(|| text.to_owned());
     }
     let content = provider.reminder_content(value)?;
     let text = match content {
@@ -1402,15 +1410,20 @@ fn sent_back_maybe(provider: &Kit, value: &Value) -> bool {
     provider.checks_links()
         && provider.is_final_record(value)
         && (provider.marks_turn_end()
-            || value["message"]["content"]
-                .to_string()
-                .to_ascii_lowercase()
-                .contains("vendetta://"))
+            || [&value["message"]["content"], &value["content"]]
+                .iter()
+                .any(|content| {
+                    content
+                        .to_string()
+                        .to_ascii_lowercase()
+                        .contains("vendetta://")
+                }))
 }
 
 fn links_waited_out(value: &Value) -> bool {
     value["timestamp"]
         .as_str()
+        .or_else(|| value["created_at"].as_str())
         .and_then(|stamp| chrono::DateTime::parse_from_rfc3339(stamp).ok())
         .is_none_or(|stamp| {
             chrono::Utc::now().timestamp_millis() - stamp.timestamp_millis() >= LINKS_WAIT_MS

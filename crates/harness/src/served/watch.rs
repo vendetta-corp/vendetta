@@ -41,7 +41,7 @@ struct Reader {
 impl Reader {
     /// Takes in what was appended since the last read; from the tail of
     /// the file when it is new to this reader or was replaced shorter.
-    fn read(&mut self, path: &Path) -> std::io::Result<()> {
+    fn read(&mut self, kit: &Kit, path: &Path) -> std::io::Result<()> {
         let mut file = File::open(path)?;
         let len = file.metadata()?.len();
         if self.offset == 0 || len < self.offset {
@@ -52,6 +52,9 @@ impl Reader {
             BufReader::new((&mut file).take(TAIL_BYTES)).read_until(b'\n', &mut header)?;
             if let Ok(value) = serde_json::from_slice::<Value>(&header) {
                 self.header = self.records.header(&value);
+            }
+            if self.header.is_none() {
+                self.header = kit.transcript_session(path).map(|id| (id, true));
             }
             self.partial.clear();
             self.offset = len.saturating_sub(TAIL_BYTES);
@@ -138,6 +141,23 @@ pub(super) fn watch(kit: &Kit, watching: &Arc<Mutex<Watching>>, agents: &[Watche
     let mut state = watching
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    // Each open file as the transcript it stands for, once per agent.
+    let mut transcripts: Vec<Watched> = Vec::new();
+    for agent in agents {
+        let Some(path) = kit.open_transcript(&agent.path) else {
+            continue;
+        };
+        if !transcripts
+            .iter()
+            .any(|known| known.pid == agent.pid && known.path == path)
+        {
+            transcripts.push(Watched {
+                path,
+                ..agent.clone()
+            });
+        }
+    }
+    let agents = &transcripts;
     state.readers.retain(|(pid, path), _| {
         agents
             .iter()
@@ -159,7 +179,7 @@ pub(super) fn watch(kit: &Kit, watching: &Arc<Mutex<Watching>>, agents: &[Watche
             records,
             written: None,
         };
-        if reader.read(&agent.path).is_ok() {
+        if reader.read(kit, &agent.path).is_ok() {
             reader.write(kit, &directory);
         }
         state.readers.insert(key, reader);
@@ -185,7 +205,7 @@ fn follow(kit: &Kit, watching: &Mutex<Watching>) {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             for ((_, path), reader) in &mut state.readers {
-                if reader.read(path).is_ok() {
+                if reader.read(kit, path).is_ok() {
                     reader.write(kit, &directory);
                 }
             }
