@@ -65,6 +65,7 @@ impl Plugin for Omp {
                 QuestionNotes,
                 ChangesModelLive,
                 SessionProfiles,
+                Sandboxes,
                 Completes,
                 Master,
                 DefersBaseline,
@@ -308,11 +309,15 @@ impl Plugin for Omp {
         )
     }
 
-    /// The extension in `~/.omp/agent/extensions`, beside the interactive
-    /// helper it loads.
+    /// The extension in omp's agent folder's `extensions`, beside the
+    /// interactive helper it loads: `PI_CODING_AGENT_DIR`'s (a sandbox's), else
+    /// `~/.omp/agent`.
     fn extension(&self) -> Result<Option<Extension>> {
-        let dir = PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?)
-            .join(".omp/agent/extensions");
+        let dir = agent_dir(
+            std::env::var_os("PI_CODING_AGENT_DIR"),
+            std::env::var_os("HOME"),
+        )?
+        .join("extensions");
         Ok(Some(Extension {
             files: vec![
                 vendetta_harness::install::interactive_helper(&dir),
@@ -324,6 +329,18 @@ impl Plugin for Omp {
             ],
             next: "Restart omp and resume your conversation to load the extension.",
         }))
+    }
+}
+
+/// omp's agent folder, where it loads extensions from: `PI_CODING_AGENT_DIR`
+/// when set, else `~/.omp/agent`.
+fn agent_dir(
+    configured: Option<std::ffi::OsString>,
+    home: Option<std::ffi::OsString>,
+) -> Result<PathBuf> {
+    match configured.filter(|dir| !dir.is_empty()) {
+        Some(dir) => Ok(PathBuf::from(dir)),
+        None => Ok(PathBuf::from(home.context("HOME is not set")?).join(".omp/agent")),
     }
 }
 
