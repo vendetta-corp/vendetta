@@ -4,8 +4,8 @@ on owned state and an absent tmux socket.
 
 Run after the integration build: python3 tests/tmux_schedule_control.py --binary PATH.
 No user agents, provider launches, model requests, or live schedules are used.
-The only dispatch targets a conversation of a harness no plugin serves (`absent`), so
-nothing can launch it.
+The only dispatch targets a conversation of the SDK's harness-echo, which launches
+nothing.
 """
 import argparse
 import fcntl
@@ -54,6 +54,13 @@ def main():
                           ('XDG_CONFIG_HOME', 'config'), ('XDG_CACHE_HOME', 'cache')]:
             (root / name).mkdir()
             env[key] = str(root / name)
+        # A harness that starts no agents: the SDK's example, which declares no launch.
+        echo = tmux_control.BINARY.parent / 'examples/harness-echo'
+        assert echo.is_file(), 'Build it: cargo build --profile itest -p vendetta-harness --example harness-echo'
+        (root / 'config/vendetta').mkdir(parents=True)
+        (root / 'config/vendetta/config.toml').write_text(
+            f'[plugins.harness-echo]\ncommand = {json.dumps([str(echo), "echo", "vendetta-echo-agent", str(root / "echo.log")])}\n'
+            'harness = true\n')
         cli = [str(tmux_control.BINARY), '--socket', socket, 'schedule']
         state_dir = root / 'state/vendetta/schedules'
         state_file = state_dir / 'state.json'
@@ -112,7 +119,7 @@ def main():
             assert call('scheduler_status')['running'] is False
             assert call('stop_scheduler') == {'running': False}
 
-            config = dict(id='owned-job', cron='0 0 29 2 *', provider='absent',
+            config = dict(id='owned-job', cron='0 0 29 2 *', provider='echo',
                           session_id='owned-absent-conversation', cwd=str(project),
                           tmux_session='owned-placement', prompt='Never delivered: owned fixture')
             created = call('create_schedule', config)
@@ -267,7 +274,7 @@ def main():
             call('delete_schedule', {'id': fresh['id']})
 
             # One-time dates share CLI and worker validation, normalized absolute time,
-            # and durable no-replay history. The absent harness's target is never launched.
+            # and durable no-replay history. The harness-echo target is never launched.
             future = (datetime.now(timezone.utc) + timedelta(days=1)).replace(microsecond=0)
             once = {key: value for key, value in config.items() if key != 'cron'}
             once.update(id='owned-once', at=future.astimezone(
