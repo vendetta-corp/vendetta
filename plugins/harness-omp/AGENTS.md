@@ -68,10 +68,6 @@ These rules are the owner's: change them only when asked, and add new ones here,
   Prompts wait while it is open.
 - A refused login (401, expired or revoked token, `/login`; never a usage limit) at a turn's
   end is `auth_failed` while omp sits idle, until its next turn starts.
-- A deployed extension (its file's digest changed) reloads itself with a self-sent
-  `/restart` (`vendetta agent send --require-idle`), only while the root is idle with an empty
-  editor, nothing open or queued and no background job: same process and pane, session kept.
-  Asked once per digest, and only once the send was taken.
 - A model or effort change goes natively (`choice`: `ctx.models.resolve`, `setModel`,
   `setThinkingLevel`), even mid-turn and outside tmux; refused while a question or approval is open.
 - A name given at launch is `--vendetta-name=NAME`, one token, which the extension registers

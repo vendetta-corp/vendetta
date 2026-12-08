@@ -3,8 +3,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync, unlinkSync } from "
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { execFileSync, spawn } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
-import { fileURLToPath } from "node:url";
+import { randomBytes } from "node:crypto";
 import { boundedApproval, boundedQuestion, boundedTodos, createInteractiveBridge, logicalProject, preflightRejection, processIdentity, rejection, type Approval, type CommandInspection, type Identity, type InteractiveBridge, type Question, type Request, type Subagent, type TodoInspection, type TodoSnapshot } from "./.vendetta/interactive";
 import type { AskToolDetails, AskToolInput, ExtensionAPI, ExtensionApprovalAnswer, ExtensionApprovalPrompt, ExtensionContext, ExtensionUIContext, ExtensionUIDialogOptions, ProviderConfig, QuestionResult, ToolDefinition } from "@oh-my-pi/pi-coding-agent";
 
@@ -210,47 +209,8 @@ export function planChoice(review: PlanReview, request: Request): { choice: stri
   return { choice: option.id };
 }
 
-// A deploy rewrites this file while omp keeps running the one it loaded; Claude
-// reloads its Mod in place. omp's `/restart` execs omp again in the same
-// process (same PID and start, same pane) resuming the session, so once this
-// file changed and the session is idle with nothing typed, nothing open, and
-// no job running, it asks Vendetta to type `/restart` in its pane, once per
-// new version.
 // omp's thinking levels, as plugins/harness-omp/src/lib.rs EFFORTS.
 const EFFORTS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
-
-export const RELOAD_CHECK_MS = Number(process.env.VENDETTA_TEST_OMP_RELOAD_MS) || 15000;
-export function conversationKey(session: string): string {
-  return "vendetta:conversation:v1/" + ["omp", session].map(part => `${Buffer.byteLength(part)}:${part}`).join("/");
-}
-export function sourceDigest(path: string): string {
-  try { return createHash("sha256").update(readFileSync(path)).digest("hex"); } catch { return ""; }
-}
-export function reloader(options: {
-  path: string;
-  ready: () => string | null;
-  send?: (argv: string[]) => Promise<unknown>;
-}) {
-  const loaded = sourceDigest(options.path);
-  let asked = loaded;
-  let sending = false;
-  const send = options.send ?? (argv => vendettaJson(argv));
-  return async function check(): Promise<boolean> {
-    if (!loaded || sending) return false;
-    const current = sourceDigest(options.path);
-    if (!current || current === asked) return false;
-    const session = options.ready();
-    if (!session) return false;
-    sending = true;
-    try {
-      // Refused or unanswered: asked again at the next check.
-      const sent = await send(["vendetta", "agent", "send", "--require-idle", conversationKey(session), "/restart"]);
-      if ((sent as { submitted?: unknown } | null)?.submitted !== true) return false;
-      asked = current;
-      return true;
-    } finally { sending = false; }
-  };
-}
 
 // What the agent is told of a final reply's links that open nothing; begins
 // as LINKS_NOTICE does in crates/harness/src/native.rs, and as the Claude Mod's.
@@ -932,19 +892,6 @@ export default function vendetta(pi: ExtensionAPI) {
       .slice(0, 64).map(job => ({ id: job.id.slice(0, 128),
         kind: job.type === "task" ? "subagent" as const : job.type === "bash" || job.type === "eval" ? "shell" as const : "task" as const }));
   }
-  // Reload onto a deployed extension, as Claude reloads its Mod.
-  let selfPath = "";
-  try { selfPath = fileURLToPath(import.meta.url); } catch { /* Not a file: never reloads. */ }
-  const reload = selfPath ? reloader({ path: selfPath, ready: () => {
-    if (!context || !session || active || !context.isIdle() || asks || pending || questions.size || approvals.size
-      || review || imageReserved || background().length) return null;
-    try { if (context.hasPendingMessages()) return null; } catch { return null; }
-    let typed: string | undefined;
-    try { typed = context.hasUI ? context.ui?.getEditorText?.() : undefined; } catch { typed = undefined; }
-    return typed === "" ? session : null;
-  } }) : undefined;
-  const reloadTimer = reload ? setInterval(() => { void reload().catch(() => {}); }, RELOAD_CHECK_MS) : undefined;
-  reloadTimer?.unref?.();
 
   // While jobs run, their ends are published: one may end without waking the session.
   let backgroundKey = "[]";
@@ -1143,7 +1090,6 @@ export default function vendetta(pi: ExtensionAPI) {
     const approving = approveHost[approveKey];
     if (approving?.claim === claimApproval) { approving.claim = undefined; approving.release = undefined; }
     if (backgroundTimer) { clearInterval(backgroundTimer); backgroundTimer = undefined; }
-    if (reloadTimer) clearInterval(reloadTimer);
     try { unlinkSync(destination); } catch { /* Already removed. */ }
     session = "";
     delete host[ownerKey];
