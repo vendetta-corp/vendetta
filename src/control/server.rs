@@ -932,10 +932,15 @@ fn serve_connection(
                 // worker, or a changed status record as the watcher publishes
                 // its event, makes it stale. A connection that hears no events,
                 // such as a command run right after an agent reported, reads
-                // afresh.
+                // afresh. A supervised plugin hears events on a connection of
+                // its own, so its listings of history and idle status, asked
+                // after an event, read that scan too; its other calls scan as
+                // their own guards need.
                 method
-                    if subscription.is_some()
-                        && crate::control::methods::reads_recent_scan(method) =>
+                    if crate::control::methods::reads_recent_scan(method)
+                        && (subscription.is_some()
+                            || (peer.plugin().is_some()
+                                && matches!(method, "list_history" | "idle_agent_status"))) =>
                 {
                     control.read(|control| control.call(method, params))
                 }
