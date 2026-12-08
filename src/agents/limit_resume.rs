@@ -78,7 +78,11 @@ impl Waiting {
 
 /// Reads listings every `CHECK` while `[harnesses] resume_after_limit` is on,
 /// and prompts each agent due.
-pub(crate) fn start(tmux_socket: PathBuf) -> std::io::Result<()> {
+/// `scans`: the worker's, whose newest listing a check reuses.
+pub(crate) fn start(
+    tmux_socket: PathBuf,
+    scans: Option<crate::control::methods::SharedScan>,
+) -> std::io::Result<()> {
     std::thread::Builder::new()
         .name("limit-resume".into())
         .spawn(move || {
@@ -104,12 +108,20 @@ pub(crate) fn start(tmux_socket: PathBuf) -> std::io::Result<()> {
                 if control.is_none() {
                     control = crate::terminals::terminal::open(Some(tmux_socket.clone()))
                         .ok()
-                        .map(|host| crate::control::methods::Control::new(host).local_only());
+                        .map(|host| {
+                            let control = crate::control::methods::Control::new(host).local_only();
+                            match scans.clone() {
+                                Some(scans) => control.sharing_scans(scans),
+                                None => control,
+                            }
+                        });
                 }
                 let Some(control) = control.as_mut() else {
                     continue;
                 };
-                let Ok(listing) = control.call("list_agents", serde_json::json!({})) else {
+                let Ok(listing) =
+                    control.read(|control| control.call("list_agents", serde_json::json!({})))
+                else {
                     continue;
                 };
                 let agents = listing["agents"].as_array().cloned().unwrap_or_default();

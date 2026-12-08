@@ -591,9 +591,9 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
     // The owner's `[auto_delete]`, reread each pass: a pass deletes nothing while it is off.
     crate::agents::auto_delete::start(config.tmux_socket())?;
     // `[harnesses] resume_after_limit`, reread each check.
-    crate::agents::limit_resume::start(config.tmux_socket())?;
+    crate::agents::limit_resume::start(config.tmux_socket(), control.as_ref().map(Server::scans))?;
     // A refused login renewed since, and `[harnesses] restart_stale_when_idle`.
-    crate::agents::restarts::start(config.tmux_socket())?;
+    crate::agents::restarts::start(config.tmux_socket(), control.as_ref().map(Server::scans))?;
     // First messages and briefs the last worker held and never sent.
     crate::agents::held::recover();
     // Private folders `vendetta secret exec` left when killed.
