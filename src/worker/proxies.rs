@@ -159,8 +159,13 @@ pub fn remember(proxies: &Proxies) {
 /// What an agent this worker starts on its host runs with: `provider`'s
 /// Claude login from the coordinator's proxy, and git to its hosts
 /// through the coordinator's, by an include of this worker's `gitconfig`.
-/// Empty with no coordinator proxy. Sandboxes take theirs from the image.
+/// Empty with no coordinator proxy. Sandboxes take theirs from the image,
+/// but for omp's login (`sandbox_login_environment`).
 pub fn launch_environment(provider: &str) -> Vec<String> {
+    if crate::people::sandboxes::inside::inside() {
+        let proxy = std::env::var("VENDETTA_CLAUDE_PROXY").unwrap_or_default();
+        return sandbox_login_environment(provider, &proxy);
+    }
     let mut environment = Vec::new();
     // The skills and tools the owner picked for this worker's own agents.
     let plugin = crate::claude_proxy::host_tools_dir().join("shared/plugin");
@@ -191,6 +196,9 @@ pub fn launch_environment(provider: &str) -> Vec<String> {
 pub const OMP_CLAUDE_ORIGIN: &str = "http://claude.vendetta.invalid";
 /// The variable naming that socket to the extension.
 pub const OMP_CLAUDE_SOCKET: &str = "VENDETTA_ANTHROPIC_UNIX_SOCKET";
+/// The key the extension gives omp in the login's place (`claudePlaceholder`),
+/// which the proxy drops.
+pub const OMP_PLACEHOLDER: &str = "sk-ant-oat01-vendetta-placeholder";
 
 /// The variables that give `provider` the Claude login behind `socket`:
 /// Claude's socket mode with a placeholder token; for omp, its base URL and
@@ -216,6 +224,21 @@ pub fn claude_login_environment(provider: &str, socket: &Path) -> Vec<String> {
         environment.push(format!("{OMP_CLAUDE_SOCKET}={}", socket.display()));
     }
     environment
+}
+
+/// What `provider` starts with in a sandbox: Claude takes the admin's login
+/// from the image's variables, omp from these, the sandbox's own `claude.sock`
+/// that its link serves (`/run/vendetta-link/claude`), in token mode as well.
+/// A sandbox with a login of its own (`VENDETTA_CLAUDE_PROXY=own`) gives omp
+/// none: omp keeps its own.
+fn sandbox_login_environment(provider: &str, proxy: &str) -> Vec<String> {
+    if provider != "omp" || proxy == "own" {
+        return Vec::new();
+    }
+    claude_login_environment(
+        provider,
+        &Path::new(crate::claude_proxy::LINK).join(CLAUDE_SOCKET),
+    )
 }
 
 /// Where the agents this worker starts on its host take their Claude login.
@@ -688,6 +711,25 @@ mod tests {
             ]
         );
         assert!(claude_login_environment("codex", socket).is_empty());
+    }
+
+    #[test]
+    fn omp_in_a_sandbox_takes_its_claude_sock_unless_it_has_its_own_login() {
+        for proxy in ["", "socket", "token"] {
+            let omp = sandbox_login_environment("omp", proxy);
+            assert!(
+                omp.contains(
+                    &"VENDETTA_ANTHROPIC_UNIX_SOCKET=/run/vendetta-link/claude/claude.sock"
+                        .to_owned()
+                ),
+                "{omp:?}"
+            );
+            assert!(omp.contains(&format!("ANTHROPIC_BASE_URL={OMP_CLAUDE_ORIGIN}")));
+            assert!(!omp.iter().any(|variable| variable.contains("sk-ant")));
+        }
+        assert!(sandbox_login_environment("omp", "own").is_empty());
+        // Claude's come with the image.
+        assert!(sandbox_login_environment("claude", "socket").is_empty());
     }
 
     #[test]
