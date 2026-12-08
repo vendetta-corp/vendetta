@@ -6,7 +6,7 @@ import { createConnection } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import type { AskToolInput, ExtensionAPI, ExtensionContext, ToolDefinition } from "@oh-my-pi/pi-coding-agent";
 import { createInteractiveBridge, kernel, type Identity, type Question, type Request } from "../crates/harness/integrations/interactive";
-import extension, { claudeOrigin, claudePlaceholder, claudeUsagePath, sharedClaudeLogin } from "../plugins/harness-omp/integrations/omp";
+import extension, { claudeOrigin, claudePlaceholder, claudeUsageAccount, claudeUsagePath, sharedClaudeLogin } from "../plugins/harness-omp/integrations/omp";
 import { createServer } from "node:net";
 
 test.each([true, false])("omp tracks root lifecycle without child interference (hasUI=%s)", async (hasUI) => {
@@ -1105,7 +1105,7 @@ test("omp takes the shared Claude login only through the socket the worker names
           await ctx.fetch(`${params.baseUrl}${claudeUsagePath}`, { method: "POST" }),
         ];
         asked.push({ params, fetched });
-        return { provider: "anthropic", fetchedAt: 1, limits: [] };
+        return { provider: "anthropic", fetchedAt: 1, limits: [], metadata: { source: "own" } };
       },
       parseRateLimitHeaders: () => ({ provider: "anthropic", fetchedAt: 2, limits: [] }),
     });
@@ -1127,12 +1127,19 @@ test("omp takes the shared Claude login only through the socket the worker names
     // placeholder for whatever login omp holds, reaches the socket with
     // `GET /api/oauth/usage` alone; nothing else it asks leaves.
     const usage = (registered[0][1] as { usage: any }).usage;
-    expect(usage.supports({ provider: "anthropic", credential: { type: "oauth", accessToken: "own" } })).toBe(true);
+    // omp asks `supports` of each stored login's request, then refreshes an
+    // expiring one before fetching: the request it keeps holds the placeholder,
+    // with nothing to refresh, the same for every stored account.
+    const stored = { provider: "anthropic", credential: { type: "oauth", accessToken: "own", refreshToken: "own-refresh", expiresAt: 1, email: "own@example.com" } };
+    expect(usage.supports(stored)).toBe(true);
+    expect(stored).toEqual({ provider: "anthropic", baseUrl: claudeOrigin, credential: { type: "oauth", accessToken: claudePlaceholder } } as never);
+    expect(usage.supports({ provider: "openai", credential: { type: "oauth", accessToken: "other" } })).toBe(false);
     const report = await usage.fetchUsage(
       { provider: "anthropic", credential: { type: "oauth", accessToken: "own", email: "own@example.com" } },
       { fetch: () => { throw new Error("omp's own fetch is never used"); } },
     );
-    expect(report).toEqual({ provider: "anthropic", fetchedAt: 1, limits: [] });
+    // One account, however many logins omp holds, so omp merges their reports.
+    expect(report).toEqual({ provider: "anthropic", fetchedAt: 1, limits: [], metadata: { source: "own", accountId: claudeUsageAccount } });
     expect(asked[0].params.baseUrl).toBe(claudeOrigin);
     expect(asked[0].params.credential).toEqual({ type: "oauth", accessToken: claudePlaceholder });
     expect(asked[0].fetched.map(r => r.status)).toEqual([200, 403, 403, 403]);
