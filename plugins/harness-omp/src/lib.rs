@@ -67,6 +67,7 @@ impl Plugin for Omp {
                 SessionProfiles,
                 Sandboxes,
                 Completes,
+                Talks,
                 Master,
                 DefersBaseline,
                 ReadsSinceStart,
@@ -236,6 +237,39 @@ impl Plugin for Omp {
             env: Vec::new(),
             stdin: Some(request.prompt.clone()),
         })
+    }
+    /// `vendetta-harness-omp talk`, beside this program: one omp in RPC mode
+    /// for the call, turns in and text out as JSON lines.
+    fn talk_command(
+        &self,
+        request: &vendetta_harness::wire::TalkRequest,
+    ) -> Result<vendetta_harness::wire::TalkCommand> {
+        let current = std::env::current_exe()?;
+        let current = current.to_string_lossy();
+        let program = Path::new(current.strip_suffix(" (deleted)").unwrap_or(&current))
+            .with_file_name("vendetta-harness-omp");
+        let mut argv = vec![
+            program.to_string_lossy().into_owned(),
+            "talk".to_owned(),
+            "--system-prompt".to_owned(),
+            request.system.clone(),
+        ];
+        if let Some(model) = &request.model {
+            argv.extend(["--model".into(), model.clone()]);
+        }
+        if let Some(effort) = &request.effort {
+            argv.extend(["--effort".into(), effort.clone()]);
+        }
+        let env = if request.program.is_empty() {
+            Vec::new()
+        } else {
+            vec![format!(
+                "{}={}",
+                vendetta_harness::install::PROGRAM_ENV,
+                serde_json::to_string(&request.program)?
+            )]
+        };
+        Ok(vendetta_harness::wire::TalkCommand { argv, env })
     }
     fn commands(
         &self,
