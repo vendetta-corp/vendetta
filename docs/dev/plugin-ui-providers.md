@@ -23,12 +23,19 @@ What a person connects, and what the admin shares with people, as [plugin UI](pl
 choices: [{label, style?, on?}]}`, a dialog asked before acting: `text`, `note` in small
 type, Cancel (`cancel`, default "Cancel"), and each choice, which runs its own `on`
 (`ui_call` with `choice`, and `item` for an action's); one without `on` closes it. `fields:
-[{id, label, placeholder?}]` (up to 4, ids lowercase words) are one-line text fields above
-the choices; `{id, label, kind: "toggle", value?}` is a switch instead, off unless `value`.
-A choice sends what was typed, and each switch's `"true"` or `"false"`, as `context.fields
-{ID: text}`, each at most 2,000 characters, which messaging checks (the Apps page's Add
-source, with its review switch). A
-`toggle_row`'s call shows busy, and the page's next patch shows what changed.
+[{id, label, placeholder?, value?}]` (up to 4, ids lowercase words) are one-line text fields
+above the choices, starting with `value` (one line, at most 2,000 characters);
+`{id, label, kind: "multiline", value?, placeholder?}` is a text area keeping newlines,
+`value` at most 16,384 characters; `{id, label, kind: "toggle", value?}` is a switch, off
+unless `value`. A choice sends what was typed, and each switch's `"true"` or `"false"`, as
+`context.fields {ID: text}`: one line of at most 2,000 characters, a multiline field's at most
+16,384 with its newlines and tabs. The worker checks prefills (a node's 16 KiB leaves out
+multiline ones) and both, by the kinds the ask declares, the rest of the context 4 KiB;
+messaging checks what a device sends the same way (the Apps page's Add source, with its
+review switch). An app that meets a field kind it does not know shows the ask's words and
+Cancel alone ("Update the app to answer this."), so no choice sends what it could not show;
+a new kind needs no version. A `toggle_row`'s call shows busy, and the page's next patch
+shows what changed.
 
 ## Who publishes what
 
