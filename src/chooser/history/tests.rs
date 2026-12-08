@@ -710,6 +710,21 @@ fn a_conversation_older_than_the_week_stays_resumable_while_its_transcript_is_ke
     fs::remove_file(&transcript).unwrap();
     assert!(conversation_from(dir.path(), &[], &[], &key, now).is_empty());
     assert!(!kept.exists());
+    // Inside the week a record resumes without a transcript check, as the
+    // history lists it.
+    let mut recent = entry();
+    recent.state = State::Idle;
+    recent.updated_ms = now;
+    recent.process_start = "98".into();
+    recent.session_id = "recent".into();
+    recent.session_file = transcript.to_string_lossy().into_owned();
+    recent.cwd = dir.path().to_string_lossy().into_owned();
+    let journal = dir.path().join("hook-codex-4294967295-98.json");
+    fs::write(&journal, serde_json::to_vec(&vec![&recent]).unwrap()).unwrap();
+    let key = crate::agents::lifecycle::conversation(&recent);
+    let listed = conversation_from(dir.path(), &[], &[], &key, now);
+    assert_eq!(listed.len(), 1);
+    assert!(listed[0].exited);
 }
 
 #[test]
