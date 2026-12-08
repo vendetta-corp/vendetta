@@ -125,7 +125,7 @@ unknown and it takes no remote input. Codex falls back to its rollout files.
 | omp | `vendetta install omp` | Restart omp and resume; `/reload` does not reload extensions. |
 | Claude Code 2.1.326+ | `vendetta install claude` | Restart Claude and resume; an idle session also reloads it by itself. |
 | OpenCode | `vendetta install opencode` | Restart OpenCode. |
-| Gemini CLI | `vendetta install gemini` | Restart Gemini and review `/hooks`. Settings must be strict JSON. |
+| Antigravity CLI | `vendetta install agy` | Restart agy. |
 
 - **Claude Code** gets a Mod in `$CLAUDE_CONFIG_DIR/skills/vendetta` (default
   `~/.claude/skills/vendetta`). It keeps Claude's own UI; what it adds is in
@@ -136,8 +136,9 @@ unknown and it takes no remote input. Codex falls back to its rollout files.
   servers included.
 - **OpenCode** questions need its v2 SDK APIs. With `opencode attach` the plugin runs in
   the server, so that pane is process-only.
-- **Gemini** has no cancel or error hook: an interrupted Gemini keeps its last state
-  until its next event.
+- **Antigravity CLI** gets a Vendetta plugin in `~/.gemini/config/plugins/vendetta/`: its
+  `hooks.json` and the `vendetta` skill. Its transcripts are read from
+  `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript_full.jsonl`.
 
 `vendetta uninstall NAME` takes one out again: its hooks, extension, or Mod. The
 provider's other hooks and settings stay.
@@ -152,7 +153,7 @@ scheduler, and on macOS the worker. Then:
   its Mod by itself, an idle session at once and a working one when its turn ends;
 - approve Codex's rewritten hooks under `/hooks`.
 
-Gemini's hooks use the new binary on their next event. To update other hosts from this
+agy's hooks use the new binary on their next event. To update other hosts from this
 one, see [Upgrade](https://docs.vendetta.sh/running/upgrade/).
 
 ## Uninstalling

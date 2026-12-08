@@ -69,15 +69,14 @@ const agents: Agent[] = [
     more: docs("start/install") + "#provider-integrations",
   },
   {
-    id: "gemini",
-    name: "Gemini CLI",
+    id: "agy",
+    name: "Antigravity CLI",
     via: "Hooks",
     does: [
       "Live state from its hooks",
       "Prompts from your phone",
       "Listed once you start it; Vendetta does not launch it",
     ],
-    note: "Gemini has no cancel hook: an interrupted one keeps its last state until its next event.",
     more: docs("start/install") + "#provider-integrations",
   },
 ];
@@ -90,15 +89,8 @@ const agents: Agent[] = [
           {a.id === "claude" && (
             <svg viewBox="0 0 24 24"><path fill={marks.claude.color} d={marks.claude.path} /></svg>
           )}
-          {a.id === "gemini" && (
-            <svg viewBox="0 0 24 24">
-              <defs>
-                <linearGradient id="gemini-mark" x1="0" y1="0" x2="1" y2="1">
-                  {marks.gemini.gradient.map((c, n) => <stop offset={`${(n / (marks.gemini.gradient.length - 1)) * 100}%`} stop-color={c} />)}
-                </linearGradient>
-              </defs>
-              <path fill="url(#gemini-mark)" d={marks.gemini.path} />
-            </svg>
+          {a.id === "agy" && (
+            <svg viewBox="0 0 24 24" class="stroke"><path d={marks.agy.path} /></svg>
           )}
           {a.id === "opencode" && (
             <svg viewBox="0 0 24 24"><path fill="currentColor" fill-rule="evenodd" d={marks.opencode.path} /></svg>
@@ -273,9 +265,9 @@ const agents: Agent[] = [
     background: color-mix(in oklab, var(--color-paper), #9362f4 14%);
     border-color: color-mix(in oklab, var(--color-rule), #9362f4 30%);
   }
-  .mark.gemini {
-    background: color-mix(in oklab, var(--color-paper), #9177c7 14%);
-    border-color: color-mix(in oklab, var(--color-rule), #9177c7 30%);
+  .mark.agy {
+    background: color-mix(in oklab, var(--color-paper), #89b4fa 14%);
+    border-color: color-mix(in oklab, var(--color-rule), #89b4fa 30%);
   }
   .mark.own {
     border-style: dashed;
