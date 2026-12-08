@@ -431,10 +431,12 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
   const marked = drawn.interrupted;
   const interrupted = interruptedHere && !(lastId && marked.has(lastId));
   const lastText = messages[messages.length - 1]?.text;
-  const lastFromOwner = messages[messages.length - 1]?.from === "owner";
+  // Only this browser's own send takes a scrolled-up reader to the end: owner messages
+  // from elsewhere (another device, a relay, an agent's send to the Master) leave them there.
+  const lastSentHere = !!lastId?.startsWith("local-");
   useLayoutEffect(() => {
-    if (bottom.current || lastFromOwner) scrollToBottom();
-  }, [lastId, lastText, lastFromOwner, scrollToBottom, topic]);
+    if (bottom.current || lastSentHere) scrollToBottom();
+  }, [lastId, lastText, lastSentHere, scrollToBottom, topic]);
   useEffect(() => {
     if (store.isViewing(topic)) store.markRead(topic);
   }, [lastId, topic]);
