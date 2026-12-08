@@ -119,12 +119,20 @@ struct TopicListView: View {
             .modifier(menu)
             .modifier(
                 TopicListChrome(
-                    query: $query, scope: $scope, searchActive: $searchActive, tab: $tab, selecting: $selecting,
+                    query: $query, scope: $scope, searchActive: $searchActive, tab: $tab, selecting: $selecting, pops: pops,
                     editPins: { editingPins = true }, newProject: { newSandboxProject = true }))
     }
 
+    /// The search field opens the one search over the chats, as the web's does:
+    /// History, the Projects layout, and choosing agents filter in place.
+    private var pops: Bool { (model.simple || (tab == .chats && layout == .tree)) && !selecting }
+
     var body: some View {
         framed
+        .onChange(of: pops, initial: true) { _, popping in
+            // Text a filter in place left behind goes as its list does.
+            if popping && !query.isEmpty { query = "" }
+        }
         .onChange(of: !searchActive && query.isEmpty) { _, left in
             // Cancelled: the next search starts on titles. Opening a chat keeps it.
             if left { scope = .initial }
@@ -669,6 +677,8 @@ struct TopicListChrome: ViewModifier {
     @Binding var searchActive: Bool
     @Binding var tab: HomeTab
     @Binding var selecting: Bool
+    /// The field opens the search rather than filtering the list.
+    var pops = false
     var editPins: () -> Void
     var newProject: () -> Void = {}
     @State private var width: CGFloat = 0
@@ -690,11 +700,14 @@ struct TopicListChrome: ViewModifier {
         // In the navigation bar's drawer, always: on iOS 26 the default puts it at the
         // bottom, under the floating dock, where the two overlapped.
         .searchable(
-            text: $query, isPresented: $searchActive, placement: .navigationBarDrawer(displayMode: .always),
-            prompt: model.simple ? "Chats and projects" : tab == .chats ? scope.prompt : "History")
+            text: Binding(get: { pops ? "" : query }, set: { text in if pops { if !text.isEmpty { model.openSearch(text) } } else { query = text } }),
+            isPresented: Binding(get: { pops ? false : searchActive }, set: { on in if pops { if on { model.openSearch() } } else { searchActive = on } }),
+            placement: .navigationBarDrawer(displayMode: .always),
+            prompt: pops ? (model.simple ? "Chats and projects" : "Chats, projects, messages")
+                : model.simple ? "Chats and projects" : tab == .chats ? scope.prompt : "History")
         .searchScopes($scope) {
-            // Simple finds chats and projects by name alone.
-            if tab == .chats && !model.simple {
+            // Simple finds chats and projects by name alone; the search has scopes of its own.
+            if tab == .chats && !model.simple && !pops {
                 ForEach(SearchScope.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }
         }
