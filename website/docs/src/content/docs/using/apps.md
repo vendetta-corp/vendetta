@@ -1,7 +1,7 @@
 ---
 title: "iOS and web apps"
 description: "The iPhone app and the web client show the Master and each project's agents as chats: live state, replies as they stream, questions and approvals as cards, voice notes, photos, videos, audio…"
-lastUpdated: 2026-12-06
+lastUpdated: 2026-12-08
 lead: false
 ---
 
@@ -122,7 +122,9 @@ or the project you came from), its place ([places](/using/projects/#starting-an-
 the flame that makes the chat [ephemeral](/using/agents/#ephemeral-chats). The chips beside
 Send pick Agent or Manager, the provider, the model, and the effort. **To Master** sends
 the text to the Master's chat instead. Choosing chats and then **New Manager** opens the
-manager's sheet with them as its team.
+manager's sheet with them as its team. **New Agent in Team** in a manager's chat menu opens
+it in the manager's project: the agent, or a manager under it, starts in that team, muted,
+and shows beneath the manager from the start.
 
 The new chat opens at once with your message waiting. Until the agent takes input, a bar
 says where it is: starting, waiting for the agent, a prompt to answer in its terminal, or

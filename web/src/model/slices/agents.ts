@@ -200,9 +200,10 @@ export class AgentsSlice {
    * Starts a new agent and opens its chat as soon as Vendetta replies with it;
    * the chat shows the start (`Topic.start`) until the agent is ready. Never
    * retried. A manager also takes `members`, chats to put in its team, `task`,
-   * the owner's request, and `team`, its members' model and effort.
+   * the owner's request, and `team`, its members' model and effort. `inTeam`, a manager's
+   * chat, starts either in that manager's team.
    */
-  async createAgent(this: AppStore, args: { project?: string; cwd?: string; project_id?: string; place?: string; provider?: string; model?: string; effort?: string; manager?: boolean; members?: string[]; task?: string; team?: Record<string, Wire.LaunchChoice>; group?: string; prompt?: string; ephemeral?: boolean; attachments?: Outgoing[]; voice?: VoiceNote }): Promise<RequestOutcome> {
+  async createAgent(this: AppStore, args: { project?: string; cwd?: string; project_id?: string; place?: string; provider?: string; model?: string; effort?: string; manager?: boolean; members?: string[]; task?: string; team?: Record<string, Wire.LaunchChoice>; group?: string; prompt?: string; ephemeral?: boolean; attachments?: Outgoing[]; voice?: VoiceNote; inTeam?: string }): Promise<RequestOutcome> {
     // Neither a project nor a folder: a chat, in a new folder in Chats.
     const payload: Record<string, unknown> = {};
     if (args.project) payload.project = args.project;
@@ -219,6 +220,8 @@ export class AgentsSlice {
     }
     // Deleted once idle for the server's time, as the owner asked for this chat.
     if (args.ephemeral) payload.ephemeral = true;
+    // A manager's chat: it starts in that manager's team.
+    if (args.inTeam) payload.in_team = args.inTeam;
     // A project another person shares is named by its group: it starts in their sandbox.
     if (args.group) payload.group = args.group;
     if (args.provider) payload.provider = args.provider;
