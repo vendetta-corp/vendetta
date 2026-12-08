@@ -1133,6 +1133,14 @@ fn chats_marks(sandbox: &super::Sandbox, cwd: &str, entry: &mut Value) {
     );
 }
 
+/// The project a sandbox agent's `entry` (as its sandbox lists it) is in
+/// as the host lists it, and whether it is the Master there.
+pub(crate) fn listed_as(sandbox: &super::Sandbox, entry: &Value) -> (String, bool) {
+    let mut shown = json!({"project": sandbox.name});
+    chats_marks(sandbox, text(entry, "cwd"), &mut shown);
+    (text(&shown, "project").to_owned(), shown["master"] == true)
+}
+
 fn marks(chats: bool, on: bool, clone: &std::path::Path, cwd: &str, entry: &mut Value) {
     let Some(map) = entry.as_object_mut() else {
         return;

@@ -3,6 +3,7 @@
 //! are, applied everywhere or to chosen projects, stacked in order.
 
 pub(crate) mod cli;
+pub(crate) mod host;
 pub(crate) mod manifest;
 pub(crate) mod page;
 pub(crate) mod resolve;

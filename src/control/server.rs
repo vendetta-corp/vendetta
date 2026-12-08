@@ -293,6 +293,7 @@ impl Server {
         crate::secrets::worker().install(server.publisher());
         crate::agents::harness_plugins::install(&server.path, server.publisher());
         crate::projects::registry::install(server.publisher());
+        crate::people::sandboxes::host_calls::install(server.publisher());
         // `hello` answers with this executable's hash: read it now, off any
         // connection's first call.
         std::thread::Builder::new()

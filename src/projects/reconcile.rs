@@ -437,7 +437,33 @@ impl Reconciler {
         }
         self.tell_sandboxes();
         self.publish(&trust);
+        self.publish_workflows(&trust);
         Ok(())
+    }
+
+    /// The workflows each trusted file applies, by its project, as the
+    /// owner approved them: a file that stopped checking keeps its last.
+    fn publish_workflows(&self, trust: &file::Trust) {
+        let mut projects: HashMap<String, Vec<String>> = HashMap::new();
+        for (folder, seen) in &self.files {
+            let Some(applied) = seen.applied.as_ref().filter(|_| trust.trusts(folder)) else {
+                continue;
+            };
+            if applied.workflows.is_empty() {
+                continue;
+            }
+            let named =
+                file::project_key(folder).and_then(|id| crate::projects::registry::name_of(&id));
+            for project in std::iter::once(applied.project.clone()).chain(named) {
+                let names = projects.entry(project).or_default();
+                for name in &applied.workflows {
+                    if !names.contains(name) {
+                        names.push(name.clone());
+                    }
+                }
+            }
+        }
+        crate::workflows::resolve::set_project_files(projects);
     }
 
     /// The roots of the projects the worker knows: of agents running and
@@ -711,6 +737,12 @@ impl Reconciler {
                         .chain(checked.schedules.iter().filter_map(|schedule| {
                             Some(file::item("schedule", &schedule.source.as_ref()?.id))
                         }))
+                        .chain(
+                            checked
+                                .workflows
+                                .iter()
+                                .map(|name| file::item("workflow", name)),
+                        )
                         .collect();
                     file::keep_approvals(&folder, &present)?;
                     let approved = approved_only(checked, &file::trust()?);
@@ -2157,10 +2189,12 @@ impl Reconciler {
                 state,
                 trusted,
                 error: seen.error.clone(),
-                note: seen
-                    .checked
-                    .as_ref()
-                    .and_then(|checked| checked.note.clone()),
+                note: note(
+                    seen.checked
+                        .as_ref()
+                        .and_then(|checked| checked.note.clone()),
+                    fresh,
+                ),
                 pending: {
                     if trusted && let Some(checked) = fresh {
                         pending.extend(checked.schedules.iter().filter_map(|schedule| {
@@ -2169,10 +2203,21 @@ impl Reconciler {
                                 || changed(&file::item("schedule", &shown.id)))
                             .then(|| file::Pending::schedule(shown))
                         }));
+                        pending.extend(
+                            checked
+                                .workflows
+                                .iter()
+                                .filter(|name| !trust.approves(folder, "workflow", name))
+                                .map(|name| file::Pending::workflow(name.clone())),
+                        );
                     }
                     pending
                 },
                 hash: file::content_hash(seen.text.as_deref()),
+                workflows: fresh
+                    .or(seen.applied.as_ref())
+                    .map(|checked| checked.workflows.clone())
+                    .unwrap_or_default(),
                 // The file's as hashed, else those in effect.
                 schedules: fresh
                     .map(|checked| &checked.schedules)
@@ -2185,6 +2230,27 @@ impl Reconciler {
             });
         }
         file::publish(files);
+    }
+}
+
+/// What the owner should know of how a file reads: its own note, then the
+/// workflows it names that the owner's config does not have.
+fn note(own: Option<String>, checked: Option<&Checked>) -> Option<String> {
+    let unknown: Vec<&str> = checked
+        .into_iter()
+        .flat_map(|checked| &checked.workflows)
+        .filter(|name| !crate::workflows::resolve::known(name))
+        .map(String::as_str)
+        .collect();
+    let unknown = (!unknown.is_empty()).then(|| {
+        format!(
+            "workflows: none installed named {}; install it or take it out",
+            unknown.join(", ")
+        )
+    });
+    match (own, unknown) {
+        (Some(own), Some(unknown)) => Some(format!("{own}; {unknown}")),
+        (own, unknown) => own.or(unknown),
     }
 }
 
@@ -2464,6 +2530,9 @@ fn approved_only(mut checked: Checked, trust: &file::Trust) -> Checked {
             .as_ref()
             .is_some_and(|source| trust.approves(&folder, "schedule", &source.id))
     });
+    checked
+        .workflows
+        .retain(|name| trust.approves(&folder, "workflow", name));
     checked
 }
 

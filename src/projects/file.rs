@@ -24,6 +24,7 @@ const MAX_NAME: usize = 100;
 const MAX_BRIEF: usize = 32 * 1024;
 const MAX_PROMPT: usize = 64 * 1024;
 const MAX_TRUSTED: usize = 256;
+const MAX_WORKFLOWS: usize = crate::workflows::resolve::MAX_APPLIED;
 pub(super) const MAX_DECLARED: usize = 1024;
 const MAX_STATE: u64 = 2 * 1024 * 1024;
 /// By project id; a folder's trust of before is not read.
@@ -44,6 +45,9 @@ struct Raw {
     agents: BTreeMap<String, RawAgent>,
     #[serde(default)]
     schedules: BTreeMap<String, RawSchedule>,
+    /// Workflows installed in the owner's config, by name, for this project.
+    #[serde(default)]
+    workflows: Vec<String>,
 }
 
 /// What each agent takes unless it says otherwise.
@@ -102,6 +106,8 @@ pub(super) struct Checked {
     /// Managers before their members.
     pub(super) agents: Vec<Agent>,
     pub(super) schedules: Vec<vendetta_scheduler::Schedule>,
+    /// The workflows it names, in its order.
+    pub(super) workflows: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -485,6 +491,23 @@ pub(super) fn check(
     ordered.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.id.cmp(&b.1.id)));
     let agents: Vec<Agent> = ordered.into_iter().map(|(_, agent)| agent).collect();
 
+    let mut workflows: Vec<String> = Vec::new();
+    for name in &raw.workflows {
+        ensure!(
+            crate::workflows::manifest::valid_name(name),
+            "workflows: {name:?} is not a workflow name (lowercase letters, digits, and hyphens, up to 40)"
+        );
+        ensure!(
+            !workflows.contains(name),
+            "workflows: {name} is named twice"
+        );
+        workflows.push(name.clone());
+    }
+    ensure!(
+        workflows.len() <= MAX_WORKFLOWS,
+        "workflows: at most {MAX_WORKFLOWS}"
+    );
+
     let mut schedules = Vec::new();
     for (id, schedule) in &raw.schedules {
         check_id("Schedule", id)?;
@@ -565,6 +588,7 @@ pub(super) fn check(
         note,
         agents,
         schedules,
+        workflows,
     })
 }
 
@@ -746,8 +770,8 @@ pub(super) struct Trust {
 #[serde(deny_unknown_fields)]
 pub(super) struct Trusted {
     pub(super) trusted_ms: i64,
-    /// What the owner approved in the project's file, as `agent:ID` and
-    /// `schedule:ID`: everything in it when they trusted it, then each id
+    /// What the owner approved in the project's file, as `agent:ID`,
+    /// `schedule:ID`, and `workflow:NAME`: everything in it when they trusted it, then each id
     /// added since. An id leaving the file leaves this too.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub(super) approved: BTreeSet<String>,
@@ -758,7 +782,7 @@ pub(super) struct Trusted {
     pub(super) versions: BTreeMap<String, String>,
 }
 
-/// An approval's key: `agent:ID` or `schedule:ID`.
+/// An approval's key: `agent:ID`, `schedule:ID`, or `workflow:NAME`.
 pub(super) fn item(kind: &str, id: &str) -> String {
     format!("{kind}:{id}")
 }
@@ -829,8 +853,8 @@ pub(super) fn approve_versions(
     })
 }
 
-/// The agent and schedule ids a file's text names, valid or not, as
-/// approval keys.
+/// The agent and schedule ids and workflow names a file's text names,
+/// valid or not, as approval keys.
 pub(super) fn items_in(text: &str) -> BTreeSet<String> {
     let Ok(table) = text.parse::<toml::Table>() else {
         return BTreeSet::new();
@@ -841,6 +865,15 @@ pub(super) fn items_in(text: &str) -> BTreeSet<String> {
             items.extend(entries.keys().map(|id| item(kind, id)));
         }
     }
+    items.extend(
+        table
+            .get("workflows")
+            .and_then(toml::Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(toml::Value::as_str)
+            .map(|name| item("workflow", name)),
+    );
     items
 }
 
@@ -1046,7 +1079,8 @@ fn keyed(folder: &str) -> Result<String> {
     })
 }
 
-/// The owner approves an agent or schedule added to a trusted folder's file.
+/// The owner approves an agent, schedule, or workflow added to a trusted
+/// folder's file.
 pub(crate) fn approve(
     folder: &str,
     kind: &str,
@@ -1056,10 +1090,17 @@ pub(crate) fn approve(
 ) -> Result<Approved> {
     refuse_inside()?;
     ensure!(
-        matches!(kind, "agent" | "schedule"),
-        "Approve an agent or a schedule"
+        matches!(kind, "agent" | "schedule" | "workflow"),
+        "Approve an agent, a schedule, or a workflow"
     );
-    check_id(if kind == "agent" { "Agent" } else { "Schedule" }, id)?;
+    match kind {
+        "workflow" => ensure!(
+            crate::workflows::manifest::valid_name(id),
+            "{id:?} is not a workflow name"
+        ),
+        "agent" => check_id("Agent", id)?,
+        _ => check_id("Schedule", id)?,
+    }
     let folder = canonical(folder)?;
     let text = as_shown(&folder, shown, master)?.unwrap_or_default();
     ensure!(
@@ -1073,7 +1114,7 @@ pub(crate) fn approve(
             .get_mut(&key)
             .with_context(|| format!("{folder}'s project is not trusted"))?;
         ensure!(
-            entry.approved.len() < 4 * (MAX_AGENTS + MAX_SCHEDULES),
+            entry.approved.len() < 4 * (MAX_AGENTS + MAX_SCHEDULES + MAX_WORKFLOWS),
             "Too many approvals"
         );
         entry.approved.insert(item(kind, id));
@@ -2029,7 +2070,28 @@ fn render(value: &Value) -> String {
             };
             out.push_str(&format!("  schedule {id}{waiting}\n"));
         }
+        let waiting_workflows: Vec<&str> = file["pending"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|item| item["kind"] == "workflow")
+            .filter_map(|item| item["id"].as_str())
+            .collect();
+        for name in file["workflows"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+        {
+            let waiting = if waiting_workflows.contains(&name) {
+                ": awaiting approval"
+            } else {
+                ""
+            };
+            out.push_str(&format!("  workflow {name}{waiting}\n"));
+        }
         if !pending.is_empty()
+            || !waiting_workflows.is_empty()
             || file["agents"]
                 .as_array()
                 .into_iter()
@@ -2124,6 +2186,50 @@ prompt = "Deps"
             Some("lead")
         );
         assert!(checked.schedules.iter().any(|s| s.reuse));
+    }
+
+    #[test]
+    fn a_file_names_workflows_and_trusting_approves_them() {
+        let (_temp, folder) = folder();
+        let text = "project = \"shop\"\nworkflows = [\"careful-teams\", \"nobody\"]\n";
+        let checked = check(&folder, text, None, None).unwrap();
+        assert_eq!(checked.workflows, ["careful-teams", "nobody"]);
+        assert!(
+            check(&folder, "project = \"shop\"\n", None, None)
+                .unwrap()
+                .workflows
+                .is_empty()
+        );
+        assert_eq!(
+            items_in(text),
+            ["workflow:careful-teams", "workflow:nobody"]
+                .map(str::to_owned)
+                .into()
+        );
+        // Names have no version: only agents and schedules change in place.
+        assert!(versions_in(text).is_empty());
+        for (bad, why) in [
+            ("workflows = [\"Careful\"]", "not a workflow name"),
+            ("workflows = [\"a\", \"a\"]", "named twice"),
+            ("workflows = \"a\"", "invalid type"),
+        ] {
+            let error = format!("{:#}", check(&folder, bad, None, Some("shop")).unwrap_err());
+            assert!(error.contains(why), "{bad}: {error}");
+        }
+        let many = (0..17)
+            .map(|n| format!("\"w{n}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let error = check(
+            &folder,
+            &format!("workflows = [{many}]"),
+            None,
+            Some("shop"),
+        )
+        .err()
+        .map(|error| format!("{error:#}"))
+        .unwrap_or_default();
+        assert!(error.contains("at most 16"), "{error}");
     }
 
     #[test]
