@@ -1,7 +1,7 @@
 ---
 title: "Terminals"
 description: "Vendetta works in three setups, with any supported terminal and multiplexer."
-lastUpdated: 2026-12-06
+lastUpdated: 2026-12-08
 lead: false
 ---
 
