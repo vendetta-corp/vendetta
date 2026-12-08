@@ -219,10 +219,11 @@ fn read_agent_progress(control: &mut Control, _name: &str, arguments: Value) -> 
     let mut subagents = result.subagents;
     // A native bridge's live sub-agents run apart from its transcript: Claude's
     // Mod tells them and their calls, omp's extension its task jobs. Progress
-    // never waits on them.
+    // never waits on them, nor on a fresh scan: the exchange checks the
+    // process itself.
     let capabilities = crate::agents::harness::capabilities(&provider);
     if (capabilities.has_mod || capabilities.native_reports)
-        && let Ok((_, agent)) = control.resolve(&args.id)
+        && let Ok((_, agent)) = control.resolve_recent(&args.id)
         && let Some(identity) = control.agents.get(&args.id)
     {
         let (calls, listed) =
