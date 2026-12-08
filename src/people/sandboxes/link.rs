@@ -783,11 +783,11 @@ impl Link {
         self.conn()?.op(op)
     }
 
-    /// The harness a launch naming none takes here: the image's first made
-    /// for sandboxes.
-    pub fn sandbox_provider(&self) -> Option<String> {
-        self.providers().into_iter().find(|id| {
-            crate::agents::harness::registry::get(id.as_str()).is_some_and(|harness| {
+    /// The harness a launch naming none takes here: `preferred` when the image
+    /// has it and it is made for sandboxes, else the image's first that is.
+    pub fn sandbox_provider(&self, preferred: &str) -> Option<String> {
+        sandbox_provider(self.providers(), preferred, |id| {
+            crate::agents::harness::registry::get(id).is_some_and(|harness| {
                 harness
                     .declaration
                     .has(vendetta_protocol::Capability::Sandboxes)
@@ -1647,6 +1647,20 @@ fn describe(runtime: &Runtime, links: &[Arc<Link>]) {
     }
 }
 
+/// Of `providers`, `preferred` when `sandboxed` says it is made for
+/// sandboxes, else the first that is.
+fn sandbox_provider(
+    providers: Vec<String>,
+    preferred: &str,
+    sandboxed: impl Fn(&str) -> bool,
+) -> Option<String> {
+    let made: Vec<String> = providers.into_iter().filter(|id| sandboxed(id)).collect();
+    made.iter()
+        .find(|id| *id == preferred)
+        .or(made.first())
+        .cloned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2001,5 +2015,23 @@ for line in sys.stdin:
         assert_eq!(conn.numbers.allocate(), Some(five));
         assert_eq!(conn.numbers.allocate(), Some(six + 1));
         conn.close();
+    }
+
+    #[test]
+    fn a_launch_naming_no_harness_takes_the_default_when_sandboxes_run_it() {
+        let image = || vec!["codex".to_owned(), "omp".to_owned(), "claude".to_owned()];
+        let sandboxed = |id: &str| id != "codex";
+        assert_eq!(
+            super::sandbox_provider(image(), "claude", sandboxed).as_deref(),
+            Some("claude")
+        );
+        assert_eq!(
+            super::sandbox_provider(image(), "codex", sandboxed).as_deref(),
+            Some("omp")
+        );
+        assert_eq!(
+            super::sandbox_provider(Vec::new(), "claude", sandboxed),
+            None
+        );
     }
 }
