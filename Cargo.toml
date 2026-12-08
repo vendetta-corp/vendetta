@@ -47,7 +47,7 @@ tempfile = "3"
 name = "vendetta"
 version = "0.1.0"
 edition = "2024"
-description = "The Vendetta worker, scheduler, and CLI, with live Codex, omp, Claude Code, OpenCode, and Gemini status"
+description = "The Vendetta worker, scheduler, and CLI, with live Codex, omp, Claude Code, OpenCode, and Antigravity status"
 repository = "https://github.com/vendetta-corp/vendetta"
 license = "AGPL-3.0-only"
 
