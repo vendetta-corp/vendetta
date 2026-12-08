@@ -4,6 +4,7 @@
 
 pub(crate) mod cli;
 pub(crate) mod manifest;
+pub(crate) mod page;
 pub(crate) mod resolve;
 pub(crate) mod store;
 

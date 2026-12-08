@@ -1074,6 +1074,14 @@ fn serve_connection(
                         control.require_owner("ui_page")?;
                         crate::plugins::install::page::opened();
                     }
+                    // Workflows: the owner's, its index read again once old.
+                    if plugin == vendetta_plugins::ui::WORKER
+                        && page == crate::workflows::page::PAGE
+                    {
+                        crate::people::admin::require_admin("ui_page")?;
+                        control.require_owner("ui_page")?;
+                        crate::workflows::page::opened();
+                    }
                     // A page built again on each whole read: ask, and wait for
                     // the plugin to set it once more.
                     if args.since.is_none()
@@ -1138,6 +1146,12 @@ fn serve_connection(
                             control.require_owner_decision("ui_call")?;
                             let fields = &params["context"]["fields"];
                             crate::plugins::install::page::act(&action, &args, fields)?
+                        } else if page == crate::workflows::page::PAGE {
+                            // The owner's, as the workflow_* methods are.
+                            crate::people::admin::require_admin("ui_call")?;
+                            control.require_owner_decision("ui_call")?;
+                            let fields = &params["context"]["fields"];
+                            crate::workflows::page::act(&action, &args, fields)?
                         } else {
                             anyhow::bail!("ui_unknown: no page {page}");
                         };

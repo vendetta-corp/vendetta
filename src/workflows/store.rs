@@ -351,6 +351,16 @@ pub fn installed_files(name: &str) -> Option<Vec<(String, String)>> {
     manifest::files(&record.folder()).ok()
 }
 
+/// Reads `name`'s table as written, so a change shows before the config
+/// reload follows.
+pub fn reload(name: &str, config_path: &Path) {
+    let table = crate::plugins::install::config::table_in(SECTION, config_path, name)
+        .ok()
+        .flatten()
+        .and_then(|table| toml::Value::Table(table).try_into().ok());
+    super::resolve::refresh(name, table.as_ref());
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
