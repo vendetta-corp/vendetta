@@ -45,10 +45,12 @@ const MAX_STATE_BYTES: u64 = 4096;
 // State files must never follow a symlink supplied by another process.
 const NOFOLLOW: i32 = libc::O_NOFOLLOW;
 
-#[derive(Clone, Default, Deserialize)]
+#[derive(Clone, Default, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Settings {
+    /// A host name shown in each alert; empty for none.
     pub(super) label: String,
+    /// Alerts name the agent by its title, which may hold private text.
     pub(super) include_title: bool,
     /// Finished-turn alerts show the start of the agent's final reply.
     pub(super) include_reply: bool,

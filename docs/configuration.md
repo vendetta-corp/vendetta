@@ -1,7 +1,8 @@
 # Configuration
 
 All settings live in `~/.config/vendetta/config.toml`. A missing key takes its default, and
-an unknown key is an error. [config.example.toml](../config.example.toml) shows every key
+an unknown key is an error. [Configuration keys](configuration-keys.md) lists every key with its
+default, generated from the code. [config.example.toml](../config.example.toml) shows every key
 with a comment. `--config PATH`, before any subcommand, reads another file;
 `XDG_CONFIG_HOME` and `XDG_STATE_HOME` move the config and state folders.
 

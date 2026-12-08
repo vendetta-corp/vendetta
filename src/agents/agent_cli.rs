@@ -180,6 +180,13 @@ fn find(client: &Client, text: &str, limit: Option<usize>) -> Result<Value> {
 pub(crate) fn with_outputs(agent: clap::Command) -> clap::Command {
     let document = vendetta_protocol::schema::control();
     let output = |path: &str| -> Option<String> {
+        if path == "find" {
+            return Some(
+                "Prints JSON:\n{matches: [entry]}, each entry as `list` or `history` gives it, \
+                 with its `link`."
+                    .into(),
+            );
+        }
         let method = OUTPUTS.iter().find(|(name, _)| *name == path)?.1;
         let shape = vendetta_protocol::schema::reply_shape(&document, method)?;
         let mut text = format!("Prints the `{method}` answer as JSON");
@@ -1602,7 +1609,7 @@ mod tests {
                 false => vec![(command.get_name().to_owned(), command)],
             };
             for (path, leaf) in leaves {
-                if ["key", "team-defaults", "find"].contains(&path.as_str()) {
+                if ["key", "team-defaults"].contains(&path.as_str()) {
                     continue;
                 }
                 if leaf.get_after_long_help().is_none() {
