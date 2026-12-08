@@ -71,6 +71,23 @@ Vendetta starts gets them once, ahead of its first prompt, and a new manager ahe
 brief. A harness's own subagents and teammates get none. `vendetta workflow mine` prints
 what the calling agent reads.
 
+## Vendetta's own: default
+
+The `default` workflow ships with Vendetta and applies everywhere: its manager text is how a
+manager leads its team (`workflows/default/manager.md`), updated with each release. Add your
+own lines after it, set team defaults, or turn it off:
+
+```toml
+[workflows.default.add]
+manager = "Merge only after I say go."
+
+[workflows.default.team]          # what a manager's new agents run on
+claude = { model = "opus", effort = "medium" }
+```
+
+`vendetta workflow add default manager FILE`, `vendetta workflow disable default`, and
+Settings → Workflows do the same. It takes no `source` or `path`, and can't be removed.
+
 ## Installing and trust
 
 A workflow's text reaches your agents as your own instructions, so nothing applies before
@@ -114,5 +131,4 @@ apply, it is told to ask you (a member: its managers) where two conflict.
 
 Team settings take the last workflow that sets each one, your `[workflows.NAME.team]`
 over the workflow's. A team's own model and effort, set in the apps, and what a create
-names, come before any workflow; `[harnesses.PROVIDER] team` after. `show` says where each
-value comes from.
+names, come before any workflow. `show` says where each value comes from.

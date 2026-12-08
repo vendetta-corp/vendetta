@@ -1,7 +1,7 @@
 ---
 title: "Master, managers, and teams"
 description: "vendetta agent lets an agent, or you, control the others: list and read them, send prompts, answer their questions, and launch, resume, interrupt, or stop them."
-lastUpdated: 2026-12-06
+lastUpdated: 2026-12-08
 lead: false
 ---
 
@@ -119,8 +119,9 @@ A manager is a Master for part of the work, usually one project: an agent with a
 other agents, which every client shows beneath it. Start one over the agents you select
 (tags and **n** in the chooser, **Select** in the apps), or with none and let it create
 its team. It starts in its project's Agents tab and gets its brief once it takes input:
-`~/.config/vendetta/manager-prompt.md`, its project, its team, and your request.
-`install.sh` installs a default prompt and never overwrites yours. It is titled from your
+its project, its team, and your request; how it leads is the `default` workflow's,
+which your `[workflows.default.add] manager` text extends ([Workflows](/using/workflows/)).
+It is titled from your
 request, or without one from your first prompt to it, unless you named it.
 
 ```sh
