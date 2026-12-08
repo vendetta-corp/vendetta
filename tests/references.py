@@ -171,10 +171,20 @@ def agent_output(index):
         printed = output_of(body)
         if printed is None:
             raise SystemExit(f'references.py: `vendetta agent {name} --help` says nothing of what it prints')
-        shape = printed.split('\n', 1)[1] if '\n' in printed else printed
+        # The line after "Prints …:" is the shape, perhaps with words after it; the link
+        # line below it the skill says once.
+        shape = printed.split('\n')[1].strip() if '\n' in printed else printed.strip()
+        depth, end = 0, len(shape)
+        for at, char in enumerate(shape):
+            depth += char in '{['
+            depth -= char in '}]'
+            if depth == 0:
+                end = at + 1
+                break
+        shape, words = shape[:end], shape[end:].strip(' ,.')
         method = re.search(r'`([a-z_]+)` answer', printed)
         label = f'`agent {name}`' + (f' (`{method.group(1)}`)' if method else '')
-        lines.append(f'- {label}: `{shape.strip()}`')
+        lines.append(f'- {label}: `{shape}`' + (f', {words}' if words else ''))
     return '\n'.join(lines)
 
 
@@ -277,6 +287,23 @@ def check_command(tokens, index, global_flags, where, problems):
             problems.append(f'{where}: `vendetta {name}` has no {flag}')
 
 
+# Spans that only look like a table or a field: the redaction mark, a character class,
+# and a browser tool's name.
+NOT_KEYS = {'[secret]', '[a-z0-9-]'}
+NOT_FIELDS = {'type_text'}
+
+
+def code_names():
+    """snake_case names in the Rust sources: fields, and the codes they write as strings."""
+    names = set()
+    for top in ('src', 'crates', 'plugins'):
+        for path in (ROOT / top).rglob('*.rs'):
+            text = path.read_text(errors='replace')
+            names |= set(re.findall(r'"([a-z][a-z0-9]*(?:_[a-z0-9]+)+)"', text))
+            names |= set(re.findall(r'\b([a-z][a-z0-9]*(?:_[a-z0-9]+)+)\s*:\s*[A-Z&(\[]', text))
+    return names
+
+
 def lint(path, text, index, global_flags, fields, keys):
     problems = []
     where = path.relative_to(ROOT)
@@ -292,11 +319,13 @@ def lint(path, text, index, global_flags, fields, keys):
         if snippet in inline and first in agent_commands and '--' in snippet and 'vendetta' not in snippet:
             check_command(['agent', *words(snippet)], index, global_flags, where, problems)
     for snippet in inline:
+        if snippet.strip() in NOT_KEYS:
+            continue
         for table, key in re.findall(r'^\[([A-Za-z0-9_.-]+)\](?: ([a-z_]+))?$', snippet.strip()):
             if not config_known(keys, table, key):
                 problems.append(f'{where}: no config key `[{table}]{" " + key if key else ""}`')
         field = re.fullmatch(r'([a-z][a-z0-9]*(?:_[a-z0-9]+)+)(?::.*)?', snippet.strip())
-        if field and field.group(1) not in fields:
+        if field and field.group(1) not in fields and field.group(1) not in NOT_FIELDS:
             problems.append(f'{where}: no field `{field.group(1)}` in the protocol or references')
     return problems
 
@@ -322,6 +351,7 @@ def main():
     fields |= set(re.findall(r'`([a-z][a-z0-9_]+)`', DELIVERY.read_text()))
     fields |= set(re.findall(r'\] ([a-z_]+)`', CONFIG.read_text()))
     fields |= set(re.findall(r'[{,\[ ]([a-z][a-z0-9_]+)', COMMANDS.read_text()))
+    fields |= code_names()
     keys = config_keys()
     for path in skills:
         problems += lint(path, path.read_text(), index, global_flags, fields, keys)
