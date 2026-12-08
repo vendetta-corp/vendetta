@@ -251,8 +251,8 @@ way. What you share with it is mounted at `/run/vendetta-claude`. Claude inside 
 mode (`ANTHROPIC_UNIX_SOCKET`, with `CLAUDE_CODE_OAUTH_TOKEN=ssh-placeholder` and
 `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, set in the image), sends no credential, and
 contacts nothing else. The proxy adds your current token and forwards only Claude's model
-requests (`/v1/messages`, `count_tokens`, `/v1/models`, and your account's policy) to
-Anthropic, streamed. Your account's policy is kept for a day, refreshed once it is 10 minutes old,
+requests (`/v1/messages`, `count_tokens`, `/v1/models`, and your account's policy), and reads
+of your plan's usage, to Anthropic, streamed. Your account's policy is kept for a day, refreshed once it is 10 minutes old,
 so a sandbox's Claude starts without waiting on it. Everything else is refused.
 
 - Agents in a sandbox use your plan's limits, and the proxy counts what each sandbox

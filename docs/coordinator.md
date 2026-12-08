@@ -217,8 +217,8 @@ directly. Only this worker or the coordinator can be a source, so one place refr
 login, and nothing is copied into sandboxes: they reach a login only through a proxy.
 
 omp agents on the host take the host's source too. On the coordinator's login, omp's
-Anthropic models go through the same proxy, whatever omp's own `/login` holds; its other
-providers are untouched. On this worker's own login, omp uses its own `/login`, as
+Anthropic models go through the same proxy, whatever omp's own `/login` holds, and its
+usage meter shows that login's usage; its other providers are untouched. On this worker's own login, omp uses its own `/login`, as
 before. This needs Vendetta's omp extension (`vendetta install omp`).
 
 While the coordinator is down, or this worker is not joined, or the coordinator runs no
