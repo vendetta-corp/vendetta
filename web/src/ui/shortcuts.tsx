@@ -454,7 +454,11 @@ function Switcher({ onClose, onConfirm }: { onClose: () => void; onConfirm: (c: 
   const online = useApp((s) => s.isOnline);
   const historyError = useApp((s) => s.historyError);
   const hintsShown = useHintsShown();
-  const [query, setQueryText] = useState(() => store.switcherQuery);
+  const [query, setQueryText] = useState(() => {
+    const typed = store.switcherQuery;
+    store.switcherQuery = "";
+    return typed;
+  });
   // Each search starts on titles; clearing it forgets a picked scope.
   const [scope, setScope] = useState<SearchScope>(INITIAL_SCOPE);
   const setQuery = (value: string) => {
