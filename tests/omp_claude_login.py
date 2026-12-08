@@ -163,9 +163,11 @@ upstream = "http://127.0.0.1:{upstream.server_address[1]}"
             return path.name.removeprefix('env-'), json.loads(path.read_text())
 
         pid, launched = launch()
+        # Claude's socket mode too, so a `claude` omp runs takes the same login.
         assert launched == {'VENDETTA_ANTHROPIC_UNIX_SOCKET': str(claude_socket),
                             'ANTHROPIC_BASE_URL': 'http://claude.vendetta.invalid',
-                            'ANTHROPIC_UNIX_SOCKET': None, 'CLAUDE_CODE_OAUTH_TOKEN': None}, launched
+                            'ANTHROPIC_UNIX_SOCKET': str(claude_socket),
+                            'CLAUDE_CODE_OAUTH_TOKEN': 'ssh-placeholder'}, launched
         out = temp / f'out-{pid}'
         result = json.loads(waiting.wait(lambda: out.exists() and out.read_text(),
                                          'omp did not finish', WAIT_S))
