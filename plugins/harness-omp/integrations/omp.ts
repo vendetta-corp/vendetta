@@ -236,7 +236,49 @@ export function claudeUsage(routed: typeof fetch, builtin = builtinClaudeUsage):
   };
 }
 
-export function sharedClaudeLogin(pi: Pick<ExtensionAPI, "registerProvider">, env = process.env, target: { fetch: typeof fetch } = globalThis, builtin = builtinClaudeUsage) {
+// omp's Anthropic model list on the shared login (#319). omp's own discovery asks
+// api.anthropic.com with a fetch taken before extensions load, so it would never
+// reach the socket. This runs that same discovery with the placeholder, the
+// proxy's origin, and a fetch that lets `GET /v1/models` alone out on the socket
+// (models.dev, the public catalog it reads names and prices from, goes as
+// before). omp takes a provider's own discovery as the whole list, so its
+// bundled models the account does not list stay beside the listed ones, as they
+// do with omp's discovery; a failed read throws, and omp keeps what it has.
+export const claudeModelsPath = "/v1/models";
+type Catalog = {
+  anthropicModelManagerOptions(config: { apiKey?: string; baseUrl?: string; fetch?: typeof fetch }): { fetchDynamicModels?: () => Promise<readonly any[] | null> };
+  getBundledModels(provider: string): readonly any[];
+};
+const builtinCatalog = async (): Promise<Catalog> => await import("@oh-my-pi/pi-catalog") as unknown as Catalog;
+
+export function claudeModelsFetch(routed: typeof fetch): typeof fetch {
+  return ((input: string | URL | Request, init?: RequestInit) => {
+    const href = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (!href.startsWith(`${claudeOrigin}/`)) return routed(input, init);
+    const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+    const path = href.slice(claudeOrigin.length).split("?")[0];
+    if (method !== "GET" || path !== claudeModelsPath) {
+      return Promise.resolve(new Response('{"type":"error","error":{"type":"permission_error"}}',
+        { status: 403, headers: { "content-type": "application/json" } }));
+    }
+    return routed(input, init);
+  }) as typeof fetch;
+}
+
+export function claudeModels(routed: typeof fetch, catalog = builtinCatalog) {
+  return async () => {
+    const own = await catalog();
+    const listed = await own.anthropicModelManagerOptions({
+      apiKey: claudePlaceholder, baseUrl: claudeOrigin, fetch: claudeModelsFetch(routed),
+    }).fetchDynamicModels?.();
+    if (!listed) throw new Error("the shared Claude login's model list is unavailable");
+    const ids = new Set(listed.map(model => model.id));
+    const bundled = own.getBundledModels("anthropic").filter(model => !ids.has(model.id));
+    return [...listed, ...bundled.map(model => ({ ...model, baseUrl: claudeOrigin }))];
+  };
+}
+
+export function sharedClaudeLogin(pi: Pick<ExtensionAPI, "registerProvider">, env = process.env, target: { fetch: typeof fetch } = globalThis, builtin = builtinClaudeUsage, catalog = builtinCatalog) {
   const socket = env[claudeSocketVariable];
   if (!socket) return;
   const holder = target as typeof target & { [claudeKey]?: true };
@@ -245,7 +287,9 @@ export function sharedClaudeLogin(pi: Pick<ExtensionAPI, "registerProvider">, en
     holder[claudeKey] = true;
   }
   const routed = ((input: string | URL | Request, init?: RequestInit) => target.fetch(input, init)) as typeof fetch;
-  pi.registerProvider("anthropic", { apiKey: claudePlaceholder, usage: claudeUsage(routed, builtin) });
+  pi.registerProvider("anthropic", {
+    apiKey: claudePlaceholder, usage: claudeUsage(routed, builtin), fetchDynamicModels: claudeModels(routed, catalog),
+  });
 }
 
 export default function vendetta(pi: ExtensionAPI) {
