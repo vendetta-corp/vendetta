@@ -19,6 +19,8 @@ const FRESH: Duration = Duration::from_secs(30);
 /// How long a first ask waits on the host: a turn never waits long on a link
 /// that is down.
 const WAIT: Duration = Duration::from_secs(5);
+/// How long no answer serves before the host is asked again, waited for.
+const RETRY: Duration = Duration::from_secs(5);
 /// The most answers kept.
 const MAX_KEPT: usize = 256;
 
@@ -46,7 +48,12 @@ enum Plan {
 
 fn plan(slot: &str, now: Instant) -> Plan {
     with(|kept| match kept.get_mut(slot) {
-        Some(held) if now.duration_since(held.at) < FRESH || held.asking => {
+        Some(held) if held.asking => Plan::Kept(held.value.clone()),
+        Some(held) if held.value.is_null() && now.duration_since(held.at) >= RETRY => {
+            held.asking = true;
+            Plan::Ask
+        }
+        Some(held) if held.value.is_null() || now.duration_since(held.at) < FRESH => {
             Plan::Kept(held.value.clone())
         }
         Some(held) => {
@@ -84,7 +91,10 @@ fn keep(slot: &str, value: Value) {
 }
 
 fn ask_host(payload: Value) -> Value {
-    host_calls::ask(payload, WAIT).unwrap_or(Value::Null)
+    host_calls::ask(payload, WAIT).unwrap_or_else(|error| {
+        eprintln!("Workflows: the host did not answer: {error:#}");
+        Value::Null
+    })
 }
 
 /// The host's answer to `payload`, kept by `slot`: a stale one serves while
@@ -120,7 +130,7 @@ fn asked(slot: &str, payload: Value) -> Value {
 pub(crate) fn instructions(key: &str) -> Instructions {
     let answer = asked(
         &format!("instructions:{key}"),
-        json!({"workflows": "instructions", "key": key}),
+        json!({"workflows": "instructions", "args": {"key": key}}),
     );
     let mut instructions: Instructions = serde_json::from_value(answer).unwrap_or_default();
     instructions.key = key.to_owned();
@@ -180,7 +190,7 @@ pub(crate) fn serve(link: &Link, payload: &Value) -> Result<Value> {
             ))?)
         }
         Some("instructions") => {
-            let key = payload["key"].as_str().unwrap_or_default();
+            let key = payload["args"]["key"].as_str().unwrap_or_default();
             ensure!(
                 vendetta_protocol::sandbox_key(&sandbox.name, key).is_some(),
                 "workflows: not a sandbox agent's key"
@@ -230,6 +240,14 @@ mod tests {
         assert!(matches!(plan("t:a", later), Plan::Refresh(v) if v["text"] == "x"));
         // While that refresh runs, the stale answer serves.
         assert!(matches!(plan("t:a", later), Plan::Kept(v) if v["text"] == "x"));
+        // No answer serves briefly, then the host is asked again, waited for.
+        keep("t:b", Value::Null);
+        assert!(matches!(
+            plan("t:b", Instant::now()),
+            Plan::Kept(Value::Null)
+        ));
+        let retry = Instant::now() + RETRY + Duration::from_secs(1);
+        assert!(matches!(plan("t:b", retry), Plan::Ask));
     }
 
     #[test]

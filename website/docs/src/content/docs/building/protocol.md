@@ -1,7 +1,7 @@
 ---
 title: "Control protocol"
 description: "The reference for the notification worker's control socket, the only way plugins reach Vendetta."
-lastUpdated: 2026-12-08
+lastUpdated: 2026-12-09
 lead: false
 ---
 
@@ -888,7 +888,9 @@ asks once subscribed and after a `resync`, so a call announced while no link hea
 answered. All three are only for the host's link. The host asks its own plugin
 with the caller's key wrapped as this sandbox's, `sandbox` its name, and `cwd` and `top`
 only inside its clone; a call from no agent is refused. Shipped plugins with commands for
-sandboxes register them inside one though no such plugin runs there.
+sandboxes register them inside one though no such plugin runs there. The sandbox's worker asks the same way
+for its agents' workflows (`{workflows: "instructions", args: {key}}` or `{workflows: "team"}`):
+the host answers from its own config, for the sandbox's project.
 
 A sandbox project's `vendetta.toml` is read on the host, from its repository's default
 branch (see [Project files](#project-files)); trusting and running it are the host's
