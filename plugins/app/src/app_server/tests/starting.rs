@@ -890,7 +890,8 @@ fn a_new_agent_in_a_team_shows_under_its_manager_from_its_first_frame() {
         json!({"type":"agents","request":"x","action":"create","args":{"cwd":"/tmp",
             "project":"p","provider":"omp","in_team":"t999"}}),
     );
-    assert_eq!(next_of(&mut socket, "error")["id"], "x");
+    let refused = next_of(&mut socket, "agents_result");
+    assert_eq!(refused["ok"], false, "{refused}");
     assert!(calls.lock().unwrap().is_empty());
     let (epoch, seq) = {
         let state = fixture.hub.lock();
