@@ -59,6 +59,24 @@ pub fn begin(payload: Value) -> Result<(u64, Receiver<Result<Value, String>>)> {
     Ok((call, answer))
 }
 
+/// What announces a call to the host's link: the worker's event hub.
+static ANNOUNCE: OnceLock<Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync>> = OnceLock::new();
+
+/// How this worker announces the calls it holds; once per process.
+pub fn install(publish: Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync>) {
+    let _ = ANNOUNCE.set(publish);
+}
+
+/// Holds a call, announces it, and waits `time` for the host's answer: for
+/// the worker's own asks, which no connection's hub announces.
+pub fn ask(payload: Value, time: Duration) -> Result<Value> {
+    let (call, answer) = begin(payload)?;
+    if let Some(announce) = ANNOUNCE.get() {
+        announce(&vendetta_protocol::Event::HostCall { call });
+    }
+    wait_for(call, &answer, time)
+}
+
 /// The calls the host has not taken: what a host that may have missed their
 /// announcement (a new link, or an event queue that overflowed) takes now.
 pub fn untaken() -> Vec<u64> {

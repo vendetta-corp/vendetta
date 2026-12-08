@@ -264,17 +264,21 @@ pub(crate) fn decide(
         return Err("That item no longer waits for approval.".into());
     }
     let mut lines = vec![Line::styled(file_name.clone(), muted)];
+    let mut workflows: Vec<&str> = Vec::new();
     let (decision, agents, schedules): (Decision, Vec<&AgentStatus>, Vec<&ScheduleStatus>) =
         match file.state {
-            "untrusted" => (
-                Decision::Trust,
-                // Old bindings the file dropped are not what it starts.
-                file.agents
-                    .iter()
-                    .filter(|agent| agent.state != "superseded")
-                    .collect(),
-                file.schedules.iter().collect(),
-            ),
+            "untrusted" => {
+                workflows = file.workflows.iter().map(String::as_str).collect();
+                (
+                    Decision::Trust,
+                    // Old bindings the file dropped are not what it starts.
+                    file.agents
+                        .iter()
+                        .filter(|agent| agent.state != "superseded")
+                        .collect(),
+                    file.schedules.iter().collect(),
+                )
+            }
             "trusted" if !pending.is_empty() => {
                 let mut agents = Vec::new();
                 let mut schedules = Vec::new();
@@ -282,6 +286,7 @@ pub(crate) fn decide(
                     match (item.kind, &item.agent, &item.schedule) {
                         ("agent", Some(agent), None) => agents.push(agent),
                         ("schedule", None, Some(schedule)) => schedules.push(schedule),
+                        ("workflow", None, None) => workflows.push(item.id.as_str()),
                         _ => {
                             return Err(format!(
                                 "The worker listed {} {} without what it starts; try again in a moment.",
@@ -312,7 +317,7 @@ pub(crate) fn decide(
                 });
             }
         };
-    if agents.is_empty() && schedules.is_empty() {
+    if agents.is_empty() && schedules.is_empty() && workflows.is_empty() {
         lines.push(Line::raw(""));
         lines.push(Line::styled("It declares nothing yet.", muted));
     }
@@ -331,6 +336,18 @@ pub(crate) fn decide(
             schedules
                 .iter()
                 .map(|schedule| schedule_row(file, schedule)),
+        );
+    }
+    if !workflows.is_empty() {
+        lines.push(Line::raw(""));
+        lines.push(Line::styled(
+            "Applies your installed workflows to its agents:",
+            Style::default().fg(FG),
+        ));
+        lines.extend(
+            workflows
+                .iter()
+                .map(|name| Line::styled(format!("  {name}"), Style::default().fg(FG))),
         );
     }
     let (title, note) = match &decision {
@@ -565,6 +582,32 @@ pub(crate) fn info(
             format!("      {}", target(file, schedule)),
             muted,
         ));
+    }
+    if let Some(note) = &file.note {
+        lines.push(Line::raw(""));
+        lines.push(heading("Note"));
+        lines.push(Line::styled(format!("  {note}"), muted));
+    }
+    if !file.workflows.is_empty() {
+        lines.push(Line::raw(""));
+        lines.push(heading("Workflows"));
+        for name in &file.workflows {
+            let waiting = file
+                .pending
+                .iter()
+                .any(|item| item.kind == "workflow" && item.id == *name);
+            lines.push(Line::from(vec![
+                Span::styled(format!("  {name} "), Style::default().fg(FG).bold()),
+                Span::styled(
+                    if waiting {
+                        "· waiting for your approval"
+                    } else {
+                        "· your installed workflow"
+                    },
+                    muted,
+                ),
+            ]));
+        }
     }
     if !file.pending.is_empty() {
         lines.push(Line::raw(""));

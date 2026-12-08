@@ -64,6 +64,10 @@ Vendetta starts gets them once, ahead of its first prompt, and a new manager ahe
 brief. A harness's own subagents and teammates get none. `vendetta workflow mine` prints
 what the calling agent reads.
 
+An agent in a [sandbox](sandboxes.md) reads the workflows of the Vendetta that hosts it,
+for the sandbox's project, with roles from its teams there; the sandbox's own config has
+none. While the sandbox cannot reach its host, its agents read none.
+
 ## Vendetta's own: default
 
 The `default` workflow ships with Vendetta and applies everywhere: its manager text is how a
@@ -118,8 +122,23 @@ claude = { effort = "high" }
 does Settings → Workflows in the Vendetta app: review and install, your text for each
 role, where each applies, Update, and Remove.
 
-Workflows for every project come first, then those for chosen projects; within each, by
-`order`, then name. An agent reads each one's text under a heading naming it; when several
+### From a project's file
+
+A project's [`vendetta.toml`](project-file.md) can name workflows you installed, so they
+travel with the repository:
+
+```toml
+workflows = ["careful-teams", "release"]
+```
+
+They apply to that project once you trust the file, as its agents do; a name added later
+waits for your approval. One you turned off, or whose `skip_projects` lists the project,
+stays off; a name you have not installed is shown with the file and applies nothing.
+
+### Order
+
+Workflows for every project come first, then those the project's file names, in its
+order, then those you scoped to the project; within each, by `order`, then name. An agent reads each one's text under a heading naming it; when several
 apply, it is told to ask you (a member: its managers) where two conflict.
 
 Team settings take the last workflow that sets each one, your `[workflows.NAME.team]`

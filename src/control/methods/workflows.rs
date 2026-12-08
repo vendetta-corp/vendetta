@@ -277,15 +277,21 @@ fn agent_instructions(control: &mut Control, name: &str, arguments: Value) -> Re
                 .with_context(|| format!("No listed agent {key}"))?
         }
     };
-    let roles = roles(control.master_project(), &entry);
-    let project = entry["project"].as_str().unwrap_or_default().to_owned();
-    let effective = resolve::effective(&project, &roles, &[]);
     let key = entry["conversation_key"]
         .as_str()
         .filter(|key| !key.is_empty())
         .or_else(|| entry["process_key"].as_str())
         .unwrap_or_default()
         .to_owned();
+    // In a sandbox, the host's workflows apply, as it composes them.
+    if crate::people::sandboxes::inside::inside() {
+        return Ok(serde_json::to_value(crate::workflows::host::instructions(
+            &key,
+        ))?);
+    }
+    let roles = roles(control.master_project(), &entry);
+    let project = entry["project"].as_str().unwrap_or_default().to_owned();
+    let effective = resolve::effective(&project, &roles, &[]);
     Ok(serde_json::to_value(Instructions {
         key,
         project,
@@ -349,25 +355,35 @@ pub(crate) fn preamble(control: &mut Control, id: &str) -> Option<String> {
     if crate::agents::harness::capabilities(provider).system_instructions {
         return None;
     }
-    let roles = roles(control.master_project(), &entry);
-    let project = entry["project"].as_str().unwrap_or_default();
-    let effective = resolve::effective(project, &roles, &[]);
-    if effective.text.is_empty() {
+    let (text, digest) = if crate::people::sandboxes::inside::inside() {
+        let key = entry["conversation_key"]
+            .as_str()
+            .filter(|key| !key.is_empty())
+            .or_else(|| entry["process_key"].as_str())?;
+        let instructions = crate::workflows::host::instructions(key);
+        (instructions.text, instructions.digest)
+    } else {
+        let roles = roles(control.master_project(), &entry);
+        let project = entry["project"].as_str().unwrap_or_default();
+        let effective = resolve::effective(project, &roles, &[]);
+        (effective.text, effective.digest)
+    };
+    if text.is_empty() {
         return None;
     }
     let process = entry["process_key"].as_str().unwrap_or(id).to_owned();
     let mut sent = SENT.lock().unwrap_or_else(|poison| poison.into_inner());
     if sent
         .iter()
-        .any(|(key, digest)| *key == process && *digest == effective.digest)
+        .any(|(key, sent)| *key == process && *sent == digest)
     {
         return None;
     }
     if sent.len() >= 512 {
         sent.remove(0);
     }
-    sent.push((process, effective.digest));
-    Some(effective.text)
+    sent.push((process, digest));
+    Some(text)
 }
 
 /// `text` with the agent's workflows ahead of it, where they go that way.

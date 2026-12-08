@@ -15,7 +15,14 @@ and its decisions: `docs/dev/plans/workflows.md`; the methods: docs/protocol.md,
   `store.rs`: installs under `<data>/workflows/NAME/COMMIT12/` with `install.json`, local
   folders, updates with their diff, fork, remove. `resolve.rs`: the workflows read per config
   change (local folders again after 3 s), stacked for a project and roles, and the team
-  settings with origins. `cli.rs`: `vendetta workflow`.
+  settings with origins; the names each trusted project file applies, by project, which the
+  reconciler sets each pass (`set_project_files`), so a read is a map lookup. `cli.rs`:
+  `vendetta workflow`. `host.rs`: a sandbox's asks to its host (`host_calls`, payload
+  `{workflows: instructions|team}`), each answer kept 30 s and asked again in the background,
+  a first one waited for 5 s, none on failure; the host's side (`serve`, from
+  `link.rs`'s `serve_host_call`) takes only the agent's key, finds it in the sandbox's
+  listing, and composes for its project as the host lists it (`route::listed_as`) and its
+  roles by the sandbox's teams and the host's.
 - `src/workflows/page.rs`: Settings → Workflows (`docs/dev/plugin-ui-settings.md`), answered in
   `control/server.rs` as the Plugins page is, the owner's alone.
 - `src/control/methods/workflows.rs`: the methods, `roles` of a listed agent, and
@@ -29,6 +36,15 @@ and its decisions: `docs/dev/plans/workflows.md`; the methods: docs/protocol.md,
   relay's reminders (`relay::remind_ms`, by the member's project).
 
 ## Behavior to preserve
+
+- A project file's `workflows` (`src/projects/file.rs`) name installed workflows and are
+  approved as its agents are (`workflow:NAME` in its trust's `approved`, a later name
+  `pending` with kind `workflow`); only the approved apply, the last applied while the file
+  does not check. The owner's `enabled = false` and `skip_projects` hold over a file. A name
+  not installed goes in the file's `note`. Stacking: every project's, the file's in its
+  order, then the owner's for the project.
+- Inside a sandbox, `agent_instructions`, the preamble, and `team_settings` are the host's
+  (decision 10): never the sandbox's own config.
 
 - Nothing from a repository applies before the owner saw that commit's text: install and
   update name the commit and are refused (`changed`) when the source moved. Local folders are
