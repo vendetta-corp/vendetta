@@ -903,8 +903,8 @@ export function Sidebar() {
   };
   const selecting = !!selection && tab === "chats";
   // The chat list's search is the switcher's, with a keyboard: the box opens it with what was typed.
-  // History, agents being chosen, and a phone's list, as on iOS, filter in place.
-  const pops = (simple || tab === "chats") && !selecting && !phone;
+  // History, the projects layout, agents being chosen, and a phone's list, as on iOS, filter in place.
+  const pops = (simple || (tab === "chats" && !projectsLayout)) && !selecting && !phone;
   const listQuery = pops ? "" : query;
   const popUp = (text = "") => {
     search.current?.blur();
