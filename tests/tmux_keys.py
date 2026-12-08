@@ -8,6 +8,7 @@ import fcntl
 import os
 from pathlib import Path
 import pty
+import re
 import select
 import struct
 import subprocess
@@ -227,9 +228,13 @@ def main():
         config.write_text(owned_worker.tmux_table(socket))
         keys = ('[plugins.terminal-tmux.keys]\nchooser = "alt+x"\nmaster = "alt+shift+a"\n'
                 'previous = "alt+shift+d"\nagents = "alt+a"\nlayout = "alt+z"\n')
-        server = lambda: subprocess.run([*tmux, 'show-options', '-s'], env=env, capture_output=True,
-                                        text=True).stdout + subprocess.run(
-            [*tmux, 'show-hooks', '-g'], env=env, capture_output=True, text=True).stdout
+        # Program status's own hooks, which pipe new panes, go with the host;
+        # the keys leave everything else as it was.
+        server = lambda: '\n'.join(line for line in (
+            subprocess.run([*tmux, 'show-options', '-s'], env=env, capture_output=True,
+                           text=True).stdout + subprocess.run(
+                [*tmux, 'show-hooks', '-g'], env=env, capture_output=True, text=True).stdout
+        ).splitlines() if not re.fullmatch(r'after-(new-session|new-window|split-window)(\[112\] pipe-pane .*)?', line))
         untouched = server()
         try:
             with owned_worker.worker(BINARY, socket, config, env, temp / 'worker.log'):
