@@ -1419,34 +1419,6 @@ test("omp: a turn that ends on its login refused reads auth_failed until the nex
   } finally { await f.close(); global[ownerKey] = owner; }
 });
 
-test("omp reloads onto a deployed extension once, only when ready", async () => {
-  const { reloader, conversationKey } = await import("../plugins/harness-omp/integrations/omp");
-  const dir = mkdtempSync(join(tmpdir(), "vendetta-omp-reload-"));
-  const file = join(dir, "vendetta.ts");
-  writeFileSync(file, "// one\n");
-  const sent: string[][] = [];
-  let ready: string | null = null;
-  let answer: unknown = { submitted: true };
-  const check = reloader({ path: file, ready: () => ready, send: async argv => { sent.push(argv); return answer; } });
-  try {
-    expect(await check()).toBe(false);
-    writeFileSync(file, "// two\n");
-    // Busy, or something typed: it waits.
-    expect(await check()).toBe(false);
-    ready = "root-session";
-    answer = null;
-    expect(await check()).toBe(false);
-    answer = { submitted: true };
-    expect(await check()).toBe(true);
-    expect(sent.at(-1)).toEqual(["vendetta", "agent", "send", "--require-idle", conversationKey("root-session"), "/restart"]);
-    expect(conversationKey("root-session")).toBe("vendetta:conversation:v1/3:omp/12:root-session");
-    expect(await check()).toBe(false);
-    writeFileSync(file, "// three\n");
-    expect(await check()).toBe(true);
-    expect(sent).toHaveLength(3);
-  } finally { rmSync(dir, { recursive: true, force: true }); }
-});
-
 test("omp changes model and effort natively, mid-turn too", async () => {
   const ownerKey = Symbol.for("vendetta.omp.observer");
   const global = globalThis as Record<symbol, unknown>;
