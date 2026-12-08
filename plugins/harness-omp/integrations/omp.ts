@@ -435,6 +435,24 @@ export function sharedClaudeLogin(pi: Pick<ExtensionAPI, "registerProvider">, en
   });
 }
 
+/** The models a session can run, as Vendetta's model picker offers them: at most
+ * 512, each `provider/id` (what `--model` takes) and its name, one line each. */
+export function offeredModels(models: Array<{ provider?: unknown; id?: unknown; name?: unknown }>): Array<{ id: string; name: string }> {
+  const offered: Array<{ id: string; name: string }> = [];
+  const seen = new Set<string>();
+  for (const model of models) {
+    if (typeof model?.provider !== "string" || typeof model.id !== "string") continue;
+    const id = `${model.provider}/${model.id}`;
+    if (seen.has(id) || id.length > 256 || /\s|\p{Cc}/u.test(id) || id.startsWith("-")) continue;
+    const name = typeof model.name === "string" && model.name.trim() && model.name.length <= 256 && !/\p{Cc}/u.test(model.name)
+      ? model.name.trim() : id;
+    seen.add(id);
+    offered.push({ id, name });
+    if (offered.length >= 512) break;
+  }
+  return offered;
+}
+
 /** A name Vendetta passes at launch: one line, 1 to 80 characters, trimmed. */
 export function launchName(name: string): boolean {
   return name.length > 0 && name.trim() === name && [...name].length <= 80 && !/\p{Cc}/u.test(name);
@@ -954,6 +972,18 @@ export default function vendetta(pi: ExtensionAPI) {
     registerAsk();
     startBridge();
     try { const open = ctx.getPendingPlanReview?.(); if (open) openReview(open, ctx); } catch { /* The terminal answers it. */ }
+    offerModels(ctx);
+  }
+  // What Vendetta's model picker offers for omp: this session's models.
+  function offerModels(ctx: ExtensionContext) {
+    try {
+      const listed = ctx.models?.list?.();
+      if (!Array.isArray(listed) || !listed.length) return;
+      const models = join(dir, "omp-models.json");
+      const staged = join(dir, `.omp-models-${process.pid}.tmp`);
+      writeFileSync(staged, JSON.stringify(offeredModels(listed)), { mode: 0o600 });
+      renameSync(staged, models);
+    } catch { /* The picker keeps the last list. */ }
   }
   function openReview(event: PlanReview & { sessionId?: string }, ctx: ExtensionContext) {
     if (!root(ctx) || typeof ctx.resolvePlanReview !== "function") return;

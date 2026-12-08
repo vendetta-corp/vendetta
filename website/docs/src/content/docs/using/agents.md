@@ -1,7 +1,7 @@
 ---
 title: "Managed agents"
 description: "Agents Vendetta starts run in native panes inside one pinned Agents tab (window 0) per project, on your tmux server."
-lastUpdated: 2026-12-06
+lastUpdated: 2026-12-08
 lead: false
 ---
 
@@ -85,7 +85,8 @@ env = { OPENCODE_PERMISSION = '"allow"' }
   `max`; OpenCode takes none.
 - `models` replaces the models offered at creation and in a chat's model switch. Unset,
   Claude offers its current models as its `/model` picker lists them for your account,
-  Codex what its `/model` lists, and omp and OpenCode none. Any model may be typed.
+  Codex what its `/model` lists, omp the models its last session started could run, and
+  OpenCode none. Any model may be typed.
 - `command` is the program this host runs for the harness, then any arguments that lead
   every launch. A name is found on `PATH`. Launches, schedules, project agents, team
   members, and the Master use it. A harness whose program is missing is not offered.
