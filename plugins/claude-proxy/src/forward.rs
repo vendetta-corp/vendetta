@@ -25,11 +25,13 @@ pub const OAUTH_BETA: &str = "oauth-2025-04-20";
 const MAX_TAP: usize = 1024 * 1024;
 
 /// What the proxy forwards: method and path, the query aside.
-pub const ALLOWED: [(&str, &str); 4] = [
+pub const ALLOWED: [(&str, &str); 5] = [
     ("POST", "/v1/messages"),
     ("POST", "/v1/messages/count_tokens"),
     ("GET", "/api/claude_code/policy_limits"),
     ("GET", "/v1/models"),
+    // The login's usage meter, read-only: omp's (#310).
+    ("GET", "/api/oauth/usage"),
 ];
 
 /// Headers never forwarded: the client's credentials, the host, and

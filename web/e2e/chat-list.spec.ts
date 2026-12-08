@@ -55,43 +55,77 @@ test("a queued message with mentions shows its text, and an edit keeps the refer
   expect(edit?.text).toMatch(/^Only @Fix the HUD resize, please\n\nVendetta references:\n- @Fix the HUD resize: Vendetta agent [^\n]*conversation_key \S+$/);
 });
 
-test("searches titles, messages, and exited conversations", async ({ page }) => {
+test("the list's search box opens the search, which finds titles, messages, and exited conversations", async ({ page }) => {
   await open(page);
-  const search = page.getByLabel("Search chats");
-  const list = page.locator(".sidebar .list");
-  await expect(search).toHaveAttribute("placeholder", "Chats and projects");
+  const box = page.getByLabel("Search chats");
+  await expect(box).toHaveAttribute("placeholder", "Chats, projects, messages");
+  // Typing in the box opens the search with the letters typed so far.
+  await box.click();
+  const dialog = page.getByRole("dialog", { name: "Search" });
+  const search = dialog.getByRole("combobox");
+  await expect(search).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  // The list itself is never filtered in place.
+  await expect(box).toHaveValue("");
+  await box.pressSequentially("anc");
+  await expect(search).toHaveValue("anc");
+  await expect(search).toBeFocused();
+  await page.keyboard.type("hor");
+  await expect(search).toHaveValue("anchor");
+  await expect(row(page, "Checkout copy")).toBeVisible();
+  const list = dialog.getByRole("listbox");
   // Titles first: messages are searched only once picked.
-  await search.fill("anchor");
-  await expect(page.getByRole("radio", { name: "Titles" })).toHaveAttribute("aria-checked", "true");
+  await expect(dialog.getByRole("radio", { name: "Titles" })).toHaveAttribute("aria-checked", "true");
   await expect(list).toHaveAttribute("aria-busy", "false");
-  await expect(page.locator(".hit")).toHaveCount(0);
-  await page.getByRole("radio", { name: "Messages" }).click();
+  await expect(dialog.locator(".is-hit")).toHaveCount(0);
+  await dialog.getByRole("radio", { name: "Messages" }).click();
   await expect(search).toHaveAttribute("placeholder", "Messages");
-  await expect(page.locator(".hit", { hasText: "Where should the HUD anchor" })).toBeVisible();
+  await expect(dialog.locator(".is-hit", { hasText: "Where should the HUD anchor" })).toBeVisible();
+  await expect(search).toBeFocused();
   // A match shows as plain text, as the chat list previews it.
-  const master = page.locator(".hit", { hasText: "Release notes needs an approval" });
+  const master = dialog.locator(".is-hit", { hasText: "Release notes needs an approval" });
   await expect(master).toBeVisible();
   await expect(master).not.toContainText("**");
-  await page.getByRole("radio", { name: "Titles" }).click();
-  await expect(page.locator(".hit")).toHaveCount(0);
+  await dialog.getByRole("radio", { name: "Titles" }).click();
+  await expect(dialog.locator(".is-hit")).toHaveCount(0);
   // Clearing the search forgets the scope: the next one starts on titles.
-  await page.getByRole("radio", { name: "All", exact: true }).click();
-  await expect(page.locator(".hit").first()).toBeVisible();
+  await dialog.getByRole("radio", { name: "All", exact: true }).click();
+  await expect(dialog.locator(".is-hit").first()).toBeVisible();
   await search.fill("");
   await search.fill("anchor");
-  await expect(page.getByRole("radio", { name: "Titles" })).toHaveAttribute("aria-checked", "true");
+  await expect(dialog.getByRole("radio", { name: "Titles" })).toHaveAttribute("aria-checked", "true");
   await expect(list).toHaveAttribute("aria-busy", "false");
-  await expect(page.locator(".hit")).toHaveCount(0);
+  await expect(dialog.locator(".is-hit")).toHaveCount(0);
+  // A message found opens its chat.
+  await dialog.getByRole("radio", { name: "Messages" }).click();
+  await dialog.locator(".is-hit", { hasText: "Where should the HUD anchor" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page).toHaveURL(/#\/topic\//);
+  // An exited conversation without a chat is found, and resumes after asking.
+  await box.click();
   await search.fill("coach");
-  await expect(page.locator(".row--history", { hasText: "Personal coach" })).toBeVisible();
+  const coach = dialog.locator(".is-resume", { hasText: "Personal coach" });
+  await expect(coach).toContainText("Resume");
+  await coach.click();
+  await page.getByRole("dialog").getByRole("button", { name: "Resume" }).click();
+  await expect(page.locator(".toast")).toContainText("Resuming Personal coach");
+  // Down moves through the results; Enter opens the one chosen.
+  await box.click();
   await search.fill("checkout");
-  await expect(row(page, "Checkout copy")).toBeVisible();
-  await expect(row(page, "Release notes")).toHaveCount(0);
-  // Down moves into the results; Enter opens the top one.
-  await search.press("ArrowDown");
-  await expect(row(page, "Checkout copy").locator(".row__link")).toBeFocused();
+  await expect(dialog.getByRole("option").first()).toContainText("Checkout copy");
   await search.press("Enter");
   await expect(page).toHaveURL(/#\/topic\/t4$/);
+});
+
+test("History filters its own list in place", async ({ page }) => {
+  await open(page);
+  await page.getByRole("radio", { name: "History" }).click();
+  const box = page.getByLabel("Search history");
+  await box.fill("coach");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.locator(".row--history", { hasText: "Personal coach" })).toBeVisible();
+  await expect(page.locator(".row--history", { hasText: "Checkout copy" })).toHaveCount(0);
 });
 
 test("searches inside a chat and steps between matches", async ({ page }) => {

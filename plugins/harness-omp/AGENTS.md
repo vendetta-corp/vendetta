@@ -33,7 +33,10 @@ These rules are the owner's: change them only when asked, and add new ones here,
   omp ignores, so a `claude` its shell runs takes the same login. The extension (`sharedClaudeLogin`) routes
   that origin to the socket with Bun's `unix` fetch (omp's https transport bypasses
   `fetch`; plain http uses it) and registers an OAuth-shaped placeholder key, which wins
-  over omp's own stored login; the proxy drops it and adds the real token. Without the
+  over omp's own stored login; the proxy drops it and adds the real token. Its usage meter
+  (owner, #310) is a `usage` provider for `anthropic`: omp's own Claude usage reader with the
+  placeholder and a fetch that lets out `GET /api/oauth/usage` on the socket alone, so it
+  shows the shared login's usage and never sends omp's own. Without the
   extension the base URL resolves nowhere. With no shared login nothing changes.
 - Native questions need omp 18.1.14+, and permission dialogs a release with
   `tool_approval_requested`. Only the owner makes approval decisions.

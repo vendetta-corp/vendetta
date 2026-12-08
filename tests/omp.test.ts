@@ -6,7 +6,7 @@ import { createConnection } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import type { AskToolInput, ExtensionAPI, ExtensionContext, ToolDefinition } from "@oh-my-pi/pi-coding-agent";
 import { createInteractiveBridge, kernel, type Identity, type Question, type Request } from "../crates/harness/integrations/interactive";
-import extension, { claudeOrigin, claudePlaceholder, sharedClaudeLogin } from "../plugins/harness-omp/integrations/omp";
+import extension, { claudeOrigin, claudePlaceholder, claudeUsagePath, sharedClaudeLogin } from "../plugins/harness-omp/integrations/omp";
 import { createServer } from "node:net";
 
 test.each([true, false])("omp tracks root lifecycle without child interference (hasUI=%s)", async (hasUI) => {
@@ -1093,9 +1093,25 @@ test("omp takes the shared Claude login only through the socket the worker names
       routed.push(String(input));
       return Promise.resolve(new Response("direct"));
     }) as typeof fetch };
-    sharedClaudeLogin(pi as never, { VENDETTA_ANTHROPIC_UNIX_SOCKET: socket }, wrapped);
-    sharedClaudeLogin(pi as never, { VENDETTA_ANTHROPIC_UNIX_SOCKET: socket }, wrapped);
-    expect(registered).toEqual([["anthropic", { apiKey: claudePlaceholder }], ["anthropic", { apiKey: claudePlaceholder }]]);
+    // omp's own Claude usage reader, as the extension finds it in omp.
+    const asked: Array<{ params: any; fetched: Response[] }> = [];
+    const builtin = async () => ({
+      id: "anthropic",
+      async fetchUsage(params: any, ctx: { fetch: typeof fetch }) {
+        const fetched = [
+          await ctx.fetch(`${params.baseUrl}${claudeUsagePath}`, { headers: { authorization: `Bearer ${params.credential.accessToken}` } }),
+          await ctx.fetch(`${params.baseUrl}/api/oauth/profile`),
+          await ctx.fetch(`https://api.anthropic.com${claudeUsagePath}`),
+          await ctx.fetch(`${params.baseUrl}${claudeUsagePath}`, { method: "POST" }),
+        ];
+        asked.push({ params, fetched });
+        return { provider: "anthropic", fetchedAt: 1, limits: [] };
+      },
+      parseRateLimitHeaders: () => ({ provider: "anthropic", fetchedAt: 2, limits: [] }),
+    });
+    sharedClaudeLogin(pi as never, { VENDETTA_ANTHROPIC_UNIX_SOCKET: socket }, wrapped, builtin as never);
+    sharedClaudeLogin(pi as never, { VENDETTA_ANTHROPIC_UNIX_SOCKET: socket }, wrapped, builtin as never);
+    expect(registered.map(([name, config]) => [name, (config as { apiKey: string }).apiKey])).toEqual([["anthropic", claudePlaceholder], ["anthropic", claudePlaceholder]]);
     const response = await wrapped.fetch(`${claudeOrigin}/v1/messages?beta=true`, {
       method: "POST", headers: { authorization: `Bearer ${claudePlaceholder}` }, body: "{}",
     });
@@ -1106,6 +1122,31 @@ test("omp takes the shared Claude login only through the socket the worker names
     await wrapped.fetch("http://localhost:3000/");
     await wrapped.fetch("https://api.anthropic.com/v1/messages");
     expect(routed).toEqual(["http://localhost:3000/", "https://api.anthropic.com/v1/messages"]);
+
+    // The usage meter reads the shared login: omp's own reader, given the
+    // placeholder for whatever login omp holds, reaches the socket with
+    // `GET /api/oauth/usage` alone; nothing else it asks leaves.
+    const usage = (registered[0][1] as { usage: any }).usage;
+    expect(usage.supports({ provider: "anthropic", credential: { type: "oauth", accessToken: "own" } })).toBe(true);
+    const report = await usage.fetchUsage(
+      { provider: "anthropic", credential: { type: "oauth", accessToken: "own", email: "own@example.com" } },
+      { fetch: () => { throw new Error("omp's own fetch is never used"); } },
+    );
+    expect(report).toEqual({ provider: "anthropic", fetchedAt: 1, limits: [] });
+    expect(asked[0].params.baseUrl).toBe(claudeOrigin);
+    expect(asked[0].params.credential).toEqual({ type: "oauth", accessToken: claudePlaceholder });
+    expect(asked[0].fetched.map(r => r.status)).toEqual([200, 403, 403, 403]);
+    expect(heads).toHaveLength(2);
+    expect(heads[1]).toStartWith(`GET ${claudeUsagePath} HTTP/1.1`);
+    expect(heads[1]).not.toContain("own");
+    expect(routed).toHaveLength(2);
+    expect(usage.parseRateLimitHeaders({})).toEqual({ provider: "anthropic", fetchedAt: 2, limits: [] });
+    // Without omp's reader the meter reports nothing rather than another login.
+    const bare: Array<[string, any]> = [];
+    sharedClaudeLogin({ registerProvider: (name: string, config: unknown) => bare.push([name, config]) } as never,
+      { VENDETTA_ANTHROPIC_UNIX_SOCKET: socket }, wrapped, (async () => { throw new Error("absent"); }) as never);
+    expect(await bare[0][1].usage.fetchUsage({ provider: "anthropic", credential: { type: "oauth", accessToken: "own" } }, { fetch })).toBeNull();
+    expect(heads).toHaveLength(2);
   } finally {
     server.close();
     rmSync(dir, { recursive: true, force: true });

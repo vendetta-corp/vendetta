@@ -8,8 +8,9 @@ real omp, in print mode, with Vendetta's extension as installed and a stand-in l
 of omp's own in its environment. Checks: the launch names the worker's `claude.sock`
 and the base URL that resolves nowhere, with no token; omp's request reaches the API
 through the socket with the coordinator's token and the OAuth beta, its own login
-never sent; and with the host set to its own login, omp launches with neither, as
-before. No synthetic token in the worker's state or any log.
+never sent; omp's usage meter (`omp usage`) reads the coordinator's login through the
+socket, `GET /api/oauth/usage` alone with its token; and with the host set to its own
+login, omp launches with neither, as before. No synthetic token in the worker's state or any log.
 
 Run after the itest build: python3 tests/omp_claude_login.py"""
 import contextlib
@@ -58,6 +59,11 @@ if os.environ.get("VENDETTA_ANTHROPIC_UNIX_SOCKET"):
                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
     (temp / ("out-" + str(pid))).write_text(json.dumps(dict(code=done.returncode, stdout=done.stdout,
                                                              stderr=done.stderr[-4000:])))
+    usage = subprocess.run([{omp!r}, "usage", "--json", "--provider", "anthropic", "--no-extensions",
+                            "-e", {extension!r}],
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+    (temp / ("usage-" + str(pid))).write_text(json.dumps(dict(code=usage.returncode, stdout=usage.stdout,
+                                                               stderr=usage.stderr[-4000:])))
 while not (temp / "exit").exists():
     time.sleep(.1)
 '''
@@ -181,6 +187,20 @@ upstream = "http://127.0.0.1:{upstream.server_address[1]}"
         assert not any(OWN_TOKEN in json.dumps(request) for request in proxy.seen), proxy.seen
         print("PASS omp on the host takes the coordinator's login through the worker's claude.sock, "
               'its own never sent')
+
+        usage = temp / f'usage-{pid}'
+        result = json.loads(waiting.wait(lambda: usage.exists() and usage.read_text(),
+                                         'omp usage did not finish', WAIT_S))
+        assert result['code'] == 0, result
+        reports = json.loads(result['stdout'])['reports']
+        assert [[limit['amount']['usedFraction'] for limit in report['limits']]
+                for report in reports if report['provider'] == 'anthropic'] == [[0.42, 0.17]], result
+        oauth = [request for request in proxy.seen if request['path'].startswith('/api/oauth')]
+        assert oauth and all(request == {**request, 'method': 'GET', 'path': '/api/oauth/usage',
+                                         'authorization': f'Bearer {CLAUDE_TOKEN}'} for request in oauth), oauth
+        assert not any(OWN_TOKEN in json.dumps(request) for request in proxy.seen), proxy.seen
+        print("PASS omp's usage meter reads the coordinator's login through claude.sock: "
+              'GET /api/oauth/usage alone, its own login never sent')
 
         shared = base.cli(env, config, 'share', 'host', '--claude-login', 'own')
         assert shared.returncode == 0, shared
