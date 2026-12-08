@@ -17,7 +17,7 @@ struct AppPageScreen: View {
     private var chat: String? {
         guard !view.preview, case .success(let page)? = opened else { return nil }
         let topic = page.topic ?? view.topic
-        return topic.flatMap { model.state.topics[$0] == nil ? nil : $0 }
+        return topic.flatMap { model.listing.topics[$0] == nil ? nil : $0 }
     }
 
     var body: some View {
@@ -150,7 +150,7 @@ struct AppPageScreen: View {
         VStack(spacing: 0) {
             if let chat {
                 ZStack {
-                    Text(model.state.displayName(chat))
+                    Text(model.listing.displayName(chat))
                         .font(Quiet.Fonts.label.weight(.semibold))
                         .foregroundStyle(Quiet.ink)
                         .lineLimit(1)
@@ -192,12 +192,12 @@ struct ChatPeek: View {
     var open: () -> Void
 
     var body: some View {
-        let info = model.state.topics[topic]
-        let line = info.flatMap { model.state.rowPreview(topic, state: $0.state) }
+        let info = model.listing.topics[topic]
+        let line = info.flatMap { info in model.feed(topic).latest.flatMap { _ in model.rowPreview(topic, state: info.state) } }
         Button(action: open) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(model.state.displayName(topic))
+                    Text(model.listing.displayName(topic))
                         .font(Quiet.Fonts.label.weight(.semibold))
                         .foregroundStyle(Quiet.ink)
                     if let line {
@@ -219,7 +219,7 @@ struct ChatPeek: View {
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Chat with \(model.state.displayName(topic))")
+        .accessibilityLabel("Chat with \(model.listing.displayName(topic))")
         .accessibilityIdentifier("page-view-peek")
     }
 }
