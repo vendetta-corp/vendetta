@@ -672,11 +672,36 @@ fn place_in_teams(agents: &mut [Value]) {
         })
     };
     let teams = if renamed || stored().any(|key| ended(key)) {
-        let _ = crate::agents::teams::update(|teams| {
+        let changed = crate::agents::teams::update(|teams| {
+            let before = teams.clone();
             teams.rename(&named);
+            let renamed = teams.clone();
             teams.forget(ended);
-            Ok(())
+            Ok((before, renamed, teams.clone()))
         });
+        // Unlinked, nothing changed: it is made again at the next listing.
+        if let Ok((before, renamed, after)) = changed {
+            {
+                use crate::worker::shared::Shared;
+                for (process, conversation) in &named {
+                    if before.managers.contains_key(process)
+                        || before
+                            .managers
+                            .values()
+                            .any(|team| team.members.contains(process))
+                    {
+                        eprintln!(
+                            "Teams: {process} is now {conversation}, as its provider named it"
+                        );
+                    }
+                }
+                for dropped in renamed.dropped(&after) {
+                    eprintln!(
+                        "Teams: {dropped}: its process ended before its provider named a conversation"
+                    );
+                }
+            }
+        }
         crate::agents::teams::current()
     } else {
         teams
@@ -685,11 +710,21 @@ fn place_in_teams(agents: &mut [Value]) {
     let mutes = if named.iter().any(|(process, _)| mutes.contains(process))
         || mutes.iter().any(|key| ended(key))
     {
-        let _ = crate::agents::mutes::update(|mutes| {
+        let changed = crate::agents::mutes::update(|mutes| {
             crate::agents::mutes::rename(mutes, &named);
+            let renamed = mutes.clone();
             crate::agents::mutes::forget(mutes, ended);
-            Ok(())
+            Ok(renamed.difference(mutes).cloned().collect::<Vec<_>>())
         });
+        if let Ok(forgotten) = changed {
+            {
+                for key in forgotten {
+                    eprintln!(
+                        "Mutes: unmuted {key}: its process ended before its provider named a conversation"
+                    );
+                }
+            }
+        }
         crate::agents::mutes::current()
     } else {
         mutes

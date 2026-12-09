@@ -788,7 +788,9 @@ fn worker_call(coordinator: &Coordinator, id: &str, method: &str, params: Value)
         return coordinator.router.handle(id, method, params);
     }
     if method.starts_with("shared_") {
-        return coordinator.shared.serve(method, &params);
+        return coordinator
+            .shared
+            .serve(id, &hello_name(coordinator, id), method, &params);
     }
     if method.starts_with("projects_") {
         // The projects a schedule runs in, which keep their records.
