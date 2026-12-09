@@ -3,7 +3,7 @@ import VendettaKit
 
 // MARK: - Sharing list
 
-/// The one Sharing list: Claude, Git, and Voice switches, then Skills, MCP
+/// The one Sharing list: Claude, Codex, Antigravity, Git, and Voice switches, then Skills, MCP
 /// servers, and Passwords, each opening its picker. What comes from Everyone
 /// or the project's owner shows dimmed and says so.
 struct SharingRows: View {
@@ -37,7 +37,7 @@ struct SharingRows: View {
     }
 }
 
-/// Claude, Git, or Voice: on or off here, or on from elsewhere. Claude, while there is a
+/// Claude, Codex, Antigravity, Git, or Voice: on or off here, or on from elsewhere. Claude, while there is a
 /// choice, also says where its login comes from; where it is always on, only that.
 struct ShareSwitchRow: View {
     @Environment(AppModel.self) private var model
@@ -90,6 +90,8 @@ struct ShareSwitchRow: View {
     static func subtitle(_ row: ShareRow) -> String {
         switch row {
         case .claude: "Your login, through you"
+        case .codex: "Your ChatGPT login, through you"
+        case .agy: "Your Google login, through you"
         case .git: "Your git login, through you"
         case .voice: "Transcription and reading aloud"
         default: ""

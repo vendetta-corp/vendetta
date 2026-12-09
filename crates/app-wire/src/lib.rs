@@ -1627,6 +1627,10 @@ pub struct FixStep {
 pub enum SharingKind {
     #[default]
     Claude,
+    /// The admin's Codex (ChatGPT) login, from the target's Claude source.
+    Codex,
+    /// The admin's Antigravity (Google) login, likewise.
+    Agy,
     Git,
     Voice,
     Skill,

@@ -264,11 +264,12 @@ test("Claude's login source: pick Coordinator for Ana and it sticks; own agents 
   await expect(pinebox.getByRole("switch", { name: "Claude" })).toBeDisabled();
   await expect(pinebox.getByTestId("share-claude-login")).toHaveText("Default · Coordinator");
 
-  // My sandbox project: Claude first, the menu where a switch would be.
+  // My sandbox project: Claude first, the menu where a switch would be; Codex and Google are grants.
   await page.goto("/#/project/vendetta/sharing");
   const mine = page.getByRole("article", { name: "vendetta sharing" });
   await expect(mine.getByRole("region", { name: "Sharing" }).locator(".q-grow__title").first()).toHaveText("Claude");
-  await expect(mine.getByRole("switch")).toHaveCount(0);
+  await expect(mine.getByRole("switch")).toHaveCount(2);
+  await expect(mine.getByRole("switch", { name: "Claude" })).toHaveCount(0);
   await expect(mine.getByTestId("share-claude-login")).toHaveText("Default · Coordinator");
 
   // Your agents here, after the people: the host's source.
@@ -282,6 +283,26 @@ test("Claude's login source: pick Coordinator for Ana and it sticks; own agents 
   await expect(host.getByTestId("share-claude-login")).toHaveText("Default · Coordinator");
   expect(sent.filter((f) => f.type === "sharing" && f.action === "login").at(-1)?.args).toEqual({ to: "host", login: "default" });
   await shot(page, "claude-login");
+});
+
+test("Codex and Google are grants of their own: off for Ana though she has Claude, on with their switch", async ({ page }) => {
+  const sent: Record<string, any>[] = [];
+  page.on("websocket", (ws) => ws.on("framesent", (f) => typeof f.payload === "string" && sent.push(JSON.parse(f.payload))));
+  await open(page, "#/people/ana");
+  const sharing = page.getByRole("article", { name: "Ana" }).getByRole("region", { name: "Sharing" });
+  await expect(sharing.getByRole("switch", { name: "Claude" })).toBeChecked();
+  const codex = sharing.getByRole("switch", { name: "Codex" });
+  const agy = sharing.getByRole("switch", { name: "Antigravity" });
+  await expect(codex).not.toBeChecked();
+  await expect(agy).not.toBeChecked();
+  await codex.click();
+  await expect(codex).toBeChecked();
+  await expect(sharing.getByTestId("share-codex")).toContainText("Your ChatGPT login");
+  await expect(agy).not.toBeChecked();
+  expect(sent.filter((f) => f.type === "sharing" && f.action === "set").map((f) => f.args)).toEqual([{ to: "person:ana", what: "codex", on: true }]);
+  await page.reload();
+  await online(page);
+  await expect(page.getByRole("article", { name: "Ana" }).getByRole("switch", { name: "Codex" })).toBeChecked();
 });
 
 test("a device that is not the admin's sees what the admin gives, read-only, and no Add person", async ({ page }) => {

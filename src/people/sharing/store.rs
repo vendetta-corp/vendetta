@@ -131,6 +131,10 @@ pub(crate) enum What {
     /// The Claude login, from the source named (`claude@own`,
     /// `claude@coordinator`), else the worker's `[claude] login`.
     Claude(Option<Login>),
+    /// The Codex (ChatGPT) login, from the target's Claude source (#341).
+    Codex,
+    /// The Antigravity (Google) login, likewise.
+    Agy,
     Git,
     Voice,
     Skill(String),
@@ -182,6 +186,8 @@ impl What {
         Ok(match text {
             "claude" => Self::Claude(None),
             "git" => Self::Git,
+            "codex" => Self::Codex,
+            "agy" => Self::Agy,
             _ if text.starts_with("claude@") => Self::Claude(Some(Login::parse(&text[7..])?)),
             "voice" => Self::Voice,
             _ => {
@@ -259,6 +265,8 @@ impl What {
         use vendetta_protocol::rpc::people::SharingKind;
         match self {
             Self::Claude(_) => SharingKind::Claude,
+            Self::Codex => SharingKind::Codex,
+            Self::Agy => SharingKind::Agy,
             Self::Git => SharingKind::Git,
             Self::Voice => SharingKind::Voice,
             Self::Skill(_) => SharingKind::Skill,
@@ -277,17 +285,20 @@ impl What {
         }
     }
 
-    /// Lists' order: Claude, Git, Voice, skills, servers, tools, vaults, items.
+    /// Lists' order: Claude, Codex, Antigravity, Git, Voice, skills,
+    /// servers, tools, vaults, items.
     pub(crate) fn rank(&self) -> u8 {
         match self {
             Self::Claude(_) => 0,
-            Self::Git => 1,
-            Self::Voice => 2,
-            Self::Skill(_) => 3,
-            Self::Mcp(_) => 4,
-            Self::Tool { .. } => 5,
-            Self::Vault { .. } => 6,
-            Self::Item { .. } => 7,
+            Self::Codex => 1,
+            Self::Agy => 2,
+            Self::Git => 3,
+            Self::Voice => 4,
+            Self::Skill(_) => 5,
+            Self::Mcp(_) => 6,
+            Self::Tool { .. } => 7,
+            Self::Vault { .. } => 8,
+            Self::Item { .. } => 9,
         }
     }
 }
@@ -297,6 +308,8 @@ impl fmt::Display for What {
         match self {
             Self::Claude(None) => f.write_str("claude"),
             Self::Claude(Some(login)) => write!(f, "claude@{}", login.name()),
+            Self::Codex => f.write_str("codex"),
+            Self::Agy => f.write_str("agy"),
             Self::Git => f.write_str("git"),
             Self::Voice => f.write_str("voice"),
             Self::Skill(name) => write!(f, "skill:{name}"),

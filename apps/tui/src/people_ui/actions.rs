@@ -3,7 +3,7 @@
 //! it takes: add a person, connect a device, update, their own Master,
 //! rename, remove (its plan first, then their name typed), share a project
 //! or stop sharing it, leave a project shared with you, and Sharing: the
-//! row's Claude, Git, and Voice switches, Claude's login, and its skills,
+//! row's Claude, Codex, Antigravity, Git, and Voice switches, Claude's login, and its skills,
 //! MCP servers (or the MCP gateway's tools page), and passwords. Add follows
 //! its job to the Connect card, which has a QR code and copies through OSC 52;
 //! a broken address has its fix's steps to open or copy. Each call runs off
@@ -1045,6 +1045,21 @@ impl Acting {
                 'c',
                 available.is_none_or(|a| a.claude),
             ),
+            // Your own agents here always have your Codex and Google logins.
+            (
+                SharingKind::Codex,
+                "codex",
+                "Codex login",
+                'x',
+                to != "host" && available.is_none_or(|a| a.claude),
+            ),
+            (
+                SharingKind::Agy,
+                "agy",
+                "Antigravity login",
+                'a',
+                to != "host" && available.is_none_or(|a| a.claude),
+            ),
             (
                 SharingKind::Git,
                 "git",
@@ -2002,6 +2017,19 @@ mod tests {
                 json!({"to": "person:ana", "what": "claude", "login": "coordinator"})
             )
         );
+        // Codex and Google: grants of their own, off until given (#341).
+        for (key, what) in [('x', "codex"), ('a', "agy")] {
+            t.open(&ana);
+            t.press(KeyCode::Char('e'), &ana);
+            t.press(KeyCode::Char(key), &ana);
+            assert_eq!(
+                t.last(),
+                (
+                    "sharing_set".into(),
+                    json!({"to": "person:ana", "what": what, "on": true})
+                )
+            );
+        }
         // Skills: the list, a switch, and the list again.
         t.open(&ana);
         t.press(KeyCode::Char('e'), &ana);

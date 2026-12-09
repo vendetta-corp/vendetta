@@ -376,7 +376,7 @@ function PersonScreen({ overview, person }: { overview: Overview; person: Person
         </div>
         {admin && (
           <div className="person-cols__col person-sharing">
-            <SharingList target={personTarget(person.name)} items={person.sharing} who={person.display_name} caption={`For every project ${person.display_name} makes, and ${person.display_name}’s Master.`} basics={["claude", "git", "voice"]} editable />
+            <SharingList target={personTarget(person.name)} items={person.sharing} who={person.display_name} caption={`For every project ${person.display_name} makes, and ${person.display_name}’s Master.`} basics={["claude", "codex", "agy", "git", "voice"]} editable />
           </div>
         )}
       </div>
@@ -479,7 +479,7 @@ function EveryoneScreen({ overview }: { overview: Overview }) {
       <Head mark={<span className="people-mark is-large"><UsersRound size={22} aria-hidden /></span>} title="Everyone" status={<span className="muted">{n ? `${plural(n, "person", "people")} now, and anyone you add later` : "Anyone you add"}</span>} />
       <div className="person-cols is-single">
         <div className="person-cols__col">
-          <SharingList target="everyone" items={overview.everyone?.sharing ?? []} who="everyone" caption="For every person and every sandbox project, yours too." basics={["claude", "git", "voice"]} editable={overview.me.admin} />
+          <SharingList target="everyone" items={overview.everyone?.sharing ?? []} who="everyone" caption="For every person and every sandbox project, yours too." basics={["claude", "codex", "agy", "git", "voice"]} editable={overview.me.admin} />
         </div>
       </div>
     </article>
@@ -574,7 +574,7 @@ function MyProjectScreen({ overview, project }: { overview: Overview; project: s
             {!admin && mine.shared_with.length === 0 && <p className="q-group__empty">Only you.</p>}
           </div>
           {mine.sandbox && items && (
-            <SharingList target={projectTarget(project)} items={items} who={project} caption={`For agents in ${project}, whoever starts them. Claude and Git are your own login.`} basics={[]} editable={admin} />
+            <SharingList target={projectTarget(project)} items={items} who={project} caption={`For agents in ${project}, whoever starts them. Claude and Git are your own login.`} basics={["codex", "agy"]} editable={admin} />
           )}
         </div>
       </div>
@@ -584,7 +584,7 @@ function MyProjectScreen({ overview, project }: { overview: Overview; project: s
   );
 }
 
-const THEIR_BASICS: Basic[] = ["claude", "git"];
+const THEIR_BASICS: Basic[] = ["claude", "codex", "agy", "git"];
 
 function TheirProjectScreen({ overview, owner, project }: { overview: Overview; owner: Person; project: string }) {
   const [confirm, setConfirm] = useState<Confirmation>();
@@ -661,7 +661,7 @@ function TheirProjectScreen({ overview, owner, project }: { overview: Overview; 
         <Dialog title={`Extra for ${project}`} onClose={() => setAdding(false)} className="dialog--confirm">
           <div className="q-group">
             {offer.map((k) => {
-              const basic = k === "claude" || k === "git";
+              const basic = k in BASIC;
               return (
                 <button
                   key={k}
@@ -673,9 +673,9 @@ function TheirProjectScreen({ overview, owner, project }: { overview: Overview; 
                     else setPicker(k as PickerKind);
                   }}
                 >
-                  <span className="q-grow__icon">{basic ? BASIC[k].icon : PICKER[k as PickerKind].icon}</span>
+                  <span className="q-grow__icon">{basic ? BASIC[k as Basic].icon : PICKER[k as PickerKind].icon}</span>
                   <span className="q-grow__main">
-                    <span className="q-grow__title">{basic ? BASIC[k].label : PICKER[k as PickerKind].title}</span>
+                    <span className="q-grow__title">{basic ? BASIC[k as Basic].label : PICKER[k as PickerKind].title}</span>
                     {basic && <span className="q-grow__sub">For agents in {project}, even without {owner.display_name}’s</span>}
                   </span>
                   {basic ? <Plus size={15} className="q-grow__chev" aria-hidden /> : <ChevronRight size={15} className="q-grow__chev" aria-hidden />}
@@ -692,7 +692,7 @@ function TheirProjectScreen({ overview, owner, project }: { overview: Overview; 
 }
 
 function offerWords(kinds: readonly (Basic | PickerKind)[]): string {
-  const words = kinds.map((k) => (k === "claude" || k === "git" || k === "voice" ? BASIC[k].label : PICKER[k].title));
+  const words = kinds.map((k) => (k in BASIC ? BASIC[k as Basic].label : PICKER[k as PickerKind].title));
   if (words.length === 1) return words[0];
   if (words.length === 2) return `${words[0]} or ${words[1]}`;
   return `${words.slice(0, -1).join(", ")}, or ${words[words.length - 1]}`;
