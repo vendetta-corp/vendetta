@@ -76,6 +76,7 @@ png.workspace = true
 regex.workspace = true
 ring.workspace = true
 resvg = { version = "0.50", default-features = false }
+schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

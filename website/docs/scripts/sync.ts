@@ -48,6 +48,8 @@ const PAGES: Record<string, string> = {
   "hosts.md": "running/hosts",
   "project-file.md": "running/project-file",
   "configuration.md": "running/configuration",
+  "configuration-keys.md": "running/configuration-keys",
+  "delivery-log.md": "running/delivery-log",
   "terminals.md": "running/terminals",
   "plugins.md": "running/plugins",
   "plugin-authoring.md": "building/plugin-reference",

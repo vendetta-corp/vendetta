@@ -203,7 +203,7 @@ pub fn run(command: Command, config: Option<PathBuf>) -> Result<()> {
         }
         Command::Search { words, tag, json } => {
             let location = index::location();
-            let entries = index::load(&location)?;
+            let entries = index::load(&location)?.plugins;
             let found = index::search(&entries, &words, tag.as_deref());
             if json {
                 println!("{}", serde_json::to_string_pretty(&found)?);

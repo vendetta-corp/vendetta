@@ -1,0 +1,8 @@
+# Public scrub rules (scripts/scrub/check.py): `path PREFIX` must not be committed,
+# `blob ID` must not be pushed. Private rules stay outside the repository.
+path .forgejo/
+path deploy/
+blob 3611ad7912294a0c03b94d862caf0ab9d9b33ac5
+blob 2b6d19edabcb2ba4ce902d6904db31e5d3f5ac05
+blob b3f83e9b1bc47a61f8c1b61c37f0c3b9f44d0904
+blob a663f9f5b59b2231ac2ad47bdd24cc4192c7a8d0

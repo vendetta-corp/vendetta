@@ -1,7 +1,7 @@
 ---
 title: "Telegram and Discord"
 description: "Messaging gives each conversation its own Telegram topic or Discord channel."
-lastUpdated: 2026-12-06
+lastUpdated: 2026-12-09
 lead: false
 ---
 
@@ -168,7 +168,7 @@ Other slash commands go to the provider literally. Claude's built-ins that open 
   and Discord, and goes once the question is answered or cancelled. A receipt confirms
   what was accepted. Answering locally removes the buttons.
 - **Approvals** are never offered in Telegram or Discord: answer a permission dialog in
-  the terminal, or a Claude Code one in the [apps](/using/apps/#questions-and-approvals).
+  the terminal, or a Claude Code or omp one in the [apps](/using/apps/#questions-and-approvals).
 - **Claude's own prompts** in its terminal, such as its offer to switch models after a
   flagged message, its usage-credit consent, or an MCP server's request, come to every
   chat as a question card when Claude runs in a tmux pane: pick an
@@ -301,4 +301,4 @@ retry.
 
 `worker.log` records each message's handling as `messaging_delivery` lines with IDs
 and fixed categories, never content; a `rejected` line's `reason` says why, such as
-`question_open` or `worker_not_running`. Bot chats are not end-to-end encrypted.
+`question_open` or `worker_not_running`. [Delivery log](/running/delivery-log/) lists every code. Bot chats are not end-to-end encrypted.

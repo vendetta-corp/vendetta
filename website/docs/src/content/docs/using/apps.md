@@ -1,7 +1,7 @@
 ---
 title: "iOS and web apps"
 description: "The iPhone app and the web client show the Master and each project's agents as chats: live state, replies as they stream, questions and approvals as cards, voice notes, photos, videos, audio…"
-lastUpdated: 2026-12-08
+lastUpdated: 2026-12-09
 lead: false
 ---
 
@@ -107,10 +107,10 @@ A question shows as a card with its options, the recommended one marked; a quest
 several parts walks through them and ends on **Submit**. For your own answer, choose
 **Other / custom**: the message box replies to the card.
 
-A Claude Code agent's permission dialog shows as a card naming the call: the command or
-edit, the file, and why Claude asks, with **Allow once** and **Deny**. Allowed, the call
-runs once; denied, it is refused. Other providers' approvals, and a Claude subagent's,
-wait in the terminal. A card that can no longer be answered loses its buttons and says
+A Claude Code or omp agent's permission dialog shows as a card naming the call: the
+command or edit, the file, and why it asks, with **Allow once** and **Deny**. Allowed, the
+call runs once; denied, it is refused. Other providers' approvals, a Claude subagent's, and
+omp's while it has more than one open, wait in the terminal. A card that can no longer be answered loses its buttons and says
 why: the agent exited, the dialog closed or changed in the terminal, or Vendetta can no
 longer reach the session.
 
