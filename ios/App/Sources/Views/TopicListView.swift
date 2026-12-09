@@ -2014,8 +2014,6 @@ struct HeaderCount: View {
 struct TopicRow: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var typeSize
-    /// On its project's own screen: its sandbox shows only while down, unnamed.
-    @Environment(\.inProject) private var inProject
     var topic: Topic
     var title: String
     var icon: String?
@@ -2073,8 +2071,13 @@ struct TopicRow: View {
                     KeptMark(kept: topic.kept, ephemeral: topic.ephemeral)
                     ReloadMark(topic: topic)
                     DeclaredMark(declared: topic.declared, state: false)
-                    SandboxMark(sandbox: inProject && topic.sandbox?.dimmed != true ? nil : topic.sandbox, name: !inProject)
-                    WorkerMark(name: away?.name ?? model.workerName(topic), unreachable: away != nil)
+                    SandboxMark(sandbox: topic.sandbox?.dimmed == true && !model.simple ? topic.sandbox : nil, name: false)
+                    if let away {
+                        WorkerMark(name: away.name, unreachable: true)
+                    } else if CheckoutLine(topic.checkout) == nil, let place = model.place(of: topic) {
+                        // No folder line to lead: the place goes beside the name.
+                        PlaceMark(place: place)
+                    }
                     SharedMark(shared: topic.shared)
                     SharesMark(shares: topic.shares)
                 }
@@ -2101,7 +2104,8 @@ struct TopicRow: View {
                         .foregroundStyle(stateWords(words) ? state.tone : secondaryInk(unread)).lineLimit(3)
                 }
                 if let line = CheckoutLine(topic.checkout) {
-                    Text(line.text()).font(Quiet.Fonts.meta).foregroundStyle(Quiet.faint)
+                    Text(MetaLine(away == nil ? model.place(of: topic)?.short : nil, line.text()).text)
+                        .font(Quiet.Fonts.meta).foregroundStyle(Quiet.faint)
                 }
                 UpdateLine(topic: topic)
                 if let latest { age(latest.date) }
@@ -2125,8 +2129,13 @@ struct TopicRow: View {
                     KeptMark(kept: topic.kept, ephemeral: topic.ephemeral)
                     ReloadMark(topic: topic)
                     DeclaredMark(declared: topic.declared, state: false)
-                    SandboxMark(sandbox: inProject && topic.sandbox?.dimmed != true ? nil : topic.sandbox, name: !inProject)
-                    WorkerMark(name: away?.name ?? model.workerName(topic), unreachable: away != nil)
+                    SandboxMark(sandbox: topic.sandbox?.dimmed == true && !model.simple ? topic.sandbox : nil, name: false)
+                    if let away {
+                        WorkerMark(name: away.name, unreachable: true)
+                    } else if CheckoutLine(topic.checkout) == nil, let place = model.place(of: topic) {
+                        // No folder line to lead: the place goes beside the name.
+                        PlaceMark(place: place)
+                    }
                     SharedMark(shared: topic.shared, name: false)
                     SharesMark(shares: topic.shares)
                     if let busy = model.restarting.contains(topic.id) ? "Restarting"
@@ -2185,7 +2194,7 @@ struct TopicRow: View {
                     StaleFor(staleMs: topic.staleMs, font: Quiet.Fonts.meta)
                     if let latest { age(latest.date) }
                 }
-                if let line = CheckoutLine(topic.checkout) { CheckoutLineText(line: line) }
+                if let line = CheckoutLine(topic.checkout) { CheckoutLineText(line: line, place: away == nil ? model.place(of: topic) : nil) }
                 UpdateLine(topic: topic)
                 if let body = asked?.body { questionInset(body).padding(.top, 4) }
             }
@@ -3172,8 +3181,30 @@ struct ProjectRow: View {
 /// a time until the line fits, down to its last folder; the branch whole.
 struct CheckoutLineText: View {
     var line: CheckoutLine
+    /// Where its agent runs, leading the line whole: the folder gives way first.
+    var place: AgentPlace? = nil
 
     var body: some View {
+        // Without a place the line is the folders alone: a stack around them costs every row a
+        // layout pass more.
+        Group {
+            if let place {
+                HStack(spacing: 4) {
+                    PlaceMark(place: place, separated: true)
+                    folders
+                }
+            } else {
+                folders
+            }
+        }
+        .font(Quiet.Fonts.meta)
+        .foregroundStyle(Quiet.faint)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityLabel(MetaLine(place.map { "On \($0.full)" }, line.text()).text)
+        .accessibilityIdentifier("checkout-line")
+    }
+
+    private var folders: some View {
         ViewThatFits(in: .horizontal) {
             ForEach(line.folders.indices.dropLast(), id: \.self) { folder in
                 Text(line.text(folder: folder)).lineLimit(1).fixedSize()
@@ -3187,11 +3218,30 @@ struct CheckoutLineText: View {
                 if let branch = line.branch { Text(branch).lineLimit(1).fixedSize() }
             }
         }
-        .font(Quiet.Fonts.meta)
+    }
+}
+
+/// Where an agent runs, quietly: a rack and its worker's name, or a box and its sandbox's
+/// (`arch`, `arch/home`), as a row shows it before its folder or beside its name.
+struct PlaceMark: View {
+    var place: AgentPlace
+    /// Before a folder on the same line: a separator follows.
+    var separated = false
+
+    var body: some View {
+        HStack(spacing: 2) {
+            Image(systemName: place.symbol)
+            Text(place.short).lineLimit(1)
+            if separated { Text("·").padding(.leading, 2) }
+        }
+        .font(separated ? Quiet.Fonts.meta : .caption)
         .foregroundStyle(Quiet.faint)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityLabel(line.text())
-        .accessibilityIdentifier("checkout-line")
+        // Before a folder it stays whole; beside a name, the name keeps its room first.
+        .fixedSize(horizontal: separated, vertical: false)
+        .layoutPriority(separated ? 0 : -1)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("On \(place.full)")
+        .accessibilityIdentifier("place-\(place.short)")
     }
 }
 

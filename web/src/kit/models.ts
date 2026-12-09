@@ -2,7 +2,7 @@
 import type * as Wire from "./wire";
 import { alertSound } from "./alerts";
 import { type Timer, parseTimer } from "./timers";
-import { agentNeedsAttention, blobAspectRatio, elapsedText as kitElapsedText, originLabel as kitOriginLabel, latestLine as kitLatestLine, originTitle as kitOriginTitle, toolCallLine, toolKind } from "./rust";
+import { agentNeedsAttention, blobAspectRatio, elapsedText as kitElapsedText, originLabel as kitOriginLabel, latestLine as kitLatestLine, originTitle as kitOriginTitle, placeFull, placeShort, toolCallLine, toolKind } from "./rust";
 import { type Ref, parseRefs } from "./references";
 import { type ShareTo, type SharedFrom } from "./sharing";
 
@@ -731,28 +731,26 @@ export function onWorkers(topics: Record<string, Topic>): boolean {
   return false;
 }
 
-/** The workers each project's chats run on, by name, for the chats that name one. */
-const groupWorkerCache = new WeakMap<Record<string, Topic>, Map<string, Set<string>>>();
-export function groupWorkers(topics: Record<string, Topic>): Map<string, Set<string>> {
-  let spread = groupWorkerCache.get(topics);
-  if (spread) return spread;
-  spread = new Map();
-  for (const topic of Object.values(topics)) {
-    if (!topic.group || !topic.worker) continue;
-    let names = spread.get(topic.group);
-    if (!names) spread.set(topic.group, (names = new Set()));
-    names.add(topic.worker.name);
-  }
-  groupWorkerCache.set(topics, spread);
-  return spread;
+/** Where a chat's agent runs, as iOS's `AgentPlace` (#381): `short` before a row's folder
+ *  (`arch`, `arch/home`), `full` in its header and what search matches (`arch · sandbox home`). */
+export interface AgentPlace {
+  short: string;
+  full: string;
+  sandbox: boolean;
 }
 
-/** The worker a chat's row names, as iOS's: none while every chat runs on one worker, and
- *  none in a project whose chats all run on one, which its header names; the Master's always. */
-export function rowWorkerName(topics: Record<string, Topic>, topic: Topic): string | undefined {
-  if (!topic.worker || !onWorkers(topics)) return undefined;
-  if (!topic.master && topic.group && (groupWorkers(topics).get(topic.group)?.size ?? 0) < 2) return undefined;
-  return topic.worker.name;
+/** The place of an agent on worker `worker` in sandbox `sandbox`: none when neither is named,
+ *  as a host's own agent off a coordinator. */
+export function agentPlace(worker: string | undefined, sandbox: string | undefined): AgentPlace | undefined {
+  const short = placeShort(worker, sandbox);
+  const full = placeFull(worker, sandbox);
+  return short && full ? { short, full, sandbox: !!sandbox } : undefined;
+}
+
+/** A chat's place, its worker as `worker` names it when given (the one the coordinator
+ *  named, while the app is direct to another). */
+export function topicPlace(topic: Pick<Topic, "worker" | "sandbox">, worker?: Wire.TopicWorker): AgentPlace | undefined {
+  return agentPlace((topic.worker ?? worker)?.name, topic.sandbox?.name);
 }
 
 /** The names of the other workers these chats run on, in order, for a project's row. */

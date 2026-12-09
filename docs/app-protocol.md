@@ -215,12 +215,15 @@ Events (`type`):
   resumed), `unreachable` (the state shown is the last one reported, and it takes
   no input until the sandbox is back), `unavailable` (the container runtime
   cannot be used), or `updating` (made again on a new image: its conversations are
-  exited and it takes no input until it runs). Clients show a sandbox badge with its name on the chat's rows
-  and header, and the state when it is not `running`; a `topic` event follows
+  exited and it takes no input until it runs). Clients show a sandbox badge on the chat's rows
+  and header with the state when it is not `running`; a `topic` event follows
   each change. History entries and overview agents carry the same `sandbox`.
-  `worker`: see [Workers](#workers). Clients show its name as a quiet label on the chat's
-  row, and on a project's header the workers of its chats, only while `workers` lists more
-  than one; a `topic` event follows each change.
+  `worker`: see [Workers](#workers); a `topic` event follows each change.
+  Clients name where a chat's agent runs, its place, from `worker` and `sandbox`: before the
+  folder on its row (beside its name without one) `WORKER`, `WORKER/SANDBOX`, or `SANDBOX`, and
+  in its header and details `WORKER · sandbox SANDBOX`, which search matches too (the kit's
+  `place`). Off a coordinator a host's own chat names no place. A project's header names
+  the workers of its chats while they run on more than one.
   `shared` `{by,state}`, only for a chat of a project another person shares (see
   [Shares](#shares)): `by` their display name, `state` `linked` or `unreachable` (the
   last state reported, and no input). A shared project is full access: the chat works as
@@ -395,10 +398,11 @@ the client sends).
 
 ### Workers
 
-A topic on a coordinator's app carries `worker: {id, name}`, the worker its agent runs on:
-another worker's, or, for one the worker the app is relayed through lists as its own
-(live or in its history), that worker; absent for a chat no worker lists, and off a
-coordinator. A coordinator's app has the fleet's Master: its chat is `master`.
+A topic carries `worker: {id, name}`, the worker its agent runs on: another worker's, or,
+for one the endpoint's own worker lists as its own (live or in its history), that worker:
+on a coordinator's app the one it is relayed through, on a worker's own app itself once
+the coordinator has said its name (`coordinator_status`'s `worker_name`). Absent for a
+chat no worker lists, and off a coordinator. A coordinator's app has the fleet's Master: its chat is `master`.
 
 On a coordinator's app, `agents projects` names every place by its worker: the worker
 it is relayed through by its name, never `host`, and its sandboxes `WORKER/SANDBOX`, as

@@ -143,3 +143,35 @@ public struct CheckoutLine: Equatable, Sendable {
     }
 }
 
+
+/// Where a chat's agent runs, as rows, headers, and search name it (#381): its
+/// worker, as every endpoint of a coordinator's fleet names it, and its project
+/// sandbox; off a coordinator only a sandbox (the kit's `place`).
+public struct AgentPlace: Equatable, Sendable {
+    /// Before a row's folder: `arch`, `arch/home`, or `home` off a coordinator.
+    public var short: String
+    /// In a header and details, and what search matches: `arch · sandbox home`.
+    public var full: String
+    /// It is a sandbox, not a host.
+    public var sandbox: Bool
+
+    /// The place of an agent on `worker` in `sandbox`; nil when neither is named.
+    public init?(worker: String?, sandbox: String?) {
+        guard let short = placeShort(worker: worker, sandbox: sandbox),
+            let full = placeFull(worker: worker, sandbox: sandbox)
+        else { return nil }
+        self.short = short
+        self.full = full
+        self.sandbox = sandbox?.isEmpty == false
+    }
+
+    /// An SF Symbol: a box for a sandbox, a rack for a host.
+    public var symbol: String { sandbox ? "shippingbox" : "server.rack" }
+}
+
+extension Topic {
+    /// Where its agent runs in words, as search matches it; nil when unnamed.
+    public var place: String? {
+        AgentPlace(worker: worker?.name, sandbox: sandbox?.name)?.full
+    }
+}

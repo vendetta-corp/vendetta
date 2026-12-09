@@ -450,7 +450,6 @@ function ChatsList({ query, scope, onNewAgent, onResume, onConfirm }: { query: s
                       managedBy={managedBy}
                       elsewhere={elsewhere}
                       // Its project's header marks the sandbox: a member from another project keeps its own.
-                      inProject={!elsewhere}
                       onPick={pick}
                       {...teamProps(shownRows.get(section.id)?.teams.get(topic.id), !filtering)}
                     />
@@ -570,7 +569,6 @@ function ProjectsList({ query, entered, onEnter, onNewAgent, onResume, onConfirm
         depth={depth}
         managedBy={managedBy}
         elsewhere={elsewhere}
-        inProject={!elsewhere}
         onPick={pick}
         {...teamProps(teams.get(topic.id), !filtering)}
       />

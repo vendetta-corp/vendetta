@@ -133,8 +133,8 @@ enum MockFleet {
     }
 
     /// `frame` as `socket` gets it: the coordinator's welcome and snapshot name its workers,
-    /// and its chats the worker each runs on; desk's, served directly, names none, and no
-    /// chat its worker, as a worker's own app, which knows no other worker's name, lists them.
+    /// and its chats the worker each runs on; desk's, served directly, names no worker, and
+    /// only its own chats theirs, as a worker's own app, which knows no other worker's name, lists them.
     static func fields(_ frame: JSON, _ socket: MockSocket) -> JSON {
         guard on, case .object(var fields) = frame else { return frame }
         let direct = socket.worker
@@ -156,8 +156,11 @@ enum MockFleet {
             named["name"] = named["id"]
             on = .object(named)
         }
-        // Served directly, desk names no other worker's chat (it knows no worker's name), unless by its id.
-        if !direct || (on["id"] != worker["id"] && ProcessInfo.processInfo.environment["MUX_FLEET_ID_NAMES"] == "1") {
+        // Served directly, desk names its own chats by its own name, and no other worker's chat (it
+        // knows no other worker's name), unless by its id.
+        if !direct || on["id"] == worker["id"]
+            || ProcessInfo.processInfo.environment["MUX_FLEET_ID_NAMES"] == "1"
+        {
             object["worker"] = on
         }
         // The same chat on every endpoint: an endpoint switch keeps it open.

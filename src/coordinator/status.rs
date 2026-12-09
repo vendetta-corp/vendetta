@@ -59,6 +59,9 @@ fn text(status: &CoordinatorStatusReply, now_ms: i64) -> String {
             .map(|since| format!(" for {}", ago(now_ms - since)))
             .unwrap_or_default()
     )];
+    if let Some(name) = &status.worker_name {
+        lines.push(format!("worker     {name}"));
+    }
     if let Some(id) = &status.worker_id {
         lines.push(format!("worker id  {id}"));
     }
@@ -127,6 +130,7 @@ mod tests {
             state: LinkState::Linked,
             url: Some("https://fleet.example".into()),
             worker_id: Some("aa".into()),
+            worker_name: Some("desk".into()),
             since_ms: Some(1_000),
             leases: vec![Lease {
                 job: "telegram".into(),
@@ -148,6 +152,7 @@ mod tests {
         assert_eq!(
             text(&status, 181_000),
             "linked to https://fleet.example for 3 min\n\
+             worker     desk\n\
              worker id  aa\n\
              master     desk (this worker)\n\
              proxies    Claude, git (git.example.dev) from the coordinator\n\

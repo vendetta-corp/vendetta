@@ -12,6 +12,8 @@ public struct SearchChoice: Equatable, Sendable, Identifiable {
     public var title: String
     /// A chat's project; nil for a project, or the Master.
     public var project: String?
+    /// Where a chat runs (`Topic.place`); nil for a project, or a chat unnamed.
+    public var place: String?
     /// When it was last active, in milliseconds; a project's newest chat's.
     public var activity: Int64
     public var exited: Bool
@@ -54,15 +56,15 @@ public enum Switcher {
             out.append(
                 SearchChoice(
                     kind: .chat(topic), title: topic.master ? "Master" : listing.displayName(topic.id),
-                    project: topic.master ? nil : listing.projectName(topic), activity: listing.lastActive(topic),
-                    exited: topic.state == .exited, muted: topic.muted))
+                    project: topic.master ? nil : listing.projectName(topic), place: topic.place,
+                    activity: listing.lastActive(topic), exited: topic.state == .exited, muted: topic.muted))
         }
         var projects: Set<String> = []
         for section in tree.sections where projects.insert(section.title).inserted {
             let topics = section.topics
             out.append(
                 SearchChoice(
-                    kind: .project(agents: Set(topics.map(\.id)).count), title: section.title, project: nil,
+                    kind: .project(agents: Set(topics.map(\.id)).count), title: section.title, project: nil, place: nil,
                     activity: topics.map(listing.lastActive).max() ?? 0, exited: false, muted: false))
         }
         return out
@@ -78,7 +80,8 @@ public enum Switcher {
             choices: choices.map {
                 SwitcherChoice(
                     title: $0.title, project: $0.project ?? "", activity: $0.activity, exited: $0.exited, muted: $0.muted,
-                    isProject: $0.isProject, visited: visits[$0.visit], current: $0.visit == current)
+                    isProject: $0.isProject, visited: visits[$0.visit], current: $0.visit == current,
+                    place: $0.place ?? "")
             }, query: query, limit: UInt32(max(0, limit)))
         return order.map { choices[Int($0)] }
     }

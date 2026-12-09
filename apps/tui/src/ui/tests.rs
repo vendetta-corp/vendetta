@@ -5272,6 +5272,57 @@ fn an_agent_row_shows_its_folder_and_branch_where_it_has_room() {
 }
 
 #[test]
+fn an_agent_row_leads_its_folder_with_where_it_runs_on_a_fleet() {
+    let mut app = records_fixture();
+    let home = std::env::var("HOME").unwrap();
+    for pane in &mut app.panes {
+        for agent in &mut pane.agents {
+            agent.cwd = format!("{home}/projects/vendetta");
+        }
+    }
+    let listed: Vec<_> = [100, 101, 102]
+        .into_iter()
+        .map(|pid| {
+            serde_json::json!({"provider": "codex", "pid": pid, "branch": "main",
+                "project_id": "git:https://git.example.dev/u/repo",
+                "checkout": {"place": "host", "path": "/r/main"}})
+        })
+        .collect();
+    app.teams.read_projects(&listed, &[]);
+    app.rebuild();
+    let line = |screen: &str, title: &str| {
+        screen
+            .lines()
+            .find(|line| line.contains(title))
+            .unwrap_or_else(|| panic!("{title}: {screen}"))
+            .to_owned()
+    };
+    // Off a coordinator: a host's own agent names no place.
+    let alone = rendered(&mut app, 200, 30);
+    assert!(
+        line(&alone, "1: Agent task").contains("  ~/projects/vendetta · main"),
+        "{alone}"
+    );
+    app.teams.own_worker = Some("arch".into());
+    app.rebuild();
+    let fleet = rendered(&mut app, 200, 30);
+    assert!(
+        line(&fleet, "1: Agent task").contains("arch · ~/projects/vendetta · main"),
+        "{fleet}"
+    );
+    // The search finds it by its place.
+    assert!(
+        app.place_of(100)
+            .is_some_and(|(short, full)| short == "arch" && full == "arch")
+    );
+    if let Ok(folder) = std::env::var("VENDETTA_TEST_SHOTS_DIR") {
+        for (name, screen) in [("alone", &alone), ("fleet", &fleet)] {
+            std::fs::write(format!("{folder}/chooser-places-{name}.txt"), screen).unwrap();
+        }
+    }
+}
+
+#[test]
 fn an_agent_at_its_usage_limit_has_its_own_icon_colour_and_label() {
     let text = IconSet::detect(vendetta_ui_common::icons::Icons::Text);
     let limited = Shown::of(State::Limited, false);

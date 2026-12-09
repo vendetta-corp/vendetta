@@ -257,6 +257,25 @@ final class SwitcherTests: XCTestCase {
         XCTAssertEqual(Array(empty.prefix(2)), ["Old web notes", "Fix web login"])
     }
 
+    /// A chat is found by where it runs, in the list and in the search (#381).
+    func testAChatIsFoundByWhereItRuns() {
+        var state = ChatState()
+        state.groups = ["g-web": ProjectGroup(id: "g-web", name: "web")]
+        var onVm = Topic(id: "t1", title: "Fix login", state: .idle, group: "g-web", createdMs: 5)
+        onVm.worker = WireTopicWorker(id: "8899aabbccddeeff", name: "vm")
+        var boxed = Topic(id: "t2", title: "Notes", state: .idle, group: "g-web", createdMs: 4)
+        boxed.sandbox = WireAgentSandbox(name: "home", state: .running)
+        state.topics = ["t1": onVm, "t2": boxed]
+        let listing = Listing(state)
+        XCTAssertEqual(onVm.place, "vm")
+        XCTAssertEqual(boxed.place, "sandbox home")
+        XCTAssertEqual(AgentPlace(worker: "arch", sandbox: "home")?.short, "arch/home")
+        XCTAssertNil(AgentPlace(worker: nil, sandbox: nil))
+        XCTAssertEqual(listing.tree(filter: "vm", exited: true).sections.flatMap(\.topics).map(\.id), ["t1"])
+        let choices = Switcher.choices(listing.tree(filter: "", exited: true), listing: listing)
+        XCTAssertEqual(Switcher.ranked(choices, query: "sandbox home", visits: [:], current: nil).map(\.title), ["Notes"])
+    }
+
     func testVisitsKeepTheNewestAndResumableTakesTheUnmutedFirst() {
         let visits = Switcher.withVisit(["a": 1, "b": 2], "c", at: 3, kept: 2)
         XCTAssertEqual(visits, ["b": 2, "c": 3])

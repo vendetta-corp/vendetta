@@ -7,6 +7,8 @@ export interface SwitcherEntry {
   title: string;
   /** A chat's project; none for a project, the Master, or a chat in none. */
   project?: string;
+  /** Where a chat runs (`AgentPlace.full`); none when unnamed. */
+  place?: string;
   /** When it was last active, in milliseconds; a project's newest chat's. */
   activity: number;
   exited?: boolean;
@@ -26,6 +28,7 @@ export function rankSwitcher(entries: readonly SwitcherEntry[], query: string, l
     ...kit.switcherRank(
       entries.map((e) => e.title),
       entries.map((e) => e.project ?? ""),
+      entries.map((e) => e.place ?? ""),
       Float64Array.from(entries, (e) => e.activity),
       Float64Array.from(entries, (e) => e.visited ?? -1),
       flags,

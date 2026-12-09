@@ -10,7 +10,10 @@ linked, everything that reads it sees the whole fleet: the chooser, `vendetta ag
 the apps, Telegram, and Discord list every linked worker's agents, history, sandboxes,
 and projects beside its own, and can prompt, answer, stop, or rename another worker's
 agent. A worker that can't be reached drops out of the others' lists, and keeps serving
-its own. Apps pair with the coordinator itself ([below](#pair-the-apps-with-it)).
+its own. Apps pair with the coordinator itself ([below](#pair-the-apps-with-it)). Every agent
+row, chat header, and the chooser's preview names the worker an agent runs on, and its
+sandbox (`arch`, `arch · sandbox home`), and search finds agents by it; without a
+coordinator only sandboxes are named.
 
 Each worker is a [place](projects.md#where-agents-run) for your projects. To run
 sandboxes on another host without a Vendetta of its own there, use an

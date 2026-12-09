@@ -316,8 +316,6 @@ final class AppModel {
     private(set) var workerLinks: [String: Bool] = [:]
     /// The paired server's endpoints, the session's.
     @ObservationIgnored private var endpoints: KitEndpoints?
-    /// The workers each project's chats run on, by group.
-    private var groupWorkers: [String: Set<String>] = [:]
     private(set) var server: URL?
     private(set) var hasCredentials = false
     /// The phone's navigation stack.
@@ -840,8 +838,6 @@ final class AppModel {
             let directId = endpoints?.direct()?.id
             if directId == nil { rememberFleetWorkers(chat.topics.values) }
             let resolve = { [fleetWorkers] (topic: Topic) in Self.worker(of: topic, direct: directId, fleet: fleetWorkers) }
-            let spread = Self.groupWorkers(chat.topics.values, names: knownWorkerNames, worker: resolve)
-            if spread != groupWorkers { groupWorkers = spread }
             let many = Self.onWorkers(chat.topics.values, worker: resolve)
             if many != onWorkers { onWorkers = many }
         }
@@ -1017,18 +1013,17 @@ final class AppModel {
         sendsOut.keys.forEach(letSleep)
     }
 
-    /// The worker a chat's agent runs on, by name, while the coordinator has more than one;
-    /// in a project whose chats all run on one, its header says it instead.
     /// The coordinator's workers by name, each with whether it hears it; none off a coordinator.
     var fleetWorkerNames: [(name: String, linked: Bool)] {
         knownWorkerNames.map { (name: $0.value, linked: workerLinks[$0.key] ?? false) }.sorted { $0.name < $1.name }
     }
 
-    func workerName(_ topic: Topic) -> String? {
-        guard onWorkers, let worker = worker(of: topic) else { return nil }
-        // Master heads the list, outside its project's section.
-        if !topic.master, let group = topic.group, groupWorkers[group]?.count ?? 0 < 2 { return nil }
-        return Self.displayName(worker, names: knownWorkerNames)
+    /// Where a chat's agent runs: its worker, named as the coordinator names it, and its
+    /// sandbox; nil off a coordinator for a host's own agent (#381).
+    func place(of topic: Topic) -> AgentPlace? {
+        // Off a fleet only the chat names its worker: no endpoint lookup for each row's draw.
+        let worker = topic.worker ?? (onWorkers ? worker(of: topic) : nil)
+        return AgentPlace(worker: worker.map { Self.displayName($0, names: knownWorkerNames) }, sandbox: topic.sandbox?.name)
     }
 
     /// A worker's name as a person reads it: never its id, which a server names a worker
@@ -1046,18 +1041,6 @@ final class AppModel {
             if workers.count > 1 { return true }
         }
         return false
-    }
-
-    static func groupWorkers(
-        _ topics: some Sequence<Topic>, names: [String: String] = [:], worker: (Topic) -> WireTopicWorker? = \.worker
-    ) -> [String: Set<String>] {
-        var spread: [String: Set<String>] = [:]
-        for topic in topics {
-            if let group = topic.group, let worker = worker(topic) {
-                spread[group, default: []].insert(displayName(worker, names: names))
-            }
-        }
-        return spread
     }
 
     /// The workers a project's chats run on, in name order, while the coordinator has more than one.

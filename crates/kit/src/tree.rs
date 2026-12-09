@@ -27,6 +27,9 @@ pub struct TreeTopic<'a> {
     /// It holds unread messages the app badge counts: an exited agent's chat
     /// stays listed until they are read, so a finished task's reply waits there.
     pub unread: bool,
+    /// Where it runs (`place::full`), which the list's filter matches too;
+    /// empty when unnamed.
+    pub place: &'a str,
 }
 
 /// One row: a chat, by its index in the topics given, and how many managers
@@ -185,6 +188,7 @@ pub fn tree(topics: &[TreeTopic], groups: &[(&str, &str)], query: &Query) -> Kit
                 || topic.unread)
                 && (needle.is_empty()
                     || topic.title.to_lowercase().contains(&needle)
+                    || topic.place.to_lowercase().contains(&needle)
                     || group_title(topic.group).is_some_and(|t| t.to_lowercase().contains(&needle)))
         })
         .collect();

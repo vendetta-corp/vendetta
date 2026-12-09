@@ -30,6 +30,7 @@ pub mod names;
 pub mod page_marks;
 pub mod pages;
 pub mod photo_edit;
+pub mod place;
 pub mod providers;
 pub mod question;
 pub mod restart;

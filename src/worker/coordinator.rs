@@ -225,6 +225,9 @@ pub fn status() -> CoordinatorStatusReply {
     status.master = enrollment().and_then(|_| told_master());
     status.proxies = super::proxies::told().filter(|proxies| proxies.any());
     status.app_url = enrollment().and_then(|_| told_app(&directory()));
+    status.worker_name = enrollment()
+        .map(|_| crate::projects::registry::me())
+        .filter(|name| !name.is_empty());
     status
 }
 
@@ -243,6 +246,7 @@ fn set(publish: &Publish, state: LinkState, url: Option<&str>, worker_id: Option
                 state,
                 url,
                 worker_id,
+                worker_name: None,
                 since_ms: (state != LinkState::Off).then(now_ms),
                 leases: Vec::new(),
                 master: None,

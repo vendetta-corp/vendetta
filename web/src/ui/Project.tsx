@@ -106,7 +106,7 @@ export function Project({ project }: { project: string }) {
     ({ topic, depth, above, managedBy, elsewhere }: chat.TreeRow) =>
       simple ? (
         // Simple: every chat on its own, an ended one resuming on a tap.
-        <TopicRow key={topic.id} topic={topic} title={topic.title} pinned={false} selected={selected === topic.id} onConfirm={setConfirm} query={query} inProject />
+        <TopicRow key={topic.id} topic={topic} title={topic.title} pinned={false} selected={selected === topic.id} onConfirm={setConfirm} query={query} />
       ) : (
         <TopicRow
           key={chat.rowKey({ topic, depth, above })}
@@ -120,7 +120,6 @@ export function Project({ project }: { project: string }) {
           depth={depth}
           managedBy={managedBy}
           elsewhere={elsewhere}
-          inProject
           {...teamProps(teams.get(topic.id), true)}
         />
       );

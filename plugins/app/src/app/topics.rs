@@ -691,8 +691,9 @@ impl State {
     }
 
     /// The coordinator's worker a chat's agent runs on: another worker's, else,
-    /// for a bound chat on the coordinator's own app that the worker it is relayed
-    /// through lists as its own, that worker. One it does not list names none.
+    /// for a bound chat this endpoint's worker lists as its own, that worker (on
+    /// the coordinator's own app, the one it is relayed through). One it does
+    /// not list names none, as does every chat off a coordinator.
     fn topic_worker(&self, topic: &str) -> Option<wire::TopicWorker> {
         if let Some(worker) = self.topic_workers.get(topic) {
             return Some(worker.clone());
@@ -707,7 +708,7 @@ impl State {
         }
         self.locals
             .contains(topic)
-            .then(|| self.own_worker.clone())
+            .then(|| self.own_worker.clone().or_else(|| self.self_worker.clone()))
             .flatten()
     }
 
@@ -785,6 +786,25 @@ impl State {
         }
         self.own_worker = worker;
         self.remember_fleet_keys();
+        self.emit_locals();
+    }
+
+    /// On a worker's own app with a coordinator, this worker, by the id and
+    /// name `coordinator_status` gives: its own chats name it, as every
+    /// endpoint of the fleet names them (#381).
+    pub(crate) fn set_self_worker(&mut self, worker: Option<wire::TopicWorker>) {
+        if self.self_worker == worker {
+            return;
+        }
+        self.self_worker = worker;
+        if self.own_worker.is_none() {
+            self.emit_locals();
+        }
+    }
+
+    /// Every live chat of this endpoint's own agents, again, as the worker
+    /// they name changed.
+    fn emit_locals(&mut self) {
         let mut changed: Vec<String> = self
             .locals
             .iter()

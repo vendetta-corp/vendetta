@@ -1599,20 +1599,28 @@ impl App {
                             Style::default().fg(color),
                         )
                     };
-                    // One agent's folder and branch, in the folder column
-                    // where the title leaves room: the title keeps up to
-                    // that column, the folder gives way first.
+                    // One agent's place, folder, and branch, in the folder
+                    // column where the title leaves room: the title keeps up
+                    // to that column, the folder gives way first (#381).
+                    let place = self.row_place(row).map(|(short, _)| format!("{short} · "));
                     let detail =
                         self.row_folder_branch(row)
                             .map_or_else(String::new, |(cwd, branch)| {
                                 let natural = Line::from(title(usize::from(room))).width();
                                 let keep = natural
                                     .min(usize::from(label_width).saturating_sub(badges_width));
-                                crate::dialog::folder_branch(
+                                let lead = place.as_deref().unwrap_or_default();
+                                let folder = crate::dialog::folder_branch(
                                     &cwd,
                                     &branch,
-                                    usize::from(room).saturating_sub(keep + 2),
-                                )
+                                    usize::from(room)
+                                        .saturating_sub(keep + 2 + crate::dialog::width(lead)),
+                                );
+                                if folder.is_empty() {
+                                    lead.trim_end_matches(" · ").to_owned()
+                                } else {
+                                    format!("{lead}{folder}")
+                                }
                             });
                     let detail = clean(&detail);
                     let detail_width = crate::dialog::width(&detail);
@@ -1837,14 +1845,30 @@ impl App {
                 [agent] => self.teams.agent_branch(agent),
                 _ => "",
             };
+            // Where it runs, in full, leads (#381).
+            let place = match p.agents.as_slice() {
+                [agent] => self
+                    .place_of(agent.pid)
+                    .map(|(_, full)| format!("{full} · ")),
+                _ => self
+                    .teams
+                    .own_worker
+                    .as_ref()
+                    .map(|name| format!("{name} · ")),
+            }
+            .unwrap_or_default();
+            let width = usize::from(pieces[0].width).saturating_sub(crate::dialog::width(&place));
             frame.render_widget(
                 Paragraph::new(vec![
                     Line::from(spans),
-                    Line::raw(clean(&if branch.is_empty() {
-                        crate::dialog::short_path(&p.cwd, usize::from(pieces[0].width))
-                    } else {
-                        crate::dialog::folder_branch(&p.cwd, branch, usize::from(pieces[0].width))
-                    })),
+                    Line::raw(clean(&format!(
+                        "{place}{}",
+                        if branch.is_empty() {
+                            crate::dialog::short_path(&p.cwd, width)
+                        } else {
+                            crate::dialog::folder_branch(&p.cwd, branch, width)
+                        }
+                    ))),
                 ])
                 .style(Style::default().fg(BLUE)),
                 pieces[0],
@@ -1888,22 +1912,30 @@ impl App {
                     },
                     share_line(sandbox, &self.icons),
                     self.icons.get(Icon::Sandbox),
-                    sandbox.place(),
+                    self.place_of(agent.pid)
+                        .map_or_else(|| sandbox.place(), |(_, full)| format!("on {full}")),
                 )))
                 .style(Style::default().fg(BLUE)),
                 pieces[0],
             );
         } else if let (None, Some(found)) = (&selected, self.selected_hostless()) {
             let agent = &found;
+            let place = self
+                .place_of(agent.pid)
+                .map(|(_, full)| format!("{full} · "))
+                .unwrap_or_default();
             frame.render_widget(
                 Paragraph::new(clean(&format!(
-                    "{}\n{}",
+                    "{}\n{place}{}",
                     if agent.title.is_empty() {
                         crate::harnesses::name(agent.provider.as_str())
                     } else {
                         agent.title.clone()
                     },
-                    crate::dialog::short_path(&agent.cwd, usize::from(pieces[0].width))
+                    crate::dialog::short_path(
+                        &agent.cwd,
+                        usize::from(pieces[0].width).saturating_sub(crate::dialog::width(&place))
+                    )
                 )))
                 .style(Style::default().fg(BLUE)),
                 pieces[0],

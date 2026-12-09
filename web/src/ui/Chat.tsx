@@ -3,7 +3,7 @@ import { ArrowDown, ArrowUpRight, ArrowLeftRight, AudioLines, Bell, BellOff, Boo
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as chat from "../kit/chatState";
 import { displayName, unread } from "../kit/chatState";
-import { type ChatRow, type Message, type Pin, latestLine, sandboxDown, parseToolLine, rowMessages, sameRun, simpleSandbox, simpleState, simpleWorking, startable, stateLabel, turnStart, unreachableWorker } from "../kit/models";
+import { type ChatRow, type Message, type Pin, latestLine, sandboxDown, parseToolLine, rowMessages, sameRun, simpleSandbox, simpleState, simpleWorking, startable, stateLabel, topicPlace, turnStart, unreachableWorker } from "../kit/models";
 import { workerUnreachableNote } from "../kit/rust";
 import { isResolvedMenu, showsButtons } from "../kit/question";
 import type * as Wire from "../kit/wire";
@@ -184,6 +184,9 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
   const blocked = inputBlocked(shared);
   // Another worker's while the app is direct, or one the coordinator does not hear: nothing reaches it until it is back.
   const away = useApp((s) => unreachableWorker(info, s.endpoints, s.savedWorker(info)));
+  // Where it runs (#381), in full: out of reach, its worker says so instead.
+  const savedOn = useApp((s) => s.savedWorker(info));
+  const place = info && !away ? topicPlace(info, savedOn) : undefined;
   const direct = useApp((s) => !!s.direct);
   const received = useReceived(shared ? info?.group : undefined);
   const [sharing, setSharing] = useState(false);
@@ -668,7 +671,8 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
           <div className="chat__name" ref={nameRow}>
             <h1 ref={title}>{name}</h1>
             {!tagBelow && <TeamTags topic={topic} opens className="chat__tag" />}
-            <SandboxMark sandbox={simple ? simpleSandbox(info?.sandbox) : info?.sandbox} />
+            {/* Its place below names the sandbox. */}
+            <SandboxMark sandbox={simple ? simpleSandbox(info?.sandbox) : info?.sandbox} named={false} />
             {away && <WorkerMark names={[away.name]} unreachable />}
             <SharedMark shared={shared} />
             <DeclaredMark declared={info?.declared} />
@@ -713,6 +717,11 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
                 {updateLabel && <span className="chat__update">{updateLabel}</span>}
                 {!info.start && <DeletesIn deletesMs={info.deletesMs} className="chat__deletes" />}
                 {project && <span className="chat__project">{project}</span>}
+                {place && (
+                  <span className="chat__place" title={`Runs on ${place.full}`}>
+                    {place.full}
+                  </span>
+                )}
                 {/* The provider as its mark, as iOS's header shows it. */}
                 {provider && !simple && <ProviderIcon provider={provider} className="chat__provider" />}
                 {shared ? <span className="chat__shared">Shared by {shared.by}</span> : sharedWith(info.shares) && <span className="chat__shared">{sharedWith(info.shares)}</span>}

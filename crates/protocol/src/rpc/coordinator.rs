@@ -161,6 +161,10 @@ pub struct CoordinatorStatusReply {
     pub url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worker_id: Option<String>,
+    /// This worker's name in the fleet, as the coordinator last said; absent
+    /// while `off` or before it says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker_name: Option<String>,
     /// When `state` last changed; absent while `off`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub since_ms: Option<i64>,
@@ -642,6 +646,7 @@ mod tests {
             state: LinkState::Linked,
             url: Some("wss://coordinator/v1/worker".into()),
             worker_id: Some("00112233aabbccdd".into()),
+            worker_name: Some("desk".into()),
             since_ms: Some(2),
             leases: vec![lease()],
             master: Some(MasterWorker {

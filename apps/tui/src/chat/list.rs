@@ -60,9 +60,21 @@ fn group_title(group: &vendetta_app_wire::Group) -> String {
 pub(crate) fn rows(model: &Model, filter: &Filter) -> Vec<Row> {
     let state = &model.chat.state;
     let topics: Vec<&Topic> = state.topics.values().collect();
+    // Where each runs (#381), which the filter matches too.
+    let places: Vec<String> = topics
+        .iter()
+        .map(|t| {
+            vendetta_kit::place::full(
+                t.worker.as_ref().map(|worker| worker.name.clone()),
+                t.sandbox.as_ref().map(|sandbox| sandbox.name.clone()),
+            )
+            .unwrap_or_default()
+        })
+        .collect();
     let input: Vec<TreeTopic> = topics
         .iter()
-        .map(|t| TreeTopic {
+        .zip(&places)
+        .map(|(t, place)| TreeTopic {
             id: &t.id,
             title: &t.title,
             state: t.state,
@@ -73,6 +85,7 @@ pub(crate) fn rows(model: &Model, filter: &Filter) -> Vec<Row> {
             declared: t.declared.is_some(),
             start: t.start.is_some(),
             unread: !t.muted && model.unread(&t.id) > 0,
+            place,
         })
         .collect();
     let titles: Vec<(String, String)> = state

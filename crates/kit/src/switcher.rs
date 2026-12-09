@@ -9,6 +9,8 @@ pub struct Choice<'a> {
     pub title: &'a str,
     /// An agent's project; none for a project, or an agent in none.
     pub project: Option<&'a str>,
+    /// Where an agent runs (`place::full`); none when unnamed.
+    pub place: Option<&'a str>,
     /// When it was last active, in milliseconds; a project's newest agent's.
     pub activity: i64,
     pub exited: bool,
@@ -93,17 +95,27 @@ pub fn rank(choices: &[Choice], query: &str, limit: usize) -> Vec<usize> {
             .enumerate()
             .filter_map(|(index, choice)| {
                 let project = choice.project.filter(|project| !project.is_empty());
+                let place = choice.place.filter(|place| !place.is_empty());
                 let tier = match held(query, choice.title) {
                     Some(true) => 3,
                     Some(false) => 2,
-                    None if project.is_some_and(|project| held(query, project).is_some()) => 1,
+                    None if project
+                        .into_iter()
+                        .chain(place)
+                        .any(|name| held(query, name).is_some()) =>
+                    {
+                        1
+                    }
                     None => 0,
                 };
                 let by_project = project
                     .and_then(|project| fuzzy(query, &format!("{project} {}", choice.title)));
+                let by_place =
+                    place.and_then(|place| fuzzy(query, &format!("{place} {}", choice.title)));
                 let score = fuzzy(query, choice.title)
                     .into_iter()
                     .chain(by_project)
+                    .chain(by_place)
                     .reduce(f64::max)?;
                 Some((tier, score, index))
             })
@@ -176,6 +188,25 @@ mod tests {
             activity,
             ..Choice::default()
         }
+    }
+
+    #[test]
+    fn a_search_finds_agents_by_where_they_run() {
+        let on = |title, place| Choice {
+            title,
+            place: Some(place),
+            ..Choice::default()
+        };
+        let choices = [
+            on("fix", "arch"),
+            on("docs", "mac"),
+            on("api", "arch · sandbox home"),
+            on("mac-port", "arch"),
+        ];
+        // A name holding it ranks before a place holding it.
+        assert_eq!(rank(&choices, "mac", 10), [3, 1]);
+        assert_eq!(rank(&choices, "sandbox home", 10), [2]);
+        assert_eq!(rank(&choices, "arch", 10).len(), 3);
     }
 
     #[test]

@@ -38,6 +38,7 @@ fn mark_as_read_covers_each_target_recursively() {
             declared: false,
             start: false,
             unread: false,
+            place: "",
         })
         .collect();
     let cases = fixture["cases"].as_array().unwrap();

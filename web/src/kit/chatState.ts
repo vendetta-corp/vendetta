@@ -3,7 +3,7 @@
 // on iOS; this is the copy the views read, brought up to date from the
 // engine's report of what each call changed.
 import * as kit from "./rust";
-import { type AgentState, type ChatRow, type Message, type ProjectGroup, type Resolution, type Topic, arr, bool, num, numericId, obj, parseRefusal, str } from "./models";
+import { type AgentState, type ChatRow, type Message, type ProjectGroup, type Resolution, type Topic, arr, bool, num, numericId, obj, parseRefusal, str, topicPlace } from "./models";
 import { type Job, type Person, type Shares, groupTitle, parseJobs, parsePeople, parseShares, shownSandboxState } from "./sharing";
 import { type TaskList, parseTaskList } from "./tasks";
 import type * as Wire from "./wire";
@@ -897,7 +897,7 @@ export function tree(state: ChatState, filter = "", exited = true, options: { st
   const built = JSON.parse(
     kit.treeBuild(
       JSON.stringify({
-        topics: topics.map((t) => ({ id: t.id, title: t.title, state: t.state, group: t.group, master: t.master, managers: t.managers ?? [], activity: activity(state, t), declared: !!t.declared, start: !!t.start, unread: unreadExited(state, t) })),
+        topics: topics.map((t) => ({ id: t.id, title: t.title, state: t.state, group: t.group, master: t.master, managers: t.managers ?? [], activity: activity(state, t), declared: !!t.declared, start: !!t.start, unread: unreadExited(state, t), place: topicPlace(t)?.full ?? "" })),
         groups: Object.values(state.groups).map((g) => [g.id, groupTitle(g)]),
         filter,
         exited,

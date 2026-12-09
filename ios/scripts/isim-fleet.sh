@@ -4,8 +4,8 @@
 # (vendetta://mock-fleet/down) and the app moves to desk, the banner saying "Direct to desk"; it
 # comes back (vendetta://mock-fleet/up) and the app moves back, the banner gone. Through the
 # coordinator, which names two workers, project headers wear their chats' workers (vm on a few,
-# desk on the rest), a chat its own only where its project spans both, and Master always; direct
-# to desk, which names none, only vm's chats do, dimmed and unreachable: one open there says so in
+# desk on the rest), and every chat its own before its folder (#381); direct to desk, which
+# names its own chats and no other worker's, vm's chats show dimmed and unreachable: one open there says so in
 # its header and in the composer's place, and its menu has no terminal and no stop; back on the
 # coordinator it takes input again. With the coordinator up, a `workers` event that says it no
 # longer hears vm marks vm's chat unreachable the same way, the note saying vm isn't linked. Desk names
@@ -84,8 +84,8 @@ late_keys() {
   until_says Master; to "openurl vendetta://topic/t-thinking"; until_has composer
   to "tapid composer; type Kept across the switch"; until_says "Kept across the switch"
   to "openurl vendetta://mock-fleet/down"; until_says "Direct to desk"
-  # The coordinator's snapshot is in once its marks show: desk names none while direct.
-  to "openurl vendetta://mock-fleet/up"; wait_for gone; until_has worker-mark-desk; to "wait 2"; look late-back; to "shot $out/late-back.png"
+  # The coordinator's snapshot is in once vm's chats show their place: direct, they are unreachable.
+  to "openurl vendetta://mock-fleet/up"; wait_for gone; until_has place-vm; to "wait 2"; look late-back; to "shot $out/late-back.png"
   to "openurl vendetta://mock-fleet/keys"; to "wait 2"; look late-named; to "shot $out/late-named.png"
 }
 # QA: Simple mode through the coordinator: each project's header names its chats' workers.
@@ -115,8 +115,11 @@ for c in light dark; do
   check says "$c-back" Master
   check has "$c-up" worker-mark-vm
   check has "$c-up" worker-mark-desk
-  # Direct to desk: desk's chats name no worker; vm's say they can't be reached.
-  check not has "$c-direct" worker-mark-desk
+  # Every row says where its agent runs (#381).
+  check has "$c-up" place-desk
+  check has "$c-up" place-vm
+  # Direct to desk: desk's chats still name it; vm's say they can't be reached.
+  check has "$c-direct" place-desk
   check has "$c-direct" worker-mark-vm-unreachable
   check has "$c-back" worker-mark-vm
 done

@@ -278,6 +278,40 @@ fn app_chats_name_the_coordinator_worker_their_agent_runs_on() {
 }
 
 #[test]
+fn a_workers_own_app_names_its_own_chats_with_itself() {
+    let (_directory, _harness, hub, mut router) = app_fixture("idle");
+    router.tick().unwrap();
+    assert!(
+        app_topic(&hub).get("worker").is_none(),
+        "off a coordinator: none"
+    );
+    let cursor = hub.lock().seq;
+    let arch = crate::app_wire::TopicWorker {
+        id: "00112233aabbccdd".into(),
+        name: "arch".into(),
+    };
+    hub.lock().set_self_worker(Some(arch.clone()));
+    assert_eq!(app_topic(&hub)["worker"]["name"], "arch");
+    assert!(
+        hub.lock().recorded().iter().any(|(seq, event)| {
+            let event: Value = serde_json::from_str(event).unwrap();
+            *seq > cursor && event["type"] == "topic" && event["topic"]["worker"]["name"] == "arch"
+        }),
+        "every device hears of it"
+    );
+    // On the coordinator's own app, the relaying worker's name wins.
+    let desk = crate::app_wire::TopicWorker {
+        id: "8899aabbccddeeff".into(),
+        name: "desk".into(),
+    };
+    hub.lock().set_own_worker(Some(desk));
+    assert_eq!(app_topic(&hub)["worker"]["name"], "desk");
+    hub.lock().set_own_worker(None);
+    hub.lock().set_self_worker(None);
+    assert!(app_topic(&hub).get("worker").is_none());
+}
+
+#[test]
 fn only_chats_the_relaying_worker_lists_as_its_own_take_its_name() {
     let desk = crate::app_wire::TopicWorker {
         id: "00112233aabbccdd".into(),

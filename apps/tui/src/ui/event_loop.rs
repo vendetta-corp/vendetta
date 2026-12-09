@@ -1285,6 +1285,8 @@ fn read_worker(
         std::thread::sleep(Duration::from_millis(delay));
     }
     let history_listed = std::cell::Cell::new(false);
+    // This worker's name in its fleet, which its own agents' places name.
+    let own_worker: std::cell::RefCell<Option<String>> = std::cell::RefCell::new(None);
     let publish = |agents: &[serde_json::Value],
                    entries: &[serde_json::Value],
                    files: &Option<serde_json::Value>,
@@ -1302,6 +1304,7 @@ fn read_worker(
             worker.teams.files_error = files_error.clone();
         }
         worker.history_listed = history_listed.get();
+        worker.teams.own_worker = own_worker.borrow().clone();
         *state.lock().unwrap() = Some(worker);
         let _ = read.try_send(());
     };
@@ -1349,6 +1352,15 @@ fn read_worker(
                 // agent starts with.
                 let _ = crate::launch_options::read(connection);
                 let _ = crate::harnesses::read(connection);
+                // A worker that cannot say keeps the name last read.
+                if (records || due)
+                    && let Ok(status) = connection.call("coordinator_status", serde_json::json!({}))
+                {
+                    *own_worker.borrow_mut() = status["worker_name"]
+                        .as_str()
+                        .filter(|name| !name.is_empty())
+                        .map(str::to_owned);
+                }
                 let listed = connection.call("list_agents", serde_json::json!({}))?;
                 agents = listed["agents"].as_array().cloned().unwrap_or_default();
                 // A worker that cannot list sandboxes keeps the last listing.

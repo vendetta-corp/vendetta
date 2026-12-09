@@ -547,7 +547,7 @@ extension Tree {
                 KitTreeTopic(
                     id: $0.id, title: $0.title, state: $0.state.rawValue, group: $0.group, master: $0.master,
                     managers: $0.managers, activity: activity($0), declared: $0.declared != nil, start: $0.start != nil,
-                    unread: unread($0))
+                    unread: unread($0), place: $0.place)
             },
             groups: groups.values.map { KitGroup(id: $0.id, title: $0.name) }, filter: filter, exited: exited,
             starting: Array(starting), project: project)

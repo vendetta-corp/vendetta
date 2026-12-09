@@ -65,6 +65,7 @@ fn the_list_is_built_as_on_ios() {
                 declared: t["declared"].as_bool().unwrap_or(false),
                 start: t["start"].as_bool().unwrap_or(false),
                 unread: t["unread"].as_bool().unwrap_or(false),
+                place: t["place"].as_str().unwrap_or_default(),
             })
             .collect();
         for result in case["results"].as_array().unwrap() {
@@ -174,6 +175,7 @@ fn a_member_of_several_managers_shows_beneath_each() {
         declared: false,
         start: false,
         unread: false,
+        place: "",
     };
     let topics = vec![
         topic("lead", vec![], 30),
@@ -238,6 +240,7 @@ fn a_starting_chat_stays_listed_whatever_its_state_so_retry_is_reachable() {
         declared: false,
         start,
         unread: false,
+        place: "",
     };
     let topics = vec![
         // A failed start is exited, with its Retry.
@@ -274,6 +277,7 @@ fn chats_is_the_first_section_below_the_master_ahead_of_pins() {
         declared: false,
         start: false,
         unread: false,
+        place: "",
     };
     // The Master and a chat in Chats, quieter than the other projects.
     let topics = vec![
@@ -320,6 +324,7 @@ fn an_exited_chat_with_unread_stays_listed_until_read() {
         declared: false,
         start: false,
         unread,
+        place: "",
     };
     let groups = [("g1", "alpha")];
     let listed = |topics: &[TreeTopic]| -> Vec<String> {
@@ -351,4 +356,45 @@ fn an_exited_chat_with_unread_stays_listed_until_read() {
         topic("old", AgentState::Exited, false),
     ];
     assert_eq!(listed(&read), ["live"]);
+}
+
+#[test]
+fn the_list_filter_finds_a_chat_by_where_it_runs() {
+    let topic = |id: &'static str, place: &'static str| TreeTopic {
+        id,
+        title: id,
+        state: AgentState::Idle,
+        group: Some("g"),
+        master: false,
+        managers: vec![],
+        activity: 1,
+        declared: false,
+        start: false,
+        unread: false,
+        place,
+    };
+    let topics = vec![
+        topic("fix", "arch"),
+        topic("docs", "mac"),
+        topic("api", "arch · sandbox home"),
+    ];
+    let listed = |filter| {
+        let query = Query {
+            filter,
+            exited: true,
+            starting: &[],
+            project: None,
+        };
+        let built = tree::tree(&topics, &[("g", "G")], &query);
+        let mut ids: Vec<&str> = built
+            .sections
+            .iter()
+            .flat_map(|section| section.rows.iter().map(|row| topics[row.index()].id))
+            .collect();
+        ids.sort();
+        ids
+    };
+    assert_eq!(listed("MAC"), ["docs"]);
+    assert_eq!(listed("sandbox home"), ["api"]);
+    assert_eq!(listed("arch"), ["api", "fix"]);
 }

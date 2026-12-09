@@ -349,7 +349,7 @@ impl App {
                 continue;
             }
             let searchable = format!(
-                "{} {} {} {} {} {} {} {} {}",
+                "{} {} {} {} {} {} {} {} {} {}",
                 entry_projects[i],
                 entry.project,
                 entry.tab,
@@ -358,7 +358,11 @@ impl App {
                 entry.cwd,
                 entry.pane,
                 entry.detail,
-                entry.activity().label()
+                entry.activity().label(),
+                // Where it runs finds it too (#381).
+                self.place_of(entry.pid)
+                    .map(|(_, full)| full)
+                    .unwrap_or_default()
             )
             .folded();
             if !passes(&entry_projects[i], &searchable) {
@@ -391,11 +395,14 @@ impl App {
                 p.agents
                     .iter()
                     .map(|a| format!(
-                        "{} {} {} {}",
+                        "{} {} {} {} {}",
                         a.provider,
                         a.state.label(),
                         a.detail,
-                        a.title
+                        a.title,
+                        self.place_of(a.pid)
+                            .map(|(_, full)| full)
+                            .unwrap_or_default()
                     ))
                     .collect::<Vec<_>>()
                     .join(" ")

@@ -2,13 +2,13 @@
 import { Check, ChevronDown, Pin } from "lucide-react";
 import { memo, useMemo } from "react";
 import * as chat from "../kit/chatState";
-import { type AgentState, type Topic, sandboxDown, needsAttention, rowWorkerName, simpleSandbox, unreachableWorker, simpleState, stateLabel, toolText } from "../kit/models";
+import { type AgentPlace, type AgentState, type Topic, sandboxDown, needsAttention, simpleSandbox, topicPlace, unreachableWorker, simpleState, stateLabel, toolText } from "../kit/models";
 import { rowWhere } from "../kit/places";
 import { isResolvedMenu } from "../kit/question";
 import { type TeamFold, count, isManager } from "../kit/teams";
 import { store, useApp } from "../model/store";
 import { StartStatus } from "./Start";
-import { type Confirmation, DeclaredMark, DeletesIn, EphemeralMark, KeptMark, SandboxMark, WorkerMark, ReloadMark, MutedMark, StaleFor, LimitedWords, TeamTags, ManagedByTag, ElsewhereTag, Spinner, StateDot, UnreadBadge, cx, ChatMark, TintedStatus, UnreadDot, age, ManagerMark, colored, colorStyle, useManagerColor } from "./common";
+import { type Confirmation, DeclaredMark, DeletesIn, EphemeralMark, KeptMark, PlaceMark, SandboxMark, WorkerMark, ReloadMark, MutedMark, StaleFor, LimitedWords, TeamTags, ManagedByTag, ElsewhereTag, Spinner, StateDot, UnreadBadge, cx, ChatMark, TintedStatus, UnreadDot, age, ManagerMark, colored, colorStyle, useManagerColor } from "./common";
 import { useSwipeActions } from "./touch";
 import { SharedMark, SharesMark } from "./Sharing";
 import { useChatActions, useUpdateLabel } from "./chatActions";
@@ -84,12 +84,19 @@ function FoldedTeam({ team, urgent, attention }: { team: number; urgent?: AgentS
  * Where its agent works: its folder and branch, `~/projects/vendetta · main`. A narrow row cuts
  * the folder from its start, keeping its last folder; the branch is never cut.
  */
-function RowWhere({ checkout }: { checkout: Topic["checkout"] }) {
+function RowWhere({ checkout, place }: { checkout: Topic["checkout"]; place?: AgentPlace }) {
   const where = rowWhere(checkout);
   if (!where) return null;
   const cwd = where.head + where.last;
   return (
-    <span className="row__where" title={[cwd, where.branch].filter(Boolean).join(" · ")}>
+    <span className="row__where" title={[place?.full, cwd, where.branch].filter(Boolean).join(" · ")}>
+      {/* Where it runs leads, whole: the folder gives way first. */}
+      {place && (
+        <>
+          <PlaceMark place={place} className="row__where-place" />
+          <span className="row__where-dot"> · </span>
+        </>
+      )}
       {where.head && (
         <span className="row__where-head">
           <bdi>{where.head}</bdi>
@@ -138,7 +145,6 @@ export const TopicRow = memo(function TopicRow({
   foldable = true,
   onOpen,
   above = "",
-  inProject = false,
   managedBy,
   elsewhere = false,
 }: TeamProps & {
@@ -146,8 +152,6 @@ export const TopicRow = memo(function TopicRow({
   managedBy?: string;
   /** Beneath a manager in another project: its own project leads the second line. */
   elsewhere?: boolean;
-  /** Drawn under its project's header or on its page, which names the project and marks its sandbox already. */
-  inProject?: boolean;
   /** The managers it is listed beneath, outermost first, one per line: the last is this row's. */
   above?: string;
   /** What a tap does instead of opening the chat. */
@@ -167,11 +171,13 @@ export const TopicRow = memo(function TopicRow({
   const simpleMode = useApp((s) => s.simple);
   const topic = useMemo(() => (simpleMode ? { ...given, state: simpleState(given.state), sandbox: simpleSandbox(given.sandbox) } : given), [simpleMode, given]);
   const latest = useApp((s) => chat.latest(s.state, topic.id));
-  // As iOS: a project on one worker names it on its header alone.
-  const workerName = useApp((s) => rowWorkerName(s.state.topics, topic));
   // Another worker's while the app is direct: its last state is no longer known.
   const awayOn = useApp((s) => unreachableWorker(topic, s.endpoints, s.savedWorker(topic)));
   const away = !!awayOn;
+  // Where it runs (#381): before its folder, else beside its name; out of reach, its worker says so instead.
+  const savedOn = useApp((s) => s.savedWorker(topic));
+  const place = useMemo(() => (away ? undefined : topicPlace(topic, savedOn)), [away, topic, savedOn]);
+  const hasWhere = !!rowWhere(topic.checkout);
   const unreadCount = useApp((s) => chat.unread(s.state, topic.id));
   // A draft of only attachments says what they are.
   const draft = useApp((s) => s.drafts[topic.id] ?? s.draftMedia[topic.id]);
@@ -211,9 +217,10 @@ export const TopicRow = memo(function TopicRow({
           <span className="row__title">{highlight(title, query)}</span>
           {/* The title keeps its room first: these give way, to icons and then out of sight, before it does. */}
           <span className="row__marks">
-            {/* Under its project, whose header marks the sandbox, its sandbox shows only while down, unnamed. */}
-            {!(inProject && !sandboxDown(topic.sandbox)) && <SandboxMark sandbox={topic.sandbox} named={!inProject} className="row__sandbox" />}
-            {(awayOn?.name ?? workerName) && <WorkerMark names={[(awayOn?.name ?? workerName)!]} unreachable={away} className="row__sandbox" />}
+            {/* The place names the sandbox: its mark shows only while down, unnamed. */}
+            {sandboxDown(topic.sandbox) && <SandboxMark sandbox={topic.sandbox} named={false} className="row__sandbox" />}
+            {awayOn && <WorkerMark names={[awayOn.name]} unreachable className="row__sandbox" />}
+            {place && !hasWhere && <PlaceMark place={place} className="row__sandbox" />}
             <SharedMark shared={topic.shared} className="row__shared" />
             <SharesMark shares={topic.shares} className="row__shared" />
             {topic.muted && <MutedMark className="row__muted" />}
@@ -271,7 +278,7 @@ export const TopicRow = memo(function TopicRow({
           {topic.reloadPending && simple && <ReloadMark words className="row__reload" />}
           {latest && <span className="row__time num">{age(latest.ts)}</span>}
         </span>
-        <RowWhere checkout={topic.checkout} />
+        <RowWhere checkout={topic.checkout} place={place} />
         {asking && <span className={cx("row__ask", "q-inset", topic.state === "approval" && "is-call")}>{asking}</span>}
       </span>
     </>
