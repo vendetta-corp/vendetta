@@ -359,6 +359,11 @@ coordinator is down. Changes wait for it: muting, assigning, or releasing then f
 `coordinator_unreachable`. On its first link, a worker adds the teams and mutes it held
 alone to the coordinator's. One that leaves keeps its last copy as its own.
 
+A team managed on one worker changes only there: the coordinator refuses another worker's
+change that drops it or its members on other workers (`shared_refused`). Each worker logs
+every team and mute it drops on its own and why, as when an agent's process ended before
+its provider named a conversation, and every copy from the coordinator that drops one.
+
 ## The Master
 
 One worker runs the Master: `master_worker` in `coordinator.toml`, by name, else the

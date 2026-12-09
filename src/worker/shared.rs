@@ -3,8 +3,9 @@
 //! copy, every key wrapped as its worker's (`worker:ID:inner`), and sends it
 //! whole to every linked worker whenever it changes. A worker keeps it in its
 //! own `teams.json` and `mutes.json`, its own keys unwrapped, so it reads as
-//! before, the coordinator down too. A change is made to the copy last heard
-//! and sent with the version it was made from: the coordinator takes it only
+//! before, the coordinator down too. A change is made to the copy last heard,
+//! held in memory with its version (never the file, which a failed write or a
+//! slower writer leaves behind), and sent with that version: the coordinator takes it only
 //! when no other came first (else the worker hears the newer copy and makes
 //! the change again), and refuses nothing it did not see. With the
 //! coordinator down, changes are refused `coordinator_unreachable`. A worker
@@ -35,6 +36,12 @@ pub trait Shared: Clone + Default + PartialEq + Serialize + DeserializeOwned {
     fn mapped(&self, key: &dyn Fn(&str) -> String) -> Self;
     /// `other` folded in: what a worker held before its first link.
     fn merge(&mut self, other: Self);
+    /// What `after` no longer holds of this, one line each, for the log.
+    fn dropped(&self, after: &Self) -> Vec<String>;
+    /// Why worker `by` may not make this `after`: never, unless a store says.
+    fn refused(&self, _after: &Self, _by: &str) -> Option<String> {
+        None
+    }
 }
 
 impl Shared for Mutes {
@@ -44,6 +51,12 @@ impl Shared for Mutes {
 
     fn merge(&mut self, other: Self) {
         self.extend(other);
+    }
+
+    fn dropped(&self, after: &Self) -> Vec<String> {
+        self.difference(after)
+            .map(|key| format!("unmutes {key}"))
+            .collect()
     }
 }
 
@@ -86,6 +99,49 @@ impl Shared for Teams {
         }
         self.next = offset + other.next;
     }
+
+    fn dropped(&self, after: &Self) -> Vec<String> {
+        let mut dropped = Vec::new();
+        for (manager, team) in &self.managers {
+            match after.managers.get(manager) {
+                None => dropped.push(format!(
+                    "drops manager {manager} and its team of {}",
+                    team.members.len()
+                )),
+                Some(kept) => dropped.extend(
+                    team.members
+                        .iter()
+                        .filter(|member| !kept.members.contains(member))
+                        .map(|member| format!("drops {member} from {manager}'s team")),
+                ),
+            }
+        }
+        dropped
+    }
+
+    /// A team managed on another worker changes there (`team_update`): this
+    /// worker may only take its own members out of it, never the team or
+    /// another worker's members. A copy that does is stale, and would lose them.
+    fn refused(&self, after: &Self, by: &str) -> Option<String> {
+        let others = |key: &str| worker_identity(key).is_some_and(|(owner, _)| owner != by);
+        for (manager, team) in self.managers.iter().filter(|(manager, _)| others(manager)) {
+            let Some(kept) = after.managers.get(manager) else {
+                return Some(format!(
+                    "it drops {manager}'s team, managed on another worker"
+                ));
+            };
+            if let Some(member) = team
+                .members
+                .iter()
+                .find(|member| others(member) && !kept.members.contains(member))
+            {
+                return Some(format!(
+                    "it drops {member}, on another worker, from {manager}'s team, managed on another worker"
+                ));
+            }
+        }
+        None
+    }
 }
 
 /// A worker's own key as the coordinator holds it.
@@ -104,11 +160,12 @@ pub fn down(id: &str, key: &str) -> String {
     }
 }
 
-/// The version of each store this worker last heard.
-static VERSIONS: Mutex<BTreeMap<&'static str, u64>> = Mutex::new(BTreeMap::new());
+/// Each store's copy this worker last heard, in the coordinator's form, and
+/// its version: what every change is made from.
+static HEARD: Mutex<BTreeMap<&'static str, (u64, Value)>> = Mutex::new(BTreeMap::new());
 
-fn version(store: &'static str) -> Option<u64> {
-    VERSIONS.lock().unwrap().get(store).copied()
+fn heard(store: &'static str) -> Option<(u64, Value)> {
+    HEARD.lock().unwrap().get(store).cloned()
 }
 
 /// Changes `store` (`name` on the link): this worker's own file, or the
@@ -123,12 +180,12 @@ pub fn update<T: Shared, R>(
         return store.update(change);
     };
     for _ in 0..TRIES {
-        let Some(base) = version(name) else {
+        let Some((base, copy)) = heard(name) else {
             bail!(
                 "{COORDINATOR_UNREACHABLE}: this worker has not heard its coordinator's {name} yet"
             );
         };
-        let before = store.read(&vendetta_protocol::state_directory())?;
+        let before = serde_json::from_value::<T>(copy)?.mapped(&|key| down(&id, key));
         let mut value = before.clone();
         let result = change(&mut value)?;
         if value == before {
@@ -143,14 +200,17 @@ pub fn update<T: Shared, R>(
         .map_err(|error| {
             anyhow::anyhow!("{COORDINATOR_UNREACHABLE}: the {name} change was not taken: {error:#}")
         })?;
+        if let Some(refused) = answer["refused"].as_str() {
+            bail!("shared_refused: the coordinator refused the {name} change: {refused}");
+        }
         let version = answer["version"].as_u64().unwrap_or(base + 1);
         if answer["conflict"] == true {
             // Another change came first: make this one again on its copy.
             let newer: T = serde_json::from_value(answer["value"].clone())?;
-            received_as(store, name, &id, version, &newer)?;
+            received_as(store, name, &id, version, &newer);
             continue;
         }
-        received_as(store, name, &id, version, &shared)?;
+        received_as(store, name, &id, version, &shared);
         return Ok(result);
     }
     bail!("shared_conflict: the {name} kept changing; try again")
@@ -161,45 +221,57 @@ pub fn received(name: &str, version: u64, value: &Value) {
     let Some(id) = crate::worker::coordinator::worker_id() else {
         return;
     };
-    let saved = match name {
+    let parsed = match name {
         TEAMS => serde_json::from_value::<Teams>(value.clone())
-            .map_err(anyhow::Error::from)
-            .and_then(|teams| {
-                received_as(crate::agents::teams::store(), TEAMS, &id, version, &teams)
-            }),
+            .map(|teams| received_as(crate::agents::teams::store(), TEAMS, &id, version, &teams)),
         MUTES => serde_json::from_value::<Mutes>(value.clone())
-            .map_err(anyhow::Error::from)
-            .and_then(|mutes| {
-                received_as(crate::agents::mutes::store(), MUTES, &id, version, &mutes)
-            }),
+            .map(|mutes| received_as(crate::agents::mutes::store(), MUTES, &id, version, &mutes)),
         _ => return,
     };
-    if let Err(error) = saved {
-        eprintln!("Coordinator link: keeping the {name}: {error:#}");
+    if let Err(error) = parsed {
+        eprintln!("Coordinator link: the coordinator's {name} could not be read: {error:#}");
     }
 }
 
+/// Takes the coordinator's copy `shared` as the one heard, unless a newer was,
+/// and saves it as this worker keeps it. The file only shows it: a write that
+/// fails is told, and the next copy writes it again.
 fn received_as<T: Shared>(
     store: &Store<T>,
     name: &'static str,
     id: &str,
     version: u64,
     shared: &T,
-) -> Result<()> {
-    {
-        let mut versions = VERSIONS.lock().unwrap();
-        if versions.get(name).is_some_and(|known| *known > version) {
-            return Ok(());
-        }
-        versions.insert(name, version);
+) {
+    let mut heard = HEARD.lock().unwrap();
+    if heard.get(name).is_some_and(|(known, _)| *known > version) {
+        return;
     }
-    store.replace(&shared.mapped(&|key| down(id, key)))
+    let value = match serde_json::to_value(shared) {
+        Ok(value) => value,
+        Err(error) => {
+            eprintln!("Coordinator link: the {name}: {error:#}");
+            return;
+        }
+    };
+    if let Some((_, before)) = heard.get(name)
+        && let Ok(before) = serde_json::from_value::<T>(before.clone())
+    {
+        for dropped in before.dropped(shared) {
+            eprintln!("Coordinator link: the {name}, version {version}, {dropped}");
+        }
+    }
+    heard.insert(name, (version, value));
+    // Written under the lock: an older copy never lands after a newer one.
+    if let Err(error) = store.replace(&shared.mapped(&|key| down(id, key))) {
+        eprintln!("Coordinator link: saving the {name}, version {version}: {error:#}");
+    }
 }
 
 /// The link ended: what this worker heard may be stale, so no change is made
 /// from it until it hears again.
 pub fn unlinked() {
-    VERSIONS.lock().unwrap().clear();
+    HEARD.lock().unwrap().clear();
 }
 
 /// What this worker held before it ever linked, its keys the coordinator's
@@ -238,8 +310,9 @@ pub fn merge(upload: Vec<(&'static str, Value)>) {
         }
     }
     let marker = vendetta_protocol::state_directory().join("coordinator/shared-merged");
-    if let Err(error) = vendetta_protocol::write_private(&marker, b"") {
-        eprintln!("Coordinator link: {error:#}");
+    match vendetta_protocol::write_private(&marker, b"") {
+        Ok(()) => eprintln!("Coordinator link: merged the teams and mutes this worker held alone"),
+        Err(error) => eprintln!("Coordinator link: {error:#}"),
     }
 }
 

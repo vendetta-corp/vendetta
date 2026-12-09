@@ -52,7 +52,10 @@ temp = pathlib.Path({temp!r})
 pane = os.environ["TMUX_PANE"]
 pid = os.getpid()
 start = pathlib.Path(f"/proc/{{pid}}/stat").read_text().rsplit(")", 1)[1].split()[19]
-hook = dict(provider="omp", pid=pid, process_start=start, session_id="relay-" + str(pid),
+# A pane started again keeps the conversation it names in session-PANE, as a resumed one does.
+kept = temp / ("session-" + pane)
+hook = dict(provider="omp", pid=pid, process_start=start,
+            session_id=kept.read_text() if kept.exists() else "relay-" + str(pid),
             state="idle", detail="Fixture ready", question_pending=False)
 path = pathlib.Path({hooks!r}) / (str(pid) + ".json")
 def publish(**changes):
