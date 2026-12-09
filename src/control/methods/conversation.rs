@@ -37,6 +37,7 @@ pub(super) const METHODS: &[Method] = &[
     ("record_prompt", record_prompt),
     ("cancel_prompt", cancel_prompt),
     ("notify_reply", notify_reply),
+    ("acknowledge_members", acknowledge_members),
     ("caller_identity", caller_identity),
     ("agent_place", agent_place),
 ];
@@ -363,8 +364,8 @@ fn read_agent_question(control: &mut Control, _name: &str, arguments: Value) -> 
     })?)
 }
 
-/// The main loop's permission dialog a Mod-bridged agent has open, which
-/// the owner can answer from the app.
+/// The main loop's permission dialog a natively bridged agent has open,
+/// which the owner can answer from the app.
 fn read_agent_approval(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let args: ReadAgentApproval = serde_json::from_value(arguments)?;
     let (_, agent) = control.resolve(&args.id)?;
@@ -783,9 +784,41 @@ fn set_agent_choice(control: &mut Control, name: &str, arguments: Value) -> Resu
             applied: None,
         })?)
     };
+    // A bridge that changes them itself (omp's) does so at once, mid-turn too,
+    // never as text a prompt would carry.
+    let start = control
+        .agents
+        .get(&id)
+        .context("Agent identity unavailable")?
+        .start
+        .clone();
+    let capabilities = crate::agents::harness::capabilities(agent.provider.as_str());
+    if !capabilities.has_mod
+        && capabilities.native_interaction
+        && crate::agents::interactive::inspect(&agent, &start)
+            .ok()
+            .flatten()
+            .is_some_and(|inspection| inspection.choice_supported)
+    {
+        if agent.question_pending || agent.state == State::Approval {
+            return reject(InputBlockReason::QuestionPending);
+        }
+        if let Err(error) = crate::agents::interactive::choose(
+            &agent,
+            &start,
+            choice.model.as_deref(),
+            choice.effort.as_deref(),
+        ) {
+            if crate::agents::interactive::rejected(&error) {
+                return reject(InputBlockReason::Unavailable);
+            }
+            return Err(error);
+        }
+        return chosen(control, id, choice, false);
+    }
     // Typed commands would reach a working agent's turn: only while idle.
     let queued = agent.state == State::Running;
-    if queued && !crate::agents::harness::capabilities(agent.provider.as_str()).has_mod {
+    if queued && !capabilities.has_mod {
         return reject(InputBlockReason::Working);
     }
     for command in &commands {
@@ -833,6 +866,16 @@ fn set_agent_choice(control: &mut Control, name: &str, arguments: Value) -> Resu
             }
         }
     }
+    chosen(control, id, choice, queued)
+}
+
+/// The receipt of a change that reached the agent, its saved launch updated.
+fn chosen(
+    control: &mut Control,
+    id: String,
+    choice: crate::agents::harnesses::Choice,
+    queued: bool,
+) -> Result<Value> {
     control.prompted(&id);
     let identity = control
         .agents
@@ -1040,6 +1083,41 @@ fn caller_identity(control: &mut Control, _name: &str, arguments: Value) -> Resu
         owner: owner || agent.is_none(),
         conversation_key: agent,
         cwd,
+    })?)
+}
+
+/// A manager settles reminders of members it needs nothing more from; the
+/// owner settles every manager's.
+fn acknowledge_members(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    use vendetta_protocol::rpc::teams::{AcknowledgeMembers, Acknowledged};
+    let request: AcknowledgeMembers = serde_json::from_value(arguments)?;
+    ensure!(!request.agents.is_empty(), "Name a member to acknowledge");
+    if control.is_owner() {
+        crate::agents::relay::acted(None, &request.agents);
+        return Ok(serde_json::to_value(Acknowledged {
+            agents: request.agents,
+            ..Acknowledged::default()
+        })?);
+    }
+    let caller = control
+        .launcher()
+        .context("Only a manager or the owner acknowledges members")?;
+    let teams = crate::agents::teams::current();
+    if let Some(other) = request
+        .agents
+        .iter()
+        .find(|agent| !teams.manages(&caller, agent))
+    {
+        return Ok(serde_json::to_value(Acknowledged {
+            agents: Vec::new(),
+            rejected: true,
+            reason: Some(format!("{other} is not a member of your team")),
+        })?);
+    }
+    crate::agents::relay::acted(Some(&caller), &request.agents);
+    Ok(serde_json::to_value(Acknowledged {
+        agents: request.agents,
+        ..Acknowledged::default()
     })?)
 }
 

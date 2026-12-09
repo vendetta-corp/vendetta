@@ -190,6 +190,18 @@ pub fn launch_environment(provider: &str) -> Vec<String> {
     environment
 }
 
+/// The arguments an agent this worker starts on its host takes after its own:
+/// omp, which reads no variable for it, loads the plugin of the skills and
+/// tools the owner picked for this worker's agents with `--plugin-dir`, as
+/// Claude does through `CLAUDE_CODE_PLUGIN_DIRS`.
+pub fn launch_arguments(provider: &str) -> Vec<String> {
+    let plugin = crate::claude_proxy::host_tools_dir().join("shared/plugin");
+    if provider == "omp" && plugin.join(".claude-plugin/plugin.json").is_file() {
+        return vec!["--plugin-dir".into(), plugin.display().to_string()];
+    }
+    Vec::new()
+}
+
 /// Where omp's Anthropic requests go while it takes a proxied login: a host
 /// that resolves nowhere, which Vendetta's omp extension sends to the socket
 /// (`plugins/harness-omp/integrations/omp.ts`), so without it they fail.

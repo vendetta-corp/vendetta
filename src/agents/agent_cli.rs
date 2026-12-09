@@ -56,6 +56,167 @@ nothing, and exits 1, as errors do. Exit 2 means the outcome is uncertain:
 the worker may have acted. Inspect the agent before deciding again; never
 blindly repeat a send, interrupt, close, create, or resume.";
 
+/// The method whose JSON answer each `agent` command prints, for its --help
+/// (`with_outputs`). `key` prints the key alone; `team-defaults` and `find`
+/// their own.
+const OUTPUTS: &[(&str, &str)] = {
+    use vendetta_protocol::rpc::{
+        agents::{
+            AgentCommands, AgentInfo, BindSessionProfile, CloseAgent, LaunchOptions, ListAgents,
+            ListHistory, ListTmuxSessions, ReadAgent, RenameAgent, RestartAgent, WaitForAgent,
+        },
+        control::{CheckLinks, NotifyReply},
+        conversation::{
+            AgentPlan, AnswerAgentQuestion, InterruptAgent, ReadAgentHistory, ReadAgentMessages,
+            ReadAgentProgress, ReadAgentQuestion, ReadAgentTodos, SendMessage, SetAgentPlan,
+        },
+        deletions::AutoDeletePlan,
+        launch::{CreateAgent, ResumeAgent},
+        plugins::SendImage,
+        teams::{
+            AcknowledgeMembers, AssignAgents, DeleteAgent, EphemeralAgents, KeepAgents, MuteAgents,
+            ReleaseAgents, SetManagers, Team,
+        },
+    };
+    &[
+        ("list", ListAgents::METHOD),
+        ("check-links", CheckLinks::METHOD),
+        ("sessions", ListTmuxSessions::METHOD),
+        ("history", ListHistory::METHOD),
+        ("read", ReadAgent::METHOD),
+        ("messages", ReadAgentMessages::METHOD),
+        ("transcript", ReadAgentHistory::METHOD),
+        ("progress", ReadAgentProgress::METHOD),
+        ("todos", ReadAgentTodos::METHOD),
+        ("plan set", SetAgentPlan::METHOD),
+        ("plan clear", SetAgentPlan::METHOD),
+        ("plan show", AgentPlan::METHOD),
+        ("question", ReadAgentQuestion::METHOD),
+        ("answer", AnswerAgentQuestion::METHOD),
+        ("send", SendMessage::METHOD),
+        ("image", SendImage::METHOD),
+        ("interrupt", InterruptAgent::METHOD),
+        ("wait", WaitForAgent::METHOD),
+        ("create", CreateAgent::METHOD),
+        ("team", Team::METHOD),
+        ("adopt", AssignAgents::METHOD),
+        ("assign", AssignAgents::METHOD),
+        ("release", ReleaseAgents::METHOD),
+        ("managers", SetManagers::METHOD),
+        ("notify", NotifyReply::METHOD),
+        ("ack", AcknowledgeMembers::METHOD),
+        ("mute", MuteAgents::METHOD),
+        ("unmute", MuteAgents::METHOD),
+        ("keep", KeepAgents::METHOD),
+        ("unkeep", KeepAgents::METHOD),
+        ("ephemeral", EphemeralAgents::METHOD),
+        ("auto-delete", AutoDeletePlan::METHOD),
+        ("resume", ResumeAgent::METHOD),
+        ("rename", RenameAgent::METHOD),
+        ("close", CloseAgent::METHOD),
+        ("restart", RestartAgent::METHOD),
+        ("delete", DeleteAgent::METHOD),
+        ("info", AgentInfo::METHOD),
+        ("options", LaunchOptions::METHOD),
+        ("commands", AgentCommands::METHOD),
+        ("bind-profile", BindSessionProfile::METHOD),
+    ]
+};
+
+/// Commands whose answers carry `link`s (`with_links`).
+const LINKED: &[&str] = &["list", "history", "team", "messages", "transcript"];
+
+/// Conversations whose title, project, folder, or key holds `text`, or that a
+/// reference link names: the live ones as `list` gives them, then exited
+/// ones from the history.
+fn find(client: &Client, text: &str, limit: Option<usize>) -> Result<Value> {
+    let reference = reference::parse(text);
+    let needle = text.trim().to_lowercase();
+    ensure!(!needle.is_empty(), "Name something to find");
+    let matches = |entry: &Value| -> bool {
+        let key = entry["conversation_key"].as_str().unwrap_or_default();
+        if let Some(reference) = &reference {
+            return !key.is_empty() && reference::conversation_hash(key) == reference.hash;
+        }
+        let title = entry["title"].as_str().unwrap_or_default();
+        // A harness's status mark leads some titles: `✳ Fix login`.
+        let title = title.trim_start_matches(|ch: char| !ch.is_alphanumeric());
+        [
+            title,
+            entry["project"].as_str().unwrap_or_default(),
+            entry["project_name"].as_str().unwrap_or_default(),
+            entry["cwd"].as_str().unwrap_or_default(),
+            key,
+        ]
+        .iter()
+        .any(|field| field.to_lowercase().contains(&needle))
+    };
+    let live = serde_json::to_value(client.request(&ListAgents {})?)?;
+    let history = serde_json::to_value(client.request(&ListHistory {
+        limit: Some(limit.unwrap_or(2000)),
+        conversation_key: None,
+    })?)?;
+    let mut seen = std::collections::HashSet::new();
+    let mut found = Vec::new();
+    for entry in live["agents"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .chain(history["entries"].as_array().into_iter().flatten())
+    {
+        let key = entry["conversation_key"].as_str().unwrap_or_default();
+        if matches(entry) && (key.is_empty() || seen.insert(key.to_owned())) {
+            found.push(entry.clone());
+        }
+    }
+    let mut value = json!({ "matches": found });
+    without_handles(&mut value);
+    with_links(&mut value, None);
+    Ok(value)
+}
+
+/// `vendetta agent` with each command's --help ending in the JSON it prints,
+/// from the protocol's schema: built only when help is asked for.
+pub(crate) fn with_outputs(agent: clap::Command) -> clap::Command {
+    let document = vendetta_protocol::schema::control();
+    let output = |path: &str| -> Option<String> {
+        if path == "find" {
+            return Some(
+                "Prints the `find` matches as JSON:\n{matches: [entry]}, each entry as `list` or `history` gives it, \
+                 with its `link`."
+                    .into(),
+            );
+        }
+        let method = OUTPUTS.iter().find(|(name, _)| *name == path)?.1;
+        let shape = vendetta_protocol::schema::reply_shape(&document, method)?;
+        let mut text = format!("Prints the `{method}` answer as JSON");
+        if shape.is_empty() {
+            text.push('.');
+        } else {
+            text.push_str(&format!(":\n{shape}"));
+        }
+        if LINKED.contains(&path) {
+            text.push_str(
+                "\nEach agent and final reply also has `link`, which opens it in the owner's apps.",
+            );
+        }
+        Some(text)
+    };
+    agent.mut_subcommands(|command| {
+        let name = command.get_name().to_owned();
+        let command = command.mut_subcommands(|inner| {
+            match output(&format!("{name} {}", inner.get_name())) {
+                Some(text) => inner.after_long_help(text),
+                None => inner,
+            }
+        });
+        match output(&name) {
+            Some(text) => command.after_long_help(text),
+            None => command,
+        }
+    })
+}
+
 #[derive(clap::Subcommand)]
 #[allow(clippy::large_enum_variant)]
 pub(crate) enum Command {
@@ -76,6 +237,16 @@ pub(crate) enum Command {
     /// Real tmux project sessions, shell-only ones included; `create
     /// --project` takes a name.
     Sessions,
+    /// Conversations, live first, then exited, whose title, project, folder,
+    /// or key holds TEXT (any case; a title's status mark such as `✳ ` is
+    /// ignored), or that a `vendetta://conversation/…` link names: `{matches:
+    /// [entry]}`, each as `list` or `history` gives it, with its `link`.
+    Find {
+        text: String,
+        /// Exited conversations searched, newest first, 1 to 2000 (default 2000).
+        #[arg(long)]
+        limit: Option<usize>,
+    },
     /// Live and exited conversations, newest first.
     History {
         /// At most this many, 1 to 2000 (default 256).
@@ -262,6 +433,10 @@ pub(crate) enum Command {
         /// later); "-" reads stdin. A manager's is --task.
         #[arg(long, conflicts_with_all = ["manager", "person"])]
         prompt: Option<String>,
+        /// The first message, or with --manager the task, read from this
+        /// file: a brief written ahead, kept out of the shell's argv.
+        #[arg(long, conflicts_with_all = ["prompt", "task", "person"])]
+        prompt_file: Option<PathBuf>,
         /// Delete the conversation once it has been idle for
         /// [auto_delete] ephemeral_after (default 30m), stopping it first.
         #[arg(long, conflicts_with = "person")]
@@ -325,6 +500,13 @@ pub(crate) enum Command {
     /// while the turn runs; a muted sub-manager's flagged reply reaches its
     /// own managers. Refused, changing nothing, outside such a turn.
     Notify,
+    /// Settle members' reminders without prompting them: what they reported
+    /// needs nothing more from you, such as a member rightly idle until the
+    /// next task. Only your own team's members.
+    Ack {
+        #[arg(required = true)]
+        agents: Vec<String>,
+    },
     /// Mute agents: what they finish or ask no longer notifies the owner,
     /// and a team member's reaches its managers instead. An agent mutes only
     /// its own team's members.
@@ -507,6 +689,7 @@ fn run(client: &Client, command: Command) -> Result<Value> {
         }
         Command::Key => typed(vendetta_protocol::rpc::alerts::AgentKey {})?,
         Command::Sessions => typed(ListTmuxSessions {})?,
+        Command::Find { text, limit } => return find(client, &text, limit),
         Command::History { limit } => typed(ListHistory {
             limit,
             conversation_key: None,
@@ -683,8 +866,20 @@ fn run(client: &Client, command: Command) -> Result<Value> {
             team_effort,
             person: None,
             prompt,
+            prompt_file,
             ephemeral,
         } => {
+            let from_file = prompt_file
+                .map(|path| {
+                    std::fs::read_to_string(&path)
+                        .with_context(|| format!("Cannot read {}", path.display()))
+                })
+                .transpose()?;
+            let (prompt, task) = match from_file {
+                Some(text) if manager => (None, Some(text)),
+                Some(text) => (Some(text), task),
+                None => (prompt, task),
+            };
             let prompt = match prompt.as_deref() {
                 Some("-") => Some(stdin()?),
                 prompt => prompt.map(str::to_owned),
@@ -815,6 +1010,9 @@ fn run(client: &Client, command: Command) -> Result<Value> {
             managers: conversations(client, &managers)?,
         })?,
         Command::Notify => ("notify_reply", json!({})),
+        Command::Ack { agents } => typed(vendetta_protocol::rpc::teams::AcknowledgeMembers {
+            agents: conversations(client, &agents)?,
+        })?,
         Command::Mute { agents } => typed(MuteAgents {
             agents: conversations(client, &agents)?,
             muted: true,
@@ -906,7 +1104,7 @@ fn with_links(value: &mut Value, conversation: Option<&str>) {
     let Some(object) = value.as_object_mut() else {
         return;
     };
-    for key in ["agents", "entries", "members"] {
+    for key in ["agents", "entries", "members", "matches"] {
         if let Some(entries) = object.get_mut(key).and_then(Value::as_array_mut) {
             entries.iter_mut().for_each(chat);
         }
@@ -1380,6 +1578,54 @@ fn stdin() -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every `agent` command names the method it prints, one the schema has,
+    /// and its --help shows that answer's fields.
+    #[test]
+    fn every_command_says_what_it_prints() {
+        use clap::CommandFactory;
+        #[derive(clap::Parser)]
+        struct Cli {
+            #[command(subcommand)]
+            command: Command,
+        }
+        let methods = vendetta_protocol::schema::methods();
+        for (path, method) in OUTPUTS {
+            assert!(methods.contains(method), "{path}: {method} is not a method");
+        }
+        let agent = with_outputs(Cli::command());
+        let mut missing = Vec::new();
+        for command in agent.get_subcommands() {
+            let leaves: Vec<(String, &clap::Command)> = match command.has_subcommands() {
+                true => command
+                    .get_subcommands()
+                    .map(|inner| {
+                        (
+                            format!("{} {}", command.get_name(), inner.get_name()),
+                            inner,
+                        )
+                    })
+                    .collect(),
+                false => vec![(command.get_name().to_owned(), command)],
+            };
+            for (path, leaf) in leaves {
+                if ["key", "team-defaults"].contains(&path.as_str()) {
+                    continue;
+                }
+                if leaf.get_after_long_help().is_none() {
+                    missing.push(path);
+                }
+            }
+        }
+        assert!(missing.is_empty(), "no output in --help: {missing:?}");
+        let list = agent.find_subcommand("list").unwrap();
+        let help = list.get_after_long_help().unwrap().to_string();
+        assert!(
+            help.contains("{agents: [{") && help.contains("conversation_key"),
+            "{help}"
+        );
+        assert!(help.contains("`link`"), "{help}");
+    }
 
     #[test]
     fn a_key_only_a_team_holds_names_its_manager_or_member() {

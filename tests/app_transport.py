@@ -352,8 +352,9 @@ def teams(agents, client, seen, env, root, hooks, entry, chat):
 
 
 def team_actions(agents, client, seen, entry, chat, lead):
-    conversation = next(item['conversation_key'] for item in agents('history')['value']['entries']
-                        if f'app-delete-{lead}' in item['conversation_key'])
+    conversation = wait_for(lambda: next((item['conversation_key'] for item in agents('history')['value']['entries']
+                                          if f'app-delete-{lead}' in item['conversation_key']), None),
+                            'the lead fixture was not in history')
     manager = wait_for(lambda: (entry(conversation) or {}).get('topic'), 'the lead fixture got no app chat')
 
     def placed(since, topic, **fields):

@@ -182,14 +182,8 @@ pub(crate) fn set(args: WorkflowSet) -> Result<WorkflowEntry> {
     entry(&name)
 }
 
-/// Reads `name`'s table as written, so the change shows before the config
-/// reload follows.
 fn refresh(name: &str, path: &std::path::Path) {
-    let table = crate::plugins::install::config::table_in(store::SECTION, path, name)
-        .ok()
-        .flatten()
-        .and_then(|table| toml::Value::Table(table).try_into().ok());
-    resolve::refresh(name, table.as_ref());
+    store::reload(name, path);
 }
 
 fn workflow_install(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {

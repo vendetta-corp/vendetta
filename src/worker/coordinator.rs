@@ -23,9 +23,10 @@ use vendetta_protocol::{
 };
 
 /// `[coordinator]` in a worker's config: which coordinator it joined.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Settings {
+    /// The coordinator's address, as `vendetta coordinator join` wrote it.
     pub url: String,
 }
 

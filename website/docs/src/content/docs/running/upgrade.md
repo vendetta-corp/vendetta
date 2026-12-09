@@ -36,7 +36,7 @@ Plugins restart with the worker. Agents keep running.
 | Provider | After an upgrade |
 | --- | --- |
 | Claude Code | Restart Claude and resume. Idle sessions may also reload the Mod by themselves. |
-| omp | Restart omp and resume. `/reload` does not reload extensions. |
+| omp | Nothing. The worker restarts each idle omp session onto the new extension, resuming its conversation, never one mid-turn or with a question open. |
 | OpenCode | Restart OpenCode. |
 | Codex | Approve the rewritten hooks under `/hooks` in Codex. `install.sh` points them at the new binary. |
 | Antigravity CLI | Nothing. Its hooks use the new binary on their next event. |

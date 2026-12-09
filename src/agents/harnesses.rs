@@ -34,21 +34,31 @@ pub(super) struct Harness {
 
 pub(crate) use vendetta_protocol::rpc::launch::Choice;
 
-#[derive(Default, Deserialize)]
+#[derive(Default, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
-struct Overrides {
+pub(crate) struct Overrides {
+    /// The argv that starts the harness, in place of its own.
     command: Option<Vec<String>>,
+    /// Launch arguments, after the harness's own (docs/agents.md, "Launch arguments").
     args: Option<Vec<String>>,
+    /// Environment for the launched process only.
     env: Option<BTreeMap<String, String>>,
+    /// Models the pickers offer; any other may be typed.
     models: Option<Vec<String>>,
+    /// The model and effort a manager's agents of this harness run with.
     team: Option<Choice>,
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Default, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
-struct Configuration {
+pub(crate) struct Configuration {
+    /// The harness preselected for new agents; the first that launches without.
     default: Option<String>,
+    /// Prompt an agent whose turn ended on its usage limit to continue a minute after
+    /// the limit resets, once, if it still waits there.
     resume_after_limit: bool,
+    /// Restart an agent idle for 10 minutes on an older build of its harness on the
+    /// one installed now, resuming its conversation.
     restart_stale_when_idle: bool,
     /// `[harnesses.PROVIDER]`, one per launchable provider.
     #[serde(flatten)]

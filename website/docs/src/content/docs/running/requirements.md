@@ -70,7 +70,7 @@ Notes by platform and setup:
 
 - **macOS:** omp and OpenCode agents are found but report no state.
 - **Without tmux or Kitty:** Claude Code, omp, and OpenCode still take prompts, questions, and interrupts through their own integrations. Prompts to Codex and Antigravity CLI are typed into a terminal, so they need a terminal.
-- **Approvals from the apps:** Claude Code's permission dialog shows as a card with Allow once and Deny; Antigravity CLI's permission prompt shows as a card with its own options, in tmux. Other providers' approvals, and a Claude subagent's, are answered at the terminal.
+- **Approvals from the apps:** Claude Code's and omp's permission dialogs show as a card with Allow once and Deny; Antigravity CLI's permission prompt shows as a card with its own options, in tmux. Other providers' approvals, a Claude subagent's, and omp's while it has more than one open, are answered at the terminal.
 - **:term[Sandboxes]{id=sandbox}** run Claude Code and omp only, and have no Master.
 - **OpenCode with `opencode attach`:** the plugin runs in the server, so that pane shows as a process only.
 

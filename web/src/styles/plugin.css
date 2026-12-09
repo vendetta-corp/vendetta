@@ -1066,6 +1066,16 @@ button.ui-line__nums:focus-visible {
 .dialog--confirm .field {
   margin-top: var(--space-sm);
 }
+/* An ask with a multi-line field: wider, the text scrolling within its box so the choices stay in view. */
+@media (min-width: 641px) {
+  .dialog--confirm:has(.ask__multiline) {
+    width: min(640px, calc(100% - 32px));
+  }
+}
+.ask__multiline {
+  max-height: 45dvh;
+  overflow-y: auto;
+}
 /* An ask's switch: its words, the switch at the line's end. */
 .dialog--confirm .field--switch {
   grid-template-columns: 1fr auto;

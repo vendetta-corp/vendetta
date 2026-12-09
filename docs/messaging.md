@@ -161,7 +161,7 @@ Other slash commands go to the provider literally. Claude's built-ins that open 
   and Discord, and goes once the question is answered or cancelled. A receipt confirms
   what was accepted. Answering locally removes the buttons.
 - **Approvals** are never offered in Telegram or Discord: answer a permission dialog in
-  the terminal, or a Claude Code one in the [apps](apps.md#questions-and-approvals).
+  the terminal, or a Claude Code or omp one in the [apps](apps.md#questions-and-approvals).
   Antigravity's permission prompt, read off its tmux pane, comes to every chat as a
   card with its own options, as below.
 - **Claude's own prompts** in its terminal, such as its offer to switch models after a
@@ -296,4 +296,4 @@ retry.
 
 `worker.log` records each message's handling as `messaging_delivery` lines with IDs
 and fixed categories, never content; a `rejected` line's `reason` says why, such as
-`question_open` or `worker_not_running`. Bot chats are not end-to-end encrypted.
+`question_open` or `worker_not_running`. [Delivery log](delivery-log.md) lists every code. Bot chats are not end-to-end encrypted.

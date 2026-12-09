@@ -95,7 +95,8 @@ notices() {
 # A worker an install left on its old build (MUX_REPLACED_WORKER): its notice leads the Overview's.
 worker() {
   until_says Master; to "openurl vendetta://page/dashboard/overview"
-  until_says "Restart the worker"
+  # The app's own banner says "Restart the worker" too: wait for the page's notice.
+  until_says "It still runs the old build"
   look worker; to "shot $out/worker.png"
 }
 # The same worker's banner over the chats, Advanced and Simple; a tap says how to restart it.

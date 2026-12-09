@@ -13,7 +13,13 @@ use std::{
 };
 
 /// Skills every instance installs itself, and the admin's claude.ai ones.
-const NOT_LISTED: [&str; 4] = ["vendetta", "vendetta-pages", "vendetta-alerts", "synced"];
+const NOT_LISTED: [&str; 5] = [
+    "vendetta",
+    "vendetta-teams",
+    "vendetta-pages",
+    "vendetta-alerts",
+    "synced",
+];
 /// A skill at most this large, in bytes and files, is shared.
 pub const MAX_SKILL_BYTES: u64 = 32 * 1024 * 1024;
 pub const MAX_SKILL_FILES: usize = 4000;

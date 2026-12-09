@@ -8,7 +8,7 @@ use std::{
     sync::LazyLock,
 };
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Settings {
     /// The argv that opens a terminal window; the agent command is appended and
@@ -114,6 +114,8 @@ pub(crate) fn launch(
     command.extend(chosen.iter().map(String::as_str));
     command.extend(arguments.iter().map(String::as_str));
     command.extend_from_slice(extra);
+    let shared = crate::worker::proxies::launch_arguments(provider);
+    command.extend(shared.iter().map(String::as_str));
     crate::agents::harnesses::prepare(provider, cwd)?;
     let mut process = Command::new(&terminal[0]);
     process

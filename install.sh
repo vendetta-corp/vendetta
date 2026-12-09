@@ -741,7 +741,7 @@ uninstall() (
     done
     # The skills, and the links to them in each agent's skills folder.
     local skill link
-    for skill in vendetta vendetta-pages vendetta-alerts; do
+    for skill in vendetta vendetta-teams vendetta-pages vendetta-alerts; do
         for link in "$HOME/.claude/skills/$skill" "$HOME/.codex/skills/$skill"; do
             if [[ -L "$link" && "$(readlink -- "$link")" == "$HOME/.agents/skills/$skill" ]]; then
                 rm -f -- "$link"
@@ -901,6 +901,7 @@ main() {
         install_url_handler "$bin/vendetta"
     fi
     install_skill integrations/skills/vendetta
+    install_skill integrations/skills/vendetta-teams
     install_skill integrations/skills/vendetta-pages
     install_skill integrations/skills/vendetta-alerts
     if [[ " ${data[*]-} " == *" web "* ]]; then

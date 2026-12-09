@@ -66,7 +66,9 @@ impl Plugin for Omp {
                 ChangesModelLive,
                 SessionProfiles,
                 Sandboxes,
+                NamesAtLaunch,
                 Completes,
+                Talks,
                 Master,
                 DefersBaseline,
                 ReadsSinceStart,
@@ -127,18 +129,44 @@ impl Plugin for Omp {
         Some(Box::<usage::Usage>::default())
     }
 
-    /// Its launcher, `omp-master`, written to Vendetta's state directory.
+    /// Its launcher, `omp-master`, written to Vendetta's state directory,
+    /// given the default prompt when the owner has none of their own, as
+    /// Claude's Master is: the launcher refuses to start without one.
     fn master_command(
         &self,
         request: &vendetta_harness::wire::MasterRequest,
     ) -> Result<vendetta_harness::wire::MasterCommand> {
+        let mut request = request.clone();
+        if !request
+            .arguments
+            .iter()
+            .any(|argument| argument == "--prompt-file")
+            && let Some(prompt) = vendetta_harness::install::default_master_prompt(include_str!(
+                "../../../integrations/master-prompt.md"
+            ))?
+        {
+            let prompt = prompt.to_str().context("Non-UTF-8 prompt path")?.to_owned();
+            request
+                .arguments
+                .splice(0..0, ["--prompt-file".to_owned(), prompt]);
+        }
         vendetta_harness::install::master_command(
             "omp-master",
             include_str!("../integrations/master"),
-            request,
+            &request,
         )
     }
 
+    /// One token, so an omp without the extension, which registers the flag
+    /// and names the new session with it, drops it whole.
+    fn name_arguments(&self, name: &str) -> Vec<String> {
+        vec![format!("--vendetta-name={name}")]
+    }
+    /// The models the last omp session started could run, as its extension
+    /// wrote them (`omp-models.json` in Vendetta's state directory).
+    fn models(&self, _environment: &[String]) -> Vec<vendetta_harness::wire::OfferedModel> {
+        offered_models(&vendetta_protocol::state_directory().join("omp-models.json"))
+    }
     fn effort_argument(&self, effort: &str) -> Option<String> {
         Some(format!("--thinking={effort}"))
     }
@@ -220,6 +248,39 @@ impl Plugin for Omp {
             env: Vec::new(),
             stdin: Some(request.prompt.clone()),
         })
+    }
+    /// `vendetta-harness-omp talk`, beside this program: one omp in RPC mode
+    /// for the call, turns in and text out as JSON lines.
+    fn talk_command(
+        &self,
+        request: &vendetta_harness::wire::TalkRequest,
+    ) -> Result<vendetta_harness::wire::TalkCommand> {
+        let current = std::env::current_exe()?;
+        let current = current.to_string_lossy();
+        let program = Path::new(current.strip_suffix(" (deleted)").unwrap_or(&current))
+            .with_file_name("vendetta-harness-omp");
+        let mut argv = vec![
+            program.to_string_lossy().into_owned(),
+            "talk".to_owned(),
+            "--system-prompt".to_owned(),
+            request.system.clone(),
+        ];
+        if let Some(model) = &request.model {
+            argv.extend(["--model".into(), model.clone()]);
+        }
+        if let Some(effort) = &request.effort {
+            argv.extend(["--effort".into(), effort.clone()]);
+        }
+        let env = if request.program.is_empty() {
+            Vec::new()
+        } else {
+            vec![format!(
+                "{}={}",
+                vendetta_harness::install::PROGRAM_ENV,
+                serde_json::to_string(&request.program)?
+            )]
+        };
+        Ok(vendetta_harness::wire::TalkCommand { argv, env })
     }
     fn commands(
         &self,
@@ -415,3 +476,57 @@ const SWITCHES: &[&str] = &[
 
 #[cfg(test)]
 mod tests;
+
+/// The models a list written by the extension offers: at most 512, each a
+/// `provider/id` on one line; anything else, or a list past 1 MiB, offers none.
+fn offered_models(path: &Path) -> Vec<vendetta_harness::wire::OfferedModel> {
+    use std::io::Read;
+    let mut text = String::new();
+    let Ok(file) = File::open(path) else {
+        return Vec::new();
+    };
+    if file.take(1 << 20).read_to_string(&mut text).is_err() || text.len() >= 1 << 20 {
+        return Vec::new();
+    }
+    let Ok(models) = serde_json::from_str::<Vec<vendetta_harness::wire::OfferedModel>>(&text)
+    else {
+        return Vec::new();
+    };
+    let one_line =
+        |text: &str| !text.is_empty() && text.len() <= 256 && !text.chars().any(char::is_control);
+    models
+        .into_iter()
+        .filter(|model| {
+            one_line(&model.id)
+                && one_line(&model.name)
+                && model.id.contains('/')
+                && !model.id.starts_with('-')
+                && !model.id.chars().any(char::is_whitespace)
+        })
+        .take(512)
+        .collect()
+}
+
+#[cfg(test)]
+mod offered_tests {
+    #[test]
+    fn the_extension_list_is_offered_bounded() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("omp-models.json");
+        assert!(super::offered_models(&path).is_empty());
+        std::fs::write(
+            &path,
+            r#"[{"id":"anthropic/claude-x","name":"Claude X"},{"id":"--model","name":"x"},
+                {"id":"bare","name":"b"},{"id":"a/b c","name":"x"}]"#,
+        )
+        .unwrap();
+        let offered = super::offered_models(&path);
+        assert_eq!(offered.len(), 1);
+        assert_eq!(
+            (offered[0].id.as_str(), offered[0].name.as_str()),
+            ("anthropic/claude-x", "Claude X")
+        );
+        std::fs::write(&path, "not json").unwrap();
+        assert!(super::offered_models(&path).is_empty());
+    }
+}

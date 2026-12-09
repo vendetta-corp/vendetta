@@ -16,9 +16,13 @@ pub(crate) struct Ask {
     pub choices: Vec<Choice>,
     /// Its fields, typed into or switched before a choice; sent as `context.fields`.
     pub fields: Vec<Field>,
+    /// A field of a kind the chooser does not know: no choice is offered, so
+    /// none sends what it could not show.
+    pub unknown: bool,
 }
 
-/// One of an ask's fields: a line of text and what was typed into it, or a
+/// One of an ask's fields: a line of text and what was typed into it, text
+/// over lines written in the owner's editor (`kind: "multiline"`), or a
 /// switch (`kind: "toggle"`), its value "true" or "false".
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Field {
@@ -27,7 +31,11 @@ pub(crate) struct Field {
     pub placeholder: String,
     pub value: String,
     pub toggle: bool,
+    pub multiline: bool,
 }
+
+/// The most lines of a multiline field the dialog shows.
+const SHOWN_LINES: usize = 6;
 
 impl Field {
     /// A switch's state.
@@ -56,7 +64,17 @@ impl Ask {
     /// An `ask` as published, titled `title` when it names none.
     pub(crate) fn of(value: &Value, title: &str) -> Option<Self> {
         let choices = value["choices"].as_array()?;
+        let unknown = value["fields"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|field| match &field["kind"] {
+                Value::Null => false,
+                Value::String(kind) => kind != "toggle" && kind != "multiline",
+                _ => true,
+            });
         Some(Self {
+            unknown,
             title: match text(&value["title"]) {
                 "" => title.to_owned(),
                 own => own.to_owned(),
@@ -69,6 +87,7 @@ impl Ask {
             },
             choices: choices
                 .iter()
+                .take(if unknown { 0 } else { usize::MAX })
                 .enumerate()
                 .map(|(index, choice)| Choice {
                     label: text(&choice["label"]).to_owned(),
@@ -82,10 +101,11 @@ impl Ask {
                 .as_array()
                 .into_iter()
                 .flatten()
-                .filter(|field| !text(&field["id"]).is_empty())
+                .filter(|field| !unknown && !text(&field["id"]).is_empty())
                 .take(8)
                 .map(|field| {
                     let toggle = field["kind"] == "toggle";
+                    let multiline = field["kind"] == "multiline";
                     Field {
                         id: text(&field["id"]).to_owned(),
                         label: text(&field["label"]).to_owned(),
@@ -96,6 +116,7 @@ impl Ask {
                             text(&field["value"]).to_owned()
                         },
                         toggle,
+                        multiline,
                     }
                 })
                 .collect(),
@@ -126,6 +147,7 @@ impl Ask {
                 call: Some(None),
             }],
             fields: Vec::new(),
+            unknown: false,
         }
     }
 }
@@ -375,10 +397,12 @@ pub(crate) fn draw_ask(
         .filter(|line| !line.is_empty() || !ask.text.is_empty())
         .map(|line| Line::styled(line, Style::default().fg(FG)))
         .collect();
-    if !ask.note.is_empty() {
+    let update = "Update the chooser to answer this.";
+    for note in [ask.note.as_str(), if ask.unknown { update } else { "" }] {
         lines.extend(
-            super::wrap(&ask.note, inner_width)
+            super::wrap(note, inner_width)
                 .into_iter()
+                .filter(|_| !note.is_empty())
                 .map(|line| Line::styled(line, Style::default().fg(MUTED))),
         );
     }
@@ -416,6 +440,11 @@ pub(crate) fn draw_ask(
             field.label.clone(),
             Style::default().fg(if active { FG } else { MUTED }).bold(),
         ));
+        if field.multiline {
+            lines.extend(multiline_lines(field, active, inner_width));
+            lines.push(Line::default());
+            continue;
+        }
         let shown = if field.value.is_empty() && !active {
             Span::styled(field.placeholder.clone(), Style::default().fg(MUTED))
         } else {
@@ -458,14 +487,69 @@ pub(crate) fn draw_ask(
     frame.render_widget(Paragraph::new(lines), areas[0]);
     let cancel = ask.cancel.to_lowercase();
     let mut hints = Vec::new();
-    // On a switch, Space flips it.
-    if typing.is_some_and(|at| ask.fields.get(at).is_some_and(|f| f.toggle)) {
+    // On a switch, Space flips it; on a multiline field, Enter opens the editor and Tab moves on.
+    let field = typing.and_then(|at| ask.fields.get(at));
+    if field.is_some_and(|f| f.toggle) {
         hints.push(("Space".to_owned(), "flip"));
     }
-    hints.push((
-        keys.label(Action::Confirm),
-        if typing.is_some() { "next" } else { "choose" },
-    ));
+    if field.is_some_and(|f| f.multiline) {
+        hints.push((keys.label(Action::Confirm), "edit"));
+        hints.push(("Tab".to_owned(), "next"));
+    } else {
+        hints.push((
+            keys.label(Action::Confirm),
+            if typing.is_some() { "next" } else { "choose" },
+        ));
+    }
     hints.push((keys.label(Action::Cancel), cancel.as_str()));
     frame.render_widget(Paragraph::new(dialog::hints(&hints)), areas[1]);
+}
+
+/// A multiline field in the dialog: its first lines in a box, the rest
+/// counted, or its placeholder while empty.
+fn multiline_lines(field: &Field, active: bool, width: usize) -> Vec<Line<'static>> {
+    let bar = || Span::styled(if active { "▌" } else { " " }, Style::default().fg(BLUE));
+    let style = |line: Line<'static>| -> Line<'static> {
+        if active {
+            line.style(Style::default().bg(dialog::SURFACE))
+        } else {
+            line
+        }
+    };
+    if field.value.is_empty() {
+        let words = match field.placeholder.as_str() {
+            "" => "Empty",
+            placeholder => placeholder,
+        };
+        return vec![style(Line::from(vec![
+            bar(),
+            Span::styled(
+                dialog::one_line(words).into_owned(),
+                Style::default().fg(MUTED),
+            ),
+        ]))];
+    }
+    let all: Vec<&str> = field.value.lines().collect();
+    let mut out: Vec<Line<'static>> = all
+        .iter()
+        .take(SHOWN_LINES)
+        .map(|line| {
+            let line = dialog::head(&dialog::one_line(line), width.saturating_sub(1));
+            style(Line::from(vec![
+                bar(),
+                Span::styled(line, Style::default().fg(FG)),
+            ]))
+        })
+        .collect();
+    if all.len() > SHOWN_LINES {
+        let more = all.len() - SHOWN_LINES;
+        out.push(style(Line::from(vec![
+            bar(),
+            Span::styled(
+                format!("… {more} more line{}", if more == 1 { "" } else { "s" }),
+                Style::default().fg(MUTED),
+            ),
+        ])));
+    }
+    out
 }

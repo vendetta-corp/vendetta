@@ -23,6 +23,8 @@ use vendetta_protocol::reference;
 
 /// How long a manager's first event waits for others to share its notice.
 pub(super) const WINDOW: Duration = Duration::from_secs(20);
+/// How often members idle with nothing to do are looked for.
+const IDLE_POLL: Duration = Duration::from_secs(60);
 /// Events waiting for the relay, beyond which they go to the owner.
 const QUEUE: usize = 256;
 /// The most events one notice lists; the rest are counted.
@@ -73,32 +75,53 @@ pub(crate) struct Event<T> {
     pub(crate) at_ms: i64,
     /// Its current change, `(title, link)`, read as its notice goes.
     pub(crate) change: Option<(String, String)>,
-    /// A finished turn's background work still running, servers aside: its
-    /// managers hear the turn finished at once, never when that work ends.
+    /// A finished turn's background work still running, servers aside.
     pub(crate) background: usize,
+    /// Held up to `[teams] hold_background` for the member's next event,
+    /// which replaces it: a turn that ended with that work running.
+    pub(crate) hold: bool,
+    /// The member's earlier finished turns this one replaced, never told.
+    pub(crate) superseded: usize,
+    /// An exited manager's members still in its team.
+    pub(crate) members_left: usize,
     pub(crate) fallback: Option<T>,
 }
 
 /// `[teams]`: how the worker follows up the team updates it sends.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Settings {
     /// How long after a team update a manager that has not acted on a member's
     /// finished turn, question, or error is reminded of it, once: `15m`, `1h`,
     /// `30s`; `off` or `0` never.
     pub(super) remind_after: String,
+    /// How long a member's turn that ended with background work still
+    /// running waits for its next event, which replaces it, before its
+    /// managers hear of it; `off` or `0` tells them at once.
+    pub(super) hold_background: String,
+    /// How long a member idle with nothing to do may stay so before its
+    /// managers are told, once, and the Overview marks it; `off` or `0` never.
+    pub(super) idle_after: String,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
             remind_after: "15m".into(),
+            hold_background: "30m".into(),
+            idle_after: "2h".into(),
         }
     }
 }
 
 const DEFAULT_REMIND_MS: i64 = 15 * 60_000;
 static REMIND_AFTER_MS: AtomicI64 = AtomicI64::new(DEFAULT_REMIND_MS);
+static HOLD_MS: AtomicI64 = AtomicI64::new(30 * 60_000);
+
+/// How long a turn that ended with background work running is held; 0: never.
+pub(crate) fn hold_ms() -> i64 {
+    HOLD_MS.load(Ordering::Relaxed)
+}
 
 /// `remind_after` in milliseconds, 0 when off: days, hours, and minutes as
 /// auto-delete's durations, or whole seconds (`30s`).
@@ -122,15 +145,26 @@ pub(crate) fn remind_after_ms(text: &str) -> anyhow::Result<i64> {
 
 /// Checks `[teams]` as the worker loads it.
 pub(crate) fn validate(settings: &Settings) -> anyhow::Result<()> {
-    remind_after_ms(&settings.remind_after)
-        .map(|_| ())
-        .map_err(|error| anyhow::anyhow!("[teams] remind_after: {error}"))
+    for (key, value) in [
+        ("remind_after", &settings.remind_after),
+        ("hold_background", &settings.hold_background),
+        ("idle_after", &settings.idle_after),
+    ] {
+        remind_after_ms(value).map_err(|error| anyhow::anyhow!("[teams] {key}: {error}"))?;
+    }
+    Ok(())
 }
 
 /// Applies `[teams]` at start and on each config reload.
 pub(crate) fn configure(settings: &Settings) {
     if let Ok(ms) = remind_after_ms(&settings.remind_after) {
         REMIND_AFTER_MS.store(ms, Ordering::Relaxed);
+    }
+    if let Ok(ms) = remind_after_ms(&settings.hold_background) {
+        HOLD_MS.store(ms, Ordering::Relaxed);
+    }
+    if let Ok(ms) = remind_after_ms(&settings.idle_after) {
+        crate::agents::idle_members::configure(ms);
     }
 }
 
@@ -211,6 +245,7 @@ pub(crate) fn acted(manager: Option<&str>, members: &[String]) {
                 .iter()
                 .any(|key| *key == event.member || *key == event.process)
     };
+    crate::agents::idle_members::acted(manager, members);
     reminders(|list| list.retain(|reminder| !settled(&reminder.manager, &reminder.event)));
     WAITING
         .lock()
@@ -337,6 +372,11 @@ fn run<T>(
     let mut pending: HashMap<u64, Pending<T>> = HashMap::new();
     let mut next: u64 = 0;
     let window = crate::worker::timer("RELAY_WINDOW", WINDOW);
+    // Turns that ended with background work running, each waiting for its
+    // member's next event or its time (`hold_background`).
+    let mut held: Vec<(String, Told, Instant)> = Vec::new();
+    let idle_poll = crate::worker::timer("RELAY_IDLE_POLL", IDLE_POLL);
+    let mut polled = Instant::now();
     loop {
         heartbeat.beat();
         let now = Instant::now();
@@ -350,6 +390,30 @@ fn run<T>(
             Ok(mut event) => {
                 let mut managers = std::mem::take(&mut event.managers);
                 managers.dedup();
+                // A member's newer event replaces its held turn, untold.
+                let mut superseded = 0;
+                held.retain(|(manager, told, _)| {
+                    let replaced = managers.contains(manager)
+                        && told.event.member == event.member
+                        && told.event.process == event.process;
+                    if replaced {
+                        superseded = superseded.max(told.event.superseded + 1);
+                    }
+                    !replaced
+                });
+                event.superseded += superseded;
+                if event.hold && !managers.is_empty() {
+                    let due = Instant::now()
+                        + Duration::from_millis(u64::try_from(hold_ms()).unwrap_or(0));
+                    for manager in managers {
+                        let told = Told {
+                            id: 0,
+                            event: event.copy(),
+                        };
+                        held.push((manager, told, due));
+                    }
+                    continue;
+                }
                 if managers.is_empty() {
                     if let Some(fallback) = event.fallback {
                         let _ = giveback.send(fallback);
@@ -383,8 +447,30 @@ fn run<T>(
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
         }
+        // A held turn whose time came is told as it is, and never again
+        // when its work ends.
+        let now = Instant::now();
+        let (due, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut held)
+            .into_iter()
+            .partition(|(_, _, due)| now >= *due);
+        held = waiting;
+        for (manager, told, _) in due {
+            first_telling(&told.event.member, &told.event.anchor, &told.event.text);
+            match batches.iter_mut().find(|batch| batch.manager == manager) {
+                Some(batch) => batch.events.push(told),
+                None => batches.push(Batch {
+                    manager,
+                    first: now,
+                    events: vec![told],
+                }),
+            }
+        }
         for (manager, events) in take_due(chrono::Utc::now().timestamp_millis()) {
             remind(tmux_socket, &mut control, &manager, events);
+        }
+        if now.duration_since(polled) >= idle_poll {
+            polled = now;
+            tell_idle(tmux_socket, &mut control);
         }
         let now = Instant::now();
         let (due, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut batches)
@@ -437,6 +523,9 @@ impl<T> Event<T> {
             at_ms: self.at_ms,
             change: self.change.clone(),
             background: self.background,
+            hold: self.hold,
+            superseded: self.superseded,
+            members_left: self.members_left,
             fallback: None,
         }
     }
@@ -556,6 +645,81 @@ fn remind(
             events.len()
         );
     }
+}
+
+/// Tells each manager, once per idle stretch, of its members idle with
+/// nothing to do past `[teams] idle_after`: a listing first, which follows them.
+fn tell_idle(
+    tmux_socket: &std::path::Path,
+    control: &mut Option<crate::control::methods::Control>,
+) {
+    if control.is_none() {
+        *control = crate::terminals::terminal::open(Some(tmux_socket.to_path_buf()))
+            .ok()
+            .map(|host| {
+                crate::control::methods::Control::new(host)
+                    .for_relay()
+                    .local_only()
+            });
+    }
+    let Some(control) = control.as_mut() else {
+        return;
+    };
+    if control.call("list_agents", serde_json::json!({})).is_err() {
+        return;
+    }
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let teams = crate::agents::teams::current();
+    for (manager, idle) in crate::agents::idle_members::due(now_ms) {
+        let idle: Vec<_> = idle
+            .into_iter()
+            .filter(|stretch| teams.manages(&manager, &stretch.member))
+            .collect();
+        if idle.is_empty() {
+            continue;
+        }
+        let above = !teams.managers_of(&manager).is_empty()
+            && crate::agents::mutes::current().contains(&manager);
+        if let Some(reason) = control.tell_team_update(&manager, &idle_notice(&idle, above, now_ms))
+        {
+            eprintln!("Manager relay: idle members not told: {reason}");
+        }
+    }
+}
+
+/// A team update listing members idle with nothing to do.
+pub(super) fn idle_notice(
+    idle: &[crate::agents::idle_members::Stretch],
+    above: bool,
+    now_ms: i64,
+) -> String {
+    let mut text = String::from(NOTICE_HEADER);
+    text.push_str(
+        "These members have been idle with nothing to do. Send each its next task; once its \
+         work is reported, delete it (`vendetta agent delete KEY`, then remove its worktree) or \
+         release it. `vendetta agent ack KEY` leaves it idle without another notice.",
+    );
+    for stretch in idle.iter().take(WAITING_LISTED) {
+        let chat = reference::link(&reference::conversation_hash(&stretch.member), None);
+        let title = Some(line(&stretch.title, TITLE_CHARS))
+            .filter(|title| !title.is_empty())
+            .unwrap_or_else(|| "Untitled".into());
+        let since = ago(now_ms, stretch.since_ms).replace(" ago", "");
+        text.push_str(&format!(
+            "\n- \"{title}\" ({}, {}, {}) [chat]({chat}), idle {since}",
+            line(&stretch.provider, 20),
+            line(&stretch.project, TITLE_CHARS),
+            stretch.member,
+        ));
+    }
+    if idle.len() > WAITING_LISTED {
+        text.push_str(&format!(
+            "\n- And {} more; `vendetta agent team` lists your team.",
+            idle.len() - WAITING_LISTED
+        ));
+    }
+    text.push_str(footer(above));
+    text
 }
 
 /// A finished turn with its member's current change, as a plugin annotates it.
@@ -762,7 +926,7 @@ fn notice_with<T>(
                 }
             }
             Kind::Limited => limited(&mut text, &event.text),
-            Kind::Exited => text.push_str(" exited."),
+            Kind::Exited => exited(&mut text, event),
         }
     }
     if events.len() > listed {
@@ -792,15 +956,33 @@ fn notice_with<T>(
             ));
         }
     }
-    text.push_str(if above {
+    text.push_str(footer(above));
+    text
+}
+
+/// What a team update ends with: who its reply reaches.
+fn footer(above: bool) -> &'static str {
+    if above {
         "\n\nYour reply to this update reaches nobody unless you run `vendetta agent notify` \
          in this turn, which sends it to your managers; do when they must know, grouped and \
          summarized with these links."
     } else {
         "\n\nYour reply to this update alerts nobody unless you run `vendetta agent notify` \
          in this turn; do when the owner must know, grouped and summarized with these links."
-    });
-    text
+    }
+}
+
+/// An exit's words: a manager's warns of the members it left.
+fn exited<T>(text: &mut String, event: &Event<T>) {
+    match event.members_left {
+        0 => text.push_str(" exited."),
+        members => text.push_str(&format!(
+            " exited with {members} {} still in its team: resume it, or release or delete \
+             them (`vendetta agent team {}` lists them).",
+            if members == 1 { "member" } else { "members" },
+            event.member
+        )),
+    }
 }
 
 /// An event's member line, up to what it did: its title, provider, project,
@@ -826,6 +1008,13 @@ fn finished<T>(text: &mut String, event: &Event<T>) {
         0 => {}
         1 => text.push_str("; 1 background job still running"),
         jobs => text.push_str(&format!("; {jobs} background jobs still running")),
+    }
+    match event.superseded {
+        0 => {}
+        1 => text.push_str(" (after 1 earlier turn ended with work running, untold)"),
+        turns => text.push_str(&format!(
+            " (after {turns} earlier turns ended with work running, untold)"
+        )),
     }
     if event.text.trim().is_empty() {
         text.push('.');
@@ -1039,6 +1228,9 @@ mod tests {
             at_ms: 0,
             change: None,
             background: 0,
+            hold: false,
+            superseded: 0,
+            members_left: 0,
             fallback: None,
         }
     }
@@ -1055,9 +1247,54 @@ mod tests {
         assert!(validate(&Settings::default()).is_ok());
         assert!(
             validate(&Settings {
-                remind_after: "later".into()
+                remind_after: "later".into(),
+                ..Settings::default()
             })
             .is_err()
+        );
+        assert!(
+            validate(&Settings {
+                idle_after: "soon".into(),
+                ..Settings::default()
+            })
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn the_idle_notice_lists_members_and_how_to_settle_them() {
+        let stretch = crate::agents::idle_members::Stretch::for_test("member-a", "Docs pass", 0);
+        let text = idle_notice(&[stretch], false, 3 * 60 * 60_000);
+        assert!(is_notice(&text), "{text}");
+        assert!(text.contains("\"Docs pass\""), "{text}");
+        assert!(text.contains("idle 3 h"), "{text}");
+        assert!(text.contains("vendetta agent ack KEY"), "{text}");
+    }
+
+    #[test]
+    fn an_exited_manager_names_the_members_it_left() {
+        let mut gone = event(Kind::Exited, "Lead", "");
+        gone.members_left = 2;
+        let text = notice(&[gone], &[], false, 0);
+        assert!(
+            text.contains("exited with 2 members still in its team"),
+            "{text}"
+        );
+        let text = notice(&[event(Kind::Exited, "Lead", "")], &[], false, 0);
+        assert!(
+            text.contains(" exited.") && !text.contains("still in its team"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_turn_after_untold_ones_says_how_many_it_replaced() {
+        let mut turn = event(Kind::Finished, "Deploy", "Round done");
+        turn.superseded = 3;
+        let text = notice(&[turn], &[], false, 0);
+        assert!(
+            text.contains("after 3 earlier turns ended with work running, untold"),
+            "{text}"
         );
     }
 
