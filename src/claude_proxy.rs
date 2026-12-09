@@ -5,7 +5,7 @@
 //! admin's login.
 //!
 //! The same targets, with what the admin shares besides the login, are the
-//! tools plugin's (`crate::tools`).
+//! tools plugin's (`src/tools`).
 
 pub(crate) use crate::base::settings::claude::{Default, Settings};
 pub(crate) use crate::people::sharing::Login;
@@ -134,7 +134,7 @@ pub struct Target {
     /// Where its Claude login comes from: this worker's proxy, or the coordinator's.
     pub login: Login,
     /// The admin's skills, MCP servers, and tools it gets, as the resolver says.
-    pub shared: crate::tools::shared::Set,
+    pub shared: crate::people::sharing::reported::Set,
     /// The `vendetta` its processes run, for the MCP bridge; none for a
     /// target that takes no tools.
     pub bridge: Option<PathBuf>,
@@ -167,7 +167,7 @@ struct Given {
     /// Where they come from.
     login: Login,
     /// The skills and servers shared with it.
-    shared: crate::tools::shared::Set,
+    shared: crate::people::sharing::reported::Set,
 }
 
 fn given(
@@ -176,7 +176,7 @@ fn given(
     default: Login,
 ) -> Given {
     use crate::people::sharing::What;
-    let mut shared = crate::tools::shared::Set::default();
+    let mut shared = crate::people::sharing::reported::Set::default();
     let (mut claude, mut login) = (false, default);
     let (mut codex, mut agy) = (false, false);
     for item in crate::people::sharing::resolve::resolve_in(store, target) {
@@ -209,7 +209,7 @@ fn given(
         codex,
         agy,
         login,
-        shared: crate::tools::shared::shareable_now(shared),
+        shared: crate::people::sharing::reported::shareable_now(shared),
     }
 }
 
@@ -329,9 +329,12 @@ pub fn current_targets() -> Result<Vec<Target>> {
             let person = target
                 .instance
                 .as_deref()
-                .unwrap_or(crate::tools::shared::SANDBOXES);
-            target.shared =
-                crate::tools::shared::without_sandbox_clashes(&target.shared, person, sandbox);
+                .unwrap_or(crate::people::sharing::reported::SANDBOXES);
+            target.shared = crate::people::sharing::reported::without_sandbox_clashes(
+                &target.shared,
+                person,
+                sandbox,
+            );
         }
     }
     Ok(targets)

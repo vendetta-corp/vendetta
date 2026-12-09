@@ -38,14 +38,7 @@ pub fn provide_socket() -> PathBuf {
     vendetta_protocol::state_directory().join("tools/provide.sock")
 }
 
-/// A provider's name: a worker's as the coordinator knows it, or `coordinator`.
-pub fn valid_provider(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 64
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
-}
+pub use crate::people::sharing::reported::valid_provider;
 
 struct Listening {
     stop: Arc<AtomicBool>,

@@ -32,7 +32,7 @@ These rules are the owner's (2026-11-28): change them only when asked.
   state under `plugins/vendetta`, started once a first worker links; `pair`; the relay
   of the app's and ntfy's control connections; the app's devices: adopting a worker's,
   copying the coordinator's out, and the revoked list (`app-devices-revoked.json`).
-- `src/plugins/tailnet.rs`: the coordinator runs no tailscale plugin; the worker's on
+- `src/people/tailnet.rs`: the coordinator runs no tailscale plugin; the worker's on
   the same host serves its `listen` port (target `coordinator`) and its app's
   (`coordinator-app`) from `coordinator.toml`, while `[plugins.tailscale] coordinator`
   is set.

@@ -418,11 +418,11 @@ fn coordinator_targets() -> Vec<Target> {
                 .settings::<toml::Table>()
                 .is_ok_and(|table| table.contains_key("coordinator"))
     });
-    let path = crate::coordinator::config_path();
+    let path = crate::base::settings::coordinator_file::config_path();
     if !named || !path.exists() {
         return Vec::new();
     }
-    let coordinator = match crate::coordinator::Config::load(&path) {
+    let coordinator = match crate::base::settings::coordinator_file::Config::load(&path) {
         Ok(coordinator) => coordinator,
         Err(error) => {
             eprintln!("Tailnet: the coordinator is not served: {error:#}");

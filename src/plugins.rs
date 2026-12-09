@@ -5,7 +5,7 @@
 
 pub(crate) mod install;
 pub(crate) mod page_letters;
-pub(crate) mod tailnet;
+pub(crate) use crate::people::tailnet;
 
 use crate::config::Config;
 use anyhow::{Context, Result, bail};

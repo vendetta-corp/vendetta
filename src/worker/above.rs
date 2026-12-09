@@ -75,7 +75,7 @@ impl crate::agents::above::Above for Areas {
     }
 
     fn app_address(&self) -> (Option<String>, Option<u16>) {
-        crate::plugins::tailnet::ask_app_address()
+        crate::people::tailnet::ask_app_address()
     }
 
     fn launch_environment(

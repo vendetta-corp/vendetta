@@ -128,9 +128,7 @@ fn valid_fleet(entry: &Value) -> bool {
         fields
             .keys()
             .all(|key| matches!(key.as_str(), "provider" | "online" | "servers" | "skills"))
-    }) && entry["provider"]
-        .as_str()
-        .is_some_and(crate::tools::fleet::valid_provider)
+    }) && entry["provider"].as_str().is_some_and(valid_provider)
         && entry["online"].is_boolean()
         && entry["servers"].as_array().is_some_and(|servers| {
             servers.len() <= MAX_ITEMS
@@ -235,9 +233,8 @@ pub(crate) fn shareable_now(mut set: Set) -> Set {
 
 /// `NAME@PROVIDER`: another gateway's skill or server, as `(NAME, PROVIDER)`.
 pub(crate) fn remote(key: &str) -> Option<(&str, &str)> {
-    key.rsplit_once('@').filter(|(name, provider)| {
-        !name.is_empty() && crate::tools::fleet::valid_provider(provider)
-    })
+    key.rsplit_once('@')
+        .filter(|(name, provider)| !name.is_empty() && valid_provider(provider))
 }
 
 /// Names a person's or sandbox's own skills or servers already use, as
@@ -400,6 +397,15 @@ pub(crate) fn clashes_report(params: &serde_json::Value) -> Result<bool> {
         changed |= set_clashes(&key, set);
     }
     Ok(changed)
+}
+
+/// A provider's name: a worker's as the coordinator knows it, or `coordinator`.
+pub fn valid_provider(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
 }
 
 #[cfg(test)]

@@ -357,7 +357,7 @@ transports and the hub refuses with "No public address for voice".
 | `tests/voice_provider.py` | B | owned worker, real provider, loopback stand-in ElevenLabs REST and upstream client, stand-in brain and hub services | `plugins/voice-elevenlabs/**` |
 | `tests/voice_brain.py` | C | owned worker, real brain, stand-in talk command from `harness-echo`, fixture agent: context, `send` reaches it labelled Voice, `stop`, `answer`, `focus`, `floor` on finish | `plugins/voice-brain/**`, `crates/harness/src/**talk*`, `plugins/harness-claude/src/talk.rs` |
 | `tests/voice_call.py` | D | all three real plugins plus app plugin, scripted device and ElevenLabs side: start → live → owner turn → say → nudge round trip → floor → stop; device drop ends all | `plugins/app/src/voice/**`, `plugins/app/src/app_server/voice.rs`, the two plugins |
-| `tests/tailscale.py` (extend) | A | `expose_public`, allow list, Funnel command, report | `src/plugins/tailnet.rs`, `plugins/tailscale/**` |
+| `tests/tailscale.py` (extend) | A | `expose_public`, allow list, Funnel command, report | `src/people/tailnet.rs`, `plugins/tailscale/**` |
 | web `voiceCall.test.ts`, `e2e/voice-call.spec.ts` | E | call states, transport module and nudges against `web/mock/voice.ts`, fake microphone recordings | `web/e2e/impact.jsonl` |
 | `tests/voice_live.py` (by hand, no paths) | C, then D | real ElevenLabs and Claude: espeak turns over the WebSocket, prints end of speech → first audio per turn; nothing saved | |
 
@@ -376,7 +376,7 @@ Contract first: this file. Then in parallel, one worktree each:
 | Task | Owns | Needs |
 |---|---|---|
 | **S0** spike (first, half a day) | scratch only | Sonnet low via `claude -p` stream-json, warm, 30 KiB context: first-text latency (20 turns), tag compliance on 10 scripted exchanges. Sonnet if median ≤ 2.0 s, else Haiku. |
-| **A** public address | `src/plugins/tailnet.rs`, the worker's expose code, `plugins/tailscale/**`, `docs/protocol.md` Tailscale, `docs/plugins.md` Tailscale | nothing |
+| **A** public address | `src/people/tailnet.rs`, the worker's expose code, `plugins/tailscale/**`, `docs/protocol.md` Tailscale, `docs/plugins.md` Tailscale | nothing |
 | **B** provider | `plugins/voice-elevenlabs/**` (new), `tests/voice_provider.py`, `docs/voice.md` Conversation (provider half) | this contract; `public_url` until A lands |
 | **C** brain | `plugins/voice-brain/**` (new), `crates/harness` talks, `plugins/harness-claude/src/talk.rs` and its wiring, `tests/voice_brain.py`, `tests/voice_live.py` | this contract; S0 for defaults |
 | **D** hub and wire | `plugins/app/src/voice/**`, `plugins/app/src/app_server/voice.rs`, `crates/app-wire` voice types and generated `wire.ts`/`Wire.swift`, `docs/app-protocol.md` Voice conversation, `docs/protocol.md` Voice calls (the three contracts), `tests/voice_call.py`, `tests/map.toml` | this contract; lands wire types first so E builds on them |

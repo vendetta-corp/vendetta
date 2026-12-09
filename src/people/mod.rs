@@ -15,3 +15,4 @@ pub(crate) mod sandboxes;
 pub(crate) mod secrets;
 pub(crate) mod shared_services;
 pub(crate) mod sharing;
+pub(crate) mod tailnet;
