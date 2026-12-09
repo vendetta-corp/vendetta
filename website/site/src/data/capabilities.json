@@ -4090,7 +4090,7 @@
     },
     {
      "name": "Sharing list",
-     "summary": "Share Claude, Git, Voice, skills, MCP tools, and passwords with everyone, a person, or a project.",
+     "summary": "Share Claude, Codex, Antigravity, Git, Voice, skills, MCP tools, and passwords with everyone, a person, or a project.",
      "clients": {
       "ios": {
        "level": "full",

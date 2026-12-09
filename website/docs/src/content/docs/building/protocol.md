@@ -54,6 +54,13 @@ the peer's pid and start time from `SO_PEERCRED`, never a request field:
   `resume_agent`, and quit commands of a declared agent, administration, sandboxes, and
   owner-kind [service](#services) calls are the owner's. No setting extends it to
   terminal-less callers; the apps reach it through the app plugin.
+- **Agents in the owner's place**: an agent of this worker's may call an owner-only
+  method that `[owner] agents_may` names and the owner confirmed (`owner_agents_confirm`):
+  `workflow_install`, `workflow_update`, `workflow_remove`, `workflow_set`,
+  `trust_project`, and `approve_project_item`, and no others. Each such call is a line in
+  the worker's log and a [note](#annotations-and-notes) in the agent's chat. Approvals
+  (permission prompts, secret requests and grants, the secrets policy and its confirm,
+  vault settings) and `owner_agents_confirm` itself are never an agent's.
 
 Same-user processes are never a security boundary: an agent can still type into the
 owner's pane or show a window of its own on the owner's screen. These rules keep it from
@@ -226,10 +233,12 @@ refused.
 | `previous_agent {viewport?}` | The most recently focused live agent other than the one `viewport` shows, else the first other in the HUD's order: `{location}`, `null` when no other runs. `vendetta last-agent` shows it. |
 | `open_project {entry}` | The owner's: a project header's session for a `list_history` entry: `{location}`, the existing session named for its project, else a new shell session in the directory it recorded. It never resumes a conversation. |
 
-`list_history {limit?, conversation_key?}` lists the newest conversations of the last
-seven days; with `conversation_key`, only that conversation, found in every record of
-any age, so one that newer agents pushed out of a listing, or older than the week, can
-still be resumed; past the week, only while its transcript exists.
+`list_history {limit?, conversation_key?, conversation_keys?}` lists the newest
+conversations of the last seven days; with `conversation_key`, only that conversation,
+found in every record of any age, so one that newer agents pushed out of a listing, or
+older than the week, can still be resumed; past the week, only while its transcript
+exists. `conversation_keys` (at most 256) does the same for several in one read: one it
+leaves out can't resume.
 
 `rename_agent {id | conversation_key, name}` keeps an owner's name for a live or
 recorded conversation in the state directory's `names.json`; `list_agents`,
@@ -724,6 +733,8 @@ project; `params` the owner's values over the workflow's.
 | `workflow_remove {name}` | Its files and its table. Same callers. `{}`. |
 | `workflow_set {name, enabled?, order?, scope?, add?, team?, manager?, params?}` | The owner's settings: `scope` replaces where it applies, `add` sets the owner's text by part (an empty one removes it), `team`, `manager`, and `params` replace the owner's. Same callers. The entry. |
 | `workflow_effective {project, roles}` | What applies in `project` to an agent of `roles`: `{sections: [{workflow, commit, text}], text, digest, settings: {harness?, models, efforts, remind_after?, max_members?, sub_managers?}}`, each setting `{value, from}`. Any client. |
+| `owner_agents {}` | `{configured, confirmed, effective, pending, delegable}`: the owner-only methods `[owner] agents_may` names, those the owner confirmed, those agents may call now (both), those waiting for the owner's confirm, and every name it may hold ([Who may call](#who-may-call)). Any client. |
+| `owner_agents_confirm {agents_may}` | Confirms `[owner] agents_may` as the owner was shown it, refused when the config now names another list: from then agents may call those. The owner, or a plugin relaying them; never an agent. The state, as `owner_agents`. |
 | `agent_instructions {key?}` | A listed agent's: `{key, project, roles, role?, sections, text, digest}`, `roles` from the teams and the Master, with a named `role`'s base added, and `role` the named role it took at its create. An agent asks for its own (no `key`); supervised plugins and the owner for any. `text` is empty when none applies. In a sandbox its host answers, for the sandbox's project and teams, kept 30 s; empty while the host does not answer. |
 
 ## Auto-delete
@@ -1260,7 +1271,7 @@ A share ends when its project stops being a sandbox project or its person is rem
 
 Admin only (`admin_only` elsewhere). Callers: owner callers, all of them; the admin's host
 agents, the reads (`people_overview`, `sharing_sources`, `sharing_search`), the `people_*`
-methods, and `sharing_set` for `skill:` only. `sharing_set` for `claude`, `git`, `voice`,
+methods, and `sharing_set` for `skill:` only. `sharing_set` for `claude`, `codex`, `agy`, `git`, `voice`,
 `mcp:`, `vault:`, and `item:` is the owner's (`owner_only` for an agent): each acts with
 the owner's credentials. A sandbox's agents get `sandbox_unsupported`. On a person's worker,
 `people_overview` answers their own view. The design and every field's rules are
@@ -1270,7 +1281,7 @@ these. None needs root.
 | Method | Notes |
 |---|---|
 | `people_overview {}` | `{me, everyone, host, people, projects, available, jobs}`: `me` `{name, display_name, admin, line, projects: [{name, sandbox, state?, folder?, shared_with: [{person, display_name, share}]}]}`; `everyone` `{sharing: [item], line}`; each person `{name, display_name, status, setup, outdated, master, master_off_confirm, address, fix, account, line, projects: [{name, owner, shared_with_me?, share?, state}], project_sharing: {PROJECT: [item]}, sharing: [item]}`; `projects` `{PROJECT: [item]}` for the admin's sandbox projects; `available` `{claude, git, voice, skills, passwords}`; `jobs` as `jobs`. `status` `online`, `offline`, `setting_up`, or `removing`; `address` `{state: "live"\|"fix"\|"offline", url}`; `fix` `{title, steps: [{label, detail?, url?, copy?}], note?}` or `null`. An item: `{what, kind, title, detail, sources: ["everyone"\|"person"\|"project"], here, state: "ok"\|"own"\|"unavailable"\|"gone", restart: [PROJECT], always?, login?}`; a Claude item's `login` `{uses, here?, default, choose}` (`own` or `coordinator`: the source it uses, the one named on this list's own target, the worker's default; `choose` while joined to a coordinator or a source is named); `host` `{sharing: [item]}`, this worker's own agents; `host` and each of the admin's `projects` start with an `always` Claude item (no switch, only its source) while `choose` would be true. On a person's worker: `{me, admin: {name, display_name, sharing, project_sharing}, people: [{name, display_name, status, projects}]}`. |
-| `sharing_set {to, what, on}` | `to` `everyone`, `host` (the worker's own agents: skills, tools, and Claude's source only), `person:NAME`, `project:NAME`, or `project:PERSON/NAME`; `what` `claude` (`claude@own`, `claude@coordinator`: from that source; `claude` alone, the worker's `[claude] login`), `git`, `voice`, `skill:NAME`, `mcp:NAME`, `tool:SERVER/TOOL` (another gateway's `NAME@PROVIDER`), `vault:SCHEME://VAULT`, or `item:SCHEME://VAULT/ITEM` (names or ids; ids are kept). At once, no job; a session gets a changed tool at once, and its first or loses its last on its own reload, once idle ([shared skills](#shared-skills-and-mcp-tools)). `{entry: {to, what}, on}`. Refuses `sharing_not_here` (Claude or Git on the admin's project, Voice on any project), `sharing_chats` (a person's Chats), `sharing_unknown`, `sharing_busy`, `secrets_ambiguous`, `not_sandbox`. |
+| `sharing_set {to, what, on}` | `to` `everyone`, `host` (the worker's own agents: skills, tools, and Claude's source only), `person:NAME`, `project:NAME`, or `project:PERSON/NAME`; `what` `claude` (`claude@own`, `claude@coordinator`: from that source; `claude` alone, the worker's `[claude] login`), `codex` and `agy` (the Codex and Antigravity logins, from `to`'s Claude source; never on `host`, which always has them), `git`, `voice`, `skill:NAME`, `mcp:NAME`, `tool:SERVER/TOOL` (another gateway's `NAME@PROVIDER`), `vault:SCHEME://VAULT`, or `item:SCHEME://VAULT/ITEM` (names or ids; ids are kept). At once, no job; a session gets a changed tool at once, and its first or loses its last on its own reload, once idle ([shared skills](#shared-skills-and-mcp-tools)). `{entry: {to, what}, on}`. Refuses `sharing_not_here` (Claude or Git on the admin's project, Voice on any project), `sharing_chats` (a person's Chats), `sharing_unknown`, `sharing_busy`, `secrets_ambiguous`, `not_sandbox`. |
 | `sharing_set {to, what: "claude", login}` | owner callers | Where `to`'s Claude login comes from: `own`, `coordinator`, or `default`, named on `to`'s own entry (one that took Claude from a wider entry gets one of its own; `host` and the admin's projects, which always have Claude, keep only the source). `{entry, login}`. |
 | `sharing_sources {kind, to}` | `kind` `skill`, `mcp`, or `vault`: `{plugin: "running"\|"unavailable", items: [{what, title, detail, state: "ok"\|"refused"\|"failed"\|"own"\|"locked", reason?, on, sources}]}`. |
 | `sharing_search {query, to, limit?}` | `{items: [{what, title, detail, on}]}`: the admin's provider's items by title, at most 50 (20 by default), `what` `item:SCHEME://VAULT_ID/ITEM_ID`; never a value. |
@@ -1289,7 +1300,7 @@ What the admin gives people and projects is one store, `sharing.json` in the adm
 `everyone` (every person, later ones too, and every sandbox project, the admin's
 included), `person:NAME` (every sandbox project of theirs, their Master's included, and
 their worker), or a project, `project:NAME` (the admin's) or `project:PERSON/NAME`. `what`:
-`claude`, `git`, `voice`, `skill:NAME`, `mcp:NAME`, `vault:SCHEME://VAULT_ID`, or
+`claude`, `codex`, `agy`, `git`, `voice`, `skill:NAME`, `mcp:NAME`, `vault:SCHEME://VAULT_ID`, or
 `item:SCHEME://VAULT_ID/ITEM_ID`. A new person gets `claude`, `git`, and `voice`.
 
 The resolver gives a sandbox Everyone's entries, then its owner person's, then its own;

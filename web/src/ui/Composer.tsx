@@ -10,7 +10,7 @@ import type { NotePerson } from "../kit/wire";
 import { clock } from "../kit/time";
 import { Recorder, type VoiceNote } from "../model/recorder";
 import { type Outgoing, type ProgressReply, type ReplyTarget, store, useApp, voiceModeOn } from "../model/store";
-import { MAX_UPLOAD, MAX_UPLOADS, uploads, videoMime } from "../model/upload";
+import { MAX_MESSAGE_UPLOADS, MAX_UPLOAD, uploads, videoMime } from "../model/upload";
 import { COMMAND_LIST, CommandPicker, commandOption } from "./Commands";
 import { Button, Dialog, Menu, Spinner, cx, mod, useMenu } from "./common";
 import { finePointer } from "./viewport";
@@ -68,11 +68,16 @@ export async function prepareFiles(files: File[], have: number): Promise<Outgoin
   return out;
 }
 
-/** Attachments added to those already there: ten at most, four of them videos or files over 20 MB. */
+/** Attachments added to those already there: ten at most, their videos and files over 20 MB 1 GB together. */
 export function attachAll(current: Outgoing[], added: Outgoing[]): Outgoing[] {
-  let large = current.filter(uploads).length;
-  const kept = added.filter((a) => !uploads(a) || ++large <= MAX_UPLOADS);
-  if (kept.length < added.length) store.showToast("Up to four videos or files over 20 MB in a message.", true);
+  let bytes = current.filter(uploads).reduce((sum, a) => sum + a.data.size, 0);
+  const kept = added.filter((a) => {
+    if (!uploads(a)) return true;
+    if (bytes + a.data.size > MAX_MESSAGE_UPLOADS) return false;
+    bytes += a.data.size;
+    return true;
+  });
+  if (kept.length < added.length) store.showToast("A message's videos and files over 20 MB take 1 GB together at most.", true);
   return [...current, ...kept].slice(0, MAX_ATTACHMENTS);
 }
 

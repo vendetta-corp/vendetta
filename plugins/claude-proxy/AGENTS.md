@@ -64,6 +64,9 @@ These rules are the owner's: change them only when asked, and add new ones here,
   Claude refuses its plugins' fetches, so the Mod's posts to its helper fail and the agent
   reads unknown. A kept 200 is served at once, as is for 10 minutes, then served and
   refreshed behind it on one thread, for up to a day; with none the request goes upstream.
+  A kept answer is served even while the login has lapsed: Claude asks once at its start and,
+  refused, refuses its plugins' fetches for the whole session, so the agent would stay
+  unknown, refusing the owner's messages, after the login is back.
   Only its content type and body are kept, never a header of the request or another of the
   answer's.
 - The Codex login (owner, #298) follows the host's Claude login source: only while `host`
@@ -90,8 +93,9 @@ These rules are the owner's: change them only when asked, and add new ones here,
   /v1internal:METHOD` for `agy::METHODS` to Cloud Code (`daily-cloudcode-pa`) and `GET
   /userinfo` to Google's user info.
 - A target gets the Codex and Antigravity logins only where its `codex` and `agy` flags
-  say (owner, 12-09): until people have a share of their own (#341), only the host's own
-  agents; never a person's sandbox, whatever Claude it is shared. The plugin binds those
+  say (owner, 12-09): the host's own agents always; a sandbox only by its own `codex` or
+  `agy` sharing entry (#341), never by being shared Claude, each socket apart from
+  `claude.sock` and from its Claude source. The plugin binds those
   sockets, and reads and refreshes those logins, only while some target gets them, and
   refreshes one only while its own socket is in use: so tests and coordinators whose
   targets take neither never read the admin's Codex or Google login.

@@ -815,7 +815,7 @@ final class MockSharing: @unchecked Sendable {
 final class MockPeople: @unchecked Sendable {
     nonisolated(unsafe) static let shared = MockPeople()
 
-    static let kindOrder = ["claude", "git", "voice", "skill", "mcp", "vault", "item"]
+    static let kindOrder = ["claude", "codex", "agy", "git", "voice", "skill", "mcp", "vault", "item"]
     static let stepSeconds = 0.4
 
     var fixture: JSON = .null
@@ -854,6 +854,9 @@ final class MockPeople: @unchecked Sendable {
             }
         }
         walk(fixture)
+        // The admin's Codex and Google logins, from the target's Claude source.
+        catalog["codex"] = catalog["codex"] ?? ("codex", "Codex", "Your ChatGPT login, from the coordinator")
+        catalog["agy"] = catalog["agy"] ?? ("agy", "Antigravity", "Your Google login, from the coordinator")
     }
 
     static func object(_ json: JSON) -> [String: JSON] {
@@ -939,8 +942,10 @@ final class MockPeople: @unchecked Sendable {
             }
             let known = catalog[key] ?? (String(key.split(separator: ":").first ?? ""), key, "")
             let from = sources[key] ?? []
+            // Codex's and Google's logins come from the target's Claude source.
+            let detail = key == "codex" || key == "agy" ? Self.loginDetail(key, login) : known.detail
             let item: JSON = [
-                "what": .string(key), "kind": .string(known.kind), "title": .string(known.title), "detail": .string(known.detail),
+                "what": .string(key), "kind": .string(known.kind), "title": .string(known.title), "detail": .string(detail),
                 "sources": .array(from.map(JSON.string)), "here": .bool(from.contains(own)), "state": "ok", "restart": [],
             ]
             return (Self.kindOrder.firstIndex(of: known.kind) ?? 99, known.title.lowercased(), item)
@@ -966,6 +971,11 @@ final class MockPeople: @unchecked Sendable {
 
     static func claudeDetail(_ login: JSON) -> String {
         login["uses"].string == "own" ? "Your login, from this worker" : "Your login, from the coordinator"
+    }
+
+    /// Codex's or Antigravity's detail, from the target's Claude source.
+    static func loginDetail(_ key: String, _ login: JSON) -> String {
+        "Your \(key == "codex" ? "ChatGPT" : "Google") login, from \(login["uses"].string == "own" ? "this worker" : "the coordinator")"
     }
 
     /// The first three titles, `N more`, then the projects they own.

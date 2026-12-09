@@ -1,0 +1,53 @@
+# Nightly performance check: tests/perf/nightly.py runs the server bench (counts, timings, CPU,
+# memory) and VendettaKit's benchmarks three times and holds their medians to
+# tests/perf/baseline.json. A regression fails the run and is filed as a GitHub issue per
+# call or phase, or commented on the open one. A push to a perf/** branch runs it on that branch.
+name: perf
+on:
+  schedule:
+    - cron: '17 2 * * *'
+  workflow_dispatch:
+  push:
+    branches: ['perf/**']
+permissions:
+  contents: read
+  issues: write
+  actions: read
+concurrency:
+  group: perf-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  CARGO_TERM_COLOR: always
+jobs:
+  perf:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: System packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq tmux strace
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build
+        # The desktop crates (HUDs, dictation's audio) need GTK and PipeWire; the bench starts none.
+        run: |
+          cargo build --profile itest --locked --workspace \
+            --exclude vendetta-hyprland-ui \
+            --exclude vendetta-hud \
+            --exclude vendetta-hud-kitty \
+            --exclude vendetta-dictation \
+            --exclude vendetta-dictation-plugin \
+            --exclude vendetta-dictation-hyprland
+      - name: Measure and compare
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tests/perf/nightly.py --out perf-results.json --file-issues
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: perf-results
+          path: perf-results.json
+          if-no-files-found: ignore

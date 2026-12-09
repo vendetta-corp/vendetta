@@ -5,6 +5,16 @@ public protocol SocketConnection: AnyObject, Sendable {
     func send(_ text: String) async throws
     func receive() async throws -> String
     func close()
+    /// Whether its hello asks for the deflate stream (`deflate: "stream"`).
+    var streams: Bool { get }
+    /// The first frame agreed (`features.deflate_stream`): every later binary
+    /// frame continues one deflate stream.
+    func startStream()
+}
+
+extension SocketConnection {
+    public var streams: Bool { false }
+    public func startStream() {}
 }
 
 public protocol SocketFactory: Sendable {
@@ -272,6 +282,7 @@ public actor Session {
             ]
             let known = await self.known()
             if !known.isEmpty { first["known"] = .array(known.map(JSON.string)) }
+            if socket.streams { first["deflate"] = "stream" }
         }
         try await socket.send(JSON.object(first).serialized())
         lastFrame = Date()
@@ -327,6 +338,7 @@ public actor Session {
                 await onEndpoint(endpoints.direct())
             }
             if !authenticated, type == "snapshot" || type == "welcome" {
+                if socket.streams, frame["features"]["deflate_stream"].bool == true { socket.startStream() }
                 authenticated = true
                 connections += 1
                 backoff.reset()
@@ -424,8 +436,15 @@ public actor Session {
 
     final class URLSessionSocket: SocketConnection, @unchecked Sendable {
         let task: URLSessionWebSocketTask
+        /// Set once the first frame agrees to the deflate stream; frames are
+        /// received one at a time, in order.
+        private var inflater: KitInflater?
 
         init(task: URLSessionWebSocketTask) { self.task = task }
+
+        var streams: Bool { true }
+
+        func startStream() { inflater = KitInflater() }
 
         func send(_ text: String) async throws { try await task.send(.string(text)) }
 
@@ -433,7 +452,12 @@ public actor Session {
             switch try await task.receive() {
             case .string(let text): return text
             case .data(let data):
-                // A long frame, deflated.
+                if let inflater {
+                    // The stream cannot go on past a frame it could not read: the link starts over.
+                    guard let text = inflater.frame(bytes: data) else { throw URLError(.cannotDecodeContentData) }
+                    return text
+                }
+                // A long frame, deflated on its own.
                 let text = try (data as NSData).decompressed(using: .zlib) as Data
                 return String(decoding: text, as: UTF8.self)
             @unknown default: return ""

@@ -195,10 +195,9 @@ struct Live {
 impl Live {
     /// Whether every socket it should have is served.
     fn complete(&self) -> bool {
-        !self.target.claude
-            || (self.claude.is_some()
-                && (!self.target.codex || self.codex.is_some())
-                && (!self.target.agy || self.agy.is_some()))
+        (!self.target.claude || self.claude.is_some())
+            && (!self.target.codex || self.codex.is_some())
+            && (!self.target.agy || self.agy.is_some())
     }
 
     fn refused_ms(&self) -> u64 {
@@ -257,8 +256,12 @@ fn start(target: Target, shared: &Arc<Shared>, last_used: u64) -> Live {
             Ok(listener) => live.claude = Some(listener),
             Err(error) => errors.push(format!("{error:#}")),
         }
-        // Codex's and agy's logins go where Claude's goes (#298, #299), only
-        // to the targets that get them: never a person's without a share (#341).
+    } else {
+        remove_stale(&target.dir, SOCKET);
+    }
+    // Codex's and agy's logins, from the same source as Claude's (#298,
+    // #299), only to the targets granted them (#341).
+    {
         let codex = Arc::new(codex::Codex {
             upstream: shared.codex_upstream.clone(),
             login: shared.codex.clone(),
@@ -282,10 +285,8 @@ fn start(target: Target, shared: &Arc<Shared>, last_used: u64) -> Live {
                 Some(Err(error)) => errors.push(format!("{error:#}")),
             }
         }
-    } else {
-        remove_stale(&target.dir, SOCKET);
-        remove_stale(&target.dir, CODEX_SOCKET);
-        remove_stale(&target.dir, AGY_SOCKET);
+    }
+    if !(target.claude || target.codex || target.agy) {
         // Its folder all the same: a sandbox mounts it.
         if let Err(error) = vendetta_claude_proxy::listen::make_folder(&target.dir) {
             errors.push(format!("{error:#}"));
@@ -870,6 +871,8 @@ mod tests {
         // A person with their own Claude and something shared: no socket.
         let shared_only = Target {
             claude: false,
+            codex: false,
+            agy: false,
             ..target.clone()
         };
         let live = start(shared_only, &shared, 0);
@@ -880,6 +883,16 @@ mod tests {
             assert!(!target.dir.join(socket).exists(), "{socket}");
         }
         assert_eq!(state_of(&live, token::now_ms()), "ready");
+        stop(live);
+        // Codex granted without Claude: its socket alone (#341).
+        let codex_only = Target {
+            claude: false,
+            agy: false,
+            ..target.clone()
+        };
+        let live = start(codex_only, &shared, 0);
+        assert!(live.complete() && live.claude.is_none() && live.codex.is_some());
+        assert!(!target.dir.join(SOCKET).exists() && target.dir.join(CODEX_SOCKET).exists());
         stop(live);
     }
 }

@@ -93,6 +93,9 @@ impl State {
                     installed: stale.installed.clone(),
                 }),
             history: self.history.get(&topic.id).copied(),
+            ended: (state == TopicState::Exited)
+                .then(|| self.ended.get(&topic.id).cloned())
+                .flatten(),
             // A new agent's start is never counted down: its Retry stays.
             deletes_ms: topic
                 .start
@@ -431,6 +434,7 @@ impl State {
         let mut turns = HashMap::new();
         let mut stopping = HashMap::new();
         let mut stale_builds = HashMap::new();
+        let mut ended = HashMap::new();
         let mut sandboxes = HashMap::new();
         let mut workers = HashMap::new();
         let mut key_workers = HashMap::new();
@@ -514,6 +518,9 @@ impl State {
             }
             if let Some(stale) = chat.stale_build {
                 stale_builds.insert(chat.topic.clone(), stale);
+            }
+            if let Some(why) = chat.ended {
+                ended.insert(chat.topic.clone(), why);
             }
             if let Some(at) = chat.deletes_ms {
                 deletes.insert(chat.topic, at);
@@ -629,6 +636,14 @@ impl State {
                 .cloned(),
         );
         self.stale_builds = stale_builds;
+        changed.extend(
+            self.ended
+                .keys()
+                .chain(ended.keys())
+                .filter(|topic| self.ended.get(*topic) != ended.get(*topic))
+                .cloned(),
+        );
+        self.ended = ended;
         self.deletes = deletes;
         changed.extend(
             self.shared

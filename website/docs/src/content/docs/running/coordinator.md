@@ -247,7 +247,9 @@ go through; nothing else does. Only the coordinator refreshes the login (its `ag
 refreshes it near expiry). On this worker's own login, the placeholder is removed and
 `agy` signs in as before.
 
-People don't get the Codex or Google login yet, whatever Claude they are shared.
+People and sandbox projects get the Codex and Google logins only when you
+[share them](/running/people/#sharing) (`vendetta share TARGET --codex --agy`, or the switches
+in People), from the same source as their Claude login; sharing Claude doesn't include them.
 
 While the coordinator is down, or this worker is not joined, or the coordinator runs no
 Claude proxy, a target that takes the coordinator's login gets an error from Claude saying

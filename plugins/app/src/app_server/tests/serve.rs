@@ -245,3 +245,51 @@ fn an_app_that_drops_its_socket_unclosed_is_not_a_protocol_error() {
     .into());
     assert_eq!(ending(&broken), "a protocol error");
 }
+
+#[test]
+fn a_hello_that_asks_gets_one_deflate_stream_after_the_first_frame() {
+    let fixture = fixture();
+    let (_paired, token, snapshot) = pair(&fixture);
+    // A client that does not ask reads frames as before.
+    assert!(
+        snapshot["features"].get("deflate_stream").is_none(),
+        "{snapshot}"
+    );
+    let mut socket = connect(&fixture);
+    write(
+        &mut socket,
+        json!({"type":"hello","token":token,"epoch":"","cursor":"0","deflate":"stream"}),
+    );
+    let first = frame(&mut socket);
+    assert_eq!(first["type"], "snapshot", "{first}");
+    assert_eq!(first["features"]["deflate_stream"], true, "{first}");
+    let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
+    let group = app.create_group("vendetta", "vendetta").unwrap();
+    let mut inflater = vendetta_kit::stream::Inflater::default();
+    let mut sizes = Vec::new();
+    for index in 0..4 {
+        app.create(&format!("✓ vendetta / Agent {index}"), Some(&group))
+            .unwrap();
+        // Every frame is binary now, the UI and lanes frames too, and each
+        // continues the stream.
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            assert!(Instant::now() < deadline, "no topic for agent {index}");
+            let bytes = match socket.ws.read() {
+                Ok(Message::Binary(bytes)) => bytes,
+                Ok(Message::Text(text)) => panic!("a text frame in the stream: {text}"),
+                Ok(_) => continue,
+                Err(tungstenite::Error::Io(_)) => continue,
+                Err(error) => panic!("{error}"),
+            };
+            let text = inflater.frame(&bytes).unwrap();
+            if text.contains(&format!("Agent {index}")) {
+                sizes.push((text.len(), bytes.len()));
+                break;
+            }
+        }
+    }
+    // A topic much like the one before costs a fraction of its text.
+    let (text, wire) = sizes[3];
+    assert!(wire * 3 < text, "{sizes:?}");
+}

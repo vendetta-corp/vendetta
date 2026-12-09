@@ -4565,6 +4565,7 @@ dependencies = [
 name = "vendetta-kit"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "schemars",
  "serde",
  "serde_json",

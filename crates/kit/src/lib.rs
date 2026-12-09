@@ -39,6 +39,7 @@ pub mod sharing;
 pub mod speakable;
 pub mod start;
 pub mod stop;
+pub mod stream;
 pub mod subtitles;
 pub mod switcher;
 pub mod tasks;

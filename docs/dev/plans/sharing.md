@@ -50,6 +50,7 @@ A host project is no target (`not_sandbox`).
 | Kind | On | Means |
 |---|---|---|
 | `claude` | everyone, person, a person's project | The admin's Claude login, through the Claude proxy. `claude@own` / `claude@coordinator`: from that source (also on `host` and the admin's projects, which always have Claude); one Claude entry per target. |
+| `codex`, `agy` | everyone, person, any project | The admin's Codex and Antigravity logins, through the Claude proxy, from the target's Claude source; never implied by `claude`. `host` always has them. |
 | `git` | everyone, person, a person's project | The admin's git login for `[plugins.git-proxy.hosts]`. |
 | `voice` | everyone, person | Transcription and reading aloud for that person's apps, through the admin's worker (every service method that declares `people`). |
 | `skill:NAME` | any | One of the admin's skills, as the Claude proxy reports it. |
@@ -265,7 +266,7 @@ ITEM, one resolved entry:
  "state": "ok", "restart": []}
 ```
 
-- `kind`: `claude`, `git`, `voice`, `skill`, `mcp`, `vault`, `item`.
+- `kind`: `claude`, `codex`, `agy`, `git`, `voice`, `skill`, `mcp`, `vault`, `item`.
 - `title`: Claude, Git, Voice; a skill's or server's name; a vault's name; an item's title.
   `detail`: the skill's description, "Acts as you" for a server, a vault's "12 items", an
   item's vault name; Claude "Your login, through you", Git the served hosts, Voice

@@ -523,6 +523,50 @@ fn videos_and_large_documents_upload_in_pieces_and_send_as_kept_files() {
 }
 
 #[test]
+fn a_message_carries_seven_uploaded_videos() {
+    let fixture = fixture();
+    let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
+    let group = app.create_group("vendetta", "vendetta").unwrap();
+    let topic = app
+        .create("✓ vendetta / tests", Some(&group))
+        .unwrap()
+        .thread
+        .unwrap();
+    let (mut socket, _, _) = pair(&fixture);
+    let video = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/media/tiny.mp4"),
+    )
+    .unwrap();
+    let ids: Vec<String> = (0..7).map(|index| format!("m-u{index}")).collect();
+    for id in &ids {
+        write(
+            &mut socket,
+            json!({"type":"upload_start","upload":id,"kind":"video","mime":"video/mp4",
+                   "size":video.len(),"file_name":"clip.mp4"}),
+        );
+        next_of(&mut socket, "upload_status");
+        write(
+            &mut socket,
+            json!({"type":"upload_chunk","upload":id,"offset":0,"data":STANDARD.encode(&video)}),
+        );
+        let status = next_of(&mut socket, "upload_status");
+        assert_eq!(status["complete"], true, "{status}");
+    }
+    let attachments: Vec<_> = ids
+        .iter()
+        .map(|id| json!({"kind":"video","mime":"video/mp4","upload":id}))
+        .collect();
+    write(
+        &mut socket,
+        json!({"type":"send","client_id":"seven","topic":topic,"attachments":attachments}),
+    );
+    next_of(&mut socket, "sent");
+    let message = next_of(&mut socket, "message")["message"].clone();
+    assert_eq!(message["kind"], "album", "{message}");
+    assert_eq!(message["blobs"].as_array().unwrap().len(), 7, "{message}");
+}
+
+#[test]
 fn a_send_again_after_a_dropped_link_is_answered_with_its_first_result() {
     let fixture = fixture();
     let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());

@@ -639,6 +639,10 @@ pub struct ListHistory {
     /// Only this conversation, from every journal of the history's seven days.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conversation_key: Option<String>,
+    /// Only these conversations, as `conversation_key` finds one: those that
+    /// can still resume.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub conversation_keys: Vec<String>,
 }
 
 request!(ListHistory = "list_history" => HistoryList);

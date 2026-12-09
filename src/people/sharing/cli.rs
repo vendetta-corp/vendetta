@@ -23,6 +23,12 @@ pub struct Share {
     /// `coordinator`, or `default` (the worker's `[claude] login`).
     #[arg(long, value_name = "SOURCE", value_parser = ["own", "coordinator", "default"])]
     pub claude_login: Option<String>,
+    /// Your Codex (ChatGPT) login, from TARGET's Claude source.
+    #[arg(long)]
+    pub codex: bool,
+    /// Your Antigravity (Google) login, from TARGET's Claude source.
+    #[arg(long)]
+    pub agy: bool,
     #[arg(long)]
     pub git: bool,
     #[arg(long)]
@@ -67,6 +73,12 @@ impl Share {
         let mut items = Vec::new();
         if self.claude {
             items.push("claude".to_owned());
+        }
+        if self.codex {
+            items.push("codex".to_owned());
+        }
+        if self.agy {
+            items.push("agy".to_owned());
         }
         if self.git {
             items.push("git".to_owned());
@@ -558,6 +570,8 @@ mod tests {
     fn flags_become_items_in_order() {
         let share = Share {
             claude: true,
+            codex: true,
+            agy: true,
             skill: vec!["a".into()],
             tool: vec!["web/search".into()],
             vault: vec!["pass://Team".into()],
@@ -565,7 +579,14 @@ mod tests {
         };
         assert_eq!(
             share.items(),
-            ["claude", "skill:a", "tool:web/search", "vault:pass://Team"]
+            [
+                "claude",
+                "codex",
+                "agy",
+                "skill:a",
+                "tool:web/search",
+                "vault:pass://Team"
+            ]
         );
     }
 }

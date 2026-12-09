@@ -365,6 +365,53 @@ describe("a frame this client cannot apply", () => {
   });
 });
 
+describe("the deflate stream", () => {
+  /** Frames as the server writes them: one raw deflate stream, each to a sync flush, its tail left off. */
+  async function streamed(texts: string[]): Promise<ArrayBuffer[]> {
+    const zlib = await import("node:zlib");
+    const deflate = zlib.createDeflateRaw();
+    const frames: ArrayBuffer[] = [];
+    for (const text of texts) {
+      const chunks: Buffer[] = [];
+      const take = (chunk: Buffer) => chunks.push(chunk);
+      deflate.on("data", take);
+      deflate.write(text);
+      await new Promise<void>((done) => deflate.flush(zlib.constants.Z_SYNC_FLUSH, () => done()));
+      deflate.off("data", take);
+      const all = Buffer.concat(chunks);
+      frames.push(new Uint8Array(all.subarray(0, all.length - 4)).buffer);
+    }
+    return frames;
+  }
+
+  it("is asked for, follows a first frame that agrees, and a broken one starts the link over", async () => {
+    vi.useRealTimers();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const frames: Record<string, unknown>[] = [];
+    const s = new Session({
+      url: "ws://test",
+      credentials: { kind: "token", token: "t" },
+      pingInterval: 1000,
+      resume: () => ({ epoch: "", seq: 0 }),
+      onFrame: (frame) => frames.push(frame),
+      onState: () => {},
+    });
+    s.start();
+    const socket = latest();
+    socket.readyState = FakeSocket.OPEN;
+    socket.onopen?.();
+    expect(socket.sent[0]).toMatchObject({ type: "hello", deflate: "stream" });
+    socket.frame({ type: "welcome", epoch: "e", seq: 1, features: { deflate_stream: true } });
+    const topic = { type: "topic", topic: { id: "t1", title: "Deltas", state: "working" } };
+    for (const data of await streamed([JSON.stringify(topic), JSON.stringify(topic)])) socket.onmessage?.({ data });
+    await vi.waitFor(() => expect(frames).toHaveLength(3));
+    expect(frames[2]).toEqual(topic);
+    socket.onmessage?.({ data: new Uint8Array([0xff, 0xff, 0xff]).buffer });
+    expect(socket.readyState).toBe(FakeSocket.CLOSED);
+    s.stop();
+  });
+});
+
 describe("a coordinator pairing's endpoints", () => {
   beforeEach(() => {
     vi.useFakeTimers();

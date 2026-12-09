@@ -163,8 +163,9 @@ extension AppModelTests {
         XCTAssertNil(item("git", kind: .git, login: chosen).loginChoice)
 
         let mine = ShareTarget.project(owner: nil, name: "vendetta")
-        XCTAssertEqual(SharingRows.rows(mine, []), [.skills, .mcp, .passwords])
-        XCTAssertEqual(SharingRows.rows(mine, [item("claude", always: true, login: following)]), [.claude, .skills, .mcp, .passwords])
+        XCTAssertEqual(SharingRows.rows(mine, []), [.codex, .agy, .skills, .mcp, .passwords])
+        XCTAssertEqual(SharingRows.rows(mine, [item("claude", always: true, login: following)]), [.claude, .codex, .agy, .skills, .mcp, .passwords])
+        XCTAssertEqual(SharingRows.rows(.host, []), [.claude], "my own agents always have my Codex and Google logins")
         XCTAssertEqual(SharingRows.rows(.person("ana"), [item("claude@own", login: chosen)]), ShareRow.allCases)
         XCTAssertEqual(ShareTarget.host.to, "host")
     }

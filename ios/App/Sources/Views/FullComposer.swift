@@ -48,6 +48,9 @@ struct AttachButton: View {
     }
 
     static var tooMany: AppModel.Toast { AppModel.Toast(text: "A message takes at most 10 attachments.", isError: true) }
+    static var tooLarge: AppModel.Toast {
+        AppModel.Toast(text: "A message's videos and files over 20 MB take 1 GB together at most.", isError: true)
+    }
 
     private func load(_ items: [PhotosPickerItem]) {
         guard !items.isEmpty else { return }
@@ -68,7 +71,14 @@ struct AttachButton: View {
         Task {
             for job in jobs {
                 do {
-                    attachments.wrappedValue.append(try await job())
+                    let attachment = try await job()
+                    // Its uploads go whole in one send: at most what a send takes.
+                    if attachment.uploads, OutgoingAttachment.uploadBytes(attachments.wrappedValue + [attachment]) > OutgoingAttachment.maxUploadBytes {
+                        Staging.remove(attachment.file)
+                        model.toast = tooLarge
+                    } else {
+                        attachments.wrappedValue.append(attachment)
+                    }
                 } catch {
                     model.toast = .init(text: error.localizedDescription, isError: true)
                 }

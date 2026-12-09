@@ -1279,6 +1279,148 @@ public func FfiConverterTypeKitEndpoints_lower(_ value: KitEndpoints) -> UnsafeM
 
 
 
+
+
+/**
+ * The iOS kit's inflater for one connection.
+ */
+public protocol KitInflaterProtocol: AnyObject, Sendable {
+    
+    /**
+     * A binary frame's JSON text; nil when the stream is broken.
+     */
+    func frame(bytes: Data)  -> String?
+    
+}
+/**
+ * The iOS kit's inflater for one connection.
+ */
+open class KitInflater: KitInflaterProtocol, @unchecked Sendable {
+    fileprivate let pointer: UnsafeMutableRawPointer!
+
+    /// Used to instantiate a [FFIObject] without an actual pointer, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoPointer {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromRawPointer pointer: UnsafeMutableRawPointer) {
+        self.pointer = pointer
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noPointer: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing [Pointer] the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noPointer: NoPointer) {
+        self.pointer = nil
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiClonePointer() -> UnsafeMutableRawPointer {
+        return try! rustCall { uniffi_vendetta_kit_fn_clone_kitinflater(self.pointer, $0) }
+    }
+public convenience init() {
+    let pointer =
+        try! rustCall() {
+    uniffi_vendetta_kit_fn_constructor_kitinflater_new($0
+    )
+}
+    self.init(unsafeFromRawPointer: pointer)
+}
+
+    deinit {
+        guard let pointer = pointer else {
+            return
+        }
+
+        try! rustCall { uniffi_vendetta_kit_fn_free_kitinflater(pointer, $0) }
+    }
+
+    
+
+    
+    /**
+     * A binary frame's JSON text; nil when the stream is broken.
+     */
+open func frame(bytes: Data) -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_method_kitinflater_frame(self.uniffiClonePointer(),
+        FfiConverterData.lower(bytes),$0
+    )
+})
+}
+    
+
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitInflater: FfiConverter {
+
+    typealias FfiType = UnsafeMutableRawPointer
+    typealias SwiftType = KitInflater
+
+    public static func lift(_ pointer: UnsafeMutableRawPointer) throws -> KitInflater {
+        return KitInflater(unsafeFromRawPointer: pointer)
+    }
+
+    public static func lower(_ value: KitInflater) -> UnsafeMutableRawPointer {
+        return value.uniffiClonePointer()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitInflater {
+        let v: UInt64 = try readInt(&buf)
+        // The Rust code won't compile if a pointer won't fit in a UInt64.
+        // We have to go via `UInt` because that's the thing that's the size of a pointer.
+        let ptr = UnsafeMutableRawPointer(bitPattern: UInt(truncatingIfNeeded: v))
+        if (ptr == nil) {
+            throw UniffiInternalError.unexpectedNullPointer
+        }
+        return try lift(ptr!)
+    }
+
+    public static func write(_ value: KitInflater, into buf: inout [UInt8]) {
+        // This fiddling is because `Int` is the thing that's the same size as a pointer.
+        // The Rust code won't compile if a pointer won't fit in a `UInt64`.
+        writeInt(&buf, UInt64(bitPattern: Int64(Int(bitPattern: lower(value)))))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitInflater_lift(_ pointer: UnsafeMutableRawPointer) throws -> KitInflater {
+    return try FfiConverterTypeKitInflater.lift(pointer)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitInflater_lower(_ value: KitInflater) -> UnsafeMutableRawPointer {
+    return FfiConverterTypeKitInflater.lower(value)
+}
+
+
+
+
 public struct ApprovalCard {
     /**
      * For the tool's icon.
@@ -6770,6 +6912,10 @@ public struct KitTopic {
      * "failed" while its history could not be read, "retrying" after Retry.
      */
     public var history: String?
+    /**
+     * Why its exited conversation can't continue.
+     */
+    public var ended: String?
     public var deletesMs: Int64?
     public var sandbox: String?
     public var worker: String?
@@ -6801,7 +6947,10 @@ public struct KitTopic {
          */staleBuild: String?, 
         /**
          * "failed" while its history could not be read, "retrying" after Retry.
-         */history: String?, deletesMs: Int64?, sandbox: String?, worker: String?, checkout: String?, declared: String?, shared: String?, shares: String?, 
+         */history: String?, 
+        /**
+         * Why its exited conversation can't continue.
+         */ended: String?, deletesMs: Int64?, sandbox: String?, worker: String?, checkout: String?, declared: String?, shared: String?, shares: String?, 
         /**
          * The wire `Start`, as JSON; `start_view` words it.
          */start: String?, 
@@ -6836,6 +6985,7 @@ public struct KitTopic {
         self.stoppingMs = stoppingMs
         self.staleBuild = staleBuild
         self.history = history
+        self.ended = ended
         self.deletesMs = deletesMs
         self.sandbox = sandbox
         self.worker = worker
@@ -6931,6 +7081,9 @@ extension KitTopic: Equatable, Hashable {
         if lhs.history != rhs.history {
             return false
         }
+        if lhs.ended != rhs.ended {
+            return false
+        }
         if lhs.deletesMs != rhs.deletesMs {
             return false
         }
@@ -6990,6 +7143,7 @@ extension KitTopic: Equatable, Hashable {
         hasher.combine(stoppingMs)
         hasher.combine(staleBuild)
         hasher.combine(history)
+        hasher.combine(ended)
         hasher.combine(deletesMs)
         hasher.combine(sandbox)
         hasher.combine(worker)
@@ -7037,6 +7191,7 @@ public struct FfiConverterTypeKitTopic: FfiConverterRustBuffer {
                 stoppingMs: FfiConverterOptionInt64.read(from: &buf), 
                 staleBuild: FfiConverterOptionString.read(from: &buf), 
                 history: FfiConverterOptionString.read(from: &buf), 
+                ended: FfiConverterOptionString.read(from: &buf), 
                 deletesMs: FfiConverterOptionInt64.read(from: &buf), 
                 sandbox: FfiConverterOptionString.read(from: &buf), 
                 worker: FfiConverterOptionString.read(from: &buf), 
@@ -7076,6 +7231,7 @@ public struct FfiConverterTypeKitTopic: FfiConverterRustBuffer {
         FfiConverterOptionInt64.write(value.stoppingMs, into: &buf)
         FfiConverterOptionString.write(value.staleBuild, into: &buf)
         FfiConverterOptionString.write(value.history, into: &buf)
+        FfiConverterOptionString.write(value.ended, into: &buf)
         FfiConverterOptionInt64.write(value.deletesMs, into: &buf)
         FfiConverterOptionString.write(value.sandbox, into: &buf)
         FfiConverterOptionString.write(value.worker, into: &buf)
@@ -12311,10 +12467,16 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_method_kitendpoints_workers() != 56223) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_vendetta_kit_checksum_method_kitinflater_frame() != 21720) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_vendetta_kit_checksum_constructor_chatengine_new() != 48079) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_constructor_kitendpoints_new() != 35884) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_constructor_kitinflater_new() != 37144) {
         return InitializationResult.apiChecksumMismatch
     }
 

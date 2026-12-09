@@ -49,6 +49,10 @@ pub struct Hello {
     /// Content keys (`same`) of messages the client holds, newest first, at most 10,000.
     #[serde(default)]
     pub known: Option<Vec<String>>,
+    /// `"stream"`: after the first frame, every frame continues one deflate
+    /// stream (`Features::deflate_stream`).
+    #[serde(default)]
+    pub deflate: Option<String>,
 }
 
 /// An event sequence number, as a decimal string or a number.

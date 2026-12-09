@@ -1474,6 +1474,10 @@ public struct WireOverviewMe: Codable, Equatable, Sendable {
 
 public enum WireSharingKind: String, Codable, Equatable, Sendable {
 	case claude
+	/// The admin's Codex (ChatGPT) login, from the target's Claude source.
+	case codex
+	/// The admin's Antigravity (Google) login, likewise.
+	case agy
 	case git
 	case voice
 	case skill
@@ -2447,6 +2451,10 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	/// history" with Retry while `failed`, never an empty chat; live state,
 	/// never history.
 	public let history: WireTopicHistory?
+	/// Its agent exited and its conversation can't continue (its saved
+	/// conversation or project is gone): why, as a sentence. Clients show it
+	/// with Delete in place of the composer; live state, never history.
+	public let ended: String?
 	/// When auto-delete will remove this stopped conversation; absent while
 	/// it is live, kept, otherwise exempt, or auto-delete is off.
 	public let deletes_ms: Int64?
@@ -2477,7 +2485,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	/// bound.
 	public let fleet_key: String?
 
-	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, managers: [String]?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, subagents: [WireSubagent]?, pins: [WirePin]?, muted: Bool, kept: Bool, ephemeral: Bool, reload_pending: Bool, stale_ms: Int64?, limit_resets_ms: Int64?, background: WireTopicBackground?, turn_started_ms: Int64?, stopping_ms: Int64?, stale_build: WireStaleBuild?, history: WireTopicHistory?, deletes_ms: Int64?, sandbox: WireAgentSandbox?, worker: WireTopicWorker?, checkout: WireTopicCheckout?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?, start: WireStart?, conversation: String?, fleet_key: String?) {
+	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, managers: [String]?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, subagents: [WireSubagent]?, pins: [WirePin]?, muted: Bool, kept: Bool, ephemeral: Bool, reload_pending: Bool, stale_ms: Int64?, limit_resets_ms: Int64?, background: WireTopicBackground?, turn_started_ms: Int64?, stopping_ms: Int64?, stale_build: WireStaleBuild?, history: WireTopicHistory?, ended: String?, deletes_ms: Int64?, sandbox: WireAgentSandbox?, worker: WireTopicWorker?, checkout: WireTopicCheckout?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?, start: WireStart?, conversation: String?, fleet_key: String?) {
 		self.id = id
 		self.title = title
 		self.state = state
@@ -2502,6 +2510,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 		self.stopping_ms = stopping_ms
 		self.stale_build = stale_build
 		self.history = history
+		self.ended = ended
 		self.deletes_ms = deletes_ms
 		self.sandbox = sandbox
 		self.worker = worker
@@ -2611,8 +2620,12 @@ public struct WireFeatures: Codable, Equatable, Sendable {
 	/// The worker still runs a binary an install has since replaced: clients
 	/// show a banner asking the owner to restart it. The admin's devices only.
 	public let worker_outdated: Bool?
+	/// The hello asked for `deflate: "stream"` and gets it: every frame after
+	/// this one is binary, continuing one raw deflate stream (RFC 1951), each
+	/// ending at a sync flush with its last four bytes (`00 00 ff ff`) left off.
+	public let deflate_stream: Bool?
 
-	public init(personal_hub: Bool, narration: Bool, narration_rewrite: Bool, transcription: Bool?, voice_max_seconds: UInt32, web_push_key: String?, admin: Bool?, live_activities: Bool?, voice_conversation: Bool?, worker_outdated: Bool?) {
+	public init(personal_hub: Bool, narration: Bool, narration_rewrite: Bool, transcription: Bool?, voice_max_seconds: UInt32, web_push_key: String?, admin: Bool?, live_activities: Bool?, voice_conversation: Bool?, worker_outdated: Bool?, deflate_stream: Bool?) {
 		self.personal_hub = personal_hub
 		self.narration = narration
 		self.narration_rewrite = narration_rewrite
@@ -2623,6 +2636,7 @@ public struct WireFeatures: Codable, Equatable, Sendable {
 		self.live_activities = live_activities
 		self.voice_conversation = voice_conversation
 		self.worker_outdated = worker_outdated
+		self.deflate_stream = deflate_stream
 	}
 }
 

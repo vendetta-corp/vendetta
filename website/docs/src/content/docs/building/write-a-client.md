@@ -17,7 +17,7 @@ wss://workstation.example.ts.net:8743/v1
 
 On the host itself, `ws://127.0.0.1:8743/v1` works without a proxy.
 
-Every frame is a JSON text message. The server sends each frame of 2 KiB or more as a binary message instead: the same JSON, deflated (RFC 1951, no header). A client must handle both.
+Every frame is a JSON text message. The server sends each frame of 2 KiB or more as a binary message instead: the same JSON, deflated (RFC 1951, no header). A client must handle both. A client that keeps an inflater per connection can ask for a fifth of that with `deflate: "stream"` in its `hello` ([App protocol](/building/app-protocol/)).
 
 ## A client
 

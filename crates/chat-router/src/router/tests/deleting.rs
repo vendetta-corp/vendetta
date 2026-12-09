@@ -449,6 +449,29 @@ fn a_prompt_to_an_orphan_chat_says_plainly_it_cannot_continue() {
 }
 
 #[test]
+fn a_chat_that_cannot_continue_says_why_before_anything_is_sent() {
+    let (_directory, harness, mut router) = fixture("idle");
+    let ended =
+        |harness: &Arc<Mutex<Harness>>| harness.lock().chats.clone().unwrap()[0].ended.clone();
+    router.tick().unwrap();
+    assert_eq!(ended(&harness), None);
+    // Its agent exited, its history keeps it: it can continue.
+    prepare_dead_resume(&harness);
+    router.tick().unwrap();
+    assert_eq!(ended(&harness), None);
+    // Its history gone too: the reason shows once read again, before any send.
+    harness.lock().history.clear();
+    router.chats.ended.clear();
+    router.tick().unwrap();
+    assert!(
+        ended(&harness)
+            .unwrap()
+            .contains("its saved conversation is gone"),
+    );
+    assert!(sent_texts(&harness).is_empty());
+}
+
+#[test]
 fn a_prompt_to_another_workers_chat_out_of_reach_says_so_and_never_to_delete_it() {
     let (_directory, harness, mut router) = fixture("idle");
     orphan(&harness, &mut router);

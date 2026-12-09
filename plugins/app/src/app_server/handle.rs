@@ -1017,6 +1017,15 @@ fn command_request(
             tasks_call(vendetta_protocol::tasks::TASK_MUTATE, args.clone()),
         )
     };
+    // A read whose last answer the client holds names that answer's etag.
+    let etag = args["etag"]
+        .as_str()
+        .filter(|_| !changes(kind, action))
+        .map(str::to_owned);
+    let mut arguments = arguments;
+    if let Some(fields) = arguments.as_object_mut() {
+        fields.remove("etag");
+    }
     spawn_call(
         shared,
         connection,
@@ -1026,8 +1035,27 @@ fn command_request(
         action.to_owned(),
         method,
         arguments,
+        etag,
     )?;
     Ok(None)
+}
+
+/// A read's answer for a client that keeps the last one and named its `held`
+/// etag (empty for none): `{etag, value}`, or `{etag, unchanged: true}` when
+/// it is that answer again. A history read after each chat's state change
+/// then costs ~60 B, not ~30 KB.
+pub(super) fn tagged_answer(held: &str, value: Value) -> Value {
+    use sha2::Digest;
+    let digest = sha2::Sha256::digest(value.to_string().as_bytes());
+    let etag: String = digest[..8]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    if etag == held {
+        json!({"etag": etag, "unchanged": true})
+    } else {
+        json!({"etag": etag, "value": value})
+    }
 }
 
 /// An `agents` request answered at once.
@@ -1166,6 +1194,7 @@ pub(super) fn spawn_call(
     action: String,
     method: &'static str,
     arguments: Value,
+    etag: Option<String>,
 ) -> Result<()> {
     let timeout =
         if method == "run_schedule" || (method == "create_agent" && arguments["manager"] == true) {
@@ -1250,7 +1279,10 @@ pub(super) fn spawn_call(
             } else if method == "project_colors" {
                 value = json!(project_colors(&value));
             }
-            Ok(value)
+            Ok(match etag {
+                Some(held) => tagged_answer(&held, value),
+                None => value,
+            })
         },
     )
 }

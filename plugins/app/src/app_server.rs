@@ -170,6 +170,8 @@ impl Shared {
             voice_conversation: voice_configured(self) && self.admin.load(Ordering::Acquire),
             worker_outdated: self.admin.load(Ordering::Acquire)
                 && self.worker_outdated.load(Ordering::Relaxed),
+            // Each connection's session says so for its own.
+            deflate_stream: false,
         }
     }
 }

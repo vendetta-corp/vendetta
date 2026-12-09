@@ -872,7 +872,7 @@ export interface OverviewMe {
 	projects: MyProject[];
 }
 
-export type SharingKind = "claude" | "git" | "voice" | "skill" | "mcp" | "tool" | "vault" | "item";
+export type SharingKind = "claude" | "codex" | "agy" | "git" | "voice" | "skill" | "mcp" | "tool" | "vault" | "item";
 
 /** Where a shared item comes from, widest first. */
 export type SharingSource = "everyone" | "person" | "project";
@@ -1487,6 +1487,12 @@ export interface Topic {
 	 */
 	history?: TopicHistory;
 	/**
+	 * Its agent exited and its conversation can't continue (its saved
+	 * conversation or project is gone): why, as a sentence. Clients show it
+	 * with Delete in place of the composer; live state, never history.
+	 */
+	ended?: string;
+	/**
 	 * When auto-delete will remove this stopped conversation; absent while
 	 * it is live, kept, otherwise exempt, or auto-delete is off.
 	 */
@@ -1621,6 +1627,12 @@ export interface Features {
 	 * show a banner asking the owner to restart it. The admin's devices only.
 	 */
 	worker_outdated?: boolean;
+	/**
+	 * The hello asked for `deflate: "stream"` and gets it: every frame after
+	 * this one is binary, continuing one raw deflate stream (RFC 1951), each
+	 * ending at a sync flush with its last four bytes (`00 00 ff ff`) left off.
+	 */
+	deflate_stream?: boolean;
 }
 
 /** `voice_start`: opens a voice call; one at a time per owner. */

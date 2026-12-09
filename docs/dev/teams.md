@@ -39,7 +39,8 @@ These rules are the owner's: change them only when asked, and add new ones here.
   leads. A member that never took a prompt has no transcript, so no history entry:
   deleting it drops it from its team once stopped, and `delete` and `release` take a
   key only a team holds. Teams are kept by conversation key (process key until
-  the provider names one) and follow resumes. A new manager is briefed once, as its
+  the provider names one) and follow resumes; a team started under a process key joins
+  the one its conversation already leads, never replaces it. A new manager is briefed once, as its
   first prompt, after it takes input; a manager that did not ask is told of team
   changes through `send_message`'s guards. A refused or failed notice never undoes the
   change and is never retried. Agents an agent creates start muted. A muted agent
