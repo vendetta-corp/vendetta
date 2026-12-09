@@ -58,7 +58,7 @@ RUN dnf -y install --setopt=install_weak_deps=False ca-certificates curl git tmu
       pango libX11 libxcb libXcomposite libXdamage libXext libXfixes libxkbcommon libXrandr \
  && dnf clean all && rm -rf /var/cache/* /var/log/dnf5.log* \
  && find / -xdev -path /sysroot -prune -o -perm /6000 -type f -exec chmod ug-s {} + \
- && getcap -r /usr 2>/dev/null | cut -d' ' -f1 | xargs -r setcap -r \
+ && getcap -r /usr 2>/dev/null | cut -d' ' -f1 | xargs -r -n1 setcap -r \
  && groupadd -g $GID agent && useradd -m -u $UID -g $GID -s /bin/bash agent \
  && sed -i '/^agent:/d' /etc/subuid /etc/subgid
 # Claude Code, installed as the agent, then copied where only root can change it.
