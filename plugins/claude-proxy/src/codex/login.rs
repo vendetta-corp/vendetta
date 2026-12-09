@@ -123,6 +123,8 @@ pub struct Login {
     home: Option<PathBuf>,
     state: Mutex<State>,
     done: Condvar,
+    /// When a request last asked for the token: refreshed ahead only while in use.
+    used_ms: std::sync::atomic::AtomicU64,
 }
 
 impl Login {
@@ -138,6 +140,7 @@ impl Login {
             home: codex_home,
             state: Mutex::new(State::default()),
             done: Condvar::new(),
+            used_ms: std::sync::atomic::AtomicU64::new(0),
         }
     }
 
@@ -176,6 +179,8 @@ impl Login {
     /// A token for one request, refreshed first within the window, waiting
     /// up to [`WAIT`]; `None` with no login, or one expired and not refreshed.
     pub fn for_request(self: &Arc<Self>) -> Option<Token> {
+        self.used_ms
+            .store(now_ms(), std::sync::atomic::Ordering::Relaxed);
         let token = self.current()?;
         if !Self::due(&token, now_ms()) {
             return Some(token);
@@ -196,11 +201,14 @@ impl Login {
         (!expired).then_some(token)
     }
 
-    /// The periodic check: refresh ahead while targets are in use.
-    pub fn refresh_ahead(self: &Arc<Self>) {
-        if self
-            .current()
-            .is_some_and(|token| Self::due(&token, now_ms()))
+    /// The periodic check: refresh ahead while a target used it within `in_use` ms.
+    pub fn refresh_ahead(self: &Arc<Self>, in_use: u64) {
+        let used = self.used_ms.load(std::sync::atomic::Ordering::Relaxed);
+        if used > 0
+            && used + in_use > now_ms()
+            && self
+                .current()
+                .is_some_and(|token| Self::due(&token, now_ms()))
         {
             self.start_refresh();
         }

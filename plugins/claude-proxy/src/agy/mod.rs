@@ -75,6 +75,7 @@ pub struct Agy {
 impl Service for Agy {
     type Token = login::Token;
     const NAME: &'static str = "Antigravity";
+    const BUSY: &'static str = r#"{"error":{"type":"vendetta_proxy","message":"Vendetta's Antigravity proxy has too many connections"}}"#;
     const LOG: &'static str = "agy";
 
     fn plan(&self, method: &str, target: &str, upgrade: bool) -> Plan<'_> {

@@ -498,11 +498,20 @@ pub fn watch() {
                         target.claude && target.login == crate::claude_proxy::Login::Coordinator
                     })
                     .flat_map(|target| {
-                        // Codex's and agy's logins go where Claude's goes (#298, #299).
-                        [CLAUDE_SOCKET, CODEX_SOCKET, AGY_SOCKET].map(|socket| {
+                        // Codex's and agy's logins go where Claude's goes, to
+                        // the targets that get them (#298, #299, #341).
+                        [
+                            (CLAUDE_SOCKET, true),
+                            (CODEX_SOCKET, target.codex),
+                            (AGY_SOCKET, target.agy),
+                        ]
+                        .into_iter()
+                        .filter(|(_, gets)| *gets)
+                        .map(|(socket, _)| {
                             let path = target.dir.join(socket);
                             ((target.id.clone(), socket.to_owned()), path)
                         })
+                        .collect::<Vec<_>>()
                     })
                     .take(MAX_SOCKETS)
                     .collect();
