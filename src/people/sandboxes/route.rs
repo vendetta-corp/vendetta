@@ -1187,8 +1187,6 @@ fn sandbox_agents(control: &mut Control, links: &Arc<Links>, args: &Value) -> Re
 /// listed with its host managers and mute too, and a host manager works for
 /// its team while they do (`team_working`).
 fn in_host_teams(listing: &mut Value, added: &mut [Value]) {
-    let teams = crate::agents::teams::current();
-    let mutes = crate::agents::mutes::current();
     let named: Vec<(String, String)> = added
         .iter()
         .filter_map(|agent| {
@@ -1197,6 +1195,9 @@ fn in_host_teams(listing: &mut Value, added: &mut [Value]) {
             (process != conversation).then(|| (process.to_owned(), conversation.to_owned()))
         })
         .collect();
+    crate::agents::joining::rename(&named);
+    let teams = crate::agents::teams::current();
+    let mutes = crate::agents::mutes::current();
     let stored = |key: &str| !teams.managers_of(key).is_empty() || teams.is_manager(key);
     let (teams, mutes) = if named.iter().any(|(process, _)| stored(process))
         || named.iter().any(|(process, _)| mutes.contains(process))
@@ -1217,9 +1218,16 @@ fn in_host_teams(listing: &mut Value, added: &mut [Value]) {
     for agent in added.iter_mut() {
         let conversation = text(agent, "conversation_key").to_owned();
         let process = text(agent, "process_key").to_owned();
+        // One starting for a host manager, before the sandbox answered.
+        let joining = sandbox_identity(&process)
+            .and_then(|(sandbox, _)| crate::agents::joining::sandbox_member(sandbox, &process));
         let mut host = teams.managers_of(&conversation);
         if host.is_empty() {
             host = teams.managers_of(&process);
+        }
+        if let Some(manager) = &joining {
+            host = vec![manager.as_str()];
+            agent["muted"] = json!(true);
         }
         if host.is_empty() {
             continue;
@@ -1680,7 +1688,24 @@ fn create(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<Opt
     let mut forwarded = args.clone();
     // A host agent's agent joins its team here, muted, with its team's model
     // and effort, as one it starts on the host does: the host relays its turns.
-    let manager = host_manager(control);
+    // A manager of the sandbox's own leads it there; one on another worker
+    // leads it from the teams this host shares.
+    let caller = control.creator();
+    let manager = match control.create_manager(args)? {
+        Some(manager)
+            if host_key(&manager) || vendetta_protocol::worker_identity(&manager).is_some() =>
+        {
+            if let Some(map) = forwarded.as_object_mut() {
+                map.remove("managed_by");
+            }
+            Some(manager)
+        }
+        Some(manager) if args["managed_by"].is_string() => {
+            forwarded["managed_by"] = json!(unwrap_key(&name, &manager)?);
+            None
+        }
+        _ => None,
+    };
     if let Some(manager) = &manager {
         let chosen = crate::agents::harnesses::Choice {
             model: forwarded["model"].as_str().map(str::to_owned),
@@ -1718,12 +1743,28 @@ fn create(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<Opt
     let _ = link.op(super::report::Op::Attach {
         session: name.clone(),
     });
+    // In the host manager's team from its start: until the sandbox answers,
+    // an agent new there since now is the one joining.
+    let joining = manager.as_deref().map(|manager| {
+        let mut before: Vec<Value> = link.snapshot().agents.clone();
+        for agent in &mut before {
+            wrap(&name, agent);
+        }
+        let before = before
+            .iter()
+            .filter_map(|agent| agent["process_key"].as_str().map(str::to_owned))
+            .collect();
+        crate::agents::joining::begin_in_sandbox(manager, &name, before)
+    });
     let mut receipt = link.call(
         "create_agent",
         forwarded.clone(),
         timeout("create_agent", &forwarded),
     )?;
     wrap(&name, &mut receipt);
+    if let (Some(joining), Some(key)) = (&joining, receipt["process_key"].as_str()) {
+        joining.keyed(key);
+    }
     if chats {
         receipt["project"] = json!(vendetta_protocol::CHATS);
     }
@@ -1731,14 +1772,12 @@ fn create(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<Opt
     if let (Some(manager), Some(key)) = (manager, receipt["process_key"].as_str()) {
         let key = key.to_owned();
         join_host_team(&manager, &key, &mut receipt);
+        drop(joining);
+        if receipt["team"] == true {
+            control.tell_new_member(&manager, &key, caller.as_deref());
+        }
     }
     Ok(Some(receipt))
-}
-
-/// The host agent a `create_agent` starts a sandbox agent for, whose team on
-/// the host it joins; never a sandbox's own manager, whose team stays there.
-fn host_manager(control: &mut Control) -> Option<String> {
-    control.team_creator().filter(|manager| host_key(manager))
 }
 
 /// A key of the host's own: a process or conversation here.
