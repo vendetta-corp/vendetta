@@ -254,7 +254,31 @@ impl Teams {
                 continue;
             }
             if let Some(team) = self.managers.remove(from) {
-                self.managers.insert(to.clone(), team);
+                // A manager its worker could not yet name (its Mod unheard)
+                // may have started a team under its process key while its
+                // conversation still leads one: the two join, never replace.
+                match self.managers.entry(to.clone()) {
+                    std::collections::btree_map::Entry::Vacant(entry) => {
+                        entry.insert(team);
+                    }
+                    std::collections::btree_map::Entry::Occupied(mut entry) => {
+                        let kept = entry.get_mut();
+                        for member in team.members {
+                            if !kept.members.contains(&member) {
+                                kept.members.push(member);
+                            }
+                        }
+                        for (member, order) in team.joined {
+                            let order = kept.joined.get(&member).map_or(order, |o| (*o).min(order));
+                            kept.joined.insert(member, order);
+                        }
+                        kept.briefed |= team.briefed;
+                        kept.unnamed &= team.unnamed;
+                        for (provider, choice) in team.choices {
+                            kept.choices.entry(provider).or_insert(choice);
+                        }
+                    }
+                }
                 changed = true;
             }
             for team in self.managers.values_mut() {
@@ -863,6 +887,19 @@ mod tests {
         assert_eq!(teams.members("conv-m"), keys(&["conv-a"]));
         assert!(teams.forget(|key| key == "conv-m"));
         assert!(teams.managers.is_empty());
+    }
+
+    #[test]
+    fn a_team_started_under_a_process_key_joins_its_conversations_team() {
+        let mut teams = Teams::default();
+        teams.assign("conv-m", &keys(&["a", "b"])).unwrap();
+        teams.mark_briefed("conv-m");
+        // Restarted, its conversation not yet named, it creates a member.
+        teams.assign("process-m", &keys(&["c"])).unwrap();
+        assert!(teams.rename(&[("process-m".into(), "conv-m".into())]));
+        assert_eq!(teams.members("conv-m"), keys(&["a", "b", "c"]));
+        assert!(!teams.is_manager("process-m"));
+        assert!(teams.assign("conv-m", &[]).unwrap().briefed);
     }
 
     #[test]
