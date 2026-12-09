@@ -16,7 +16,7 @@ ran alongside, so treat single numbers as ±15%.
   `vendetta` (65 s). Parallelism averages 3.8-5.8 of 8 jobs; the last 65 s run one rustc.
 - The biggest cheap wins are profile and feature settings, not the crate split: itest
   `lto = "off"` (-20% CPU of our crates), `kit` out of `protocol`, one feature set for build
-  and test. Phase 1 did the settings (Plan).
+  and test. Phases 1 and 2.1 do these (Plan).
 - #347 (new worktree recompiles our crates): copying a warm target doesn't help, with or
   without path remapping; rustc's incremental caches are bound to the folder. Building less is
   the fix.
@@ -105,9 +105,10 @@ Phases in order; each is independent and committable. Wins are per change unless
 
 ### Phase 2: shrink the bottom of the graph
 
-1. Next: move what `protocol` uses from `kit` (the Live Activity types, `ui::{Page, Patch}`,
-   the sandbox/person name rules) into `app-wire`; `kit` re-exports them. A `kit` edit then
-   rebuilds 8 crates instead of 59.
+1. Done: `protocol` no longer depends on `kit`. The Live Activity types (`live::Content`,
+   `Update` and their parts), `ui::{Page, Patch}` and the sandbox/person name rules moved to
+   `app-wire` (`live`, `ui`, `names`); `kit` re-exports them and keeps the logic (limits,
+   merge, diff/apply, its FFI wrappers). kit's `schema` feature is gone.
 2. Dropped: JsonSchema behind a feature. The schema checks need the feature in test builds and
    `cargo build` must not have it, which is the build/test feature split Phase 1.2 removed: every
    test build would compile protocol and its ~58 dependents a second time (~60 s per worktree)
