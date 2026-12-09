@@ -570,6 +570,10 @@ or to the journal under a service manager.
 Plugins run on your host as you, unsandboxed, with your permissions. Enable only programs you
 trust. To install one someone published, see [Installing one](#installing-one).
 
+A plugin runs as long as the worker does, so what it does on a timer adds up. Writing one:
+[Performance](plugin-authoring.md#performance) says how to keep it cheap; the
+Resources page lists the busiest processes.
+
 ## Installing one
 
 `vendetta plugin` installs a plugin someone published in a Git repository:
