@@ -510,7 +510,7 @@ with each step's strip and an item reply's prompt.
 | `upload_start {upload, kind, mime, size, file_name?}` | `upload_status` (see [Uploads](#uploads)) |
 | `upload_chunk {upload, offset, data}` | `upload_status` |
 | `upload_cancel {upload}` | none |
-| `press {topic, message, data, vault?, request?}` | later `toast {text, warning?}` and router output (`warning: true` when the press did nothing, or its outcome is unknown); `vault` with a [secret request](#secret-requests)'s choice |
+| `press {topic, message, data, vault?, value?, request?}` | later `toast {text, warning?}` and router output (`warning: true` when the press did nothing, or its outcome is unknown); `vault` with a [secret request](#secret-requests)'s choice, `value` with an ask's |
 | `read {topic, upto}`, or `read {reads:[{topic, upto}]}` for up to 2000 chats at once (a project's or a team's Mark as Read), saved once | a `read` event per chat that moved |
 | `fetch {blob, request?}` | `blob {blob,mime,data,…}`; a refusal is `error` with that `request` as `id`; videos use `media` |
 | `media {request, blob}` | `media_result {request, ok, url?, expires_ms?, gone?, message?}` (see [Photos, videos, and audio](#photos-videos-and-audio)) |
@@ -666,15 +666,18 @@ topic state and a notice.
 ### Secret requests
 
 When an agent asks for a password manager's secret (`vendetta secret request`, `exec`, or
-`save`; see [Secrets](/building/protocol/#secrets)), its chat gets a card: a message with
+`save`), for a value only the owner has (`vendetta secret ask`, or a browser tool's
+`type_secret` with an ask), or to confirm config's secrets (`vendetta secret confirm`; see
+[Secrets](/building/protocol/#secrets)), its chat gets a card: a message with
 `secret` and buttons. One from an agent with no chat here goes to the root chat. It
 pushes as an approval does, in a muted chat too; the push says only who asks and for
-which item ("Agent “Release” asks for GitHub PAT", "Agent “Release” asks to save
-Cloudflare deploy"), the agent's title quoted as its own words,
-never the reason or command. `secret`:
+what ("Agent “Release” asks for GitHub PAT", "Agent “Release” asks to save
+Cloudflare deploy", "Agent “Release” asks you for “GitHub 2FA code”", "Agent “Release”
+asks you to confirm config's secrets"), the agent's title and an ask's label quoted as
+its own words, never the reason or command. `secret`:
 
-- `request`, the worker's ID; `access` `read` or `save`; `expires_ms`, when it expires
-  undecided, 10 minutes after it was made.
+- `request`, the worker's ID; `access` `read`, `save`, `ask`, or `confirm`; `expires_ms`,
+  when it expires undecided, 10 minutes after it was made.
 - `requester` `{name, provider?, project?, sandbox?, person?}`: the agent, `name` its
   title.
 - `items`, a read's: `[{reference, provider, vault, title, kind, field}]`, `provider` the
@@ -682,12 +685,17 @@ never the reason or command. `secret`:
 - `save`, a save's: `{provider, title, fields, vault, vaults: [{id, name}]}`: the new
   item's title and field names, `vault` the ID the agent named, and `vaults` those the
   owner may pick instead, the agent's first.
+- `ask`, an ask's: `{label, origin?}`, `label` what the owner is asked to type, the
+  agent's words; `origin` the page a browser tool types it into.
+- `confirm`, a confirmation's: `{changes: [{title, detail}]}`, everything confirming
+  applies, in the server's words, as Settings → Secrets lists it under "Waiting for you".
 - `reason` and `command`: the agent's words and the command it will run, cut to 200
   characters, only while the card is open. Clients show them as plain text, marked as
   the agent's.
 - `choices` `[{scope, label, data}]`, the ways to allow, the first the default: `session`,
   `once`, `project`, and `always`, `label` as the server words it ("This session",
-  "Project, 8 h"). `deny` is Deny's button.
+  "Project, 8 h"); an ask's one `once` choice "Send", a confirmation's "Confirm". `deny`
+  is Deny's button.
 - `decision` `{state, scope?, vault?}`, once it ended: `state` `allowed` (with its
   `scope`, and a save's `vault` by name), `denied`, `expired`, or `closed` (decided
   elsewhere in a way the card cannot tell, or the worker restarted).
@@ -695,7 +703,12 @@ never the reason or command. `secret`:
 The message's `buttons` are the choices, then Deny. A save's vault is picked on the
 device: the picker shows `save.vaults` with `save.vault` first chosen, and a choice's
 `press` carries `vault`, the ID the owner saw picked; a choice's press on a save without
-one of `save.vaults` is refused. A `press` of a choice or of Deny answers the request once
+one of `save.vaults` is refused. An ask's card has a masked field (secure text entry, no
+autofill suggestions or history, cleared once sent or settled): Send is enabled once it
+holds something, and its `press` carries `value`, the text as typed; a choice's press on
+an ask without `value`, or `value` on any other press, is refused. The value goes to the
+worker's `secret_decide` and nowhere else: never into a message, `text`, a log, or the
+checkpoint. Telegram and Discord never show asks or confirmations. A `press` of a choice or of Deny answers the request once
 (`secret_decide`), then a `toast` says how, and an `edit` sets `decision`, takes the
 buttons away, and drops `command`, from `text` too. When the request ends anywhere else
 (the owner's terminal, another device, Telegram, Discord, the chooser) or expires, an

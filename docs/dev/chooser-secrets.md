@@ -27,6 +27,10 @@ These are the owner's rules.
   Other vault…. Never put an allow on 2.
 - A card whose request came, went, or gave way to another takes no number key for a
   second, so a press meant for what was there never answers what just came.
+- An ask (`secret ask`) answers with its allow key: it opens a field that shows only
+  bullets, takes typing and paste, sends on Enter and drops the text on Esc; the text is
+  zeroed when dropped and never drawn, logged, or kept. A confirmation (`secret confirm`)
+  lists what changed in config, up to six lines, and its allow key confirms.
 - Every open request is also on the Secret requests page, behind a notice tab
   ("N secret requests") and a Settings row, so one whose agent has no card still shows.
   Its cards answer only; their agent's pane and actions are the overview's.

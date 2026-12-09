@@ -204,6 +204,28 @@ owner's: `secret_decide` from the owner's terminal or a plugin whose manifest ha
 no other plugin decides. Telegram and Discord show cards unless their table sets
 `secret_approvals = false`. An undecided card expires in 10 minutes.
 
+### Asks and confirmations
+
+Typed requests (issue #276), shown and decided only by the owner's terminal and the app
+plugin (`asks.rs`, `visible`): Telegram and Discord would keep a typed value in chat
+history, so they never list them.
+
+- `secret_ask` (agents): a card with the agent's label (80 characters), reason and command
+  and a masked field. The owner's `secret_decide {value}` settles it, and the value waits
+  in the request's memory for the one call that takes it (`take_answer`), at most
+  `ANSWER_KEPT_MS`; Deny, expiry, or that time drops it. It is never in a frame's
+  echo, the audit (a Reveal with access `ask` and the label), state, logs, or chat
+  history. `secret_fill {ask}` asks the same way for a page, the card naming its origin.
+- `secret_confirm` (agents): a card listing `config_pending`'s changes
+  (`page::confirm_changes`); its allow confirms that hash as `secret_policy_confirm` does.
+  The same pending hash reuses its card; a hash that changed or was confirmed elsewhere
+  ends it (`end_stale_confirmations`, from `check_pending`). With nothing pending it
+  answers Granted with no request.
+
+Approvals that stay off the agent's card: synced credentials' "Give to WORKER"
+(`credential_approve`, the coordinator's, no agent asks) and turning on a provider
+(`proton_pass_on`), a setting.
+
 ## Audit
 
 `secrets/audit.jsonl` (0600), the newest 10,000: when, who (agent with its project and
@@ -329,7 +351,7 @@ The owner's, 2026-11-18:
 
 `crates/secrets/src/`: `lib.rs` (the methods' work, upkeep, hooks), `store.rs` (files),
 `policy.rs` (config, confirmation, visibility), `requests.rs` (approval requests in memory),
-`methods.rs` (who may call each method), `page.rs` (the Secrets page), `cli.rs` (`vendetta secret`);
+`methods.rs` (who may call each method), `asks.rs` (asks and confirmations), `page.rs` (the Secrets page), `cli.rs` and `ask_cli.rs` (`vendetta secret`);
 `src/secrets/` (the worker's `Secrets`, and `providers.rs`, routing to `secrets-SCHEME`); `TokenSource::Secret` in
 `crates/credentials/src/worker.rs`; `plugins/proton-pass`. Contract: `crates/protocol/src/secrets.rs`,
 `crates/credentials/src/secret_ref.rs`.

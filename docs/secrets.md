@@ -59,7 +59,9 @@ plugin can't start and you get an alert. Confirm in a terminal:
 vendetta secret confirm
 ```
 
-or with Confirm in Sharing → Passwords. Restarts read a confirmed reference without
+or with Confirm in Sharing → Passwords. An agent that changed the config runs
+`vendetta secret confirm` itself: you get a card in its chat in the apps and the chooser,
+listing what changed, with Confirm and Deny. Restarts read a confirmed reference without
 asking. Pointing a plugin at another item, naming a new one, or changing the `command`
 of a table that names one waits for you again. A plugin reads only the references in its
 own table.
@@ -115,6 +117,15 @@ vendetta secret decide ID --deny
 ```
 
 Telegram and Discord show cards unless their table says `secret_approvals = false`.
+They never show an ask or a confirmation (below): those are in the apps and the chooser.
+
+### Asks
+
+An agent that needs a value you have only now, such as a 2FA or email code, asks for it
+with `vendetta secret ask`. Its card has the label, the reason, and a masked field; type
+the value and Send, or Deny. The value goes to that one command and nowhere else: not to
+the agent, the chat, the audit, or Vendetta's state, and the next ask starts from nothing.
+From a terminal, `vendetta secret decide ID --allow` reads it without echo.
 
 ### YOLO
 
@@ -151,13 +162,16 @@ vendetta secret exec --env GH_TOKEN="pass://Agents/GitHub PAT" -- gh release cre
 vendetta secret exec --stdin pass://Agents/npm/token -- npm login --auth-type=legacy
 vendetta secret exec --file KUBECONFIG=pass://Agents/k8s/config -- kubectl get pods
 vendetta secret save --vault Agents --title "CI token" --from -- ./mint-token.sh
+vendetta secret ask --label "GitHub 2FA code" --reason "sign in to publish" --env CODE -- ./publish.sh
+vendetta secret confirm                  # after changing [secrets] or a reference
 ```
 
 `exec` hands the value to the command in an environment variable, on stdin, or in a
 private file removed when it ends, and replaces it with `[secret]` in what the command
 prints. While you have not decided, `exec` and `request` exit 75 with the request;
 `request --request ID` picks up the decision later. `save` puts a new token in your vault
-without the agent seeing it.
+without the agent seeing it. `ask` hands what you type over as `exec` does (`--env NAME`,
+`--stdin`, `--file NAME`), with the same waiting and `--request ID`.
 
 ## Filling a page in a browser
 
@@ -175,7 +189,8 @@ fillers = ["browser-tool.service"]
 Then confirm it (`vendetta secret confirm`, or Settings → Secrets). The page must be on a
 site the item's URLs list: `https://accounts.google.com` matches an item for
 `https://workspace.google.com`, a look-alike domain gets nothing. Each fill takes the same
-grants and cards as `exec`, and the audit shows `type_secret on ORIGIN`.
+grants and cards as `exec`, and the audit shows `type_secret on ORIGIN`. A fill can also
+type a value it asks you for, such as a code sent by text: your card names the page.
 
 Your own `vendetta secret exec`, in a terminal you see, needs no card in the vaults agents
 see and is audited as yours; in any other vault it shows you a card first. A script or
