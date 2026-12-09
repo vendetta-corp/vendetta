@@ -2215,6 +2215,15 @@ coordinator opens for routing stay owner calls that see only that worker's own. 
 coordinator answers `list_workers` itself. When the relayed worker's link ends, so does
 the plugin's connection, and it connects again through the next linked worker.
 
+The relay hello also carries `references`: every `{ secret = REF }` in
+`coordinator.toml`'s plugin tables, as `ConfigReference`s whose `plugin` is
+`coordinator-NAME`. The worker takes them in place of any it had and treats them as its
+own config's: each is read only once the owner confirms it (`secret_policy_confirm`, or
+the card of an agent's `secret_confirm`), and only by `coordinator-NAME`. A worker's
+own `[plugins.coordinator-NAME]` table names none. The coordinator's other plugins (its
+proxies) send `secret_config` to the coordinator, which asks the same worker over a
+`relay:NAME` channel served for `secret_config` alone.
+
 A linked worker tells the coordinator its own paired devices at link and on every
 change, as `{"paired": {"devices": [...], "web_push": KEY}}` (its app's `app-devices.json`
 devices and `web-push.json`); the coordinator adopts every linked worker's into its own

@@ -284,7 +284,9 @@ impl Hook {
         let source = self.source.as_ref()?;
         {
             let mut read = source.read.lock().unwrap();
-            if now.saturating_duration_since(*read) < REREAD {
+            if now.saturating_duration_since(*read)
+                < vendetta_protocol::timer("WEBHOOKS_REREAD", REREAD)
+            {
                 return None;
             }
             *read = now;

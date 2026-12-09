@@ -479,6 +479,13 @@ Workers then join with the `https://` URL.
 `[plugins.webhooks]` ([Webhooks](/using/webhooks/#on-a-coordinator)); any other section is
 refused.
 
+A token in these tables can be a password manager reference,
+`token = { secret = "pass://Vendetta/ntfy" }`. The coordinator holds no vault: the
+worker its app relays to (the Master's) reads it, once you confirm it there. That
+worker's Settings → Secrets lists it as `coordinator-NAME · PATH` under "Waiting for
+you", `vendetta secret confirm` on it confirms it, and an agent there that runs
+`vendetta secret confirm` shows it on a card in its chat.
+
 | Key | Default | |
 |---|---|---|
 | `listen` | `127.0.0.1:8760` | Where workers dial. |

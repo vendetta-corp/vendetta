@@ -431,6 +431,9 @@ fn answer(coordinator: &Coordinator, plugin: &str, method: &str, params: Value) 
             json!({})
         }
         "people" => people(coordinator),
+        vendetta_protocol::secrets::SECRET_CONFIG => {
+            super::plugins::secret_config(coordinator, plugin, params)?
+        }
         // The coordinator's gateway serves the fleet only: no targets here.
         "tools_targets" if plugin == TOOLS => json!({"targets": []}),
         "share_clash_names" if plugin == TOOLS => {

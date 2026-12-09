@@ -71,6 +71,11 @@ served there as that worker's plugin `coordinator-NAME`, which sees the fleet th
   in its own process as `coordinator-NAME`, a peer no other connection can be, one
   thread per connection. The owner gate and pairing decide what
   a device may do, as on a worker.
+- Config references: the relay hello carries every `{ secret }` reference of
+  `coordinator.toml` (`policy::coordinator_references`), names only, never a value.
+  The relay worker confirms and reads them as its own config's, for `coordinator-NAME`
+  alone; the coordinator's other plugins' `secret_config` goes there over a
+  `relay:NAME` channel that serves nothing else. The coordinator never reads a vault.
 - No loops: a relayed channel sees the fleet; the coordinator's routing channels
   (`coordinator` in `serve_as`) see only the worker's own, and never relay.
 - Failover: when the relayed worker's link ends, the plugin's connection ends and it

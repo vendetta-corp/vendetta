@@ -32,12 +32,13 @@ use vendetta_protocol::{
     Event,
     secrets::{
         Access, Actor, AgentRef, AllowEntry, AuditAction, AuditEntry, AuditItem, Changed,
-        DEFAULT_FIELD, DEFAULT_PROJECT_MINUTES, DEFAULT_WAIT_MS, DecideArgs, Described, ErrorCode,
-        Found, Grant, GrantItem, GrantedBy, Item, MAX_PROJECT_MINUTES, MAX_REASON, MAX_REFERENCES,
-        MAX_SEARCH, MAX_WAIT_MS, Policy, PolicyView, ProviderClaim, ProviderState, ProviderStatus,
-        ProviderSummary, REQUEST_LIFETIME_MS, RequestState, RequestedItem, RevealArgs,
-        RevealedValue, SaveArgs, SaveTarget, Scope, SearchArgs, SearchResult, SecretRef,
-        SecretRequest, SecretValue, StatusAnswer, Subject, UrlsArgs, VaultName,
+        ConfigReference, DEFAULT_FIELD, DEFAULT_PROJECT_MINUTES, DEFAULT_WAIT_MS, DecideArgs,
+        Described, ErrorCode, Found, Grant, GrantItem, GrantedBy, Item, MAX_PROJECT_MINUTES,
+        MAX_REASON, MAX_REFERENCES, MAX_SEARCH, MAX_WAIT_MS, Policy, PolicyView, ProviderClaim,
+        ProviderState, ProviderStatus, ProviderSummary, REQUEST_LIFETIME_MS, RequestState,
+        RequestedItem, RevealArgs, RevealedValue, SaveArgs, SaveTarget, Scope, SearchArgs,
+        SearchResult, SecretRef, SecretRequest, SecretValue, StatusAnswer, Subject, UrlsArgs,
+        VaultName,
     },
 };
 
@@ -138,6 +139,9 @@ pub trait Providers: Send + Sync {
 pub(crate) use sight::Sight;
 pub use sight::{Asker, Context, Given, target_of};
 
+/// How a coordinator's plugin is named on a worker it is relayed to.
+pub const COORDINATOR_PLUGIN: &str = "coordinator-";
+
 /// The plugin a person's worker names as the admin's provider in its trusted list.
 pub const ADMIN_PLUGIN: &str = "admin";
 
@@ -159,6 +163,9 @@ pub struct Secrets {
     alert: Mutex<Option<Alert>>,
     /// The pending config hash the owner was last alerted of.
     alerted: Mutex<Option<String>>,
+    /// The `{ secret }` references the coordinator's `coordinator.toml` names,
+    /// as its last relayed plugin told them; `None` until one does.
+    coordinator: Mutex<Option<Vec<ConfigReference>>>,
     /// Sends an agent, by conversation key, a one-line notice.
     notify: Mutex<Option<Notify>>,
     /// Held while a decision is made.
@@ -289,6 +296,7 @@ impl Secrets {
             publish: Mutex::new(None),
             alert: Mutex::new(None),
             alerted: Mutex::new(None),
+            coordinator: Mutex::new(None),
             notify: Mutex::new(None),
             deciding: Mutex::new(()),
             synced: Mutex::new(None),
@@ -423,7 +431,7 @@ impl Secrets {
     /// confirmed, the apps' part, and what waits.
     pub(crate) fn policy_view(&self) -> Result<PolicyView> {
         // An unreadable config grants nothing of its own.
-        let current = (self.config)().unwrap_or_default();
+        let current = self.current().unwrap_or_default();
         self.with_store(|store| {
             Ok(PolicyView {
                 config: policy::tightened(&current.policy, &store.confirmed.policy),
@@ -460,7 +468,7 @@ impl Secrets {
     /// As [`Self::trusted_providers`], with the admin's provider as it
     /// serves `asker` on a person's worker.
     fn trusted_for(&self, asker: &Asker) -> Vec<(String, String)> {
-        let current = (self.config)().unwrap_or_default();
+        let current = self.current().unwrap_or_default();
         let claims = self.claims(&current);
         let confirmed = self
             .with_store(|store| Ok(store.confirmed.providers.clone()))
@@ -511,7 +519,7 @@ impl Secrets {
     /// off in config's `[secrets]`, the apps' part, or its own table's
     /// `secret_approvals` wins.
     pub(crate) fn approvals_on(&self, platform: &str) -> bool {
-        let current = (self.config)().unwrap_or_default();
+        let current = self.current().unwrap_or_default();
         !current.approvals_off.iter().any(|off| off == platform)
             && self
                 .effective()
@@ -2156,7 +2164,7 @@ impl Secrets {
     /// `hash` named them.
     pub(crate) fn confirm(&self, who: &Who, hash: &str) -> Result<()> {
         let actor = actor_of(who);
-        let current = (self.config)()?;
+        let current = self.current()?;
         self.with_store(|store| {
             let pending = policy::pending(&current, &store.confirmed, &self.claims(&current))
                 .ok_or_else(|| anyhow::anyhow!("Nothing waits for confirmation"))?;
@@ -2171,9 +2179,22 @@ impl Secrets {
                     providers.push(claim);
                 }
             }
+            let mut references = current.references.clone();
+            // While no coordinator plugin has told this worker its references,
+            // those confirmed before stay so.
+            if self.coordinator.lock().unwrap().is_none() {
+                references.extend(
+                    store
+                        .confirmed
+                        .references
+                        .iter()
+                        .filter(|found| found.plugin.starts_with(COORDINATOR_PLUGIN))
+                        .cloned(),
+                );
+            }
             store.confirmed = store::Confirmed {
                 policy: current.policy.clone(),
-                references: current.references.clone(),
+                references,
                 providers,
             };
             store.save_confirmed()?;
@@ -2185,6 +2206,37 @@ impl Secrets {
         Ok(())
     }
 
+    /// Config's secrets as they read now: the worker's config file's, and the
+    /// references its coordinator's `coordinator.toml` names.
+    fn current(&self) -> Result<policy::FromConfig> {
+        let mut current = (self.config)()?;
+        current
+            .references
+            .retain(|found| !found.plugin.starts_with(COORDINATOR_PLUGIN));
+        if let Some(coordinator) = &*self.coordinator.lock().unwrap() {
+            current.references.extend(coordinator.iter().cloned());
+        }
+        Ok(current)
+    }
+
+    /// The references the coordinator's `coordinator.toml` names, as a plugin it
+    /// relays here told them (`relay:NAME`'s hello): each a `coordinator-NAME`
+    /// plugin's. Reading one waits for the owner's confirmation as the
+    /// worker's own config does.
+    pub fn set_coordinator_references(&self, references: Vec<ConfigReference>) {
+        let references: Vec<_> = references
+            .into_iter()
+            .filter(|found| found.plugin.starts_with(COORDINATOR_PLUGIN))
+            .collect();
+        let mut known = self.coordinator.lock().unwrap();
+        if known.as_ref() == Some(&references) {
+            return;
+        }
+        *known = Some(references);
+        drop(known);
+        self.changed(&[Changed::Policy]);
+    }
+
     /// `secret_config`: a value plugin `name`'s own table names at a path the
     /// owner confirmed it at.
     pub(crate) fn config_value(
@@ -2194,7 +2246,7 @@ impl Secrets {
         wait: Duration,
         stop: &AtomicBool,
     ) -> Result<SecretValue> {
-        let current = (self.config)()?;
+        let current = self.current()?;
         let named: Vec<_> = current
             .references
             .iter()

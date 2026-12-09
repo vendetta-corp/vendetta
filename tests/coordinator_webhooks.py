@@ -8,7 +8,7 @@ starts nothing: the schedule is placed on B in a project no worker has, so it fa
 The coordinator's hook checks its bearer token (a wrong one is 401 and runs nothing), then
 runs the schedule on B, the worker that holds it, never on A; the run's history entry is B's,
 under the hook's occurrence. A's own webhooks plugin, with a hook for the same schedule, keeps
-working: its run goes to B too. A `{ secret }` reference in a coordinator hook is refused."""
+working: its run goes to B too."""
 import contextlib
 import http.client
 import json
@@ -159,18 +159,6 @@ def main():
         ran_on_b(json.loads(raw)['run'], 'mine-b')
         assert runs(a, 'mine-b') == [], runs(a, 'mine-b')
         print('PASS a worker\'s own hook still runs, on the worker that holds the schedule')
-
-        # A password manager's reference is refused in the coordinator's hooks.
-        refused = temp / 'refused/vendetta'
-        refused.mkdir(parents=True)
-        (refused / 'coordinator.toml').write_text(
-            f'[coordinator]\nlisten = "127.0.0.1:{waiting.free_port()}"\n'
-            '[plugins.webhooks.hooks.x]\nschedule = "s"\nsecret = { secret = "pass://V/I" }\n')
-        checked = subprocess.run([str(BINARY), 'coordinator', 'run'],
-                                 env={**coordinator_env, 'XDG_CONFIG_HOME': str(temp / 'refused')},
-                                 capture_output=True, text=True, timeout=WAIT)
-        assert checked.returncode != 0 and 'not `secret`' in checked.stderr, checked
-        print('PASS a coordinator hook\'s secret comes from env or a command, never a vault reference')
 
 
 if __name__ == '__main__':

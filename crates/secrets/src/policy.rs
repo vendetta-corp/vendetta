@@ -59,42 +59,59 @@ pub(crate) fn parse_config(raw: &str) -> Result<FromConfig> {
             .context("Invalid [secrets] in the config")?,
         None => Policy::default(),
     };
+    let mut config = match table.get("plugins") {
+        Some(toml::Value::Table(plugins)) => plugin_tables(plugins, ""),
+        _ => FromConfig::default(),
+    };
+    config.policy = policy;
+    Ok(config)
+}
+
+/// The `{ secret }` references of the `[plugins.NAME]` tables of a
+/// coordinator's `coordinator.toml`, each plugin named `coordinator-NAME` as
+/// the coordinator's plugins are on a worker it relays them to.
+pub fn coordinator_references(plugins: &toml::Table) -> Vec<ConfigReference> {
+    plugin_tables(plugins, "coordinator-").references
+}
+
+/// What `[plugins]` names of secrets, each plugin named `prefix` + its table.
+fn plugin_tables(plugins: &toml::Table, prefix: &str) -> FromConfig {
     let mut references = Vec::new();
     let mut approvals_off = Vec::new();
     let mut commands = BTreeMap::new();
     let mut commanded = Vec::new();
-    if let Some(toml::Value::Table(plugins)) = table.get("plugins") {
-        for (plugin, value) in plugins {
-            if let Some(toml::Value::Array(argv)) = value.get("command") {
-                commands.insert(
-                    plugin.clone(),
-                    argv.iter()
-                        .map(|arg| arg.as_str().unwrap_or_default().to_owned())
-                        .collect::<Vec<_>>(),
-                );
-            }
-            walk(
-                plugin,
-                value,
-                &mut Vec::new(),
-                &mut references,
-                &mut commanded,
+    for (plugin, value) in plugins {
+        let plugin = &format!("{prefix}{plugin}");
+        if let Some(toml::Value::Array(argv)) = value.get("command") {
+            commands.insert(
+                plugin.clone(),
+                argv.iter()
+                    .map(|arg| arg.as_str().unwrap_or_default().to_owned())
+                    .collect::<Vec<_>>(),
             );
-            if value.get("secret_approvals") == Some(&toml::Value::Boolean(false)) {
-                approvals_off.push(plugin.clone());
-            }
+        }
+        walk(
+            plugin,
+            value,
+            &mut Vec::new(),
+            &mut references,
+            &mut commanded,
+        );
+        if value.get("secret_approvals") == Some(&toml::Value::Boolean(false)) {
+            approvals_off.push(plugin.clone());
         }
     }
+
     for reference in &mut references {
         reference.command = commands.get(&reference.plugin).cloned().unwrap_or_default();
     }
-    Ok(FromConfig {
-        policy,
+    FromConfig {
+        policy: Policy::default(),
         references,
         approvals_off,
         commands,
         commanded,
-    })
+    }
 }
 
 /// Collects each `{ secret = "REF" }` table under `value`, at its path, and

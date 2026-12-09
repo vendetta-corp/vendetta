@@ -140,8 +140,10 @@ auth = "github"
 body = true
 ```
 
-A coordinator's hook reads its secret from an environment variable of the coordinator or
-a command on its host; a password manager reference (`{ secret = … }`) is refused there.
+A coordinator's hook reads its secret from an environment variable of the coordinator, a
+command on its host, or a password manager reference (`{ secret = … }`), which the worker
+the coordinator's plugins are relayed to reads once you confirm it there
+([Coordinator](/running/coordinator/#the-coordinators-config)).
 A worker's own hooks keep working, and a schedule another worker runs goes there too.
 
 To publish the coordinator's hooks on the internet, name `webhooks` in the

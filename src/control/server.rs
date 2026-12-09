@@ -666,6 +666,50 @@ type Writer = Arc<Mutex<UnixStream>>;
 
 /// An oversized reply is an ordinary error; dropping the connection would
 /// make a read the caller can never complete look like a lost mutation.
+/// A coordinator's plugin other than its app and ntfy, relayed for its
+/// `secret_config` calls alone, as `coordinator-NAME` with no role.
+fn serve_coordinator_secrets(
+    writer: Writer,
+    mut reader: BufReader<UnixStream>,
+    name: &str,
+    stop: &AtomicBool,
+) -> Result<()> {
+    while let Some(frame) = vendetta_protocol::read_frame(&mut reader)? {
+        let Frame::Request { id, method, params } = frame else {
+            continue;
+        };
+        let result = match method.as_str() {
+            "hello" => Ok(serde_json::to_value(Welcome {
+                protocol: PROTOCOL,
+                tmux_socket: Default::default(),
+                build: crate::people::sharing::build_info(),
+            })?),
+            vendetta_protocol::secrets::SECRET_CONFIG => {
+                let peer = writer.lock().unwrap().try_clone()?;
+                let who = vendetta_secrets::Who::Plugin {
+                    name: name.to_owned(),
+                    approves: false,
+                    apps: false,
+                };
+                while_connected(&peer, stop, |stop| {
+                    vendetta_secrets::methods::serve(
+                        crate::secrets::worker(),
+                        &method,
+                        params,
+                        Ok(who),
+                        stop,
+                    )
+                })
+            }
+            _ => Err(anyhow::anyhow!(
+                "{method} is not served to the coordinator's {name}"
+            )),
+        };
+        respond(&writer, id, result)?;
+    }
+    Ok(())
+}
+
 fn respond(writer: &Writer, id: u64, result: Result<Value>) -> Result<()> {
     let frame = Frame::response(id, result, "Control response exceeds the frame limit");
     vendetta_protocol::write_frame(&mut *writer.lock().unwrap(), &frame)
@@ -768,6 +812,16 @@ fn serve_connection(
     if method != "hello" {
         return respond(&writer, id, Err(anyhow::anyhow!("hello must come first")));
     }
+    // A coordinator's relay hello also carries the references its
+    // `coordinator.toml` names (docs/protocol.md, "Coordinator").
+    let mut params = params;
+    let references = params
+        .as_object_mut()
+        .filter(|_| coordinator)
+        .and_then(|fields| fields.remove("references"))
+        .map(serde_json::from_value::<Vec<vendetta_protocol::secrets::ConfigReference>>)
+        .transpose()
+        .context("references is a list of config references")?;
     let hello: Hello = serde_json::from_value(params)?;
     if hello.protocol != PROTOCOL {
         return respond(
@@ -791,10 +845,14 @@ fn serve_connection(
     // The coordinator's own plugin, relayed: its connection follows on this
     // channel, hello first, served here as `coordinator-NAME` with its rights.
     if coordinator && let Some(plugin) = hello.plugin.strip_prefix("relay:") {
-        let manifest = crate::worker::relay::relayed(plugin).with_context(|| {
-            format!("The coordinator relays the app, ntfy, and webhooks plugins only, not {plugin}")
-        })?;
+        if let Some(references) = references {
+            crate::secrets::worker().set_coordinator_references(references);
+        }
         let name = crate::worker::relay::name(plugin);
+        // Any other plugin of the coordinator's reads its `{ secret }` values here alone.
+        let Some(manifest) = crate::worker::relay::relayed(plugin) else {
+            return serve_coordinator_secrets(writer, reader, &name, stop);
+        };
         let relayed = Peer {
             pid: std::process::id(),
             relayed: Some((name.clone(), manifest)),
