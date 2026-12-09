@@ -204,6 +204,84 @@ pub struct ProjectSet {
 
 request!(ProjectSet = "project_set" => ProjectRecord);
 
+/// The longest a launch waits for the clone it asked for: the longest a
+/// worker's clone job may run (a new sandbox project's image, clone, and
+/// container: 30 minutes), and a little more.
+pub const CLONE_WAIT: std::time::Duration = std::time::Duration::from_secs(1830);
+
+/// `create_agent` with `arguments`, through `call`: a launch on a place with no
+/// checkout answers the job cloning one there (`job`, `clone`); once that job
+/// is done, the same launch is asked again and starts in the clone. A failed
+/// clone is the launch's error. Each step polls every `poll`, for at most
+/// [`CLONE_WAIT`].
+pub fn create_after_clone(
+    mut call: impl FnMut(&str, serde_json::Value) -> anyhow::Result<serde_json::Value>,
+    arguments: serde_json::Value,
+    poll: std::time::Duration,
+) -> anyhow::Result<serde_json::Value> {
+    use anyhow::Context as _;
+    let answer = call("create_agent", arguments.clone())?;
+    let Some(id) = answer["clone"]
+        .is_object()
+        .then(|| answer["job"]["id"].as_str())
+        .flatten()
+        .map(str::to_owned)
+    else {
+        return Ok(answer);
+    };
+    // Where it clones, as the worker placed it: the project's default place
+    // when the launch named none.
+    let place = answer["place"]
+        .as_str()
+        .or_else(|| arguments["place"].as_str())
+        .unwrap_or(HOST)
+        .to_owned();
+    // This worker's job, else, for another worker's place (`WORKER` or
+    // `WORKER/SANDBOX`), that worker's.
+    let elsewhere = place.split('/').next().filter(|worker| *worker != HOST);
+    let deadline = std::time::Instant::now() + CLONE_WAIT;
+    loop {
+        let job = match job_of(&mut call, &id, None)? {
+            Some(job) => Some(job),
+            None => match elsewhere {
+                Some(at) => job_of(&mut call, &id, Some(at))
+                    .with_context(|| format!("Following its clone on {place}"))?,
+                None => None,
+            },
+        };
+        match job.as_ref().and_then(|job| job["state"].as_str()) {
+            Some("done") => return call("create_agent", arguments),
+            Some("failed") => anyhow::bail!(
+                "Cloning it on {place} failed: {}",
+                job.as_ref()
+                    .and_then(|job| job["error"].as_str())
+                    .unwrap_or("no reason given")
+            ),
+            Some(_) => {}
+            None => anyhow::bail!("Cloning it on {place}: its job {id} is gone"),
+        }
+        anyhow::ensure!(
+            std::time::Instant::now() < deadline,
+            "Cloning it on {place} took longer than {} s",
+            CLONE_WAIT.as_secs()
+        );
+        std::thread::sleep(poll);
+    }
+}
+
+/// Job `id` as `jobs` lists it, on this worker or worker `at`.
+fn job_of(
+    call: &mut impl FnMut(&str, serde_json::Value) -> anyhow::Result<serde_json::Value>,
+    id: &str,
+    at: Option<&str>,
+) -> anyhow::Result<Option<serde_json::Value>> {
+    let jobs = call("jobs", serde_json::json!({"at": at}))?;
+    Ok(jobs["jobs"]
+        .as_array()
+        .and_then(|jobs| jobs.iter().find(|job| job["id"] == id))
+        .cloned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -233,5 +311,71 @@ mod tests {
         assert!(
             serde_json::from_value::<ProjectSet>(json!({"id": "chats", "folder": "/x"})).is_err()
         );
+    }
+
+    /// `create_after_clone` against a worker whose clone job, on `place`,
+    /// reads `states` in turn, then is gone; the launch names `asked`, and
+    /// another worker's jobs are refused when `refused`. The calls it made,
+    /// in order.
+    fn launched(
+        states: &[&str],
+        place: &str,
+        asked: Option<&str>,
+        refused: bool,
+    ) -> (anyhow::Result<serde_json::Value>, Vec<String>) {
+        let mut calls = Vec::new();
+        let mut states = states.iter();
+        let mut cloned = false;
+        let result = create_after_clone(
+            |method, args| {
+                calls.push(format!("{method} {}", args["at"].as_str().unwrap_or("")));
+                Ok(match method {
+                    "create_agent" if cloned => json!({"target": "$1:@2.%3"}),
+                    "create_agent" => {
+                        cloned = true;
+                        json!({"job": {"id": "j1", "state": "running"}, "place": place,
+                            "clone": {"into": "/c"}})
+                    }
+                    "jobs" if refused && !args["at"].is_null() => {
+                        anyhow::bail!("owner_only: jobs is only for the owner")
+                    }
+                    // Another worker's job is listed there only.
+                    _ if place != HOST && args["at"].is_null() => json!({"jobs": []}),
+                    _ => match states.next() {
+                        Some(state) => {
+                            json!({"jobs": [{"id": "j1", "state": state, "error": "no space"}]})
+                        }
+                        None => json!({"jobs": []}),
+                    },
+                })
+            },
+            json!({"project_id": "git:x", "place": asked}),
+            std::time::Duration::ZERO,
+        );
+        (result, calls)
+    }
+
+    #[test]
+    fn a_launch_that_clones_first_starts_once_the_clone_is_done() {
+        let (started, calls) = launched(&["running", "done"], HOST, Some(HOST), false);
+        assert_eq!(started.unwrap()["target"], "$1:@2.%3");
+        assert_eq!(calls, ["create_agent ", "jobs ", "jobs ", "create_agent "]);
+        // On another worker, its jobs are asked there: the place the worker
+        // answers, the project's default one when the launch named none.
+        for asked in [Some("mac"), None] {
+            let (started, calls) = launched(&["done"], "mac", asked, false);
+            assert_eq!(started.unwrap()["target"], "$1:@2.%3");
+            assert_eq!(
+                calls,
+                ["create_agent ", "jobs ", "jobs mac", "create_agent "]
+            );
+        }
+        let (failed, calls) = launched(&["failed"], HOST, None, false);
+        assert!(format!("{:#}", failed.unwrap_err()).contains("no space"));
+        assert_eq!(calls.last().unwrap(), "jobs ");
+        assert!(launched(&[], HOST, None, false).0.is_err());
+        // Another worker's refusal is said, never taken for a job gone.
+        let refused = launched(&["done"], "mac", Some("mac"), true).0.unwrap_err();
+        assert!(format!("{refused:#}").contains("owner_only"), "{refused:#}");
     }
 }

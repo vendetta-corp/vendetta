@@ -816,6 +816,9 @@ fn exchange_within(url: &str, own: Own, wait: Duration) -> Result<Own> {
     answer
 }
 
+/// The config `install.sh` writes where there is none.
+const DEFAULT_CONFIG: &str = include_str!("../../config.example.toml");
+
 /// `vendetta coordinator join URL CODE`.
 pub fn join(
     config: Option<PathBuf>,
@@ -826,9 +829,11 @@ pub fn join(
 ) -> Result<()> {
     endpoint(url)?;
     let path = config_file(config)?;
+    // No config yet: the one install.sh puts there, so joining leaves the
+    // defaults (a terminal to start agents in) as installing does.
     let raw = match std::fs::read_to_string(&path) {
         Ok(raw) => raw,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => DEFAULT_CONFIG.to_owned(),
         Err(error) => return Err(error).with_context(|| format!("Read {}", path.display())),
     };
     let current: toml::Table =
@@ -1173,6 +1178,16 @@ mod tests {
         );
         assert_eq!(without_table(&with_table("", "http://x")), "");
         assert_eq!(without_table(raw), raw);
+    }
+
+    #[test]
+    fn joining_with_no_config_keeps_the_installed_defaults() {
+        // As `join` writes it where there is no config: a terminal to start agents in.
+        let joined = with_table(DEFAULT_CONFIG, "https://c.example");
+        let config =
+            crate::config::Config::parse(&joined, std::path::Path::new("/c/config.toml")).unwrap();
+        assert!(config.plugins.contains_key("terminal-tmux"), "{joined}");
+        assert!(joined.ends_with("[coordinator]\nurl = \"https://c.example\"\n"));
     }
 
     #[test]

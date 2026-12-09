@@ -110,6 +110,7 @@ pub fn ancestor(
     for _ in 0..128 {
         let (parent, name) = tree.get(&pid)?;
         let needs_command_line = Runtime::of(name).is_some()
+            || detect::versioned(name)
             || (detect.services.is_some() && detect.names.iter().any(|own| own == name));
         let command_line = if needs_command_line {
             vendetta_protocol::process::command_line(pid).unwrap_or_default()

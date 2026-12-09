@@ -166,10 +166,37 @@ pub fn runs(detect: &Detect, runtime: Runtime, entry: Entry<'_>) -> bool {
     }
 }
 
+/// Whether `name` is an executable named by its version, as a native installer
+/// keeps each release (Claude's: `~/.local/bin/claude` links to
+/// `versions/2.1.335`): the kernel names the process after that file, so it
+/// goes by the name it was started as, its first argument's file name.
+pub fn versioned(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_digit())
+        && name.contains('.')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+'))
+}
+
+/// The name a process named `name` with NUL-separated `command_line` goes by:
+/// `name`, or for a [`versioned`] executable, the file name it was started as.
+pub fn started_as<'a>(name: &'a str, command_line: &'a [u8]) -> &'a str {
+    if !versioned(name) {
+        return name;
+    }
+    command_line
+        .split(|byte| *byte == 0)
+        .next()
+        .and_then(|program| std::str::from_utf8(program).ok())
+        .and_then(|program| Path::new(program).file_name()?.to_str())
+        .unwrap_or(name)
+}
+
 /// A process named `name` with NUL-separated `command_line` is one of
 /// `detect`'s agents: its own executable, not starting a service, or a
 /// runtime running its script or module.
 pub fn identifies(detect: &Detect, name: &str, command_line: &[u8]) -> bool {
+    let name = started_as(name, command_line);
     if detect.names.iter().any(|own| own == name) {
         return !is_service(detect, command_line);
     }
@@ -262,6 +289,28 @@ mod tests {
             b"python3\0-c\0echo_agent\0"
         ));
         assert!(!identifies(&detect, "bash", b"bash\0echo\0"));
+    }
+
+    #[test]
+    fn a_versioned_executable_goes_by_the_name_it_was_started_as() {
+        let detect = detect();
+        // Claude's native install: `~/.local/bin/claude` -> `versions/2.1.335`.
+        assert!(identifies(
+            &detect,
+            "2.1.335",
+            b"/home/a/.local/bin/echo\0fix\0"
+        ));
+        assert!(identifies(&detect, "1.0.0-beta.2", b"echo\0"));
+        assert!(!identifies(
+            &detect,
+            "2.1.335",
+            b"/home/a/.local/bin/other\0"
+        ));
+        assert!(!identifies(&detect, "2.1.335", b"echo\0serve\0"));
+        // Only a version: any other name is the process's own.
+        assert!(!identifies(&detect, "other", b"echo\0"));
+        assert!(!identifies(&detect, "3d", b"echo\0"));
+        assert!(!versioned("python3") && !versioned("2") && versioned("2.1.335"));
     }
 
     fn command(argv: &[&str]) -> Vec<String> {

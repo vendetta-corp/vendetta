@@ -687,6 +687,9 @@ fn finish(result: Result<Value>) -> Result<()> {
     }
 }
 
+/// How often a launch that clones first asks whether the clone is done.
+const CLONE_POLL: std::time::Duration = std::time::Duration::from_secs(1);
+
 fn run(client: &Client, command: Command) -> Result<Value> {
     // The conversation whose final replies the result lists, for their links.
     let mut replies = None;
@@ -1092,10 +1095,18 @@ fn run(client: &Client, command: Command) -> Result<Value> {
     };
     // A command that changes state is asked once more under its request ID
     // when the connection is lost: the worker runs it at most once.
-    let mut value = if vendetta_protocol::RETRIED.contains(&method) {
-        client.call_once(method, arguments)?
+    let ask = |method: &str, arguments: Value| {
+        if vendetta_protocol::RETRIED.contains(&method) {
+            client.call_once(method, arguments)
+        } else {
+            client.call(method, arguments)
+        }
+    };
+    // A launch on a place with no checkout clones one first, then starts there.
+    let mut value = if method == "create_agent" {
+        vendetta_protocol::rpc::projects::create_after_clone(ask, arguments, CLONE_POLL)?
     } else {
-        client.call(method, arguments)?
+        ask(method, arguments)?
     };
     without_handles(&mut value);
     with_links(&mut value, replies.as_deref());
