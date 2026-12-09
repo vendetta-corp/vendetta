@@ -44,6 +44,8 @@ const SOCKETS_FILE: &str = "proxy-sockets.json";
 pub const CLAUDE_SOCKET: &str = "claude.sock";
 /// The Codex login's, beside it on every target that takes Claude's (#298).
 pub const CODEX_SOCKET: &str = "codex.sock";
+/// The Antigravity login's, beside them (#299).
+pub const AGY_SOCKET: &str = "agy.sock";
 pub const GITCONFIG: &str = "gitconfig";
 pub const CLAUDE_PLUGIN: &str = "claude-proxy";
 pub const GIT_PLUGIN: &str = "git-proxy";
@@ -182,13 +184,17 @@ pub fn launch_environment(provider: &str) -> Vec<String> {
     {
         environment.extend(claude_login_environment(provider, &dir.join(CLAUDE_SOCKET)));
     }
-    // Codex's login comes from where Claude's does (#298), through the
-    // worker's loopback bridge.
-    if provider == "codex"
+    // Codex's and agy's logins come from where Claude's does (#298, #299),
+    // through the worker's loopback bridge.
+    if matches!(provider, "codex" | "agy")
         && host_login() == crate::claude_proxy::Login::Coordinator
-        && let Some(bridge) = crate::worker::codex_bridge::ensure()
+        && let Some(bridge) = crate::worker::login_bridge::ensure()
     {
-        environment.extend(codex_login_environment(&bridge));
+        if provider == "codex" {
+            environment.extend(codex_login_environment(&bridge));
+        } else if crate::worker::login_bridge::place_agy(&bridge.agy_key) {
+            environment.extend(agy_login_environment(&bridge));
+        }
     }
     if git() {
         environment.extend([
@@ -210,7 +216,7 @@ pub fn launch_arguments(provider: &str) -> Vec<String> {
     }
     if provider == "codex"
         && host_login() == crate::claude_proxy::Login::Coordinator
-        && let Some(bridge) = crate::worker::codex_bridge::ensure()
+        && let Some(bridge) = crate::worker::login_bridge::ensure()
     {
         return codex_login_arguments(&bridge);
     }
@@ -266,9 +272,9 @@ const CODEX_CHATGPT_PATH: &str = "/backend-api/";
 /// The variables that give Codex the login behind `bridge`: its key as a
 /// personal access token, which only the bridge takes, and where Codex
 /// checks it. Neither is a credential of the owner's.
-pub fn codex_login_environment(bridge: &crate::worker::codex_bridge::Bridge) -> Vec<String> {
+pub fn codex_login_environment(bridge: &crate::worker::login_bridge::Bridge) -> Vec<String> {
     vec![
-        format!("CODEX_ACCESS_TOKEN={}", bridge.key),
+        format!("CODEX_ACCESS_TOKEN={}", bridge.codex_key),
         format!(
             "CODEX_AUTHAPI_BASE_URL={}{}",
             bridge.origin(),
@@ -279,13 +285,29 @@ pub fn codex_login_environment(bridge: &crate::worker::codex_bridge::Bridge) -> 
 
 /// Codex's base URLs on `bridge`, which it reads only from its config:
 /// `-c` overrides at launch, never kept in its own config.
-pub fn codex_login_arguments(bridge: &crate::worker::codex_bridge::Bridge) -> Vec<String> {
+pub fn codex_login_arguments(bridge: &crate::worker::login_bridge::Bridge) -> Vec<String> {
     let origin = bridge.origin();
     vec![
         "-c".into(),
         format!("openai_base_url=\"{origin}{}\"", CODEX_OPENAI_PATH),
         "-c".into(),
         format!("chatgpt_base_url=\"{origin}{}\"", CODEX_CHATGPT_PATH),
+    ]
+}
+
+/// Where agy's user info goes under the bridge's origin, as the Claude
+/// proxy's Antigravity side serves it (`plugins/claude-proxy/src/agy`).
+const AGY_USERINFO_PATH: &str = "/userinfo";
+
+/// The variables that send agy to the login behind `bridge`: Cloud Code and
+/// its user info there, and its login read from its token file, which holds
+/// the bridge's key (`login_bridge::place_agy`), not the keyring.
+pub fn agy_login_environment(bridge: &crate::worker::login_bridge::Bridge) -> Vec<String> {
+    let origin = bridge.origin();
+    vec![
+        format!("CLOUD_CODE_URL={origin}"),
+        format!("USER_INFO_OVERRIDE_URL={origin}{AGY_USERINFO_PATH}"),
+        "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1".into(),
     ]
 }
 
@@ -476,16 +498,28 @@ pub fn watch() {
                         target.claude && target.login == crate::claude_proxy::Login::Coordinator
                     })
                     .flat_map(|target| {
-                        // The Codex login goes where the Claude login goes (#298).
-                        [CLAUDE_SOCKET, CODEX_SOCKET].map(|socket| {
+                        // Codex's and agy's logins go where Claude's goes, to
+                        // the targets that get them (#298, #299, #341).
+                        [
+                            (CLAUDE_SOCKET, true),
+                            (CODEX_SOCKET, target.codex),
+                            (AGY_SOCKET, target.agy),
+                        ]
+                        .into_iter()
+                        .filter(|(_, gets)| *gets)
+                        .map(|(socket, _)| {
                             let path = target.dir.join(socket);
                             ((target.id.clone(), socket.to_owned()), path)
                         })
+                        .collect::<Vec<_>>()
                     })
                     .take(MAX_SOCKETS)
                     .collect();
                 if wanted.keys().any(|(target, _)| target == HOST) {
-                    crate::worker::codex_bridge::ensure();
+                    crate::worker::login_bridge::ensure();
+                } else {
+                    // agy run by hand here signs in on its own again.
+                    crate::worker::login_bridge::clear_agy();
                 }
                 *CLAUDE_SOCKETS.lock().unwrap() = Some(wanted);
                 sync();
@@ -675,10 +709,10 @@ fn accept(target: &str, socket: &str, listener: &UnixListener, stop: &AtomicBool
             Some(_) => None,
         };
         if let Some(why) = why {
-            let login = if socket == CODEX_SOCKET {
-                "Codex"
-            } else {
-                "Claude"
+            let login = match socket {
+                CODEX_SOCKET => "Codex",
+                AGY_SOCKET => "Antigravity",
+                _ => "Claude",
             };
             let _ = thread::Builder::new()
                 .name("login refusal".into())
