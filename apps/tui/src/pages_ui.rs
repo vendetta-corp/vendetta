@@ -632,6 +632,8 @@ pub(crate) struct Screen {
     changed: HashMap<String, (Option<String>, Instant)>,
     /// A request waiting for the owner to confirm Always.
     always: Option<String>,
+    /// An ask being answered: its request, and what was typed, shown masked.
+    typing_answer: Option<(String, zeroize::Zeroizing<String>)>,
     chat_items: Vec<ChatItem>,
     /// The pages opened from others, each as it was left, for Esc.
     back: Vec<(Shown, Option<View>)>,
@@ -735,6 +737,7 @@ impl Screen {
             vault_menu: None,
             changed: HashMap::new(),
             always: None,
+            typing_answer: None,
             chat_items: Vec::new(),
             back: Vec::new(),
             composer: None,
@@ -1323,6 +1326,13 @@ impl Screen {
             self.vault_menu = None;
         }
         if self
+            .typing_answer
+            .as_ref()
+            .is_some_and(|(id, _)| !listed.contains(id.as_str()))
+        {
+            self.typing_answer = None;
+        }
+        if self
             .always
             .as_ref()
             .is_some_and(|id| !listed.contains(id.as_str()))
@@ -1399,7 +1409,59 @@ impl Screen {
             self.always = Some(id.to_owned());
             return;
         }
+        if choice == crate::secrets_ui::Choice::Answer {
+            self.typing_answer = Some((id.to_owned(), zeroize::Zeroizing::new(String::new())));
+            return;
+        }
         self.send_decision(request, choice);
+    }
+
+    /// A key in an ask's masked field: typing, Backspace, Ctrl+U, Enter to
+    /// send what was typed, Esc to leave it unanswered.
+    fn answer_key(&mut self, key: KeyEvent) {
+        let Some((id, typed)) = &mut self.typing_answer else {
+            return;
+        };
+        match key.code {
+            KeyCode::Esc => self.typing_answer = None,
+            KeyCode::Enter if !typed.is_empty() => {
+                let id = id.clone();
+                let value =
+                    vendetta_protocol::secrets::SecretValue::new(std::mem::take(&mut **typed));
+                self.typing_answer = None;
+                let Some(request) = self.secrets.iter().find(|r| r.id == id).cloned() else {
+                    return;
+                };
+                if self.deciding.is_some() {
+                    self.status =
+                        Some(("Another answer is on its way; type it again.".into(), true));
+                    return;
+                }
+                let worker = self.worker.clone();
+                let receiver = crate::background(move || {
+                    let call = |method: &str, params: Value| worker.call(method, params);
+                    let result = crate::secrets_ui::decide_with(
+                        &call,
+                        &request,
+                        crate::secrets_ui::Choice::Answer,
+                        None,
+                        Some(value),
+                    );
+                    (id, result)
+                });
+                self.deciding = Some(receiver);
+            }
+            KeyCode::Backspace => {
+                typed.pop();
+            }
+            KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => typed.clear(),
+            KeyCode::Char(ch) if crate::keys::plain(&key) => {
+                if typed.len() + ch.len_utf8() <= vendetta_protocol::secrets::MAX_VALUE {
+                    typed.push(ch);
+                }
+            }
+            _ => {}
+        }
     }
 
     /// Sends the owner's answer to `request`, a save's to the vault picked
@@ -1480,6 +1542,14 @@ impl Screen {
     }
 
     pub(crate) fn paste(&mut self, pasted: &str) {
+        if let Some((_, typed)) = &mut self.typing_answer {
+            // A pasted code: its first line, as typed.
+            let line = pasted.lines().next().unwrap_or_default();
+            if typed.len() + line.len() <= vendetta_protocol::secrets::MAX_VALUE {
+                typed.push_str(line);
+            }
+            return;
+        }
         if let Some(prompt) = self.prompt.as_mut().filter(|p| p.sending.is_none()) {
             prompt.text.push_str(&dialog::pasted_line(pasted));
         } else if let Some(forward) = &mut self.forward {
@@ -1506,6 +1576,10 @@ impl Screen {
         }
         if self.vault_menu.is_some() {
             self.vault_key(key, keys);
+            return Outcome::Stay;
+        }
+        if self.typing_answer.is_some() {
+            self.answer_key(key);
             return Outcome::Stay;
         }
         if self.asking.is_some() {
@@ -2968,6 +3042,7 @@ impl Screen {
             || self.picker.is_some()
             || self.confirm.is_some()
             || self.vault_menu.is_some()
+            || self.typing_answer.is_some()
             || self.asking.is_some()
             || self.always.is_some()
             || self.composer.is_some()
@@ -3139,6 +3214,11 @@ impl Screen {
         }
         if let Some((_, menu)) = &self.vault_menu {
             menu.draw(frame, keys);
+        }
+        if let Some((id, typed)) = &self.typing_answer
+            && let Some(request) = self.secrets.iter().find(|r| r.id == *id)
+        {
+            draw_answer(frame, keys, request, typed.chars().count());
         }
         if let Some(request) = self
             .always
@@ -4432,3 +4512,60 @@ mod forward;
 mod links;
 #[cfg(test)]
 mod tests;
+
+/// An ask's masked field: who asks for what, then a dot per character typed.
+fn draw_answer(frame: &mut Frame, keys: &Keys, request: &SecretRequest, typed: usize) {
+    use ratatui::widgets::Paragraph;
+    let label = request.ask.as_ref().map_or("", |ask| ask.label.as_str());
+    let who = match &request.requester {
+        vendetta_protocol::secrets::Actor::Agent(agent) => agent
+            .title
+            .as_deref()
+            .map_or("An agent".to_owned(), |title| {
+                format!("Agent “{}”", dialog::one_line(title))
+            }),
+        _ => "An agent".to_owned(),
+    };
+    let screen = frame.area();
+    let width = dialog::width_for(screen.width, 64);
+    let inner_width = usize::from(width.saturating_sub(4));
+    let mut lines: Vec<Line> = crate::plugin_page::wrap(
+        &format!(
+            "{who} asks you for this. It goes to the agent's command alone; the agent never sees it."
+        ),
+        inner_width,
+    )
+    .into_iter()
+    .map(|line| Line::styled(line, Style::default().fg(dialog::FG)))
+    .collect();
+    if let Some(origin) = request.ask.as_ref().and_then(|ask| ask.origin.as_deref()) {
+        lines.push(Line::styled(
+            format!("Typed into {}", dialog::one_line(origin)),
+            Style::default().fg(dialog::MUTED),
+        ));
+    }
+    lines.push(Line::default());
+    let dots = "•".repeat(typed.min(inner_width.saturating_sub(3)));
+    lines.push(
+        Line::from(vec![
+            Span::styled("▌", Style::default().fg(dialog::BLUE)),
+            Span::styled(dots, Style::default().fg(dialog::FG)),
+            Span::styled("█", Style::default().fg(dialog::BLUE)),
+        ])
+        .style(Style::default().bg(dialog::SURFACE)),
+    );
+    let height = (lines.len() as u16 + 4).min(screen.height);
+    let title = format!(
+        "“{}”",
+        dialog::head(&dialog::one_line(label), inner_width.saturating_sub(2))
+    );
+    let inner = dialog::modal(frame, &title, width, height);
+    let areas = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).split(inner);
+    frame.render_widget(Paragraph::new(lines), areas[0]);
+    let hints = [
+        (keys.label(Action::Confirm), "send"),
+        ("Ctrl+U".to_owned(), "clear"),
+        (keys.label(Action::Cancel), "cancel"),
+    ];
+    frame.render_widget(Paragraph::new(dialog::hints(&hints)), areas[1]);
+}

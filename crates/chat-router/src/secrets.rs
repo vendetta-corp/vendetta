@@ -428,6 +428,18 @@ impl Router {
             Some(_) => None,
             None => None,
         };
+        // An ask is answered with what the owner typed, which only its choice carries.
+        let value = match (&update.secret_value, request.access) {
+            (Some(_), _) if !allow || request.access != Access::Ask => {
+                self.callback_refusal(update, "Only an ask takes a value. Nothing was decided.");
+                return Ok(());
+            }
+            (None, Access::Ask) if allow => {
+                self.callback_refusal(update, "Type the value first. Nothing was sent.");
+                return Ok(());
+            }
+            (value, _) => value.clone(),
+        };
         // Forgotten before the answer goes out: it is never replayed.
         self.state
             .secret_cards
@@ -440,6 +452,7 @@ impl Router {
             scope,
             minutes: (scope == Some(Scope::Project)).then_some(minutes),
             vault: picked.as_ref().map(|vault| vault.id.clone()),
+            value,
         };
         self.active()?;
         let answer = self
@@ -465,7 +478,7 @@ impl Router {
         };
         self.settle_secret(&card, decision.clone());
         let mut said = StyledText::default();
-        outcome(&decision, &mut said);
+        outcome(&decision, request.access, &mut said);
         match answer {
             Ok(_) => self.callback_notice(update, &said.text),
             Err(_) if expired => {
@@ -644,8 +657,25 @@ fn card_text(
             text.push_code(&shown(value, MAX_NAME));
         }
     };
-    match &request.save {
-        Some(save) => {
+    match (&request.ask, &request.confirm, &request.save) {
+        (Some(ask), _, _) => {
+            text.push(" asks you for a value: ");
+            text.push_code(&shown(&ask.label, MAX_NAME));
+            if let Some(origin) = &ask.origin {
+                text.push("\nTo type into ");
+                text.push_code(&shown(origin, MAX_NAME));
+            }
+        }
+        (_, Some(confirm), _) => {
+            text.push(" asks you to confirm config's secrets");
+            for change in &confirm.changes {
+                text.push("\n");
+                text.push(&shown(&change.title, MAX_NAME));
+                text.push(": ");
+                text.push(&shown(&change.detail, MAX_WORDS));
+            }
+        }
+        (_, _, Some(save)) => {
             text.push(" asks to save a secret\n");
             parts(
                 &mut text,
@@ -657,7 +687,7 @@ fn card_text(
                 ],
             );
         }
-        None => {
+        (None, None, None) => {
             text.push(" asks for a secret");
             for item in &request.items {
                 text.push("\n");
@@ -694,7 +724,7 @@ fn card_text(
     }
     text.push("\n");
     match decision {
-        Some(decision) => outcome(decision, &mut text),
+        Some(decision) => outcome(decision, request.access, &mut text),
         None => {
             let left = request
                 .expires_ms
@@ -711,8 +741,10 @@ fn card_text(
 }
 
 /// How a card's request ended, as one sentence.
-fn outcome(decision: &wire::SecretDecision, text: &mut StyledText) {
+fn outcome(decision: &wire::SecretDecision, access: Access, text: &mut StyledText) {
     let allowed = match decision.state {
+        wire::SecretState::Allowed if access == Access::Ask => "Sent",
+        wire::SecretState::Allowed if access == Access::Confirm => "Confirmed",
         wire::SecretState::Allowed => match decision.scope {
             Some(wire::SecretScope::Session) => "Allowed for this session",
             Some(wire::SecretScope::Once) => "Allowed once",
@@ -748,6 +780,8 @@ fn wire_card(
         access: match request.access {
             Access::Read => wire::SecretAccess::Read,
             Access::Save => wire::SecretAccess::Save,
+            Access::Ask => wire::SecretAccess::Ask,
+            Access::Confirm => wire::SecretAccess::Confirm,
         },
         requester: wire::SecretRequester {
             name: name(&agent.title).unwrap_or_default(),
@@ -785,6 +819,20 @@ fn wire_card(
                 })
                 .collect(),
         }),
+        ask: request.ask.as_ref().map(|ask| wire::SecretAsk {
+            label: shown(&ask.label, MAX_NAME),
+            origin: ask.origin.as_deref().map(|origin| shown(origin, MAX_NAME)),
+        }),
+        confirm: request.confirm.as_ref().map(|confirm| wire::SecretConfirm {
+            changes: confirm
+                .changes
+                .iter()
+                .map(|change| wire::SecretChange {
+                    title: shown(&change.title, MAX_NAME),
+                    detail: shown(&change.detail, MAX_WORDS),
+                })
+                .collect(),
+        }),
         reason: request
             .reason
             .as_deref()
@@ -802,7 +850,11 @@ fn wire_card(
             .iter()
             .map(|scope| wire::SecretChoice {
                 scope: wire_scope(*scope),
-                label: scope_label(*scope, minutes),
+                label: match request.access {
+                    Access::Ask => "Send".to_owned(),
+                    Access::Confirm => "Confirm".to_owned(),
+                    _ => scope_label(*scope, minutes),
+                },
                 data: format!("k:{token}:{}", scope_name(*scope)),
             })
             .collect(),

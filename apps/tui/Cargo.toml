@@ -37,6 +37,7 @@ vendetta-kit = { path = "../../crates/kit" }
 vendetta-protocol = { path = "../../crates/protocol" }
 vendetta-schedule = { path = "../../crates/schedule" }
 vendetta-ui-common = { path = "../../crates/ui-common" }
+zeroize = "1"
 zune-jpeg.workspace = true
 
 [dev-dependencies]

@@ -1,11 +1,14 @@
 //! Secrets in the chooser (docs/dev/plans/secrets.md): an agent's open
 //! request shows on its overview card, whose number keys answer it with
 //! `secret_decide` from the owner's terminal. The request's reason and
-//! command are the agent's words, shown as text; no value reaches the chooser.
+//! command are the agent's words, shown as text; no stored value reaches the
+//! chooser. An ask's answer is typed here, masked, and goes to `secret_decide`
+//! alone.
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use vendetta_protocol::secrets::{
-    Access, Actor, DEFAULT_PROJECT_MINUTES, DecideArgs, Scope, SecretRequest, VaultName,
+    Access, Actor, DEFAULT_PROJECT_MINUTES, DecideArgs, Scope, SecretRequest, SecretValue,
+    VaultName,
 };
 
 /// The open requests `secret_requests` lists, oldest first.
@@ -19,6 +22,8 @@ pub(crate) fn parse(reply: &Value) -> Result<Vec<SecretRequest>, String> {
 pub(crate) enum Choice {
     Allow(Scope),
     Deny,
+    /// An ask's: type the value, masked, then send it.
+    Answer,
     /// A save's other vaults, to pick one before allowing.
     Vault,
 }
@@ -27,6 +32,9 @@ pub(crate) enum Choice {
 /// 1 its default scope, 2 Deny, then its other scopes with Always last (it
 /// asks first), then, for a save with a choice, the vault.
 pub(crate) fn choices(request: &SecretRequest) -> Vec<Choice> {
+    if request.access == Access::Ask {
+        return vec![Choice::Answer, Choice::Deny];
+    }
     let mut scopes = request.scopes.iter().copied();
     let mut choices: Vec<Choice> = scopes.next().map(Choice::Allow).into_iter().collect();
     choices.push(Choice::Deny);
@@ -75,8 +83,17 @@ fn hours(minutes: u32) -> String {
     }
 }
 
+/// A choice's words on `request`'s card.
+pub(crate) fn label_on(request: &SecretRequest, choice: Choice) -> String {
+    match (request.access, choice) {
+        (Access::Confirm, Choice::Allow(_)) => "Confirm".into(),
+        _ => label(choice),
+    }
+}
+
 pub(crate) fn label(choice: Choice) -> String {
     match choice {
+        Choice::Answer => "Type it…".into(),
         Choice::Allow(Scope::Session) => "This session".into(),
         Choice::Allow(Scope::Once) => "Once".into(),
         Choice::Allow(Scope::Project) => format!("Project, {}", hours(DEFAULT_PROJECT_MINUTES)),
@@ -104,6 +121,12 @@ fn save_vault<'a>(request: &'a SecretRequest, picked: Option<&String>) -> Option
 
 /// What a request asks for, in a few words: the items' titles, or the save.
 fn what(request: &SecretRequest, picked: Option<&String>) -> String {
+    if let Some(ask) = &request.ask {
+        return format!("“{}”", ask.label);
+    }
+    if request.access == Access::Confirm {
+        return "config's secrets".into();
+    }
     match (&request.access, &request.save) {
         (Access::Save, Some(save)) => format!(
             "saving {} to {}",
@@ -133,6 +156,8 @@ pub(crate) struct Ask {
     /// The agent's words.
     pub reason: Option<String>,
     pub command: Option<String>,
+    /// A confirmation's changes, one line each.
+    pub details: Vec<String>,
     pub answers: Vec<String>,
     /// The agent's other open requests, answered after this one.
     pub more: usize,
@@ -176,6 +201,20 @@ fn ask(request: &SecretRequest, picked: Option<&String>) -> Ask {
     // Short lines, since a lane's card is narrow: what, then its fields and
     // where.
     let (headline, place) = match &request.save {
+        _ if request.access == Access::Ask => (
+            format!(
+                "Asks you for “{}”",
+                request.ask.as_ref().map_or("", |ask| ask.label.as_str())
+            ),
+            match request.ask.as_ref().and_then(|ask| ask.origin.as_deref()) {
+                Some(origin) => format!("you type it · into {origin}"),
+                None => "you type it · its command alone gets it".to_owned(),
+            },
+        ),
+        _ if request.access == Access::Confirm => (
+            "Asks you to confirm config's secrets".to_owned(),
+            "config.toml · what it lets agents and plugins read".to_owned(),
+        ),
         Some(save) if request.access == Access::Save => (
             format!("Asks to save {}", save.title),
             format!(
@@ -215,7 +254,16 @@ fn ask(request: &SecretRequest, picked: Option<&String>) -> Ask {
             .command
             .clone()
             .filter(|command| !command.is_empty()),
-        answers: choices(request).into_iter().map(label).collect(),
+        details: request
+            .confirm
+            .iter()
+            .flat_map(|confirm| &confirm.changes)
+            .map(|change| format!("{}: {}", change.title, change.detail))
+            .collect(),
+        answers: choices(request)
+            .into_iter()
+            .map(|choice| label_on(request, choice))
+            .collect(),
         more: 0,
     }
 }
@@ -238,9 +286,22 @@ pub(crate) fn decide(
     choice: Choice,
     picked: Option<&String>,
 ) -> Result<String, String> {
+    decide_with(call, request, choice, picked, None)
+}
+
+/// As [`decide`], an ask's with what the owner typed.
+pub(crate) fn decide_with(
+    call: &dyn Fn(&str, Value) -> Result<Value, String>,
+    request: &SecretRequest,
+    choice: Choice,
+    picked: Option<&String>,
+    value: Option<SecretValue>,
+) -> Result<String, String> {
     let what = what(request, picked);
     let (allow, scope) = match choice {
         Choice::Allow(scope) => (true, Some(scope)),
+        Choice::Answer if value.is_some() => (true, None),
+        Choice::Answer => return Err("Type the value first.".into()),
         Choice::Deny => (false, None),
         Choice::Vault => return Err("Pick the vault first.".into()),
     };
@@ -254,9 +315,16 @@ pub(crate) fn decide(
         scope,
         minutes: (scope == Some(Scope::Project)).then_some(DEFAULT_PROJECT_MINUTES),
         vault,
+        value,
     };
     let params = serde_json::to_value(&args).unwrap_or_else(|_| json!({}));
+    drop(args);
     call("secret_decide", params).map_err(|error| refused(&error))?;
+    match (request.access, allow) {
+        (Access::Ask, true) => return Ok(format!("Sent {what}.")),
+        (Access::Confirm, true) => return Ok("Confirmed config's secrets.".into()),
+        _ => {}
+    }
     let project = match &request.requester {
         Actor::Agent(agent) => agent.project.clone().unwrap_or_default(),
         _ => String::new(),

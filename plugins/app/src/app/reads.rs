@@ -288,6 +288,12 @@ fn secret_notice(card: &wire::SecretCard) -> String {
     } else {
         format!("Agent “{}”", card.requester.name)
     };
+    if let Some(ask) = &card.ask {
+        return format!("{who} asks you for “{}”", ask.label);
+    }
+    if card.confirm.is_some() {
+        return format!("{who} asks you to confirm config's secrets");
+    }
     match &card.save {
         Some(save) => format!("{who} asks to save {}", save.title),
         None => {

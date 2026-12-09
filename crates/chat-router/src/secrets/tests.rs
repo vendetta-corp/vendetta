@@ -109,3 +109,67 @@ fn the_headline_quotes_the_agents_title_as_its_own_words() {
             .starts_with("An agent (claude, vendetta) asks")
     );
 }
+
+#[test]
+fn an_ask_and_a_confirmation_say_what_the_owner_types_or_confirms() {
+    let mut ask = request("r4", "Release", "sign in", "gh auth login");
+    ask.access = Access::Ask;
+    ask.items.clear();
+    ask.scopes = vec![Scope::Once];
+    ask.ask = Some(contract::AskTarget {
+        label: "GitHub\u{202E} 2FA code".into(),
+        origin: Some("https://github.com".into()),
+    });
+    let text = card_text(&ask, None, 0);
+    assert!(
+        text.text.starts_with(
+            "Agent “Release” (claude, vendetta) asks you for a value: GitHub 2FA code\n\
+             To type into https://github.com\n"
+        ),
+        "{}",
+        text.text
+    );
+    assert!(coded(&text).contains(&"GitHub 2FA code".to_owned()));
+    let card = wire_card(&ask, "t", 480, None).unwrap();
+    assert_eq!(card.access, wire::SecretAccess::Ask);
+    assert_eq!(card.ask.as_ref().unwrap().label, "GitHub 2FA code");
+    let labels: Vec<_> = card.choices.iter().map(|c| c.label.as_str()).collect();
+    assert_eq!(labels, ["Send"]);
+    let sent = wire::SecretDecision {
+        state: wire::SecretState::Allowed,
+        scope: Some(wire::SecretScope::Once),
+        vault: None,
+    };
+    assert!(card_text(&ask, Some(&sent), 0).text.ends_with("\nSent."));
+
+    let mut confirm = request("r5", "Release", "", "");
+    confirm.access = Access::Confirm;
+    confirm.items.clear();
+    confirm.scopes = vec![Scope::Once];
+    confirm.confirm = Some(contract::ConfirmTarget {
+        hash: "h".into(),
+        changes: vec![contract::ConfigChange {
+            title: "pass://Builds".into(),
+            detail: "Agents see this vault".into(),
+        }],
+    });
+    let text = card_text(&confirm, None, 0);
+    assert!(
+        text.text.contains(
+            "asks you to confirm config's secrets\npass://Builds: Agents see this vault\n"
+        ),
+        "{}",
+        text.text
+    );
+    let card = wire_card(&confirm, "t", 480, None).unwrap();
+    assert_eq!(
+        card.confirm.unwrap().changes[0].detail,
+        "Agents see this vault"
+    );
+    assert_eq!(card.choices[0].label, "Confirm");
+    assert!(
+        card_text(&confirm, Some(&sent), 0)
+            .text
+            .ends_with("\nConfirmed.")
+    );
+}

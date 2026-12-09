@@ -34,7 +34,7 @@ fn app_press(hub: &crate::app::Hub, topic: &str, label: &str) -> bool {
     let Some((message, data)) = target else {
         return false;
     };
-    hub.press(7, Some(topic.into()), &message, &data, None)
+    hub.press(7, Some(topic.into()), &message, &data, None, None)
         .unwrap();
     true
 }
@@ -3894,12 +3894,15 @@ fn app_secret_saves_go_to_the_vault_the_presser_saw() {
     let id = card["id"].as_str().unwrap();
     let once = card["secret"]["choices"][1]["data"].as_str().unwrap();
     // A save's choice names the vault, one the card offers.
-    assert!(hub.press(7, Some(topic.clone()), id, once, None).is_err());
     assert!(
-        hub.press(7, Some(topic.clone()), id, once, Some("v9"))
+        hub.press(7, Some(topic.clone()), id, once, None, None)
             .is_err()
     );
-    hub.press(7, Some(topic.clone()), id, once, Some("v2"))
+    assert!(
+        hub.press(7, Some(topic.clone()), id, once, Some("v9"), None)
+            .is_err()
+    );
+    hub.press(7, Some(topic.clone()), id, once, Some("v2"), None)
         .unwrap();
     router.tick().unwrap();
     assert_eq!(
@@ -3911,6 +3914,116 @@ fn app_secret_saves_go_to_the_vault_the_presser_saw() {
         settled["secret"]["decision"],
         json!({"state": "allowed", "scope": "once", "vault": "Work"})
     );
+}
+
+#[test]
+fn app_secret_asks_take_the_typed_value_with_their_choice_alone() {
+    let (directory, harness, hub, mut router) = app_fixture("running");
+    router.configure_secret_approvals(true);
+    let inbox = Arc::new(vendetta_chat_router::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    let (sender, receiver) = std::sync::mpsc::sync_channel(8);
+    hub.lock().push = vec![sender];
+    router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    let mut ask = secret_request("r6", false);
+    ask["access"] = json!("ask");
+    ask["items"] = json!([]);
+    ask["scopes"] = json!(["once"]);
+    ask["ask"] = json!({"label": "GitHub 2FA code"});
+    let mut confirm = secret_request("r7", false);
+    confirm["access"] = json!("confirm");
+    confirm["items"] = json!([]);
+    confirm["scopes"] = json!(["once"]);
+    confirm["confirm"] = json!({"hash": "h", "changes": [
+        {"title": "pass://Builds", "detail": "Agents see this vault"}]});
+    harness.lock().secret_requests = vec![ask, confirm];
+    inbox.push(secrets_changed());
+    router.tick().unwrap();
+    let cards = secret_cards(&hub);
+    assert_eq!(cards.len(), 2);
+    let card = &cards[0];
+    assert_eq!(card["secret"]["access"], "ask");
+    assert_eq!(card["secret"]["ask"], json!({"label": "GitHub 2FA code"}));
+    let labels: Vec<&str> = card["buttons"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|row| row.as_array().unwrap())
+        .map(|button| button["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(labels, ["Send", "Deny"]);
+    assert_eq!(
+        cards[1]["secret"]["confirm"]["changes"][0]["title"],
+        "pass://Builds"
+    );
+    assert_eq!(cards[1]["secret"]["choices"][0]["label"], "Confirm");
+    let pushes: Vec<crate::apns::Notice> = receiver.try_iter().collect();
+    assert_eq!(
+        pushes[0].body,
+        "Agent “Release” asks you for “GitHub 2FA code”"
+    );
+    assert_eq!(
+        pushes[1].body,
+        "Agent “Release” asks you to confirm config's secrets"
+    );
+    let id = card["id"].as_str().unwrap();
+    let send = card["secret"]["choices"][0]["data"].as_str().unwrap();
+    let deny = card["secret"]["deny"].as_str().unwrap();
+    let typed = || {
+        Some(vendetta_chat_router::app_wire::SecretText(
+            "fixture-code-4821".into(),
+        ))
+    };
+    // Send takes what was typed; nothing else does.
+    assert!(
+        hub.press(7, Some(topic.clone()), id, send, None, None)
+            .is_err()
+    );
+    assert!(
+        hub.press(7, Some(topic.clone()), id, deny, None, typed())
+            .is_err()
+    );
+    hub.press(7, Some(topic.clone()), id, send, None, typed())
+        .unwrap();
+    router.tick().unwrap();
+    assert_eq!(
+        harness.lock().secret_decisions,
+        [json!({"request": "r6", "allow": true, "scope": "once", "value": "fixture-code-4821"})]
+    );
+    let settled = &secret_cards(&hub)[0];
+    assert_eq!(
+        settled["secret"]["decision"],
+        json!({"state": "allowed", "scope": "once"})
+    );
+    assert!(settled["text"].as_str().unwrap().ends_with("\nSent."));
+    // The value is in no message and nothing the plugin or router keeps.
+    assert!(
+        !serde_json::to_string(&app_messages(&hub))
+            .unwrap()
+            .contains("fixture-code")
+    );
+    for entry in walk(directory.path()) {
+        let bytes = std::fs::read(&entry).unwrap_or_default();
+        assert!(
+            !String::from_utf8_lossy(&bytes).contains("fixture-code"),
+            "{}",
+            entry.display()
+        );
+    }
+}
+
+fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            files.extend(walk(&path));
+        } else {
+            files.push(path);
+        }
+    }
+    files
 }
 
 #[test]

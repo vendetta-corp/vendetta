@@ -232,6 +232,7 @@ pub(super) fn handle(
                     message,
                     data,
                     press.vault.as_deref(),
+                    press.value,
                 )?;
                 if let Some(request) = &request {
                     shared

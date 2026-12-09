@@ -756,7 +756,8 @@ impl Hub {
     }
 
     /// Queue an authenticated button press on an exact agent message. A
-    /// secret request's save names the vault the owner saw picked.
+    /// secret request's save names the vault the owner saw picked; an ask's
+    /// choice carries what the owner typed, which goes nowhere but the press.
     pub(crate) fn press(
         &self,
         connection: u64,
@@ -764,6 +765,7 @@ impl Hub {
         message: &str,
         data: &str,
         vault: Option<&str>,
+        value: Option<wire::SecretText>,
     ) -> Result<()> {
         let mut state = self.lock();
         let destination = state
@@ -825,8 +827,25 @@ impl Hub {
             None => data.to_owned(),
         };
         let data = data.as_str();
+        let asks = target.secret.as_ref().is_some_and(|secret| {
+            secret.ask.is_some() && secret.choices.iter().any(|choice| choice.data == data)
+        });
+        let value = match value {
+            Some(_) if !asks => anyhow::bail!("Only an ask's choice takes a value"),
+            Some(value) => {
+                ensure!(!value.0.is_empty(), "Type the value first");
+                ensure!(
+                    value.0.len() <= vendetta_protocol::secrets::MAX_VALUE,
+                    "The value is too long"
+                );
+                Some(vendetta_protocol::secrets::SecretValue::new(value.0))
+            }
+            None if asks => anyhow::bail!("Type the value first"),
+            None => None,
+        };
         let id = state.register_callback(connection);
         let mut update = incoming(destination);
+        update.secret_value = value;
         update.sequence = state.next_id() as i64;
         update.callback = Some(crate::Callback {
             id,

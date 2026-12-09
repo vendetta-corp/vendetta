@@ -848,6 +848,49 @@ fn a_save_goes_to_the_vault_picked_on_its_card() {
     );
 }
 
+#[test]
+fn an_ask_is_typed_masked_on_its_card_and_sent_with_enter() {
+    let (mut screen, sender, log) = screen();
+    let mut ask = request_from("c:one");
+    ask.id = "r9".into();
+    ask.access = vendetta_protocol::secrets::Access::Ask;
+    ask.items.clear();
+    ask.scopes = vec![Scope::Once];
+    ask.ask = Some(vendetta_protocol::secrets::AskTarget {
+        label: "GitHub 2FA code".into(),
+        origin: None,
+    });
+    sender
+        .send(Read {
+            secrets: Some(vec![ask]),
+            ..Read::default()
+        })
+        .unwrap();
+    screen.poll();
+    settled(&mut screen);
+    draw(&screen, 140, 30);
+    screen.view.as_mut().unwrap().focus = Some("agent:one".into());
+    let shown = draw(&screen, 140, 30);
+    assert!(
+        shown.contains("Asks you for “GitHub 2FA code”") && shown.contains("1 Type it…"),
+        "{shown}"
+    );
+    press(&mut screen, KeyCode::Char('1'));
+    for digit in "4821".chars() {
+        press(&mut screen, KeyCode::Char(digit));
+    }
+    let shown = draw(&screen, 140, 30);
+    assert!(shown.contains("••••"), "{shown}");
+    assert!(!shown.contains("4821"), "{shown}");
+    assert!(!called(&log, "secret_decide"));
+    press(&mut screen, KeyCode::Enter);
+    assert_eq!(
+        wait(&log, "secret_decide"),
+        json!({"request": "r9", "allow": true, "value": "4821"})
+    );
+    assert!(screen.typing_answer.is_none());
+}
+
 /// The `ui_call`s made so far, by the node each names.
 fn ui_calls(log: &Log) -> Vec<Value> {
     log.lock()
