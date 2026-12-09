@@ -202,6 +202,10 @@ pub fn launch_environment(provider: &str, logins: &crate::agents::logins::Logins
             environment.extend(agy_login_environment(&bridge));
         }
     }
+    // agy on its own login reads no placeholder an earlier launch left.
+    if provider == "agy" && !coordinator(LoginProvider::Google) {
+        crate::worker::login_bridge::clear_agy();
+    }
     if git() {
         environment.extend([
             "GIT_CONFIG_COUNT=1".into(),
@@ -535,10 +539,16 @@ pub fn watch() {
                     })
                     .take(MAX_SOCKETS)
                     .collect();
-                if wanted.keys().any(|(target, _)| target == HOST) {
+                let host = wanted.keys().any(|(target, _)| target == HOST);
+                if host {
                     crate::worker::login_bridge::ensure();
-                } else {
-                    // agy run by hand here signs in on its own again.
+                }
+                // agy run by hand here signs in on its own again, unless agy's
+                // agents take the coordinator's Google login by default.
+                let agy = crate::agents::logins::defaults("agy")
+                    .get(&vendetta_protocol::LoginProvider::Google)
+                    == Some(&crate::claude_proxy::Login::Coordinator);
+                if !(host && agy) {
                     crate::worker::login_bridge::clear_agy();
                 }
                 *CLAUDE_SOCKETS.lock().unwrap() = Some(wanted);

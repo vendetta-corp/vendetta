@@ -248,8 +248,8 @@ login, Vendetta puts a placeholder in that token file and starts `agy` with its 
 URL on the same loopback port. A worker whose token file already holds a login of its own
 keeps it, and its `agy` keeps using it. agy's sign-in, model list, quota, and model calls
 go through; nothing else does. Only the coordinator refreshes the login (its `agy`
-refreshes it near expiry). On this worker's own login, the placeholder is removed and
-`agy` signs in as before.
+refreshes it near expiry). While agy takes this worker's own Google login by default, and
+for any `agy` started on it, the placeholder is removed and `agy` signs in as before.
 
 ### Each harness's logins
 
