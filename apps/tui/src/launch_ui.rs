@@ -12,6 +12,8 @@ use std::sync::mpsc;
 use vendetta_protocol::Profile;
 use vendetta_protocol::rpc::projects::{HOST, ListedProject, PlaceChoice, refusals};
 
+/// How often a launch that clones first asks whether the clone is done.
+const CLONE_POLL: std::time::Duration = std::time::Duration::from_secs(1);
 /// The longest request a new manager's brief carries, as the worker allows.
 const MAX_TASK: usize = 32 * 1024;
 /// The members a dialog lists by name before counting the rest.
@@ -499,10 +501,17 @@ impl Dialog {
         Some((record, choice))
     }
 
-    /// Whether it starts elsewhere than here: by the project's id, in its
-    /// checkout there or a clone of it.
+    /// Whether it starts other than in a folder here: by the project's id, in
+    /// its checkout on another place or a clone of it, or in a clone here
+    /// when this host has no checkout and the owner typed no folder.
     fn elsewhere(&self) -> Option<(&ListedProject, &PlaceChoice)> {
-        self.place().filter(|(_, choice)| choice.place != HOST)
+        self.place().filter(|(_, choice)| {
+            choice.place != HOST
+                || (choice.checkout.is_none()
+                    && choice.clonable
+                    && choice.reason.is_none()
+                    && !self.folder_edited)
+        })
     }
 
     /// The folder within its checkout here, which it starts in there too.
@@ -814,8 +823,11 @@ impl Dialog {
                 return self.launch_options(value);
             }
             // Here too in its checkout: a folder launch by a name its sandbox
-            // shares would start in that sandbox.
-            if choice.place != HOST || self.in_checkout_here() || self.here_instead().is_some() {
+            // shares would start in that sandbox. Here with none, in a clone.
+            if self.elsewhere().is_some()
+                || self.in_checkout_here()
+                || self.here_instead().is_some()
+            {
                 let mut value = serde_json::json!({"provider": self.provider,
                     "project_id": record.record.id, "place": choice.place});
                 if let Some(subdir) = self.subdir() {
@@ -1020,12 +1032,20 @@ impl Dialog {
                         std::thread::spawn(move || {
                             // A manager's launch waits for it to take its brief, on a
                             // connection of its own so the chooser's calls never wait.
+                            // One on a place with no checkout clones it first.
+                            let create = |server: &crate::server::Server| {
+                                vendetta_protocol::rpc::projects::create_after_clone(
+                                    |method, arguments| server.call(method, arguments),
+                                    arguments,
+                                    CLONE_POLL,
+                                )
+                            };
                             let value = if manager {
                                 crate::server::dedicated(terminals.socket())
-                                    .and_then(|server| server.call("create_agent", arguments))
+                                    .and_then(|server| create(&server))
                             } else {
                                 crate::server::shared(terminals.socket())
-                                    .and_then(|server| server.call("create_agent", arguments))
+                                    .and_then(|server| create(&server))
                             };
                             let result = value
                                 .and_then(|value| {

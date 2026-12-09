@@ -81,7 +81,7 @@ Description=sccache server for Vendetta builds (tests/slot)
 [Service]
 Slice=vendetta_tests.slice
 Nice=19
-Environment=SCCACHE_START_SERVER=1 SCCACHE_NO_DAEMON=1 SCCACHE_IDLE_TIMEOUT=0 SCCACHE_CACHE_SIZE=$SCCACHE_CACHE_SIZE
+Environment=SCCACHE_START_SERVER=1 SCCACHE_NO_DAEMON=1 SCCACHE_IDLE_TIMEOUT=0 SCCACHE_CACHE_SIZE=${SCCACHE_CACHE_SIZE:-}
 ExecStart=$sc
 ExecStartPost=/bin/bash -c 'for i in {1..100}; do (: </dev/tcp/127.0.0.1/4226) 2>/dev/null && exit 0; sleep 0.1; done; exit 1'
 Restart=on-failure

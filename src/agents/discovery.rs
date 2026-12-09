@@ -415,7 +415,13 @@ impl Monitor {
         for (&pid, (_, name)) in &processes {
             let named = detect::named(name).is_some();
             let hooked = hooks.contains_key(&pid);
-            if !named && Runtime::of(name).is_none() && !hooked {
+            // A version names Claude's native install's executable: its
+            // command line says which harness it is, as a runtime's does.
+            if !named
+                && Runtime::of(name).is_none()
+                && !vendetta_harness::detect::versioned(name)
+                && !hooked
+            {
                 continue;
             }
             // A runtime process already found to be no agent.
