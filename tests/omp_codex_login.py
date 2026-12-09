@@ -9,8 +9,8 @@ Claude login, its config naming the coordinator's Codex login for omp
 real omp in print mode on a Codex model, with Vendetta's extension, offline
 (`unshare -rn`). Checks: `launch_options` offers omp's two logins, Claude its own and
 Codex the coordinator's, both choosable; the launch names the worker's `codex.sock`
-with omp's WebSocket off and no Claude socket, its marker naming both; omp's turn
-reaches ChatGPT through the socket with the coordinator's token and account, never
+with omp's WebSocket off and no Claude socket, its marker naming both; omp lists
+Codex models, and its turn reaches ChatGPT through the socket with the coordinator's token and account, never
 the placeholder; a create naming Claude's coordinator login and Codex's own launches
 the other way round; a create naming a login omp does not use is refused. No
 synthetic token in the worker's state or any log.
@@ -37,8 +37,67 @@ from fixtures import build, omp_extension, waiting  # noqa: E402
 BINARY = build.BIN / 'vendetta'
 PLUGIN = build.BIN / 'vendetta-claude-proxy'
 CLAUDE_TOKEN = 'sk-ant-oat01-SYNTHETIC-coordinator-' + 'c' * 40
-MODEL = os.environ.get('VENDETTA_TEST_OMP_CODEX_MODEL', 'openai-codex/gpt-5.2-codex')
+SLUG = 'gpt-vendetta-synthetic-codex'
 WAIT_S = float(os.environ.get('VENDETTA_TEST_OMP_CODEX_LOGIN_MS', '120000')) / 1000
+
+class ChatGPT(codex.ChatGPT):
+    """The stand-in ChatGPT, whose model list omp's Codex models come from."""
+
+    def do_GET(self):
+        if not self.path.startswith('/backend-api/codex/models'):
+            return self.handle_one()
+        codex.seen.append({'method': 'GET', 'path': self.path.split('?')[0],
+                           'authorization': self.headers.get('authorization'),
+                           'account': self.headers.get('chatgpt-account-id'), 'upgrade': None, 'size': 0})
+        data = json.dumps({'models': [{'slug': SLUG, 'display_name': SLUG, 'visibility': 'list',
+                                       'context_window': 200000}]}).encode()
+        self.send_response(200)
+        self.send_header('content-type', 'application/json')
+        self.send_header('content-length', str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+
+    def do_POST(self):
+        if not self.path.startswith('/backend-api/codex/responses'):
+            return self.handle_one()
+        length = int(self.headers.get('content-length') or 0)
+        if length:
+            self.rfile.read(length)
+        codex.seen.append({'method': 'POST', 'path': self.path.split('?')[0],
+                           'authorization': self.headers.get('authorization'),
+                           'account': self.headers.get('chatgpt-account-id'),
+                           'upgrade': self.headers.get('upgrade'), 'size': length})
+        # The Responses stream in full, as omp reads it: the text by its deltas.
+        text = {'type': 'output_text', 'text': codex.REPLY, 'annotations': []}
+        item = {'type': 'message', 'role': 'assistant', 'id': 'm1', 'status': 'completed', 'content': [text]}
+        usage = {'input_tokens': 1, 'input_tokens_details': {'cached_tokens': 0}, 'output_tokens': 1,
+                 'output_tokens_details': {'reasoning_tokens': 0}, 'total_tokens': 2}
+        response = {'id': 'r1', 'object': 'response', 'status': 'in_progress', 'model': SLUG, 'output': []}
+        events = [
+            {'type': 'response.created', 'response': response},
+            {'type': 'response.in_progress', 'response': response},
+            {'type': 'response.output_item.added', 'output_index': 0,
+             'item': {**item, 'status': 'in_progress', 'content': []}},
+            {'type': 'response.content_part.added', 'item_id': 'm1', 'output_index': 0, 'content_index': 0,
+             'part': {**text, 'text': ''}},
+            {'type': 'response.output_text.delta', 'item_id': 'm1', 'output_index': 0, 'content_index': 0,
+             'delta': codex.REPLY},
+            {'type': 'response.output_text.done', 'item_id': 'm1', 'output_index': 0, 'content_index': 0,
+             'text': codex.REPLY},
+            {'type': 'response.content_part.done', 'item_id': 'm1', 'output_index': 0, 'content_index': 0,
+             'part': text},
+            {'type': 'response.output_item.done', 'output_index': 0, 'item': item},
+            {'type': 'response.completed', 'response': {**response, 'status': 'completed', 'output': [item],
+                                                        'usage': usage}},
+        ]
+        data = ''.join(f'event: {event["type"]}\ndata: {json.dumps(event)}\n\n' for event in events).encode()
+        self.send_response(200)
+        self.send_header('content-type', 'text/event-stream')
+        self.send_header('content-length', str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
 
 # The agent omp's harness starts: records its environment, and on the shared Codex
 # login runs the real omp once in print mode on a Codex model, offline, then stays.
@@ -50,11 +109,23 @@ names = ("VENDETTA_CODEX_UNIX_SOCKET", "PI_CODEX_WEBSOCKET", "VENDETTA_ANTHROPIC
          "ANTHROPIC_BASE_URL", "VENDETTA_LOGINS")
 (temp / ("env-" + str(pid))).write_text(json.dumps({{n: os.environ.get(n) for n in names}}))
 if os.environ.get("VENDETTA_CODEX_UNIX_SOCKET"):
-    done = subprocess.run([{unshare!r}, "-rn", {omp!r}, "--no-extensions", "-e", {extension!r},
-                           "--model", {model!r}, "-p", "Reply with the fixture text."],
-                          stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
-    (temp / ("out-" + str(pid))).write_text(json.dumps(dict(code=done.returncode, stdout=done.stdout,
-                                                             stderr=done.stderr[-4000:])))
+    # omp's Codex models, as it lists them on the shared login: its bundled ones,
+    # and once its discovery answers, the login's. The turn takes the first.
+    listed = subprocess.run([{unshare!r}, "-rn", {omp!r}, "models", "ls", "openai-codex", "--json", "--no-extensions",
+                             "-e", {extension!r}], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+    (temp / ("models-" + str(pid))).write_text(json.dumps(dict(code=listed.returncode, stdout=listed.stdout,
+                                                                stderr=listed.stderr[-4000:])))
+    ids = [model["id"] for model in json.loads(listed.stdout or "{{}}").get("models", [])]
+    model = "openai-codex/" + (ids[0] if ids else "none")
+    try:
+        done = subprocess.run([{unshare!r}, "-rn", {omp!r}, "--no-extensions", "-e", {extension!r},
+                               "--model", model, "-p", "Reply with the fixture text."],
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout={turn})
+        result = dict(code=done.returncode, stdout=done.stdout, stderr=done.stderr[-4000:])
+    except subprocess.TimeoutExpired as late:
+        text = lambda out: out.decode(errors="replace") if isinstance(out, bytes) else (out or "")
+        result = dict(code="timeout", stdout=text(late.stdout), stderr=text(late.stderr)[-4000:])
+    (temp / ("out-" + str(pid))).write_text(json.dumps(dict(result, model=model)))
 while not (temp / "exit").exists():
     time.sleep(.1)
 '''
@@ -67,7 +138,7 @@ def main():
     assert omp, 'Install omp'
     unshare = shutil.which('unshare')
     assert unshare, 'Install util-linux'
-    chatgpt = codex.Server(('127.0.0.1', 0), codex.ChatGPT)
+    chatgpt = codex.Server(('127.0.0.1', 0), ChatGPT)
     threading.Thread(target=chatgpt.serve_forever, daemon=True).start()
     anthropic = codex.Server(('127.0.0.1', 0), proxy.Upstream)
     threading.Thread(target=anthropic.serve_forever, daemon=True).start()
@@ -137,7 +208,7 @@ codex_upstream = "http://127.0.0.1:{chatgpt.server_address[1]}"
         bin_dir = temp / 'bin'
         bin_dir.mkdir()
         fake = bin_dir / 'omp'
-        fake.write_text(FAKE.format(python=sys.executable, temp=str(temp), omp=omp, model=MODEL,
+        fake.write_text(FAKE.format(python=sys.executable, temp=str(temp), omp=omp, turn=WAIT_S * .75,
                                     extension=omp_extension.path(), unshare=unshare))
         fake.chmod(0o755)
         workdir = temp / 'work'
@@ -194,9 +265,14 @@ codex_upstream = "http://127.0.0.1:{chatgpt.server_address[1]}"
         print("PASS omp launches on the coordinator's Codex login its config names: codex.sock, "
               'its WebSocket off, its own Claude login')
 
+        models = temp / f'models-{pid}'
+        result = json.loads(waiting.wait(lambda: models.exists() and models.read_text(),
+                                         'omp models did not finish', WAIT_S))
+        assert result['code'] == 0, result
+        assert json.loads(result['stdout'])['models'], result
         out = temp / f'out-{pid}'
         result = json.loads(waiting.wait(lambda: out.exists() and out.read_text(), 'omp did not finish', WAIT_S))
-        assert result['code'] == 0 and codex.REPLY in result['stdout'], result
+        assert result['code'] == 0 and codex.REPLY in result['stdout'], (result, codex.seen)
         turns = [request for request in codex.seen if request['path'] == '/backend-api/codex/responses'
                  and request['method'] == 'POST']
         assert turns, codex.seen
@@ -207,7 +283,9 @@ codex_upstream = "http://127.0.0.1:{chatgpt.server_address[1]}"
         allowed = {('POST', '/backend-api/codex/responses'), ('GET', '/backend-api/codex/models'),
                    ('GET', '/backend-api/wham/usage')}
         assert {(request['method'], request['path']) for request in codex.seen} <= allowed, codex.seen
-        print("PASS real omp answers on a Codex model through codex.sock with the coordinator's token and "
+        assert ('GET', '/backend-api/codex/models') in {(request['method'], request['path']) for request in codex.seen}, \
+            codex.seen
+        print("PASS real omp lists Codex models on the shared login and answers on one through codex.sock with the coordinator's token and "
               'account, never the placeholder, nothing off the allow list')
 
         sent = len(codex.seen)
