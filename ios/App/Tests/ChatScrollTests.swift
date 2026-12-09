@@ -906,6 +906,16 @@ final class ChatScrollTests: XCTestCase {
         XCTAssertEqual(ChatView.eagerStart(rows, from: 99), 6)
     }
 
+    /// A short chat's rows are all laid out lazily, a longer one's newest together.
+    func testAShortChatLaysOutNoRowsTogether() {
+        let rows = { (count: Int) in
+            (0..<count).map { ChatRow.message(Message(id: "\($0)", topic: "t", from: .agent, ts: Int64($0 * 10), text: "")) }
+        }
+        XCTAssertEqual(ChatView.eagerIndex(rows(ChatView.eagerFew), from: 0), ChatView.eagerFew)
+        XCTAssertEqual(ChatView.eagerIndex(rows(ChatView.eagerFew + 1), from: 0), 0)
+        XCTAssertEqual(ChatView.eagerIndex(rows(12), from: 30), 3)
+    }
+
     /// A chat with no messages shows its placeholder, not rows: it is not blank.
     func testAnEmptyChatIsNotBlank() {
         let chat = LazyChat(rows: 0)

@@ -57,6 +57,9 @@ struct ChatView: View {
     /// only the newest `eagerKept` are.
     static let eagerMost = 40
     static let eagerKept = 20
+    /// A chat of this many rows or fewer has them all laid out lazily: its lazy stack draws
+    /// every row of a chat this short, and one stack of them all costs isim seconds a frame.
+    static let eagerFew = 8
     /// A new list for the chat, after its lazy stack left the screen blank (`PullTracker.rebuild`).
     @State private var listGeneration = 0
 
@@ -65,6 +68,12 @@ struct ChatView: View {
     /// an agent's send to the Master) leave a scrolled-up reader where they are.
     static func follows(_ newest: Message?, following: Bool) -> Bool {
         following || newest?.id.hasPrefix("local-") == true
+    }
+
+    /// Where the rows laid out together start among `rows`: none in a chat of `eagerFew` rows
+    /// or fewer, else from `eagerStart`.
+    static func eagerIndex(_ rows: [ChatRow], from: Int64?) -> Int {
+        rows.count <= eagerFew ? rows.count : eagerStart(rows, from: from)
     }
 
     /// Where the rows always laid out start among `rows`: the first sent at or after `from`.
@@ -238,7 +247,7 @@ struct ChatView: View {
                         rows: rows, messages: messages, byId: byId, found: found, threads: threads, places: places,
                         working: working, interruptMarks: interruptMarks)
                     let numbered = Array(rows.enumerated())
-                    let eager = Self.eagerStart(rows, from: eagerFrom)
+                    let eager = Self.eagerIndex(rows, from: eagerFrom)
                     ForEach(numbered[..<eager], id: \.element.id) { index, row in
                         chatRow(index, row, context, proxy: proxy)
                     }
@@ -269,9 +278,10 @@ struct ChatView: View {
             .chatAnchor(keepingEnd: puller.keepsEnd)
             .id(listGeneration)
             #if DEBUG
-                // UI tests read how many frames showed a following chat away from its end.
+                // UI tests read how many frames showed a following chat away from its end;
+                // only theirs (MUX_FRAME_PROBE): isim redraws the whole chat at each of its ticks.
                 .overlay(alignment: .topLeading) {
-                    if VendettaApp.testing {
+                    if VendettaApp.testing && PullTracker.probesFrames {
                         TimelineView(.periodic(from: .now, by: 0.25)) { _ in
                             Text(puller.frames).font(.system(size: 2)).opacity(0.02)
                                 .accessibilityIdentifier("chat-frames")
@@ -1933,6 +1943,9 @@ final class PullTracker {
         @ObservationIgnored private var trailLast = (offset: CGFloat.nan, height: CGFloat.nan)
         @ObservationIgnored private var frameObserver: CFRunLoopObserver?
         @ObservationIgnored private var frameLink: CADisplayLink?
+
+        /// Whether a chat shows its frame probe (`MUX_FRAME_PROBE=1`), for the UI tests that read it.
+        static let probesFrames = ProcessInfo.processInfo.environment["MUX_FRAME_PROBE"] == "1"
 
         var frames: String {
             String(format: "away committed %d shown %d most %.1f before %d | ", framesAway.committed, framesAway.shown, mostAway, framesBefore)
