@@ -93,6 +93,9 @@ struct RawSchedule {
     new: bool,
     #[serde(default)]
     reuse: bool,
+    /// With `agent`: the turn a run starts alerts nobody unless flagged.
+    #[serde(default)]
+    quiet: bool,
     prompt: String,
 }
 
@@ -531,6 +534,10 @@ fn check_raw(
         check_id("Schedule", id)?;
         let what = format!("schedules.{id}");
         check_text(&format!("{what}.prompt"), &schedule.prompt, MAX_PROMPT)?;
+        ensure!(
+            !schedule.quiet || schedule.agent.is_some(),
+            "{what}.quiet is for a schedule that prompts a declared agent"
+        );
         let (provider, cwd, reuse) = match &schedule.agent {
             Some(name) => {
                 let agent = agents
@@ -593,6 +600,7 @@ fn check_raw(
                 folder: folder_text.to_owned(),
                 id: id.clone(),
                 agent: schedule.agent.clone(),
+                quiet: schedule.quiet,
             }),
             plugin: None,
             placement: None,
@@ -702,6 +710,10 @@ pub(crate) fn check_declared(agents: &Tables, schedules: &Tables, roles: &[&str]
                 "{what}.agent names {name:?}, which is not one of the workflow's agents"
             );
         }
+        ensure!(
+            !schedule.quiet || schedule.agent.is_some(),
+            "{what}.quiet is for a schedule that prompts one of the workflow's agents"
+        );
         ensure!(
             !(schedule.new && schedule.reuse),
             "{what}: choose new or reuse, not both"

@@ -8,6 +8,7 @@
 mod caller;
 pub mod cli;
 pub mod exec;
+mod github_app;
 pub mod methods;
 mod origin;
 pub mod page;
