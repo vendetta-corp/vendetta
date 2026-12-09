@@ -15,8 +15,8 @@ ran alongside, so treat single numbers as ±15%.
 - The critical path is a chain: `app-wire` → `kit` → `protocol` (40 s) → `secrets` (16 s) →
   `vendetta` (65 s). Parallelism averages 3.8-5.8 of 8 jobs; the last 65 s run one rustc.
 - The biggest cheap wins are profile and feature settings, not the crate split: itest
-  `lto = "off"` (-20% CPU of our crates), JsonSchema behind a feature (-24% of protocol's
-  expanded code), `kit` out of `protocol`, one feature set for build and test.
+  `lto = "off"` (-20% CPU of our crates), `kit` out of `protocol`, one feature set for build
+  and test. Phase 1 did the settings (Plan).
 - #347 (new worktree recompiles our crates): copying a warm target doesn't help, with or
   without path remapping; rustc's incremental caches are bound to the folder. Building less is
   the fix.
@@ -78,150 +78,85 @@ chat-router is mostly acyclic (21k of 28k lines outside its 7k cycle).
 
 ## Measurements
 
-### Cold builds (new target, dependencies from sccache)
-
-| build | wall | CPU (all / our crates) | parallelism | longest units |
-|---|---|---|---|---|
-| itest | 126 s | 594 / 388 s | 4.7 | vendetta 65, protocol 40, chat-router 28, tui 26, app 20, secrets 16 |
-| itest, `lto = "off"` | 120 s* | 640 / 312 s | 5.3 | vendetta 50, protocol 32, tui 22, chat-router 21, app 18, secrets 16 |
-| dev tests (`cargo test --no-run`) | 87 s | 502 / 354 s | 5.8 | vendetta test 40 + bin 35, protocol test 24 + lib 20, tui test 18, app test 17 |
-| clippy all targets | 53 s | 234 / 203 s | 4.4 | vendetta check-test 24 + check 20, protocol 17 + 16, tui 11 |
-| `cargo build` after `cargo test`, same target | 74 s | | | 80 units: protocol and every dependent, gtk/pipewire/ratatui deps |
-
-\* dependencies missed sccache under the changed profile and started 6 s later; with them
-cached the wall is ~105 s.
-
-Critical path, itest: `app-wire` 13 s → `kit` 12 s → `protocol` 40 s → `secret-exec` →
-`secrets` 16 s → `vendetta` 65 s. Dev tests: `app-wire` → `kit` → `protocol` 20 s → `media` →
-`harness` 8 s → `vendetta` test 40 s.
-
-`vendetta` itest, `-Ztime-passes`, full compile 52.6 s: codegen 21 s (of it LLVM passes 13 s),
-local ThinLTO across the 256 CGUs 19 s, monomorphization 6.5 s, borrow check 5.2 s, type check
-4.1 s, expansion 1.3 s, link 0.4 s. `lto = "off"`: 39.6 s. `opt-level = 1` with it: 44.5 s (no
-gain). Linking is not a cost anywhere (< 0.5 s per binary, LLD).
-
-`protocol` itest, full 32.5 s: borrow check 6.7, type check 6.2, metadata 5.5, ThinLTO 4.7,
-LLVM 3.1, codegen 2.8, expansion 2.4 s. Front end ~21 s: the derives.
-
-### Edit rebuilds (one-line edit, warm incremental target)
-
-Seconds, as cargo reports them; itest mean of 2.
-
-| edited file | itest | dev tests | clippy |
-|---|---|---|---|
-| src/main.rs | 4.8 | 6.3 | 6.1 |
-| src/people/sandboxes/route.rs | 5.0 | 6.8 | 6.2 |
-| src/control/methods.rs | 5.3 | 6.3 | 5.6 |
-| src/agents/discovery.rs | 5.9 | 6.1 | 5.1 |
-| crates/secrets/src/lib.rs | 6.8 | 7.1 | 5.5 |
-| crates/protocol/src/agent.rs | 13.0 | 18.3 | 13.4 |
-| crates/kit/src/text.rs | 13.4 | 22.8 | 13.0 |
-| crates/app-wire/src/lib.rs | 15.8 | 21.6 | 14.5 |
-| apps/tui/src/ui.rs | 2.0 | 3.2 | 2.1 |
-| crates/chat-router/src/router.rs | 3.4 | 3.6 | 2.8 |
-| plugins/app/src/app.rs | 2.1 | 2.1 | 1.7 |
-
-`vendetta` itest incremental after a src/main.rs edit, 5.5 s: expansion 1.3, codegen 1.3,
-partition 0.6, monomorphization 0.6, saving the dep graph 0.5, ThinLTO 0.3, link 0.3, type check
-0.3 s. Most of it scales with the crate's size, not the edit's.
-
-### Worktree seeding (#347)
-
-A warm itest target copied into a new worktree with `cp -a --reflink=always` (8.9 GB, 12 s on
-btrfs): dependencies stay fresh, all 78 units of our crates rebuild, because the checkout gave
-every source a newer mtime. Their CPU was 455 s against 388 s cold: rustc's incremental caches
-hold absolute paths, so the copied ones are read and thrown away. Seeding as is gains nothing
-over sccache.
-
-With `-Zremap-cwd-prefix=.` on both builds (same flag in every checkout) and the sources
-touched as a checkout leaves them: still all 78 units, 470 s CPU. The caches are bound to more
-than the source paths (the target folder's own paths reach every crate through `--extern` and
-`-L`). In the same folder, a touch-only rebuild takes ~10 s (#287).
-
-So a new worktree's cold build can only shrink by building less (Phases 1-3) or by building at
-one fixed path: a shared `CARGO_TARGET_DIR` per profile, or each build run from a fixed mount of
-the checkout. Both serialize builds on cargo's lock or thrash its fingerprints between branches;
-not recommended at our build concurrency.
-
-Also: any `RUSTC_BOOTSTRAP` change dirties proc-macro2, anyhow and thiserror and everything above
-them (their build scripts watch it); a profile override by env does the same through sccache
-misses.
-
-### Not worth it
-
-- Duplicate dependencies (`cargo tree -d`): syn 2+3 (clap_derive), toml 0.9+1.1 (gtk's
-  system-deps), digest/getrandom pairs (tungstenite), nom/itertools/shlex (bindgen). sccache
-  holds them; they only cost a cold cache.
-- `debug = 0` for dev (now `line-tables-only`): the cold tests build under it was not
-  comparable (dependencies missed sccache, load doubled) and wrote the same 8.5 GB; expect little.
-- Linker: rustc already links with LLD; no binary links for more than 0.5 s.
-- `opt-level = 1` for itest: slower than 2-3 with `lto = "off"` (44.5 vs 39.6 s).
-- One test binary: the 101 are each crate's own unit tests; 13 plugin bins have an empty test
-  harness (their tests are in the lib). `test = false` on those bins saves 13 links, ~1 s each.
-- Feature flags per plugin: plugins are separate binaries already, and cargo builds only what a
-  binary needs. The one flag that pays is JsonSchema in `protocol` (below).
+[build-speed-measurements.md](build-speed-measurements.md): cold builds, edit rebuilds, worktree
+seeding, and what was tried and not worth it.
 
 ## Plan
 
 Phases in order; each is independent and committable. Wins are per change unless stated.
 
-### Phase 1: profiles and features (small diffs, any time)
+### Phase 1: profiles and features (done)
 
-1. itest `lto = "off"` (no local ThinLTO across CGUs). Win: -20% of our crates' itest CPU,
-   vendetta 65 → 50 s and protocol 40 → 32 s cold, ~-20 s on the cold critical path. Risk:
-   itest binaries a little slower at run time; measure tests/server_bench.py before/after.
-2. One feature set for build and test: enable `isolated-dirs` (protocol), `samples` (secrets),
-   `conformance` (harness) in normal dependencies, or gate them by a runtime env instead, so
-   `cargo build` and `cargo test` share artifacts. Win: 74 s and ~1/3 of a cold target's disk
-   per new worktree that runs both. Risk: test-only code ships in the binary; check each feature
-   for anything it must not.
-3. `test = false` on the 13 plugin bins whose tests are in the lib. Win: ~10 s CPU per cold
-   tests build. Risk: none.
+1. itest `lto = "off"`. Measured: our crates' itest CPU 388 → 317 s, all-units CPU 1207 →
+   856 s user. tests/server_bench.py (60 s windows) before/after: list_agents 16.6 / 16.4 ms,
+   list_history 23.7 / 24.5 ms, app history 11.7 / 14.0 ms, idle CPU 2.6 / 2.8% of a core: the
+   same within run-to-run noise (a third run under load read 15-50% slower, then didn't repeat).
+2. One feature set for build and test: `isolated-dirs` (protocol), `samples` (secrets) and
+   `conformance` (harness) removed; their code is always compiled. Isolation still applies only to
+   executables cargo names as tests (`NAME-HASH`). `cargo build` after `cargo test` in one
+   target: 80 units / 74 s → 66 units / 58 s. What remains: the bins only `cargo build` makes,
+   chat-router's `testing` feature (it changes timings and visibility, so it stays), and
+   `--workspace` also building `hud`/`hyprland-ui`/`dictation-hyprland` (not default members),
+   whose GTK deps add features to smallvec, itertools and toml_datetime, rebuilding ratatui,
+   pipewire and resvg's chains.
+3. `test = false` on the 10 plugin bins with no tests of their own (app, discord, telegram,
+   tools, harness-{agy,codex,opencode}, provision-{docker,microvm,vm}); harness-claude,
+   harness-omp and claude-proxy keep theirs.
 
-### Phase 2: shrink the bottom of the graph (touches protocol, kit, app-wire)
+### Phase 2: shrink the bottom of the graph
 
-1. Move the six items `protocol` uses from `kit` into `app-wire` (or a tiny crate). Win: a
-   `kit` edit rebuilds 8 crates instead of 59 (13-23 s → ~3-5 s); `kit` (12 s) leaves the cold
-   critical path. Risk: low; the web and iOS bindings import those types from kit, re-export them.
-2. JsonSchema derives behind a `schema` feature of `protocol`, `app-wire` and `kit`, on only for
-   the worker's `schema` method and the schema checks. Win: -24% of protocol's expanded code;
-   expect protocol 40 → ~30 s cold and -3-5 s per protocol edit across dependents' metadata.
-   Catch: a workspace build unifies features, so if the worker enables `schema` every crate gets
-   it. The worker must not need it: serve `vendetta api schema` from the committed
-   `docs/schema/*.json` (`include_str!`) and generate those only in the schema test. Risk: low
-   once that holds; the schema checks keep the file current.
-3. Split `protocol` by audience: wire core (frames, events, client) vs. per-area rpc modules, so
-   a plugin that only speaks the core rebuilds on core edits only. Win: protocol edits rebuild
-   the subset of 58 crates that use the area. Risk: medium; many plugins use rpc types.
+1. Next: move what `protocol` uses from `kit` (the Live Activity types, `ui::{Page, Patch}`,
+   the sandbox/person name rules) into `app-wire`; `kit` re-exports them. A `kit` edit then
+   rebuilds 8 crates instead of 59.
+2. Dropped: JsonSchema behind a feature. The schema checks need the feature in test builds and
+   `cargo build` must not have it, which is the build/test feature split Phase 1.2 removed: every
+   test build would compile protocol and its ~58 dependents a second time (~60 s per worktree)
+   to save ~8 s of protocol's front end. Serving the schema from JSON doesn't change that.
+3. Not started: split `protocol` by area (medium risk, many plugins use rpc types).
 
 ### Phase 3: break the src/ cycle (needs everyone's src/ work merged first)
 
-Order, bottom up; each step is moves and imports, no behavior change:
+Layers, bottom up, chosen by which direction has fewer references
+(`scripts/build-speed/items.py 1`): core (config, listing, config_keys) < agents (agents,
+terminals, hosts, ~26k lines) < people (people, proxies, git_proxy, claude_proxy, claude_login,
+secrets, ~33k) < projects (projects, workflows, scheduling, ~14k) < coordinator (coordinator,
+update, ~10k) < the binary (control, worker, chooser, plugins, tools, main, ~25k). Upward
+references to remove: core 27 items, agents 73, people 66, projects 35, coordinator 27.
 
-1. `vendetta-core` crate: `config` types plus every area's `Settings`/`validate` (moved out of
-   agents, people, worker, workflows, claude_proxy), `listing`, `config_keys`, `worker::timer`,
-   `in_worker`, state paths, `worker::coordinator::worker_id`, `chooser::history` (the agent
-   journal). ~6k lines. Breaks the config, terminals-, scheduling- and agents→worker ties.
-2. A `Control` trait (or a narrow handle struct) in core, implemented by `control::methods`;
-   areas take it instead of the concrete type. Breaks the `* → control` edges.
-3. Area crates over core, each depending only downward:
-   - `vendetta-agents` (agents, terminals, hosts; ~26k): needs `agents → people/projects/
-     workflows` calls (≈20 items) moved behind core traits or into callers.
-   - `vendetta-people` (people incl. sandboxes, proxies, git_proxy, claude_proxy, claude_login,
-     secrets; ~33k): biggest; `people::sandboxes` 13.5k could be its own crate later.
-   - `vendetta-projects` (projects, workflows, scheduling; ~14k).
-   - `vendetta-coordinator` (coordinator, update; ~10k): already almost a leaf (its back edges
-     go to worker, 12 items).
-   - The binary keeps `control`, `worker`, `chooser`, `plugins`, `tools`, `main` (~25k).
-4. Expected win, from the measurements above: cold `vendetta` 65 s on one rustc becomes ~5 crates
-   of 10-25 s with 2-3 running at once: critical path ~25-30 s (itest cold ~126 → ~90 s with
-   Phase 1). An edit in an area crate: that crate (~1-2 s) plus the binary's incremental rebuild
-   on changed metadata (~1.5-2 s): ~5.5 → ~3 s per profile, ~8 s per change over 3 profiles.
-   Risk: high churn on files every agent edits; merge conflicts with all open branches. Do it
-   in one short window with other src/ work paused, one area per commit, tests per step.
+First untangle inside the one crate (each commit compiles, tests pass, `scc.py` shows the
+edge gone), then cut crates, which is then mechanical:
 
-apps/tui and plugins/app: edits already rebuild in 2-3 s; not worth a split. chat-router: 3.4 s;
-its acyclic part would split cleanly, but the win is ~1-2 s. Skip unless it grows.
+1. `src/core/`: every area's `Settings`/`validate` that `config` aggregates (agents' auto_delete,
+   harnesses, relay, terminal; people's person, sandboxes; worker's coordinator, notifications;
+   workflows' `Configured`; control's delegated; claude_proxy), `plugins::harness_plugin_names`.
+   Removes core's 27.
+2. Worker utilities into core: `worker::timer`, `in_worker`, `worker::coordinator::{worker_id,
+   enrolled, enrolled_id, MasterPlace, master_place, runs_master}`, `worker::shared::{Shared,
+   MUTES, TEAMS, update}`, `worker::proxies::{dir, CLAUDE_SOCKET, joined, HOST}` paths,
+   `worker::credentials::{held, value}`, `worker::identity`. ~40 references from agents,
+   people, projects, coordinator.
+3. `chooser::history` (the agent journal) → `agents::history`; chooser, terminals, scheduling and
+   people import it from there. Removes 20.
+4. A `Control` trait in core for what areas call on the handle (`methods::Control`, `SharedScan`,
+   `Stale`, `listed_quiet`, `conversation_key`, `process_key`, `server::Listing`,
+   `owner::Owner`/`Gate`); `control::methods` implements it. Removes ~20 edges into control.
+5. Downward calls that go up today, each behind a small trait in the lower layer that the upper
+   one registers at startup, or moved to the caller: agents → people (6: `refuse_host`,
+   `refuse_clone`, `entry_sandbox`, `peers::notes::forget`), agents → projects/workflows (13:
+   `file::{pause, unpause, store}`, `registry::name_of`, `launch::*`, `assigned::*`), hosts →
+   people (9), people → projects (14), people → plugins (12: tailnet state, installed records)
+   and tools (8: shared pages), workflows → plugins::install (9: move the install index/fetch into
+   core or a `plugin-install` crate), coordinator → worker (17: `app_devices`, `relay`,
+   `fleet::passed_on`; move `app_devices` and `identity` down).
+6. Cut crates bottom up, one per commit: `vendetta-core`, `-agents`, `-people`, `-projects`,
+   `-coordinator`. Each is a `git mv` into `crates/NAME/src`, a manifest, `crate::` →
+   `vendetta_NAME::` in its users, and `pub(crate)` → `pub` where crossed. Tests move with
+   their modules; `tests/map.toml` paths and docs/dev area rows follow.
+
+Steps 1-4 conflict with almost any open src/ branch (they move items others import) and should
+land in one window with src/ work held, merged one by one. Step 5 can go area by area alongside
+other work. Expected win, from the measurements: cold `vendetta` 50 s (with phase 1) on one rustc becomes ~5
+crates of 10-20 s, 2-3 at once; area edits ~5.5 → ~3 s per profile.
 
 ### Not planned
 

@@ -1,0 +1,88 @@
+# Build speed: measurements
+
+The numbers behind [build-speed.md](build-speed.md)'s plan, taken 2026-12-09 before Phase 1.
+
+## Cold builds (new target, dependencies from sccache)
+
+| build | wall | CPU (all / our crates) | parallelism | longest units |
+|---|---|---|---|---|
+| itest | 126 s | 594 / 388 s | 4.7 | vendetta 65, protocol 40, chat-router 28, tui 26, app 20, secrets 16 |
+| itest, `lto = "off"` | 120 s* | 640 / 312 s | 5.3 | vendetta 50, protocol 32, tui 22, chat-router 21, app 18, secrets 16 |
+| dev tests (`cargo test --no-run`) | 87 s | 502 / 354 s | 5.8 | vendetta test 40 + bin 35, protocol test 24 + lib 20, tui test 18, app test 17 |
+| clippy all targets | 53 s | 234 / 203 s | 4.4 | vendetta check-test 24 + check 20, protocol 17 + 16, tui 11 |
+| `cargo build` after `cargo test`, same target | 74 s | | | 80 units: protocol and every dependent, gtk/pipewire/ratatui deps |
+
+\* dependencies missed sccache under the changed profile and started 6 s later; with them
+cached the wall is ~105 s.
+
+Critical path, itest: `app-wire` 13 s → `kit` 12 s → `protocol` 40 s → `secret-exec` →
+`secrets` 16 s → `vendetta` 65 s. Dev tests: `app-wire` → `kit` → `protocol` 20 s → `media` →
+`harness` 8 s → `vendetta` test 40 s.
+
+`vendetta` itest, `-Ztime-passes`, full compile 52.6 s: codegen 21 s (of it LLVM passes 13 s),
+local ThinLTO across the 256 CGUs 19 s, monomorphization 6.5 s, borrow check 5.2 s, type check
+4.1 s, expansion 1.3 s, link 0.4 s. `lto = "off"`: 39.6 s. `opt-level = 1` with it: 44.5 s (no
+gain). Linking is not a cost anywhere (< 0.5 s per binary, LLD).
+
+`protocol` itest, full 32.5 s: borrow check 6.7, type check 6.2, metadata 5.5, ThinLTO 4.7,
+LLVM 3.1, codegen 2.8, expansion 2.4 s. Front end ~21 s: the derives.
+
+## Edit rebuilds (one-line edit, warm incremental target)
+
+Seconds, as cargo reports them; itest mean of 2.
+
+| edited file | itest | dev tests | clippy |
+|---|---|---|---|
+| src/main.rs | 4.8 | 6.3 | 6.1 |
+| src/people/sandboxes/route.rs | 5.0 | 6.8 | 6.2 |
+| src/control/methods.rs | 5.3 | 6.3 | 5.6 |
+| src/agents/discovery.rs | 5.9 | 6.1 | 5.1 |
+| crates/secrets/src/lib.rs | 6.8 | 7.1 | 5.5 |
+| crates/protocol/src/agent.rs | 13.0 | 18.3 | 13.4 |
+| crates/kit/src/text.rs | 13.4 | 22.8 | 13.0 |
+| crates/app-wire/src/lib.rs | 15.8 | 21.6 | 14.5 |
+| apps/tui/src/ui.rs | 2.0 | 3.2 | 2.1 |
+| crates/chat-router/src/router.rs | 3.4 | 3.6 | 2.8 |
+| plugins/app/src/app.rs | 2.1 | 2.1 | 1.7 |
+
+`vendetta` itest incremental after a src/main.rs edit, 5.5 s: expansion 1.3, codegen 1.3,
+partition 0.6, monomorphization 0.6, saving the dep graph 0.5, ThinLTO 0.3, link 0.3, type check
+0.3 s. Most of it scales with the crate's size, not the edit's.
+
+## Worktree seeding (#347)
+
+A warm itest target copied into a new worktree with `cp -a --reflink=always` (8.9 GB, 12 s on
+btrfs): dependencies stay fresh, all 78 units of our crates rebuild, because the checkout gave
+every source a newer mtime. Their CPU was 455 s against 388 s cold: rustc's incremental caches
+hold absolute paths, so the copied ones are read and thrown away. Seeding as is gains nothing
+over sccache.
+
+With `-Zremap-cwd-prefix=.` on both builds (same flag in every checkout) and the sources
+touched as a checkout leaves them: still all 78 units, 470 s CPU. The caches are bound to more
+than the source paths (the target folder's own paths reach every crate through `--extern` and
+`-L`). In the same folder, a touch-only rebuild takes ~10 s (#287).
+
+So a new worktree's cold build can only shrink by building less (Phases 1-3) or by building at
+one fixed path: a shared `CARGO_TARGET_DIR` per profile, or each build run from a fixed mount of
+the checkout. Both serialize builds on cargo's lock or thrash its fingerprints between branches;
+not recommended at our build concurrency.
+
+Also: any `RUSTC_BOOTSTRAP` change dirties proc-macro2, anyhow and thiserror and everything above
+them (their build scripts watch it); a profile override by env does the same through sccache
+misses.
+
+## Not worth it
+
+- Duplicate dependencies (`cargo tree -d`): syn 2+3 (clap_derive), toml 0.9+1.1 (gtk's
+  system-deps), digest/getrandom pairs (tungstenite), nom/itertools/shlex (bindgen). sccache
+  holds them; they only cost a cold cache.
+- `debug = 0` for dev (now `line-tables-only`): the cold tests build under it was not
+  comparable (dependencies missed sccache, load doubled) and wrote the same 8.5 GB; expect little.
+- Linker: rustc already links with LLD; no binary links for more than 0.5 s.
+- `opt-level = 1` for itest: slower than 2-3 with `lto = "off"` (44.5 vs 39.6 s).
+- One test binary: the 101 are each crate's own unit tests; 10 plugin bins have an empty test
+  harness (their tests are in the lib). `test = false` on those bins saves 10 links, ~1 s each.
+- Feature flags per plugin: plugins are separate binaries already, and cargo builds only what a
+  binary needs. JsonSchema in `protocol` behind a flag would pay only if test and plain builds
+  could share it; they can't (Plan, 2.2).
+
