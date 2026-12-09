@@ -68,6 +68,7 @@ impl Plugin for Codex {
                 Launch,
                 Transcripts,
                 UsageLimits,
+                Sandboxes,
                 Completes,
                 ConversationTitles,
                 TranscriptStatus,
