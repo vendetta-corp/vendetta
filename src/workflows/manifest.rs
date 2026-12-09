@@ -631,4 +631,32 @@ mod tests {
         assert!(workflow.texts.contains_key(&Part::Member));
         assert!(scaffold(dir.path(), "mine").is_err());
     }
+
+    #[test]
+    fn the_shipped_review_workflow_reads_and_names_only_its_params() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("workflows/vendetta");
+        let workflow = load(&folder).unwrap();
+        let manifest = &workflow.manifest;
+        assert_eq!(manifest.name, "vendetta");
+        for role in ["general-manager", "issue-manager", "reviewer"] {
+            assert!(workflow.role_texts.contains_key(role), "{role} has no text");
+        }
+        assert_eq!(manifest.declared().len(), 2, "{:?}", manifest.declared());
+        assert_eq!(
+            manifest.params.get("review_rounds"),
+            Some(&Param::Number(10))
+        );
+        for text in workflow.texts.values().chain(workflow.role_texts.values()) {
+            for name in placeholders(text) {
+                assert!(
+                    manifest.params.contains_key(name),
+                    "{{{{{name}}}}} is no param"
+                );
+            }
+            assert!(
+                placeholders(&substitute(text, &manifest.params)).is_empty(),
+                "a placeholder is left after substitution"
+            );
+        }
+    }
 }

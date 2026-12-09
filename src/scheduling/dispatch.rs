@@ -557,13 +557,30 @@ fn dispatch_declared(
         .as_deref()
         .filter(|_| declared.provider == schedule.provider)
         .with_context(|| format!("declared_not_running: {id} has no conversation yet"))?;
-    let mut control = Control::new(host.clone());
+    let quiet = schedule.source.as_ref().is_some_and(|source| source.quiet);
+    // A quiet run's prompt, as the team relay's, leaves the turn it starts quiet.
+    let mut control = if quiet {
+        Control::new(host.clone()).for_relay()
+    } else {
+        Control::new(host.clone())
+    };
     let listed = agents(&mut control)?;
     let found = exact_match(&listed, &schedule.provider, session)?;
     if found.is_none() && declared.idle_stopped && !declared.paused && declared.failed.is_none() {
+        if quiet && let Some(key) = declared.conversation_key() {
+            crate::agents::relay::begin_quiet(key, chrono::Utc::now().timestamp_millis());
+        }
         return wake_declared(&mut control, schedule, &declared, session, &listed);
     }
     let agent = found.with_context(|| not_running(&declared))?;
+    // Marked before sending, so the turn it starts cannot outrun it; a turn already
+    // running stays as it was.
+    if quiet
+        && agent["state"] != "running"
+        && let Some(key) = agent["conversation_key"].as_str()
+    {
+        crate::agents::relay::begin_quiet(key, chrono::Utc::now().timestamp_millis());
+    }
     submit(&mut control, schedule, agent, "live")
 }
 

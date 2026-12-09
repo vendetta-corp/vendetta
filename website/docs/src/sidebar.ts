@@ -62,6 +62,7 @@ export const groups: Group[] = [
       ["secrets", "Secrets"],
       ["master", "Master, managers, teams"],
       ["workflows", "Workflows"],
+      ["review-workflow", "Reviewed pull requests"],
       ["agents", "Managed agents"],
       ["notifications", "Notifications"],
     ],

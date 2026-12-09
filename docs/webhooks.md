@@ -38,6 +38,7 @@ secret = { env = "DEPLOY_HOOK_SECRET" }   # or { command = [...] }, or { secret 
 auth = "github"     # "bearer" (the default), "github", or "hmac"
 body = true         # pass the request body on to the agent
 per_minute = 6      # runs it accepts a minute, 1 to 60
+events = ["pull_request.opened", "pull_request.synchronize"]   # optional: see below
 ```
 
 A hook's name is 1 to 64 lowercase letters, digits, `-`, or `_`. The secret comes from an
@@ -50,6 +51,11 @@ restart. Saving the config starts the plugin:
 ```sh
 vendetta notify status   # plugins: webhooks=running
 ```
+
+`events` keeps a forge's other events from running it: each entry is `EVENT` or
+`EVENT.ACTION`, the event from `X-GitHub-Event` (Forgejo's and Gitea's headers too) and
+the action from the body's `action`. A proven request for another event is answered
+`202` with `{"skipped": true}`, runs nothing, and counts toward no rate.
 
 ### Call it
 
@@ -94,7 +100,7 @@ curl -X POST http://127.0.0.1:8787/hooks/deploy \
 
 | Answer | Why |
 |---|---|
-| `202` | Queued; `{"run", "hook"}` |
+| `202` | Queued; `{"run", "hook"}`, or `{"skipped": true}` for an event `events` leaves out |
 | `400` | Malformed, or sent too slowly (10 seconds) |
 | `401` | The secret or signature does not match |
 | `404` | No such hook; hooks are only at `/hooks/NAME` |
