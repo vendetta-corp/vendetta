@@ -69,10 +69,33 @@ export CARGO_INCREMENTAL=${CARGO_INCREMENTAL:-0}
 if [ -z "${RUSTC_WRAPPER:-}" ]; then
   sc=$(command -v sccache || { [ -x "$HOME/.cargo/bin/sccache" ] && echo "$HOME/.cargo/bin/sccache"; })
   [ -n "$sc" ] && export RUSTC_WRAPPER=$sc SCCACHE_CACHE_SIZE=${SCCACHE_CACHE_SIZE:-40G}
-  # Its server is shared by every checkout, so it is started here without a check's marks:
-  # one a check's cargo started carries that check's VENDETTA_TEST_RUN, and run.py stops it
-  # with the check, failing every other build compiling through it.
-  [ -n "$sc" ] && env -u VENDETTA_TEST_RUN -u VENDETTA_TEST_OWNER "$sc" --start-server >/dev/null 2>&1
+  # Its server, which runs every compile, is shared by every checkout. In the slice it is the
+  # user unit vendetta-sccache.service, at nice 19 and never idle-stopped, so no build's own
+  # nice, scope, or marks (run.py stops a check's processes with it) reach the others' compiles.
+  # Started here bare, it carries no check's marks.
+  sunit=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/vendetta-sccache.service
+  swant="[Unit]
+Description=sccache server for Vendetta builds (tests/slot)
+
+[Service]
+Slice=vendetta_tests.slice
+Nice=19
+Environment=SCCACHE_START_SERVER=1 SCCACHE_NO_DAEMON=1 SCCACHE_IDLE_TIMEOUT=0 SCCACHE_CACHE_SIZE=$SCCACHE_CACHE_SIZE
+ExecStart=$sc
+ExecStartPost=/bin/bash -c 'for i in {1..100}; do (: </dev/tcp/127.0.0.1/4226) 2>/dev/null && exit 0; sleep 0.1; done; exit 1'
+Restart=on-failure
+RestartSec=10"
+  if [ -n "$sc" ] && [ "${VENDETTA_SLICE:-1}" != 0 ] && [ -z "${SCCACHE_SERVER_PORT:-}" ] \
+    && systemctl --user show-environment >/dev/null 2>&1; then
+    if [ "$(cat "$sunit" 2>/dev/null)" != "$swant" ]; then
+      mkdir -p "${sunit%/*}" && printf '%s\n' "$swant" > "$sunit" && systemctl --user daemon-reload
+    fi
+    systemctl --user is-active --quiet vendetta-sccache.service \
+      || systemctl --user start vendetta-sccache.service 2>/dev/null \
+      || env -u VENDETTA_TEST_RUN -u VENDETTA_TEST_OWNER "$sc" --start-server >/dev/null 2>&1
+  elif [ -n "$sc" ]; then
+    env -u VENDETTA_TEST_RUN -u VENDETTA_TEST_OWNER "$sc" --start-server >/dev/null 2>&1
+  fi
 fi
 dir=${VENDETTA_SLOT_LOCKS:-${XDG_RUNTIME_DIR:-/tmp}/vendetta-slots}
 mkdir -p "$dir"
