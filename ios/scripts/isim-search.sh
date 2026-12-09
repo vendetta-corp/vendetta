@@ -33,7 +33,8 @@ above_id() {
 }
 
 history() {
-  until_says Master; to "taptext History"; until_says "Release lead"
+  # isim's segmented controls show no labels: History is the second segment.
+  until_says Master; to "tap 214 178"; until_says Live
   look history-top; to "shot $out/history-top.png"
   # The muted are at the list's end.
   to "drag 200 700 200 150 1; wait 2"; until_has history-muted
@@ -52,7 +53,7 @@ popup() {
 
 messages() {
   until_says Master; to "openurl vendetta://search/retry"; until_has search-scope
-  to "taptext Messages"; until_says Messages
+  to "tap 200 197"; until_says Messages
   look messages; to "shot $out/messages.png"
 }
 
