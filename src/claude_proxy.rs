@@ -634,6 +634,41 @@ pub fn status() -> Value {
     serde_json::to_value(status_answer()).unwrap_or_default()
 }
 
+/// Where omp's Anthropic requests go while it takes a proxied login: a host
+/// that resolves nowhere, which Vendetta's omp extension sends to the socket
+/// (`plugins/harness-omp/integrations/omp.ts`), so without it they fail.
+pub const OMP_CLAUDE_ORIGIN: &str = "http://claude.vendetta.invalid";
+
+/// The variable naming that socket to the extension.
+pub const OMP_CLAUDE_SOCKET: &str = "VENDETTA_ANTHROPIC_UNIX_SOCKET";
+
+/// The key the extension gives omp in the login's place (`claudePlaceholder`),
+/// which the proxy drops.
+pub const OMP_PLACEHOLDER: &str = "sk-ant-oat01-vendetta-placeholder";
+
+/// The variables that give `provider` the Claude login behind `socket`:
+/// Claude's socket mode with a placeholder token; for omp, its base URL and
+/// the socket its extension routes it to as well, Claude's own kept so a
+/// `claude` omp runs takes the same login (omp reads none of them). None
+/// holds a credential.
+pub fn claude_login_environment(provider: &str, socket: &Path) -> Vec<String> {
+    let base = match provider {
+        "claude" => "http://localhost",
+        "omp" => OMP_CLAUDE_ORIGIN,
+        _ => return Vec::new(),
+    };
+    let mut environment = vec![
+        format!("ANTHROPIC_UNIX_SOCKET={}", socket.display()),
+        format!("ANTHROPIC_BASE_URL={base}"),
+        format!("CLAUDE_CODE_OAUTH_TOKEN={}", PLACEHOLDER),
+        "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1".into(),
+    ];
+    if provider == "omp" {
+        environment.push(format!("{OMP_CLAUDE_SOCKET}={}", socket.display()));
+    }
+    environment
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

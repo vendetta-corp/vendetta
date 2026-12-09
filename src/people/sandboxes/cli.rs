@@ -1449,9 +1449,8 @@ fn install_source() -> Result<Option<PathBuf>> {
     let Some(revision) = REVISION else {
         return Ok(None);
     };
-    let record = crate::plugins::install::first_party::read_record(
-        &crate::plugins::install::first_party::record_path(),
-    )?;
+    let record =
+        crate::base::install::record::read_record(&crate::base::install::record::record_path())?;
     let Some(source) = record
         .source
         .filter(|_| record.revision.as_deref() == Some(revision))

@@ -23,6 +23,7 @@ use crate::base::proxies::{
     git, joined, offered, told,
 };
 use crate::base::proxies::{FILE, coordinator_dir};
+pub use crate::claude_proxy::claude_login_environment;
 use crate::coordinator::proxies::{Folder, HOST, is_git, valid_file, valid_socket};
 use anyhow::{Context, Result, bail, ensure};
 use base64::Engine as _;
@@ -191,42 +192,6 @@ pub fn omp_codex_environment(socket: &Path) -> Vec<String> {
         format!("{OMP_CODEX_SOCKET}={}", socket.display()),
         "PI_CODEX_WEBSOCKET=0".into(),
     ]
-}
-
-/// Where omp's Anthropic requests go while it takes a proxied login: a host
-/// that resolves nowhere, which Vendetta's omp extension sends to the socket
-/// (`plugins/harness-omp/integrations/omp.ts`), so without it they fail.
-pub const OMP_CLAUDE_ORIGIN: &str = "http://claude.vendetta.invalid";
-/// The variable naming that socket to the extension.
-pub const OMP_CLAUDE_SOCKET: &str = "VENDETTA_ANTHROPIC_UNIX_SOCKET";
-/// The key the extension gives omp in the login's place (`claudePlaceholder`),
-/// which the proxy drops.
-pub const OMP_PLACEHOLDER: &str = "sk-ant-oat01-vendetta-placeholder";
-
-/// The variables that give `provider` the Claude login behind `socket`:
-/// Claude's socket mode with a placeholder token; for omp, its base URL and
-/// the socket its extension routes it to as well, Claude's own kept so a
-/// `claude` omp runs takes the same login (omp reads none of them). None
-/// holds a credential.
-pub fn claude_login_environment(provider: &str, socket: &Path) -> Vec<String> {
-    let base = match provider {
-        "claude" => "http://localhost",
-        "omp" => OMP_CLAUDE_ORIGIN,
-        _ => return Vec::new(),
-    };
-    let mut environment = vec![
-        format!("ANTHROPIC_UNIX_SOCKET={}", socket.display()),
-        format!("ANTHROPIC_BASE_URL={base}"),
-        format!(
-            "CLAUDE_CODE_OAUTH_TOKEN={}",
-            crate::claude_proxy::PLACEHOLDER
-        ),
-        "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1".into(),
-    ];
-    if provider == "omp" {
-        environment.push(format!("{OMP_CLAUDE_SOCKET}={}", socket.display()));
-    }
-    environment
 }
 
 /// Where Codex's base URLs point under the bridge's origin, as the Claude
@@ -793,7 +758,10 @@ mod tests {
                 ),
                 "{omp:?}"
             );
-            assert!(omp.contains(&format!("ANTHROPIC_BASE_URL={OMP_CLAUDE_ORIGIN}")));
+            assert!(omp.contains(&format!(
+                "ANTHROPIC_BASE_URL={}",
+                crate::claude_proxy::OMP_CLAUDE_ORIGIN
+            )));
             assert!(!omp.iter().any(|variable| variable.contains("sk-ant")));
         }
         assert!(sandbox_login_environment("omp", "own").is_empty());

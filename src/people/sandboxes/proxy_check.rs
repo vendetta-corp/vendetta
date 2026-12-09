@@ -169,7 +169,7 @@ pub fn judge(mode: ProxyMode, seen: &[Seen], output: &str) -> Result<()> {
 /// request, with no credential but the extension's placeholder, and the reply
 /// printed.
 pub fn judge_omp(seen: &[Seen], output: &str) -> Result<()> {
-    let placeholder = crate::worker::proxies::OMP_PLACEHOLDER;
+    let placeholder = crate::claude_proxy::OMP_PLACEHOLDER;
     for request in seen {
         if let Some(credential) = &request.authorization {
             ensure!(
@@ -265,7 +265,7 @@ impl Stand {
     pub fn check_omp(&self, runtime: &Runtime, tag: &str, scratch: &Path) -> Result<()> {
         use super::provisioner::{VENDETTA, check_binds};
         let socket = Path::new(crate::claude_proxy::LINK).join(crate::claude_proxy::SOCKET);
-        let environment = crate::worker::proxies::claude_login_environment("omp", &socket);
+        let environment = crate::claude_proxy::claude_login_environment("omp", &socket);
         let script = format!(
             "{VENDETTA} install omp >/dev/null && exec env {} omp --model {OMP_MODEL} -p ok",
             environment.join(" ")
@@ -348,7 +348,7 @@ mod tests {
 
     #[test]
     fn omps_judge_wants_its_turn_and_only_its_placeholder() {
-        let placeholder = format!("Bearer {}", crate::worker::proxies::OMP_PLACEHOLDER);
+        let placeholder = format!("Bearer {}", crate::claude_proxy::OMP_PLACEHOLDER);
         let turn = Seen {
             method: "POST".into(),
             path: "/v1/messages?beta=true".into(),

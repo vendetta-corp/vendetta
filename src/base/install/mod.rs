@@ -5,6 +5,7 @@
 pub(crate) mod config;
 pub(crate) mod fetch;
 pub(crate) mod index;
+pub(crate) mod record;
 pub(crate) use crate::base::source;
 
 use anyhow::{Context, Result, bail};

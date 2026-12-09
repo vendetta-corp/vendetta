@@ -1341,7 +1341,7 @@ exclusive = true  # a 4 GB VM
 
 [[test]]
 run = "python3 tests/fleet_vm.py"
-paths = ["install.sh", "integrations/binaries.txt", "integrations/plugins.txt", "integrations/vendetta-*.service", "integrations/sandbox/sources.sh", "crates/tmux/src/managed.rs", "src/agents/launch.rs", "src/agents/launch/**", "src/base/places.rs", "src/coordinator/proxies.rs", "src/coordinator/tools.rs", "src/worker/proxies.rs", "src/base/proxies.rs", "plugins/harness-claude/src/lib.rs", "tests/fleet_vm.py", "src/agents/above.rs", "src/worker/above.rs"]
+paths = ["install.sh", "integrations/binaries.txt", "integrations/plugins.txt", "integrations/vendetta-*.service", "integrations/sandbox/sources.sh", "crates/tmux/src/managed.rs", "src/agents/launch.rs", "src/agents/launch/**", "src/base/places.rs", "src/coordinator/proxies.rs", "src/coordinator/tools.rs", "src/worker/proxies.rs", "src/base/proxies.rs", "plugins/harness-claude/src/lib.rs", "tests/fleet_vm.py", "src/agents/above.rs", "src/worker/above.rs", "src/claude_proxy.rs"]
 before = ["itest"]
 needs = "/dev/kvm, qemu, xorriso, and the network for the VM's packages and Rust (skipped without the first three); Claude Code installed here, whose binary alone it copies in; a cache disk in ~/.cache/vendetta-tests kept between runs"
 exclusive = true  # an 8-CPU, 10 GB VM that builds Vendetta
@@ -1781,7 +1781,7 @@ note = "omp stand-ins that stay starting, on an owned worker and tmux server: cr
 
 [[test]]
 run = "python3 tests/sandbox_omp.py"
-paths = ["plugins/harness-omp/src/lib.rs", "plugins/harness-omp/integrations/omp.ts", "src/worker/proxies.rs", "src/base/proxies.rs", "src/people/sandboxes/proxy_check.rs", "src/people/sandboxes/cli.rs", "src/people/sandboxes/link.rs", "src/people/sandboxes/route.rs", "integrations/sandbox/**", "tests/fixtures/sandbox_build.py", "tests/sandbox_omp.py", "src/people/handle.rs", "src/people/above.rs", "src/worker/above.rs"]
+paths = ["plugins/harness-omp/src/lib.rs", "plugins/harness-omp/integrations/omp.ts", "src/worker/proxies.rs", "src/base/proxies.rs", "src/people/sandboxes/proxy_check.rs", "src/people/sandboxes/cli.rs", "src/people/sandboxes/link.rs", "src/people/sandboxes/route.rs", "integrations/sandbox/**", "tests/fixtures/sandbox_build.py", "tests/sandbox_omp.py", "src/people/handle.rs", "src/people/above.rs", "src/worker/above.rs", "src/claude_proxy.rs"]
 before = ["itest", "sandbox"]
 needs = "Docker or Podman, and omp"
 dirs = "real"  # rootless Podman
