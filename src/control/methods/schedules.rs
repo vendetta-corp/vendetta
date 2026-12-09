@@ -72,15 +72,20 @@ fn trigger_schedule(control: &mut Control, name: &str, arguments: Value) -> Resu
         run: args.run,
         data: args.data,
     };
-    let outcomes = vendetta_scheduler::trigger(
-        &crate::scheduling::Worker,
-        control.terminals.socket(),
-        &args.id,
-        &trigger,
-    )?;
-    Ok(serde_json::to_value(Outcomes {
-        outcomes: serde_json::from_value(outcomes)?,
-    })?)
+    // A workflow's schedule runs in each trusted project that has it.
+    let ids = crate::projects::file::workflow_schedules(&args.id)?.unwrap_or(vec![args.id]);
+    let mut outcomes = Vec::new();
+    for id in ids {
+        let ran = vendetta_scheduler::trigger(
+            &crate::scheduling::Worker,
+            control.terminals.socket(),
+            &id,
+            &trigger,
+        )?;
+        let ran: Outcomes = serde_json::from_value(serde_json::json!({ "outcomes": ran }))?;
+        outcomes.extend(ran.outcomes);
+    }
+    Ok(serde_json::to_value(Outcomes { outcomes })?)
 }
 
 /// The owner's view: every schedule, including the Master's,

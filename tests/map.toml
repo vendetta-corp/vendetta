@@ -1387,6 +1387,12 @@ paths = ["src/control/methods/workflows.rs", "src/control/methods.rs", "src/cont
 before = ["itest"]
 
 [[test]]
+run = "python3 tests/workflow_agents.py"
+note = "A format-2 workflow's agent starts in a trusted project as NAME.ID and in no untrusted one; a webhook naming workflow:NAME/ID runs its trigger-only schedule once, to that agent, with the body."
+paths = ["src/workflows/{manifest,resolve}.rs", "src/projects/{file,reconcile}.rs", "src/control/methods/schedules.rs", "plugins/webhooks/**", "tests/workflow_agents.py", "tests/project_file.py"]
+before = ["itest"]
+
+[[test]]
 run = "python3 tests/plugin_commands.py"
 note = "vendetta NAME runs plugins' commands: stdin, arguments, exit code, help, clashes, and vendetta tui in an owned session."
 paths = ["crates/plugins/src/commands.rs", "crates/plugins/src/lib.rs", "crates/plugins/src/supervision.rs", "src/plugins.rs", "src/main.rs", "apps/tui/src/main.rs", "plugins/app/src/main.rs", "plugins/telegram/src/main.rs", "plugins/discord/src/main.rs", "crates/chat-router/src/plugin.rs", "docs/plugins.md"]

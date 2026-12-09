@@ -127,6 +127,8 @@ pub(super) struct Agent {
     pub(super) idle_stop: Option<u64>,
     /// Where it may run (`placement.rs`); none: the project's default place.
     pub(super) on: Option<super::placement::Selector>,
+    /// The named role of its workflow it takes, for a workflow's agent.
+    pub(super) role: Option<String>,
 }
 
 /// How long an idle-stopping agent waits by default.
@@ -190,6 +192,7 @@ impl Agent {
             manager: self.manager,
             managed_by: self.managed_by.clone(),
             idle_stop: self.idle_stop,
+            role: self.role.clone(),
         }
     }
 }
@@ -327,6 +330,15 @@ pub(super) fn check(
     found: Option<&str>,
 ) -> Result<Checked> {
     let raw: Raw = toml::from_str(text).map_err(|error| anyhow::anyhow!("{}", error.message()))?;
+    check_raw(folder, raw, master, found)
+}
+
+fn check_raw(
+    folder: &Path,
+    raw: Raw,
+    master: Option<&str>,
+    found: Option<&str>,
+) -> Result<Checked> {
     let folder_text = folder
         .to_str()
         .context("The project folder must be UTF-8")?;
@@ -450,6 +462,7 @@ pub(super) fn check(
                 }
                 None => None,
             },
+            role: None,
         });
     }
     // A sandbox's agents run on there: nothing stops them idle yet.
@@ -590,6 +603,210 @@ pub(super) fn check(
         schedules,
         workflows,
     })
+}
+
+// ------------------------------------------------- a workflow's declarations
+
+/// A workflow's `[agents]` or `[schedules]`, by id, as its manifest has them.
+pub(crate) type Tables = BTreeMap<String, toml::Table>;
+
+/// Its agents with the `role` each names taken out, so the rest reads as a
+/// project file's.
+fn without_roles(agents: &Tables) -> Result<(toml::Table, BTreeMap<String, String>)> {
+    let mut rest = toml::Table::new();
+    let mut roles = BTreeMap::new();
+    for (id, table) in agents {
+        let mut table = table.clone();
+        if let Some(role) = table.remove("role") {
+            let toml::Value::String(role) = role else {
+                bail!("agents.{id}.role names one of the workflow's roles");
+            };
+            roles.insert(id.clone(), role);
+        }
+        rest.insert(id.clone(), toml::Value::Table(table));
+    }
+    Ok((rest, roles))
+}
+
+fn raw_of(agents: toml::Table, schedules: &Tables) -> Result<Raw> {
+    let schedules: toml::Table = schedules
+        .iter()
+        .map(|(id, table)| (id.clone(), toml::Value::Table(table.clone())))
+        .collect();
+    let mut table = toml::Table::new();
+    table.insert("agents".into(), toml::Value::Table(agents));
+    table.insert("schedules".into(), toml::Value::Table(schedules));
+    toml::Value::Table(table)
+        .try_into::<Raw>()
+        .map_err(|error| anyhow::anyhow!("{}", error.message()))
+}
+
+/// A workflow's agents and schedules as written, with no project at hand:
+/// what a project file's checks need no folder for. `roles` are its named
+/// roles; the rest is checked in each project it applies in.
+pub(crate) fn check_declared(agents: &Tables, schedules: &Tables, roles: &[&str]) -> Result<()> {
+    let (rest, named) = without_roles(agents)?;
+    for (id, role) in &named {
+        ensure!(
+            roles.contains(&role.as_str()),
+            "agents.{id}.role: {role:?} is not one of the workflow's [roles]"
+        );
+    }
+    let raw = raw_of(rest, schedules)?;
+    ensure!(
+        raw.agents.len() <= MAX_AGENTS,
+        "At most {MAX_AGENTS} agents"
+    );
+    ensure!(
+        raw.schedules.len() <= MAX_SCHEDULES,
+        "At most {MAX_SCHEDULES} schedules"
+    );
+    for (id, agent) in &raw.agents {
+        check_id("Agent", id)?;
+        let what = format!("agents.{id}");
+        if let Some(name) = &agent.provider {
+            name.parse::<vendetta_protocol::ProviderId>()
+                .with_context(|| format!("{what}: unknown provider {name:?}"))?;
+        }
+        if let Some(name) = &agent.name {
+            check_text(&format!("{what}.name"), name, MAX_NAME)?;
+            ensure!(!name.contains('\n'), "{what}.name is one line");
+        }
+        if let Some(brief) = &agent.brief {
+            check_text(&format!("{what}.brief"), brief, MAX_BRIEF)?;
+        }
+        inside_clone(Path::new("/"), agent.cwd.as_deref(), &what)?;
+        idle_stop(&what, agent, &raw.defaults)?;
+        if let Some(RawManager::Of(of)) = &agent.manager {
+            ensure!(
+                raw.agents.contains_key(of) && of != id,
+                "{what}.manager names {of:?}, which is not another of the workflow's agents"
+            );
+        }
+        if let Some(on) = &agent.on {
+            on.check(&what)?;
+        }
+    }
+    for (id, schedule) in &raw.schedules {
+        check_id("Schedule", id)?;
+        let what = format!("schedules.{id}");
+        check_text(&format!("{what}.prompt"), &schedule.prompt, MAX_PROMPT)?;
+        if let Some(name) = &schedule.agent {
+            ensure!(
+                raw.agents.contains_key(name),
+                "{what}.agent names {name:?}, which is not one of the workflow's agents"
+            );
+        }
+        ensure!(
+            !(schedule.new && schedule.reuse),
+            "{what}: choose new or reuse, not both"
+        );
+        inside_clone(Path::new("/"), schedule.cwd.as_deref(), &what)?;
+        if schedule.cron.is_some() || schedule.at.is_some() {
+            vendetta_scheduler::preview(
+                schedule.cron.as_deref(),
+                schedule.at.as_deref(),
+                schedule.timezone.as_deref(),
+            )
+            .with_context(|| what.clone())?;
+        } else {
+            ensure!(
+                schedule.timezone.is_none(),
+                "{what}: a time zone applies only to cron schedules"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// What workflow `name` declares, checked in the project of `folder` as its
+/// file would be, its ids as `NAME.ID`. `project` is the project the file
+/// checked as.
+pub(super) fn check_workflow(
+    folder: &Path,
+    project: &str,
+    master: Option<&str>,
+    name: &str,
+    agents: &Tables,
+    schedules: &Tables,
+) -> Result<(Vec<Agent>, Vec<vendetta_scheduler::Schedule>)> {
+    let (rest, roles) = without_roles(agents)?;
+    let raw = raw_of(rest, schedules)?;
+    let checked = check_raw(folder, raw, master, Some(project))?;
+    let named = |id: &str| format!("{name}.{id}");
+    let agents = checked
+        .agents
+        .into_iter()
+        .map(|mut agent| {
+            agent.role = roles.get(&agent.id).cloned();
+            agent.id = named(&agent.id);
+            agent.managed_by = agent.managed_by.as_deref().map(named);
+            agent
+        })
+        .collect();
+    let schedules = checked
+        .schedules
+        .into_iter()
+        .map(|mut schedule| {
+            if let Some(source) = schedule.source.as_mut() {
+                source.id = named(&source.id);
+                source.agent = source.agent.as_deref().map(named);
+                schedule.id = vendetta_scheduler::schedule_id(&source.folder, &source.id);
+            }
+            schedule
+        })
+        .collect();
+    Ok((agents, schedules))
+}
+
+/// Whether a declared id is a workflow's, `NAME.ID`: its project's trust
+/// is all it needs.
+pub(super) fn from_workflow(id: &str) -> bool {
+    id.contains('.')
+}
+
+/// The schedules a trigger's `workflow:NAME/ID` names: that workflow's
+/// schedule in each trusted project it applies in, or with `@PROJECT`, in
+/// that one. None: `target` is a schedule's own id.
+pub(crate) fn workflow_schedules(target: &str) -> Result<Option<Vec<String>>> {
+    let Some(rest) = target.strip_prefix("workflow:") else {
+        return Ok(None);
+    };
+    let (named, project) = match rest.split_once('@') {
+        Some((named, project)) => (named, Some(project)),
+        None => (rest, None),
+    };
+    let (workflow, id) = named
+        .split_once('/')
+        .filter(|(workflow, id)| !workflow.is_empty() && !id.is_empty())
+        .context("Name it workflow:NAME/ID, or workflow:NAME/ID@PROJECT")?;
+    let wanted = format!("{workflow}.{id}");
+    let trust = trust()?;
+    let ids: Vec<String> = vendetta_scheduler::records()?
+        .into_iter()
+        .filter_map(|record| {
+            let source = record.schedule.source.as_ref()?;
+            let in_project = |project: &str| {
+                record.schedule.tmux_session == project
+                    || project_key(&source.folder)
+                        .and_then(|key| crate::projects::registry::name_of(&key))
+                        .is_some_and(|name| name == project)
+            };
+            (source.kind == "file"
+                && source.id == wanted
+                && trust.trusts(&source.folder)
+                && project.is_none_or(in_project))
+            .then(|| record.schedule.id.clone())
+        })
+        .collect();
+    ensure!(
+        !ids.is_empty(),
+        "No trusted project has workflow {workflow}'s schedule {id}{}",
+        project
+            .map(|project| format!(" in {project}"))
+            .unwrap_or_default()
+    );
+    Ok(Some(ids))
 }
 
 /// Checks a `vendetta.toml` as an agent just wrote it, in its working copy,
@@ -798,9 +1015,12 @@ impl Trust {
     }
 
     /// Whether the owner approved `kind` `id` in the trusted project of `folder`.
+    /// Whether the owner approved `id` in `folder`'s file; a workflow's
+    /// agent or schedule needs only the project's trust.
     pub(super) fn approves(&self, folder: &str, kind: &str, id: &str) -> bool {
-        self.entry(folder)
-            .is_some_and(|trusted| trusted.approved.contains(&item(kind, id)))
+        self.entry(folder).is_some_and(|trusted| {
+            (kind != "workflow" && from_workflow(id)) || trusted.approved.contains(&item(kind, id))
+        })
     }
 
     /// The version of `item` last approved or applied in `folder`'s project.
@@ -1244,6 +1464,9 @@ pub(super) struct Spec {
     /// Seconds idle before it stops until needed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) idle_stop: Option<u64>,
+    /// Its workflow's named role.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) role: Option<String>,
 }
 
 impl Declared {
@@ -1271,6 +1494,7 @@ impl Declared {
                 managed_by: self.spec.managed_by.clone(),
                 idle_stop: self.spec.idle_stop,
                 on: None,
+                role: self.spec.role.clone(),
             },
             project,
         ))
@@ -2233,6 +2457,125 @@ prompt = "Deps"
         .map(|error| format!("{error:#}"))
         .unwrap_or_default();
         assert!(error.contains("at most 16"), "{error}");
+    }
+
+    fn tables(text: &str) -> (Tables, Tables) {
+        let mut table: toml::Table = toml::from_str(text).unwrap();
+        let mut take = |key: &str| -> Tables {
+            match table.remove(key) {
+                Some(toml::Value::Table(by_id)) => by_id
+                    .into_iter()
+                    .map(|(id, value)| (id, value.as_table().unwrap().clone()))
+                    .collect(),
+                _ => Tables::new(),
+            }
+        };
+        (take("agents"), take("schedules"))
+    }
+
+    #[test]
+    fn a_workflows_agents_and_schedules_check_as_a_files_under_its_name() {
+        let (_temp, folder) = folder();
+        let (agents, schedules) = tables(
+            r#"
+[agents.general]
+provider = "fixture"
+manager = true
+role = "lead"
+[agents.helper]
+provider = "fixture"
+manager = "general"
+cwd = "backend"
+[schedules.review]
+agent = "general"
+prompt = "Review the pull request in the data."
+"#,
+        );
+        check_declared(&agents, &schedules, &["lead"]).unwrap();
+        let (agents_in, schedules_in) =
+            check_workflow(&folder, "shop", None, "flow", &agents, &schedules).unwrap();
+        let ids: Vec<_> = agents_in.iter().map(|agent| agent.id.as_str()).collect();
+        assert_eq!(ids, ["flow.general", "flow.helper"]);
+        assert_eq!(agents_in[0].role.as_deref(), Some("lead"));
+        assert_eq!(agents_in[1].managed_by.as_deref(), Some("flow.general"));
+        assert!(agents_in[1].cwd.ends_with("shop/backend"));
+        let review = &schedules_in[0];
+        let source = review.source.as_ref().unwrap();
+        assert_eq!(source.id, "flow.review");
+        assert_eq!(source.agent.as_deref(), Some("flow.general"));
+        assert_eq!(
+            review.id,
+            vendetta_scheduler::schedule_id(folder.to_str().unwrap(), "flow.review")
+        );
+        // Neither cron nor at: only a trigger runs it.
+        assert!(review.cron.is_none() && review.at.is_none());
+        assert_eq!(review.tmux_session, "shop");
+        // Its project's trust is all it needs; a file's own ids need approval.
+        let init = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&folder)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .output()
+            .unwrap();
+        assert!(init.status.success(), "{init:?}");
+        let folder = folder.to_str().unwrap();
+        let mut trust = Trust::default();
+        trust.projects.insert(
+            project_key(folder).unwrap(),
+            Trusted {
+                trusted_ms: 1,
+                approved: BTreeSet::new(),
+                versions: BTreeMap::new(),
+            },
+        );
+        assert!(trust.approves(folder, "agent", "flow.general"));
+        assert!(trust.approves(folder, "schedule", "flow.review"));
+        assert!(!trust.approves(folder, "agent", "general"));
+        assert!(!Trust::default().approves(folder, "agent", "flow.general"));
+        for (text, roles, why) in [
+            (
+                "[agents.a]
+role = \"nobody\"",
+                vec![],
+                "not one of the workflow's [roles]",
+            ),
+            (
+                "[agents.a]
+bogus = 1",
+                vec![],
+                "unknown field",
+            ),
+            (
+                "[agents.a]
+cwd = \"..\"",
+                vec![],
+                "leaves the project folder",
+            ),
+            (
+                "[agents.a]
+manager = \"b\"",
+                vec![],
+                "not another",
+            ),
+            (
+                "[schedules.s]\nprompt = \"x\"\nagent = \"b\"",
+                vec![],
+                "not one of the workflow's agents",
+            ),
+            (
+                "[schedules.s]\nprompt = \"x\"\ncron = \"nope\"",
+                vec![],
+                "schedules.s",
+            ),
+        ] {
+            let (agents, schedules) = tables(text);
+            let error = check_declared(&agents, &schedules, &roles)
+                .err()
+                .map(|error| format!("{error:#}"))
+                .unwrap_or_default();
+            assert!(error.contains(why), "{text}: {error}");
+        }
     }
 
     #[test]
