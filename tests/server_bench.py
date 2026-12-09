@@ -14,7 +14,7 @@ Usage, after cargo build --profile itest --locked (or --release, naming target/r
     python3 tests/server_bench.py [BINARY_DIR] [--agents N] [--history N] [--running N]
                                   [--managed N] [--seconds S] [--no-extra] [--keep]
                                   [--prose] [--claude-records N] [--claude-beat S] [--peer] [--scan-ms MS]
-                                  [--strace THREAD] [--perf THREAD] [--processes N]
+                                  [--strace THREAD] [--perf THREAD] [--processes N] [--counts]
                                   [--lifecycle N] [--peer-polls HZ] [--listers HZ]
                                   [--connections N] [--runtimes N] [--dir PATH] [--router-trace MS]
 Run it under `tests/slot --integration`, before and after a change; windows of 300 s or
@@ -28,6 +28,11 @@ bench's worker, so it serves a peer while the windows run. --scan-ms sets the wo
 agent discovery cadence (VENDETTA_TEST_AGENT_SCAN_MS) to compare cadences. --strace
 THREAD counts the syscalls of the worker's threads so named over the idle window
 (with sudo -n); strace slows what it traces, so that run's CPU is not comparable.
+--counts counts, with sudo -n strace on every worker thread, the opens of /proc/PID/stat,
+stats (of history files apart), directory reads and all counted calls: per idle minute, and
+per call of list_agents, list_history, read_agent_messages, read_agent_progress,
+idle_agent_status and overview, above the idle rate. They vary far less between machines
+than times do: tests/perf/nightly.py holds them to baselines.
 --perf THREAD samples where those threads spend their time while agents run; give it
 the itest build (target/itest), which keeps symbols (with sudo -n, as --strace).
 --processes N starts N idle processes, so each scan of /proc walks as many as a busy
@@ -337,6 +342,93 @@ def extra_config(root):
             f'[plugins.caller]\ncommand = ["{sys.executable}", "{root}/caller.py", "{root}"]\n')
 
 
+# What --counts counts: the worker's opens, stats and directory reads, by what they touch.
+COUNTED = ('openat', 'statx', 'newfstatat', 'getdents64', 'readlink')
+
+
+def traced(worker, action, thread=None, method=None):
+    """The worker's counted syscalls, every thread's or `thread`'s alone, while
+    `action` runs, as ({kind: count}, seconds); with `method`, only those of the
+    threads that received a request for it. Lines are kept by their own time,
+    so attaching and detaching are not counted."""
+    out = Path(tempfile.mkdtemp(prefix='vt-c-')) / 'trace'
+    target = ['-p', str(thread)] if thread else ['-f', '-p', str(worker.pid)]
+    calls = COUNTED + (('recvfrom', 'read') if method else ())
+    tracer = subprocess.Popen(['sudo', '-n', 'strace', '-qq', '-ttt', '-s', '120', '-e', 'trace=' + ','.join(calls),
+                               '-o', str(out), *target],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    wait_for(lambda: out.exists() or tracer.poll() is not None, 'strace attached', timeout=30)
+    assert tracer.poll() is None, tracer.communicate()[1]
+    time.sleep(1.5)
+    started = time.time()
+    action()
+    ended = time.time()
+    subprocess.run(['sudo', '-n', 'kill', '-INT', str(tracer.pid)], capture_output=True)
+    tracer.communicate(timeout=60)
+    lines = out.read_text(errors='replace').splitlines()
+    if method:
+        asked = re.compile(r'method\\*"\s*:\s*\\*"' + method + r'\\*"')
+        tids = {line.split()[0] for line in lines if asked.search(line)}
+        assert tids, f'no thread received {method}'
+        lines = [line for line in lines if line.split()[0] in tids]
+    counts = collections.Counter()
+    for line in lines:
+        match = re.match(r'(?:\d+\s+)?([\d.]+) (\w+)\((?:AT_FDCWD, |-?\d+, )?(?:"([^"]*)")?', line)
+        if not match or not started <= float(match.group(1)) <= ended or match.group(2) not in COUNTED:
+            continue
+        call, path = match.group(2), match.group(3) or ''
+        counts['all'] += 1
+        if call == 'openat' and re.fullmatch(r'/proc/\d+/stat', path):
+            counts['proc_stat'] += 1
+        elif path.startswith('/proc/'):
+            counts['proc_other'] += 1
+        if call in ('statx', 'newfstatat'):
+            counts['stat'] += 1
+            if '/history/' in path or path.endswith('.jsonl'):
+                counts['history_stat'] += 1
+        if call == 'getdents64':
+            counts['getdents'] += 1
+    return counts, ended - started
+
+
+def serving_thread(worker, connect):
+    """The worker thread that serves the connection `connect` opens: the
+    control-connect thread that was not there before."""
+    def threads():
+        return {task.name for task in Path(f'/proc/{worker.pid}/task').iterdir()
+                if (task / 'comm').read_text().strip() == 'control-connect'}
+    before = threads()
+    connection = connect()
+    connection.call('list_agents')
+    new = threads() - before
+    assert len(new) == 1, f'expected one new control-connect thread, found {sorted(new)}'
+    return connection, int(new.pop())
+
+
+def count_calls(env, control, root, worker, extra):
+    """--counts: what the worker reads while idle, per minute, and per call of
+    its hot reads above that, printed as `counts ...: kind=value` lines."""
+    idle, seconds = traced(worker, lambda: time.sleep(20))
+    print('counts idle per minute: ' + '  '.join(f'{kind}={60 * idle.get(kind, 0) / seconds:.0f}' for kind in KINDS))
+    # Control calls on a connection of their own, traced on the thread that serves it alone;
+    # its handles are its own.
+    counted, thread = serving_thread(worker, lambda: owned_worker.Control(env, 'counts'))
+    first = counted.call('list_agents')['agents'][0]['id']
+    calls = [('list_agents', None), ('list_history', None), ('read_agent_messages', {'id': first}),
+             ('read_agent_progress', {'id': first}), ('idle_agent_status', {'id': first})]
+    n = 10
+    for method, params in calls + ([('overview', None)] if extra else []):
+        if method == 'overview':
+            # The caller plugin's connection: the threads that received it.
+            counts, _ = traced(worker, lambda: plugin_timed(root, 'overview', n=n), method='overview')
+        else:
+            counts, _ = traced(worker, lambda: [counted.call(method, params) for _ in range(n)], thread)
+        print(f'counts per call {method}: ' + '  '.join(f'{kind}={counts.get(kind, 0) / n:.0f}' for kind in KINDS))
+
+
+KINDS = ('all', 'proc_stat', 'proc_other', 'stat', 'history_stat', 'getdents')
+
+
 def timed(control, method, params=None, n=10):
     times = []
     for _ in range(n):
@@ -408,6 +500,8 @@ def main():
                         help="where the owned state directory goes (default under /tmp); a disk's fsync costs show only on it")
     parser.add_argument('--router-trace', type=int, metavar='MS',
                         help="print the app router's ticks slower than MS, by phase and control method")
+    parser.add_argument('--counts', action='store_true',
+                        help="count the worker's opens and stats, idle and per hot read (with sudo -n strace)")
     parser.add_argument('--strace', metavar='THREAD', help="count syscalls of the worker's threads so named, idle")
     parser.add_argument('--perf', metavar='THREAD',
                         help="sample the worker's threads so named while agents run, with perf; "
@@ -594,6 +688,8 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop, 
         # The caller plugin takes the request once it runs.
         print(plugin_timed(root, 'overview', n=5))
         transcribe_bench(control, root)
+    if args.counts:
+        count_calls(env, control, root, worker, not args.no_extra)
     # App: pair, snapshot, actions, reconnects.
     pairing = subprocess.run([str(plugin), 'pair'], env=env, capture_output=True, text=True, timeout=20, check=True).stdout
     code = re.search(r'Pairing code: ([A-Z0-9-]+)', pairing).group(1)
