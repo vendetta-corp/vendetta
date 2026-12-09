@@ -16,6 +16,8 @@ use vendetta_protocol::secrets::{
     Described, GrantedBy, SecretRef, SecretRequest, SecretValue, VaultName,
 };
 
+use vendetta_protocol::secrets::ANSWER_KEPT_MS;
+
 /// How long a decided or expired request is kept for its caller.
 const KEPT_MS: u64 = vendetta_protocol::secrets::REQUEST_LIFETIME_MS;
 /// How often a waiting call checks whether its caller went.
@@ -62,6 +64,9 @@ pub(crate) struct Open {
     pub held: Option<Held>,
     /// A save's vault, as the owner picked it.
     pub vault: Option<VaultName>,
+    /// An ask's answer until its agent takes it, it is denied, or
+    /// [`ANSWER_KEPT_MS`] after the owner gave it.
+    pub answer: Option<SecretValue>,
     /// Calls waiting on it now: a decision with none gets the agent a notice.
     pub waiting: usize,
     /// A once decision was used.
@@ -82,8 +87,12 @@ impl Requests {
             .insert(open.request.id.clone(), open);
     }
 
+    /// A request as it stands, without an ask's answer, which only
+    /// [`Self::take_answer`] hands out.
     pub(crate) fn get(&self, id: &str) -> Option<Open> {
-        self.open.lock().unwrap().get(id).cloned()
+        let mut found = self.open.lock().unwrap().get(id).cloned()?;
+        found.answer = None;
+        Some(found)
     }
 
     /// The undecided ones, oldest first.
@@ -118,6 +127,7 @@ impl Requests {
         let found = open.get_mut(id).filter(|open| open.decision.is_none())?;
         if !matches!(decision, Decision::Allowed(_)) {
             found.held = None;
+            found.answer = None;
         }
         found.decision = Some(decision);
         found.settled_ms = Some(now_ms);
@@ -126,6 +136,31 @@ impl Requests {
         drop(open);
         self.changed.notify_all();
         Some(settled)
+    }
+
+    /// Allows an ask with the owner's answer, held for its agent.
+    pub(crate) fn settle_answer(
+        &self,
+        id: &str,
+        granted: GrantedBy,
+        now_ms: u64,
+        answer: SecretValue,
+    ) -> Option<Open> {
+        let mut open = self.open.lock().unwrap();
+        let found = open.get_mut(id).filter(|open| open.decision.is_none())?;
+        found.decision = Some(Decision::Allowed(granted));
+        found.settled_ms = Some(now_ms);
+        found.answer = Some(answer);
+        let mut settled = found.clone();
+        settled.answer = None;
+        drop(open);
+        self.changed.notify_all();
+        Some(settled)
+    }
+
+    /// An ask's answer, taken once.
+    pub(crate) fn take_answer(&self, id: &str) -> Option<SecretValue> {
+        self.open.lock().unwrap().get_mut(id)?.answer.take()
     }
 
     /// Expires the undecided ones past their time and forgets the settled
@@ -138,6 +173,7 @@ impl Requests {
                 request.decision = Some(Decision::Expired);
                 request.settled_ms = Some(now_ms);
                 request.held = None;
+                request.answer = None;
                 expired.push(request.clone());
             }
         }
@@ -147,6 +183,12 @@ impl Requests {
         for request in open.values_mut() {
             if request.request.expires_ms <= now_ms {
                 request.held = None;
+            }
+            if request
+                .settled_ms
+                .is_some_and(|at| at + ANSWER_KEPT_MS <= now_ms)
+            {
+                request.answer = None;
             }
         }
         drop(open);
@@ -213,6 +255,8 @@ mod tests {
                 requester: Actor::Owner,
                 items: Vec::new(),
                 save: None,
+                ask: None,
+                confirm: None,
                 reason: None,
                 command: None,
                 scopes: vec![Scope::Session],
@@ -222,6 +266,7 @@ mod tests {
             settled_ms: None,
             held: None,
             vault: None,
+            answer: None,
             waiting: 0,
             used: false,
         }

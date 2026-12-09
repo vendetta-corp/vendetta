@@ -2178,8 +2178,9 @@ final class AppModel {
         }
     }
 
-    /// A message's button; `vault` with a secret request's choice, the save's vault the owner saw picked.
-    func press(_ button: Choice, on message: Message, vault: String? = nil) {
+    /// A message's button; `vault` with a secret request's choice, the save's vault the owner saw picked;
+    /// `value` with an ask's Send, what the owner typed, kept nowhere but this frame.
+    func press(_ button: Choice, on message: Message, vault: String? = nil, value: String? = nil) {
         Haptics.select()
         // Its own ID, so Vendetta runs it once however often it arrives.
         var frame: [String: JSON] = [
@@ -2187,6 +2188,7 @@ final class AppModel {
             "message": .string(message.id), "data": .string(button.data), "request": .string(UUID().uuidString),
         ]
         if let vault { frame["vault"] = .string(vault) }
+        if let value { frame["value"] = .string(value) }
         let task = send(.object(frame))
         Task { [weak self] in
             if await task.value == false { self?.toast = Toast(text: "Offline. Choice not sent.", isError: true) }

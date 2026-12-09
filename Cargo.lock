@@ -5035,6 +5035,7 @@ dependencies = [
  "vendetta-terminal",
  "vendetta-tmux",
  "vendetta-ui-common",
+ "zeroize",
  "zune-jpeg",
 ]
 

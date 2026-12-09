@@ -420,11 +420,33 @@ extension MockSocket {
                 "vaults": [["id": "v-agents", "name": "Agents"], ["id": "v-work", "name": "Work"]],
             ],
         ]),
+        MockSecretRequest(id: "r-otp", number: 97, minutes: 8, card: [
+            "access": "ask", "reason": "finish signing in to publish the release",
+            "ask": ["label": "GitHub 2FA code", "origin": "https://github.com"],
+        ]),
+        MockSecretRequest(id: "r-conf", number: 98, minutes: 8.5, card: [
+            "access": "confirm",
+            "confirm": ["changes": [
+                ["title": "Proton Pass: see Agents", "detail": "Agents of every project may ask for its items"],
+                ["title": "Allow shop to read GitHub PAT", "detail": "Agents of shop read it without asking"],
+            ]],
+        ]),
     ]
 
     static let secretChoices: [(scope: String, label: String)] = [
         ("session", "This session"), ("once", "Once"), ("project", "Project, 8 h"), ("always", "Always"),
     ]
+
+    /// The ways to allow a request: an ask's Send, a confirmation's Confirm,
+    /// a save's all but Always, a read's all.
+    static func secretChoices(_ access: String) -> [(scope: String, label: String)] {
+        switch access {
+        case "ask": [("once", "Send")]
+        case "confirm": [("once", "Confirm")]
+        case "save": secretChoices.filter { $0.scope != "always" }
+        default: secretChoices
+        }
+    }
 
     static func secretMessage(_ item: MockSecretRequest, base: Double) -> JSON {
         let ts = base + item.minutes * 60_000
@@ -432,8 +454,8 @@ extension MockSocket {
         card["request"] = .string(item.id)
         card["requester"] = deployer
         card["expires_ms"] = .number(ts + 600_000)
-        let saving = card["access"] == "save"
-        let choices = secretChoices.filter { !saving || $0.scope != "always" }
+        let access = card["access"]?.string ?? "read"
+        let choices = secretChoices(access)
         card["choices"] = .array(choices.map { ["scope": .string($0.scope), "label": .string($0.label), "data": .string("k:\(item.id):\($0.scope)")] })
         card["deny"] = .string("k:\(item.id):deny")
         let decision = secretDecisions[item.id]
@@ -443,10 +465,16 @@ extension MockSocket {
             card["command"] = nil
         }
         let title = item.card["save"]?["title"].string ?? item.card["items"]?[0]["title"].string ?? ""
+        let text =
+            switch access {
+            case "ask": "Agent “Deploy” (omp, shop) asks you for “\(item.card["ask"]?["label"].string ?? "")”"
+            case "confirm": "Agent “Deploy” (omp, shop) asks you to confirm config's secrets"
+            case "save": "Agent “Deploy” (omp, shop) asks to save a secret\n\(title)"
+            default: "Agent “Deploy” (omp, shop) asks for a secret\n\(title)"
+            }
         var value: [String: JSON] = [
             "id": .string(String(UInt64(ts) * 1000 + UInt64(item.number))), "topic": "t-approval", "from": "agent", "ts": .number(ts),
-            "kind": "text", "format": "plain", "secret": .object(card),
-            "text": .string("Agent “Deploy” (omp, shop) \(saving ? "asks to save" : "asks for") a secret\n\(title)"),
+            "kind": "text", "format": "plain", "secret": .object(card), "text": .string(text),
         ]
         if decision == nil {
             value["buttons"] = [
@@ -458,24 +486,30 @@ extension MockSocket {
     }
 
     /// The cards in Deploy's chat: every one, or with MUX_SECRETS `settled`,
-    /// `read`, or `save` only those, so each shows at the chat's end.
+    /// `read`, `save`, `ask`, `sent` (the ask, sent), or `confirm` only those,
+    /// so each shows at the chat's end.
     static func secretMessages(base: Double) -> [JSON] {
         guard MockSecrets.on else { return [] }
         let only = ProcessInfo.processInfo.environment["MUX_SECRETS"] ?? ""
         let settled: Set<String> = ["r-stripe", "r-ssh", "r-npm"]
+        if only == "sent", secretDecisions["r-otp"] == nil { secretDecisions["r-otp"] = ["state": "allowed", "scope": "once"] }
         return secretRequests.filter { item in
             switch only {
             case "settled": settled.contains(item.id)
             case "read": item.id == "r-gh"
             case "save": item.id == "r-cf"
+            case "ask", "sent": item.id == "r-otp"
+            case "confirm": item.id == "r-conf"
             default: true
             }
         }
         .map { secretMessage($0, base: base) }
     }
 
-    /// A press on an open card: a choice (a save's with its vault) or Deny decides it, once.
-    func pressSecret(_ data: String, vault: String?) -> Bool {
+    /// A press on an open card: a choice (a save's with its vault, an ask's
+    /// with its value) or Deny decides it, once. Send without a value, or a
+    /// value anywhere else, is refused, as the server does.
+    func pressSecret(_ data: String, vault: String?, value: String?) -> Bool {
         let parts = data.split(separator: ":").map(String.init)
         guard MockSecrets.on, parts.count >= 3, parts[0] == "k", let item = Self.secretRequests.first(where: { $0.id == parts[1] }) else {
             return false
@@ -484,12 +518,20 @@ extension MockSocket {
             push(["type": "toast", "text": "This request is no longer open. Nothing was sent."])
             return true
         }
+        let asking = item.card["access"] == "ask"
+        // Only an ask's Send carries a value, and it must.
+        let sending = asking && parts[2] != "deny"
+        guard value == nil ? !sending : sending && value?.isEmpty == false else {
+            push(["type": "toast", "text": .string(asking ? "Type the value to send." : "Nothing was sent."), "warning": true])
+            return true
+        }
         switch parts[2] {
         case "deny":
             Self.secretDecisions[item.id] = ["state": "denied"]
             push(["type": "toast", "text": "Denied."])
         default:
             let label = Self.secretChoices.first { $0.scope == parts[2] }?.label ?? parts[2]
+            let access = item.card["access"]?.string ?? "read"
             var decision: [String: JSON] = ["state": "allowed", "scope": .string(parts[2])]
             if let vaults = item.card["save"]?["vaults"].array {
                 guard let picked = vaults.first(where: { $0["id"].string == vault }) else {
@@ -499,7 +541,8 @@ extension MockSocket {
                 decision["vault"] = picked["name"]
             }
             Self.secretDecisions[item.id] = .object(decision)
-            push(["type": "toast", "text": .string("Allowed: \(label.lowercased()).")])
+            let toast = access == "ask" ? "Sent." : access == "confirm" ? "Confirmed." : "Allowed: \(label.lowercased())."
+            push(["type": "toast", "text": .string(toast)])
         }
         event(["type": "edit", "message": Self.secretMessage(item, base: Self.base)])
         return true

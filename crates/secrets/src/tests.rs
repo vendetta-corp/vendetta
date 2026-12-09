@@ -285,6 +285,7 @@ fn decide(setup: &Setup, request: &str, allow: bool, scope: Option<Scope>) -> Op
                 scope,
                 minutes: None,
                 vault: None,
+                value: None,
             },
         )
         .unwrap()
@@ -392,7 +393,7 @@ fn a_hidden_vault_is_not_found_and_never_described() {
         );
     }
     assert!(setup.calls.lock().unwrap().describe.is_empty());
-    assert!(setup.secrets.requests().is_empty());
+    assert!(setup.secrets.requests(&Who::Owner).is_empty());
 }
 
 #[test]
@@ -404,7 +405,7 @@ fn a_request_waits_for_the_owner_and_a_session_grant_covers_the_next() {
         .unwrap();
     assert_eq!(asked.state, RequestState::Pending);
     let id = asked.request.unwrap();
-    let card = &setup.secrets.requests()[0];
+    let card = &setup.secrets.requests(&Who::Owner)[0];
     assert_eq!(card.reason.as_deref(), Some("publish v1.2"));
     assert_eq!(
         card.command.as_deref(),
@@ -614,7 +615,7 @@ fn the_owners_terminal_reads_visible_vaults_at_once_and_others_after_a_card_or_t
         .reveal(&Who::Owner, &ask("test://Agents/GitHub PAT"), &stop())
         .unwrap();
     assert_eq!((values.len(), granted), (1, GrantedBy::Owner));
-    assert!(setup.secrets.requests().is_empty());
+    assert!(setup.secrets.requests(&Who::Owner).is_empty());
     let alert = setup.alerts.lock().unwrap().last().unwrap().clone();
     assert!(
         alert.contains("Your terminal read GitHub PAT (Agents) for gh"),
@@ -628,7 +629,7 @@ fn the_owners_terminal_reads_visible_vaults_at_once_and_others_after_a_card_or_t
         .unwrap_err()
         .to_string();
     assert!(pending.starts_with("secrets_pending"), "{pending}");
-    let card = setup.secrets.requests()[0].clone();
+    let card = setup.secrets.requests(&Who::Owner)[0].clone();
     assert_eq!(card.requester, Actor::Owner);
     assert_eq!(card.scopes, [Scope::Once]);
     assert_eq!(setup.calls.lock().unwrap().reveal, 1);
@@ -661,7 +662,7 @@ fn the_owners_terminal_reads_visible_vaults_at_once_and_others_after_a_card_or_t
         .reveal(&Who::Owner, &flagged, &stop())
         .unwrap();
     assert_eq!(granted, GrantedBy::AnyVault);
-    assert!(setup.secrets.requests().is_empty());
+    assert!(setup.secrets.requests(&Who::Owner).is_empty());
     assert_eq!(setup.alerts.lock().unwrap().len(), alerts_before + 1);
     let (entries, _) = setup.secrets.audit_page(None, Some(1)).unwrap();
     assert_eq!(entries[0].granted, Some(GrantedBy::AnyVault));
@@ -923,7 +924,7 @@ fn the_owners_terminal_saves_at_once_and_agents_only_where_they_see() {
         .unwrap();
     assert_eq!(granted, GrantedBy::Yolo);
     assert_eq!(setup.calls.lock().unwrap().saved.len(), 2);
-    assert!(setup.secrets.requests().is_empty());
+    assert!(setup.secrets.requests(&Who::Owner).is_empty());
     assert!(!stored(&setup).contains(VALUE));
 }
 
@@ -978,7 +979,7 @@ fn a_save_waits_for_the_owner_who_picks_the_vault() {
         .strip_prefix("secrets_pending: request ")
         .unwrap_or_else(|| panic!("{pending}"))
         .to_owned();
-    let card = setup.secrets.requests()[0].clone();
+    let card = setup.secrets.requests(&Who::Owner)[0].clone();
     assert_eq!(card.access, Access::Save);
     assert_eq!(card.scopes, [Scope::Once]);
     let offered = card.save.as_ref().unwrap();
@@ -1017,6 +1018,7 @@ fn a_save_waits_for_the_owner_who_picks_the_vault() {
                 scope: None,
                 minutes: None,
                 vault: Some("v-b".into()),
+                value: None,
             },
         )
         .unwrap();
@@ -1088,7 +1090,7 @@ fn a_waiting_call_gets_the_decision_and_no_notice() {
     };
     let started = Instant::now();
     let id = loop {
-        if let Some(card) = setup.secrets.requests().first() {
+        if let Some(card) = setup.secrets.requests(&Who::Owner).first() {
             break card.id.clone();
         }
         assert!(started.elapsed() < Duration::from_secs(5));
@@ -1261,6 +1263,7 @@ fn two_surfaces_deciding_one_card_leave_one_outcome() {
                             scope: Some(Scope::Project),
                             minutes: None,
                             vault: None,
+                            value: None,
                         },
                     )
                 })
@@ -1384,6 +1387,7 @@ fn deciding_an_expired_request_writes_nothing() {
                     scope: Some(Scope::Always),
                     minutes: None,
                     vault: None,
+                    value: None,
                 },
             )
             .is_err()
@@ -1421,7 +1425,8 @@ fn a_confirmed_provider_stays_confirmed_while_it_restarts() {
 
 fn fill(origin: &str) -> Fill {
     Fill {
-        reference: SecretRef::parse("test://Agents/GitHub PAT").unwrap(),
+        reference: Some(SecretRef::parse("test://Agents/GitHub PAT").unwrap()),
+        ask: None,
         origin: origin.into(),
         reason: Some("sign in".into()),
         wait_ms: Some(0),
@@ -1437,7 +1442,7 @@ fn a_fill_reads_only_for_a_page_on_the_items_site_under_the_agents_grants() {
         .secrets
         .fill(&agent("c1"), &fill("https://github.com/session"), &stop());
     assert_eq!(code(asked), Some(ErrorCode::Pending));
-    let requests = setup.secrets.requests();
+    let requests = setup.secrets.requests(&Who::Owner);
     assert_eq!(requests.len(), 1);
     assert_eq!(
         requests[0].command.as_deref(),
@@ -1461,10 +1466,10 @@ fn a_fill_reads_only_for_a_page_on_the_items_site_under_the_agents_grants() {
         assert_eq!(code(refused), Some(ErrorCode::Origin), "{page}");
     }
     assert_eq!(setup.calls.lock().unwrap().reveal, reads);
-    assert!(setup.secrets.requests().is_empty());
+    assert!(setup.secrets.requests(&Who::Owner).is_empty());
     // An item listing no URLs fills nowhere.
     let mut key = fill("https://github.com/");
-    key.reference = SecretRef::parse("test://Agents/Deploy key/private_key").unwrap();
+    key.reference = Some(SecretRef::parse("test://Agents/Deploy key/private_key").unwrap());
     assert_eq!(
         code(setup.secrets.fill(&agent("c1"), &key, &stop())),
         Some(ErrorCode::Origin)
@@ -1493,7 +1498,7 @@ fn a_fill_reads_only_for_a_page_on_the_items_site_under_the_agents_grants() {
         .unwrap();
     assert_eq!(granted, GrantedBy::Yolo);
     let mut private = fill("https://bank.example.test/");
-    private.reference = SecretRef::parse("test://Private/Bank").unwrap();
+    private.reference = Some(SecretRef::parse("test://Private/Bank").unwrap());
     assert_eq!(
         code(setup.secrets.fill(&agent("c2"), &private, &stop())),
         Some(ErrorCode::NotFound)
@@ -1521,4 +1526,291 @@ fn a_filler_unit_applies_once_the_owner_confirms_it() {
         Some("boot:7:99")
     );
     assert_eq!(setup.secrets.caller_process("vc1.x.y"), None);
+}
+
+fn asked(label: &str) -> asks::AskValue {
+    asks::AskValue {
+        label: label.into(),
+        reason: Some("sign in to publish".into()),
+        command: vec!["/usr/bin/gh".into(), "auth".into()],
+        wait_ms: Some(0),
+        ..asks::AskValue::default()
+    }
+}
+
+fn answer(setup: &Setup, who: &Who, request: &str, value: Option<&str>) -> Result<Option<String>> {
+    setup.secrets.decide(
+        who,
+        &DecideArgs {
+            request: request.into(),
+            allow: value.is_some(),
+            scope: None,
+            minutes: None,
+            vault: None,
+            value: value.map(|value| SecretValue::new(value.into())),
+        },
+    )
+}
+
+fn pending_id(result: Result<SecretValue>) -> String {
+    let text = format!("{:#}", result.unwrap_err());
+    assert_eq!(ErrorCode::of(&text), Some(ErrorCode::Pending), "{text}");
+    text.rsplit(' ').next().unwrap().to_owned()
+}
+
+const TELEGRAM: fn() -> Who = || Who::Plugin {
+    name: "telegram".into(),
+    approves: true,
+    apps: false,
+};
+const APP: fn() -> Who = || Who::Plugin {
+    name: "app".into(),
+    approves: true,
+    apps: true,
+};
+
+#[test]
+fn an_ask_waits_for_the_value_the_owner_types_and_gives_it_once() {
+    let setup = setup();
+    let id = pending_id(
+        setup
+            .secrets
+            .ask_value(&agent("c1"), &asked("GitHub 2FA code"), &stop()),
+    );
+    let card = setup.secrets.requests(&Who::Owner)[0].clone();
+    assert_eq!(card.access, Access::Ask);
+    assert_eq!(card.ask.as_ref().unwrap().label, "GitHub 2FA code");
+    assert_eq!(card.scopes, vec![Scope::Once]);
+    assert!(setup.alerts.lock().unwrap()[0].contains("GitHub 2FA code"));
+    // Telegram and Discord never see nor answer it: their chats keep what is typed.
+    assert!(setup.secrets.requests(&TELEGRAM()).is_empty());
+    assert!(answer(&setup, &TELEGRAM(), &id, Some(VALUE)).is_err());
+    // Allowing it takes a value.
+    let mut no_value = DecideArgs {
+        request: id.clone(),
+        allow: true,
+        scope: None,
+        minutes: None,
+        vault: None,
+        value: None,
+    };
+    assert!(setup.secrets.decide(&APP(), &no_value).is_err());
+    no_value.value = Some(SecretValue::new(String::new()));
+    assert!(setup.secrets.decide(&APP(), &no_value).is_err());
+    answer(&setup, &APP(), &id, Some(VALUE)).unwrap();
+    // No call waited: the agent is told to pick it up.
+    let notices = setup.notices.lock().unwrap().clone();
+    assert!(notices[0].1.contains(&id), "{notices:?}");
+    let again = asks::AskValue {
+        request: Some(id.clone()),
+        ..asked("ignored")
+    };
+    // Another agent cannot take it.
+    assert_eq!(
+        code(setup.secrets.ask_value(&agent("c2"), &again, &stop())),
+        Some(ErrorCode::NotFound)
+    );
+    let value = setup
+        .secrets
+        .ask_value(&agent("c1"), &again, &stop())
+        .unwrap();
+    assert_eq!(value.expose(), VALUE);
+    assert_eq!(
+        code(setup.secrets.ask_value(&agent("c1"), &again, &stop())),
+        Some(ErrorCode::Expired)
+    );
+    // Never on disk; the audit names the label and the program alone.
+    let stored = stored(&setup);
+    assert!(!stored.contains(VALUE));
+    assert!(stored.contains("GitHub 2FA code"));
+    assert!(!stored.contains("auth"));
+}
+
+#[test]
+fn an_answer_nobody_takes_is_dropped_and_a_denied_ask_gives_nothing() {
+    let setup = setup();
+    let id = pending_id(
+        setup
+            .secrets
+            .ask_value(&agent("c1"), &asked("PIN"), &stop()),
+    );
+    answer(&setup, &Who::Owner, &id, Some(VALUE)).unwrap();
+    setup
+        .secrets
+        .upkeep(now_ms() + vendetta_protocol::secrets::ANSWER_KEPT_MS);
+    let again = asks::AskValue {
+        request: Some(id),
+        ..asked("PIN")
+    };
+    assert_eq!(
+        code(setup.secrets.ask_value(&agent("c1"), &again, &stop())),
+        Some(ErrorCode::Expired)
+    );
+    let id = pending_id(
+        setup
+            .secrets
+            .ask_value(&agent("c1"), &asked("PIN"), &stop()),
+    );
+    answer(&setup, &Who::Owner, &id, None).unwrap();
+    let again = asks::AskValue {
+        request: Some(id),
+        ..asked("PIN")
+    };
+    assert_eq!(
+        code(setup.secrets.ask_value(&agent("c1"), &again, &stop())),
+        Some(ErrorCode::Denied)
+    );
+    // A label is the agent's few words.
+    assert!(
+        setup
+            .secrets
+            .ask_value(&agent("c1"), &asked(" "), &stop())
+            .is_err()
+    );
+    assert!(
+        setup
+            .secrets
+            .ask_value(&agent("c1"), &asked(&"x".repeat(81)), &stop())
+            .is_err()
+    );
+}
+
+#[test]
+fn a_fill_with_an_ask_names_its_page_and_types_what_the_owner_gave() {
+    let setup = setup();
+    let asking = Fill {
+        reference: None,
+        ask: Some("SMS code".into()),
+        ..fill("https://bank.example/verify?x=1")
+    };
+    let pending = setup.secrets.fill(&agent("c1"), &asking, &stop());
+    assert_eq!(code(pending), Some(ErrorCode::Pending));
+    let card = setup.secrets.requests(&Who::Owner)[0].clone();
+    let target = card.ask.unwrap();
+    assert_eq!(target.label, "SMS code");
+    assert_eq!(target.origin.as_deref(), Some("https://bank.example"));
+    assert_eq!(
+        card.command.as_deref(),
+        Some("type_secret https://bank.example")
+    );
+    answer(&setup, &APP(), &card.id, Some(VALUE)).unwrap();
+    let again = Fill {
+        request: Some(card.id),
+        ..asking
+    };
+    let (value, granted) = setup.secrets.fill(&agent("c1"), &again, &stop()).unwrap();
+    assert_eq!(value.expose(), VALUE);
+    assert_eq!(granted, GrantedBy::Owner);
+    let both = Fill {
+        ask: Some("SMS code".into()),
+        ..fill("https://bank.example")
+    };
+    assert!(setup.secrets.fill(&agent("c1"), &both, &stop()).is_err());
+}
+
+#[test]
+fn an_agent_asks_the_owner_to_confirm_config_on_its_card() {
+    let setup = setup();
+    // Nothing waits: granted, no card.
+    let none = setup
+        .secrets
+        .confirm_request(&agent("c1"), Some(0), None, &stop())
+        .unwrap();
+    assert_eq!((none.state, none.request), (RequestState::Granted, None));
+    *setup.config.lock().unwrap() = CONFIG.replace(
+        "agent_vaults = [\"test://Agents\"]",
+        "agent_vaults = [\"test://Agents\", \"test://Builds\"]",
+    );
+    let asked = setup
+        .secrets
+        .confirm_request(&agent("c1"), Some(0), None, &stop())
+        .unwrap();
+    assert_eq!(asked.state, RequestState::Pending);
+    let id = asked.request.unwrap();
+    // Asking again waits on the same card.
+    let twice = setup
+        .secrets
+        .confirm_request(&agent("c1"), Some(0), None, &stop())
+        .unwrap();
+    assert_eq!(twice.request.as_deref(), Some(id.as_str()));
+    let card = setup.secrets.requests(&Who::Owner)[0].clone();
+    assert_eq!(card.access, Access::Confirm);
+    let changes = &card.confirm.as_ref().unwrap().changes;
+    assert!(
+        changes.iter().any(|change| change.title == "test://Builds"),
+        "{changes:?}"
+    );
+    assert!(setup.secrets.requests(&TELEGRAM()).is_empty());
+    assert!(answer(&setup, &TELEGRAM(), &id, None).is_err());
+    // A value is an ask's alone.
+    assert!(answer(&setup, &APP(), &id, Some(VALUE)).is_err());
+    setup
+        .secrets
+        .decide(
+            &APP(),
+            &DecideArgs {
+                request: id.clone(),
+                allow: true,
+                scope: None,
+                minutes: None,
+                vault: None,
+                value: None,
+            },
+        )
+        .unwrap();
+    assert!(
+        setup
+            .secrets
+            .policy_view()
+            .unwrap()
+            .config_pending
+            .is_none()
+    );
+    let done = setup
+        .secrets
+        .confirm_request(&agent("c1"), Some(0), Some(&id), &stop())
+        .unwrap();
+    assert_eq!(done.state, RequestState::Granted);
+}
+
+#[test]
+fn a_confirmation_ends_when_config_changes_or_is_confirmed_elsewhere() {
+    let setup = setup();
+    let wider = |vaults: &str| CONFIG.replace("\"test://Agents\"]", vaults);
+    *setup.config.lock().unwrap() = wider("\"test://Agents\", \"test://Builds\"]");
+    let first = setup
+        .secrets
+        .confirm_request(&agent("c1"), Some(0), None, &stop())
+        .unwrap()
+        .request
+        .unwrap();
+    // The config changes again: the card no longer shows what waits.
+    *setup.config.lock().unwrap() = wider("\"test://*\"]");
+    setup.secrets.check_pending();
+    let ended = setup
+        .secrets
+        .confirm_request(&agent("c1"), Some(0), Some(&first), &stop())
+        .unwrap();
+    assert_eq!(ended.state, RequestState::Expired);
+    let second = setup
+        .secrets
+        .confirm_request(&agent("c1"), Some(0), None, &stop())
+        .unwrap()
+        .request
+        .unwrap();
+    // Confirmed in Settings: the agent's card holds.
+    let hash = setup
+        .secrets
+        .policy_view()
+        .unwrap()
+        .config_pending
+        .unwrap()
+        .hash;
+    setup.secrets.confirm(&Who::Owner, &hash).unwrap();
+    setup.secrets.check_pending();
+    let held = setup
+        .secrets
+        .confirm_request(&agent("c1"), Some(0), Some(&second), &stop())
+        .unwrap();
+    assert_eq!(held.state, RequestState::Granted);
 }

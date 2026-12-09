@@ -3904,6 +3904,66 @@
      }
     },
     {
+     "name": "Give an agent a one-time code",
+     "summary": "An agent asks for a 2FA code or another value only you have; you type it on its card and only its command gets it.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Card: label, reason, masked field; Send, Deny"
+      },
+      "web": {
+       "level": "full",
+       "how": "Same card"
+      },
+      "tui": {
+       "level": "full",
+       "how": "On its overview card: 1 opens a masked field, Enter sends"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here: a typed value would stay in chat history."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`secret ask --label L -- CMD`; you answer with `secret decide ID --allow`, typed without echo"
+      }
+     }
+    },
+    {
+     "name": "Confirm an agent's config change",
+     "summary": "An agent that changed what secrets config allows asks you to confirm it on its card.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Card listing what changed; Confirm, Deny"
+      },
+      "web": {
+       "level": "full",
+       "how": "Same card"
+      },
+      "tui": {
+       "level": "full",
+       "how": "On its overview card, with the changes"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "The agent runs `secret confirm`; you answer with `secret decide ID --allow`"
+      }
+     }
+    },
+    {
      "name": "Fill a browser page",
      "summary": "Agents driving Brave type a password or TOTP without seeing it.",
      "clients": {

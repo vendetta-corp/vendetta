@@ -400,6 +400,9 @@ pub struct Incoming {
     pub expected_agent: Option<(String, String, String)>,
     #[cfg(not(feature = "testing"))]
     pub expected_agent: Option<(String, String, String)>,
+    /// What the owner typed for a secret ask, with its choice's press: goes
+    /// to `secret_decide` alone. Set by the app only.
+    pub secret_value: Option<vendetta_protocol::secrets::SecretValue>,
 }
 
 impl Incoming {
@@ -418,6 +421,7 @@ impl Incoming {
             document: None,
             voice: None,
             reply_voice: None,
+            secret_value: None,
             reply_photo: None,
             reply_document: None,
             reply_text: None,

@@ -230,6 +230,8 @@ vendetta secret exec --env GH_TOKEN="pass://Agents/GitHub PAT" --reason "publish
 vendetta secret exec --stdin pass://Agents/npm/token -- npm login --auth-type=legacy
 vendetta secret exec --file KUBECONFIG=pass://Agents/k8s/config -- kubectl get pods
 vendetta secret save --vault Agents --title "CI token" --note "repo:read, expires 2027-01-01" --from -- ./mint-token.sh
+vendetta secret ask --label "GitHub 2FA code" --reason "sign in to publish" --env CODE -- ./login.sh
+vendetta secret confirm                  # after you change [secrets] or a { secret = … } in config
 vendetta secret grants                   # what you may read; `vendetta secret revoke ID` when done
 ```
 
@@ -260,10 +262,18 @@ vendetta secret grants                   # what you may read; `vendetta secret r
   output, which you never see: use it for a token you mint. It prints the new reference;
   the owner may have put it in another vault, so use what it prints. It never changes an
   existing item.
-- In Vendetta's config, a token is `token = { secret = "pass://VAULT/ITEM" }`; the owner
-  confirms it before any plugin reads it.
+- A value only the owner has now (a 2FA, SMS, or email code, a PIN, a password not in a
+  vault): `ask` shows them a card with `--label` and `--reason` and a masked field, and
+  hands what they type to the command as `exec` does (`--env NAME`, `--stdin`,
+  `--file NAME`), output redacted. Never ask for it in chat. It waits and exits 75 with
+  a request id as `exec` does; rerun with `--request ID`. The value is used once: ask
+  again for the next run.
+- In Vendetta's config, a token is `token = { secret = "pass://VAULT/ITEM" }`. After you
+  change one or `[secrets]`, run `vendetta secret confirm`: the owner confirms on a card
+  in your chat (exit 75 and `--request ID` as above); nothing reads it until then.
 - A sign-in page in the browser tools: `type_secret(tab, target, ref, field="password"|"username"|"totp", submit)`
-  types it for you, under the same grants and cards; never `type_text` a password.
+  types it for you, under the same grants and cards; for a code the owner must give,
+  pass `ask="GitHub 2FA code"` in place of `ref`. Never `type_text` a password.
 
 ## Other agents
 

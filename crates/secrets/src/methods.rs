@@ -2,7 +2,7 @@
 //! call each, their arguments, and their answers; [`Secrets`] does the
 //! work. The control server finds the caller ([`Who`]) from the kernel's peer.
 
-use crate::{Ask, Fill, SaveAsk, Secrets, Who, requests::Held};
+use crate::{Ask, Fill, SaveAsk, Secrets, Who, asks::AskValue, requests::Held};
 use anyhow::{Result, anyhow, bail};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -10,9 +10,9 @@ use std::{sync::atomic::AtomicBool, time::Duration};
 use vendetta_protocol::secrets::{
     self as wire, AgentRef, AuditAnswer, AuditArgs, CallerAnswer, ConfigSecretAnswer,
     ConfigSecretArgs, DecideAnswer, DecideArgs, DoneAnswer, GrantsAnswer, PolicyConfirmArgs,
-    PolicySetArgs, RequestsAnswer, RevokeArgs, SecretFillAnswer, SecretFillArgs,
-    SecretRequestAnswer, SecretRequestArgs, SecretRevealAnswer, SecretRevealArgs, SecretSaveAnswer,
-    SecretSaveArgs, SecretSearchAnswer, SecretSearchArgs,
+    PolicySetArgs, RequestsAnswer, RevokeArgs, SecretAskAnswer, SecretAskArgs, SecretConfirmArgs,
+    SecretFillAnswer, SecretFillArgs, SecretRequestAnswer, SecretRequestArgs, SecretRevealAnswer,
+    SecretRevealArgs, SecretSaveAnswer, SecretSaveArgs, SecretSearchAnswer, SecretSearchArgs,
 };
 
 /// Whether `method` is one of these.
@@ -163,11 +163,42 @@ pub fn serve_as(
             )?;
             serde_json::to_value(SecretRevealAnswer { values, granted })?
         }
+        wire::SECRET_ASK => {
+            let Who::Agent(agent) = who else {
+                return Err(refuse(method, "agents"));
+            };
+            let args: SecretAskArgs = args(params)?;
+            let value = secrets.ask_value(
+                agent,
+                &AskValue {
+                    label: args.label,
+                    reason: args.reason,
+                    command: args.command,
+                    wait_ms: args.wait_ms,
+                    request: args.request,
+                    origin: None,
+                },
+                stop,
+            )?;
+            serde_json::to_value(SecretAskAnswer { value })?
+        }
+        wire::SECRET_CONFIRM => {
+            let Who::Agent(agent) = who else {
+                return Err(refuse(method, "agents"));
+            };
+            let args: SecretConfirmArgs = args(params)?;
+            serde_json::to_value(secrets.confirm_request(
+                agent,
+                args.wait_ms,
+                args.request.as_deref(),
+                stop,
+            )?)?
+        }
         wire::SECRET_REQUESTS => {
             owner_or(secrets, method, who, Role::Cards)?;
             empty(&params)?;
             serde_json::to_value(RequestsAnswer {
-                requests: secrets.requests(),
+                requests: secrets.requests(who),
             })?
         }
         wire::SECRET_DECIDE => {
@@ -290,6 +321,7 @@ pub fn serve_fill(
         agent,
         &Fill {
             reference: args.reference,
+            ask: args.ask,
             origin: args.origin,
             reason: args.reason,
             wait_ms: args.wait_ms,

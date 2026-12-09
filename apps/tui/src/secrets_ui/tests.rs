@@ -136,3 +136,60 @@ fn a_refusal_is_worded_for_the_owner() {
         "That request expired before your answer."
     );
 }
+
+#[test]
+fn an_ask_is_typed_then_sent_and_a_confirmation_lists_its_changes() {
+    let requests = parse(&json!({"requests": [
+        {"id": "r4", "access": "ask", "at_ms": 1000, "expires_ms": 601_000,
+            "requester": {"kind": "agent", "conversation_key": "c:one", "title": "First worker"},
+            "ask": {"label": "GitHub 2FA code", "origin": "https://github.com"},
+            "reason": "sign in", "command": "type_secret https://github.com",
+            "scopes": ["once"]},
+        {"id": "r5", "access": "confirm", "at_ms": 2000, "expires_ms": 602_000,
+            "requester": {"kind": "agent", "conversation_key": "c:two", "title": "Second worker"},
+            "confirm": {"hash": "h", "changes": [
+                {"title": "pass://Builds", "detail": "Agents see this vault"}]},
+            "scopes": ["once"]},
+    ]}))
+    .unwrap();
+    let asks = asks(&requests, &HashMap::new(), &HashSet::new());
+    let one = &asks["c:one"];
+    assert_eq!(one.headline, "Asks you for “GitHub 2FA code”");
+    assert_eq!(one.place, "you type it · into https://github.com");
+    assert_eq!(one.answers, ["Type it…", "Deny"]);
+    let two = &asks["c:two"];
+    assert_eq!(two.headline, "Asks you to confirm config's secrets");
+    assert_eq!(two.details, ["pass://Builds: Agents see this vault"]);
+    assert_eq!(two.answers, ["Confirm", "Deny"]);
+
+    let (call, log) = recorder(Ok(json!({})));
+    // Typing opens first; nothing is sent without a value.
+    assert!(decide(&call, &requests[0], Choice::Answer, None).is_err());
+    assert_eq!(
+        decide_with(
+            &call,
+            &requests[0],
+            Choice::Answer,
+            None,
+            Some(SecretValue::new("fixture-482193".into()))
+        )
+        .unwrap(),
+        "Sent “GitHub 2FA code”."
+    );
+    assert_eq!(
+        log.lock().unwrap()[0].1,
+        json!({"request": "r4", "allow": true, "value": "fixture-482193"})
+    );
+    assert_eq!(
+        decide(&call, &requests[1], Choice::Allow(Scope::Once), None).unwrap(),
+        "Confirmed config's secrets."
+    );
+    assert_eq!(
+        decide(&call, &requests[0], Choice::Deny, None).unwrap(),
+        "Denied “GitHub 2FA code”."
+    );
+    assert_eq!(
+        log.lock().unwrap()[2].1,
+        json!({"request": "r4", "allow": false})
+    );
+}

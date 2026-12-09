@@ -13,8 +13,12 @@ fn presses_require_a_currently_offered_choice() {
         )
         .unwrap();
     let topic = destination.thread.clone();
-    assert!(hub.press(1, topic.clone(), &id, "x:1:no", None).is_err());
-    hub.press(1, topic.clone(), &id, "x:1:yes", None).unwrap();
+    assert!(
+        hub.press(1, topic.clone(), &id, "x:1:no", None, None)
+            .is_err()
+    );
+    hub.press(1, topic.clone(), &id, "x:1:yes", None, None)
+        .unwrap();
     let update = hub.lock().incoming.pop_front().unwrap();
     let callback = update.callback.unwrap();
     assert_eq!(
@@ -22,7 +26,7 @@ fn presses_require_a_currently_offered_choice() {
         ("x:1:yes", id.as_str())
     );
     app.clear_keyboard(&destination, &id).unwrap();
-    assert!(hub.press(1, topic, &id, "x:1:yes", None).is_err());
+    assert!(hub.press(1, topic, &id, "x:1:yes", None, None).is_err());
     // The toast goes only to the pressing connection.
     app.answer_callback(&callback.id, "Deleted").unwrap();
     let direct = hub.lock().direct.pop().unwrap();
@@ -37,7 +41,7 @@ fn presses_require_a_currently_offered_choice() {
                 "reply_markup":{"inline_keyboard":[[{"text":"Yes","callback_data":"x:2:yes"}]]}})),
         )
         .unwrap();
-    hub.press(1, topic, &again, "x:2:yes", None).unwrap();
+    hub.press(1, topic, &again, "x:2:yes", None, None).unwrap();
     let callback = hub.lock().incoming.pop_front().unwrap().callback.unwrap();
     app.answer_callback_refusal(&callback.id, "Nothing was sent.")
         .unwrap();
@@ -75,16 +79,16 @@ fn send_now_is_pressed_only_on_the_owners_waiting_message() {
         .unwrap();
     // Not yet waiting, and never on the agent's message.
     assert!(
-        hub.press(1, topic.clone(), &mine, crate::SEND_NOW, None)
+        hub.press(1, topic.clone(), &mine, crate::SEND_NOW, None, None)
             .is_err()
     );
     assert!(
-        hub.press(1, topic.clone(), &agent, crate::SEND_NOW, None)
+        hub.press(1, topic.clone(), &agent, crate::SEND_NOW, None, None)
             .is_err()
     );
     app.input_delivery(&destination, &mine, Some(wire::Receipt::Waiting))
         .unwrap();
-    hub.press(1, topic.clone(), &mine, crate::SEND_NOW, None)
+    hub.press(1, topic.clone(), &mine, crate::SEND_NOW, None, None)
         .unwrap();
     let callback = hub.lock().incoming.pop_front().unwrap().callback.unwrap();
     assert_eq!(
@@ -94,7 +98,10 @@ fn send_now_is_pressed_only_on_the_owners_waiting_message() {
     // Read: it waits no more.
     app.input_delivery(&destination, &mine, Some(wire::Receipt::Read))
         .unwrap();
-    assert!(hub.press(1, topic, &mine, crate::SEND_NOW, None).is_err());
+    assert!(
+        hub.press(1, topic, &mine, crate::SEND_NOW, None, None)
+            .is_err()
+    );
 }
 
 #[test]
@@ -124,12 +131,12 @@ fn cancel_is_pressed_only_where_it_is_offered_and_ends_once_it_waits_no_more() {
     app.input_delivery(&destination, &mine, Some(wire::Receipt::Waiting))
         .unwrap();
     assert!(
-        hub.press(1, topic.clone(), &mine, crate::CANCEL_WAITING, None)
+        hub.press(1, topic.clone(), &mine, crate::CANCEL_WAITING, None, None)
             .is_err()
     );
     assert!(app.input_cancellable(&destination, &mine).unwrap());
     assert!(cancellable(&hub));
-    hub.press(1, topic.clone(), &mine, crate::CANCEL_WAITING, None)
+    hub.press(1, topic.clone(), &mine, crate::CANCEL_WAITING, None, None)
         .unwrap();
     let callback = hub.lock().incoming.pop_front().unwrap().callback.unwrap();
     assert_eq!(
@@ -141,7 +148,7 @@ fn cancel_is_pressed_only_where_it_is_offered_and_ends_once_it_waits_no_more() {
         .unwrap();
     assert!(!cancellable(&hub));
     assert!(
-        hub.press(1, topic.clone(), &mine, crate::CANCEL_WAITING, None)
+        hub.press(1, topic.clone(), &mine, crate::CANCEL_WAITING, None, None)
             .is_err()
     );
     // Never offered on a message that does not wait.
@@ -500,7 +507,7 @@ fn a_press_on_a_card_from_before_a_restart_fails_saying_why() {
     // Messages live in memory: a restarted plugin no longer has the card.
     let hub = Arc::new(Hub::open(directory.path().to_path_buf()).unwrap());
     let error = hub
-        .press(1, topic.clone(), &id, "a:t:allow", None)
+        .press(1, topic.clone(), &id, "a:t:allow", None, None)
         .unwrap_err()
         .to_string();
     assert!(error.contains("Vendetta restarted"), "{error}");
@@ -522,7 +529,7 @@ fn a_press_on_a_card_from_before_a_restart_fails_saying_why() {
     );
     // A message never issued is unknown, as before.
     assert!(
-        hub.press(1, topic, "999999999999999999", "a:t:allow", None)
+        hub.press(1, topic, "999999999999999999", "a:t:allow", None, None)
             .unwrap_err()
             .to_string()
             .contains("no longer available")

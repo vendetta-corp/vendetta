@@ -11,20 +11,23 @@ import { MOCK, open, test } from "./helpers";
 const SHOTS = process.env.SECRETS_SHOTS;
 
 /** A card in chat t4 (idle, so nothing moves it), live; `state` adds one that already ended so. Its request's id. */
-async function card(kind: "read" | "save" | "many" | "sneaky", state?: string): Promise<string> {
+async function card(kind: "read" | "save" | "many" | "sneaky" | "ask" | "confirm", state?: string): Promise<string> {
   const response = await fetch(`${MOCK}/secret?kind=${kind}&topic=t4${state ? `&state=${state}` : ""}`);
   expect(response.ok).toBe(true);
   return response.text();
 }
 
-/** The `press` frames the page sends from now on: each button's data, with ` vault=ID` when it carries one. */
+/** The `press` frames the page sends from now on: each button's data, with ` vault=ID` when it carries one and ` value=N`, a typed value's length. */
 function presses(page: Page): string[] {
   const sent: string[] = [];
   page.on("websocket", (ws) =>
     ws.on("framesent", ({ payload }) => {
       try {
         const frame = JSON.parse(String(payload));
-        if (frame.type === "press") sent.push(frame.vault === undefined ? frame.data : `${frame.data} vault=${frame.vault}`);
+        if (frame.type !== "press") return;
+        let line = frame.vault === undefined ? frame.data : `${frame.data} vault=${frame.vault}`;
+        if (frame.value !== undefined) line += ` value=${frame.value.length}`;
+        sent.push(line);
       } catch {
         // Binary frames are uploads.
       }
@@ -113,6 +116,59 @@ test.describe("secret request cards", () => {
     await live(page).getByRole("button", { name: "Deny" }).click();
     expect(sent).toEqual([`s:${request}:deny`]);
     await expect(settled(page)).toHaveAccessibleName("Denied: “Deploy bot”, Cloudflare deploy");
+  });
+
+  test("an ask: a masked field; Send waits for a value and carries it alone, and nothing keeps it", async ({ page }) => {
+    const sent = presses(page);
+    await open(page, "#/topic/t4");
+    const request = await card("ask");
+    const c = live(page);
+    await expect(c.getByText("Needs a value")).toBeVisible();
+    await expect(c.getByTestId("secret-title")).toHaveText("“Release notes” asks you for “GitHub 2FA code”");
+    await expect(c.getByTestId("secret-origin")).toContainText("github.com");
+    await expect(c.getByTestId("secret-reason")).toHaveText("sign in to publish the release");
+    const field = c.getByTestId("secret-ask-input");
+    await expect(field).toHaveAttribute("type", "password");
+    await expect(field).toHaveAttribute("autocomplete", "off");
+    const send = c.getByRole("button", { name: "Send" });
+    await expect(send).toBeDisabled();
+    if (SHOTS) await c.screenshot({ path: `${SHOTS}/card-ask-open.png` });
+    await field.fill("482913");
+    await expect(send).toBeEnabled();
+    await field.press("Enter");
+    expect(sent).toEqual([`s:${request}:scope:once value=6`]);
+    await expect(page.locator(".toast")).toHaveText("Sent");
+    await expect(settled(page)).toHaveAccessibleName(/^Sent/);
+    expect(await (await fetch(`${MOCK}/secret-values`)).json()).toEqual([6]);
+    // The settled card holds no field, and the page no copy of what was typed.
+    await expect(page.getByTestId("secret-ask-input")).toHaveCount(0);
+    expect(await page.content()).not.toContain("482913");
+  });
+
+  test("Deny on an ask carries no value", async ({ page }) => {
+    const sent = presses(page);
+    await open(page, "#/topic/t4");
+    const request = await card("ask");
+    await live(page).getByTestId("secret-ask-input").fill("1234");
+    await live(page).getByRole("button", { name: "Deny" }).click();
+    expect(sent).toEqual([`s:${request}:deny`]);
+    await expect(settled(page)).toHaveAccessibleName(/^Denied/);
+  });
+
+  test("a confirmation: what changed in config, Confirm beside Deny", async ({ page }) => {
+    const sent = presses(page);
+    await open(page, "#/topic/t4");
+    const request = await card("confirm");
+    const c = live(page);
+    await expect(c.getByText("Needs confirming")).toBeVisible();
+    await expect(c.getByTestId("secret-title")).toHaveText("“Deploy bot” asks you to confirm config's secrets");
+    await expect(c.getByTestId("secret-changes")).toContainText("pass://Vendetta");
+    await expect(c.getByTestId("secret-changes")).toContainText("Reads pass://Vendetta/Telegram bot");
+    await expect(answers(page)).toHaveText(["Confirm", "Deny"]);
+    if (SHOTS) await c.screenshot({ path: `${SHOTS}/card-confirm-open.png` });
+    await c.getByRole("button", { name: "Confirm" }).click();
+    expect(sent).toEqual([`s:${request}:scope:once`]);
+    await expect(settled(page)).toHaveAccessibleName(/^Confirmed/);
   });
 
   test("several items in one request: how many, and each on its own line", async ({ page }) => {

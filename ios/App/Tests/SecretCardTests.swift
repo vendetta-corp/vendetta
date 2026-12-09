@@ -67,6 +67,44 @@ final class SecretWordsTests: XCTestCase {
         XCTAssertEqual(SecretWords.always(save).message.contains("its project"), true)
     }
 
+    /// An ask names its label as the agent's words and where it is typed;
+    /// Send waits for something typed; a yes reads "Sent".
+    func testAnAskQuotesItsLabelAndWaitsForAValue() throws {
+        let ask = try card(
+            """
+            {"request": "r4", "access": "ask", "expires_ms": 1, "requester": {"name": "Release"},
+             "ask": {"label": "GitHub 2FA code", "origin": "https://github.com"},
+             "choices": [{"scope": "once", "label": "Send", "data": "k:r4:once"}], "deny": "k:r4:deny"}
+            """)
+        XCTAssertEqual(SecretWords.verb(ask), "asks you for")
+        XCTAssertEqual(SecretWords.what(ask), "“\(iso("GitHub 2FA code"))”")
+        XCTAssertEqual(SecretWords.origin(try XCTUnwrap(ask.ask)), "To type into \(iso("https://github.com"))")
+        XCTAssertNil(SecretWords.origin(WireSecretAsk(label: "PIN", origin: nil)))
+        XCTAssertFalse(SecretCardView.ready(ask, typed: ""))
+        XCTAssertTrue(SecretCardView.ready(ask, typed: "1"))
+        let sent = WireSecretDecision(state: .allowed, scope: .once, vault: nil)
+        XCTAssertEqual(SecretWords.outcome(sent, access: .ask), "Sent")
+        XCTAssertEqual(SecretWords.outcome(WireSecretDecision(state: .denied, scope: nil, vault: nil), access: .ask), "Denied")
+        XCTAssertEqual(SecretWords.outcome(WireSecretDecision(state: .expired, scope: nil, vault: nil), access: .ask), "Expired")
+        XCTAssertEqual(SecretWords.outcome(WireSecretDecision(state: .closed, scope: nil, vault: nil), access: .ask), "Closed")
+    }
+
+    /// A confirmation asks about config's secrets; a yes reads "Confirmed".
+    func testAConfirmationNamesConfigsSecrets() throws {
+        let confirm = try card(
+            """
+            {"request": "r5", "access": "confirm", "expires_ms": 1, "requester": {"name": "Release"},
+             "confirm": {"changes": [{"title": "Proton Pass: see Agents", "detail": "Agents may ask for its items"}]},
+             "choices": [{"scope": "once", "label": "Confirm", "data": "k:r5:once"}], "deny": "k:r5:deny"}
+            """)
+        XCTAssertEqual(SecretWords.verb(confirm), "asks you to confirm")
+        XCTAssertEqual(SecretWords.what(confirm), "config's secrets")
+        XCTAssertEqual(SecretWords.provider(confirm), "Config")
+        XCTAssertEqual(confirm.confirm?.changes.map(\.title), ["Proton Pass: see Agents"])
+        XCTAssertTrue(SecretCardView.ready(confirm, typed: ""))
+        XCTAssertEqual(SecretWords.outcome(WireSecretDecision(state: .allowed, scope: .once, vault: nil), access: .confirm), "Confirmed")
+    }
+
     /// An agent's title, reason, or item can't hide characters or reorder the
     /// card's words: format characters go, and inline text keeps its own direction.
     func testAgentTextCannotHideOrReorderCharacters() throws {
@@ -132,7 +170,7 @@ extension AppModelTests {
     func testASecretRequestIsACardAnsweredInPlace() async throws {
         let model = await secretsModel()
         let cards = (model.state.messages["t-approval"] ?? []).filter { $0.secret != nil }
-        XCTAssertEqual(cards.map { $0.secret?.decision?.state }, [.expired, .denied, .allowed, nil, nil])
+        XCTAssertEqual(cards.map { $0.secret?.decision?.state }, [.expired, .denied, .allowed, nil, nil, nil, nil])
         let open = try XCTUnwrap(cards.first { $0.secret?.request == "r-gh" })
         let card = try XCTUnwrap(open.secret)
         XCTAssertEqual(card.command, "gh release create v2.4.0 --notes-file CHANGELOG.md")
@@ -145,7 +183,7 @@ extension AppModelTests {
         XCTAssertTrue(answered)
         let now = try XCTUnwrap(model.state.find("t-approval", id: open.id))
         XCTAssertTrue(now.buttons.isEmpty)
-        XCTAssertEqual(now.secret?.decision.map(SecretWords.outcome), "Allowed · once")
+        XCTAssertEqual(now.secret?.decision.map { SecretWords.outcome($0) }, "Allowed · once")
     }
 
     /// A save's vault is picked on the device and goes with the choice
@@ -162,6 +200,40 @@ extension AppModelTests {
         let saved = await wait { model.state.find("t-approval", id: open.id)?.secret?.decision?.vault == "Work" }
         XCTAssertTrue(saved)
         XCTAssertTrue(model.state.find("t-approval", id: open.id)?.buttons.isEmpty == true)
+    }
+
+    /// An ask's Send carries the value typed, and the card settles as sent;
+    /// a confirmation shows its changes, and its Deny carries none.
+    func testAnAsksSendCarriesTheValueAndAConfirmationsDenyNone() async throws {
+        let model = await secretsModel()
+        let open = try XCTUnwrap(model.state.messages["t-approval"]?.first { $0.secret?.request == "r-otp" })
+        let card = try XCTUnwrap(open.secret)
+        XCTAssertEqual(card.ask?.label, "GitHub 2FA code")
+        XCTAssertEqual(open.buttons.map { $0.map(\.text) }, [["Send"], ["Deny"]])
+        let send = try XCTUnwrap(open.buttons.flatMap { $0 }.first { $0.data == card.choices.first?.data })
+        // Send without a value is refused and leaves the card open.
+        model.press(send, on: open)
+        _ = await wait { MockSocket.presses.last?["data"].string == send.data }
+        XCTAssertNil(MockSocket.presses.last?["value"].string)
+        XCTAssertNil(model.state.find("t-approval", id: open.id)?.secret?.decision)
+        model.press(send, on: open, value: "246810")
+        let sent = await wait { model.state.find("t-approval", id: open.id)?.secret?.decision?.state == .allowed }
+        XCTAssertTrue(sent)
+        XCTAssertEqual(MockSocket.presses.last?["value"].string, "246810")
+        let now = try XCTUnwrap(model.state.find("t-approval", id: open.id))
+        XCTAssertTrue(now.buttons.isEmpty)
+        XCTAssertEqual(now.secret.flatMap { card in card.decision.map { SecretWords.outcome($0, access: card.access) } }, "Sent")
+        XCTAssertFalse(now.text.contains("246810"))
+
+        // Deny on the confirmation carries no value and settles it.
+        let confirm = try XCTUnwrap(model.state.messages["t-approval"]?.first { $0.secret?.request == "r-conf" })
+        XCTAssertEqual(confirm.secret?.confirm?.changes.count, 2)
+        XCTAssertEqual(confirm.buttons.map { $0.map(\.text) }, [["Confirm"], ["Deny"]])
+        let deny = try XCTUnwrap(confirm.buttons.flatMap { $0 }.first { $0.data == confirm.secret?.deny })
+        model.press(deny, on: confirm)
+        let denied = await wait { model.state.find("t-approval", id: confirm.id)?.secret?.decision?.state == .denied }
+        XCTAssertTrue(denied)
+        XCTAssertNil(MockSocket.presses.last?["value"].string)
     }
 
     /// Settings lists the worker's Secrets with its badge; its page opens,

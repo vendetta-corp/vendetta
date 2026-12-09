@@ -1925,8 +1925,9 @@ export class AppStore {
   /** Presses a message's button; false when it could not be sent. */
   /** Presses a message's button; a secret request's choice on a save carries the `vault` the owner saw picked. */
   /** Each press carries its own `request`, which a retry of the same press reuses, so Vendetta runs it once. */
-  press(button: Choice, message: Message, vault?: string, request: string = crypto.randomUUID()): boolean {
-    const sent = this.sendFrame({ type: "press", topic: message.topic ?? null, message: message.id, data: button.data, ...(vault !== undefined ? { vault } : {}), request });
+  /** A secret ask's Send carries `value`, what the owner typed: sent with the press and kept nowhere. */
+  press(button: Choice, message: Message, vault?: string, request: string = crypto.randomUUID(), value?: string): boolean {
+    const sent = this.sendFrame({ type: "press", topic: message.topic ?? null, message: message.id, data: button.data, ...(vault !== undefined ? { vault } : {}), ...(value !== undefined ? { value } : {}), request });
     if (!sent) this.showToast("Offline. Choice not sent.", true);
     return sent;
   }

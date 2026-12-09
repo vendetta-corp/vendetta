@@ -1038,7 +1038,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             } else if frame["data"] == "n:cancel" {
                 cancelWaiting(frame)
             } else if pressDialog(frame["data"].string ?? "") {
-            } else if pressApproval(frame["data"].string ?? "") || pressSecret(frame["data"].string ?? "", vault: frame["vault"].string) {
+            } else if pressApproval(frame["data"].string ?? "") || pressSecret(frame["data"].string ?? "", vault: frame["vault"].string, value: frame["value"].string) {
             } else if !pressExtra(frame["data"].string ?? "", on: frame["message"].string ?? "") {
                 press(frame["data"].string ?? "", on: frame["message"].string ?? "")
             }

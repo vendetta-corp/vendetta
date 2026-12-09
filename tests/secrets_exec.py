@@ -14,7 +14,9 @@ used, or a revoked one, runs nothing); a denied one runs nothing; `save` puts
 a value from stdin or `--from` into a vault without it reaching the agent,
 minting once even when `--request` picks the decision up,
 asking the owner unless `save_vaults` names the vault, and the owner may pick
-another vault; a read-only vault refuses; the owner's own exec needs no card;
+another vault; a read-only vault refuses; `ask` hands a value the owner typed on the
+agent's card to one command, once, and an agent's `confirm` with nothing pending asks
+nothing; the owner's own exec needs no card;
 a script's is refused; `--github-app` signs with an App's key to mint an
 installation token from (a stand-in for) GitHub's API, and only that token,
 redacted, reaches the command; and no value is kept anywhere.
@@ -46,7 +48,8 @@ SAVED = 'vt-fixture-saved-Nb6Tx1Kw8Pz3Rd5Q'
 PICKED = 'vt-fixture-picked-Ue2Hm9Ls4Wc7Jy0V'
 MINTED = 'vt-fixture-minted-Vg5Cq0Xn3Bt8Ma6K'
 MINTED_TWICE = 'vt-fixture-minted-once-Sd8Fh2Jk5Lq1'
-NEW = {'saved': SAVED, 'picked': PICKED, 'minted': MINTED, 'minted-once': MINTED_TWICE}
+ASKED = 'vt-fixture-asked-Pw4Rz8Qe1Ty6Ko3M'
+NEW = {'saved': SAVED, 'picked': PICKED, 'minted': MINTED, 'minted-once': MINTED_TWICE, 'asked': ASKED}
 PENDING_EXIT = 75
 APP = 'test://Agents/GitHub App'
 APP_TOKEN = 'vt-fixture-app-token-Rk4Wn8Pz1Hc6'
@@ -513,6 +516,49 @@ def main():
                 raise secrets_world.Pending('vendetta secret exec')
             assert script.returncode != 0 and not marker.exists(), 'a script with no terminal read a value'
         world.check("the owner's own exec needs no card; a script's is refused", owner_gate)
+
+        def ask():
+            world.require('ask', 'secret_ask')
+            world.reset()
+            world.policy(**visible)
+            run = ['--env', 'T', '--env', 'S', '--', python, scripts / 'show_env.py']
+            result = a1.cli('ask', '--label', 'GitHub 2FA code', '--reason', 'sign in', '--wait', '1', *run)
+            assert result['code'] == PENDING_EXIT, world.redact(result)
+            [asked] = world.requests()
+            assert asked['id'] in result['stdout'] + result['stderr'], result
+            assert asked['access'] == 'ask' and asked['ask']['label'] == 'GitHub 2FA code', asked
+            assert asked['reason'] == 'sign in' and 'show_env.py' in asked['command'], asked
+            # Allowing an ask needs the value; Deny or a value for another card is refused.
+            world.owner('secret_decide', {'request': asked['id'], 'allow': True}, error=True)
+            world.owner('secret_decide', {'request': asked['id'], 'allow': True, 'value': ASKED})
+            assert all(ASKED not in json.dumps(request) for request in world.requests()), 'a request shows the value'
+            result = a1.cli('ask', '--label', 'GitHub 2FA code', '--request', asked['id'], *run)
+            clean(result)
+            assert result['code'] == 7, world.redact(result)
+            assert 'raw:[secret]' in result['stdout'].splitlines(), result['stdout']
+            assert f'sha {sha(ASKED)} {sha(ASKED)}' in result['stdout'], 'the command got another value'
+            assert 'argv-hits 0 parent-env 0' in result['stdout'], result['stdout']
+            # Given once: the same request again gets nothing.
+            result = a1.cli('ask', '--label', 'GitHub 2FA code', '--request', asked['id'], *run)
+            clean(result)
+            assert result['code'] not in (0, 7, PENDING_EXIT) and 'sha' not in result['stdout'], world.redact(result)
+            entry = next(entry for entry in world.audit() if entry['action'] == 'reveal' and entry.get('access') == 'ask')
+            assert entry['label'] == 'GitHub 2FA code' and entry['program'] == Path(python).name, entry
+            # A denied ask runs nothing.
+            marker = world.root / 'marker-asked'
+            result = a1.cli('ask', '--label', 'PIN', '--wait', '1', '--stdin', '--', python, scripts / 'mark.py', marker)
+            assert result['code'] == PENDING_EXIT, world.redact(result)
+            [denied] = world.requests()
+            world.owner('secret_decide', {'request': denied['id'], 'allow': False})
+            result = a1.cli('ask', '--label', 'PIN', '--request', denied['id'], '--stdin', '--', python,
+                            scripts / 'mark.py', marker)
+            assert result['code'] not in (0, PENDING_EXIT) and not marker.exists(), world.redact(result)
+            # Nothing waits for confirmation: an agent's confirm asks nothing.
+            result = a1.cli('confirm')
+            assert result['code'] == 0 and 'Nothing waits' in result['stdout'], world.redact(result)
+            assert world.requests() == [], world.requests()
+        world.check("ask hands a value the owner typed on the agent's card to one command, once, redacted; "
+                    'a denied one runs nothing; confirm with nothing pending asks nothing', ask)
 
         def github_app():
             world.reset()

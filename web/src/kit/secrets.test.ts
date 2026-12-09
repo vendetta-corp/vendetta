@@ -69,6 +69,19 @@ describe("secret cards, in the iOS app's words", () => {
     expect(scopeWords("always")).toBe("always");
   });
 
+  it("words an ask and a confirmation", () => {
+    const ask: Wire.SecretCard = { ...read, access: "ask", items: [], ask: { label: "GitHub\u202E 2FA code", origin: "https://github.com" }, choices: [{ scope: "once", label: "Send", data: "s" }] };
+    const confirm: Wire.SecretCard = { ...read, access: "confirm", items: [], confirm: { changes: [{ title: "pass://Builds", detail: "Agents see this vault" }] } };
+    expect(secretVerb(ask)).toBe("asks you for");
+    expect(secretWhat(ask)).toBe("“GitHub 2FA code”");
+    expect(secretProvider(ask)).toBe("A value from you");
+    expect(secretVerb(confirm)).toBe("asks you to confirm");
+    expect(secretWhat(confirm)).toBe("config's secrets");
+    expect(outcomeWords({ state: "allowed", scope: "once" }, "ask")).toBe("Sent");
+    expect(outcomeWords({ state: "allowed", scope: "once" }, "confirm")).toBe("Confirmed");
+    expect(outcomeWords({ state: "denied" }, "ask")).toBe("Denied");
+  });
+
   it("counts down in whole minutes, rounded up, then says it is expiring", () => {
     expect(timeLeft(read.expires_ms, NOW)).toBe("10 min left");
     expect(timeLeft(save.expires_ms, NOW)).toBe("1 min left");

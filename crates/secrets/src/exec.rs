@@ -124,17 +124,17 @@ pub struct SaveArgs {
     command: Vec<OsString>,
 }
 
-fn worker() -> Result<Client> {
+pub(crate) fn worker() -> Result<Client> {
     Client::connect(&vendetta_protocol::socket_path()?, "cli")
         .context("The Vendetta worker is not running; start it with `vendetta notify start`")
 }
 
-fn wait_ms(seconds: Option<u64>) -> Option<u64> {
+pub(crate) fn wait_ms(seconds: Option<u64>) -> Option<u64> {
     seconds.map(|seconds| seconds.saturating_mul(1000).min(MAX_WAIT_MS))
 }
 
 /// Calls a method that may wait for the owner, with room for its wait.
-fn call(
+pub(crate) fn call(
     client: &Client,
     method: &str,
     params: serde_json::Value,
@@ -161,7 +161,7 @@ fn pending_request(error: &anyhow::Error) -> Option<String> {
 }
 
 /// Exits 75 with the request when the owner has not decided; else the error.
-fn undecided(error: anyhow::Error, command: &str) -> Result<()> {
+pub(crate) fn undecided(error: anyhow::Error, command: &str) -> Result<()> {
     let Some(request) = pending_request(&error) else {
         return Err(error);
     };

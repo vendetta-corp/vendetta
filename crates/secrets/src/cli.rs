@@ -35,7 +35,8 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Allow or deny a request.
+    /// Allow or deny a request. Allowing an ask reads its value from the terminal, not
+    /// echoed, or from stdin.
     Decide {
         /// The request's id, from `vendetta secret requests`.
         request: String,
@@ -77,6 +78,10 @@ pub enum Command {
     /// Save a new item from stdin, or from a command's output with --from, never shown;
     /// waits for the owner unless the vault is a save vault.
     Save(super::exec::SaveArgs),
+    /// Ask the owner for a value only they have now (a 2FA code, a PIN) and run a command
+    /// with it, never shown: agents only. Exits 75 with the request while they have not
+    /// answered.
+    Ask(super::ask_cli::AskArgs),
     /// Credentials synced through your coordinator, sealed end to end: none is
     /// synced until you add it here.
     Sync {
@@ -87,8 +92,15 @@ pub enum Command {
     /// type a value into a page for it (`[secrets] fillers`). Agents only.
     Caller,
     /// Review and confirm the config's [secrets], its { secret } references,
-    /// and new providers.
+    /// and new providers. From an agent, asks the owner on a card in its chat; exits 75
+    /// with the request while they have not answered.
     Confirm {
+        /// An agent's: seconds to wait for the owner (90 by default, at most 600).
+        #[arg(long, value_name = "SECONDS")]
+        wait: Option<u64>,
+        /// An agent's: pick up the answer to a request an earlier run printed.
+        #[arg(long, value_name = "ID")]
+        request: Option<String>,
         /// Confirm without asking, if what waits still has this hash.
         #[arg(long)]
         hash: Option<String>,
@@ -191,6 +203,7 @@ pub fn command(command: Command) -> Result<()> {
         Command::Exec(args) => return super::exec::exec(args),
         Command::Request(args) => return super::exec::request(args),
         Command::Save(args) => return super::exec::save(args),
+        Command::Ask(args) => return super::ask_cli::ask(args),
         command => command,
     };
     let client = worker()?;
@@ -263,12 +276,34 @@ pub fn command(command: Command) -> Result<()> {
             scope,
             minutes,
         } => {
-            let answer = client.call(
-                wire::SECRET_DECIDE,
-                json!({"request": request, "allow": allow, "scope": scope, "minutes": minutes}),
+            let open: Vec<SecretRequest> = serde_json::from_value(
+                client.call(wire::SECRET_REQUESTS, json!({}))?["requests"].clone(),
             )?;
+            let access = open
+                .iter()
+                .find(|found| found.id == request)
+                .map(|found| found.access);
+            let mut params =
+                json!({"request": request, "allow": allow, "scope": scope, "minutes": minutes});
+            if allow && access == Some(wire::Access::Ask) {
+                let label = open
+                    .iter()
+                    .find(|found| found.id == request)
+                    .and_then(|found| found.ask.as_ref())
+                    .map(|ask| ask.label.clone())
+                    .unwrap_or_default();
+                let value = super::ask_cli::read_answer(&label)?;
+                let text = std::str::from_utf8(value.expose())
+                    .map_err(|_| anyhow::anyhow!("The value is not UTF-8 text"))?;
+                params["value"] = json!(text);
+                client.call(wire::SECRET_DECIDE, params)?;
+                println!("Sent.");
+                return Ok(());
+            }
+            let answer = client.call(wire::SECRET_DECIDE, params)?;
             match (allow, answer["grant"].as_str()) {
                 (false, _) => println!("Denied."),
+                (true, _) if access == Some(wire::Access::Confirm) => println!("Confirmed."),
                 (true, Some(grant)) => println!("Allowed: grant {grant}."),
                 (true, None) => println!("Allowed always: added to the allow list."),
             }
@@ -339,13 +374,18 @@ pub fn command(command: Command) -> Result<()> {
                     Some(other) => format!(" by {}", granted_word(other)),
                     None => String::new(),
                 };
+                let items = match (entry.access, &entry.label) {
+                    (Some(wire::Access::Ask), Some(label)) => format!("value {label:?}"),
+                    (Some(wire::Access::Confirm), _) => "config's secrets".to_owned(),
+                    _ => items.join(", "),
+                };
                 println!(
                     "{:>6} {}  {:?} {} {}{how}{}{}: {}",
                     entry.seq,
                     when(entry.at_ms),
                     entry.action,
                     actor_text(&entry.actor),
-                    items.join(", "),
+                    items,
                     entry
                         .program
                         .as_ref()
@@ -369,8 +409,17 @@ pub fn command(command: Command) -> Result<()> {
             }
         }
         // Run above.
-        Command::Exec(_) | Command::Request(_) | Command::Save(_) | Command::Sync { .. } => {}
-        Command::Confirm { hash, json } => confirm(&client, hash, json)?,
+        Command::Exec(_)
+        | Command::Request(_)
+        | Command::Save(_)
+        | Command::Ask(_)
+        | Command::Sync { .. } => {}
+        Command::Confirm {
+            hash,
+            json,
+            wait,
+            request,
+        } => confirm(&client, hash, json, wait, request)?,
         Command::Caller => {
             let answer = client.call(wire::SECRET_CALLER, json!({}))?;
             println!("{}", answer["token"].as_str().unwrap_or_default());
@@ -379,8 +428,22 @@ pub fn command(command: Command) -> Result<()> {
     Ok(())
 }
 
-fn confirm(client: &Client, hash: Option<String>, json: bool) -> Result<()> {
-    let view: PolicyView = serde_json::from_value(client.call(wire::SECRET_POLICY, json!({}))?)?;
+fn confirm(
+    client: &Client,
+    hash: Option<String>,
+    json: bool,
+    wait: Option<u64>,
+    request: Option<String>,
+) -> Result<()> {
+    let view = match client.call(wire::SECRET_POLICY, json!({})) {
+        // An agent: the owner confirms on a card in its chat.
+        Err(error) if format!("{error:#}").contains("owner_only") && hash.is_none() => {
+            drop(error);
+            return super::ask_cli::confirm_as_agent(wait, request, json);
+        }
+        answer => answer?,
+    };
+    let view: PolicyView = serde_json::from_value(view)?;
     let Some(pending) = view.config_pending else {
         println!("Nothing waits for confirmation.");
         return Ok(());
@@ -529,6 +592,37 @@ fn status_text(status: &StatusAnswer) -> String {
 
 fn request_text(request: &SecretRequest) -> String {
     let who = actor_text(&request.requester);
+    if let Some(ask) = &request.ask {
+        let mut out = format!("{}  {who} asks you for {:?}\n", request.id, ask.label);
+        if let Some(origin) = &ask.origin {
+            out.push_str(&format!("    to type into {origin}\n"));
+        }
+        if let Some(reason) = &request.reason {
+            out.push_str(&format!("    its reason: {reason:?}\n"));
+        }
+        if let Some(command) = &request.command {
+            out.push_str(&format!("    to run: {command:?}\n"));
+        }
+        out.push_str(&format!(
+            "    vendetta secret decide {} --allow (asks for the value) | --deny\n",
+            request.id
+        ));
+        return out;
+    }
+    if let Some(confirm) = &request.confirm {
+        let mut out = format!(
+            "{}  {who} asks you to confirm config's secrets:\n",
+            request.id
+        );
+        for change in &confirm.changes {
+            out.push_str(&format!("    {}: {}\n", change.title, change.detail));
+        }
+        out.push_str(&format!(
+            "    vendetta secret decide {} --allow | --deny\n",
+            request.id
+        ));
+        return out;
+    }
     let items: Vec<String> = request
         .items
         .iter()
@@ -630,6 +724,8 @@ mod tests {
                 field: "password".into(),
             }],
             save: None,
+            ask: None,
+            confirm: None,
             reason: Some("publish v1.2".into()),
             command: Some("gh release create".into()),
             scopes: vec![Scope::Session, Scope::Once],

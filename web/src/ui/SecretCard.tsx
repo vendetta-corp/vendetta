@@ -37,10 +37,16 @@ export function SecretCard({ card, message }: { card: Wire.SecretCard; message: 
   }, [card, message.buttons]);
   useEffect(() => () => clearTimeout(held.current), []);
   const button = (data: string): Choice | undefined => message.buttons.flat().find((b) => b.data === data);
-  /** A choice on a save carries the vault picked; Deny carries none. */
-  const press = (choice: Choice, picked?: string) => {
+  /** An ask's typed value: in this card's state alone, cleared once sent or settled. */
+  const [typed, setTyped] = useState("");
+  useEffect(() => {
+    if (!open) setTyped("");
+  }, [open]);
+  /** A choice on a save carries the vault picked, an ask's its typed value; Deny carries neither. */
+  const press = (choice: Choice, picked?: string, value?: string) => {
     setPressed(choice.data);
-    if (!store.press(choice, message, picked)) return setPressed(null);
+    if (!store.press(choice, message, picked, undefined, value)) return setPressed(null);
+    if (value !== undefined) setTyped("");
     clearTimeout(held.current);
     held.current = setTimeout(() => setPressed((p) => (p === choice.data ? null : p)), PRESS_HOLD_MS);
   };
@@ -48,12 +54,13 @@ export function SecretCard({ card, message }: { card: Wire.SecretCard; message: 
   const what = secretWhat(card);
   /** Always makes an allow entry for the item and the project: it asks first, as the chooser does. */
   const choose = (choice: Choice, scope: Wire.SecretScope) => {
+    if (card.ask) return typed ? press(choice, undefined, typed) : undefined;
     const go = () => press(choice, card.save ? vault : undefined);
     if (scope !== "always") return go();
     const project = card.requester.project || "its project";
     setConfirm({ title: `Always allow ${what}?`, message: `Every agent of ${project} reads it without asking until you remove it on the Secrets page.`, confirm: "Always allow", onConfirm: go });
   };
-  const outcome = card.decision ? outcomeWords(card.decision) : "";
+  const outcome = card.decision ? outcomeWords(card.decision, card.access) : "";
   return (
     <section
       className={cx("approval-card approval-card--alone secret-card", !open && "is-settled", (open || opened) && "is-full")}
@@ -91,6 +98,11 @@ export function SecretCard({ card, message }: { card: Wire.SecretCard; message: 
             </strong>
           </p>
           <Details card={card} />
+          {card.confirm && <Changes confirm={card.confirm} />}
+          {card.ask && open && <AskField label={agentText(card.ask.label)} value={typed} busy={pressed !== null} onChange={setTyped} onSend={() => {
+            const send = card.choices[0] && button(card.choices[0].data);
+            if (send && typed) press(send, undefined, typed);
+          }} />}
           {card.save && <SaveTo save={card.save} open={open} picked={vault} busy={pressed !== null} onPick={setVault} />}
           {(card.reason || card.command) && (
             <div className="secret-card__words">
@@ -111,7 +123,7 @@ export function SecretCard({ card, message }: { card: Wire.SecretCard; message: 
               )}
             </div>
           )}
-          {open && <Actions card={card} pressed={pressed} button={button} onChoose={choose} onDeny={(deny) => press(deny)} />}
+          {open && <Actions card={card} pressed={pressed} needsValue={!!card.ask && !typed} button={button} onChoose={choose} onDeny={(deny) => press(deny)} />}
         </div>
       )}
       {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
@@ -128,7 +140,7 @@ function Header({ card }: { card: Wire.SecretCard }) {
       <span className="approval-card__dot" aria-hidden>
         ·
       </span>
-      <span className="approval-card__ask">Needs approval</span>
+      <span className="approval-card__ask">{card.access === "ask" ? "Needs a value" : card.access === "confirm" ? "Needs confirming" : "Needs approval"}</span>
       <span className="secret-card__left num" data-testid="secret-left">
         {timeLeft(card.expires_ms, now)}
       </span>
@@ -136,13 +148,14 @@ function Header({ card }: { card: Wire.SecretCard }) {
   );
 }
 
-/** Who asks, then what: one item's field, vault, and manager, each of several on its own line, or what a save writes. */
+/** Who asks, then what: one item's field, vault, and manager, each of several on its own line, what a save writes, or the page an ask goes to. */
 function Details({ card }: { card: Wire.SecretCard }) {
   const who = requesterWords(card.requester);
   const items = card.items ?? [];
   return (
     <div className="secret-card__details">
       {who && <span>{who}</span>}
+      {card.ask?.origin && <span data-testid="secret-origin">To type into {card.ask.origin}</span>}
       {items.length === 1 ? (
         <span>{itemWords(items[0])}</span>
       ) : (
@@ -185,8 +198,57 @@ function SaveTo({ save, open, picked, busy, onPick }: { save: Wire.SecretSave; o
   );
 }
 
+/** What confirming config's secrets applies, a line each, in the server's words. */
+function Changes({ confirm }: { confirm: Wire.SecretConfirm }) {
+  return (
+    <ul className="secret-card__changes" data-testid="secret-changes">
+      {confirm.changes.map((change, i) => (
+        <li key={i}>
+          <span className="secret-card__item">{change.title}</span> <span className="secret-card__change-detail">{change.detail}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/**
+ * An ask's masked field: what the owner types goes with Send alone. No
+ * autocomplete or password manager offer, never saved, cleared once sent.
+ */
+function AskField({ label, value, busy, onChange, onSend }: { label: string; value: string; busy: boolean; onChange: (value: string) => void; onSend: () => void }) {
+  return (
+    <form
+      className="secret-card__ask"
+      onSubmit={(event) => {
+        event.preventDefault();
+        onSend();
+      }}
+    >
+      <input
+        type="password"
+        className="secret-card__ask-input"
+        aria-label={`Value for ${label}`}
+        placeholder="Type it here"
+        autoComplete="off"
+        autoCorrect="off"
+        autoCapitalize="off"
+        spellCheck={false}
+        data-1p-ignore
+        data-lpignore="true"
+        data-form-type="other"
+        maxLength={16384}
+        disabled={busy}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        data-testid="secret-ask-input"
+      />
+      <span className="secret-card__ask-note">Goes to the agent's command alone; the agent never sees it.</span>
+    </form>
+  );
+}
+
 /** The default way to allow beside Deny; the other ways under them. */
-function Actions({ card, pressed, button, onChoose, onDeny }: { card: Wire.SecretCard; pressed: string | null; button: (data: string) => Choice | undefined; onChoose: (choice: Choice, scope: Wire.SecretScope) => void; onDeny: (deny: Choice) => void }) {
+function Actions({ card, pressed, needsValue, button, onChoose, onDeny }: { card: Wire.SecretCard; pressed: string | null; needsValue: boolean; button: (data: string) => Choice | undefined; onChoose: (choice: Choice, scope: Wire.SecretScope) => void; onDeny: (deny: Choice) => void }) {
   const choices = card.choices.flatMap((c) => {
     const held = button(c.data);
     return held ? [{ choice: c, button: held }] : [];
@@ -198,7 +260,7 @@ function Actions({ card, pressed, button, onChoose, onDeny }: { card: Wire.Secre
     <div className="secret-card__actions" role="group" aria-label="Answer">
       <div className="secret-card__row">
         {first && (
-          <Button variant="primary" disabled={pressed !== null} busy={pressed === first.button.data} onClick={() => onChoose(first.button, first.choice.scope)} className="secret-card__main">
+          <Button variant="primary" disabled={pressed !== null || needsValue} busy={pressed === first.button.data} onClick={() => onChoose(first.button, first.choice.scope)} className="secret-card__main">
             {first.choice.label}
           </Button>
         )}

@@ -2068,13 +2068,17 @@ pub(crate) struct Facet {
 
 /// A secrets request's answers per row on its card.
 const ASK_ANSWERS_PER_ROW: usize = 2;
+/// A confirmation's changes its card lists; the rest are counted.
+const ASK_DETAILS: usize = 6;
 
 /// The rows a focused card's request takes below its headline: what and
 /// where, the time left, the agent's reason and command, its answers, and
 /// how many more wait.
 fn ask_rows(ask: &crate::secrets_ui::Ask) -> u16 {
     let answers = ask.answers.len().div_ceil(ASK_ANSWERS_PER_ROW);
-    (2 + usize::from(ask.reason.is_some())
+    (2 + ask.details.len().min(ASK_DETAILS)
+        + usize::from(ask.details.len() > ASK_DETAILS)
+        + usize::from(ask.reason.is_some())
         + usize::from(ask.command.is_some())
         + answers
         + usize::from(ask.more > 0)) as u16
@@ -2111,6 +2115,22 @@ fn ask_lines(
     for words in [ask.place.as_str(), left.as_str()] {
         lines.push(Line::styled(
             format!("{pad}{}", dialog::head(&dialog::one_line(words), room)),
+            Style::default().fg(MUTED),
+        ));
+    }
+    // A confirmation's changes, in the worker's words.
+    for detail in ask.details.iter().take(ASK_DETAILS) {
+        lines.push(Line::styled(
+            format!("{pad}{}", dialog::head(&dialog::one_line(detail), room)),
+            Style::default().fg(FG),
+        ));
+    }
+    if ask.details.len() > ASK_DETAILS {
+        lines.push(Line::styled(
+            format!(
+                "{pad}{} more: vendetta secret requests",
+                ask.details.len() - ASK_DETAILS
+            ),
             Style::default().fg(MUTED),
         ));
     }
