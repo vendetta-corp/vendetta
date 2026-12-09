@@ -115,6 +115,7 @@ export function createPeople(d: PeopleDeps) {
     for (const item of found.values()) {
       const theirs = own.get(to)?.get(item.what);
       if (theirs) Object.assign(item, { state: "own", detail: theirs });
+      if (item.kind === "codex" || item.kind === "agy") item.detail = `Your ${item.kind === "codex" ? "ChatGPT" : "Google"} login, from ${login.uses === "own" ? "this worker" : "the coordinator"}`;
       if (item.kind === "claude") Object.assign(item, { what: claude, detail: claudeDetail(login), restart: restarts.get(to) ?? [], login });
     }
     if (always) found.delete("claude");
