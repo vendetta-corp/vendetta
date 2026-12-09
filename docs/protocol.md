@@ -167,6 +167,7 @@ Agent tools, which `vendetta agent` calls (its `--help` describes their argument
 `bind_session_profile`, `list_history`, `resume_agent`, `rename_agent`,
 `wait_for_agent`, the team tools `team`, `assign_agents`, `release_agents`, and
 `mute_agents`, `keep_agents`, `ephemeral_agents`, `delete_agent`, `auto_delete_plan`, `notify_reply`,
+`acknowledge_members`,
 `set_agent_plan`, `agent_plan`,
 `launch_options`, `harnesses`, and
 the schedule tools: `list_schedules`, `create_schedule`,
@@ -309,6 +310,11 @@ entry. `state` stays the agent's own, so delivery and idle checks read it unchan
 show `team_working` as its own status, "Team working", wherever they show an agent's state.
 A manager is done only when it and its whole tree are idle. `list_history` marks live entries
 the same way. A member's change is an `agents` event, so its managers' marks change with it.
+
+`idle_member_ms` is on a team member idle with nothing to do (`state` `idle`, no team at
+work, no question, not kept) past `[teams] idle_after`: when that idle stretch began. Its
+managers are told once per stretch in a team update; `overview` gives it the detail "Idle
+member, nothing to do".
 
 `close_agent {id, guard_state?}` stops an agent with one SIGTERM to its exact process and
 waits up to 5 s for its exit: `{id, terminated: true}` once it exited, `{id, terminated:
@@ -474,6 +480,7 @@ beneath every one of its `managers`, marking there the others it has.
 | `create_agent {…, ephemeral?}` | `ephemeral: true` makes the new conversation [ephemeral](#auto-delete) from its start, under its process key until the provider names it; the receipt adds `ephemeral`. Any caller may ask; refused for the Master and `placement: "terminal"`. |
 | `create_agent {…, prompt?}` | An agent (not a manager, whose is `task`), not `placement: "terminal"`, that waits up to 30 s for it to take input and then sends `prompt` once, through `send_message`'s guards as the caller would; never replayed. One still starting then has it held in the worker's memory and sent once it takes input, while its process runs (`prompt_held`); a worker that restarts first notes on its conversation that it was not sent. The receipt adds `conversation_key`, `prompted`, `prompt_held`, and `prompt_error` when it was not sent; the agent runs either way. |
 | `create_agent {…, prompt?, images?, files?, defer_prompt: true}` | Checks the first message as above and starts the agent, then answers at once, sending nothing: the receipt's `process_key` is what `deliver_first` names. Not for a manager or `placement: "terminal"`. Every tmux receipt carries `process_key` once the pane's process is known. |
+| `create_agent {…, managed_by?}` | The new agent joins `managed_by`'s team (a conversation or process key; an agent of a manager there becomes a manager), muted, from its start, as one a manager creates joins its own: no listing, event, alert, or relay on this worker sees it without that manager, here, in a sandbox (a host manager's team), or on another worker, which puts it in the team itself. Without it, an agent caller's team; none for the owner. With `manager: true`, a sub-manager in that team. Refused for `placement: "terminal"`, the Master, and a key no listing has, before anything starts. A manager that is not the caller is told, as by `assign_agents`. The receipt adds `team` (whether it joined) and `team_error`. |
 | `create_agent {…, check_only: true}` | Checks everything a launch would, a sandbox's refusals too, and starts nothing: `{checked: true}`, with `sandbox` when it would start in a sandbox. |
 | `deliver_first {agent, server_key?, pane?, prompt?, images?, wait_ms}` | One wait of at most `wait_ms` (1 to 15000) for an agent `defer_prompt` started (`agent` its process or conversation key; `server_key` and `pane` find it while discovery names another process there) to take input, then `prompt` and `images` sent once as `create_agent` sends them. Replies `{outcome, reason?, conversation_key?}`: `sent`, `ready` (it takes input and there was nothing to send), `waiting`, `needs_you` (a provider dialog or question in its terminal waits for the owner), `gone` (its process exited), or `refused` (it takes input but refused the message); only `sent` sent anything. A sandbox's agent is asked in its sandbox. |
 | `harness_call {harness, request}` | Not an agent: one call of a harness a plugin serves, for a process of yours that is not the worker (the scheduler's dispatch, `vendetta schedule run-now`): `request` is the call as the harness socket takes it (`{"method", "params"}`, [plugins](plugin-authoring.md#writing-a-harness)), the reply its answer. A launch's call waits for a starting plugin as the worker's do. |
@@ -527,6 +534,7 @@ managers flags it.
 | Method | Notes |
 |---|---|
 | `notify_reply {}` | Flags the calling agent's quiet turn, found from the caller and its ancestors, as needing the owner: `quiet` turns false and the reply alerts as any does. `{conversation_key, flagged: true}`; `flagged: false, rejected: true` with a `reason`, changing nothing, outside a running quiet turn. `vendetta agent notify` calls it. |
+| `acknowledge_members {agents}` | Settles the reminders a team update would bring the calling manager of these members (`[teams] remind_after`), as prompting them would, without prompting them: `{agents}`. `rejected: true` with a `reason`, settling nothing, when one is not a member of the caller's team. The owner's call settles every manager's. `vendetta agent ack` calls it. |
 
 | Method | Notes |
 |---|---|

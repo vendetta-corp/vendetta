@@ -630,8 +630,16 @@ events = ["started", "working", "input", "approval", "completed", "limited", "in
 # A manager told of a member's finished turn, question, or error in a team update,
 # and that has not acted on that member since (prompted, answered, renamed,
 # released, or deleted it), gets a reminder team update this long after, once.
-# "15m", "1h", "30s"; "off" or "0" never.
+# "15m", "1h", "30s"; "off" or "0" never. `vendetta agent ack KEY` settles one
+# without prompting the member.
 remind_after = "15m"
+# A member's turn that ends with background work still running waits this long for
+# the member's next event, which replaces it untold, before its managers hear of it.
+# "off" or "0" tells them at once.
+hold_background = "30m"
+# A member idle with nothing to do this long is listed to its managers, once per idle
+# stretch, and marked on the Overview. "off" or "0" never.
+idle_after = "2h"
 
 # Workflows (docs/workflows.md): instructions by role and team settings from a
 # repository. `vendetta workflow install SOURCE` writes a table; these are its keys.

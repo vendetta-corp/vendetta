@@ -178,6 +178,28 @@ pub struct Muted {
     pub muted: bool,
 }
 
+/// A manager settles its members' reminders without prompting them: their
+/// news needs nothing more from it (`vendetta agent ack`).
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AcknowledgeMembers {
+    /// Members' conversation or process keys.
+    pub agents: Vec<String>,
+}
+
+request!(AcknowledgeMembers = "acknowledge_members" => Acknowledged);
+
+/// The members whose reminders were settled; refused when one is not the
+/// caller's.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct Acknowledged {
+    pub agents: Vec<String>,
+    #[serde(default, skip_serializing_if = "super::off")]
+    pub rejected: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
 /// The owner, or one of its managers, deletes an agent.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]

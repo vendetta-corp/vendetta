@@ -284,7 +284,9 @@ fn list_agents(control: &mut Control, _name: &str, arguments: Value) -> Result<V
     );
     crate::agents::auto_delete::mark(&mut agents, control.master_project());
     crate::projects::file::mark(&mut agents);
-    crate::agents::relay::observe_quiet(&mut agents, chrono::Utc::now().timestamp_millis());
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    crate::agents::relay::observe_quiet(&mut agents, now_ms);
+    crate::agents::idle_members::observe(&mut agents, now_ms);
     crate::agents::annotations::mark(&mut agents);
     Ok(json!({"agents":agents}))
 }
@@ -642,7 +644,6 @@ fn wait_for_agent(control: &mut Control, _name: &str, arguments: Value) -> Resul
 /// process key in a team or muted follows its process to the conversation its
 /// provider since named, and one whose process ended unnamed leaves.
 fn place_in_teams(agents: &mut [Value]) {
-    let teams = crate::agents::teams::current();
     let named: Vec<(String, String)> = agents
         .iter()
         .filter_map(|agent| {
@@ -651,6 +652,8 @@ fn place_in_teams(agents: &mut [Value]) {
             (process != conversation).then(|| (process.to_owned(), conversation.to_owned()))
         })
         .collect();
+    crate::agents::joining::rename(&named);
+    let teams = crate::agents::teams::current();
     let stored = || {
         teams
             .managers

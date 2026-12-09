@@ -1178,7 +1178,7 @@ impl Control {
 
     /// Who a `create_agent` starts the agent for: the manager the worker's own
     /// reconciler names, else the calling agent.
-    fn creator(&mut self) -> Option<String> {
+    pub(crate) fn creator(&mut self) -> Option<String> {
         self.creating_for.clone().or_else(|| self.launcher())
     }
 
@@ -1197,6 +1197,56 @@ impl Control {
     pub(crate) fn team_creator(&mut self) -> Option<String> {
         let creator = self.creator()?;
         (!self.master_conversation(&creator).unwrap_or(true)).then_some(creator)
+    }
+
+    /// The manager `create_agent`'s `managed_by` names, checked: an agent
+    /// that may lead a team, which becomes a manager if it was not one, and
+    /// a launch shown in its project's Agents tab. Another worker's key
+    /// comes from its own route, already checked there.
+    pub(crate) fn named_manager(
+        &mut self,
+        manager: &str,
+        placement: vendetta_protocol::rpc::launch::Placement,
+    ) -> Result<String> {
+        ensure!(
+            !manager.is_empty() && !manager.chars().any(char::is_control),
+            "managed_by names an agent"
+        );
+        ensure!(
+            placement != vendetta_protocol::rpc::launch::Placement::Terminal,
+            "An agent of a team starts in its project's Agents tab, not a terminal window"
+        );
+        self.check_team_call(&[manager.to_owned()])?;
+        if !self.is_coordinator_link() {
+            self.listed(&[manager.to_owned()])?;
+        }
+        Ok(manager.to_owned())
+    }
+
+    /// The manager a `create_agent`'s raw `args` starts its agent for: the
+    /// one `managed_by` names, checked, else the calling agent's team.
+    pub(crate) fn create_manager(&mut self, args: &Value) -> Result<Option<String>> {
+        match args.get("managed_by") {
+            None | Some(Value::Null) => Ok(self.team_creator()),
+            Some(Value::String(named)) => {
+                let placement =
+                    serde_json::from_value(args["placement"].clone()).unwrap_or_default();
+                self.named_manager(named, placement).map(Some)
+            }
+            Some(_) => bail!("managed_by names an agent"),
+        }
+    }
+
+    /// Tells `manager`, unless it is `caller`, that `key` joined its team
+    /// at its start, on a worker or in a sandbox whose create held the team
+    /// change.
+    pub(crate) fn tell_new_member(&mut self, manager: &str, key: &str, caller: Option<&str>) {
+        if caller == Some(manager) {
+            return;
+        }
+        let change = crate::agents::teams::Change::started(manager, key);
+        let listed = self.known(&[manager.to_owned(), key.to_owned()]);
+        let _ = self.joined(manager, listed, &change, caller);
     }
 
     /// The worker's own `create_agent` for an agent of `manager`'s team: it

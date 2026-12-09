@@ -65,6 +65,21 @@ pub(crate) struct Change {
     pub(crate) briefed: bool,
 }
 
+impl Change {
+    /// `key` joined `manager`'s team at its start, as the saved teams have
+    /// it now.
+    pub(crate) fn started(manager: &str, key: &str) -> Self {
+        Self {
+            joined: vec![key.to_owned()],
+            briefed: current()
+                .managers
+                .get(manager)
+                .is_some_and(|team| team.briefed),
+            ..Self::default()
+        }
+    }
+}
+
 impl Teams {
     pub(crate) fn is_manager(&self, key: &str) -> bool {
         self.managers.contains_key(key)
@@ -328,10 +343,11 @@ pub(crate) fn stamp() -> Option<(SystemTime, u64)> {
     TEAMS.stamp()
 }
 
-/// Every team, reread only when the file changes. Unreadable is empty:
-/// for showing only; auto-delete reads `checked`.
+/// Every team, reread only when the file changes, with the agents starting
+/// in a team in it (`joining`). Unreadable is empty: for showing only;
+/// auto-delete reads `checked`.
 pub(crate) fn current() -> Arc<Teams> {
-    TEAMS.current()
+    crate::agents::joining::teams(TEAMS.current())
 }
 
 /// Every team, or why the saved teams cannot be read.

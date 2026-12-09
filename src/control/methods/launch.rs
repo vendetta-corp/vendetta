@@ -235,6 +235,13 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     }
     let named = name_arguments(provider, args.name.as_deref())?;
     let named: Vec<&str> = named.iter().map(String::as_str).collect();
+    // An agent another starts joins its team, muted: the caller becomes a
+    // manager if it was not one. One the call names a manager for joins
+    // that team instead.
+    let manager = match args.managed_by.take() {
+        Some(named) => Some(control.named_manager(&named, args.placement)?),
+        None => control.team_creator(),
+    };
     if args.manager {
         ensure!(
             args.placement != Placement::Terminal,
@@ -251,8 +258,8 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         // Refuses the members a team cannot take before anything
         // starts: an agent's new manager joins its team.
         let mut trial = crate::agents::teams::current().as_ref().clone();
-        if let Some(launcher) = control.team_creator() {
-            trial.assign(&launcher, &["\0new manager".to_owned()])?;
+        if let Some(launcher) = &manager {
+            trial.assign(launcher, &["\0new manager".to_owned()])?;
         }
         trial.assign("\0new manager", &args.members)?;
     } else {
@@ -341,9 +348,6 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         "cwd must be an existing absolute directory"
     );
     let launcher = control.creator();
-    // An agent another starts joins its team, muted: the caller becomes a
-    // manager if it was not one.
-    let manager = control.team_creator();
     // The role's model and effort for this provider, under what the create names.
     let of_role = role
         .as_ref()
@@ -443,6 +447,11 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         name: &args.project,
     };
     let terminals = control.terminals.preferring(args.terminal.clone());
+    // In its team from its launch: no reader sees it without its manager
+    // while its team and mute are saved.
+    let joining = manager
+        .as_deref()
+        .map(|manager| crate::agents::joining::begin(manager, true));
     let receipt = if let Some(profile) = &args.session_profile {
         terminals.launch_profile(provider, &args.cwd, destination, profile, &choice, &named)?
     } else {
@@ -468,8 +477,13 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
                 &root.pane_start,
             )
         });
+    if let (Some(joining), Ok(key)) = (&joining, &started) {
+        joining.keyed(key);
+        joining.test_hold();
+    }
     let mut briefing = None;
     let mut muted = false;
+    let mut joined = None;
     if args.manager {
         let key = started.as_ref().map_err(|error| {
                 anyhow::anyhow!(
@@ -497,7 +511,11 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
                     )
                 },
             )?;
-        if above.is_some() {
+        if let Some(above) = above {
+            joined = Some(Ok(()));
+            if !control.is_coordinator_link() {
+                control.tell_new_member(above, key, launcher.as_deref());
+            }
             muted = crate::agents::mutes::update(|mutes| {
                 crate::agents::mutes::set(mutes, std::slice::from_ref(key), true)
             })
@@ -513,16 +531,25 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     }
     let mut prompted = None;
     if !args.manager
-        && let (Some(launcher), Ok(key)) = (&manager, &started)
+        && let (Some(team_manager), Ok(key)) = (&manager, &started)
     {
         // An agent its manager starts joins the team, muted: the
         // manager relays what matters. Not worth failing the launch.
-        let key = std::slice::from_ref(key);
-        if crate::agents::teams::update(|teams| teams.assign(launcher, key)).is_ok() {
+        let keys = std::slice::from_ref(key);
+        let change = crate::agents::teams::update(|teams| teams.assign(team_manager, keys));
+        if let Ok(change) = &change {
             muted =
-                crate::agents::mutes::update(|mutes| crate::agents::mutes::set(mutes, key, true))
+                crate::agents::mutes::update(|mutes| crate::agents::mutes::set(mutes, keys, true))
                     .is_ok();
+            // A manager the call named, not the caller, hears of it; the
+            // worker that asked through the coordinator tells its own.
+            if launcher.as_deref() != Some(team_manager.as_str()) && !control.is_coordinator_link()
+            {
+                let listed = control.known(&[team_manager.clone(), key.clone()]);
+                let _ = control.joined(team_manager, listed, change, launcher.as_deref());
+            }
         }
+        joined = Some(change.map(|_| ()).map_err(|error| format!("{error:#}")));
     }
     if let (Some((_, digest)), Ok(key)) = (&carried, &started) {
         crate::workflows::launch::carried(key, digest);
@@ -537,6 +564,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         }
         (None, _) => None,
     };
+    drop(joining);
     // Ephemeral from its start, before anything it is sent.
     let ephemeral = args.ephemeral
         && match &started {
@@ -585,8 +613,8 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         manager: false,
         briefed: None,
         brief_error: None,
-        team: None,
-        team_error: None,
+        team: joined.as_ref().map(Result::is_ok),
+        team_error: joined.and_then(Result::err),
         role_error,
         sandbox: None,
         shared: None,

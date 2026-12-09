@@ -275,6 +275,11 @@ pub struct AgentInfo {
     /// reply and progress notify no one.
     #[serde(default)]
     pub quiet: bool,
+    /// A team member idle with nothing to do past `[teams] idle_after`: when
+    /// that idle stretch began, in Unix milliseconds. Its managers are told
+    /// once; the Overview marks it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idle_member_ms: Option<i64>,
     /// The project file that declares it.
     #[serde(
         default,
