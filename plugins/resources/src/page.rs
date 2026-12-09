@@ -548,15 +548,17 @@ fn entry(cpu: Option<f64>, warn: bool) -> Value {
 }
 
 /// The nav entry as published. Every change of it reaches every app as a new
-/// contributions list, so its figure follows the CPU by [`Nav::STEP`] or after
-/// [`Nav::HOLD`], never by each point it wavers.
+/// contributions list, so its figure moves by [`Nav::STEP`] at most every
+/// [`Nav::GAP`], or by less after [`Nav::HOLD`], never by each point it
+/// wavers; a warning shows at once.
 #[derive(Default)]
 pub struct Nav {
     shown: Option<(Option<f64>, bool, Instant)>,
 }
 
 impl Nav {
-    const STEP: f64 = 0.05;
+    const STEP: f64 = 0.10;
+    const GAP: Duration = Duration::from_secs(20);
     const HOLD: Duration = Duration::from_secs(60);
 
     /// The entry to publish for `hosts` at `now`, when it changed enough.
@@ -564,13 +566,14 @@ impl Nav {
         let (cpu, warn) = (busiest(hosts), warns(hosts));
         if let Some((shown, shown_warn, at)) = self.shown {
             let same = shown.map(format::percent) == cpu.map(format::percent);
-            let near = match (shown, cpu) {
+            let since = now.duration_since(at);
+            let held = match (shown, cpu) {
                 (Some(shown), Some(cpu)) => {
-                    (shown - cpu).abs() < Self::STEP && now.duration_since(at) < Self::HOLD
+                    since < Self::GAP || ((shown - cpu).abs() < Self::STEP && since < Self::HOLD)
                 }
                 _ => false,
             };
-            if shown_warn == warn && (same || near) {
+            if shown_warn == warn && (same || held) {
                 return None;
             }
         }
@@ -901,21 +904,32 @@ mod tests {
         set(&mut hosts, 0.16);
         let first = nav.next(&hosts, start).unwrap();
         assert_eq!(first["status"]["text"], "16%");
-        // Wavering by a point or two is held.
+        // Wavering, even by several points, is held.
         set(&mut hosts, 0.15);
         assert!(nav.next(&hosts, start + Duration::from_secs(2)).is_none());
-        set(&mut hosts, 0.18);
+        set(&mut hosts, 0.24);
         assert!(nav.next(&hosts, start + Duration::from_secs(4)).is_none());
-        // A step shows at once.
+        // A step waits out the gap since the last figure, then shows.
         set(&mut hosts, 0.40);
-        let step = nav.next(&hosts, start + Duration::from_secs(6)).unwrap();
+        assert!(nav.next(&hosts, start + Duration::from_secs(6)).is_none());
+        let step = nav.next(&hosts, start + Duration::from_secs(21)).unwrap();
         assert_eq!(step["status"]["text"], "40%");
         // A small change shows after a minute; the same figure never again.
         set(&mut hosts, 0.42);
-        assert!(nav.next(&hosts, start + Duration::from_secs(30)).is_none());
-        let later = nav.next(&hosts, start + Duration::from_secs(70)).unwrap();
+        assert!(nav.next(&hosts, start + Duration::from_secs(50)).is_none());
+        let later = nav.next(&hosts, start + Duration::from_secs(82)).unwrap();
         assert_eq!(later["status"]["text"], "42%");
         assert!(nav.next(&hosts, start + Duration::from_secs(200)).is_none());
+        // A CPU swinging 20 points every 2 s for 3 minutes: one figure per gap at most.
+        let mut shown = 0;
+        for tick in 0..90u64 {
+            set(&mut hosts, if tick % 2 == 0 { 0.20 } else { 0.60 });
+            shown += usize::from(
+                nav.next(&hosts, start + Duration::from_secs(300 + 2 * tick))
+                    .is_some(),
+            );
+        }
+        assert!(shown <= 9, "{shown} figures in 3 minutes");
     }
 
     #[test]
