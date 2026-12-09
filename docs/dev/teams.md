@@ -80,11 +80,23 @@ These rules are the owner's: change them only when asked, and add new ones here.
   (`route::note_read`, #261). An owner's mute of a sandbox agent in no host team is the
   sandbox's: the host's alerts take it from the activity entry's route and its listing
   (`notifications.rs` `muted_there`, #262). A sandbox's own managers lead only agents there.
-- A member's turn that ends while its background work runs reads running, yet its
-  managers hear it finished at once, the update naming the jobs still running; the
-  worker sees it in the listing's `background` (`Transitions`) or, for omp, in its
-  journal. A finished turn is relayed once: when that work ends, the same reply is not
-  told again (`relay::first_telling`); the owner hears of it only then (owner, 2026-12-02).
+- A member's turn that ends while its background work runs reads running; the worker
+  sees it in the listing's `background` (`Transitions`) or, for omp, in its journal. Its
+  managers hear it only once that work ends, or `[teams] hold_background` (default 30m)
+  later, the update naming the jobs still running; the member's next event replaces it
+  untold, and the next finished turn says how many it replaced (owner, 2026-12-08, #311:
+  69% of team updates came with background work running, most of them status-only;
+  `off` tells at once, as before). A finished turn is relayed once: when that work ends,
+  the same reply is not told again (`relay::first_telling`); the owner hears of it only
+  then (owner, 2026-12-02).
+- No forgotten members (owner, 2026-12-08, #311): a member idle with nothing to do
+  (idle, no team at work, nothing asked, not kept) past `[teams] idle_after` (default 2h)
+  is marked `idle_member_ms` in `list_agents`, shown on the Overview as "Idle member,
+  nothing to do", and listed to each of its managers in one team update per idle
+  stretch (`src/agents/idle_members.rs`, polled by the relay each minute); a manager's
+  act on it, or `vendetta agent ack` (`acknowledge_members`), counts as told. A manager
+  in no team that exits with members left alerts the owner; a muted one's exit tells its
+  managers how many it left. Deleting a manager with members stays refused.
 - A manager that is idle while any agent beneath it, at any depth, runs, asks, needs
   approval, or starts is "Team working" (owner, 2026-11-22): the worker derives it once,
   in `list_agents` (`team_working`, docs/protocol.md), and every surface that shows an

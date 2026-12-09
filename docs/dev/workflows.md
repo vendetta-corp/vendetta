@@ -14,6 +14,8 @@ and its decisions: `docs/dev/plans/workflows.md`; the methods: docs/protocol.md,
   folders, updates with their diff, fork, remove. `resolve.rs`: the workflows read per config
   change (local folders again after 3 s), stacked for a project and roles, and the team
   settings with origins. `cli.rs`: `vendetta workflow`.
+- `src/workflows/page.rs`: Settings → Workflows (`docs/dev/plugin-ui-settings.md`), answered in
+  `control/server.rs` as the Plugins page is, the owner's alone.
 - `src/control/methods/workflows.rs`: the methods, `roles` of a listed agent, and
   `check_create` (`max_members`, `sub_managers`) for `create_agent`.
 - Delivery: a harness declaring `system_instructions` reads `agent_instructions` itself

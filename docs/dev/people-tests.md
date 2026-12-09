@@ -29,6 +29,8 @@ Sandbox changes also run `python3 tests/sandboxes.py`, which has an owned worker
 server link an owned sandbox (`vendetta-test-*` container, volumes, and image) whose Claude talks
 to a synthetic loopback model inside it, and checks launch, the attach pane, messages, images,
 screen, focus, stop, resume, deletion, fetch and update, and the boundary; it needs Docker or Podman.
+Changes to omp in sandboxes (the image's omp, its launch, its check) also run
+`python3 tests/sandbox_omp.py`: an omp agent there answers through the owned worker's proxy.
 Chooser changes for sandboxes also run `python3 tests/tmux_sandboxes.py`, the chooser in an owned
 client against such a sandbox: the badge, the read-only preview, Enter to the attach pane, stop,
 restore and delete from the history, an unreachable and a stopped sandbox, and refusals' sentences.

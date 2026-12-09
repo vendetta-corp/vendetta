@@ -218,9 +218,9 @@ with notifications muted.
 **Push.** A notification that reaches a device while its app is closed: through Apple's
 service on an iPhone, and through Web Push in a browser.
 
-**Skill.** Instructions an agent loads for one kind of task. Vendetta installs three,
-`vendetta`, `vendetta-pages`, and `vendetta-alerts`, which tell agents what reaches
-you and how to send it.
+**Skill.** Instructions an agent loads for one kind of task. Vendetta installs four,
+`vendetta`, `vendetta-teams`, `vendetta-pages`, and `vendetta-alerts`, which tell agents
+what reaches you, how to send it, and how to work in a team.
 
 ## Voice and messages
 
@@ -261,8 +261,8 @@ the project's agents on a private clone of it. It runs on this host or on an SSH
 them, keeps the projects, schedules, and teams they share, and updates them together. Agents
 keep running on their own workers when it is down.
 
-**Sandbox project.** A project whose agents run in its sandbox. Inside, Claude Code runs without asking for
-approvals, and the sandbox is the boundary. Sandboxes run Claude Code only, and a sandbox project has no Master inside it.
+**Sandbox project.** A project whose agents run in its sandbox. Inside, Claude Code and omp run without asking for
+approvals, and the sandbox is the boundary. Sandboxes run Claude Code and omp only, and a sandbox project has no Master inside it.
 
 **Share.** Giving another person on the same host a whole sandbox project. They prompt,
 answer, and start agents in it; stopping, deleting, and renaming its agents stay

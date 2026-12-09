@@ -21,17 +21,29 @@ enum MockApps {
     static let instanceChat = "t-coach"
     static let preview = "preview-vendetta-gym-log"
 
-    /// Pages in the pages folder by name: their blob and title. Every official app
-    /// has its preview, `preview-vendetta-ID`, as the plugin keeps them.
+    /// Pages in the pages folder by name: their blob and title. Every app has
+    /// its preview, `preview-SOURCE-ID`, as the plugin keeps them.
     static let pages: [String: (blob: String, title: String)] = {
         var pages: [String: (blob: String, title: String)] = [instance: ("app-gym-log-3f9a1c", "Gym log")]
         for (id, app) in MockAppPages.apps {
             pages[previewPage(id)] = ("app-preview-\(id)", app.name)
         }
+        for (app, _, _) in MockAppsPlugin.yours {
+            pages["preview-local-\(app.id)"] = ("app-preview-local-\(app.id)", app.name)
+        }
         return pages
     }()
 
     static func previewPage(_ id: String) -> String { "preview-vendetta-\(id)" }
+
+    /// A page's HTML: an official app's, or a small one naming one of yours.
+    static func html(ofPage name: String) -> String? {
+        if let app = app(ofPage: name) { return MockAppPages.apps[app]?.html }
+        guard name.hasPrefix("preview-local-"),
+              let app = MockAppsPlugin.yours.first(where: { "preview-local-\($0.0.id)" == name })?.0 else { return nil }
+        return "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+            + "<title>\(app.name)</title></head><body style=\"font:16px system-ui;margin:16px\"><h1>\(app.name)</h1><p>\(app.summary)</p></body></html>"
+    }
 
     /// The official app a page of these is: the instance's gym log, or a preview's app.
     static func app(ofPage name: String) -> String? {
@@ -97,7 +109,7 @@ enum MockApps {
 
     /// A `fetch` of one of these pages: its HTML.
     static func fetch(_ blob: String) -> JSON? {
-        guard let name = name(ofBlob: blob), let app = app(ofPage: name), let html = MockAppPages.apps[app]?.html else { return nil }
+        guard let name = name(ofBlob: blob), let html = html(ofPage: name) else { return nil }
         fetches[blob, default: 0] += 1
         return ["type": "blob", "blob": .string(blob), "mime": "text/html", "data": .string(Data(html.utf8).base64EncodedString())]
     }

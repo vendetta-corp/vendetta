@@ -1,7 +1,7 @@
 ---
 title: "Control protocol"
 description: "The reference for the notification worker's control socket, the only way plugins reach Vendetta."
-lastUpdated: 2026-12-08
+lastUpdated: 2026-12-09
 lead: false
 ---
 
@@ -174,6 +174,7 @@ Agent tools, which `vendetta agent` calls (its `--help` describes their argument
 `bind_session_profile`, `list_history`, `resume_agent`, `rename_agent`,
 `wait_for_agent`, the team tools `team`, `assign_agents`, `release_agents`, and
 `mute_agents`, `keep_agents`, `ephemeral_agents`, `delete_agent`, `auto_delete_plan`, `notify_reply`,
+`acknowledge_members`,
 `set_agent_plan`, `agent_plan`,
 `launch_options`, `harnesses`, and
 the schedule tools: `list_schedules`, `create_schedule`,
@@ -317,6 +318,11 @@ show `team_working` as its own status, "Team working", wherever they show an age
 A manager is done only when it and its whole tree are idle. `list_history` marks live entries
 the same way. A member's change is an `agents` event, so its managers' marks change with it.
 
+`idle_member_ms` is on a team member idle with nothing to do (`state` `idle`, no team at
+work, no question, not kept) past `[teams] idle_after`: when that idle stretch began. Its
+managers are told once per stretch in a team update; `overview` gives it the detail "Idle
+member, nothing to do".
+
 `close_agent {id, guard_state?}` stops an agent with one SIGTERM to its exact process and
 waits up to 5 s for its exit: `{id, terminated: true}` once it exited, `{id, terminated:
 false, rejected: true}` when nothing was signaled, and `{id, terminated: false, stopping:
@@ -349,7 +355,9 @@ The worker restarts such an agent once, on its own, and sends again the prompt i
 the ten minutes before; a second refusal within 30 minutes is only noted. Each restart it
 makes adds a note to the agent's chat and a team update to its managers. With
 `[harnesses] restart_stale_when_idle`, it also restarts an agent idle for 10 minutes on an
-older build, once per build.
+older build, once per build. An agent whose native bridge reports `replaced` on `inspect`
+(omp's, once a deploy rewrote its extension and nothing is typed) is restarted once idle
+for a minute with no question open, once per process, so the new integration loads.
 
 ## Annotations and notes
 
@@ -531,6 +539,7 @@ managers flags it.
 | Method | Notes |
 |---|---|
 | `notify_reply {}` | Flags the calling agent's quiet turn, found from the caller and its ancestors, as needing the owner: `quiet` turns false and the reply alerts as any does. `{conversation_key, flagged: true}`; `flagged: false, rejected: true` with a `reason`, changing nothing, outside a running quiet turn. `vendetta agent notify` calls it. |
+| `acknowledge_members {agents}` | Settles the reminders a team update would bring the calling manager of these members (`[teams] remind_after`), as prompting them would, without prompting them: `{agents}`. `rejected: true` with a `reason`, settling nothing, when one is not a member of the caller's team. The owner's call settles every manager's. `vendetta agent ack` calls it. |
 
 | Method | Notes |
 |---|---|
@@ -800,7 +809,7 @@ Additional methods, for any client:
 | `read_agent_todos`, `read_agent_question`, `answer_agent_question`, `prepare_agent_messages` | Progress and native questions. `read_agent_todos {id}` answers `{id, supported, todos}`, the agent's Progress: the list the agent set (`set_agent_plan`), `supported: true`, unless its harness reported a different non-empty list since, else the harness's. Harness lists carry no `link` or `change`. |
 | `set_agent_plan {todos}` | Sets the calling agent's own plan, found from the caller and its ancestors; anyone else is refused. `todos` is `{phases: [{name, items: [{text, status, link?, change?}]}]}`, status `pending`, `in_progress`, `done`, `blocked`, or `abandoned`; `link`, who does the item, a reference link to a chat or one reply in it as `reference::link` writes it (`vendetta://conversation/HASH`, `…/reply/ANCHOR`), and `change`, the change holding its work, `vendetta://page/diff/change-ID`; at most 256 items and 64 KiB; `null` or no items clears it, hiding the harness's older list too. `{conversation_key, todos}`. Kept in memory while that process runs that conversation: a new conversation, another process, or a worker restart drops it. `vendetta agent plan set` and `clear` call it. The owner sees it as Progress; how the apps and chats show it: `docs/dev/plans/progress.md`. |
 | `agent_plan {}` | The calling agent's `{conversation_key, supported, todos}` as `read_agent_todos` answers. `vendetta agent plan show` calls it. |
-| `read_agent_approval {id}` | `{id, approval}`: the permission dialog a Claude Code session's main loop has open, which the owner can answer from an app, as `{id, tool, input, full, reason}` (`input` the first line of each string field of the call's input; `full` its `command`, `old_string`, `new_string`, and `content` whole, up to 2000 characters each), or `null`: none, a subagent's, or one only the terminal can answer. |
+| `read_agent_approval {id}` | `{id, approval}`: the permission dialog a Claude Code or omp session's main loop has open, which the owner can answer from an app, as `{id, tool, input, full, reason}` (`input` the first line of each string field of the call's input; `full` its `command`, `old_string`, `new_string`, and `content` whole, up to 2000 characters each), or `null`: none, a subagent's, or one only the terminal can answer. |
 | `read_final {reference}` | The exact final reply a `FinalReference` names. |
 | `read_agent_history {id, limit?, responses?, reasoning?}` | Up to 60 of the newest user prompts and exact final replies, oldest first: `{supported, messages:[{owner, text, ts_ms, key, response?, thinking?, anchor?, origin?}]}`. A Claude prompt delivered mid-turn, inside a tool result, is a prompt of its own, without Claude's line before it. A prompt whose text names its sender has `origin`, as `prompts` lists them: a team update `{kind:"worker", name:"Team update"}`, a plugin schedule's marked run `{kind:"schedule", name:<schedule id>}`; who sent the others, the `prompts` listing says while the worker remembers them. With `responses`, the agent's text between steps too, marked `response: true`. With `reasoning`, each readable thinking block too (OMP/Claude thinking text, Codex reasoning summaries), marked `response: true, thinking: true`, before its record's text. Reads a bounded transcript tail; tool text never appears. Each entry's text is at most 32 KiB; a final reply also has `anchor`, its reference anchor over all its text. |
 | `check_links {text}` | The `vendetta://` links in `text` (at most 256 KiB, the first 32 links) that surely open nothing: `{unresolved: [{link, reason}]}`. A chat link names no live or recorded conversation; a reply link's conversation has no such final among its whole history read; a page link names a page its running plugin neither publishes nor builds on request; any other `vendetta://` form is not one agents send. Unsure (a plugin not running, a history read past its newest 60 replies, the 2.5 s spent) passes. Claude's Mod and omp's extension run it on a final reply through `vendetta-harness-claude check-links` and `vendetta agent check-links`. |
@@ -1380,7 +1389,7 @@ the worker checks only bounds and structure, so new kinds need no core change.
 | `ui_contributions {}` | any | `{version: 1, contributions}`, each with its `plugin`, by slot, order, plugin, and id; a `nav` entry that opens a page, the home page aside, with its `letter`: `key` when free, else one of its label's, clear of the letters the web's keys take, and kept once given. |
 | `ui_page_keys {taken}` | supervised plugins | The bare letters the owner's web keys bind now (the app plugin relays a web client's); a page's letter they take is given again, and `ui {plugin: "vendetta"}` follows a change. |
 | `ui_page {plugin, page, since?}` | any | `{rev, patches: [{rev, set: {KEY: node\|null}, root?, title?}]}` since `since` while the last 64 reach it, else `{rev, title, root, nodes}`. `ui_page_unknown` once it is gone. A page not published whose id starts with one of the plugin's `on_demand` prefixes publishes `ui_wanted {plugin, page}` and waits up to 8 s for it; read whole, a page of a `fresh` prefix is asked for again the same way, and served as the plugin last set it. |
-| `ui_call {plugin, page?, node, item?, choice?, context?}` | any of this user's callers, agents included | The plugin's answer to the action of that node (a contribution's id without `page`; `item` picks one of a node's `actions`, `choice` one of its, or that action's, `ask.choices`): its `on.action` and `on.args` as the plugin published them, with `context` (at most 4 KiB). 10 s, 30 s for a `new_project` contribution (`ui_timeout`, never resent); one call per node at a time (`ui_busy`); `ui_unknown` for a node with no action; `ui_gone` when its plugin ends first. |
+| `ui_call {plugin, page?, node, item?, choice?, context?}` | any of this user's callers, agents included | The plugin's answer to the action of that node (a contribution's id without `page`; `item` picks one of a node's `actions`, `choice` one of its, or that action's, `ask.choices`): its `on.action` and `on.args` as the plugin published them, with `context` (at most 4 KiB beside `fields`, an `ask`'s `{ID: text}`: one line of 2,000 characters each, 16,384 with newlines for a field the ask declares `multiline`). 10 s, 30 s for a `new_project` contribution (`ui_timeout`, never resent); one call per node at a time (`ui_busy`); `ui_unknown` for a node with no action; `ui_gone` when its plugin ends first. |
 | `ui_take {call}` | the owning plugin | `{call, page, node, action, args, context, caller}`, once; `caller` as `plugin_call` gives it. A plugin acting on what only the owner decides refuses a caller without `owner`. |
 | `ui_reply {call, result?, error?}` | the owning plugin | Answers it: `{notice?, on?}` for the apps. |
 | `plugin_prompt {id, text, label?, require_idle?}` | supervised plugins | Sends `text` to the listed agent `id` through `send_message`'s guards, recorded and shown as the plugin's (`origin {kind: "plugin", name}`), never the owner's: `name` is `label` (1 to 40 characters, one line), else the plugin's name. `send_message`'s answer. |
@@ -1938,7 +1947,7 @@ The admin shares their own Claude Code skills and MCP tools one by one, as `skil
 every sandbox project, the admin's included), a person, or a project. The plugin that
 shares tools (its manifest's `shares_tools`; Vendetta ships `tools`) reads them as the admin
 and keeps, in each [target](#claude-proxy)'s folder, a Claude plugin the target's Claude loads
-(`CLAUDE_CODE_PLUGIN_DIRS`): `shared/plugin` with the target's resolved skills copied and,
+(`CLAUDE_CODE_PLUGIN_DIRS`), and the worker's own omp agents with `--plugin-dir`: `shared/plugin` with the target's resolved skills copied and,
 while any of its picks is a server's tool, one MCP entry, `vendetta`, running
 `vendetta mcp-bridge SOCKET` on the target's gateway socket (`shared/mcp/*.sock`, in the
 target's folder). Another gateway is an upstream too (`mcp:SERVER@PROVIDER`,

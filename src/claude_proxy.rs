@@ -84,14 +84,16 @@ pub fn forward(listen: &str, socket: &Path) -> Result<()> {
 
 /// `[claude]`: where this worker's targets' Claude login comes from when
 /// their entry names no source.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
     pub login: Default,
 }
 
 /// `[claude] login`.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[derive(
+    Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum Default {
     /// The coordinator's proxy while joined to one that runs it, else this worker's.

@@ -5,6 +5,46 @@ import VendettaKit
 
 // MARK: The mock's plugins, as messaging serves them
 
+/// Another plugin's settings page (MUX_BACKUPS): an ask whose multi-line
+/// field starts with what the plugin holds, which the page then shows a line
+/// at a time, so a check sees what the field sent.
+enum MockBackups {
+    static var on: Bool { ProcessInfo.processInfo.environment["MUX_BACKUPS"] != nil }
+    nonisolated(unsafe) static var skipped = "node_modules\ntarget"
+
+    static let contribution: JSON = [
+        "plugin": "backup", "id": "backups", "slot": "settings", "label": "Backups", "icon": ["symbol": "box"],
+        "order": 20, "on": ["page": "backups"],
+    ]
+
+    static func page(_ plugin: String, _ page: String) -> MockSocket.MockPage? {
+        guard plugin == "backup", page == "backups" else { return nil }
+        let lines = skipped.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        var nodes: [String: JSON] = [
+            "head": ["kind": "header", "title": "Backups", "subtitle": "Nightly to the NAS"],
+            "skip": [
+                "kind": "button", "label": "Edit what to skip", "style": "secondary", "on": ["action": "skip"],
+                "ask": [
+                    "title": "What to skip", "text": "One path or pattern a line.",
+                    "fields": [["id": "skip", "label": "Skipped", "kind": "multiline", "value": .string(skipped)]],
+                    "choices": [["label": "Save", "style": "primary", "on": ["action": "skip"]]],
+                ],
+            ],
+        ]
+        for (index, line) in lines.enumerated() { nodes["line-\(index)"] = ["kind": "text", "text": .string("Skips line \(index + 1): “\(line)”")] }
+        let children: [JSON] = ["head", "skip"] + lines.indices.map { .string("line-\($0)") }
+        nodes["top"] = ["kind": "stack", "axis": "column", "children": .array(children)]
+        return MockSocket.MockPage(title: "Backups", root: "top", nodes: nodes)
+    }
+
+    static func call(plugin: String, on: JSON, context: JSON) -> Result<JSON, MockRefusal>? {
+        guard plugin == "backup", on["action"].string == "skip" else { return nil }
+        guard let text = context["fields"]["skip"].string else { return .failure(.init(message: "Nothing to save.")) }
+        skipped = text
+        return .success(["notice": "Saved"])
+    }
+}
+
 /// The dashboard plugin's Overview page and its nav entry, built from the
 /// mock's overview as `plugins/dashboard/src/page.rs` builds it from the
 /// worker's; the providers' pages and slots (`MockProviders`); and their
@@ -39,6 +79,7 @@ extension MockSocket {
         if MockTools.on { list += MockTools.shared.contributions }
         if MockApps.on { list += MockApps.contributions }
         if MockResources.on { list.append(MockResources.contribution()) }
+        if MockBackups.on { list.append(MockBackups.contribution) }
         return list + diffContributions + forgesContributions
     }
 
@@ -73,6 +114,7 @@ extension MockSocket {
         if MockSecrets.on, let found = MockSecrets.shared.page(plugin, page) { return found }
         if MockTools.on, let found = MockTools.shared.page(plugin, page) { return found }
         if MockApps.on, let found = MockApps.page(plugin, page) { return found }
+        if MockBackups.on, let found = MockBackups.page(plugin, page) { return found }
         return nil
     }
 
@@ -139,7 +181,8 @@ extension MockSocket {
             on = (Self.uiContributions ?? []).first { $0["plugin"].string == plugin && $0["id"].string == node }?["on"] ?? .null
         }
         guard on["action"].string != nil else { return answer(.failure(.init(message: "Nothing to run there."))) }
-        if let result = (MockSecrets.on ? MockSecrets.shared.call(plugin: plugin, page: page, on: on) : nil)
+        if let result = (MockBackups.on ? MockBackups.call(plugin: plugin, on: on, context: frame["context"]) : nil)
+            ?? (MockSecrets.on ? MockSecrets.shared.call(plugin: plugin, page: page, on: on) : nil)
             ?? (MockTools.on ? MockTools.shared.call(plugin: plugin, page: page, on: on) : nil)
             ?? (MockApps.on ? MockAppsPlugin.shared.call(plugin: plugin, on: on, context: frame["context"]) : nil)
             ?? MockProviders.shared.call(plugin: plugin, page: page, on: on, context: frame["context"])

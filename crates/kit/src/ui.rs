@@ -255,6 +255,36 @@ pub const ROUTES: &[&str] = &[
     "plugin_page",
 ];
 
+/// The longest text an `ask`'s one-line field takes or is prefilled with
+/// (docs/dev/plugin-ui-providers.md#ask), and a `multiline` field's.
+pub const FIELD_MAX: usize = 2000;
+pub const MULTILINE_MAX: usize = 16_384;
+
+/// Whether `text` fits an `ask` field: one line of at most [`FIELD_MAX`]
+/// characters, or for a `multiline` one at most [`MULTILINE_MAX`], newlines
+/// and tabs kept.
+pub fn field_text(text: &str, multiline: bool) -> bool {
+    if multiline {
+        text.chars().count() <= MULTILINE_MAX
+            && !text
+                .chars()
+                .any(|c| c.is_control() && c != '\n' && c != '\t')
+    } else {
+        text.chars().count() <= FIELD_MAX && !text.chars().any(char::is_control)
+    }
+}
+
+/// The ids of an `ask`'s `multiline` fields.
+pub fn multiline_fields(ask: &Value) -> HashSet<String> {
+    ask["fields"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|field| field["kind"] == "multiline")
+        .filter_map(|field| field["id"].as_str().map(str::to_owned))
+        .collect()
+}
+
 /// `{page_view: {page, preview?}}`: a pages-folder page by name, opened in
 /// the page viewer with its chat, as a `?page=NAME` link opens it; with
 /// `preview`, sending and saving are off and no chat shows.
@@ -392,6 +422,22 @@ mod tests {
             root: "top".into(),
             nodes: serde_json::from_value(nodes).unwrap(),
         }
+    }
+
+    #[test]
+    fn ask_fields_bound_their_text_by_kind() {
+        assert!(field_text("ana", false));
+        assert!(!field_text("a\nb", false));
+        assert!(!field_text(&"x".repeat(FIELD_MAX + 1), false));
+        assert!(field_text("a\n\tb", true));
+        assert!(!field_text("a\rb", true));
+        assert!(field_text(&"é".repeat(MULTILINE_MAX), true));
+        assert!(!field_text(&"x".repeat(MULTILINE_MAX + 1), true));
+        let ask = json!({"fields": [{"id": "name", "label": "Name"},
+            {"id": "notes", "label": "Notes", "kind": "multiline"},
+            {"id": "on", "label": "On", "kind": "toggle"}]});
+        assert_eq!(multiline_fields(&ask), HashSet::from(["notes".to_owned()]));
+        assert!(multiline_fields(&json!({})).is_empty());
     }
 
     #[test]

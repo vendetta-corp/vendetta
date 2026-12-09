@@ -39,9 +39,10 @@ const INTERVAL: Duration = Duration::from_secs(10 * 60);
 const SETTLE: Duration = Duration::from_secs(5);
 
 /// `[auto_delete]`.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Settings {
+    /// Delete stopped conversations once `after` has passed.
     pub(super) enabled: bool,
     /// How long a conversation stays after it stopped, as `72h`, `3d`, or `1d12h`.
     pub(super) after: String,

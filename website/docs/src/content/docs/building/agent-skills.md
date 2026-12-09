@@ -3,19 +3,20 @@ title: Agent skills
 description: What an agent can send its owner through Vendetta, and the commands and conventions it uses to do it.
 ---
 
-What an agent can send its owner beyond a text reply, and how. Agents learn it from three :term[skills]{id=skill} that ship with Vendetta, so a prompt or brief need not repeat it. The pages call the person an agent works for the :term[owner].
+What an agent can send its owner beyond a text reply, and how. Agents learn it from four :term[skills]{id=skill} that ship with Vendetta, so a prompt or brief need not repeat it. The pages call the person an agent works for the :term[owner].
 
-## The three skills
+## The four skills
 
 | Skill | Teaches an agent |
 | --- | --- |
-| `vendetta` | What the owner sees, media in replies, questions, messages it receives, follow-ups, project files, changes, links, passwords from the owner's password manager, people and sandboxes, and `vendetta agent` with teams |
+| `vendetta` | What the owner sees, media in replies, questions, messages it receives, follow-ups, changes, links, passwords from the owner's password manager, and the basic `vendetta agent` commands with what they print |
+| `vendetta-teams` | Being in or running a team: when to end a turn, team updates, reminders, idle members, deleting members, question and permission lifetimes, finding a conversation, diagnosing a failed send, Claude logins, people, sandboxes, and project files |
 | `vendetta-pages` | Ready apps (`vendetta apps list`), and answering with an interactive HTML page |
 | `vendetta-alerts` | Alerts, timers, and Live Activities |
 
-`install.sh` puts them in `~/.agents/skills` and links them from `~/.claude/skills` and `~/.codex/skills` when those exist. Claude Code reads the `vendetta` skill from its Mod's folder. The Mod and the omp extension add one line pointing at it to each root session's system prompt, never to a teammate's or a task agent's.
+`install.sh` puts them in `~/.agents/skills` and links them from `~/.claude/skills` and `~/.codex/skills` when those exist. Claude Code reads the `vendetta` skill from its Mod's folder. Command and configuration references are generated from the code and checked in CI: the [command reference](/running/commands/) and the [configuration reference](/running/configuration-keys/). The Mod and the omp extension add one line pointing at it to each root session's system prompt, never to a teammate's or a task agent's.
 
-An agent in a :term[sandbox project] gets only the `vendetta` skill. The admin gives it another with `vendetta share TARGET --skill NAME`, on `everyone`, a person, or one project. See [Sharing](/running/people/#sharing).
+An agent in a :term[sandbox project] gets these four skills, written at each start. The admin gives it another with `vendetta share TARGET --skill NAME`, on `everyone`, a person, or one project. See [Sharing](/running/people/#sharing).
 
 The sources are in `integrations/skills/`.
 
@@ -79,10 +80,10 @@ Tracks are UTF-8 SRT or WebVTT with cues in time order, at most 6 per video.
 | Changes | `vendetta diff open "Retry fix"`, `diff show`, `diff addressed ID 1 2` | [Changes](/using/changes/) |
 | Links | `vendetta://conversation/…` and `vendetta://page/…`, copied as `vendetta agent` prints them, never built | [Agents](/using/agents/) |
 | Passwords and tokens | `vendetta secret search`, `secret exec`, `secret save --from`; each read waits for the owner | [Secrets](/using/secrets/) |
-| Other agents and teams | `vendetta agent create`, `list`, `send`, `messages`, `answer`, `adopt`, `assign`, `release`; exit 1 with `rejected` changed nothing, exit 2 is uncertain | [Master and teams](/using/master/) |
+| Other agents and teams | `vendetta agent create`, `find`, `list`, `send`, `transcript`, `answer`, `adopt`, `release`, `ack`, `delete`; a Vendetta agent for longer work, the harness's subagent for a bounded lookup; exit 1 with `rejected` changed nothing, exit 2 is uncertain | [Master and teams](/using/master/) |
 | Plugins' services | `vendetta service list`, `vendetta service call SERVICE METHOD '{…}'` | [Write a plugin](/building/write-a-plugin/) |
 
-`vendetta COMMAND --help` and the [command reference](/running/commands/) have every option.
+`vendetta COMMAND --help` and the [command reference](/running/commands/) have every option, and for `vendetta agent` the JSON each command prints.
 
 ## What an agent receives
 
