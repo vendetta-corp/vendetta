@@ -17,14 +17,9 @@ extension AppModel {
         return KnownHarnesses.name(id)
     }
 
-    /// The harness a launch in a sandbox names: the chosen one when
-    /// sandboxes run it, else the default when they do, else the first they
-    /// run; nil when they run none.
+    /// The harness a launch in a sandbox names (`[WireHarness].sandboxProvider`).
     func sandboxProvider(_ chosen: String) -> String? {
-        let ids = harnesses.inSandboxes.map(\.id)
-        if ids.contains(chosen) { return chosen }
-        if let fallback = launchOptions?.defaultProvider, ids.contains(fallback) { return fallback }
-        return ids.first
+        harnesses.sandboxProvider(chosen, default: launchOptions?.defaultProvider)
     }
 
     /// What a sandbox's project says while a harness it does not run is picked.
@@ -294,7 +289,7 @@ extension AppModel {
     func startAgent(
         in project: ProjectSession, place: String? = nil, provider: String?, pick: LaunchPick = LaunchPick(), manager: Bool = false,
         members: [String] = [], task: String = "", team: LaunchPick = LaunchPick(), prompt: String = "",
-        ephemeral: Bool = false, attachments: [OutgoingAttachment] = []
+        ephemeral: Bool = false, attachments: [OutgoingAttachment] = [], inTeam: String? = nil
     ) async -> Bool {
         // Chats names no project: the worker makes the new chat a folder of its own there.
         var args = project.createArgs(place: place)
@@ -311,6 +306,8 @@ extension AppModel {
         let prompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         if !manager && !prompt.isEmpty { args["prompt"] = .string(prompt) }
         if ephemeral { args["ephemeral"] = true }
+        // A manager's chat: the new agent, or sub-manager, starts in its team.
+        if let inTeam { args["in_team"] = .string(inTeam) }
         // A manager takes only a voice note, its transcript the request.
         if !attachments.isEmpty { args[Self.createAttachmentsKey] = .array(attachments.map(\.wire)) }
         if manager {

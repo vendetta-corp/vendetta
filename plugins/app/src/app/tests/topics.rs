@@ -560,3 +560,95 @@ fn a_chat_the_worker_lists_running_says_since_when_at_once() {
         .is_empty()
     );
 }
+
+/// A chat the router opens for an agent a manager started shows under that
+/// manager, muted, from its first `topic` event, before the teams watcher
+/// places it; once released, the listing's empty managers take it out.
+#[test]
+fn a_router_opened_chat_shows_under_its_listed_manager_from_its_first_frame() {
+    let (_directory, hub, mut app) = hub();
+    let lead = topic(&mut app).thread.unwrap();
+    let group = hub.lock().topic(&lead).unwrap().group.clone();
+    let lead_chat = || crate::app::BoundChat {
+        topic: lead.clone(),
+        conversation_key: "conv-lead".into(),
+        ..Default::default()
+    };
+    hub.lock().set_chats(vec![lead_chat()]);
+    let (epoch, seq) = {
+        let state = hub.lock();
+        (state.epoch.clone(), state.seq)
+    };
+    let agent: crate::router::Agent = serde_json::from_value(json!({
+        "id":"m","provider":"omp","conversation_key":"conv-member","process_key":"proc-m",
+        "session_id":"s","project":"p","title":"Member","state":"idle",
+        "muted":true,"managers":["conv-lead"]}))
+    .unwrap();
+    let member = crate::Transport::create_for(&mut app, "member", group.as_deref(), &agent)
+        .unwrap()
+        .thread
+        .unwrap();
+    let topics: Vec<Value> = hub
+        .lock()
+        .events_after(&epoch, seq)
+        .unwrap()
+        .iter()
+        .map(|event| serde_json::from_str::<Value>(event).unwrap())
+        .filter(|event| event["type"] == "topic")
+        .map(|event| event["topic"].clone())
+        .collect();
+    assert_eq!(topics.len(), 1, "{topics:?}");
+    assert_eq!(topics[0]["id"], member.as_str());
+    assert_eq!(topics[0]["managers"], json!([lead]));
+    assert_eq!(topics[0]["muted"], true);
+    let mut state = hub.lock();
+    let bound = |managers: Vec<String>| {
+        vec![
+            lead_chat(),
+            crate::app::BoundChat {
+                topic: member.clone(),
+                conversation_key: "conv-member".into(),
+                muted: true,
+                managers,
+                ..Default::default()
+            },
+        ]
+    };
+    state.set_chats(bound(vec!["conv-lead".into()]));
+    assert_eq!(
+        state.wire_topic(state.topic(&member).unwrap()).managers,
+        vec![lead.clone()]
+    );
+    // The teams' placement wins once it has the chat.
+    state.set_teams(HashMap::from([(
+        member.clone(),
+        Placement {
+            manager: false,
+            managers: vec![lead.clone()],
+        },
+    )]));
+    state.set_teams(HashMap::new());
+    let seq = state.seq;
+    state.set_chats(bound(Vec::new()));
+    assert!(
+        state
+            .wire_topic(state.topic(&member).unwrap())
+            .managers
+            .is_empty()
+    );
+    assert!(state.seq > seq, "devices hear it leave the team");
+    drop(state);
+    // Without an agent, a new chat is anyone's.
+    let plain = app
+        .create("plain", group.as_deref())
+        .unwrap()
+        .thread
+        .unwrap();
+    let state = hub.lock();
+    assert!(
+        state
+            .wire_topic(state.topic(&plain).unwrap())
+            .managers
+            .is_empty()
+    );
+}

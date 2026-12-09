@@ -115,6 +115,11 @@ pub struct CreateAgent {
     /// The provider's effort, as `model`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
+    /// The manager whose team the new agent joins, muted, from its start: no
+    /// listing shows it without that manager. Default: the calling agent,
+    /// which becomes a manager if it was not one; none for the owner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub managed_by: Option<String>,
     /// Start a manager, briefed with its team and `task` once it takes input.
     #[serde(default, skip_serializing_if = "off")]
     pub manager: bool,
@@ -236,8 +241,7 @@ pub struct Managed {
     /// once it takes input while its process runs.
     #[serde(default, skip_serializing_if = "off")]
     pub brief_held: bool,
-    /// Started on another worker for a manager here: whether it joined the
-    /// manager's team.
+    /// Started for a manager: whether it joined the manager's team.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub team: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

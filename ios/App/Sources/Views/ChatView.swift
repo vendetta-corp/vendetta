@@ -88,6 +88,8 @@ struct ChatView: View {
     @State private var inspecting = false
     /// A manager's team model and effort, open.
     @State private var choosingTeam = false
+    /// A new agent in this manager's team, its screen open.
+    @State private var addingToTeam = false
     @State private var choosingManagers = false
     /// The menu's Refresh, shown like a pull.
     @State private var refreshes = 0
@@ -524,7 +526,7 @@ struct ChatView: View {
                 ChatMenu(
                     topic: topic, running: running, stopNow: stopNow, photos: $photos, refreshes: $refreshes,
                     finding: $finding, inspecting: $inspecting, renaming: $renaming, choosingManagers: $choosingManagers,
-                    choosingTeam: $choosingTeam, picturing: $picturing, confirmStop: $confirmStop,
+                    choosingTeam: $choosingTeam, addingToTeam: $addingToTeam, picturing: $picturing, confirmStop: $confirmStop,
                     confirmForceStop: $confirmForceStop, confirmDelete: $confirmDelete, restartAsking: $restartAsking)
             }
         }
@@ -542,6 +544,11 @@ struct ChatView: View {
         }
         .sheet(isPresented: $choosingManagers) {
             if let topic { ManagersSheet(topic: topic).environment(model) }
+        }
+        .fullScreenCover(isPresented: $addingToTeam) {
+            if let topic, let info = model.feed(topic).topic {
+                NewChatScreen(project: model.listing.projectName(info), inTeam: topic).environment(model)
+            }
         }
         .confirmationDialog(
             info?.declared != nil ? "Pause this agent?" : "Stop this agent?", isPresented: $confirmStop, titleVisibility: .visible
@@ -690,6 +697,7 @@ struct ChatMenu: View {
     @Binding var renaming: Bool
     @Binding var choosingManagers: Bool
     @Binding var choosingTeam: Bool
+    @Binding var addingToTeam: Bool
     @Binding var picturing: Bool
     @Binding var confirmStop: Bool
     @Binding var confirmForceStop: Bool
@@ -783,6 +791,10 @@ struct ChatMenu: View {
                         Label(ChatAction.teamChoices.title, systemImage: ChatAction.teamChoices.symbol)
                     }
                     .accessibilityIdentifier("chat-team-choices")
+                    Button { addingToTeam = true } label: {
+                        Label("New Agent in Team…", systemImage: "person.badge.plus")
+                    }
+                    .accessibilityIdentifier("chat-new-in-team")
                 }
                 if !model.simple {
                     Button { picturing = true } label: { Label("Change Picture…", systemImage: "face.smiling") }

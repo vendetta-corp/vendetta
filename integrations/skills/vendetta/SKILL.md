@@ -291,8 +291,9 @@ vendetta agent answer KEY QUESTION_ID '[{"id": "0", "selected_options": ["Yes"]}
   Vendetta keeps for work that belongs to no project, in a folder Vendetta makes;
   the Master lives there too (`list` marks it `master: true`). Never make chat
   folders yourself. `--project` without `--cwd` starts in the project's main checkout.
-- An agent you `create` joins your team, muted: its finished turns and questions reach
-  you, not the owner. The `vendetta-teams` skill says how to run a team.
+- An agent you `create` joins your team, muted, from its start: its finished turns and
+  questions reach you, not the owner. `--in-team KEY` puts it in a sub-manager's team
+  instead. The `vendetta-teams` skill says how to run a team.
 - `create --ephemeral` starts a throwaway agent: once idle for 30 minutes (the owner's
   `[auto_delete] ephemeral_after`) it is stopped and its chat deleted. Use it for
   one-off questions; never for work whose replies the owner needs later.
