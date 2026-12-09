@@ -63,8 +63,12 @@ test("a page sends only within five seconds of a click on it, and never on its o
   await expect(frame.locator("#out")).toHaveText("now: sent null");
   const sent = page.locator(".message--owner", { hasText: "Sent after a click" });
   await expect(sent.locator(".from-page")).toHaveText("from Send test");
+  // The mock's reply turn grows the chat, which follows its end: a click while it moves can miss.
+  const answered = (text: string) => expect(page.locator(".message", { hasText: `Here is my answer to ${text}` })).toBeVisible({ timeout: 15_000 });
+  await answered("Sent after a click");
   await frame.getByRole("button", { name: "Old handler" }).click();
   await expect(page.locator(".message--owner", { hasText: "Old handler after a click" })).toBeVisible();
+  await answered("Old handler after a click");
   await frame.getByRole("button", { name: "Send later" }).click();
   await expect(frame.locator("#out")).toHaveText("later: vendetta.send works only within 5 seconds of a tap or key press on the page", { timeout: 9000 });
   // Nothing it tried without the owner reached the chat.
