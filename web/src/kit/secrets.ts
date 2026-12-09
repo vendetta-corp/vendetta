@@ -29,8 +29,10 @@ export function agentName(name: string): string {
 /** How long a yes lasts, as the folded line says it. */
 export const scopeWords = (scope: Wire.SecretScope) => SCOPES[scope];
 
-/** What the card names: a save's new item, a read's one item, or how many. */
+/** What the card names: an ask's label, config's secrets, a save's new item, a read's one item, or how many. */
 export function secretWhat(card: Wire.SecretCard): string {
+  if (card.ask) return `“${agentText(card.ask.label).trim()}”`;
+  if (card.access === "confirm") return "config's secrets";
   if (card.save) return agentText(card.save.title);
   const titles = (card.items ?? []).map((i) => i.title);
   if (titles.length && new Set(titles).size === 1) return titles[0];
@@ -38,10 +40,18 @@ export function secretWhat(card: Wire.SecretCard): string {
 }
 
 /** Between who asks and what. */
-export const secretVerb = (card: Wire.SecretCard) => (card.access === "save" ? "asks to save" : "asks for");
+export function secretVerb(card: Wire.SecretCard): string {
+  if (card.access === "ask") return "asks you for";
+  if (card.access === "confirm") return "asks you to confirm";
+  return card.access === "save" ? "asks to save" : "asks for";
+}
 
 /** The password manager the card is about. */
-export const secretProvider = (card: Wire.SecretCard) => card.save?.provider ?? card.items?.[0]?.provider ?? "Secret";
+export function secretProvider(card: Wire.SecretCard): string {
+  if (card.access === "ask") return "A value from you";
+  if (card.access === "confirm") return "config.toml";
+  return card.save?.provider ?? card.items?.[0]?.provider ?? "Secret";
+}
 
 /** Who asks, beyond their name: the agent's provider, project, sandbox, and person. */
 export function requesterWords(requester: Wire.SecretRequester): string {
@@ -59,10 +69,12 @@ export const itemWords = (item: Wire.SecretItem) => [item.field, item.vault, ite
 /** A save's fields and password manager. */
 export const saveWords = (save: Wire.SecretSave) => [save.fields.map(agentText).join(", "), save.provider].filter(Boolean).join(" · ");
 
-/** How it ended, as the folded line says: "Allowed · this session", "Allowed · once · to Agents", "Denied". */
-export function outcomeWords(decision: Wire.SecretDecision): string {
+/** How it ended, as the folded line says: "Allowed · this session", "Allowed · once · to Agents", "Sent", "Confirmed", "Denied". */
+export function outcomeWords(decision: Wire.SecretDecision, access?: Wire.SecretAccess): string {
   switch (decision.state) {
     case "allowed":
+      if (access === "ask") return "Sent";
+      if (access === "confirm") return "Confirmed";
       return ["Allowed", decision.scope && scopeWords(decision.scope), decision.vault && `to ${decision.vault}`].filter(Boolean).join(" · ");
     case "denied":
       return "Denied";

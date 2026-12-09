@@ -88,6 +88,7 @@ export const secretsHooks = { changed: () => {} };
 export function resetSecrets() {
   world = initial();
   secretsActions.length = 0;
+  answeredLengths.length = 0;
 }
 
 /** An outcome's code in the page's words, as the worker's `outcome_word` has them. */
@@ -348,9 +349,12 @@ export function secretsRoute(url: URL): Response | undefined {
 
 // A secret request's card in an agent's chat (docs/app-protocol.md, "Secret
 // requests"): a message with `secret` and buttons, the choices then Deny. A
-// save's vault is picked on the device and comes with the choice's press. A
-// press answers it once; the settling edit drops the command.
-//   /secret?kind=read|save|many|sneaky[&topic=T][&state=allowed|denied|expired|closed][&quiet]
+// save's vault is picked on the device and comes with the choice's press; an
+// ask's typed value comes with its Send, and is kept nowhere (`/secret-values`
+// says only how long each was). A press answers it once; the settling edit
+// drops the command.
+//   /secret-values      the lengths of the values asks were answered with, in order
+//   /secret?kind=read|save|many|sneaky|ask|confirm[&topic=T][&state=allowed|denied|expired|closed][&quiet]
 //                       a card, live unless `quiet`; settled when `state` names how
 //   /secret/settle?request=ID&state=S[&scope=SC][&quiet]   it ends elsewhere, or expires; `quiet` tells no device
 
@@ -377,6 +381,35 @@ function cardOf(kind: string, request: string): { secret: J; text: string } {
           reason: "zone:read token for the deploy job, expires 2027-01-01",
           command: "./scripts/mint-token.sh --zone example.test",
           choices: choices(["once", "session", "project"]),
+        },
+      };
+    case "ask":
+      return {
+        text: "Release notes asks you for a value: GitHub 2FA code",
+        secret: {
+          ...base,
+          access: "ask",
+          requester: { name: "Release notes", provider: "claude", project: "vendetta" },
+          ask: { label: "GitHub 2FA code", origin: "https://github.com" },
+          reason: "sign in to publish the release",
+          command: "type_secret https://github.com",
+          choices: [{ scope: "once", label: "Send", data: `s:${request}:scope:once` }],
+        },
+      };
+    case "confirm":
+      return {
+        text: "Deploy bot asks you to confirm config's secrets",
+        secret: {
+          ...base,
+          access: "confirm",
+          requester: { name: "Deploy bot", provider: "claude", project: "vendetta" },
+          confirm: {
+            changes: [
+              { title: "pass://Vendetta", detail: "Agents see this vault" },
+              { title: "telegram · token", detail: "Reads pass://Vendetta/Telegram bot" },
+            ],
+          },
+          choices: [{ scope: "once", label: "Confirm", data: `s:${request}:scope:once` }],
         },
       };
     case "sneaky":
@@ -450,12 +483,22 @@ export function addSecretCard(kind: string, topic: string, state?: string, quiet
   return message;
 }
 
-/** A press on a card: a choice (with a save's `vault`) or Deny answers it once. */
-export function pressSecret(ws: any, message: J, data: string, vault?: string) {
+/** The lengths of the values asks were answered with: what a test checks, never the values. */
+export const answeredLengths: number[] = [];
+
+/** A press on a card: a choice (with a save's `vault`, an ask's typed `typed`) or Deny answers it once. */
+export function pressSecret(ws: any, message: J, data: string, vault?: string, typed?: string) {
   const secret = message.secret;
   const toast = (text: string) => out(ws, JSON.stringify({ type: "toast", text }));
   if (!secret || secret.decision) return toast("That request is no longer open");
   const [, , what, value] = data.split(":");
+  if (typed !== undefined && (what === "deny" || secret.access !== "ask")) return toast("Only an ask takes a value");
+  if (secret.access === "ask" && what !== "deny") {
+    if (!typed) return toast("Type the value first");
+    answeredLengths.push(typed.length);
+    toast("Sent");
+    return change(settledAs(message, { state: "allowed", scope: "once" }));
+  }
   if (what === "deny") {
     toast("Denied");
     return change(settledAs(message, { state: "denied" }));
@@ -468,6 +511,7 @@ export function pressSecret(ws: any, message: J, data: string, vault?: string) {
 }
 
 export function secretCardRoute(url: URL): Response | undefined {
+  if (url.pathname === "/secret-values") return Response.json(answeredLengths);
   if (url.pathname === "/secret") {
     const message = addSecretCard(url.searchParams.get("kind") ?? "read", url.searchParams.get("topic") ?? "t1", url.searchParams.get("state") ?? undefined, url.searchParams.has("quiet"));
     return new Response(message.secret.request);

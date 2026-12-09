@@ -309,6 +309,41 @@
   color: var(--q-paper);
   cursor: default;
 }
+/* An ask's masked field: what the owner types goes with Send alone. */
+.secret-card__ask {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+}
+.secret-card__ask-input {
+  min-height: 40px;
+  padding: 0 12px;
+  border: var(--rule-hair) solid var(--q-rule-2);
+  border-radius: var(--radius-tag);
+  background: var(--q-paper);
+  font: 400 var(--text-body) / 1 var(--font-mono);
+  letter-spacing: 0.12em;
+  color: var(--q-ink);
+}
+.secret-card__ask-input:focus-visible {
+  outline: 2px solid var(--q-ink);
+  outline-offset: 1px;
+}
+.secret-card__ask-note {
+  font: 400 var(--q-meta) / 1.4 var(--font-body);
+  color: var(--q-faint);
+}
+/* What confirming config's secrets applies, a line each. */
+.secret-card__changes {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font: 400 var(--q-meta) / 1.4 var(--font-body);
+  color: var(--q-muted);
+  overflow-wrap: anywhere;
+}
 
 /* How a card that lost its buttons can still be answered, or why not. */
 .answerable-note {
