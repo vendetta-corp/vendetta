@@ -489,9 +489,32 @@ fn behind(links: &super::link::Links) -> bool {
     })
 }
 
+/// What the image step says when CI has not published this install's image
+/// yet, which the watcher tries again for.
+pub const NOT_PUBLISHED: &str = "CI is still building it";
+
+/// Whether the watcher starts another update, given the newest one (`jobs`,
+/// newest first): none yet, or one that did not fail, or one that failed only
+/// because CI had not published this install's image yet, which it may have
+/// since. Any other failure waits for the worker's restart.
+fn starts_again(jobs: &[crate::people::admin::jobs::Job]) -> bool {
+    use crate::people::admin::jobs::{Kind, State};
+    jobs.iter()
+        .find(|job| job.kind == Kind::SandboxesUpdate)
+        .is_none_or(|job| {
+            job.state != State::Failed
+                || (job.step.as_deref() == Some("image")
+                    && job
+                        .error
+                        .as_deref()
+                        .is_some_and(|error| error.contains(NOT_PUBLISHED)))
+        })
+}
+
 /// Watches for sandboxes behind this install's image, in the worker: the
 /// first look a minute after it starts, then every 15 minutes while one is.
-/// A job that failed is not started again until the worker is.
+/// A job that failed is not started again until the worker is, unless it
+/// failed waiting for CI's image (`starts_again`).
 pub fn watch() {
     let _ = std::thread::Builder::new()
         .name("sandbox-updates".into())
@@ -500,18 +523,10 @@ pub fn watch() {
             loop {
                 if let Some(links) = super::link::links()
                     && behind(&links)
+                    && starts_again(&crate::people::admin::jobs::list())
+                    && let Err(error) = crate::people::admin::update_all()
                 {
-                    let jobs = crate::people::admin::jobs::list();
-                    let mine = |job: &&crate::people::admin::jobs::Job| {
-                        job.kind == crate::people::admin::jobs::Kind::SandboxesUpdate
-                    };
-                    let failed = jobs
-                        .iter()
-                        .filter(mine)
-                        .any(|job| job.state == crate::people::admin::jobs::State::Failed);
-                    if !failed && let Err(error) = crate::people::admin::update_all() {
-                        eprintln!("Updating the sandboxes: {error:#}");
-                    }
+                    eprintln!("Updating the sandboxes: {error:#}");
                 }
                 std::thread::sleep(again());
             }
@@ -521,6 +536,35 @@ pub fn watch() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn job(state: &str, step: &str, error: &str) -> crate::people::admin::jobs::Job {
+        serde_json::from_value(serde_json::json!({
+            "id": "j", "kind": "sandboxes_update", "person": null, "target": "all",
+            "step": step, "steps": STEPS, "state": state,
+            "error": (!error.is_empty()).then_some(error), "started_ms": 1,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_failed_update_starts_again_only_when_it_waited_for_cis_image() {
+        assert!(starts_again(&[]));
+        assert!(starts_again(&[job("done", "cleanup", "")]));
+        let waited = format!("ghcr.io/x:latest is commit abc, ... or {NOT_PUBLISHED}. Run ...");
+        assert!(starts_again(&[job("failed", "image", &waited)]));
+        assert!(!starts_again(&[job("failed", "image", "Pulling failed")]));
+        assert!(!starts_again(&[job("failed", "sandboxes", &waited)]));
+        // Only the newest counts: an older failure under a newer success
+        // does not hold it back, nor an older wait a newer failure.
+        assert!(starts_again(&[
+            job("done", "cleanup", ""),
+            job("failed", "sandboxes", "x")
+        ]));
+        assert!(!starts_again(&[
+            job("failed", "sandboxes", "x"),
+            job("failed", "image", &waited)
+        ]));
+    }
 
     #[test]
     fn only_this_repositorys_other_tags_go() {
