@@ -8,7 +8,8 @@ use crate::{
 };
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::{prelude::*, widgets::Paragraph};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Weak, mpsc};
 use vendetta_protocol::Profile;
 use vendetta_protocol::rpc::projects::{HOST, ListedProject, PlaceChoice, refusals};
 
@@ -249,6 +250,12 @@ pub struct Dialog {
     /// A page's draft opened it: an agent's first message is asked too.
     first: bool,
     receiver: Option<mpsc::Receiver<Result<Launched, String>>>,
+    /// The launch waits for the clone it asked for: Esc closes the dialog
+    /// and both go on.
+    cloning: Arc<AtomicBool>,
+    /// Held while the dialog is open: a launch that ends after it closed
+    /// opens nothing.
+    open: Arc<()>,
     error: String,
     /// What went wrong after the launch, which still happened.
     warning: String,
@@ -352,6 +359,8 @@ impl Dialog {
             task: String::new(),
             first: false,
             receiver: None,
+            cloning: Arc::default(),
+            open: Arc::default(),
             error: String::new(),
             warning: String::new(),
             shared: None,
@@ -503,14 +512,16 @@ impl Dialog {
 
     /// Whether it starts other than in a folder here: by the project's id, in
     /// its checkout on another place or a clone of it, or in a clone here
-    /// when this host has no checkout and the owner typed no folder.
+    /// when this host has no checkout and the folder, which the owner did not
+    /// type, is not here (another worker's checkout).
     fn elsewhere(&self) -> Option<(&ListedProject, &PlaceChoice)> {
         self.place().filter(|(_, choice)| {
             choice.place != HOST
                 || (choice.checkout.is_none()
                     && choice.clonable
                     && choice.reason.is_none()
-                    && !self.folder_edited)
+                    && !self.folder_edited
+                    && !std::path::Path::new(self.cwd.trim()).is_dir())
         })
     }
 
@@ -934,8 +945,14 @@ impl Dialog {
         Ok(value)
     }
 
+    /// A launch is out, other than one waiting for its clone, which goes on
+    /// without the dialog.
     pub(crate) fn busy(&self) -> bool {
-        self.receiver.is_some()
+        self.receiver.is_some() && !self.cloning()
+    }
+
+    fn cloning(&self) -> bool {
+        self.receiver.is_some() && self.cloning.load(Ordering::Relaxed)
     }
 
     #[cfg(test)]
@@ -1006,7 +1023,7 @@ impl Dialog {
     pub fn key(&mut self, key: KeyEvent, keys: &Keys, terminals: &Terminals) -> bool {
         let action = keys.action(key);
         if self.receiver.is_some() {
-            return false;
+            return self.cloning() && matches!(action, Some(Action::Cancel | Action::Abort));
         }
         if matches!(action, Some(Action::Cancel | Action::Abort)) {
             return true;
@@ -1027,15 +1044,23 @@ impl Dialog {
                         // A first message waits for the agent to take input too.
                         let manager = self.manager || arguments.get("prompt").is_some();
                         let server = self.server.clone();
+                        let cloning = self.cloning.clone();
+                        let open: Weak<()> = Arc::downgrade(&self.open);
                         self.dispatched = true;
                         self.receiver = Some(receiver);
                         std::thread::spawn(move || {
                             // A manager's launch waits for it to take its brief, on a
                             // connection of its own so the chooser's calls never wait.
-                            // One on a place with no checkout clones it first.
+                            // One on a place with no checkout clones it first: it
+                            // follows the clone's job, and the dialog may close.
                             let create = |server: &crate::server::Server| {
                                 vendetta_protocol::rpc::projects::create_after_clone(
-                                    |method, arguments| server.call(method, arguments),
+                                    |method, arguments| {
+                                        if method == "jobs" {
+                                            cloning.store(true, Ordering::Relaxed);
+                                        }
+                                        server.call(method, arguments)
+                                    },
                                     arguments,
                                     CLONE_POLL,
                                 )
@@ -1050,6 +1075,11 @@ impl Dialog {
                             let result = value
                                 .and_then(|value| {
                                     launched(&value, |key| {
+                                        // Closed while it cloned: nothing opens under the owner.
+                                        anyhow::ensure!(
+                                            open.upgrade().is_some(),
+                                            "The dialog closed"
+                                        );
                                         crate::sandboxes_ui::focus(terminals.socket(), &server, key)
                                     })
                                 })
@@ -1287,7 +1317,18 @@ impl Dialog {
                 ));
             }
         }
-        let status = if self.receiver.is_some() {
+        let status = if self.cloning() {
+            let place = self.place().map_or_else(
+                || "its place".to_owned(),
+                |(_, choice)| choice.place.clone(),
+            );
+            Some((
+                format!(
+                    "Cloning it on {place} first; it starts once the clone is done. Esc closes this; the clone and the launch go on."
+                ),
+                dialog::Tone::Info,
+            ))
+        } else if self.receiver.is_some() {
             Some((
                 if self.manager {
                     "Starting the manager; it gets its brief once it takes input, within 30 seconds…"

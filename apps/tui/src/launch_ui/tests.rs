@@ -759,8 +759,8 @@ fn here_with_no_checkout_it_clones_by_the_projects_id() {
             {"place": "arch", "os": "linux", "checkout": "/home/u/repo"}]}
     ]))
     .unwrap();
-    let mut dialog =
-        Dialog::new("repo".into(), "/nonexistent-u/repo".into(), vec![]).with_projects(projects);
+    let mut dialog = Dialog::new("repo".into(), "/nonexistent-u/repo".into(), vec![])
+        .with_projects(projects.clone());
     assert_eq!(
         dialog.arguments().unwrap(),
         serde_json::json!({"provider": "claude", "project_id": "git:https://git.example.dev/u/repo",
@@ -787,6 +787,29 @@ fn here_with_no_checkout_it_clones_by_the_projects_id() {
             .to_string()
             .contains("/nonexistent-u/repox is not an existing folder")
     );
+    // A folder here outside every checkout starts there, by folder, as before.
+    let here = std::env::temp_dir().display().to_string();
+    let dialog = Dialog::new("repo".into(), here.clone(), vec![]).with_projects(projects);
+    assert_eq!(
+        dialog.arguments().unwrap(),
+        serde_json::json!({"provider": "claude", "project": "repo", "cwd": here})
+    );
+}
+
+#[test]
+fn a_launch_waiting_for_its_clone_lets_the_dialog_close() {
+    let mut dialog = Dialog::new("repo".into(), "/nonexistent-u/repo".into(), vec![]);
+    let (_sender, receiver) = mpsc::channel();
+    dialog.set_pending_for_test(receiver);
+    // Waiting for its receipt: nothing closes it.
+    assert!(dialog.busy() && !press(&mut dialog, KeyCode::Esc));
+    dialog
+        .cloning
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    let text = rendered(|frame| dialog.draw(frame, &Keys::default()));
+    assert!(text.contains("Cloning it on"), "{text}");
+    assert!(!dialog.busy() && !press(&mut dialog, KeyCode::Char('x')));
+    assert!(press(&mut dialog, KeyCode::Esc));
 }
 
 #[test]
