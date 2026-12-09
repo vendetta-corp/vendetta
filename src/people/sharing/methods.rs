@@ -137,6 +137,8 @@ fn allowed(control: &Control, what: &What) -> Result<()> {
                     "owner_only: only you change who gets your {}, not an agent",
                     match what {
                         What::Claude(_) => "Claude",
+                        What::Codex => "Codex login",
+                        What::Agy => "Antigravity login",
                         What::Git => "Git",
                         What::Voice => "Voice",
                         What::Mcp(_) | What::Tool { .. } => "MCP servers and tools",

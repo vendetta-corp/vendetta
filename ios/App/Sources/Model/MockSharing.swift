@@ -815,7 +815,7 @@ final class MockSharing: @unchecked Sendable {
 final class MockPeople: @unchecked Sendable {
     nonisolated(unsafe) static let shared = MockPeople()
 
-    static let kindOrder = ["claude", "git", "voice", "skill", "mcp", "vault", "item"]
+    static let kindOrder = ["claude", "codex", "agy", "git", "voice", "skill", "mcp", "vault", "item"]
     static let stepSeconds = 0.4
 
     var fixture: JSON = .null
@@ -854,6 +854,9 @@ final class MockPeople: @unchecked Sendable {
             }
         }
         walk(fixture)
+        // The admin's Codex and Google logins, from the target's Claude source.
+        catalog["codex"] = catalog["codex"] ?? ("codex", "Codex", "Your ChatGPT login, from the coordinator")
+        catalog["agy"] = catalog["agy"] ?? ("agy", "Antigravity", "Your Google login, from the coordinator")
     }
 
     static func object(_ json: JSON) -> [String: JSON] {

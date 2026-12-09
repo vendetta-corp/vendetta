@@ -159,7 +159,8 @@ own|coordinator|default` sets one target. `vendetta claude-proxy status` prints 
 default, both logins, and where each target's comes from. omp agents on the host follow
 the host's source for Anthropic models, and Codex and agy agents for their ChatGPT and
 Google logins: on the coordinator's, they run on a placeholder through the coordinator's
-proxy. People don't get the Codex or Google login.
+proxy. People and sandbox projects get the Codex or Google login only when the owner
+shares it (`vendetta share TARGET --codex --agy`), never with Claude.
 
 ## People and sharing
 

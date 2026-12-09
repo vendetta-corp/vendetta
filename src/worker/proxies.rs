@@ -494,14 +494,12 @@ pub fn watch() {
                 let wanted: Wanted = crate::claude_proxy::current_targets()
                     .unwrap_or_default()
                     .into_iter()
-                    .filter(|target| {
-                        target.claude && target.login == crate::claude_proxy::Login::Coordinator
-                    })
+                    .filter(|target| target.login == crate::claude_proxy::Login::Coordinator)
                     .flat_map(|target| {
-                        // Codex's and agy's logins go where Claude's goes, to
-                        // the targets that get them (#298, #299, #341).
+                        // Codex's and agy's logins come from Claude's source, to
+                        // the targets granted them (#298, #299, #341).
                         [
-                            (CLAUDE_SOCKET, true),
+                            (CLAUDE_SOCKET, target.claude),
                             (CODEX_SOCKET, target.codex),
                             (AGY_SOCKET, target.agy),
                         ]
