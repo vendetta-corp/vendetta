@@ -473,13 +473,17 @@ pub struct ClaudeSource {
     pub synced: Option<String>,
     /// The Codex login the same proxy serves to the same targets (#298).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub codex: Option<CodexSource>,
+    pub codex: Option<ProxyLogin>,
+    /// The Antigravity (Google) login the same proxy serves to the same targets (#299).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agy: Option<ProxyLogin>,
 }
 
-/// A proxy's Codex (ChatGPT) login, as it reports it. Never a token.
+/// A proxy's Codex (ChatGPT) or Antigravity (Google) login, as it reports
+/// it. Never a token.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct CodexSource {
+pub struct ProxyLogin {
     #[serde(default)]
     pub present: bool,
     #[serde(default)]
@@ -488,7 +492,7 @@ pub struct CodexSource {
     pub refreshed_ms: Option<u64>,
     #[serde(default)]
     pub refresh: Option<String>,
-    /// The ChatGPT plan, as the login's token names it.
+    /// The plan, where the login names it (ChatGPT's).
     #[serde(default)]
     pub plan: Option<String>,
 }

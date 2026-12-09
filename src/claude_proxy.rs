@@ -413,12 +413,15 @@ fn valid(report: &Value) -> bool {
                     "refresh",
                     "synced",
                     "codex",
+                    "agy",
                 ],
-            ) && (source.get("codex").is_none()
-                || crate::proxies::only(
-                    &source["codex"],
-                    &["present", "expires_ms", "refreshed_ms", "refresh", "plan"],
-                ))
+            ) && ["codex", "agy"].iter().all(|login| {
+                source.get(login).is_none()
+                    || crate::proxies::only(
+                        &source[login],
+                        &["present", "expires_ms", "refreshed_ms", "refresh", "plan"],
+                    )
+            })
         },
         4096,
         &[

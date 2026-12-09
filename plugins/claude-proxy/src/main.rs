@@ -6,12 +6,12 @@
 //! Claude refreshes the login (`claude auth status`), never this plugin.
 //! The admin's git login is the `git-proxy` plugin's.
 use vendetta_claude_proxy::{
-    codex, forward,
+    agy, codex, forward,
     listen::{
         Handler, Limits, Listener, REFUSED_FOR, Slots, Spot, listen, quiet_error, raise_open_files,
         remove_stale, stop_listener,
     },
-    token,
+    login_proxy, token,
 };
 
 mod status;
@@ -45,6 +45,7 @@ const COORDINATOR_LIMITS: Limits = Limits {
 const SOCKET: &str = "claude.sock";
 /// The Codex login's socket, beside Claude's for each target that takes it (#298).
 const CODEX_SOCKET: &str = "codex.sock";
+const AGY_SOCKET: &str = "agy.sock";
 /// Targets are read again on the worker's events (`claude_proxy`, a sandbox's
 /// or a person's change), and this often besides.
 const RESYNC: Duration = Duration::from_secs(10);
@@ -109,6 +110,15 @@ struct Settings {
     codex: Option<PathBuf>,
     /// ChatGPT: `https://chatgpt.com`, or `http://` to loopback for tests.
     codex_upstream: Option<String>,
+    /// The admin's Antigravity login (#299): `keyring`, or agy's token file;
+    /// by default the keyring, else `~/.gemini/antigravity-cli/antigravity-oauth-token`.
+    agy_auth: Option<PathBuf>,
+    /// The admin's agy, run as `agy usage --json` to refresh; by default `agy` on `PATH`.
+    agy: Option<PathBuf>,
+    /// Cloud Code: `https://daily-cloudcode-pa.googleapis.com`, or `http://` to loopback for tests.
+    agy_upstream: Option<String>,
+    /// Google's user info: `https://www.googleapis.com`, or `http://` to loopback for tests.
+    agy_userinfo_upstream: Option<String>,
 }
 
 fn expand(path: &Path, home: &Path) -> PathBuf {
@@ -172,6 +182,7 @@ struct Live {
     target: Target,
     claude: Option<Listener>,
     codex: Option<Listener>,
+    agy: Option<Listener>,
     stats: Arc<forward::Stats>,
     error: Option<String>,
 }
@@ -179,7 +190,7 @@ struct Live {
 impl Live {
     /// Whether every socket it should have is served.
     fn complete(&self) -> bool {
-        !self.target.claude || (self.claude.is_some() && self.codex.is_some())
+        !self.target.claude || (self.claude.is_some() && self.codex.is_some() && self.agy.is_some())
     }
 
     fn refused_ms(&self) -> u64 {
@@ -196,6 +207,7 @@ struct Shared {
     slots: Arc<Slots>,
     codex_upstream: vendetta_git_proxy::http::Upstream,
     codex: Arc<codex::login::Login>,
+    agy: Arc<agy::Agy>,
 }
 
 fn start(target: Target, shared: &Arc<Shared>, last_used: u64) -> Live {
@@ -205,6 +217,7 @@ fn start(target: Target, shared: &Arc<Shared>, last_used: u64) -> Live {
         target: target.clone(),
         claude: None,
         codex: None,
+        agy: None,
         stats,
         error: None,
     };
@@ -243,16 +256,15 @@ fn start(target: Target, shared: &Arc<Shared>, last_used: u64) -> Live {
             live.stats.clone(),
             target.id.clone(),
         );
+        let service = Arc::new(codex::Codex { upstream, login });
         let handler: Handler = Arc::new(move |stream| {
-            let context = codex::Connection {
+            let context = login_proxy::Connection {
                 id: id.clone(),
                 head_idle: forward::HEAD_IDLE,
                 head_deadline: forward::HEAD_DEADLINE,
-                upstream: upstream.clone(),
-                login: login.clone(),
                 stats: stats.clone(),
             };
-            if let Err(error) = codex::serve(stream, &context) {
+            if let Err(error) = login_proxy::serve(stream, &context, service.as_ref()) {
                 quiet_error(&context.id, &error);
             }
         });
@@ -267,9 +279,34 @@ fn start(target: Target, shared: &Arc<Shared>, last_used: u64) -> Live {
             Ok(listener) => live.codex = Some(listener),
             Err(error) => errors.push(format!("{error:#}")),
         }
+        // And the Antigravity login (#299).
+        let (service, stats, id) = (shared.agy.clone(), live.stats.clone(), target.id.clone());
+        let handler: Handler = Arc::new(move |stream| {
+            let context = login_proxy::Connection {
+                id: id.clone(),
+                head_idle: forward::HEAD_IDLE,
+                head_deadline: forward::HEAD_DEADLINE,
+                stats: stats.clone(),
+            };
+            if let Err(error) = login_proxy::serve(stream, &context, service.as_ref()) {
+                quiet_error(&context.id, &error);
+            }
+        });
+        let busy = r#"{"error":{"type":"vendetta_proxy","message":"Vendetta's Antigravity proxy has too many connections"}}"#;
+        match listen(
+            &target.spot(),
+            AGY_SOCKET,
+            &shared.slots,
+            Some(busy),
+            handler,
+        ) {
+            Ok(listener) => live.agy = Some(listener),
+            Err(error) => errors.push(format!("{error:#}")),
+        }
     } else {
         remove_stale(&target.dir, SOCKET);
         remove_stale(&target.dir, CODEX_SOCKET);
+        remove_stale(&target.dir, AGY_SOCKET);
         // Its folder all the same: a sandbox mounts it.
         if let Err(error) = vendetta_claude_proxy::listen::make_folder(&target.dir) {
             errors.push(format!("{error:#}"));
@@ -285,7 +322,7 @@ fn start(target: Target, shared: &Arc<Shared>, last_used: u64) -> Live {
 
 /// Stops a target's socket.
 fn stop(live: Live) {
-    for listener in [live.claude, live.codex].into_iter().flatten() {
+    for listener in [live.claude, live.codex, live.agy].into_iter().flatten() {
         stop_listener(listener);
     }
 }
@@ -309,10 +346,12 @@ fn report(
     targets: &BTreeMap<String, Live>,
     login: &token::Login,
     codex: &codex::login::Login,
+    agy: &agy::login::Login,
 ) -> Value {
     let now = token::now_ms();
     let (token, refresh, refreshed) = login.status();
     let (codex_token, codex_refresh, codex_refreshed) = codex.status();
+    let (agy_token, agy_refresh, agy_refreshed) = agy.status();
     json!({
         "source": {
             "present": token.is_some(),
@@ -332,6 +371,13 @@ fn report(
                 "refreshed_ms": codex_refreshed,
                 "refresh": codex_refresh.map(token::Refresh::name),
                 "plan": codex_token.as_ref().map(|token| token.plan.clone()).filter(|plan| !plan.is_empty()),
+            },
+            // The Antigravity login (#299), the same way.
+            "agy": {
+                "present": agy_token.is_some(),
+                "expires_ms": agy_token.as_ref().and_then(|token| token.expires_ms),
+                "refreshed_ms": agy_refreshed,
+                "refresh": agy_refresh.map(token::Refresh::name),
             },
         },
         "targets": targets.values().map(|live| {
@@ -485,12 +531,49 @@ fn run() -> Result<()> {
         },
         Some(&home),
     ));
+    let path = std::env::var_os("PATH");
+    let agy_file = home.join(agy::login::TOKEN_FILE);
+    let agy_source = match settings.agy_auth.as_deref() {
+        Some(auth) if auth == Path::new("keyring") => agy::login::Source::Keyring(
+            on_path("secret-tool", path.as_deref()).unwrap_or_else(|| "secret-tool".into()),
+        ),
+        Some(file) => agy::login::Source::File(expand(file, &home)),
+        None => match on_path("secret-tool", path.as_deref()) {
+            Some(secret_tool) => agy::login::Source::Either(secret_tool, agy_file),
+            None => agy::login::Source::File(agy_file),
+        },
+    };
+    let agy_login = Arc::new(agy::login::Login::new(
+        agy_source,
+        match settings.agy.as_deref() {
+            Some(agy) => expand(agy, &home),
+            None => on_path("agy", path.as_deref()).unwrap_or_else(|| home.join(".local/bin/agy")),
+        },
+    ));
+    let agy_upstream = |setting: Option<&str>, default: &str, name: &str| {
+        vendetta_git_proxy::http::Upstream::parse(setting.unwrap_or(default))
+            .with_context(|| format!("plugins.claude-proxy.{name}"))
+    };
+    let agy_service = Arc::new(agy::Agy {
+        cloud_code: agy_upstream(
+            settings.agy_upstream.as_deref(),
+            "https://daily-cloudcode-pa.googleapis.com",
+            "agy_upstream",
+        )?,
+        userinfo: agy_upstream(
+            settings.agy_userinfo_upstream.as_deref(),
+            "https://www.googleapis.com",
+            "agy_userinfo_upstream",
+        )?,
+        login: agy_login.clone(),
+    });
     let shared = Arc::new(Shared {
         upstream,
         login: login.clone(),
         policy: Arc::default(),
         codex_upstream,
         codex: codex_login.clone(),
+        agy: agy_service,
         slots: Slots::new(if vendetta_claude_proxy::on_coordinator() {
             COORDINATOR_LIMITS
         } else {
@@ -570,11 +653,12 @@ fn run() -> Result<()> {
             {
                 login.refresh_ahead();
                 codex_login.refresh_ahead();
+                agy_login.refresh_ahead();
             }
         }
         if report_at.elapsed() >= report_every {
             report_at = Instant::now();
-            let value = report(&targets, &login, &codex_login);
+            let value = report(&targets, &login, &codex_login, &agy_login);
             let text = value.to_string();
             if text != reported {
                 client.call("proxy_report", value)?;
@@ -719,6 +803,15 @@ mod tests {
                 "/bin/false".into(),
                 None,
             )),
+            agy: Arc::new(agy::Agy {
+                cloud_code: vendetta_git_proxy::http::Upstream::parse("http://127.0.0.1:1")
+                    .unwrap(),
+                userinfo: vendetta_git_proxy::http::Upstream::parse("http://127.0.0.1:1").unwrap(),
+                login: Arc::new(agy::login::Login::new(
+                    agy::login::Source::File("/nonexistent".into()),
+                    "/bin/false".into(),
+                )),
+            }),
         });
         let target = Target {
             id: "sandbox:m".into(),
@@ -731,8 +824,8 @@ mod tests {
         };
         let live = start(target.clone(), &shared, 0);
         assert!(live.error.is_none() && live.complete(), "{:?}", live.error);
-        // The Codex login beside it (#298).
-        assert!(target.dir.join(CODEX_SOCKET).exists());
+        // The Codex and Antigravity logins beside it (#298, #299).
+        assert!(target.dir.join(CODEX_SOCKET).exists() && target.dir.join(AGY_SOCKET).exists());
         let mode = std::fs::metadata(target.dir.join(SOCKET))
             .unwrap()
             .permissions()
@@ -748,8 +841,12 @@ mod tests {
             ..target.clone()
         };
         let live = start(shared_only, &shared, 0);
-        assert!(live.complete() && live.claude.is_none() && live.codex.is_none());
-        assert!(!target.dir.join(SOCKET).exists() && !target.dir.join(CODEX_SOCKET).exists());
+        assert!(
+            live.complete() && live.claude.is_none() && live.codex.is_none() && live.agy.is_none()
+        );
+        for socket in [SOCKET, CODEX_SOCKET, AGY_SOCKET] {
+            assert!(!target.dir.join(socket).exists(), "{socket}");
+        }
         assert_eq!(state_of(&live, token::now_ms()), "ready");
         stop(live);
     }

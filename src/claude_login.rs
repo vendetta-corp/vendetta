@@ -1,7 +1,7 @@
 //! Settings' Logins page (docs/dev/plugin-ui-settings.md), which the
 //! worker publishes as plugin `vendetta` from its `claude_login` status:
 //! where targets get their logins by default (`[claude] login`), this
-//! worker's own Claude and Codex logins and the coordinator's, and one row
+//! worker's own Claude, Codex, and Antigravity logins and the coordinator's, and one row
 //! per target with where its logins come from, its state, and its use.
 //! Never a token.
 
@@ -76,7 +76,12 @@ fn login_row(source: &Value, title: &str, missing: &str, again: &str) -> Value {
 }
 
 const CLAUDE_AGAIN: &str = "Refresh failed: run /login in Claude there";
-const CODEX_AGAIN: &str = "Refresh failed: run codex login there";
+/// The logins served beside Claude's (#298, #299): the report's key, the
+/// name, and how to log in again.
+const BESIDE: [(&str, &str, &str); 2] = [
+    ("codex", "Codex", "codex login"),
+    ("agy", "Antigravity", "agy and sign in"),
+];
 
 /// The default's words: what `[claude] login` says, and what it gives now.
 fn default_words(status: &Value) -> (String, String) {
@@ -133,18 +138,20 @@ pub fn page(status: &Value, names: &BTreeMap<String, String>) -> Value {
             ),
         );
         logins.push("own".into());
-        // Codex's login goes wherever Claude's goes (#298).
-        if own.get("codex").is_some() {
-            nodes.insert(
-                "own_codex".into(),
-                login_row(
-                    &own["codex"],
-                    "This worker's Codex login",
-                    "Not logged in. Run codex login here.",
-                    CODEX_AGAIN,
-                ),
-            );
-            logins.push("own_codex".into());
+        // Codex's and agy's logins go wherever Claude's goes (#298, #299).
+        for (key, name, again) in BESIDE {
+            if own.get(key).is_some() {
+                nodes.insert(
+                    format!("own_{key}"),
+                    login_row(
+                        &own[key],
+                        &format!("This worker's {name} login"),
+                        &format!("Not logged in. Run {again} here."),
+                        &format!("Refresh failed: run {again} there"),
+                    ),
+                );
+                logins.push(format!("own_{key}"));
+            }
         }
     }
     let coordinator_row = match coordinator {
@@ -165,23 +172,25 @@ pub fn page(status: &Value, names: &BTreeMap<String, String>) -> Value {
         nodes.insert("coordinator".into(), coordinator_row);
         logins.push("coordinator".into());
     }
-    let coordinator_codex = &status["sources"]["coordinator"]["codex"];
-    if coordinator == "serving" && !coordinator_codex.is_null() {
-        nodes.insert(
-            "coordinator_codex".into(),
-            login_row(
-                coordinator_codex,
-                "Coordinator's Codex login",
-                "Not logged in on the coordinator",
-                CODEX_AGAIN,
-            ),
-        );
-        logins.push("coordinator_codex".into());
+    for (key, name, again) in BESIDE {
+        let source = &status["sources"]["coordinator"][key];
+        if coordinator == "serving" && !source.is_null() {
+            nodes.insert(
+                format!("coordinator_{key}"),
+                login_row(
+                    source,
+                    &format!("Coordinator's {name} login"),
+                    "Not logged in on the coordinator",
+                    &format!("Refresh failed: run {again} there"),
+                ),
+            );
+            logins.push(format!("coordinator_{key}"));
+        }
     }
     nodes.insert(
         "note".into(),
         json!({"kind": "text", "style": "caption",
-            "text": "Sandboxes and people use a login through a proxy; its tokens stay on the host that holds it. A target's Codex login comes from where its Claude login does."}),
+            "text": "Sandboxes and people use a login through a proxy; its tokens stay on the host that holds it. A target's Codex and Antigravity logins come from where its Claude login does."}),
     );
     logins.push("note".into());
     nodes.insert(
@@ -332,7 +341,8 @@ mod tests {
                 "own": {"present": true, "expires_ms": 1_800_000_000_000_i64,
                     "refreshed_ms": 1_799_990_000_000_i64, "refresh": "ok"},
                 "coordinator": {"present": true, "expires_ms": 1_800_000_000_000_i64,
-                    "codex": {"present": true, "expires_ms": 1_800_000_000_000_i64, "plan": "pro"}},
+                    "codex": {"present": true, "expires_ms": 1_800_000_000_000_i64, "plan": "pro"},
+                    "agy": {"present": false}},
             },
             "targets": [
                 {"id": "sandbox:m1", "kind": "sandbox", "instance": null, "sandbox": "groceries",
@@ -368,6 +378,14 @@ mod tests {
             )
         );
         assert!(node(&page, "own_codex").is_null());
+        let agy = node(&page, "coordinator_agy");
+        assert_eq!(
+            (&agy["title"], &agy["status"]),
+            (
+                &json!("Coordinator's Antigravity login"),
+                &json!("Not logged in on the coordinator")
+            )
+        );
         let first = node(&page, "target:0");
         assert_eq!(first["title"], "groceries");
         assert_eq!(

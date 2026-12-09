@@ -111,7 +111,7 @@ pub struct File {
 /// A socket of a target's folder: the Claude proxy's or the git proxy's.
 /// What is shared besides is each worker's own tools plugin's.
 pub fn valid_socket(name: &str) -> bool {
-    matches!(name, "claude.sock" | "codex.sock" | "git.sock")
+    matches!(name, "claude.sock" | "codex.sock" | "agy.sock" | "git.sock")
 }
 
 /// A file of a target's folder: the git proxy's `gitconfig`.
