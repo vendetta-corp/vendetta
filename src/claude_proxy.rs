@@ -406,8 +406,19 @@ fn valid(report: &Value) -> bool {
         |source| {
             crate::proxies::only(
                 source,
-                &["present", "expires_ms", "refreshed_ms", "refresh", "synced"],
-            )
+                &[
+                    "present",
+                    "expires_ms",
+                    "refreshed_ms",
+                    "refresh",
+                    "synced",
+                    "codex",
+                ],
+            ) && (source.get("codex").is_none()
+                || crate::proxies::only(
+                    &source["codex"],
+                    &["present", "expires_ms", "refreshed_ms", "refresh", "plan"],
+                ))
         },
         4096,
         &[

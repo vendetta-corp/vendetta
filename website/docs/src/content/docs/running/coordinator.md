@@ -1,7 +1,7 @@
 ---
 title: "Coordinator"
 description: "A coordinator links your workers: one per host, each running its own agents."
-lastUpdated: 2026-12-08
+lastUpdated: 2026-12-09
 lead: false
 ---
 
@@ -228,10 +228,19 @@ Anthropic models go through the same proxy, whatever omp's own `/login` holds, a
 usage meter shows that login's usage, never using or refreshing omp's own, and its Anthropic model list is that login's, so newer models show; its other providers are untouched. On this worker's own login, omp uses its own `/login`, as
 before. This needs Vendetta's omp extension (`vendetta install omp`).
 
+Codex agents on the host follow the host's source as well. On the coordinator's login, the
+coordinator's Claude proxy also serves its Codex login (`~/.codex/auth.json` there): the
+worker starts Codex with a placeholder token and base URLs on a loopback port that only
+its own agents' placeholder opens, and each request goes over the link to the
+coordinator, which adds the real token. Codex's model, compaction, model list, and usage
+calls go through; nothing else does. Only the coordinator refreshes that login (it runs
+`codex app-server` near expiry). On this worker's own login, Codex uses its own login, as
+before. Sandboxes don't run Codex yet.
+
 While the coordinator is down, or this worker is not joined, or the coordinator runs no
 Claude proxy, a target that takes the coordinator's login gets an error from Claude saying
-which, and Claude retries; targets on this worker's login keep working. Settings, Claude
-Login shows the default, both logins, and each target with where its login comes from;
+which, and Claude retries; targets on this worker's login keep working. Settings, Logins
+shows the default, both sides' Claude and Codex logins, and each target with where its login comes from;
 `vendetta claude-proxy status` prints the same.
 
 Without proxies on the coordinator, each worker's agents use that worker's own `claude`

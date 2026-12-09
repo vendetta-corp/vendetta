@@ -5,6 +5,7 @@
 pub(crate) mod activity;
 pub(crate) mod alerts;
 pub(crate) mod app_devices;
+pub(crate) mod codex_bridge;
 pub(crate) mod config_reload;
 pub(crate) mod coordinator;
 pub(crate) mod credentials;
