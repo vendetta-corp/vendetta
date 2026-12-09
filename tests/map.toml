@@ -252,6 +252,13 @@ needs = "omp"
 note = "omp on the coordinator's Claude login: an owned coordinator with the real Claude proxy on a synthetic login and a stand-in API, an owned worker joined to it starting omp through create_agent; the launch names claude.sock and an unresolvable base URL, no token; the real omp with Vendetta's extension answers through the socket with the coordinator's token and the OAuth beta, its own login never sent; its usage meter reads the shared login once for two expired stored logins, offline and traced: no refresh, no connect but the socket; its Anthropic model list is the login's, GET /v1/models through the socket, a model omp's catalog lacks listed beside its bundled ones, its turn reaching no api.anthropic.com address; on the host's own login omp launches as before."
 
 [[test]]
+run = "python3 tests/codex_login.py"
+paths = ["src/worker/proxies.rs", "src/worker/codex_bridge.rs", "src/claude_proxy.rs", "plugins/claude-proxy/src/codex/**", "plugins/claude-proxy/src/main.rs", "src/coordinator/proxies.rs", "src/agents/launch.rs", "tests/codex_login.py"]
+before = ["itest"]
+needs = "codex"
+note = "Codex on the coordinator's ChatGPT login (#298): an owned coordinator with the real Claude proxy on a synthetic Codex login and a stand-in ChatGPT, an owned worker joined to it starting Codex through create_agent; codex.sock served beside claude.sock; the launch carries the bridge's placeholder and base URLs, no token; real Codex answers with the coordinator's token and account, never the placeholder, nothing off the allow list forwarded, no connect but loopback; the bridge refuses a stranger; on the host's own login Codex launches as before."
+
+[[test]]
 run = "python3 tests/shared_tools.py --coordinator"
 paths = ["src/coordinator/proxies.rs", "src/worker/proxies.rs", "src/coordinator/serve.rs", "src/worker/coordinator.rs", "src/claude_proxy.rs", "src/tools/**", "src/control/server.rs", "src/people/sharing/**", "plugins/tools/src/mcp_bridge.rs", "plugins/tools/src/share/**", "plugins/tools/src/gateway/**", "plugins/tools/src/main.rs", "tests/shared_tools.py"]
 before = ["itest"]

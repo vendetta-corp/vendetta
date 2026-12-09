@@ -158,11 +158,11 @@ pub fn admitted(head: &str, expected: &str) -> bool {
 fn answer(mut stream: TcpStream, status: &str, message: &str) {
     let body =
         serde_json::json!({"error": {"type": "vendetta_proxy", "message": message}}).to_string();
-    let _ = write!(
-        stream,
+    let response = format!(
         "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
         body.len()
     );
+    let _ = stream.write_all(response.as_bytes());
     let _ = stream.shutdown(Shutdown::Both);
 }
 
