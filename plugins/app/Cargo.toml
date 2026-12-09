@@ -12,6 +12,8 @@ path = "src/lib.rs"
 [[bin]]
 name = "vendetta-app"
 path = "src/main.rs"
+# Its tests are in the library.
+test = false
 
 [dependencies]
 libc.workspace = true
@@ -38,7 +40,6 @@ vendetta-protocol = { path = "../../crates/protocol" }
 vendetta-transcription = { path = "../../crates/transcription" }
 
 [dev-dependencies]
-vendetta-protocol = { path = "../../crates/protocol", features = ["isolated-dirs"] }
 vendetta-chat-router = { path = "../../crates/chat-router", features = ["testing"] }
 png.workspace = true
 parking_lot.workspace = true

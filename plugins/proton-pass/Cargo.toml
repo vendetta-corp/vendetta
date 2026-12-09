@@ -20,5 +20,4 @@ vendetta-ui-common = { path = "../../crates/ui-common" }
 zeroize = "1"
 
 [dev-dependencies]
-vendetta-protocol = { path = "../../crates/protocol", features = ["isolated-dirs"] }
 tempfile.workspace = true

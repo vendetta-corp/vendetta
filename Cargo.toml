@@ -88,9 +88,6 @@ vt100.workspace = true
 
 [dev-dependencies]
 vendetta-omp-records = { path = "crates/omp-records" }
-vendetta-protocol = { path = "crates/protocol", features = ["isolated-dirs"] }
-vendetta-secrets = { path = "crates/secrets", features = ["samples"] }
-vendetta-harness = { path = "crates/harness", features = ["conformance"] }
 vendetta-tmux = { path = "crates/tmux" }
 tempfile.workspace = true
 
@@ -116,9 +113,10 @@ lto = "thin"
 
 # What the integration tests run (tests/fixtures/build.py): release code, without the link-time
 # optimisation and stripping that only shipped binaries need, so a change rebuilds quickly.
+# `lto = "off"`, not `false`: `false` still runs ThinLTO across a crate's codegen units.
 [profile.itest]
 inherits = "release"
-lto = false
+lto = "off"
 strip = false
 incremental = true
 codegen-units = 256

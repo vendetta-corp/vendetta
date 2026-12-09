@@ -5,7 +5,6 @@
 //! with: [`Plugin`], answered over that socket by [`served`] and [`run`].
 
 pub mod commands;
-#[cfg(any(test, feature = "conformance"))]
 pub mod conformance;
 mod declaration;
 pub mod detect;
@@ -20,7 +19,6 @@ pub mod served;
 pub mod serving;
 mod session;
 pub mod status;
-#[cfg(any(test, feature = "conformance"))]
 pub mod testing;
 mod tools;
 mod transcript;

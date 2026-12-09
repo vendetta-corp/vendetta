@@ -11,6 +11,8 @@ path = "src/lib.rs"
 [[bin]]
 name = "vendetta-provision-vm"
 path = "src/main.rs"
+# Its tests are in the library.
+test = false
 
 [dependencies]
 anyhow.workspace = true

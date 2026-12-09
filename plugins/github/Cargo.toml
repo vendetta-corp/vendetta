@@ -19,5 +19,3 @@ vendetta-git-proxy = { path = "../../crates/git-proxy" }
 vendetta-protocol = { path = "../../crates/protocol" }
 vendetta-ui-common = { path = "../../crates/ui-common" }
 
-[dev-dependencies]
-vendetta-protocol = { path = "../../crates/protocol", features = ["isolated-dirs"] }
