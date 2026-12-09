@@ -13,21 +13,23 @@ use std::{
     time::Duration,
 };
 use vendetta_protocol::secrets::{
-    AgentRef, DEFAULT_WAIT_MS, MAX_WAIT_MS, SECRET_CALLER, SECRET_GRANTS, SECRET_REQUEST,
-    SECRET_REVEAL, SECRET_REVOKE, SECRET_SAVE, SECRET_SEARCH, SECRET_STATUS,
+    AgentRef, DEFAULT_WAIT_MS, MAX_WAIT_MS, SECRET_ASK, SECRET_CALLER, SECRET_GRANTS,
+    SECRET_REQUEST, SECRET_REVEAL, SECRET_REVOKE, SECRET_SAVE, SECRET_SEARCH, SECRET_STATUS,
 };
 
-/// What a sandbox's agents call; the owner's methods and `secret_config`
+/// What a sandbox's agents call; the owner's methods, `secret_config`, and
+/// `secret_confirm` (a sandbox's config is not the owner's)
 /// never cross: nothing in a sandbox is the owner. `secret_caller` is
 /// signed by the host, for the agent's sandbox-wrapped key, so a filler on the
 /// host (brave-mcp, through the tools gateway) can name it.
-const AGENT_METHODS: [&str; 8] = [
+const AGENT_METHODS: [&str; 9] = [
     SECRET_CALLER,
     SECRET_STATUS,
     SECRET_SEARCH,
     SECRET_REQUEST,
     SECRET_REVEAL,
     SECRET_SAVE,
+    SECRET_ASK,
     SECRET_GRANTS,
     SECRET_REVOKE,
 ];
@@ -51,7 +53,7 @@ pub fn forwards(method: &str) -> bool {
 /// call names (90 s by default, at most 10 minutes), and room.
 fn wait_of(method: &str, params: &Value) -> Duration {
     let owner = match method {
-        SECRET_REQUEST | SECRET_REVEAL | SECRET_SAVE => params["wait_ms"]
+        SECRET_REQUEST | SECRET_REVEAL | SECRET_SAVE | SECRET_ASK => params["wait_ms"]
             .as_u64()
             .unwrap_or(DEFAULT_WAIT_MS)
             .min(MAX_WAIT_MS),
@@ -224,6 +226,7 @@ mod tests {
             "secret_requests",
             "secret_policy_set",
             "secret_config",
+            "secret_confirm",
         ] {
             let error = payload(owners, json!({}), &agent())
                 .unwrap_err()

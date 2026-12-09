@@ -493,6 +493,7 @@ impl Store {
                     scope: Some(Scope::Session),
                     minutes: None,
                     vault: None,
+                    value: None,
                 },
             )
             .unwrap()

@@ -179,6 +179,8 @@ pub fn typed_methods() -> Vec<Typed> {
         pair::<s::ConfigSecretArgs, s::ConfigSecretAnswer>(s::SECRET_CONFIG),
         pair::<NoArguments, s::CallerAnswer>(s::SECRET_CALLER),
         pair::<s::SecretFillArgs, s::SecretFillAnswer>(s::SECRET_FILL),
+        pair::<s::SecretAskArgs, s::SecretAskAnswer>(s::SECRET_ASK),
+        pair::<s::SecretConfirmArgs, s::SecretRequestAnswer>(s::SECRET_CONFIRM),
     ]
     .into_iter()
     .chain(rpc::control::schemas())

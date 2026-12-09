@@ -209,6 +209,10 @@ pub struct Press {
     /// A secret save's vault, as the owner saw it picked.
     #[serde(default)]
     pub vault: Option<String>,
+    /// A secret ask's answer, with its choice: what the owner typed. Kept
+    /// nowhere; its `Debug` shows only its length.
+    #[serde(default)]
+    pub value: Option<crate::SecretText>,
     /// The device's own ID for the press, 1 to 64 bytes.
     #[serde(default)]
     pub request: Option<String>,

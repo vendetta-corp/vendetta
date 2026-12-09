@@ -218,6 +218,25 @@ export interface Approval {
 	answerable?: Answerable;
 }
 
+/** What an ask wants the owner to type. */
+export interface SecretAsk {
+	/** The agent's words, such as "GitHub 2FA code": shown as its own. */
+	label: string;
+	/** The page a browser tool types it into, `https://HOST`. */
+	origin?: string;
+}
+
+/** One change a config confirmation applies, in the server's words. */
+export interface SecretChange {
+	title: string;
+	detail: string;
+}
+
+/** What confirming config's secrets applies. */
+export interface SecretConfirm {
+	changes: SecretChange[];
+}
+
 /** The agent that asks. */
 export interface SecretRequester {
 	/** The agent's title. */
@@ -284,8 +303,11 @@ export interface SecretDecision {
 	vault?: string;
 }
 
-/** What a secret request asks for: to read items, or to save a new one. */
-export type SecretAccess = "read" | "save";
+/**
+ * What a secret request asks for: to read items, to save a new one, a
+ * value the owner types, or to confirm config's secrets.
+ */
+export type SecretAccess = "read" | "save" | "ask" | "confirm";
 
 /**
  * An agent's request for a password manager's secret, on the message
@@ -300,6 +322,10 @@ export interface SecretCard {
 	items?: SecretItem[];
 	/** What a save writes. */
 	save?: SecretSave;
+	/** What an ask wants typed: its choice's press carries `value`. */
+	ask?: SecretAsk;
+	/** What a confirmation applies. */
+	confirm?: SecretConfirm;
 	/** The agent's words, untrusted: shown as plain text, marked as its own. */
 	reason?: string;
 	/**

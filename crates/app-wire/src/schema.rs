@@ -24,7 +24,7 @@ wire_types! {
     Sender, Kind, TextFormat, Outcome, Receipt, TopicState, ButtonRole, Button, BlobRef,
     Subtitle, SubtitleRole, CueEdit, Mark, PageMark, PageMarkShown, MarkRect, MarkStroke,
     QuestionOption, Question, Answerable, AnswerBy, UnanswerableReason, Answered, AnsweredItem,
-    PlanStatus, ApprovalDecision, Approval, SecretAccess, SecretScope, SecretRequester,
+    PlanStatus, ApprovalDecision, Approval, SecretAccess, SecretText, SecretAsk, SecretChange, SecretConfirm, SecretScope, SecretRequester,
     SecretItem, SecretVault, SecretSave, SecretChoice, SecretState, SecretDecision, SecretCard,
     Progress, ProgressSummary, ProgressPhase, ProgressItem, ProgressChangeKind, ProgressChange,
     ProgressUpdate, AgentProgress, ProgressItemRef, ProgressItemTarget, Message, Note,

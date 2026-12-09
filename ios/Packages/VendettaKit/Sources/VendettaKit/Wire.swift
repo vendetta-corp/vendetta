@@ -377,6 +377,39 @@ public struct WireApproval: Codable, Equatable, Sendable {
 	}
 }
 
+/// What an ask wants the owner to type.
+public struct WireSecretAsk: Codable, Equatable, Sendable {
+	/// The agent's words, such as "GitHub 2FA code": shown as its own.
+	public let label: String
+	/// The page a browser tool types it into, `https://HOST`.
+	public let origin: String?
+
+	public init(label: String, origin: String?) {
+		self.label = label
+		self.origin = origin
+	}
+}
+
+/// One change a config confirmation applies, in the server's words.
+public struct WireSecretChange: Codable, Equatable, Sendable {
+	public let title: String
+	public let detail: String
+
+	public init(title: String, detail: String) {
+		self.title = title
+		self.detail = detail
+	}
+}
+
+/// What confirming config's secrets applies.
+public struct WireSecretConfirm: Codable, Equatable, Sendable {
+	public let changes: [WireSecretChange]
+
+	public init(changes: [WireSecretChange]) {
+		self.changes = changes
+	}
+}
+
 /// The agent that asks.
 public struct WireSecretRequester: Codable, Equatable, Sendable {
 	/// The agent's title.
@@ -502,10 +535,13 @@ public struct WireSecretDecision: Codable, Equatable, Sendable {
 	}
 }
 
-/// What a secret request asks for: to read items, or to save a new one.
+/// What a secret request asks for: to read items, to save a new one, a
+/// value the owner types, or to confirm config's secrets.
 public enum WireSecretAccess: String, Codable, Equatable, Sendable {
 	case read
 	case save
+	case ask
+	case confirm
 }
 
 /// An agent's request for a password manager's secret, on the message
@@ -519,6 +555,10 @@ public struct WireSecretCard: Codable, Equatable, Sendable {
 	public let items: [WireSecretItem]?
 	/// What a save writes.
 	public let save: WireSecretSave?
+	/// What an ask wants typed: its choice's press carries `value`.
+	public let ask: WireSecretAsk?
+	/// What a confirmation applies.
+	public let confirm: WireSecretConfirm?
 	/// The agent's words, untrusted: shown as plain text, marked as its own.
 	public let reason: String?
 	/// The command it will run, cut to 200 characters; the agent's words too.
@@ -533,12 +573,14 @@ public struct WireSecretCard: Codable, Equatable, Sendable {
 	/// Absent while open.
 	public let decision: WireSecretDecision?
 
-	public init(request: String, access: WireSecretAccess, requester: WireSecretRequester, items: [WireSecretItem]?, save: WireSecretSave?, reason: String?, command: String?, expires_ms: Int64, choices: [WireSecretChoice], deny: String, decision: WireSecretDecision?) {
+	public init(request: String, access: WireSecretAccess, requester: WireSecretRequester, items: [WireSecretItem]?, save: WireSecretSave?, ask: WireSecretAsk?, confirm: WireSecretConfirm?, reason: String?, command: String?, expires_ms: Int64, choices: [WireSecretChoice], deny: String, decision: WireSecretDecision?) {
 		self.request = request
 		self.access = access
 		self.requester = requester
 		self.items = items
 		self.save = save
+		self.ask = ask
+		self.confirm = confirm
 		self.reason = reason
 		self.command = command
 		self.expires_ms = expires_ms

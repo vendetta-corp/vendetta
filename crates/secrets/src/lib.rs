@@ -5,6 +5,8 @@
 //! The worker gives [`Secrets`] its [`Providers`]: the plugins serving each
 //! scheme, the admin's over a person's link, and what the sharing store gives.
 
+mod ask_cli;
+mod asks;
 mod caller;
 pub mod cli;
 pub mod exec;
@@ -238,7 +240,9 @@ pub(crate) struct Ask {
 /// What a fill asks: `secret_fill`, for the agent its caller token names.
 #[derive(Clone, Debug)]
 pub(crate) struct Fill {
-    pub reference: SecretRef,
+    /// The item to read, or `ask`'s label in its place.
+    pub reference: Option<SecretRef>,
+    pub ask: Option<String>,
     /// The page's URL; only its scheme and host are used and kept.
     pub origin: String,
     pub reason: Option<String>,
@@ -406,6 +410,8 @@ impl Secrets {
             scope: None,
             program: None,
             origin: None,
+            access: None,
+            label: None,
             reason: None,
             person: None,
             outcome: outcome.to_owned(),
@@ -524,6 +530,7 @@ impl Secrets {
             .config_pending
             .as_ref()
             .map(|pending| pending.hash.clone());
+        self.end_stale_confirmations(hash.as_deref());
         let mut alerted = self.alerted.lock().unwrap();
         if *alerted == hash {
             return;
@@ -981,6 +988,8 @@ impl Secrets {
                 })
                 .collect(),
             save,
+            ask: None,
+            confirm: None,
             reason: reason.clone(),
             command,
             scopes,
@@ -1002,6 +1011,7 @@ impl Secrets {
             settled_ms: None,
             held,
             vault: None,
+            answer: None,
             waiting: 0,
             used: false,
         };
@@ -1194,9 +1204,28 @@ impl Secrets {
     ) -> Result<(SecretValue, GrantedBy)> {
         let shown = origin::shown(&fill.origin)
             .ok_or_else(|| error(ErrorCode::Origin, "the page has no web origin"))?;
+        let reference = match (&fill.reference, &fill.ask) {
+            (Some(reference), None) => reference.clone(),
+            (None, Some(label)) => {
+                let value = self.ask_value(
+                    agent,
+                    &asks::AskValue {
+                        label: label.clone(),
+                        reason: fill.reason.clone(),
+                        command: vec![FILL_PROGRAM.to_owned(), shown.clone()],
+                        wait_ms: fill.wait_ms,
+                        request: fill.request.clone(),
+                        origin: Some(shown),
+                    },
+                    stop,
+                )?;
+                return Ok((value, GrantedBy::Owner));
+            }
+            _ => bail!("A fill names either reference or ask"),
+        };
         let who = Who::Agent(agent.clone());
         let ask = Ask {
-            references: vec![fill.reference.clone()],
+            references: vec![reference],
             reason: fill.reason.clone(),
             command: vec![FILL_PROGRAM.to_owned(), shown.clone()],
             wait_ms: fill.wait_ms,
@@ -1667,12 +1696,16 @@ impl Secrets {
         Ok((settled.vault, held, granted))
     }
 
-    pub(crate) fn requests(&self) -> Vec<SecretRequest> {
-        self.requests
-            .undecided()
-            .into_iter()
-            .map(|open| open.request)
-            .collect()
+    /// The open requests `who` sees.
+    pub(crate) fn requests(&self, who: &Who) -> Vec<SecretRequest> {
+        asks::visible(
+            who,
+            self.requests
+                .undecided()
+                .into_iter()
+                .map(|open| open.request)
+                .collect(),
+        )
     }
 
     /// `secret_decide`: the owner's decision on an open request.
@@ -1685,6 +1718,10 @@ impl Secrets {
             .get(&args.request)
             .filter(|open| open.decision.is_none())
             .ok_or_else(|| error(ErrorCode::Expired, "no open request with that id"))?;
+        if let Some(decided) = self.decide_typed(who, &open, args) {
+            return decided;
+        }
+        ensure!(args.value.is_none(), "value is an ask's");
         if open.request.requester == Actor::Owner {
             return self.decide_owners(who, &open, args);
         }
@@ -1935,9 +1972,21 @@ impl Secrets {
         if open.waiting > 0 {
             return;
         }
-        let what = match &open.request.save {
-            Some(save) => format!("to save {}", save.title),
-            None => open
+        if open.request.access == Access::Confirm {
+            let text = if allowed {
+                format!("Vendetta: the owner confirmed config's secrets (request {id}).")
+            } else {
+                format!("Vendetta: the owner did not confirm config's secrets (request {id}).")
+            };
+            if let Some(notify) = self.notify.lock().unwrap().as_ref() {
+                notify(&agent.conversation_key, &text);
+            }
+            return;
+        }
+        let what = match (&open.request.save, &open.request.ask) {
+            (_, Some(ask)) => format!("a value: {}", ask.label),
+            (Some(save), _) => format!("to save {}", save.title),
+            (None, None) => open
                 .items
                 .iter()
                 .map(|resolved| resolved.described.item.title.clone())

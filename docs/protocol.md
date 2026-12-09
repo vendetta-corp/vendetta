@@ -1760,8 +1760,10 @@ not an event, a link other than a sandbox's or a person's own (below), or a file
 | `secret_request {references, reason?, command?, wait_ms?, request?}` | agents | `{state, request?, granted?}`: asks for a read grant without any value. `state` `granted`, `pending` (with `request`, still open), `denied`, or `expired`. `granted` `{by: grant, grant}`, `{by: allow}`, `{by: yolo}`. Waits `wait_ms` (90 s by default, at most 10 min) for the owner; `request` waits on an open one of this caller's again. At most 8 references. |
 | `secret_reveal {references, reason?, command?, wait_ms?, request?, any_vault?}` | agents, the owner's terminal | `{values: [{reference, value}], granted}`, as `secret_request` asks, once granted. The owner's terminal reads a vault agents see at once (`{by: owner}`); any other after a card it decides (`{by: owner}`, scope `once`), or with `any_vault` (`{by: any_vault}`). Every reveal from the owner's terminal alerts the owner's apps with the items, vaults, and program. `vendetta secret exec` calls it. |
 | `secret_save {scheme, vault, title, fields, username?, urls?, note?, reason?, wait_ms?, request?}` | agents, the owner's terminal | `{reference, item, granted}`: a new item; `reference` names it `SCHEME://VAULT/TITLE`. The owner's terminal saves at once (`{by: owner}`). An agent's vault must be one it sees (else `secrets_not_found`) and writable (else `secrets_read_only`), YOLO or not; it saves at once when `save_vaults` names the vault (`{by: allow}`) or YOLO is on (`{by: yolo}`), else after a card (scope `once`) whose `save.vaults` the owner picks from (`secret_decide {vault}`), `{by: grant}`. Undecided within `wait_ms`: `secrets_pending: request ID`; called again with `request` and no `fields`, it saves the values held for that request. The values wait in the worker's memory only, dropped when the request is denied or ends, or the worker restarts. |
-| `secret_requests {}` | the owner, `approves_secrets` plugins | `{requests: [request]}`, oldest first: the approval cards. |
-| `secret_decide {request, allow, scope?, minutes?, vault?}` | the owner, `approves_secrets` plugins | `{grant?}`. `scope` one of the request's `scopes` (its first when absent); `minutes` a `project` grant's (480 by default, at most 7 days); `vault` a save's vault id, one of its `save.vaults` (the agent's when absent). |
+| `secret_ask {label, reason?, command?, wait_ms?, request?}` | agents | `{value}`: a value only the owner has now (a 2FA code, a PIN), which the owner types on a card (`access` `ask`, scope `once`); never granted by YOLO, a grant, or an allow entry. `label` (1 to 80 characters) says what, in the agent's words. Undecided within `wait_ms`: `secrets_pending: request ID`; called again with `request`, it answers the value once, then `secrets_expired`. The answer waits in the worker's memory only, at most 5 minutes after the owner gave it, dropped when taken, denied, or the worker restarts. `vendetta secret ask` calls it. |
+| `secret_confirm {wait_ms?, request?}` | agents | `{state, request?}` as `secret_request` answers: a card (`access` `confirm`, scope `once`) listing what config's secrets waiting now apply (`config_pending`); allowed, `secret_policy_confirm` with its hash, as the deciding owner. `granted` with no `request` when nothing waits. A config changed since the card ends it, `secrets_expired`. `vendetta secret confirm` from an agent calls it. |
+| `secret_requests {}` | the owner, `approves_secrets` plugins | `{requests: [request]}`, oldest first: the approval cards. Asks and confirmations go only to the owner's terminal and the app plugin. |
+| `secret_decide {request, allow, scope?, minutes?, vault?, value?}` | the owner, `approves_secrets` plugins | `{grant?}`. `scope` one of the request's `scopes` (its first when absent); `minutes` a `project` grant's (480 by default, at most 7 days); `vault` a save's vault id, one of its `save.vaults` (the agent's when absent); `value` an ask's answer (1 byte to 16 KiB), which allowing one needs and no other request takes. An ask or a confirmation is decided only by the owner's terminal or the app plugin; a confirmation whose config changed since answers `changed`. |
 | `secret_grants {}` | the owner, `approves_secrets` plugins; agents their own | `{grants: [grant]}`. |
 | `secret_revoke {grant}` | the owner, `approves_secrets` plugins; an agent its own | `{}`. |
 | `secret_audit {before?, limit?}` | the owner, `approves_secrets` plugins | `{entries: [entry], more}`, newest first, `seq` below `before`. |
@@ -1769,19 +1771,22 @@ not an event, a link other than a sandbox's or a person's own (below), or a file
 | `secret_policy_set {policy}` | the owner, the app plugin | Replaces the apps' part: `{}`. |
 | `secret_policy_confirm {hash}` | the owner, the app plugin | Applies config's `[secrets]`, its `{ secret }` references with their tables' `command`, and new providers, as `config_pending` showed them: `{}`; refused `changed` when they differ. |
 | `secret_caller {}` | agents | `{token}`: names the calling agent's process (its key, signed with the worker's `secrets/caller.key`), so it ends with that process; a sandbox's agent's is signed by its host, for its sandbox-wrapped key. A filler hands it back in `secret_fill`; brave-mcp's header helper gets it with `vendetta secret caller`, and an agent reaching brave-mcp through the [tools gateway](#shared-skills-and-mcp-tools) has its bridge hand it to the gateway. |
-| `secret_fill {caller, reference, origin, reason?, wait_ms?, request?}` | a process in a systemd user unit `fillers` names (macOS: a launchd job's process or one it started, by label), run by no agent | `{value, granted}`: one value for the live agent `caller` names (this worker's, or a sandbox's while its link lists it), to type into the page at `origin`, under that agent's grants, YOLO, or a card, as `secret_reveal` asks. `origin` (`https://HOST`) must be on a site the item's `urls` list, checked before any card: the same host, or an https page on the same registrable domain; else `secrets_origin`. The card's command is `type_secret ORIGIN`; the audit entry's `program` is `type_secret` and `origin` the page's. A token this worker did not sign, or whose process ended, is `secrets_denied`. |
+| `secret_fill {caller, reference \| ask, origin, reason?, wait_ms?, request?}` | a process in a systemd user unit `fillers` names (macOS: a launchd job's process or one it started, by label), run by no agent | `{value, granted}`: one value for the live agent `caller` names (this worker's, or a sandbox's while its link lists it), to type into the page at `origin`, under that agent's grants, YOLO, or a card, as `secret_reveal` asks. `origin` (`https://HOST`) must be on a site the item's `urls` list, checked before any card: the same host, or an https page on the same registrable domain; else `secrets_origin`. The card's command is `type_secret ORIGIN`; the audit entry's `program` is `type_secret` and `origin` the page's. With `ask` (a label) in place of `reference`, the value is one the owner types on an ask card, as `secret_ask`'s, whose `ask.origin` names the page; no item, so no site check. A token this worker did not sign, or whose process ended, is `secrets_denied`. |
 | `secret_config {reference, wait_ms?}` | supervised plugins | `{value}`: a `{ secret = REF }` that the caller's own `[plugins.NAME]` table names, as the config on disk reads now, if the owner confirmed that reference at that path (`secret_policy_confirm`); else `secrets_pending`. `TokenSource` calls it for a plugin. Waits for the provider to declare its service (30 s by default, at most 60 s). |
 
 "Agents" are callers with an agent of this worker among them and their ancestors, the
 nearest one the requester; a call from no agent that is not the owner's is refused.
 Agents inside a sandbox, and a person's agents, are below.
 
-A request: `{id, access, at_ms, expires_ms, requester, items?, save?, reason?, command?,
-scopes}`. `access` `read` or `save`; `requester` `{kind: agent, conversation_key, title?,
+A request: `{id, access, at_ms, expires_ms, requester, items?, save?, ask?, confirm?,
+reason?, command?, scopes}`. `access` `read`, `save`, `ask`, or `confirm`; `requester` `{kind: agent, conversation_key, title?,
 provider?, project?, sandbox?, person?}`; each item
 `{reference, provider, vault, title, kind, field}`; `save` `{provider, scheme, vault: {id,
 name}, title, fields: [NAME], vaults: [{id, name}]}`, `vaults` those the owner may pick
-instead (visible to agents and writable, the agent's first); `reason` the agent's words, untrusted, at most 200 characters; `command`
+instead (visible to agents and writable, the agent's first); `ask` `{label, origin?}`, the
+label the agent's words, `origin` a fill's page; `confirm` `{hash, changes: [{title,
+detail}]}`, what confirming applies, each change in the worker's words as Settings lists
+it; `reason` the agent's words, untrusted, at most 200 characters; `command`
 the command it runs, cut to 200 characters, in memory only. `scopes`, the first the default:
 `session` (the requesting conversation, across resumes, until deleted, 7 days at most), `once` (one call),
 `project` (every agent of its project, for `minutes`), `always` (an allow entry for the
@@ -1796,12 +1801,13 @@ ends at its call. A conversation grant follows its conversation as teams do: fro
 process key to the conversation key once the provider names one, and across resumes; a new
 conversation in the same process (Claude's `/clear`) has none.
 
-An audit entry: `{seq, at_ms, action, actor, items?, granted?, scope?, program?, origin?, reason?, person?,
+An audit entry: `{seq, at_ms, action, actor, items?, granted?, scope?, program?, origin?, access?, label?, reason?, person?,
 outcome}`, `action` `reveal`, `save`, `request`, `allow`, `deny`, `expire`, `revoke`, or
 `policy`; `actor` a requester, `{kind: plugin, name, path}` (a config reference), or
 `{kind: owner}`; `person` the person whose call used a vault the admin shares;
 `program` the file name `exec` ran,
-never its arguments, or `type_secret` for a fill, with `origin` its page; `outcome` `ok` or an error code. Kept in `secrets/audit.jsonl` (0600),
+never its arguments, or `type_secret` for a fill, with `origin` its page; `access` `ask` or
+`confirm` on those requests' entries, `label` an ask's; `outcome` `ok` or an error code. Kept in `secrets/audit.jsonl` (0600),
 the newest 10,000.
 
 A policy, config's `[secrets]` or the apps' part, which add up:
@@ -1824,7 +1830,7 @@ Until then config's part in force is, field by field, what both the confirmed an
 current config allow, so tightening applies at once and loosening (YOLO on, a vault, `*`, an
 allow entry for more projects or every field, a filler) waits in `config_pending` and alerts the
 owner, as does a new or changed reference or a changed `command` of a table holding one.
-Allow entries name items by name or by the provider's id, and never widen what agents see. The owner confirms in a terminal (`vendetta secret confirm`) or Settings.
+Allow entries name items by name or by the provider's id, and never widen what agents see. The owner confirms in a terminal (`vendetta secret confirm`), Settings, or on the card an agent's `vendetta secret confirm` (`secret_confirm`) puts in its chat.
 
 YOLO grants every read and save an agent asks for in a vault `agent_vaults` names, and
 saves only into those the provider's session writes; it widens no visibility and confirms
@@ -1860,7 +1866,7 @@ Inside a sandbox, the worker hands each `secret_*` call of its agents' to the ho
 [`host_call`](#sandboxes) `{secret: METHOD, args, caller: {conversation_key}}`,
 and waits the call's `wait_ms` (90 s by default, at most 10 minutes) plus 40 s. Only
 agents' methods cross (`secret_caller`, `secret_status`, `secret_search`, `secret_request`,
-`secret_reveal`, `secret_save`, `secret_grants`, `secret_revoke`); the owner's methods and
+`secret_reveal`, `secret_save`, `secret_ask`, `secret_grants`, `secret_revoke`); the owner's methods and
 `secret_config` are `secrets_denied` there, as is a caller that is no agent. The host
 decides for the sandbox-wrapped key: its project is the sandbox project, its grants are
 kept under that key, and its card names the sandbox (`requester.sandbox`). The answer,

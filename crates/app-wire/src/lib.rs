@@ -486,13 +486,57 @@ pub struct Approval {
     pub answerable: Option<Answerable>,
 }
 
-/// What a secret request asks for: to read items, or to save a new one.
+/// What a secret request asks for: to read items, to save a new one, a
+/// value the owner types, or to confirm config's secrets.
 #[typeshare]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SecretAccess {
     Read,
     Save,
+    Ask,
+    Confirm,
+}
+
+/// Text the owner typed for a secret ask: serialized as itself, its `Debug`
+/// only its length, so it never reaches a log through `{:?}`.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(transparent)]
+pub struct SecretText(pub String);
+
+impl std::fmt::Debug for SecretText {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(out, "SecretText({} bytes)", self.0.len())
+    }
+}
+
+/// What an ask wants the owner to type.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SecretAsk {
+    /// The agent's words, such as "GitHub 2FA code": shown as its own.
+    pub label: String,
+    /// The page a browser tool types it into, `https://HOST`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+}
+
+/// One change a config confirmation applies, in the server's words.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SecretChange {
+    pub title: String,
+    pub detail: String,
+}
+
+/// What confirming config's secrets applies.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SecretConfirm {
+    pub changes: Vec<SecretChange>,
 }
 
 /// How long the owner's yes lasts.
@@ -624,6 +668,12 @@ pub struct SecretCard {
     /// What a save writes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub save: Option<SecretSave>,
+    /// What an ask wants typed: its choice's press carries `value`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask: Option<SecretAsk>,
+    /// What a confirmation applies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirm: Option<SecretConfirm>,
     /// The agent's words, untrusted: shown as plain text, marked as its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,

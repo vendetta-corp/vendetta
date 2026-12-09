@@ -167,6 +167,29 @@ fn confirm(page: &mut Builder, confirmed: &Policy, pending: &PendingConfig) -> S
         json!({"kind": "text", "style": "caption",
             "text": "config.toml changed what agents and plugins may read. It applies once you confirm."}),
     )];
+    for (index, (title, detail)) in confirm_changes(confirmed, pending).into_iter().enumerate() {
+        children.push(page.add(
+            &format!("confirm:{index}"),
+            json!({"kind": "toggle_row", "title": title, "detail": detail}),
+        ));
+    }
+    let on = json!({"action": "confirm", "args": {"hash": pending.hash}});
+    children.push(page.add(
+        "confirm:button",
+        json!({"kind": "button", "label": "Confirm", "style": "primary", "on": on,
+            "ask": {"title": "Use this config?",
+                "text": "Agents and plugins get what config.toml names now.",
+                "choices": [{"label": "Confirm", "style": "primary", "on": on}]}}),
+    ));
+    page.section("confirm", "Waiting for you", children)
+}
+
+/// Each change config's confirmation applies, as a title and a detail: the
+/// Settings page's rows and a confirmation card's lines.
+pub(crate) fn confirm_changes(
+    confirmed: &Policy,
+    pending: &PendingConfig,
+) -> Vec<(String, String)> {
     let mut rows: Vec<(String, String)> = Vec::new();
     if pending.policy.yolo && !confirmed.yolo {
         rows.push((
@@ -248,21 +271,7 @@ fn confirm(page: &mut Builder, confirmed: &Policy, pending: &PendingConfig) -> S
             detail,
         ));
     }
-    for (index, (title, detail)) in rows.into_iter().enumerate() {
-        children.push(page.add(
-            &format!("confirm:{index}"),
-            json!({"kind": "toggle_row", "title": title, "detail": detail}),
-        ));
-    }
-    let on = json!({"action": "confirm", "args": {"hash": pending.hash}});
-    children.push(page.add(
-        "confirm:button",
-        json!({"kind": "button", "label": "Confirm", "style": "primary", "on": on,
-            "ask": {"title": "Use this config?",
-                "text": "Agents and plugins get what config.toml names now.",
-                "choices": [{"label": "Confirm", "style": "primary", "on": on}]}}),
-    ));
-    page.section("confirm", "Waiting for you", children)
+    rows
 }
 
 /// A config table's command, as one line.
@@ -676,6 +685,28 @@ fn audit_title(entry: &AuditEntry) -> String {
     } else {
         items
     };
+    match (entry.access, entry.action) {
+        (Some(Access::Ask), action) => {
+            return match action {
+                AuditAction::Reveal => "Used a value you gave".into(),
+                AuditAction::Request => "Asked you for a value".into(),
+                AuditAction::Allow => "Gave a value".into(),
+                AuditAction::Deny => "Denied a value".into(),
+                AuditAction::Expire => "Ask for a value expired".into(),
+                _ => "A value you were asked for".into(),
+            };
+        }
+        (Some(Access::Confirm), action) => {
+            return match action {
+                AuditAction::Request => "Asked you to confirm the config".into(),
+                AuditAction::Allow => "Confirmed the config".into(),
+                AuditAction::Deny => "Denied the config".into(),
+                AuditAction::Expire => "Ask to confirm the config expired".into(),
+                _ => "Changed what agents may use".into(),
+            };
+        }
+        _ => {}
+    }
     match entry.action {
         AuditAction::Reveal => format!("Read {items}"),
         AuditAction::Save => format!("Saved {items}"),
@@ -735,6 +766,9 @@ fn activity_row(entry: &AuditEntry) -> Value {
     }
     if let Some(origin) = &entry.origin {
         spans.push(json!({"text": line(origin), "mono": true}));
+    }
+    if let Some(label) = &entry.label {
+        spans.push(json!({"text": format!("“{}”", line(label))}));
     }
     if let Some(reason) = &entry.reason {
         spans.push(json!({"text": format!("“{}”", line(reason)), "faint": true}));
@@ -885,7 +919,7 @@ fn key(prefix: &str, parts: &[&str]) -> String {
 fn titles(secrets: &Secrets, audit: &[AuditEntry]) -> BTreeMap<String, String> {
     let mut titles = BTreeMap::new();
     let actors = secrets
-        .requests()
+        .requests(&Who::Owner)
         .into_iter()
         .map(|request| request.requester)
         .chain(audit.iter().map(|entry| entry.actor.clone()));

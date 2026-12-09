@@ -244,6 +244,8 @@ mod tests {
             scope: None,
             program: None,
             origin: None,
+            access: None,
+            label: None,
             reason: None,
             person: None,
             outcome: "ok".into(),

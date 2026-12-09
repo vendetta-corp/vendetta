@@ -31,6 +31,8 @@
 //!   [`MAX_VALUE`], trailing line breaks dropped), never printed. Its stderr is held and
 //!   printed with the value redacted once it exits.
 //! - [`read_secret`]: a value piped to `save` on stdin, with the same limits.
+//! - [`read_hidden`]: a line typed at the terminal with echo off: the owner's answer to an
+//!   ask from `vendetta secret decide`.
 //! - [`sweep_stale`]: removes the private directories of CLIs that are gone (a SIGKILLed
 //!   one leaves its directory); the worker runs it at start and every minute.
 //! - [`Redactor`] and [`redact`]: stream-safe redaction of values and their base64, usable
@@ -43,6 +45,7 @@
 //! error.
 
 mod dir;
+mod hidden;
 mod redact;
 mod run;
 mod signals;
@@ -51,6 +54,7 @@ mod signals;
 mod tests;
 
 pub use dir::{PrivateDir, secrets_root, sweep_stale, sweep_stale_in};
+pub use hidden::read_hidden;
 pub use redact::{MARKER, Patterns, Redactor, redact};
 pub use run::{Capture, Exec, read_secret};
 pub use signals::exit_with;

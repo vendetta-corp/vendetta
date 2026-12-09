@@ -39,6 +39,12 @@ pub const SECRET_POLICY_CONFIRM: &str = "secret_policy_confirm";
 pub const SECRET_CONFIG: &str = "secret_config";
 pub const SECRET_CALLER: &str = "secret_caller";
 pub const SECRET_FILL: &str = "secret_fill";
+/// `secret_ask {label, ...}`: a value only the owner has now, such as a 2FA
+/// code, typed on the agent's card.
+pub const SECRET_ASK: &str = "secret_ask";
+/// `secret_confirm {...}`: an agent asks the owner to confirm config's
+/// secrets on its card.
+pub const SECRET_CONFIRM: &str = "secret_confirm";
 /// The event (topic `secrets`).
 pub const EVENT: &str = "secrets";
 
@@ -48,6 +54,11 @@ pub const MAX_VALUE: usize = 16 * 1024;
 pub const MAX_REFERENCES: usize = 8;
 /// A reason's characters, as kept in the audit.
 pub const MAX_REASON: usize = 200;
+/// An ask's label's characters.
+pub const MAX_LABEL: usize = 80;
+/// How long an ask's answer waits for its agent's command after the owner
+/// gave it.
+pub const ANSWER_KEPT_MS: u64 = 5 * 60 * 1000;
 /// How long a request waits for the owner before it expires.
 pub const REQUEST_LIFETIME_MS: u64 = 10 * 60 * 1000;
 /// How long a call waits for the owner's decision when it names no `wait_ms`,
@@ -397,6 +408,10 @@ pub struct Found {
 pub enum Access {
     Read,
     Save,
+    /// A value the owner types on the card (`secret_ask`).
+    Ask,
+    /// Config's secrets, confirmed on the card (`secret_confirm`).
+    Confirm,
 }
 
 /// How long an owner's yes lasts.
@@ -512,14 +527,19 @@ pub struct CallerAnswer {
     pub token: String,
 }
 
-/// `secret_fill {caller, reference, origin, ...}`: one value for a filler to
-/// type into the page at `origin` for the agent `caller` names, under that
-/// agent's grants, once `origin` is on a site the item lists.
+/// `secret_fill {caller, reference | ask, origin, ...}`: one value for a
+/// filler to type into the page at `origin` for the agent `caller` names:
+/// an item's, under that agent's grants, once `origin` is on a site the item
+/// lists; or one the owner types on a card labelled `ask`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SecretFillArgs {
     pub caller: String,
-    pub reference: SecretRef,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference: Option<SecretRef>,
+    /// An ask's label, in place of `reference`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask: Option<String>,
     /// The page's URL or origin; only its scheme and host are used.
     pub origin: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -535,6 +555,45 @@ pub struct SecretFillArgs {
 pub struct SecretFillAnswer {
     pub value: SecretValue,
     pub granted: GrantedBy,
+}
+
+/// `secret_ask {label, reason?, command?, wait_ms?, request?}`: a value the
+/// owner types on the agent's card, for one command. Never granted without
+/// the owner; given once, then gone.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SecretAskArgs {
+    /// What the owner is asked for, such as "GitHub 2FA code": the agent's
+    /// words, at most [`MAX_LABEL`] characters.
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// The command `vendetta secret ask` runs, shown on the card, never kept.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub command: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait_ms: Option<u64>,
+    /// An earlier ask of this caller's, to pick up its answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SecretAskAnswer {
+    pub value: SecretValue,
+}
+
+/// `secret_confirm {wait_ms?, request?}`: an agent asks the owner to confirm
+/// config's secrets as they wait now; answered as `secret_request` is,
+/// `granted` with no `request` when nothing waits.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SecretConfirmArgs {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<String>,
 }
 
 /// `secret_save {scheme, vault, title, fields, ...}`: a new item. The values
@@ -584,6 +643,12 @@ pub struct SecretRequest {
     /// Where a save goes and the names of the fields it writes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub save: Option<SaveTarget>,
+    /// What an ask wants the owner to type.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask: Option<AskTarget>,
+    /// What a confirmation applies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirm: Option<ConfirmTarget>,
     /// The agent's words, untrusted, shown as text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
@@ -617,6 +682,32 @@ pub struct SaveTarget {
     /// The vaults the owner may pick instead: those agents see that the
     /// provider's session writes, the agent's first.
     pub vaults: Vec<VaultName>,
+}
+
+/// An ask: its label, the agent's words, and for a fill the page it goes to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AskTarget {
+    pub label: String,
+    /// A fill's page, `SCHEME://HOST[:PORT]`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+}
+
+/// Config's secrets waiting as `hash` names them, each change a line, in the
+/// worker's words: what the Settings page's "Waiting for you" lists.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ConfirmTarget {
+    pub hash: String,
+    pub changes: Vec<ConfigChange>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ConfigChange {
+    pub title: String,
+    pub detail: String,
 }
 
 /// Who asked or acted.
@@ -666,6 +757,9 @@ pub struct DecideArgs {
     /// A save's vault, by id, one of its `save.vaults`; the agent's when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vault: Option<String>,
+    /// An ask's answer, which allowing one needs; nothing else takes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<SecretValue>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -766,6 +860,12 @@ pub struct AuditEntry {
     /// A fill's page, as `SCHEME://HOST[:PORT]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
+    /// `ask` or `confirm` for those requests and their decisions and use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access: Option<Access>,
+    /// An ask's label, the agent's words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     /// `ok`, or the error's code.
