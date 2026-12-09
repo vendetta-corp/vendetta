@@ -159,6 +159,7 @@ fn actions_offer_only_what_applies_and_plugin_schedules_are_never_edited() {
         folder: "/p".into(),
         id: "nightly".into(),
         agent: None,
+        quiet: false,
     });
     assert_eq!(keys(&file, true), "rpnw");
     file.recovery_needed = true;
