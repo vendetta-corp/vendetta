@@ -381,7 +381,7 @@ pub const HOST_CALLS: &[&str] = &[
 ];
 
 /// What one worker asks of another's schedule.
-pub const SCHEDULE_CALLS: &[&str] = &["run_schedule"];
+pub const SCHEDULE_CALLS: &[&str] = &["run_schedule", "trigger_schedule"];
 
 /// The keys `args` names, each worker `id`'s own again; another's is refused.
 fn unwrap_keys(id: &str, args: &mut Value) -> Result<()> {

@@ -115,7 +115,9 @@ for the sandbox's project, with roles from its teams there, and takes its named 
 sandbox's own config has none. While the sandbox cannot reach its host, its agents read none.
 
 [Reviewed pull requests](review-workflow.md) is a complete one: a manager per GitHub issue,
-and an independent reviewer bot for each pull request.
+and an independent reviewer bot for each pull request. [vendetta.sh/workflows](https://vendetta.sh/workflows)
+lists it with the other examples that ship in this repository (solo work with review, bug
+triage, docs upkeep), each with its install command and params.
 
 ## Vendetta's own: default
 

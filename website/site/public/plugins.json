@@ -1,4 +1,40 @@
 {
   "plugins": [],
-  "workflows": []
+  "workflows": [
+    {
+      "name": "bug-triage",
+      "description": "A triage agent reads each new GitHub issue: reproduces bugs, labels them, finds duplicates, and asks for what is missing.",
+      "source": "vendetta-corp/vendetta/workflows/bug-triage",
+      "tags": [
+        "github",
+        "issues"
+      ]
+    },
+    {
+      "name": "docs-keeper",
+      "description": "Every agent updates the docs its change makes wrong, and a weekly pass finds the drift that slipped through.",
+      "source": "vendetta-corp/vendetta/workflows/docs-keeper",
+      "tags": [
+        "docs"
+      ]
+    },
+    {
+      "name": "solo-review",
+      "description": "One agent does the work; before it reports, a fresh reviewer with none of its context checks the change.",
+      "source": "vendetta-corp/vendetta/workflows/solo-review",
+      "tags": [
+        "review",
+        "solo"
+      ]
+    },
+    {
+      "name": "vendetta",
+      "description": "A general manager, a manager per issue, and every pull request reviewed by an independent bot until clean.",
+      "source": "vendetta-corp/vendetta/workflows/vendetta",
+      "tags": [
+        "github",
+        "review"
+      ]
+    }
+  ]
 }

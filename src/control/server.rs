@@ -792,7 +792,7 @@ fn serve_connection(
     // channel, hello first, served here as `coordinator-NAME` with its rights.
     if coordinator && let Some(plugin) = hello.plugin.strip_prefix("relay:") {
         let manifest = crate::worker::relay::relayed(plugin).with_context(|| {
-            format!("The coordinator relays the app and ntfy plugins only, not {plugin}")
+            format!("The coordinator relays the app, ntfy, and webhooks plugins only, not {plugin}")
         })?;
         let name = crate::worker::relay::name(plugin);
         let relayed = Peer {
