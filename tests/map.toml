@@ -1787,3 +1787,8 @@ note = "Fails when a generated reference or a skill's generated block is stale, 
 run = "cargo test --locked -p vendetta --bin vendetta config_reference_is_current"
 paths = ["src/config.rs", "src/config_keys.rs", "src/**/*.rs", "crates/protocol/src/**/*.rs", "crates/vm/src/settings.rs", "docs/configuration-keys.md"]
 note = "Fails when docs/configuration-keys.md differs from the config types: UPDATE_SCHEMA=1 cargo test -p vendetta config_reference."
+
+[[test]]
+run = "python3 tests/perf/nightly.py --self-test"
+paths = ["tests/perf/**", "tests/server_bench.py", ".github/workflows/perf.yml"]
+note = "The nightly check's parsing and comparison, offline. The measuring itself runs in .github/workflows/perf.yml."
