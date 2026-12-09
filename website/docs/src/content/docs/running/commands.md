@@ -2552,7 +2552,7 @@ Options:
 
 ### `vendetta secret decide`
 
-Allow or deny a request
+Allow or deny a request. Allowing an ask reads its value from the terminal, not echoed, or from stdin
 
 ```text
 vendetta secret decide [OPTIONS] <REQUEST>
@@ -2684,6 +2684,30 @@ Options:
       --from                 Take the value from COMMAND's output, never shown, in place of stdin
 ```
 
+### `vendetta secret ask`
+
+Ask the owner for a value only they have now (a 2FA code, a PIN) and run a command with it, never shown: agents only. Exits 75 with the request while they have not answered
+
+```text
+vendetta secret ask [OPTIONS] --label <LABEL> -- <COMMAND>...
+```
+
+```text
+Arguments:
+  <COMMAND>...  The command and its arguments, after `--`
+```
+
+```text
+Options:
+      --label <LABEL>    What the owner is asked for, such as "GitHub 2FA code" (at most 80 characters)
+      --env <NAME>       NAME: the variable NAME holds the value. Repeatable
+      --stdin            The command reads the value on its stdin, then end of file
+      --file <NAME>      NAME: the value in a private 0600 file, removed when the command ends; NAME holds its path. Repeatable
+      --reason <REASON>  Why, shown to the owner (at most 200 characters)
+      --wait <SECONDS>   Seconds to wait for the owner's answer (90 by default, at most 600)
+      --request <ID>     Pick up the answer to a request an earlier run printed
+```
+
 ### `vendetta secret sync`
 
 Credentials synced through your coordinator, sealed end to end: none is synced until you add it here
@@ -2755,7 +2779,7 @@ vendetta secret caller [OPTIONS]
 
 ### `vendetta secret confirm`
 
-Review and confirm the config's [secrets], its { secret } references, and new providers
+Review and confirm the config's [secrets], its { secret } references, and new providers. From an agent, asks the owner on a card in its chat; exits 75 with the request while they have not answered
 
 ```text
 vendetta secret confirm [OPTIONS]
@@ -2763,6 +2787,8 @@ vendetta secret confirm [OPTIONS]
 
 ```text
 Options:
+      --wait <SECONDS>   An agent's: seconds to wait for the owner (90 by default, at most 600)
+      --request <ID>     An agent's: pick up the answer to a request an earlier run printed
       --hash <HASH>      Confirm without asking, if what waits still has this hash
       --json             
 ```
