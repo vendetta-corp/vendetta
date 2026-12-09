@@ -659,4 +659,39 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn every_shipped_workflow_reads_under_its_folder_name_and_names_only_its_params() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("workflows");
+        let mut names = Vec::new();
+        for entry in std::fs::read_dir(&root).unwrap() {
+            let folder = entry.unwrap().path();
+            let name = folder.file_name().unwrap().to_str().unwrap().to_owned();
+            let workflow = load(&folder).unwrap_or_else(|error| panic!("{name}: {error:#}"));
+            assert_eq!(
+                workflow.manifest.name, name,
+                "a folder is named after its workflow"
+            );
+            for text in workflow.texts.values().chain(workflow.role_texts.values()) {
+                for param in placeholders(text) {
+                    assert!(
+                        workflow.manifest.params.contains_key(param),
+                        "{name}: {{{{{param}}}}} is no param"
+                    );
+                }
+            }
+            names.push(name);
+        }
+        names.sort();
+        assert_eq!(
+            names,
+            [
+                "bug-triage",
+                "default",
+                "docs-keeper",
+                "solo-review",
+                "vendetta"
+            ]
+        );
+    }
 }

@@ -1402,10 +1402,10 @@ paths = ["src/control/methods/workflows.rs", "src/control/methods.rs", "src/cont
 before = ["itest"]
 
 [[test]]
-run = "cargo nextest run -p vendetta --bin vendetta shipped_review_workflow"
-paths = ["workflows/vendetta/**"]
+run = "cargo nextest run -p vendetta --bin vendetta shipped_"
+paths = ["workflows/**"]
 within = "tests/rust-tests"
-note = "The shipped vendetta workflow reads, has its three roles, its agent and schedule, and names only its own params."
+note = "Every shipped workflow reads under its folder's name and names only its own params; the vendetta one has its three roles, its agent and schedule."
 
 [[test]]
 run = "python3 tests/review_workflow_setup.py"
