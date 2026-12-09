@@ -2400,6 +2400,11 @@ pub struct Topic {
     /// never history.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub history: Option<TopicHistory>,
+    /// Its agent exited and its conversation can't continue (its saved
+    /// conversation or project is gone): why, as a sentence. Clients show it
+    /// with Delete in place of the composer; live state, never history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended: Option<String>,
     /// When auto-delete will remove this stopped conversation; absent while
     /// it is live, kept, otherwise exempt, or auto-delete is off.
     #[serde(default, skip_serializing_if = "Option::is_none")]

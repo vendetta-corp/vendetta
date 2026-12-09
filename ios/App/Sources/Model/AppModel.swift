@@ -241,6 +241,14 @@ struct OutgoingAttachment: Equatable {
     /// Uploaded in pieces first, then named by its upload.
     var uploads: Bool { file != nil }
 
+    /// The most bytes a send's uploads carry together.
+    static let maxUploadBytes = 1024 * 1024 * 1024
+
+    /// The bytes these attachments upload together.
+    static func uploadBytes(_ attachments: [OutgoingAttachment]) -> Int {
+        attachments.filter(\.uploads).map(\.size).reduce(0, +)
+    }
+
     var size: Int {
         guard let file else { return data.count }
         return Int(((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.int64Value ?? 0)
@@ -1702,6 +1710,10 @@ final class AppModel {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !attachments.isEmpty else { return false }
         guard !refusedUnreachable(topic) else { return false }
+        guard OutgoingAttachment.uploadBytes(attachments) <= OutgoingAttachment.maxUploadBytes else {
+            toast = AttachButton.tooLarge
+            return false
+        }
         let kind: MessageKind
         switch (attachments.count, attachments.first?.kind) {
         case (0, _): kind = .text

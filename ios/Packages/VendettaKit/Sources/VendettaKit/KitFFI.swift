@@ -6912,6 +6912,10 @@ public struct KitTopic {
      * "failed" while its history could not be read, "retrying" after Retry.
      */
     public var history: String?
+    /**
+     * Why its exited conversation can't continue.
+     */
+    public var ended: String?
     public var deletesMs: Int64?
     public var sandbox: String?
     public var worker: String?
@@ -6943,7 +6947,10 @@ public struct KitTopic {
          */staleBuild: String?, 
         /**
          * "failed" while its history could not be read, "retrying" after Retry.
-         */history: String?, deletesMs: Int64?, sandbox: String?, worker: String?, checkout: String?, declared: String?, shared: String?, shares: String?, 
+         */history: String?, 
+        /**
+         * Why its exited conversation can't continue.
+         */ended: String?, deletesMs: Int64?, sandbox: String?, worker: String?, checkout: String?, declared: String?, shared: String?, shares: String?, 
         /**
          * The wire `Start`, as JSON; `start_view` words it.
          */start: String?, 
@@ -6978,6 +6985,7 @@ public struct KitTopic {
         self.stoppingMs = stoppingMs
         self.staleBuild = staleBuild
         self.history = history
+        self.ended = ended
         self.deletesMs = deletesMs
         self.sandbox = sandbox
         self.worker = worker
@@ -7073,6 +7081,9 @@ extension KitTopic: Equatable, Hashable {
         if lhs.history != rhs.history {
             return false
         }
+        if lhs.ended != rhs.ended {
+            return false
+        }
         if lhs.deletesMs != rhs.deletesMs {
             return false
         }
@@ -7132,6 +7143,7 @@ extension KitTopic: Equatable, Hashable {
         hasher.combine(stoppingMs)
         hasher.combine(staleBuild)
         hasher.combine(history)
+        hasher.combine(ended)
         hasher.combine(deletesMs)
         hasher.combine(sandbox)
         hasher.combine(worker)
@@ -7179,6 +7191,7 @@ public struct FfiConverterTypeKitTopic: FfiConverterRustBuffer {
                 stoppingMs: FfiConverterOptionInt64.read(from: &buf), 
                 staleBuild: FfiConverterOptionString.read(from: &buf), 
                 history: FfiConverterOptionString.read(from: &buf), 
+                ended: FfiConverterOptionString.read(from: &buf), 
                 deletesMs: FfiConverterOptionInt64.read(from: &buf), 
                 sandbox: FfiConverterOptionString.read(from: &buf), 
                 worker: FfiConverterOptionString.read(from: &buf), 
@@ -7218,6 +7231,7 @@ public struct FfiConverterTypeKitTopic: FfiConverterRustBuffer {
         FfiConverterOptionInt64.write(value.stoppingMs, into: &buf)
         FfiConverterOptionString.write(value.staleBuild, into: &buf)
         FfiConverterOptionString.write(value.history, into: &buf)
+        FfiConverterOptionString.write(value.ended, into: &buf)
         FfiConverterOptionInt64.write(value.deletesMs, into: &buf)
         FfiConverterOptionString.write(value.sandbox, into: &buf)
         FfiConverterOptionString.write(value.worker, into: &buf)

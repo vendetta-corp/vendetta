@@ -447,16 +447,8 @@ impl Router {
                     return Err(sandboxes::SandboxRefused::new(&sentence).into());
                 }
             }
-            // Said plainly: what the person can do from here.
             let process_key = self.state.topics[index].process_key.clone();
-            let sentence = match self.control.process_gone(&process_key) {
-                (true, true) => {
-                    "This conversation's project was removed; delete it or start a new chat"
-                }
-                _ => {
-                    "This conversation can't continue: its saved conversation is gone. Delete it or start a new chat"
-                }
-            };
+            let sentence = self.ended_sentence(&process_key);
             return Err(sandboxes::SandboxRefused::gone(sentence).into());
         };
         ensure!(

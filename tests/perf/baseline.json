@@ -19,22 +19,22 @@
       "value": 26.0
     },
     "count.idle_per_minute.all": {
-      "value": 132017.0
+      "value": 132182.0
     },
     "count.idle_per_minute.getdents": {
       "value": 882.0
     },
     "count.idle_per_minute.history_stat": {
-      "value": 24429.0
+      "value": 24432.0
     },
     "count.idle_per_minute.proc_other": {
       "value": 11604.0
     },
     "count.idle_per_minute.proc_stat": {
-      "value": 22035.0
+      "value": 22059.0
     },
     "count.idle_per_minute.stat": {
-      "value": 81408.0
+      "value": 81495.0
     },
     "count.list_agents.all": {
       "value": 931.0
@@ -55,7 +55,7 @@
       "value": 609.0
     },
     "count.list_history.all": {
-      "value": 3250.0
+      "value": 3251.0
     },
     "count.list_history.getdents": {
       "value": 5.0
@@ -67,7 +67,7 @@
       "value": 397.0
     },
     "count.list_history.proc_stat": {
-      "value": 430.0
+      "value": 431.0
     },
     "count.list_history.stat": {
       "value": 1102.0
@@ -127,292 +127,292 @@
       "value": 11.0
     },
     "cpu.idle.control_events": {
-      "value": 0.7
+      "value": 1.0
     },
     "cpu.idle.tree": {
-      "value": 3.2
+      "value": 3.8
     },
     "cpu.idle.worker": {
-      "value": 1.73
+      "value": 2.03
     },
     "cpu.running.control_events": {
-      "value": 1.57
+      "value": 1.88
     },
     "cpu.running.tree": {
-      "value": 8.6
+      "value": 9.4
     },
     "cpu.running.worker": {
-      "value": 4.95
+      "value": 5.37
     },
     "kit.1000_messages_read_from_the_value": {
-      "value": 7.308
+      "value": 7.323
     },
     "kit.1000_messages_written_out_and_read_by_jsondecoder": {
-      "value": 22.399
+      "value": 22.242
     },
     "kit.100_edits_of_11_kb_json_parse": {
-      "value": 8.418
+      "value": 8.525
     },
     "kit.100_edits_of_11_kb_jsondecoder": {
-      "value": 15.808
+      "value": 15.707
     },
     "kit.30_response_turn_as_full_edits_parse_apply": {
-      "value": 3.175
+      "value": 3.2
     },
     "kit.30_response_turn_as_progress_deltas_parse_apply": {
-      "value": 1.793
+      "value": 1.788
     },
     "kit.chatsummary_for_one_chat": {
       "value": 0.002
     },
     "kit.displaynameproblem_x10000": {
-      "value": 6.667
+      "value": 6.467
     },
     "kit.engine_launch_decode_30_000_saved": {
-      "value": 319.597
+      "value": 319.367
     },
     "kit.engine_per_edit": {
-      "value": 0.105
+      "value": 0.106
     },
     "kit.engine_per_topic_event": {
       "value": 0.023
     },
     "kit.engine_reconnect_snapshot_over_30_000_held": {
-      "value": 453.348
+      "value": 448.524
     },
     "kit.engine_reload_snapshot_of_30_000_messages_into_an_empty_state": {
-      "value": 406.96
+      "value": 409.451
     },
     "kit.engine_save_encode_30_000_held": {
-      "value": 85.635
+      "value": 85.516
     },
     "kit.engine_streaming_edit_10_responses_200_edits": {
-      "value": 10.219
+      "value": 10.376
     },
     "kit.engine_streaming_edit_1_responses_200_edits": {
-      "value": 5.305
+      "value": 5.286
     },
     "kit.engine_streaming_edit_30_responses_200_edits": {
-      "value": 21.066
+      "value": 21.262
     },
     "kit.engine_topic_event_tools_50_events": {
-      "value": 1.127
+      "value": 1.13
     },
     "kit.kit_call_foldmatches_16_b_text_x100000": {
-      "value": 41.453
+      "value": 40.459
     },
     "kit.kit_call_foldmatches_512_b_text_x100000": {
-      "value": 93.887
+      "value": 103.068
     },
     "kit.kit_call_foldmatches_5500_b_text_x10000": {
-      "value": 60.924
+      "value": 71.148
     },
     "kit.kit_call_kitversion_string_out_x100000": {
-      "value": 17.294
+      "value": 17.154
     },
     "kit.kit_call_marknotelength_16_b_string_in_u32_out_x100000": {
-      "value": 20.334
+      "value": 20.227
     },
     "kit.kit_call_marknotelength_512_b_string_in_u32_out_x100000": {
-      "value": 23.389
+      "value": 23.119
     },
     "kit.kit_call_marknotelength_5500_b_string_in_u32_out_x10000": {
-      "value": 5.49
+      "value": 5.372
     },
     "kit.kit_call_mentionmatches_2_strings_in_x100000": {
-      "value": 110.26
+      "value": 102.662
     },
     "kit.knownkeys_over_held_state": {
-      "value": 38.478
+      "value": 39.527
     },
     "kit.listing_holds_one_chat_s_tools_changed": {
       "value": 0.001
     },
     "kit.listing_state_and_compare": {
-      "value": 0.227
+      "value": 0.237
     },
     "kit.listing_tree_x3_one_home_redraw_a_new_listing": {
-      "value": 0.808
+      "value": 0.829
     },
     "kit.listing_tree_x3_one_home_redraw_the_same_listing": {
       "value": 0.001
     },
     "kit.markdown_blocks_5_5_kb_reply": {
-      "value": 0.092
+      "value": 0.091
     },
     "kit.markdown_blocks_60_message_chat": {
-      "value": 0.326
+      "value": 0.318
     },
     "kit.markdown_blocks_long_reply": {
-      "value": 0.09
+      "value": 0.091
     },
     "kit.markdown_blocks_one_line_message_x10000": {
-      "value": 25.466
+      "value": 24.686
     },
     "kit.markstroke_bounds_400_points_x1000": {
-      "value": 9.438
+      "value": 9.307
     },
     "kit.markstroke_bounds_64_points_x1000": {
-      "value": 1.69
+      "value": 1.669
     },
     "kit.markstroke_simplified_400_points_x100": {
-      "value": 6.854
+      "value": 6.793
     },
     "kit.markstroke_simplified_64_points_x100": {
-      "value": 0.412
+      "value": 0.407
     },
     "kit.mention_references_200_mentions_x1000": {
-      "value": 184.798
+      "value": 179.863
     },
     "kit.mention_typing_500_char_draft_x10000": {
-      "value": 13.406
+      "value": 12.878
     },
     "kit.mentions_200_filtered_per_keystroke_of_deploy": {
-      "value": 1.714
+      "value": 1.638
     },
     "kit.message_json_x1000": {
-      "value": 10.53
+      "value": 10.623
     },
     "kit.messages_after_caf": {
-      "value": 603.82
+      "value": 605.73
     },
     "kit.messages_after_checkout": {
-      "value": 455.06
+      "value": 457.32
     },
     "kit.messages_after_no_match": {
-      "value": 687.29
+      "value": 690.38
     },
     "kit.messages_before_caf": {
-      "value": 1241.46
+      "value": 1237.3
     },
     "kit.messages_before_checkout": {
-      "value": 1128.88
+      "value": 1130.8
     },
     "kit.messages_before_no_match": {
-      "value": 1223.78
+      "value": 1224.83
     },
     "kit.old_new_messages_one_chat_edited": {
-      "value": 0.043
+      "value": 0.044
     },
     "kit.provider_items_200_rows_grouped_per_keystroke_of_deploy": {
-      "value": 1.776
+      "value": 1.782
     },
     "kit.provider_items_200_rows_statuslabel_detailline": {
       "value": 0.158
     },
     "kit.providers_30_elements_statusline_and_buttons": {
-      "value": 0.083
+      "value": 0.087
     },
     "kit.sharedwith_150_chat_headers": {
-      "value": 0.396
+      "value": 0.377
     },
     "kit.slash_150_commands_matched_per_keystroke_of_deploy_with_highlight": {
-      "value": 1.705
+      "value": 1.668
     },
     "kit.slashcommand_typing_x10000": {
-      "value": 13.339
+      "value": 12.882
     },
     "kit.snapshot_apply_decode_messages": {
-      "value": 48.402
+      "value": 49.278
     },
     "kit.snapshot_apply_decode_topics": {
-      "value": 0.754
+      "value": 0.778
     },
     "kit.snapshot_apply_empty_state": {
-      "value": 140.901
+      "value": 141.266
     },
     "kit.snapshot_apply_message_wire": {
-      "value": 14.08
+      "value": 14.524
     },
     "kit.snapshot_apply_reconnect_over_held_state": {
-      "value": 194.766
+      "value": 195.436
     },
     "kit.snapshot_apply_upsert_into_an_empty_state": {
-      "value": 95.598
+      "value": 96.688
     },
     "kit.snapshot_json_parse": {
-      "value": 65.791
+      "value": 66.09
     },
     "kit.snapshot_jsondecoder": {
-      "value": 156.617
+      "value": 157.116
     },
     "kit.snapshot_parse_json_parse": {
-      "value": 66.665
+      "value": 66.956
     },
     "kit.state_copy_with_one_edit": {
-      "value": 0.055
+      "value": 0.061
     },
     "kit.streaming_edit_10_responses_4040_b_parse_apply_50_edits": {
-      "value": 4.84
+      "value": 4.844
     },
     "kit.streaming_edit_1_responses_711_b_parse_apply_50_edits": {
-      "value": 3.023
+      "value": 3.019
     },
     "kit.streaming_edit_30_responses_11501_b_parse_apply_50_edits": {
-      "value": 8.5
+      "value": 8.584
     },
     "kit.titles_each_keystroke_of_checkout": {
-      "value": 579.09
+      "value": 575.5
     },
     "kit.titles_one_keystroke": {
-      "value": 83.05
+      "value": 83.01
     },
     "kit.topic_event_tools_50_events": {
-      "value": 2.663
+      "value": 2.662
     },
     "kit.totalunread": {
       "value": 2.584
     },
     "kit.totalunread_nothing_read": {
-      "value": 30.562
+      "value": 30.333
     },
     "kit.tree": {
-      "value": 3.309
+      "value": 3.36
     },
     "kit.tree_tree_animation_value": {
-      "value": 3.403
+      "value": 3.42
     },
     "kit.tree_x3_one_home_redraw": {
-      "value": 9.888
+      "value": 9.966
     },
     "kit.unread_latest_for_150_rows": {
-      "value": 11.331
+      "value": 11.313
     },
     "kit.wiremessage_from_data_x1000": {
-      "value": 11.634
+      "value": 11.602
     },
     "mem.idle.worker_heap": {
-      "value": 16.6
+      "value": 16.5
     },
     "mem.running.worker_heap": {
-      "value": 16.9
+      "value": 17.2
     },
     "time.agent_info": {
       "value": 0.2
     },
     "time.app_history": {
-      "value": 10.7
+      "value": 11.3
     },
     "time.app_options": {
-      "value": 7.1
-    },
-    "time.app_projects": {
       "value": 7.0
     },
+    "time.app_projects": {
+      "value": 2.3
+    },
     "time.idle_agent_status": {
-      "value": 4.5
+      "value": 4.6
     },
     "time.list_agents": {
-      "value": 11.5
+      "value": 12.0
     },
     "time.list_history": {
-      "value": 17.5
+      "value": 18.2
     },
     "time.list_history_one_chat": {
-      "value": 22.4
+      "value": 23.3
     },
     "time.list_tmux_sessions": {
-      "value": 33.3
+      "value": 32.6
     },
     "time.overview": {
       "value": 0.4
@@ -421,19 +421,19 @@
       "value": 1.9
     },
     "time.read_agent_history": {
-      "value": 0.6
+      "value": 0.7
     },
     "time.read_agent_messages": {
-      "value": 0.2
+      "value": 0.3
     },
     "time.read_agent_progress": {
-      "value": 0.3
+      "value": 0.4
     },
     "time.teams": {
       "value": 0.0
     },
     "time.transcribe_service": {
-      "value": 59.4
+      "value": 59.5
     }
   }
 }

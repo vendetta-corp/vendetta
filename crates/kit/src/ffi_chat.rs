@@ -320,6 +320,8 @@ pub struct KitTopic {
     pub stale_build: Option<String>,
     /// "failed" while its history could not be read, "retrying" after Retry.
     pub history: Option<String>,
+    /// Why its exited conversation can't continue.
+    pub ended: Option<String>,
     pub deletes_ms: Option<i64>,
     pub sandbox: Option<String>,
     pub worker: Option<String>,
@@ -385,6 +387,7 @@ fn topic(t: &Topic) -> KitTopic {
             wire::TopicHistory::Failed => "failed".to_owned(),
             wire::TopicHistory::Retrying => "retrying".to_owned(),
         }),
+        ended: t.ended.clone(),
         deletes_ms: t.deletes_ms,
         subagents: (!t.subagents.is_empty()).then(|| json(&t.subagents)),
         sandbox: some_json(&t.sandbox),

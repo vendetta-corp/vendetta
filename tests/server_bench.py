@@ -23,7 +23,7 @@ more keep status bursts from phase-locking with the worker's scan grid.
 --prose writes transcripts of varied words, which compress as real replies do (the
 default repeats one phrase, which deflate erases). --claude-records N keeps N native
 Claude status records rewritten with only their heartbeat changing, every
---claude-beat seconds (5, as Claude's helpers do; 0.25 as they did before). --peer adds a person (tests/people.py) linked to the
+--claude-beat seconds (2, as Claude's helpers do; 0.25 as they did before). --peer adds a person (tests/people.py) linked to the
 bench's worker, so it serves a peer while the windows run. --scan-ms sets the worker's
 agent discovery cadence (VENDETTA_TEST_AGENT_SCAN_MS) to compare cadences. --strace
 THREAD counts the syscalls of the worker's threads so named over the idle window
@@ -598,7 +598,7 @@ def main():
     parser.add_argument('--prose', action='store_true', help='transcripts of varied prose, compressing as real ones do')
     parser.add_argument('--claude-records', type=int, default=0, metavar='N',
                         help='N native Claude records rewritten every --claude-beat seconds, heartbeat only')
-    parser.add_argument('--claude-beat', type=float, default=5.0, metavar='S',
+    parser.add_argument('--claude-beat', type=float, default=2.0, metavar='S',
                         help="seconds between a Claude record's heartbeat-only rewrites")
     parser.add_argument('--blobs', action='store_true',
                         help="the app plugin's memory after 50 uploads, 20 pages and 20 voice clips")

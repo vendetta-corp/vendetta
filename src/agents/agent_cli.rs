@@ -154,7 +154,7 @@ fn find(client: &Client, text: &str, limit: Option<usize>) -> Result<Value> {
     let live = serde_json::to_value(client.request(&ListAgents {})?)?;
     let history = serde_json::to_value(client.request(&ListHistory {
         limit: Some(limit.unwrap_or(2000)),
-        conversation_key: None,
+        ..ListHistory::default()
     })?)?;
     let mut seen = std::collections::HashSet::new();
     let mut found = Vec::new();
@@ -702,7 +702,7 @@ fn run(client: &Client, command: Command) -> Result<Value> {
         Command::Find { text, limit } => return find(client, &text, limit),
         Command::History { limit } => typed(ListHistory {
             limit,
-            conversation_key: None,
+            ..ListHistory::default()
         })?,
         Command::Read {
             agent,

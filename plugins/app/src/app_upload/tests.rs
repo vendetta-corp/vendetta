@@ -156,9 +156,10 @@ fn a_document_of_any_type_is_hashed_and_kept_without_a_video_check() {
 }
 
 #[test]
-fn a_device_holds_four_and_a_fifth_removes_its_least_recently_used() {
+fn a_device_holds_two_messages_and_another_removes_its_least_recently_used() {
     let (_directory, mut uploads) = uploads();
-    for id in ["a", "b", "c", "d"] {
+    let ids: Vec<String> = (0..MAX_PER_DEVICE).map(|i| format!("u{i}")).collect();
+    for id in &ids {
         uploads
             .start(
                 "dev",
@@ -167,19 +168,46 @@ fn a_device_holds_four_and_a_fifth_removes_its_least_recently_used() {
             .unwrap();
         std::thread::sleep(Duration::from_millis(2));
     }
-    // Touching "a" makes "b" the least recently used.
-    uploads.chunk("dev", 0, "a", b"x").unwrap();
+    // Touching the first makes the second the least recently used.
+    uploads.chunk("dev", 0, "u0", b"x").unwrap();
     uploads
         .start(
             "dev",
-            start("e", wire::UploadKind::Document, "text/plain", 1),
+            start("new", wire::UploadKind::Document, "text/plain", 1),
         )
         .unwrap();
-    assert!(uploads.chunk("dev", 0, "b", b"x").is_err());
-    for id in ["c", "d", "e"] {
+    assert!(uploads.chunk("dev", 0, "u1", b"x").is_err());
+    for id in ids.iter().skip(2).map(String::as_str).chain(["new"]) {
         assert!(uploads.chunk("dev", 0, id, b"x").unwrap().complete);
     }
-    assert!(uploads.checked("dev", "a").is_ok());
+    assert!(uploads.checked("dev", "u0").is_ok());
+}
+
+#[test]
+fn room_in_all_never_takes_the_message_a_device_uploads_now() {
+    let (_directory, mut uploads) = uploads();
+    let size = MAX_UPLOAD as usize;
+    let begin = |uploads: &mut Uploads, device: &str, id: &str| {
+        uploads.start(
+            device,
+            start(id, wire::UploadKind::Document, "text/plain", size),
+        )
+    };
+    for id in ["a", "b", "c", "d", "e", "f", "g"] {
+        begin(&mut uploads, "dev", id).unwrap();
+    }
+    begin(&mut uploads, "other", "x").unwrap();
+    // All idle a minute: another device's goes for room, the device's own stay.
+    for entry in uploads.entries.values_mut() {
+        entry.touched -= Duration::from_secs(120);
+    }
+    begin(&mut uploads, "dev", "h").unwrap();
+    assert!(uploads.chunk("other", 0, "x", b"x").is_err());
+    let error = begin(&mut uploads, "dev", "i").err().unwrap();
+    assert!(error.to_string().contains("try again"), "{error}");
+    for id in ["a", "b", "c", "d", "e", "f", "g", "h"] {
+        assert_eq!(uploads.chunk("dev", 1, id, b"x").unwrap().received, 0);
+    }
 }
 
 #[test]

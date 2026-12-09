@@ -7,8 +7,8 @@ import type * as Wire from "../kit/wire";
 export const MAX_UPLOAD = 256 * 1024 * 1024;
 /** A file's most bytes sent inline, in the message itself; larger ones upload. */
 export const MAX_INLINE = 20 * 1024 * 1024;
-/** Most uploads in one message: the server holds four on a device. */
-export const MAX_UPLOADS = 4;
+/** Most bytes a message's uploads carry together. */
+export const MAX_MESSAGE_UPLOADS = 1024 * 1024 * 1024;
 /** A piece's most bytes, whatever the server asks for. */
 const MAX_CHUNK = 4 * 1024 * 1024;
 

@@ -643,11 +643,26 @@ fn a_conversation_beyond_the_listed_journals_is_still_recorded() {
             .iter()
             .any(|entry| crate::agents::lifecycle::conversation(entry) == keys[0])
     );
-    let resumable = conversation_from(dir.path(), &[], &[], &keys[0], now);
+    let resumable = conversation_from(dir.path(), &[], &[], &[keys[0].as_str()], now);
     assert_eq!(resumable.len(), 1);
     assert!(resumable[0].exited);
     assert_eq!(resumable[0].session_id, "thread-0");
-    assert!(conversation_from(dir.path(), &[], &[], "unknown", now).is_empty());
+    assert!(conversation_from(dir.path(), &[], &[], &["unknown"], now).is_empty());
+    // Several in one read: each that resumes, none other.
+    let several = conversation_from(
+        dir.path(),
+        &[],
+        &[],
+        &[keys[0].as_str(), keys[1].as_str(), "unknown"],
+        now,
+    );
+    assert_eq!(
+        several
+            .iter()
+            .map(|entry| entry.session_id.as_str())
+            .collect::<std::collections::BTreeSet<_>>(),
+        ["thread-0", "thread-1"].into()
+    );
 }
 
 #[test]
@@ -689,7 +704,7 @@ fn a_conversation_older_than_the_week_stays_resumable_while_its_transcript_is_ke
     );
     assert!(load(dir.path(), now).is_empty());
     // Asked by its key, as a resume asks, it is there, exited.
-    let resumable = conversation_from(dir.path(), &[], &[], &key, now);
+    let resumable = conversation_from(dir.path(), &[], &[], &[key.as_str()], now);
     assert_eq!(resumable.len(), 1);
     assert!(resumable[0].exited);
     assert_eq!(resumable[0].session_id, old.session_id);
@@ -708,7 +723,7 @@ fn a_conversation_older_than_the_week_stays_resumable_while_its_transcript_is_ke
     assert_eq!(read_journal(&kept).unwrap().len(), 1);
     // Once its transcript is gone nothing resumes it, and its record goes.
     fs::remove_file(&transcript).unwrap();
-    assert!(conversation_from(dir.path(), &[], &[], &key, now).is_empty());
+    assert!(conversation_from(dir.path(), &[], &[], &[key.as_str()], now).is_empty());
     assert!(!kept.exists());
     // Inside the week a record resumes without a transcript check, as the
     // history lists it.
@@ -722,7 +737,7 @@ fn a_conversation_older_than_the_week_stays_resumable_while_its_transcript_is_ke
     let journal = dir.path().join("hook-codex-4294967295-98.json");
     fs::write(&journal, serde_json::to_vec(&vec![&recent]).unwrap()).unwrap();
     let key = crate::agents::lifecycle::conversation(&recent);
-    let listed = conversation_from(dir.path(), &[], &[], &key, now);
+    let listed = conversation_from(dir.path(), &[], &[], &[key.as_str()], now);
     assert_eq!(listed.len(), 1);
     assert!(listed[0].exited);
 }

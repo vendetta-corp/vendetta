@@ -1461,6 +1461,12 @@ export interface Topic {
 	 */
 	history?: TopicHistory;
 	/**
+	 * Its agent exited and its conversation can't continue (its saved
+	 * conversation or project is gone): why, as a sentence. Clients show it
+	 * with Delete in place of the composer; live state, never history.
+	 */
+	ended?: string;
+	/**
 	 * When auto-delete will remove this stopped conversation; absent while
 	 * it is live, kept, otherwise exempt, or auto-delete is off.
 	 */

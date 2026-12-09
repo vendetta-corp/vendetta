@@ -124,7 +124,7 @@ Events (`type`):
   the last.
 - `projects` `{}`: a project record changed (its name, colour, default place, or checkouts):
   read `agents projects` again.
-- `topic` `{topic:{id,title,state,group,master,manager,managers?,read,created_ms,avatar?,tools?,pins?,muted,kept,ephemeral,reload_pending,stale_ms?,stopping_ms?,stale_build?,history?,deletes_ms?,sandbox?,worker?,checkout?,start?,conversation?,fleet_key?}}`:
+- `topic` `{topic:{id,title,state,group,master,manager,managers?,read,created_ms,avatar?,tools?,pins?,muted,kept,ephemeral,reload_pending,stale_ms?,stopping_ms?,stale_build?,history?,ended?,deletes_ms?,sandbox?,worker?,checkout?,start?,conversation?,fleet_key?}}`:
   created, renamed, given a picture, muted, unmuted, kept, or no longer kept. `checkout`
   `{place, path, name, branch?, cwd?}` is the checkout or worktree its agent works in, `name` its folder's, `branch` the branch it has out (a detached one's short commit), `cwd` the agent's own folder with the home folder written `~`:
   apps group a project's chats by it (`place` and `path`), absent in Chats and for another
@@ -207,6 +207,10 @@ Events (`type`):
   `history`, live state, is `failed` while the chat's history could not be read from its
   transcript, and `retrying` once the owner pressed Retry, until it is read (absent) or
   fails again: see [Synchronization](#synchronization).
+  `ended`, live state, only on an `exited` chat, is why its conversation can't continue
+  (its saved conversation or its project is gone), the sentence a `send` to it would be
+  refused with: clients show it with Delete in place of the composer. The server reads
+  this again every ten minutes.
   `declared` `{folder,id,paused,idle_stopped,failed?}`, only for an agent a project's
   [`vendetta.toml`](/running/project-file/) declares: it always runs, a stop pauses it,
   `idle_stopped` says its file let it stop while idle and a message starts it, and
@@ -635,8 +639,9 @@ convert anything else before uploading it, or send it as a document.
 
 A `send` naming an upload that is not `complete`, or of another `kind`, fails. A
 complete upload stays until cancelled, so a failed send is sent again without uploading
-again. Uploads are held per device, privately, at most 4 on a device (starting a fifth
-removes its least recently used) and 1 GiB in all; one untouched for 24 hours is
+again. Uploads are held per device, privately, at most 20 on a device, two messages'
+worth (starting another removes its least recently used), and 2 GiB in all, a device's
+newest nine never removed for room; one untouched for 24 hours is
 removed, and none survive a plugin restart. A connection that drops mid-upload resumes
 with `upload_start`. A send's uploads are at most 1 GiB together.
 

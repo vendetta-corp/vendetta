@@ -372,3 +372,8 @@
   align-items: center;
   gap: 6px;
 }
+
+/* An exited chat that can't continue: why, then Delete. */
+.ended-line > span {
+  flex: 1;
+}

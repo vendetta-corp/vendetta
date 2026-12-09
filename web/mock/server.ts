@@ -482,6 +482,15 @@ Bun.serve({
       emit({ type: "message", message });
       return new Response(message.id);
     }
+    if (url.pathname === "/ended") {
+      // An exited chat's conversation can't continue (with `off`, it can again).
+      const topic = url.searchParams.get("topic") ?? "";
+      if (!topics[topic]) return new Response("no such topic", { status: 404 });
+      if (url.searchParams.has("off")) delete topics[topic].ended;
+      else topics[topic].ended = "This conversation can't continue: its saved conversation is gone. Delete it or start a new chat";
+      emit({ type: "topic", topic: topics[topic] });
+      return new Response("set");
+    }
     if (url.pathname === "/reload-pending") {
       // A chat's session waits to reload for new tools, or (with `off`) has reloaded.
       const topic = url.searchParams.get("topic") ?? "";
