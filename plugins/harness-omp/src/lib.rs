@@ -65,6 +65,7 @@ impl Plugin for Omp {
                 QuestionNotes,
                 ChangesModelLive,
                 SessionProfiles,
+                UsageLimits,
                 Sandboxes,
                 NamesAtLaunch,
                 Completes,
