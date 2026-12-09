@@ -39,6 +39,7 @@ The site's build downloads its videos from R2 first. `tests/map.toml` selects th
 
 ## Deploy
 
-By hand with wrangler: `README.md`, "Deploying". Try a change on a preview first:
-`--branch NAME` instead of `--branch main` gives `NAME.vendetta-site.pages.dev`. Production
-deploys are the owner's call.
+GitHub CI deploys both sites to production on every push to main that changes them
+(`.github/workflows/website.yml`, job `deploy`); merging to main is publishing. By hand with
+wrangler: `README.md`, "Deploying". Try a change on a preview first: `--branch NAME` instead of
+`--branch main` gives `NAME.vendetta-site.pages.dev`.
