@@ -19,10 +19,11 @@ messaging is explicitly configured.
 
 ## Read before you change an area
 
-Each area's file holds its rules, file notes, and tests: read it before editing there.
+Each area's file holds its rules, file notes, and tests.
 
 | Touching | Read first |
 |---|---|
+| timers, loops, `/proc` scans, caches, UI redraws | `PERFORMANCE.md` |
 | `crates/chat-router`: routing, checkpoints, the `Transport` trait | `crates/chat-router/AGENTS.md` |
 | `plugins/telegram` | `plugins/telegram/AGENTS.md` and `crates/chat-router/AGENTS.md` |
 | `plugins/discord` | `plugins/discord/AGENTS.md` and `crates/chat-router/AGENTS.md` |

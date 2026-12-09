@@ -284,6 +284,43 @@ Vendetta's own plugins follow these.
   them out of logs and files unless that is the plugin's job, as the example does by
   writing only who and what.
 
+## Performance
+
+A plugin runs for as long as the worker does, beside agents on a host with many processes,
+and the phones its pages reach are on battery. Work done on a short timer runs tens of
+thousands of times a day.
+
+- **React to events, don't poll.** Subscribe to the worker's topics (`agents`,
+  `transcripts`, `history`, `ui_calls`, and the rest in [the protocol](protocol.md)) and act
+  on their events. A timer only backs them up:
+  seconds or minutes apart, and a quiet tick does a cheap check. Never list agents, read
+  history, or publish a page every few hundred milliseconds.
+- **Read the shared scan.** On a subscribed connection, listings (`list_agents`,
+  `list_history`, `overview`, `idle_agent_status`, `read_agent_*`) read the worker's newest
+  scan while it is current, instead of walking every process again; a supervised plugin's
+  `list_history` and `idle_agent_status` do so on any of its connections. Read once after an
+  event and share the result within your plugin.
+- **Ask once per change.** One listing gives every agent: don't call a per-agent method for
+  each agent on each tick. Keep what you read until the next event says it changed.
+- **Publish pages when they change.** `ui_set_page` sends the whole page, and the worker
+  sends the apps only the nodes that changed, so republishing an equal page still costs a
+  parse and a compare. Keep node keys stable, round figures that flicker (the Resources
+  page moves its badge in 5-point steps, at most once a minute), and build a page nobody
+  has open on request (`on_demand`, then `ui_wanted`).
+- **Write files only when their content changed.** A state file rewritten on every poll
+  wakes whoever watches its folder.
+- **Keep every loop bounded.** Give each blocking call a timeout (`Client::call_timeout`),
+  beat a `Heartbeat` once per iteration, and let the plugin exit when one stays quiet past
+  its limit (status 102): the worker restarts it after 1 s, doubling to 60.
+- **Keep JSON you pass along as text.** A parsed `serde_json::Value` costs hundreds of
+  bytes per object; Vendetta's page store dropped from 6.66 MB to 0.74 MB by keeping pages
+  as text.
+
+`tests/server_bench.py` reports each process in the worker's tree, plugins included: CPU
+idle and with agents running, memory, and the programs it launches; the nightly perf check
+runs it against Vendetta's own plugins. [PERFORMANCE.md](../PERFORMANCE.md) has
+the measured rules behind these.
+
 ## Writing one in Rust
 
 `vendetta-protocol` has the client and the wire types, and `vendetta-ui-common` adds
