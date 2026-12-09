@@ -225,6 +225,9 @@ stays in Vendetta, not the file. To change one, edit the file.
 - `agent = "ID"` prompts that declared agent while it runs, and starts one stopped
   while idle first; a run while it is paused, failed, or starting fails and is not
   retried.
+- `quiet = true`, with `agent`: the turn a run starts alerts nobody unless the agent
+  flags its reply (`vendetta agent notify`), as a team update's turn; for a schedule a
+  webhook runs often, such as a manager routing pull request events.
 - Otherwise `provider`, `cwd`, and `new = true` (default) or `reuse = true`, as
   `vendetta schedule add` takes them.
 
