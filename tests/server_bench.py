@@ -28,10 +28,10 @@ bench's worker, so it serves a peer while the windows run. --scan-ms sets the wo
 agent discovery cadence (VENDETTA_TEST_AGENT_SCAN_MS) to compare cadences. --strace
 THREAD counts the syscalls of the worker's threads so named over the idle window
 (with sudo -n); strace slows what it traces, so that run's CPU is not comparable.
---counts counts, with sudo -n strace on every worker thread, the opens of /proc/PID/stat,
-stats (of history files apart), directory reads and all counted calls: per idle minute, and
-per call of list_agents, list_history, read_agent_messages, read_agent_progress,
-idle_agent_status and overview, above the idle rate. They vary far less between machines
+--counts counts, with sudo -n strace, the worker's opens of /proc/PID/stat, stats (of
+history files apart), directory reads and all counted calls: per idle minute, and for the
+median request of list_agents, list_history, read_agent_messages, read_agent_progress,
+idle_agent_status and overview, on the thread that serves it. They vary far less between machines
 than times do: tests/perf/nightly.py holds them to baselines.
 --perf THREAD samples where those threads spend their time while agents run; give it
 the itest build (target/itest), which keeps symbols (with sudo -n, as --strace).
@@ -346,35 +346,73 @@ def extra_config(root):
 COUNTED = ('openat', 'statx', 'newfstatat', 'getdents64', 'readlink')
 
 
-def traced(worker, action, thread=None, method=None):
-    """The worker's counted syscalls, every thread's or `thread`'s alone, while
-    `action` runs, as ({kind: count}, seconds); with `method`, only those of the
-    threads that received a request for it. Lines are kept by their own time,
-    so attaching and detaching are not counted."""
+def traced(worker, action, method, thread=None):
+    """The worker's counted syscalls for each request for `method` while
+    `action` runs, every thread's or `thread`'s alone: a list of {kind: count},
+    one per request, counted from its arrival to the next on its thread."""
     out = Path(tempfile.mkdtemp(prefix='vt-c-')) / 'trace'
     target = ['-p', str(thread)] if thread else ['-f', '-p', str(worker.pid)]
-    calls = COUNTED + (('recvfrom', 'read') if method else ())
-    tracer = subprocess.Popen(['sudo', '-n', 'strace', '-qq', '-ttt', '-s', '120', '-e', 'trace=' + ','.join(calls),
-                               '-o', str(out), *target],
+    tracer = subprocess.Popen(['sudo', '-n', 'strace', '-qq', '-ttt', '-s', '120',
+                               '-e', 'trace=' + ','.join(COUNTED + ('recvfrom', 'read')), '-o', str(out), *target],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    wait_for(lambda: out.exists() or tracer.poll() is not None, 'strace attached', timeout=30)
+    assert tracer.poll() is None, tracer.communicate()[1]
+    time.sleep(1.5)
+    action()
+    subprocess.run(['sudo', '-n', 'kill', '-INT', str(tracer.pid)], capture_output=True)
+    tracer.communicate(timeout=60)
+    asked = re.compile(r'method\\*"\s*:\s*\\*"' + method + r'\\*"')
+    requests, current = [], {}
+    for line in out.read_text(errors='replace').splitlines():
+        if not thread:
+            tid, _, line = line.partition(' ')
+        else:
+            tid = thread
+        # A request's read, whole or resumed after another thread's line.
+        if asked.search(line) and re.search(r'\b(recvfrom|read)\b', line):
+            current[tid] = collections.Counter()
+            requests.append(current[tid])
+            continue
+        match = re.match(r'\s*[\d.]+ (\w+)\((?:AT_FDCWD, |-?\d+, )?(?:"([^"]*)")?', line)
+        if not match:
+            continue
+        call, path = match.group(1), match.group(2) or ''
+        counts = current.get(tid)
+        if counts is None or call not in COUNTED:
+            continue
+        counts['all'] += 1
+        if call == 'openat' and re.fullmatch(r'/proc/\d+/stat', path):
+            counts['proc_stat'] += 1
+        elif path.startswith('/proc/'):
+            counts['proc_other'] += 1
+        if call in ('statx', 'newfstatat'):
+            counts['stat'] += 1
+            if '/history/' in path or path.endswith('.jsonl'):
+                counts['history_stat'] += 1
+        if call == 'getdents64':
+            counts['getdents'] += 1
+    assert requests, f'no request for {method} seen'
+    return requests
+
+
+def idle_counts(worker, seconds=20):
+    """The worker's counted syscalls, every thread, over `seconds` idle."""
+    out = Path(tempfile.mkdtemp(prefix='vt-c-')) / 'trace'
+    tracer = subprocess.Popen(['sudo', '-n', 'strace', '-qq', '-f', '-ttt', '-e', 'trace=' + ','.join(COUNTED),
+                               '-o', str(out), '-p', str(worker.pid)],
                               stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
     wait_for(lambda: out.exists() or tracer.poll() is not None, 'strace attached', timeout=30)
     assert tracer.poll() is None, tracer.communicate()[1]
     time.sleep(1.5)
     started = time.time()
-    action()
+    time.sleep(seconds)
     ended = time.time()
     subprocess.run(['sudo', '-n', 'kill', '-INT', str(tracer.pid)], capture_output=True)
     tracer.communicate(timeout=60)
-    lines = out.read_text(errors='replace').splitlines()
-    if method:
-        asked = re.compile(r'method\\*"\s*:\s*\\*"' + method + r'\\*"')
-        tids = {line.split()[0] for line in lines if asked.search(line)}
-        assert tids, f'no thread received {method}'
-        lines = [line for line in lines if line.split()[0] in tids]
     counts = collections.Counter()
-    for line in lines:
-        match = re.match(r'(?:\d+\s+)?([\d.]+) (\w+)\((?:AT_FDCWD, |-?\d+, )?(?:"([^"]*)")?', line)
-        if not match or not started <= float(match.group(1)) <= ended or match.group(2) not in COUNTED:
+    for line in out.read_text(errors='replace').splitlines():
+        match = re.match(r'\d+\s+([\d.]+) (\w+)\((?:AT_FDCWD, |-?\d+, )?(?:"([^"]*)")?', line)
+        if not match or not started <= float(match.group(1)) <= ended:
             continue
         call, path = match.group(2), match.group(3) or ''
         counts['all'] += 1
@@ -408,7 +446,7 @@ def serving_thread(worker, connect):
 def count_calls(env, control, root, worker, extra):
     """--counts: what the worker reads while idle, per minute, and per call of
     its hot reads above that, printed as `counts ...: kind=value` lines."""
-    idle, seconds = traced(worker, lambda: time.sleep(20))
+    idle, seconds = idle_counts(worker)
     print('counts idle per minute: ' + '  '.join(f'{kind}={60 * idle.get(kind, 0) / seconds:.0f}' for kind in KINDS))
     # Control calls on a connection of their own, traced on the thread that serves it alone;
     # its handles are its own.
@@ -419,11 +457,14 @@ def count_calls(env, control, root, worker, extra):
     n = 10
     for method, params in calls + ([('overview', None)] if extra else []):
         if method == 'overview':
-            # The caller plugin's connection: the threads that received it.
-            counts, _ = traced(worker, lambda: plugin_timed(root, 'overview', n=n), method='overview')
+            # The caller plugin's connection: whichever thread received each request.
+            requests = traced(worker, lambda: plugin_timed(root, 'overview', n=n), method)
         else:
-            counts, _ = traced(worker, lambda: [counted.call(method, params) for _ in range(n)], thread)
-        print(f'counts per call {method}: ' + '  '.join(f'{kind}={counts.get(kind, 0) / n:.0f}' for kind in KINDS))
+            requests = traced(worker, lambda: [counted.call(method, params) for _ in range(n)], method, thread)
+        # The median request: a listing kept for a moment makes most calls cheap and some
+        # dear, and a lost reuse moves the median.
+        print(f'counts per call {method}: ' + '  '.join(
+            f'{kind}={statistics.median(r.get(kind, 0) for r in requests):.0f}' for kind in KINDS))
 
 
 KINDS = ('all', 'proc_stat', 'proc_other', 'stat', 'history_stat', 'getdents')
