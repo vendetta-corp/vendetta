@@ -696,7 +696,7 @@ fn serve_coordinator_secrets(
                         crate::secrets::worker(),
                         &method,
                         params,
-                        who,
+                        Ok(who),
                         stop,
                     )
                 })
