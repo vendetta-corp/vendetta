@@ -323,6 +323,11 @@ enum Action {
         #[command(subcommand)]
         command: workflows::cli::Command,
     },
+    /// What agents may do in your place ([owner] agents_may), and your confirm of it.
+    Owner {
+        #[command(subcommand)]
+        command: control::delegated_cli::Command,
+    },
     /// A command a plugin registers, such as `tui`.
     #[command(external_subcommand)]
     Plugin(Vec<String>),
@@ -498,6 +503,9 @@ fn main() -> Result<()> {
     }
     if let Some(Action::Workflow { command }) = cli.command {
         return workflows::cli::run(command, cli.config);
+    }
+    if let Some(Action::Owner { command }) = cli.command {
+        return control::delegated_cli::run(command);
     }
     if matches!(cli.command, Some(Action::SandboxReport)) {
         return people::sandboxes::report::run();

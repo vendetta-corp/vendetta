@@ -999,6 +999,47 @@ impl Control {
         self.require_owner(name)
     }
 
+    /// The owner deciding, as [`Self::require_owner_decision`], or an agent
+    /// of this worker's calling `name` in their place, as `[owner]
+    /// agents_may` lets it once confirmed: told in the log and its chat.
+    pub(crate) fn require_owner_or_delegated(&mut self, name: &str) -> Result<()> {
+        let refused = match self.require_owner_decision(name) {
+            Ok(()) => return Ok(()),
+            Err(refused) => refused,
+        };
+        if self.delegated(name) {
+            return Ok(());
+        }
+        Err(refused)
+    }
+
+    /// Whether the caller is an agent the owner lets call `name` in their
+    /// place; when it is, the call is logged and noted in its chat.
+    pub(crate) fn delegated(&mut self, name: &str) -> bool {
+        if self.supervised_caller() || !super::delegated::allows(name) {
+            return false;
+        }
+        let Some(agent) = self.calling_agent() else {
+            return false;
+        };
+        let key = agent["conversation_key"].as_str().unwrap_or_default();
+        if key.is_empty() {
+            return false;
+        }
+        let title = agent["title"]
+            .as_str()
+            .filter(|t| !t.is_empty())
+            .unwrap_or("an agent");
+        eprintln!(
+            "Owner: {title} ({key}) called {name} in the owner's place, as [owner] agents_may lets it"
+        );
+        crate::agents::annotations::worker_note(
+            key,
+            &format!("Called {name} in your place, as [owner] agents_may lets agents"),
+        );
+        true
+    }
+
     pub(crate) fn require_not_agent(&self, name: &str) -> Result<()> {
         self.not_agent_check()
             .map_err(|why| anyhow::anyhow!("{name} is not for agents: {why}"))
