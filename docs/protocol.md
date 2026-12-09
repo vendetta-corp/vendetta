@@ -418,7 +418,12 @@ id no harness has as the id itself with their generic agent icon.
   `{argv, env}` of its own launcher; `program`, the worker's `[harnesses.ID] command`
   resolved, is what the launcher runs in place of the harness's name), `defers_baseline`, `reads_since_start` (`read_agent_messages` `since_start` reads from the agent's process start), `rewrites_transcripts`, `conversation_titles`, `index_titles`,
   `titles_pane`, `transcript_cwd`, `repeats_finals`, `idle_bookkeeping`, `transcript_status`
-  (its agents' status is the transcript each holds open), `system_instructions` (its extension
+  (its agents' status is the transcript each holds open), `screen_prompts` (its permission
+  prompts and interrupts show only on its screen: a running agent quiet for a second has its tmux
+  pane read, at most once a second, and reads as input while a numbered picker shows, or idle, with
+  the harness's reason, while the harness reads its prompt waiting with nothing running),
+  `idle_until_recorded` (its first status record comes with its first prompt: until one, its
+  process reads idle, "Ready for a prompt"), `system_instructions` (its extension
   or Mod adds the owner's workflows to each root session's system prompt; otherwise the worker
   sends them ahead of a first prompt or brief).
 - `efforts`: what a launch's `effort` takes, lowest first; empty for none.
@@ -434,7 +439,7 @@ the plugin's harness socket as the plugin's own process. The declaration is what
 plugin says of itself: `id`, `name`, `icon` (with its `logo` SVGs), `capabilities`,
 `detect` (the executable `names`, runtime `scripts`, and `python_modules` that are its
 agents, and its `services`), `efforts`, `profile_tools`, `refusals`, `status_source`,
-`open_transcript_prefix` (how its live transcript is named among an agent's open files),
+`open_transcript_prefix` (how its live transcript is named among an agent's open files: the start of its name, or `FOLDER/START` for one in a folder named `FOLDER`; the harness maps that file to the transcript it stands for),
 and `pane_title` (`steps` that take off what it adds to its pane's title: a `prefix`, a
 `leading` glyph, a `spinner`; `generic` titles the conversation's own replaces). Refused, with the
 reason, when the caller is not a supervised harness plugin, the declaration is over

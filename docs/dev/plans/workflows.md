@@ -16,7 +16,7 @@ merges: core, delivery per harness, the apps, migration. Built so far: see
 
 | What | Where | Reaches |
 |---|---|---|
-| The `vendetta` skill line | the Mod's `prompt.compose` section `vendetta:owner` (`plugins/harness-claude/integrations/hooks/register.js`); omp's `before_agent_start` (`plugins/harness-omp/integrations/omp.ts`) | Claude and omp root sessions, each turn's system prompt; never a teammate, task agent, or `--bare` session. OpenCode, Codex, and Gemini get nothing |
+| The `vendetta` skill line | the Mod's `prompt.compose` section `vendetta:owner` (`plugins/harness-claude/integrations/hooks/register.js`); omp's `before_agent_start` (`plugins/harness-omp/integrations/omp.ts`) | Claude and omp root sessions, each turn's system prompt; never a teammate, task agent, or `--bare` session. OpenCode, Codex, and Antigravity get nothing |
 | The Master's prompt | `~/.config/vendetta/master-prompt.md`, through its launcher's `--append-system-prompt-file` (Claude) or `--append-system-prompt` (omp), rebuilt at every start | the Master |
 | The manager prompt | `src/agents/teams.rs` `instructions()`: `~/.config/vendetta/manager-prompt.md`, else the shipped `integrations/manager-prompt.md`; `brief()` adds the project, team, relay, reporting, and request, sent once as the first prompt | managers, once; compaction can drop it |
 | Team defaults | `[harnesses.PROVIDER] team = {model, effort}`; a team's `choices` set at creation or later; `harnesses::team_choice`: the create's, else the manager's team's, else the config's | agents a manager creates |
@@ -183,7 +183,7 @@ Each harness declares how it takes them (`Declaration.instructions`):
 |---|---|---|
 | `system` | Claude: the Mod adds section `vendetta:workflows` in `prompt.compose`, beside `vendetta:owner`, text from its helper. omp: `before_agent_start`. OpenCode: its plugin's system hook, if its API has one (verify in phase 2) | every turn; a change or a role change takes effect next turn. Manual sessions too: they are listed agents with roles |
 | `launch` | Codex: an instructions option at launch and resume (which option, and whether it takes a file, verified in phase 2) | at start and every resume |
-| `first_prompt` | Gemini, and any harness that declares neither | Vendetta launches only: a preamble before the first prompt or brief (decision 8) |
+| `first_prompt` | Antigravity, and any harness that declares neither | Vendetta launches only: a preamble before the first prompt or brief (decision 8) |
 
 Prompt rule: workflow text is owner configuration, as `master-prompt.md` is, not a prompt
 or message. The composed text lives in the worker's and the extension's memory; state
@@ -248,7 +248,7 @@ Greenfield: no shims.
 | 5 | Scope at install | a. asked at install (All projects / pick / not yet) b. off until enabled c. global at once | a |
 | 6 | Workflows in `vendetta.toml` | a. yes, trust-gated b. owner's config only | a: portable with the repository |
 | 7 | Editing in the apps | a. multi-line ask field in the kit (web, iOS, chooser) b. "ask an agent to edit" only | a; reusable by other pages |
-| 8 | Harnesses with no system channel (Gemini) | a. preamble in Vendetta launches b. none | a |
+| 8 | Harnesses with no system channel (Antigravity) | a. preamble in Vendetta launches b. none | a |
 | 9 | Workflows that bundle skills | a. later, through the tools plugin's shared plugin folder b. now | a |
 | 10 | Sandbox agents | a. host's workflows apply b. sandboxes apply none | a |
 | 11 | Index | a. `plugins.json` gains `workflows` b. its own index | a |
@@ -283,7 +283,7 @@ and the general manager merging. The format expresses it so:
    `workflows/default/`; `agent_instructions`; `config check` for the tables.
 2. Stacking and settings resolution into `team_choice`, create's default harness,
    `max_members`, `remind_after`; manager prompt moved; `[harnesses.P] team` removed.
-3. Channels: Mod and omp `system`; Codex `launch`; OpenCode `system` or `launch`; Gemini
+3. Channels: Mod and omp `system`; Codex `launch`; OpenCode `system` or `launch`; Antigravity
    `first_prompt`; change events.
 4. Project files' `workflows` with trust; sandboxes over the link.
 5. Settings → Workflows page; the multi-line field in the kit and three renderers.

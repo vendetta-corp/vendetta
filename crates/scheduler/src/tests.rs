@@ -2287,11 +2287,11 @@ fn a_kept_new_agent_schedule_loads_without_its_harness_and_a_change_needs_one() 
     let (_root, paths) = setup();
     let mut state = paths.state().unwrap();
     // A plugin's harness, not declared here: its plugin is off or not yet up.
-    state.records[0].schedule.provider = "gemini".into();
+    state.records[0].schedule.provider = "agy".into();
     state.records[0].schedule.session_id = None;
     paths.save("state.json", &state).unwrap();
     let kept = paths.state().unwrap().records[0].schedule.clone();
-    assert_eq!(kept.provider, "gemini");
+    assert_eq!(kept.provider, "agy");
     let socket = paths.dir.join("absent.sock");
     let error = request_at(&Fake, &paths, &socket, update_command(&kept), None).unwrap_err();
     assert!(

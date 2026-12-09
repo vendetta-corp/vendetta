@@ -34,7 +34,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PATH = 'PATH=$HOME/.local/bin:$HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin'
 # ssh -t passes on this terminal's TERM: the VM's is a plain one, so Kitty is never found.
 TERMINAL = 'export TERM=xterm-256color'
-CORE = ['vendetta', 'vendetta-harness-codex', 'vendetta-harness-claude', 'vendetta-harness-gemini',
+CORE = ['vendetta', 'vendetta-harness-codex', 'vendetta-harness-claude', 'vendetta-harness-agy',
         'vendetta-harness-opencode', 'vendetta-harness-omp', 'vendetta-desktop-alerts', 'vendetta-scopes',
         'vendetta-diff', 'vendetta-apps', 'vendetta-resources', 'vendetta-master-autostart']
 DEFAULTS = ['vendetta-app', 'vendetta-telegram', 'vendetta-tui', 'vendetta-dashboard', 'vendetta-speech',

@@ -112,7 +112,7 @@ const shots: Record<string, Partial<Record<string, string>>> = {
   "Stale status": { web: "stale-focus" },
   "Collapse in-between responses": { web: "collapse-focus", tui: "tui-chat-turn" },
   "Auto-delete stopped conversations": { web: "auto-delete-focus" },
-  "Claude Code, Codex, omp, OpenCode, Gemini CLI": { web: "providers-focus" },
+  "Claude Code, Codex, omp, OpenCode, Antigravity CLI": { web: "providers-focus" },
   "Manager relays for muted members": { web: "manager-relay-focus" },
   "Pin chats": { web: "pin-chat-focus" },
   "Mark chats read": { web: "pin-chat-focus" },
@@ -153,7 +153,7 @@ const shots: Record<string, Partial<Record<string, string>>> = {
 /** Groups, most used first; within each, the capabilities named here lead, in this order. */
 export const priority: [string, string[]][] = [
   ["Questions and chat", ["Answer an agent's question", "Approve or deny a permission request", "Send a prompt", "Give a custom answer", "Answer approvals by voice", "Queue messages for after the turn", "Interrupt a turn", "Answer Claude's own terminal prompts", "Multi-step questions", "Reply with a quote", "Slash commands", "Mention agents, tasks, and attachments", "Find words in a chat"]],
-  ["Agents and what they do", ["See every agent by project", "Claude Code, Codex, omp, OpenCode, Gemini CLI", "Find agents that need you", "Overview dashboard", "Working line", "Replies as they stream", "See the agent's terminal", "Progress plan (todos)", "Subagents", "Usage and context", "Search agents and chats", "Tool calls", "Thinking"]],
+  ["Agents and what they do", ["See every agent by project", "Claude Code, Codex, omp, OpenCode, Antigravity CLI", "Find agents that need you", "Overview dashboard", "Working line", "Replies as they stream", "See the agent's terminal", "Progress plan (todos)", "Subagents", "Usage and context", "Search agents and chats", "Tool calls", "Thinking"]],
   ["Running agents and teams", ["Start a new agent", "Talk to the Master", "Start a manager", "See teams under their manager", "Resume an exited conversation", "Stop an agent", "Pick where it runs", "Switch model and effort of a running agent", "Manager relays for muted members", "Command mode"]],
   ["Pages and apps", ["Interactive pages in a chat", "Browse the marketplace", "Make your own app", "Give an app to an agent", "Pin pages", "Home Screen pins", "App sources and review"]],
   ["Code changes and issues", ["Read a diff", "Comment on code", "List an agent's changes", "Issues and pull requests", "Start an agent on an issue", "Comments follow the code"]],
@@ -176,7 +176,7 @@ export const main: [string, string, [string, string, string?][]][] = [
     ["Alerts", "ios", "Also to Telegram, Discord, ntfy, or desktop notifications"],
   ]],
   ["Every agent at a glance", "All your agents by project, and what each one is doing now.", [
-    ["See every agent by project", "tui", "Claude Code, Codex, omp, OpenCode, and Gemini CLI, each through its own plugin"],
+    ["See every agent by project", "tui", "Claude Code, Codex, omp, OpenCode, and Antigravity CLI, each through its own plugin"],
     ["Find agents that need you", "web"], ["Working line", "ios"],
     ["See the agent's terminal", "web", "Agents run in tmux or Kitty"],
   ]],

@@ -22,7 +22,7 @@ fn a_blocked_tick_names_its_sources_and_their_first_errors() {
 #[test]
 fn one_conversation_that_cannot_reconcile_is_troubled_until_it_can_and_messaging_stays_available() {
     let (_directory, harness, mut router) = fixture("running");
-    harness.lock().agents[0]["provider"] = json!("gemini");
+    harness.lock().agents[0]["provider"] = json!("agy");
     router.tick().unwrap();
     // Its snapshot changes while it is read: that chat cannot reconcile this tick.
     harness.lock().agents[0]["state"] = json!("idle");
