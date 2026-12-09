@@ -56,6 +56,10 @@ const NOT_IMAGE: &[&str] = &[
     "container",
     "USER",
     "LOGNAME",
+    // The agent's ids, build arguments a build may pass on to RUN; bash, Fedora's
+    // sh, holds UID read-only, so a login shell or tmux evaluating it fails.
+    "UID",
+    "GID",
 ];
 
 fn write(path: &str, contents: &str, mode: u32) -> Result<()> {
