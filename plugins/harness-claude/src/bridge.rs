@@ -29,6 +29,9 @@ use vendetta_protocol::plan::TodoSnapshot;
 use vendetta_protocol::{Answer, Question};
 
 const FRESH: Duration = Duration::from_secs(5);
+/// How often a record whose state stands is written again for its heartbeat:
+/// the Mod polls every 250 ms, and each write wakes the worker.
+const BEAT: Duration = FRESH;
 /// How often a helper removes records its root's gone helpers left.
 const PRUNE_EVERY: Duration = Duration::from_secs(60);
 const COMMAND_TIME: Duration = Duration::from_secs(2);
@@ -387,6 +390,9 @@ struct Host {
     settled: Option<(String, String, Settlement)>,
     hook: PathBuf,
     hook_inode: Option<(u64, u64)>,
+    /// The record last written, its heartbeat left out, and when: a poll that
+    /// changes only the heartbeat writes it again after [`BEAT`].
+    written: Option<(Vec<u8>, Instant)>,
     /// The persisted observation and when it last changed.
     observed: Option<Observed>,
     /// The session's slash commands, as the Mod last sent them.
@@ -1234,6 +1240,19 @@ impl Host {
                     && meta.ino() == ino => {}
             _ => bail!("Native marker ownership changed"),
         }
+        let quiet = {
+            let mut value = serde_json::to_value(&record)?;
+            value["heartbeat_ms"] = json!(0);
+            serde_json::to_vec(&value)?
+        };
+        if !replaced
+            && self
+                .written
+                .as_ref()
+                .is_some_and(|(was, at)| *was == quiet && at.elapsed() < BEAT)
+        {
+            return Ok(());
+        }
         // This process's and this write's own: a temporary a crash left
         // behind never blocks the marker.
         static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -1251,6 +1270,7 @@ impl Host {
         let meta = file.metadata()?;
         fs::rename(temporary, &self.hook)?;
         self.hook_inode = Some((meta.dev(), meta.ino()));
+        self.written = Some((quiet, Instant::now()));
         if state != State::Unknown || self.observed.is_none() {
             self.observed = Some(Observed {
                 state,
@@ -1873,6 +1893,7 @@ pub(crate) fn run() -> Result<()> {
             std::process::id()
         )),
         hook_inode: None,
+        written: None,
         observed: None,
         commands: None,
         deliveries: VecDeque::new(),

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { historyMoved } from "./support";
+import { type HistoryEntry, historyMoved, historySections, shownEntry, unmutedFirst } from "./support";
 import type * as Wire from "./wire";
 import { engineTopic } from "../test/topic";
 
@@ -20,5 +20,25 @@ describe("when a held history is read again", () => {
     expect(historyMoved(before, before)).toBe(false);
     expect(historyMoved(before, { ...before })).toBe(false);
     expect(historyMoved(before, { ...before, t2: topic("t2", "idle", { title: "Renamed" }) })).toBe(false);
+  });
+});
+
+describe("History's sections", () => {
+  const entry = (id: string, exited: boolean, muted: boolean, topic?: string): HistoryEntry => ({ id, title: id, provider: "claude", project: "p", state: exited ? "exited" : "idle", exited, updatedMs: 0, conversationKey: `k-${id}`, muted, kept: false, ephemeral: false, ...(topic ? { topic } : {}) });
+
+  test("the unmuted on top, live then exited, the muted below, each in the order given", () => {
+    const entries = [entry("a", false, true), entry("b", false, false), entry("c", true, true), entry("d", true, false), entry("e", false, false)];
+    const { live, exited, muted } = historySections(entries);
+    expect(live.map((e) => e.id)).toEqual(["b", "e"]);
+    expect(exited.map((e) => e.id)).toEqual(["d"]);
+    expect(muted.map((e) => e.id)).toEqual(["a", "c"]);
+    expect(unmutedFirst(entries).map((e) => e.id)).toEqual(["b", "d", "e", "a", "c"]);
+  });
+
+  test("a chat muted or unmuted since history was read moves its entry", () => {
+    const listed = entry("a", false, false, "t1");
+    const muted = shownEntry(listed, new Map(), { t1: topic("t1", "idle", { muted: true }) });
+    expect(muted.muted).toBe(true);
+    expect(shownEntry({ ...listed, muted: true }, new Map(), { t1: topic("t1", "idle") }).muted).toBe(false);
   });
 });

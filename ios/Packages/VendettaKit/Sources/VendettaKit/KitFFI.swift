@@ -7737,6 +7737,151 @@ public func FfiConverterTypeKitWorker_lower(_ value: KitWorker) -> RustBuffer {
 
 
 /**
+ * One entry of the search popup's list (`switcher::Choice`): a chat, or a project.
+ */
+public struct SwitcherChoice {
+    public var title: String
+    /**
+     * A chat's project; empty for a project, the Master, or a chat in none.
+     */
+    public var project: String
+    /**
+     * When it was last active, in milliseconds; a project's newest chat's.
+     */
+    public var activity: Int64
+    public var exited: Bool
+    public var muted: Bool
+    public var isProject: Bool
+    /**
+     * When this device last showed it, in milliseconds; none if never.
+     */
+    public var visited: Int64?
+    /**
+     * It is the one shown now.
+     */
+    public var current: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(title: String, 
+        /**
+         * A chat's project; empty for a project, the Master, or a chat in none.
+         */project: String, 
+        /**
+         * When it was last active, in milliseconds; a project's newest chat's.
+         */activity: Int64, exited: Bool, muted: Bool, isProject: Bool, 
+        /**
+         * When this device last showed it, in milliseconds; none if never.
+         */visited: Int64?, 
+        /**
+         * It is the one shown now.
+         */current: Bool) {
+        self.title = title
+        self.project = project
+        self.activity = activity
+        self.exited = exited
+        self.muted = muted
+        self.isProject = isProject
+        self.visited = visited
+        self.current = current
+    }
+}
+
+#if compiler(>=6)
+extension SwitcherChoice: Sendable {}
+#endif
+
+
+extension SwitcherChoice: Equatable, Hashable {
+    public static func ==(lhs: SwitcherChoice, rhs: SwitcherChoice) -> Bool {
+        if lhs.title != rhs.title {
+            return false
+        }
+        if lhs.project != rhs.project {
+            return false
+        }
+        if lhs.activity != rhs.activity {
+            return false
+        }
+        if lhs.exited != rhs.exited {
+            return false
+        }
+        if lhs.muted != rhs.muted {
+            return false
+        }
+        if lhs.isProject != rhs.isProject {
+            return false
+        }
+        if lhs.visited != rhs.visited {
+            return false
+        }
+        if lhs.current != rhs.current {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(title)
+        hasher.combine(project)
+        hasher.combine(activity)
+        hasher.combine(exited)
+        hasher.combine(muted)
+        hasher.combine(isProject)
+        hasher.combine(visited)
+        hasher.combine(current)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSwitcherChoice: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwitcherChoice {
+        return
+            try SwitcherChoice(
+                title: FfiConverterString.read(from: &buf), 
+                project: FfiConverterString.read(from: &buf), 
+                activity: FfiConverterInt64.read(from: &buf), 
+                exited: FfiConverterBool.read(from: &buf), 
+                muted: FfiConverterBool.read(from: &buf), 
+                isProject: FfiConverterBool.read(from: &buf), 
+                visited: FfiConverterOptionInt64.read(from: &buf), 
+                current: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: SwitcherChoice, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.title, into: &buf)
+        FfiConverterString.write(value.project, into: &buf)
+        FfiConverterInt64.write(value.activity, into: &buf)
+        FfiConverterBool.write(value.exited, into: &buf)
+        FfiConverterBool.write(value.muted, into: &buf)
+        FfiConverterBool.write(value.isProject, into: &buf)
+        FfiConverterOptionInt64.write(value.visited, into: &buf)
+        FfiConverterBool.write(value.current, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSwitcherChoice_lift(_ buf: RustBuffer) throws -> SwitcherChoice {
+    return try FfiConverterTypeSwitcherChoice.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSwitcherChoice_lower(_ value: SwitcherChoice) -> RustBuffer {
+    return FfiConverterTypeSwitcherChoice.lower(value)
+}
+
+
+/**
  * One tool-call line's tool and what it was given.
  */
 public struct ToolCallParts {
@@ -9660,6 +9805,31 @@ fileprivate struct FfiConverterSequenceTypeKitWorker: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeSwitcherChoice: FfiConverterRustBuffer {
+    typealias SwiftType = [SwitcherChoice]
+
+    public static func write(_ value: [SwitcherChoice], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeSwitcherChoice.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [SwitcherChoice] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [SwitcherChoice]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeSwitcherChoice.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeBlock: FfiConverterRustBuffer {
     typealias SwiftType = [Block]
 
@@ -10569,6 +10739,18 @@ public func questionShowsButtons(hasButtons: Bool, answerable: String?, shared: 
 })
 }
 /**
+ * Found messages' order: unmuted chats' first, each newest first, at most `limit`.
+ */
+public func rankHits(times: [Int64], muted: [Bool], limit: UInt32) -> [UInt32]  {
+    return try!  FfiConverterSequenceUInt32.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_rank_hits(
+        FfiConverterSequenceInt64.lower(times),
+        FfiConverterSequenceBool.lower(muted),
+        FfiConverterUInt32.lower(limit),$0
+    )
+})
+}
+/**
  * Whether a refused restart's message asks to offer Force restart.
  */
 public func restartOffersForce(message: String) -> Bool  {
@@ -10979,6 +11161,18 @@ public func subtitleTrackTitle(label: String, language: String?) -> String  {
     )
 })
 }
+/**
+ * The search popup's order for `query`, at most `limit`: indexes into `choices`.
+ */
+public func switcherRank(choices: [SwitcherChoice], query: String, limit: UInt32) -> [UInt32]  {
+    return try!  FfiConverterSequenceUInt32.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_switcher_rank(
+        FfiConverterSequenceTypeSwitcherChoice.lower(choices),
+        FfiConverterString.lower(query),
+        FfiConverterUInt32.lower(limit),$0
+    )
+})
+}
 public func taskOrder(tasks: [KitTaskKey]) -> [UInt32]  {
     return try!  FfiConverterSequenceUInt32.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_task_order(
@@ -11272,6 +11466,16 @@ public func uiVisible(page: String, filter: String) -> String  {
     uniffi_vendetta_kit_fn_func_ui_visible(
         FfiConverterString.lower(page),
         FfiConverterString.lower(filter),$0
+    )
+})
+}
+/**
+ * A list's order with its muted entries after the rest, each keeping its order.
+ */
+public func unmutedFirst(muted: [Bool]) -> [UInt32]  {
+    return try!  FfiConverterSequenceUInt32.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_unmuted_first(
+        FfiConverterSequenceBool.lower(muted),$0
     )
 })
 }
@@ -11729,6 +11933,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_question_shows_buttons() != 38639) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_vendetta_kit_checksum_func_rank_hits() != 16571) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_vendetta_kit_checksum_func_restart_offers_force() != 1470) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -11858,6 +12065,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_subtitle_track_title() != 9804) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_vendetta_kit_checksum_func_switcher_rank() != 37550) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_vendetta_kit_checksum_func_task_order() != 46441) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -11937,6 +12147,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_ui_visible() != 45154) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_unmuted_first() != 26994) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_update_label() != 52099) {

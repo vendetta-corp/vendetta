@@ -192,7 +192,7 @@ fn checked_model(model: &str) -> anyhow::Result<Option<&str>> {
     Ok(Some(model))
 }
 
-/// "Default", naming `[harnesses.PROVIDER] team`'s fallback when it has one.
+/// "Default", naming the workflows' team setting when there is one.
 fn team_default(fallback: Option<&str>) -> String {
     fallback.map_or_else(
         || "Default".to_owned(),
@@ -224,9 +224,9 @@ pub struct Dialog {
     /// The provider's effort, 1-based; 0 is its default.
     effort: usize,
     /// A new manager's team model for the provider; empty leaves it to
-    /// `[harnesses.PROVIDER] team`.
+    /// the workflows' team setting.
     team_model: String,
-    /// A new manager's team effort, 1-based; 0 leaves it to the config.
+    /// A new manager's team effort, 1-based; 0 leaves it to the workflows.
     team_effort: usize,
     field: usize,
     confirming: bool,
@@ -1175,7 +1175,7 @@ impl Dialog {
         });
         let effort =
             effort_name(&self.provider, self.effort).unwrap_or_else(|| "Default".to_owned());
-        let fallback = crate::launch_options::team(&self.provider);
+        let fallback = crate::launch_options::team(&self.provider, self.project.trim());
         let team_effort = effort_name(&self.provider, self.team_effort)
             .unwrap_or_else(|| team_default(fallback.effort.as_deref()));
         let provider = crate::harnesses::name(&self.provider);
@@ -1387,6 +1387,8 @@ pub struct TeamDialog {
     /// The manager's conversation.
     manager: String,
     name: String,
+    /// Its project, whose workflows' team settings Default shows.
+    project: String,
     /// The provider's id; empty while the worker lists none to launch.
     provider: String,
     /// The provider's team model; empty leaves it to the config.
@@ -1419,10 +1421,11 @@ fn call(
 impl TeamDialog {
     /// The dialog for `manager`, named `name`, on the default provider; its
     /// fields fill once the worker reads its team.
-    pub fn new(manager: String, name: String) -> Self {
+    pub fn new(manager: String, name: String, project: String) -> Self {
         Self {
             manager,
             name,
+            project,
             provider: crate::launch_options::default_provider(),
             model: String::new(),
             effort: 0,
@@ -1496,8 +1499,8 @@ impl TeamDialog {
     }
 
     /// What a provider's agents run on, as a saved choice says.
-    fn described(provider: &str, choice: &serde_json::Value) -> String {
-        let fallback = crate::launch_options::team(provider);
+    fn described(&self, provider: &str, choice: &serde_json::Value) -> String {
+        let fallback = crate::launch_options::team(provider, &self.project);
         let part = |name: &str, fallback: Option<&str>| {
             choice[name]
                 .as_str()
@@ -1540,7 +1543,7 @@ impl TeamDialog {
                     "{}'s new {} agents run on {}.",
                     self.name,
                     crate::harnesses::name(provider),
-                    Self::described(provider, &reply["choices"][provider])
+                    self.described(provider, &reply["choices"][provider])
                 ))
             }
             Err(error) => {
@@ -1621,7 +1624,7 @@ impl TeamDialog {
 
     pub fn draw(&self, frame: &mut Frame, keys: &Keys) {
         let provider = self.provider();
-        let fallback = crate::launch_options::team(provider);
+        let fallback = crate::launch_options::team(provider, &self.project);
         let inputs = self.inputs();
         let loaded = self.choices.is_some();
         let editing = loaded && self.saving.is_none();

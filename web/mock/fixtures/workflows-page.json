@@ -336,6 +336,16 @@
       "title": "new 0.1.0",
       "tone": "ask"
     },
+    "job:2:declared:0": {
+      "kind": "text",
+      "style": "caption",
+      "text": "agent general, a manager"
+    },
+    "job:2:declares": {
+      "kind": "text",
+      "style": "kicker",
+      "text": "Starts in each trusted project it applies in"
+    },
     "job:2:file:0": {
       "kind": "text",
       "style": "kicker",
@@ -415,6 +425,8 @@
     "jobs:2": {
       "children": [
         "job:2",
+        "job:2:declares",
+        "job:2:declared:0",
         "job:2:file:0",
         "job:2:file:0:0",
         "job:2:file:1",

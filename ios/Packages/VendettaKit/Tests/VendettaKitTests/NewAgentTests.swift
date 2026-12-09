@@ -458,6 +458,19 @@ final class NewAgentTests: XCTestCase {
         XCTAssertEqual(offered.map(\.id), [Kit.constants.chats, "qa-hello", "g7"])
     }
 
+    func testAManagersTeamDefaultsAreItsProjectsWorkflows() throws {
+        let json = try JSON.parse(#"""
+            {"default_provider": "claude", "ephemeral_after_ms": 0,
+             "providers": [{"provider": "claude", "models": [], "team": {"model": "sonnet"}}],
+             "project_teams": {"shop": {"claude": {"effort": "high"}}}}
+            """#)
+        let options = try XCTUnwrap(LaunchOptions(json))
+        let claude = try XCTUnwrap(options.choices(for: "claude"))
+        XCTAssertEqual(options.team(claude, in: "shop"), WireLaunchChoice(model: nil, effort: "high"))
+        XCTAssertEqual(options.team(claude, in: "web"), WireLaunchChoice(model: "sonnet", effort: nil))
+        XCTAssertEqual(options.team(claude, in: nil), WireLaunchChoice(model: "sonnet", effort: nil))
+    }
+
     func testARunningAgentsModelChangesWhereItsProviderTakesIt() {
         let team = WireLaunchChoice(model: nil, effort: nil)
         let claude = LaunchChoices(provider: "claude", models: [WireLaunchModel(id: "opus", name: "Opus (latest)")], efforts: ["low"], live: true, team: team)

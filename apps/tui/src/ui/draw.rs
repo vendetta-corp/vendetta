@@ -62,11 +62,30 @@ impl App {
             }
             marks
         };
+        let muted_line = self.history_muted_line();
+        if let Some(line) = muted_line {
+            let rule = self.history_area.width.saturating_sub(9) as usize;
+            frame.render_widget(
+                Paragraph::new(Line::from(vec![
+                    Span::styled(" Muted ", Style::default().fg(MUTED).bold()),
+                    Span::styled(
+                        "─".repeat(rule),
+                        Style::default().fg(Color::Rgb(69, 71, 90)),
+                    ),
+                ])),
+                Rect::new(
+                    self.history_area.x,
+                    self.history_area.y + line as u16,
+                    self.history_area.width,
+                    1,
+                ),
+            );
+        }
         let shown: Vec<usize> = self
             .history_rows
             .iter()
             .skip(self.history_offset)
-            .take(self.history_height)
+            .take(self.history_height - usize::from(muted_line.is_some()))
             .copied()
             .collect();
         let marks_width = shown
@@ -88,9 +107,10 @@ impl App {
             } else {
                 Style::default().fg(FG)
             };
+            let line = visible + usize::from(muted_line.is_some_and(|line| visible >= line));
             let rect = Rect::new(
                 self.history_area.x,
-                self.history_area.y + visible as u16,
+                self.history_area.y + line as u16,
                 self.history_area.width,
                 1,
             );

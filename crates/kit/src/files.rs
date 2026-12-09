@@ -255,6 +255,7 @@ pub fn pending_label(item: &PendingItem) -> String {
     match &item.agent {
         Some(agent) => format!("Agent {}", agent_title(agent)),
         None if item.kind == "schedule" => format!("Schedule {}", item.id),
+        None if item.kind == "workflow" => format!("Workflow {}", item.id),
         None => format!("{} {}", item.kind, item.id),
     }
 }
@@ -264,6 +265,7 @@ pub fn pending_run(file: &ProjectFile, item: &PendingItem) -> String {
     match (&item.agent, &item.schedule) {
         (Some(agent), _) => agent_run(file, agent),
         (None, Some(schedule)) => schedule_run(schedule),
+        (None, None) if item.kind == "workflow" => "applies to its agents".into(),
         (None, None) => String::new(),
     }
 }

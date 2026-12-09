@@ -180,7 +180,7 @@ extension AppModel {
     /// Agents and open tasks the message box can @mention. History supplies
     /// each chat's provider.
     func mentions() -> [Mention] {
-        let tree = state.tree(filter: "")
+        let tree = listing.tree()
         let entries = Dictionary(history.compactMap { entry in entry.topic.map { ($0, entry) } }, uniquingKeysWith: { first, _ in first })
         var found: [Mention] = []
         if let master = tree.master {
@@ -192,7 +192,7 @@ extension AppModel {
                 let entry = entries[topic.id]
                 found.append(
                     .agent(
-                        topic: topic.id, name: state.displayName(topic.id), project: state.projectName(topic),
+                        topic: topic.id, name: listing.displayName(topic.id), project: listing.projectName(topic),
                         provider: entry?.provider))
             }
         }
@@ -388,7 +388,8 @@ extension AppModel {
                 return (nil, true)
             }
             Haptics.success()
-            let fallback = launchOptions?.choices(for: provider)?.team
+            let project = state.topics[topic]?.group.flatMap { state.groups[$0]?.name }
+            let fallback = launchOptions.flatMap { options in options.choices(for: provider).map { options.team($0, in: project) } }
             toast = Toast(text: "\(state.displayName(topic))'s \(name) agents run on \(choices.summary(provider, fallback: fallback))")
             return (choices, false)
         case .failed(let message):

@@ -22,8 +22,8 @@ use std::{
 };
 use vendetta_protocol::rpc::{
     coordinator::{
-        ProjectsBindings, ProjectsSet, ProjectsSync, ProjectsSyncReply, ProjectsTrust, Worker,
-        WorkerPlace,
+        ProjectsBindings, ProjectsSet, ProjectsSync, ProjectsSyncReply, ProjectsTrust,
+        ProjectsWorkflows, Worker, WorkerPlace,
     },
     projects::{CHATS_ID, Checkout, HOST, ProjectRecord, refusals},
 };
@@ -34,6 +34,7 @@ const MAX_CHECKOUTS: usize = 64;
 const MAX_PLACES: usize = 64;
 const MAX_TRUSTED: usize = 256;
 const MAX_BINDINGS: usize = 128;
+const MAX_WORKFLOWS: usize = crate::workflows::resolve::MAX_APPLIED;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 struct File {
@@ -48,6 +49,9 @@ struct File {
     /// Each project's declared agents' bindings, as its file's worker sent them.
     #[serde(default)]
     bindings: Map<String, Value>,
+    /// The workflows each project's file applies, as its file's worker sent them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    workflows: BTreeMap<String, Vec<String>>,
     /// Workers that synced once: only a first sync's trust is taken.
     #[serde(default)]
     synced: BTreeSet<String>,
@@ -186,6 +190,12 @@ impl Projects {
                 file_sync(&mut file, &view, sync);
                 forget_unused(&mut file, scheduled);
                 forget_taken_over(&mut file, scheduled);
+                let File {
+                    projects,
+                    workflows,
+                    ..
+                } = &mut *file;
+                workflows.retain(|id, _| projects.iter().any(|record| record.id == *id));
                 serde_json::to_value(reply(&file, &view))?
             }
             "projects_set" => {
@@ -240,6 +250,29 @@ impl Projects {
                 } else {
                     file.bindings
                         .insert(bindings.id, Value::Array(bindings.agents));
+                }
+                Value::Object(Map::new())
+            }
+            "projects_workflows" => {
+                let set: ProjectsWorkflows = serde_json::from_value(params)?;
+                ensure!(
+                    file.projects.iter().any(|record| record.id == set.id),
+                    "{}: no project has the id {}",
+                    refusals::UNKNOWN,
+                    set.id
+                );
+                ensure!(
+                    set.workflows.len() <= MAX_WORKFLOWS
+                        && set
+                            .workflows
+                            .iter()
+                            .all(|name| crate::workflows::manifest::valid_name(name)),
+                    "At most {MAX_WORKFLOWS} workflow names a project"
+                );
+                if set.workflows.is_empty() {
+                    file.workflows.remove(&set.id);
+                } else {
+                    file.workflows.insert(set.id, set.workflows);
                 }
                 Value::Object(Map::new())
             }
@@ -439,6 +472,7 @@ fn reply(file: &File, view: &View) -> ProjectsSyncReply {
         places,
         trust: file.trust.clone(),
         bindings: file.bindings.clone(),
+        workflows: file.workflows.clone(),
     }
 }
 
@@ -542,6 +576,65 @@ mod tests {
             .unwrap();
         let reply: ProjectsSyncReply = serde_json::from_value(answer).unwrap();
         assert_eq!(reply.records[0].default_place, "host");
+    }
+
+    #[test]
+    fn a_files_workflows_reach_every_worker_through_the_sync() {
+        let temp = tempfile::tempdir().unwrap();
+        let projects = Projects::open(temp.path().join("projects.json")).unwrap();
+        let workers = [worker("aaaa", "alpha"), worker("bbbb", "beta")];
+        let serve = |caller: &str, method: &str, params: Value| {
+            projects.serve(&workers, &BTreeSet::new(), caller, method, params)
+        };
+        serve("aaaa", "projects_sync", sync("/a/api")).unwrap();
+        assert!(
+            serve(
+                "aaaa",
+                "projects_workflows",
+                json!({"id": "git:git.example.dev/o/other", "workflows": ["review"]})
+            )
+            .is_err()
+        );
+        assert!(
+            serve(
+                "aaaa",
+                "projects_workflows",
+                json!({"id": "git:git.example.dev/o/api", "workflows": ["Bad name"]})
+            )
+            .is_err()
+        );
+        let (_, changed) = serve(
+            "aaaa",
+            "projects_workflows",
+            json!({"id": "git:git.example.dev/o/api", "workflows": ["review"]}),
+        )
+        .unwrap();
+        assert!(changed);
+        let (answer, _) = serve(
+            "bbbb",
+            "projects_sync",
+            json!({"records": [], "places": []}),
+        )
+        .unwrap();
+        let reply: ProjectsSyncReply = serde_json::from_value(answer).unwrap();
+        assert_eq!(
+            reply.workflows.get("git:git.example.dev/o/api"),
+            Some(&vec!["review".to_string()])
+        );
+        serve(
+            "aaaa",
+            "projects_workflows",
+            json!({"id": "git:git.example.dev/o/api", "workflows": []}),
+        )
+        .unwrap();
+        let (answer, _) = serve(
+            "bbbb",
+            "projects_sync",
+            json!({"records": [], "places": []}),
+        )
+        .unwrap();
+        let reply: ProjectsSyncReply = serde_json::from_value(answer).unwrap();
+        assert!(reply.workflows.is_empty());
     }
 
     #[test]

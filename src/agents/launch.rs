@@ -524,6 +524,21 @@ pub(crate) fn restore<H: Terminal + ?Sized>(
         "This history belongs to a different tmux socket"
     );
     let guard = ResumeGuard::acquire(host, &entry.provider, &entry.session_id)?;
+    // The owner's workflows, as they stand now, for a harness that takes
+    // them at launch: never saved, so each resume composes them again.
+    let conversation =
+        vendetta_protocol::conversation_key("", &entry.provider, 0, "", &entry.session_id);
+    let named = crate::workflows::assigned::of(&conversation, "");
+    let carried = crate::workflows::launch::arguments(
+        &entry.provider,
+        &entry.project,
+        &crate::workflows::launch::roles_of(&conversation),
+        named.as_deref(),
+    );
+    let instructions: Vec<&str> = carried
+        .iter()
+        .flat_map(|(arguments, _)| arguments.iter().map(String::as_str))
+        .collect();
     if let Some(saved) = read_private_json::<SavedLaunch>(&process_launch_path(
         &entry.server,
         entry.pid,
@@ -534,6 +549,7 @@ pub(crate) fn restore<H: Terminal + ?Sized>(
         let resume = resume_arguments(&entry)?;
         let mut command: Vec<_> = saved.command.iter().map(String::as_str).collect();
         let base_len = command.len();
+        command.extend_from_slice(&instructions);
         command.extend(resume.iter().map(String::as_str));
         validate_launch(&saved.cwd, &command)?;
         let receipt = remember_launch(
@@ -548,6 +564,9 @@ pub(crate) fn restore<H: Terminal + ?Sized>(
             Some(&guard),
         )?;
         guard.record(host, &receipt)?;
+        if let Some((_, digest)) = &carried {
+            crate::workflows::launch::carried(&conversation, digest);
+        }
         // What launched it is not worth failing a restore.
         let origin = Origin {
             agent: saved.launched_by.clone(),
@@ -576,6 +595,7 @@ pub(crate) fn restore<H: Terminal + ?Sized>(
     policy.append_command(&mut command, &program, profile_environment.as_deref());
     command.extend(profile_arguments.iter().map(String::as_str));
     let base_len = command.len();
+    command.extend_from_slice(&instructions);
     command.extend(resume.iter().map(String::as_str));
     let receipt = remember_launch(
         host,
@@ -589,6 +609,9 @@ pub(crate) fn restore<H: Terminal + ?Sized>(
         Some(&guard),
     )?;
     guard.record(host, &receipt)?;
+    if let Some((_, digest)) = &carried {
+        crate::workflows::launch::carried(&conversation, digest);
+    }
     Ok(receipt)
 }
 

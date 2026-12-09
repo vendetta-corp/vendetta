@@ -316,17 +316,21 @@ final class AppModelTests: XCTestCase {
         _ = await model.request("people", "list")
         let running = model.feed("t-running"), master = model.feed("t-master")
         let state = Redraws { _ = model.state }
+        // The home list and its menu read only the listing.
         let list = Redraws {
-            _ = model.listing
+            _ = model.listing.tree()
+            _ = model.listing.admin
             _ = model.synced
         }
         let runningRow = Redraws {
             _ = running.latest
             _ = running.unread
+            _ = model.rowPreview("t-running", state: .idle)
         }
         let masterRow = Redraws {
             _ = master.latest
             _ = master.unread
+            _ = model.rowPreview("t-master", state: .idle)
         }
         func chat(_ feed: ChatFeed) -> Redraws {
             Redraws {
@@ -419,6 +423,56 @@ final class AppModelTests: XCTestCase {
         let back = await wait { model.state.topics["t-docs"]?.deletesMs != nil }
         XCTAssertTrue(back)
         XCTAssertFalse(model.shown(docsEntry).kept)
+    }
+
+    /// History lists muted agents below the rest: entries carry `muted` as the
+    /// worker lists it, and follow their chat's newer mute or unmute.
+    func testHistoryListsMutedAgentsBelowTheRestFollowingTheirChats() async throws {
+        let seeded = MockSocket.muted
+        defer { MockSocket.muted = seeded }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        await model.refreshHistory()
+        let running = try XCTUnwrap(model.history.first { $0.topic == "t-running" })
+        XCTAssertTrue(running.muted, "Fix flaky tests starts muted")
+        XCTAssertFalse(try XCTUnwrap(model.history.first { $0.topic == "t-lead" }).muted)
+        let sections = HistoryEntry.sections(model.history.map(model.shown))
+        XCTAssertTrue(sections.muted.contains { $0.topic == "t-running" })
+        XCTAssertFalse(sections.live.contains { $0.topic == "t-running" })
+        XCTAssertTrue(sections.live.contains { $0.topic == "t-lead" })
+        // Unmuted, its entry moves up at once, before history is read again.
+        await model.setMuted(topic: "t-running", false)
+        let unmuted = await wait { model.listing.topics["t-running"]?.muted == false }
+        XCTAssertTrue(unmuted)
+        let moved = HistoryEntry.sections(model.history.map(model.shown))
+        XCTAssertTrue(moved.live.contains { $0.topic == "t-running" })
+        XCTAssertFalse(moved.muted.contains { $0.topic == "t-running" })
+    }
+
+    /// The search lists the chats and projects this device showed last first:
+    /// each screen shown is a visit, kept across launches; Cmd+K and the
+    /// list's field open it, the field with what was typed.
+    func testTheSearchListsTheLastVisitedFirstAndOpensWithWhatWasTyped() async throws {
+        let saved = UserDefaults.standard.string(forKey: AppModel.visitsKey)
+        defer { UserDefaults.standard.set(saved, forKey: AppModel.visitsKey) }
+        UserDefaults.standard.removeObject(forKey: AppModel.visitsKey)
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        model.noteVisit(.topic("t-lead"), at: Date(timeIntervalSince1970: 10))
+        model.noteVisit(.project("shop"), at: Date(timeIntervalSince1970: 20))
+        model.noteVisit(.settings, at: Date(timeIntervalSince1970: 30))
+        XCTAssertEqual(model.visits, ["chat:t-lead": 10_000, "project:shop": 20_000])
+        XCTAssertEqual(AppModel.readVisits(), model.visits)
+        let listing = model.listing
+        let choices = Switcher.choices(listing.tree(filter: "", exited: true), listing: listing)
+        let shown = Switcher.ranked(choices, query: "", visits: model.visits, current: nil).map(\.visit)
+        XCTAssertEqual(Array(shown.prefix(2)), ["project:shop", "chat:t-lead"])
+        XCTAssertFalse(model.searchOpen)
+        model.openSearch("fix")
+        XCTAssertTrue(model.searchOpen)
+        XCTAssertEqual(model.searchQuery, "fix")
     }
 
     /// History orders and dates conversations by their activity, which the app

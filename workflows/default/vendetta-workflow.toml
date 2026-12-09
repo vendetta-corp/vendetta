@@ -1,0 +1,7 @@
+vendetta_workflow = 1
+name = "default"
+version = "1"
+description = "How Vendetta's managers lead their teams, shipped with Vendetta."
+
+[instructions]
+manager = "manager.md"

@@ -512,6 +512,18 @@ public struct ChatState: Codable, Equatable, Sendable {
     /// Whether `topic` is in `manager`'s team at any depth, through any of
     /// its managers, so it cannot manage `manager` without a cycle.
     public func under(_ topic: String, _ manager: String) -> Bool {
+        Tree.under(topic, manager, topics: topics)
+    }
+
+    /// The chat's name as lists show it.
+    public func displayName(_ topic: String?) -> String {
+        topic.flatMap { topics[$0]?.title } ?? "Vendetta"
+    }
+}
+
+extension Tree {
+    /// Whether `topic` is in `manager`'s team at any depth among `topics`.
+    static func under(_ topic: String, _ manager: String, topics: [String: Topic]) -> Bool {
         var seen: Set<String> = []
         var stack = topics[topic]?.managers ?? []
         while let above = stack.popLast() {
@@ -519,10 +531,6 @@ public struct ChatState: Codable, Equatable, Sendable {
             if seen.insert(above).inserted { stack += topics[above]?.managers ?? [] }
         }
         return false
-    }
-
-    public func displayName(_ topic: String?) -> String {
-        topic.flatMap { topics[$0]?.title } ?? "Vendetta"
     }
 }
 

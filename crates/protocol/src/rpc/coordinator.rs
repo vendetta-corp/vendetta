@@ -378,6 +378,10 @@ pub struct ProjectsSyncReply {
     /// worker that runs its file last sent them ([`ProjectsBindings`]).
     #[serde(default)]
     pub bindings: serde_json::Map<String, serde_json::Value>,
+    /// The workflows each project's file applies, by project id, as the
+    /// worker that runs its file last sent them ([`ProjectsWorkflows`]).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub workflows: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 /// The bindings of a project's declared agents, from the worker that runs
@@ -391,6 +395,17 @@ pub struct ProjectsBindings {
 }
 
 request!(ProjectsBindings = "projects_bindings");
+
+/// The workflows a project's file applies (approved, in its order), from
+/// the worker that runs its file; none drops them.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectsWorkflows {
+    pub id: String,
+    pub workflows: Vec<String>,
+}
+
+request!(ProjectsWorkflows = "projects_workflows");
 
 /// `project_set` as the coordinator serves it: `default_place` as the
 /// caller names places. Answers the record as the caller sees it.

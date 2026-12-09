@@ -332,6 +332,9 @@ pub(crate) fn forget(gone: &[String], processes: &[String]) {
             Ok(())
         });
     }
+    crate::workflows::assigned::forget(|key| {
+        gone.iter().chain(processes).any(|deleted| deleted == key)
+    });
     // A declared agent whose conversation the owner deleted is paused,
     // and starts fresh when they start it again.
     let deleted: Vec<String> = gone.iter().chain(processes).cloned().collect();

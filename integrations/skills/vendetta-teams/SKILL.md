@@ -67,6 +67,9 @@ your team alone. Never adopt agents you didn't start unless the owner asks.
   sub-manager: start it with `create --manager --task …` (or `--prompt-file BRIEF`), so
   its agents nest under it. If your brief says you are in other managers' teams, you are
   that sub-manager: where this skill says the owner, read your managers.
+- When your instructions name a role of their workflow, such as a reviewer, start that
+  agent with `create --role NAME`. It reads that role's
+  instructions and runs on the role's harness, model, and effort unless you name them.
 
 ### Team updates
 

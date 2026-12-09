@@ -73,6 +73,7 @@ impl Plugin for Codex {
                 TranscriptStatus,
                 IndexTitles,
                 ReadsSinceStart,
+                LaunchInstructions,
             ],
             detect: Detect {
                 names: vendetta_harness::owned(&["codex"]),
@@ -147,6 +148,19 @@ impl Plugin for Codex {
 
     fn resume_arguments<'a>(&self, target: &ResumeTarget<'a>) -> Result<Vec<&'a str>> {
         Ok(vec!["resume", target.session_id])
+    }
+
+    /// Codex adds `developer_instructions` to every turn's context, so they
+    /// outlast compaction.
+    fn instructions_arguments(&self, text: &str) -> Vec<String> {
+        vec![
+            "-c".into(),
+            // A JSON string is a TOML basic string: Codex reads `-c` values as TOML.
+            format!(
+                "developer_instructions={}",
+                serde_json::Value::String(text.to_owned())
+            ),
+        ]
     }
 
     fn effort_argument(&self, effort: &str) -> Option<String> {

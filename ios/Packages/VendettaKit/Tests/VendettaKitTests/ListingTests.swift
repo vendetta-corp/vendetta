@@ -57,6 +57,21 @@ final class ListingTests: XCTestCase {
         XCTAssertFalse(listing.holds(["gone"], of: state))
     }
 
+    func testAListingsTreesAreEachAsAsked() {
+        let state = self.state()
+        let listing = Listing(state)
+        let all = listing.tree(exited: true)
+        XCTAssertEqual(listing.tree(exited: true), all)
+        XCTAssertEqual(all, Listing(state).tree(exited: true))
+        let title = all.sections.flatMap { $0.topics }.first!.title
+        let found = listing.tree(filter: title)
+        XCTAssertEqual(found, Listing(state).tree(filter: title))
+        XCTAssertNotEqual(found, all)
+        XCTAssertEqual(listing.tree(exited: false), Listing(state).tree(exited: false))
+        XCTAssertEqual(listing.tree(exited: true), all)
+        XCTAssertEqual(Listing(state), listing)
+    }
+
     /// The chat lists show the listing's tree as they showed the state's, with
     /// the same chats in the same order, only without tool calls.
     func testTheListingsTreeIsTheStatesWithoutToolCalls() {
@@ -212,4 +227,5 @@ final class FoldedTeamTests: XCTestCase {
             team([.question, .approval, .exited]).hidden(folded: true, searching: false),
             HiddenTeam(count: 3, waiting: 2, attention: .approval))
     }
+
 }

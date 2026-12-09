@@ -8,7 +8,7 @@ extension AppModel {
     /// Opens the line to the Master. `input` stands in for the microphone in tests.
     func enterCommand(input: (any VoiceInput)? = nil) {
         guard command == nil else { return }
-        guard let master = state.tree(filter: "").master?.id else {
+        guard let master = listing.tree().master?.id else {
             toast = Toast(text: "Command mode needs the Master running.", isError: true)
             return
         }

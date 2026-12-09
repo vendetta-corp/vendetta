@@ -2654,7 +2654,7 @@ struct VoiceModeBar: View {
             Capsule().fill(Color.secondary.opacity(0.4)).frame(width: 36, height: 5)
                 .accessibilityHidden(true)
             if showsChat {
-                Text(model.state.displayName(voice.topic)).font(.subheadline.weight(.semibold))
+                Text(model.listing.displayName(voice.topic)).font(.subheadline.weight(.semibold))
                     .foregroundStyle(.secondary)
             }
             ZStack {
@@ -2853,8 +2853,9 @@ struct QueueSheet: View {
     @State private var draft = ""
 
     var body: some View {
-        let queue = model.state.queues[topic]
-        let dropped = model.state.droppedQueues[topic] ?? []
+        let feed = model.feed(topic)
+        let queue = feed.queue
+        let dropped = feed.dropped ?? []
         NavigationStack {
             List {
                 if queue?.paused == true {
@@ -3029,7 +3030,7 @@ struct AgentInfoSheet: View {
             .background { Quiet.paper.ignoresSafeArea() }
             // Below the bar, clear of its buttons; the app's own toasts are under this sheet.
             .overlay(alignment: .top) { ToastView() }
-            .navigationTitle(model.state.displayName(topic))
+            .navigationTitle(model.listing.displayName(topic))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .principal) { title }
@@ -3079,7 +3080,7 @@ struct AgentInfoSheet: View {
     /// The agent's name, and when its figures were read or that they are being read again.
     private var title: some View {
         VStack(spacing: 0) {
-            Text(model.state.displayName(topic)).font(.headline).lineLimit(1).minimumScaleFactor(0.7)
+            Text(model.listing.displayName(topic)).font(.headline).lineLimit(1).minimumScaleFactor(0.7)
             if !typeSize.isAccessibilitySize {
                 Group {
                     if asked && info != nil {
@@ -3159,7 +3160,7 @@ struct AgentInfoSheet: View {
                     Text(detail).font(.caption).foregroundStyle(Quiet.muted)
                 }
                 if let choices = model.launchOptions?.choices(for: info.provider ?? ""),
-                    AgentChoice.offered(model.state.topics[topic], choices) {
+                    AgentChoice.offered(model.listing.topics[topic], choices) {
                     switcher(info, choices).padding(.top, 4)
                 }
             }

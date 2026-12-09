@@ -113,8 +113,9 @@ A manager is a Master for part of the work, usually one project: an agent with a
 other agents, which every client shows beneath it. Start one over the agents you select
 (tags and **n** in the chooser, **Select** in the apps), or with none and let it create
 its team. It starts in its project's Agents tab and gets its brief once it takes input:
-`~/.config/vendetta/manager-prompt.md`, its project, its team, and your request.
-`install.sh` installs a default prompt and never overwrites yours. It is titled from your
+its project, its team, and your request; how it leads is the `default` workflow's,
+which your `[workflows.default.add] manager` text extends ([Workflows](workflows.md)).
+It is titled from your
 request, or without one from your first prompt to it, unless you named it.
 
 ```sh
@@ -143,11 +144,11 @@ vendetta agent adopt KEY...                 # a manager takes agents into its ow
 
 Agents a manager creates run on its team's model and effort, which you set when you
 create it in the chooser or the apps and change there later (**E** in the chooser), or
-tell it to change with `vendetta agent team-defaults`. Unset, they are per provider:
+tell it to change with `vendetta agent team-defaults`. Unset, they are your workflows' team settings, per provider ([Workflows](workflows.md)):
 
 ```toml
-[harnesses.claude]
-team = { model = "sonnet", effort = "high" }
+[workflows.default.team]
+claude = { model = "sonnet", effort = "high" }
 ```
 
 Ask a manager for another model or effort for one agent and it passes `--model` and

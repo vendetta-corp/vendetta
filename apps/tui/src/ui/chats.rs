@@ -137,10 +137,30 @@ impl App {
                 .iter()
                 .any(|hash| hashes.contains(hash))
         });
+        // Its project's workflows decide what Default shows.
+        let named = |agent: &vendetta_protocol::agent::Agent| {
+            crate::chat::conversation_hashes(
+                &live_key(agent.provider.as_str(), agent.pid, &agent.session_id),
+                own.as_deref(),
+            )
+            .iter()
+            .any(|hash| hashes.contains(hash))
+        };
+        let project = self
+            .panes
+            .iter()
+            .find(|pane| pane.agents.iter().any(named))
+            .map(|pane| pane.project().to_owned())
+            .or_else(|| {
+                let agent = self.unplaced.iter().find(|agent| named(agent))?;
+                Some(self.unplaced_project(agent))
+            })
+            .unwrap_or_default();
         match found {
             Some(key) => {
-                self.team_dialog =
-                    Some(crate::launch_ui::TeamDialog::new(key.clone(), name).load(terminals));
+                self.team_dialog = Some(
+                    crate::launch_ui::TeamDialog::new(key.clone(), name, project).load(terminals),
+                );
             }
             None => {
                 self.error = "Its team model and effort are set where it runs: in that worker's chooser or the apps.".into()

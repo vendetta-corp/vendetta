@@ -14,7 +14,7 @@ struct PageCard: View {
 
     var body: some View {
         let page = PageRef(blob)
-        let pin = topic.flatMap { model.state.topics[$0]?.pin(for: blob) }
+        let pin = topic.flatMap { model.listing.topics[$0]?.pin(for: blob) }
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Image(systemName: "doc.richtext").foregroundStyle(.tint)
@@ -122,7 +122,7 @@ struct PageViewer: View {
     @State private var sent: String?
 
     var body: some View {
-        let pin = topic.flatMap { model.state.topics[$0]?.pin(for: page.loadable) }
+        let pin = topic.flatMap { model.listing.topics[$0]?.pin(for: page.loadable) }
         NavigationStack {
             VStack(spacing: 0) {
                 BlobLoader(blob: page.loadable) { url, finished in
@@ -247,11 +247,11 @@ struct PageSendPanel: View {
     var body: some View {
         let sent = model.state.sent(clientId: clientId, in: topic)
         let reply = sent.map { PageReply(model.state.replies(after: $0.id, in: topic)) } ?? .waiting
-        let info = topic.flatMap { model.state.topics[$0] }
+        let info = topic.flatMap { model.listing.topics[$0] }
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Image(systemName: "paperplane.fill").foregroundStyle(.tint).font(.caption)
-                Text("Sent to \(model.state.displayName(topic))")
+                Text("Sent to \(model.listing.displayName(topic))")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)

@@ -395,7 +395,7 @@ pub(crate) enum Command {
         #[arg(long)]
         name: Option<String>,
         /// The provider's model, such as opus or gpt-5.5 (default: the
-        /// provider's, or for a manager's agent, [harnesses.PROVIDER] team's).
+        /// provider's, or for a manager's agent, its workflows' team setting).
         #[arg(long)]
         model: Option<String>,
         /// The provider's effort, such as high; `vendetta agent options` lists
@@ -423,7 +423,7 @@ pub(crate) enum Command {
         #[arg(long, requires = "manager")]
         task: Option<String>,
         /// The model the new manager's agents of its --provider run with
-        /// (default: [harnesses.PROVIDER] team's); `team-defaults` changes it.
+        /// (default: its workflows' team setting); `team-defaults` changes it.
         #[arg(long, requires = "manager")]
         team_model: Option<String>,
         /// The effort the new manager's agents run with, as --team-model.
@@ -446,12 +446,17 @@ pub(crate) enum Command {
         /// [auto_delete] ephemeral_after (default 30m), stopping it first.
         #[arg(long, conflicts_with = "person")]
         ephemeral: bool,
+        /// A named role a workflow applying in the project declares, such as
+        /// reviewer: the agent reads its text and starts on its harness,
+        /// model, and effort unless given here.
+        #[arg(long, conflicts_with = "person")]
+        role: Option<String>,
     },
     /// The model and effort a manager's agents of one provider run with when
     /// its create names none. Without --manager, the calling agent's team; an
     /// agent changes only its own, when the owner asks. Without --model or
     /// --effort, shows them; "default" leaves that part to
-    /// [harnesses.PROVIDER] team.
+    /// the workflows' team setting.
     TeamDefaults {
         #[arg(long)]
         manager: Option<String>,
@@ -874,6 +879,7 @@ fn run(client: &Client, command: Command) -> Result<Value> {
             prompt,
             prompt_file,
             ephemeral,
+            role,
         } => {
             let in_team = in_team
                 .map(|manager| conversation(client, &manager))
@@ -938,6 +944,7 @@ fn run(client: &Client, command: Command) -> Result<Value> {
                     ("task", json!(task)),
                     ("prompt", json!(prompt)),
                     ("ephemeral", json!(ephemeral.then_some(true))),
+                    ("role", json!(role)),
                     (
                         "team",
                         json!(
