@@ -93,7 +93,7 @@ before that re-encode, are archived in the bucket under `originals/site/public/m
 ## Deploying
 
 Both sites are Cloudflare Pages projects with direct upload: build, then upload `dist/`.
-Each push to main that changes them deploys both from GitHub CI (`.github/workflows/website.yml`,
+Each push to main that changes them, or a website run started by hand on main, deploys both from GitHub CI (`.github/workflows/website.yml`,
 job `deploy`, with the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` Actions secrets).
 Production branch `main`; any other `--branch` makes a preview at
 `BRANCH.vendetta-site.pages.dev` or `BRANCH.vendetta-docs-93c.pages.dev`.
