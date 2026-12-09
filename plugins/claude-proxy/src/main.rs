@@ -588,7 +588,9 @@ fn run() -> Result<()> {
     let shared = Arc::new(Shared {
         upstream,
         login: login.clone(),
-        policy: Arc::default(),
+        policy: Arc::new(vendetta_claude_proxy::policy::Policy::saved_in(
+            vendetta_protocol::state_directory().join("claude-proxy-policy.json"),
+        )),
         codex_upstream,
         codex: codex_login.clone(),
         agy: agy_service,

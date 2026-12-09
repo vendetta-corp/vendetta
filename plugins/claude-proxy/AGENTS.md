@@ -65,6 +65,8 @@ These rules are the owner's: change them only when asked, and add new ones here,
   Claude refuses its plugins' fetches, so the Mod's posts to its helper fail and the agent
   reads unknown. A kept 200 is served at once, as is for 10 minutes, then served and
   refreshed behind it on one thread, for up to a day; with none the request goes upstream.
+  The kept answer is saved (`claude-proxy-policy.json` in the plugin's state, 0600, content type
+  and body only) and read back at start, so a restart while the login lapses still answers.
   A kept answer is served even while the login has lapsed: Claude asks once at its start and,
   refused, refuses its plugins' fetches for the whole session, so the agent would stay
   unknown, refusing the owner's messages, after the login is back.
