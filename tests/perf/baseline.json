@@ -1,0 +1,439 @@
+{
+  "metrics": {
+    "count.idle_agent_status.all": {
+      "value": 43.0
+    },
+    "count.idle_agent_status.getdents": {
+      "value": 0.0
+    },
+    "count.idle_agent_status.history_stat": {
+      "value": 1.0
+    },
+    "count.idle_agent_status.proc_other": {
+      "value": 2.0
+    },
+    "count.idle_agent_status.proc_stat": {
+      "value": 9.0
+    },
+    "count.idle_agent_status.stat": {
+      "value": 26.0
+    },
+    "count.idle_per_minute.all": {
+      "value": 132017.0
+    },
+    "count.idle_per_minute.getdents": {
+      "value": 882.0
+    },
+    "count.idle_per_minute.history_stat": {
+      "value": 24429.0
+    },
+    "count.idle_per_minute.proc_other": {
+      "value": 11604.0
+    },
+    "count.idle_per_minute.proc_stat": {
+      "value": 22035.0
+    },
+    "count.idle_per_minute.stat": {
+      "value": 81408.0
+    },
+    "count.list_agents.all": {
+      "value": 931.0
+    },
+    "count.list_agents.getdents": {
+      "value": 5.0
+    },
+    "count.list_agents.history_stat": {
+      "value": 0.0
+    },
+    "count.list_agents.proc_other": {
+      "value": 197.0
+    },
+    "count.list_agents.proc_stat": {
+      "value": 202.0
+    },
+    "count.list_agents.stat": {
+      "value": 609.0
+    },
+    "count.list_history.all": {
+      "value": 3250.0
+    },
+    "count.list_history.getdents": {
+      "value": 5.0
+    },
+    "count.list_history.history_stat": {
+      "value": 256.0
+    },
+    "count.list_history.proc_other": {
+      "value": 397.0
+    },
+    "count.list_history.proc_stat": {
+      "value": 430.0
+    },
+    "count.list_history.stat": {
+      "value": 1102.0
+    },
+    "count.overview.all": {
+      "value": 8.0
+    },
+    "count.overview.getdents": {
+      "value": 0.0
+    },
+    "count.overview.history_stat": {
+      "value": 0.0
+    },
+    "count.overview.proc_other": {
+      "value": 0.0
+    },
+    "count.overview.proc_stat": {
+      "value": 2.0
+    },
+    "count.overview.stat": {
+      "value": 6.0
+    },
+    "count.read_agent_messages.all": {
+      "value": 5.0
+    },
+    "count.read_agent_messages.getdents": {
+      "value": 0.0
+    },
+    "count.read_agent_messages.history_stat": {
+      "value": 0.0
+    },
+    "count.read_agent_messages.proc_other": {
+      "value": 0.0
+    },
+    "count.read_agent_messages.proc_stat": {
+      "value": 2.0
+    },
+    "count.read_agent_messages.stat": {
+      "value": 3.0
+    },
+    "count.read_agent_progress.all": {
+      "value": 17.0
+    },
+    "count.read_agent_progress.getdents": {
+      "value": 0.0
+    },
+    "count.read_agent_progress.history_stat": {
+      "value": 0.0
+    },
+    "count.read_agent_progress.proc_other": {
+      "value": 1.0
+    },
+    "count.read_agent_progress.proc_stat": {
+      "value": 5.0
+    },
+    "count.read_agent_progress.stat": {
+      "value": 11.0
+    },
+    "cpu.idle.control_events": {
+      "value": 0.7
+    },
+    "cpu.idle.tree": {
+      "value": 3.2
+    },
+    "cpu.idle.worker": {
+      "value": 1.73
+    },
+    "cpu.running.control_events": {
+      "value": 1.57
+    },
+    "cpu.running.tree": {
+      "value": 8.6
+    },
+    "cpu.running.worker": {
+      "value": 4.95
+    },
+    "kit.1000_messages_read_from_the_value": {
+      "value": 7.308
+    },
+    "kit.1000_messages_written_out_and_read_by_jsondecoder": {
+      "value": 22.399
+    },
+    "kit.100_edits_of_11_kb_json_parse": {
+      "value": 8.418
+    },
+    "kit.100_edits_of_11_kb_jsondecoder": {
+      "value": 15.808
+    },
+    "kit.30_response_turn_as_full_edits_parse_apply": {
+      "value": 3.175
+    },
+    "kit.30_response_turn_as_progress_deltas_parse_apply": {
+      "value": 1.793
+    },
+    "kit.chatsummary_for_one_chat": {
+      "value": 0.002
+    },
+    "kit.displaynameproblem_x10000": {
+      "value": 6.667
+    },
+    "kit.engine_launch_decode_30_000_saved": {
+      "value": 319.597
+    },
+    "kit.engine_per_edit": {
+      "value": 0.105
+    },
+    "kit.engine_per_topic_event": {
+      "value": 0.023
+    },
+    "kit.engine_reconnect_snapshot_over_30_000_held": {
+      "value": 453.348
+    },
+    "kit.engine_reload_snapshot_of_30_000_messages_into_an_empty_state": {
+      "value": 406.96
+    },
+    "kit.engine_save_encode_30_000_held": {
+      "value": 85.635
+    },
+    "kit.engine_streaming_edit_10_responses_200_edits": {
+      "value": 10.219
+    },
+    "kit.engine_streaming_edit_1_responses_200_edits": {
+      "value": 5.305
+    },
+    "kit.engine_streaming_edit_30_responses_200_edits": {
+      "value": 21.066
+    },
+    "kit.engine_topic_event_tools_50_events": {
+      "value": 1.127
+    },
+    "kit.kit_call_foldmatches_16_b_text_x100000": {
+      "value": 41.453
+    },
+    "kit.kit_call_foldmatches_512_b_text_x100000": {
+      "value": 93.887
+    },
+    "kit.kit_call_foldmatches_5500_b_text_x10000": {
+      "value": 60.924
+    },
+    "kit.kit_call_kitversion_string_out_x100000": {
+      "value": 17.294
+    },
+    "kit.kit_call_marknotelength_16_b_string_in_u32_out_x100000": {
+      "value": 20.334
+    },
+    "kit.kit_call_marknotelength_512_b_string_in_u32_out_x100000": {
+      "value": 23.389
+    },
+    "kit.kit_call_marknotelength_5500_b_string_in_u32_out_x10000": {
+      "value": 5.49
+    },
+    "kit.kit_call_mentionmatches_2_strings_in_x100000": {
+      "value": 110.26
+    },
+    "kit.knownkeys_over_held_state": {
+      "value": 38.478
+    },
+    "kit.listing_holds_one_chat_s_tools_changed": {
+      "value": 0.001
+    },
+    "kit.listing_state_and_compare": {
+      "value": 0.227
+    },
+    "kit.listing_tree_x3_one_home_redraw_a_new_listing": {
+      "value": 0.808
+    },
+    "kit.listing_tree_x3_one_home_redraw_the_same_listing": {
+      "value": 0.001
+    },
+    "kit.markdown_blocks_5_5_kb_reply": {
+      "value": 0.092
+    },
+    "kit.markdown_blocks_60_message_chat": {
+      "value": 0.326
+    },
+    "kit.markdown_blocks_long_reply": {
+      "value": 0.09
+    },
+    "kit.markdown_blocks_one_line_message_x10000": {
+      "value": 25.466
+    },
+    "kit.markstroke_bounds_400_points_x1000": {
+      "value": 9.438
+    },
+    "kit.markstroke_bounds_64_points_x1000": {
+      "value": 1.69
+    },
+    "kit.markstroke_simplified_400_points_x100": {
+      "value": 6.854
+    },
+    "kit.markstroke_simplified_64_points_x100": {
+      "value": 0.412
+    },
+    "kit.mention_references_200_mentions_x1000": {
+      "value": 184.798
+    },
+    "kit.mention_typing_500_char_draft_x10000": {
+      "value": 13.406
+    },
+    "kit.mentions_200_filtered_per_keystroke_of_deploy": {
+      "value": 1.714
+    },
+    "kit.message_json_x1000": {
+      "value": 10.53
+    },
+    "kit.messages_after_caf": {
+      "value": 603.82
+    },
+    "kit.messages_after_checkout": {
+      "value": 455.06
+    },
+    "kit.messages_after_no_match": {
+      "value": 687.29
+    },
+    "kit.messages_before_caf": {
+      "value": 1241.46
+    },
+    "kit.messages_before_checkout": {
+      "value": 1128.88
+    },
+    "kit.messages_before_no_match": {
+      "value": 1223.78
+    },
+    "kit.old_new_messages_one_chat_edited": {
+      "value": 0.043
+    },
+    "kit.provider_items_200_rows_grouped_per_keystroke_of_deploy": {
+      "value": 1.776
+    },
+    "kit.provider_items_200_rows_statuslabel_detailline": {
+      "value": 0.158
+    },
+    "kit.providers_30_elements_statusline_and_buttons": {
+      "value": 0.083
+    },
+    "kit.sharedwith_150_chat_headers": {
+      "value": 0.396
+    },
+    "kit.slash_150_commands_matched_per_keystroke_of_deploy_with_highlight": {
+      "value": 1.705
+    },
+    "kit.slashcommand_typing_x10000": {
+      "value": 13.339
+    },
+    "kit.snapshot_apply_decode_messages": {
+      "value": 48.402
+    },
+    "kit.snapshot_apply_decode_topics": {
+      "value": 0.754
+    },
+    "kit.snapshot_apply_empty_state": {
+      "value": 140.901
+    },
+    "kit.snapshot_apply_message_wire": {
+      "value": 14.08
+    },
+    "kit.snapshot_apply_reconnect_over_held_state": {
+      "value": 194.766
+    },
+    "kit.snapshot_apply_upsert_into_an_empty_state": {
+      "value": 95.598
+    },
+    "kit.snapshot_json_parse": {
+      "value": 65.791
+    },
+    "kit.snapshot_jsondecoder": {
+      "value": 156.617
+    },
+    "kit.snapshot_parse_json_parse": {
+      "value": 66.665
+    },
+    "kit.state_copy_with_one_edit": {
+      "value": 0.055
+    },
+    "kit.streaming_edit_10_responses_4040_b_parse_apply_50_edits": {
+      "value": 4.84
+    },
+    "kit.streaming_edit_1_responses_711_b_parse_apply_50_edits": {
+      "value": 3.023
+    },
+    "kit.streaming_edit_30_responses_11501_b_parse_apply_50_edits": {
+      "value": 8.5
+    },
+    "kit.titles_each_keystroke_of_checkout": {
+      "value": 579.09
+    },
+    "kit.titles_one_keystroke": {
+      "value": 83.05
+    },
+    "kit.topic_event_tools_50_events": {
+      "value": 2.663
+    },
+    "kit.totalunread": {
+      "value": 2.584
+    },
+    "kit.totalunread_nothing_read": {
+      "value": 30.562
+    },
+    "kit.tree": {
+      "value": 3.309
+    },
+    "kit.tree_tree_animation_value": {
+      "value": 3.403
+    },
+    "kit.tree_x3_one_home_redraw": {
+      "value": 9.888
+    },
+    "kit.unread_latest_for_150_rows": {
+      "value": 11.331
+    },
+    "kit.wiremessage_from_data_x1000": {
+      "value": 11.634
+    },
+    "mem.idle.worker_heap": {
+      "value": 16.6
+    },
+    "mem.running.worker_heap": {
+      "value": 16.9
+    },
+    "time.agent_info": {
+      "value": 0.2
+    },
+    "time.app_history": {
+      "value": 10.7
+    },
+    "time.app_options": {
+      "value": 7.1
+    },
+    "time.app_projects": {
+      "value": 7.0
+    },
+    "time.idle_agent_status": {
+      "value": 4.5
+    },
+    "time.list_agents": {
+      "value": 11.5
+    },
+    "time.list_history": {
+      "value": 17.5
+    },
+    "time.list_history_one_chat": {
+      "value": 22.4
+    },
+    "time.list_tmux_sessions": {
+      "value": 33.3
+    },
+    "time.overview": {
+      "value": 0.4
+    },
+    "time.read_agent": {
+      "value": 1.9
+    },
+    "time.read_agent_history": {
+      "value": 0.6
+    },
+    "time.read_agent_messages": {
+      "value": 0.2
+    },
+    "time.read_agent_progress": {
+      "value": 0.3
+    },
+    "time.teams": {
+      "value": 0.0
+    },
+    "time.transcribe_service": {
+      "value": 59.4
+    }
+  }
+}
