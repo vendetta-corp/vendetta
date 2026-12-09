@@ -922,7 +922,12 @@ struct ChatTitle: View {
                     ReloadMark(topic: info)
                     DeclaredMark(declared: info.declared, state: false)
                     // Its state, if not running, shows beside the chat's below.
-                    SandboxMark(sandbox: info.sandbox, state: typeSize.isAccessibilitySize)
+                    // Its name shows with its worker's as the place below; its state, if not running, there too.
+                    SandboxMark(sandbox: info.sandbox, name: false, state: typeSize.isAccessibilitySize)
+                    // Accessibility sizes have no line below: the place goes here.
+                    if typeSize.isAccessibilitySize, model.unreachableWorker(info) == nil, let place = model.place(of: info) {
+                        PlaceMark(place: place)
+                    }
                     // Its state, Unreachable, shows on the line below.
                     if let away = model.unreachableWorker(info) { WorkerMark(name: away.name, unreachable: true, state: typeSize.isAccessibilitySize) }
                     // Beside the name only at accessibility sizes, which have no line below.
@@ -1036,11 +1041,13 @@ struct ChatApprovalBanner: View {
 }
 
 extension AppModel {
-    /// Where a chat's agent runs: its project and provider, those the app knows.
-    /// `provider: false` where the provider shows as its icon instead.
+    /// Where a chat's agent runs: its project, its place (`arch · sandbox home`), and
+    /// its provider, those the app knows. `provider: false` where the provider shows as
+    /// its icon instead. A worker out of reach says so apart, by name.
     func runsIn(_ info: Topic, provider named: Bool = true) -> [String?] {
         let provider = named ? history.first { $0.topic == info.id }?.provider : nil
-        return [info.group == nil ? nil : state.projectName(info), provider.map(harnessName)]
+        let at = unreachableWorker(info) == nil ? place(of: info)?.full : nil
+        return [info.group == nil ? nil : state.projectName(info), at, provider.map(harnessName)]
     }
 }
 

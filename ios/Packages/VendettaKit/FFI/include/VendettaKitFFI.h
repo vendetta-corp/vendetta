@@ -819,6 +819,16 @@ RustBuffer uniffi_vendetta_kit_fn_func_photo_references(RustBuffer text, RustBuf
 RustBuffer uniffi_vendetta_kit_fn_func_photo_removed(RustBuffer text, uint32_t removed, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_PLACE_FULL
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_PLACE_FULL
+RustBuffer uniffi_vendetta_kit_fn_func_place_full(RustBuffer worker, RustBuffer sandbox, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_PLACE_SHORT
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_PLACE_SHORT
+RustBuffer uniffi_vendetta_kit_fn_func_place_short(RustBuffer worker, RustBuffer sandbox, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_PROJECT_COLOR_NAME
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_PROJECT_COLOR_NAME
 RustBuffer uniffi_vendetta_kit_fn_func_project_color_name(uint32_t color, RustCallStatus *_Nonnull out_status
@@ -2010,6 +2020,18 @@ uint16_t uniffi_vendetta_kit_checksum_func_photo_references(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_PHOTO_REMOVED
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_PHOTO_REMOVED
 uint16_t uniffi_vendetta_kit_checksum_func_photo_removed(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_PLACE_FULL
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_PLACE_FULL
+uint16_t uniffi_vendetta_kit_checksum_func_place_full(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_PLACE_SHORT
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_PLACE_SHORT
+uint16_t uniffi_vendetta_kit_checksum_func_place_short(void
     
 );
 #endif

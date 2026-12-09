@@ -255,7 +255,6 @@ struct ProjectView: View {
                 ) {
                     stopping = $0
                 }
-                .environment(\.inProject, true)
             }
         }
     }
@@ -790,18 +789,6 @@ struct QuietHeader: ViewModifier {
         content
             .padding(.bottom, 2)
             .quietHeaderSurface()
-    }
-}
-
-private struct InProjectKey: EnvironmentKey {
-    static let defaultValue = false
-}
-
-extension EnvironmentValues {
-    /// Rows on a project's own screen, which leave out its sandbox's name.
-    var inProject: Bool {
-        get { self[InProjectKey.self] }
-        set { self[InProjectKey.self] = newValue }
     }
 }
 

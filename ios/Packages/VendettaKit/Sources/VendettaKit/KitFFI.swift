@@ -7662,6 +7662,10 @@ public struct KitTreeTopic {
      * It holds unread messages the badge counts: listed even exited.
      */
     public var unread: Bool
+    /**
+     * Where it runs (`place_full`), which the filter matches too.
+     */
+    public var place: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -7674,7 +7678,10 @@ public struct KitTreeTopic {
          */start: Bool = false, 
         /**
          * It holds unread messages the badge counts: listed even exited.
-         */unread: Bool = false) {
+         */unread: Bool = false, 
+        /**
+         * Where it runs (`place_full`), which the filter matches too.
+         */place: String? = nil) {
         self.id = id
         self.title = title
         self.state = state
@@ -7685,6 +7692,7 @@ public struct KitTreeTopic {
         self.declared = declared
         self.start = start
         self.unread = unread
+        self.place = place
     }
 }
 
@@ -7725,6 +7733,9 @@ extension KitTreeTopic: Equatable, Hashable {
         if lhs.unread != rhs.unread {
             return false
         }
+        if lhs.place != rhs.place {
+            return false
+        }
         return true
     }
 
@@ -7739,6 +7750,7 @@ extension KitTreeTopic: Equatable, Hashable {
         hasher.combine(declared)
         hasher.combine(start)
         hasher.combine(unread)
+        hasher.combine(place)
     }
 }
 
@@ -7760,7 +7772,8 @@ public struct FfiConverterTypeKitTreeTopic: FfiConverterRustBuffer {
                 activity: FfiConverterInt64.read(from: &buf), 
                 declared: FfiConverterBool.read(from: &buf), 
                 start: FfiConverterBool.read(from: &buf), 
-                unread: FfiConverterBool.read(from: &buf)
+                unread: FfiConverterBool.read(from: &buf), 
+                place: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -7775,6 +7788,7 @@ public struct FfiConverterTypeKitTreeTopic: FfiConverterRustBuffer {
         FfiConverterBool.write(value.declared, into: &buf)
         FfiConverterBool.write(value.start, into: &buf)
         FfiConverterBool.write(value.unread, into: &buf)
+        FfiConverterOptionString.write(value.place, into: &buf)
     }
 }
 
@@ -7916,6 +7930,10 @@ public struct SwitcherChoice {
      * It is the one shown now.
      */
     public var current: Bool
+    /**
+     * Where a chat runs (`place_full`); empty when unnamed.
+     */
+    public var place: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -7931,7 +7949,10 @@ public struct SwitcherChoice {
          */visited: Int64?, 
         /**
          * It is the one shown now.
-         */current: Bool) {
+         */current: Bool, 
+        /**
+         * Where a chat runs (`place_full`); empty when unnamed.
+         */place: String = "") {
         self.title = title
         self.project = project
         self.activity = activity
@@ -7940,6 +7961,7 @@ public struct SwitcherChoice {
         self.isProject = isProject
         self.visited = visited
         self.current = current
+        self.place = place
     }
 }
 
@@ -7974,6 +7996,9 @@ extension SwitcherChoice: Equatable, Hashable {
         if lhs.current != rhs.current {
             return false
         }
+        if lhs.place != rhs.place {
+            return false
+        }
         return true
     }
 
@@ -7986,6 +8011,7 @@ extension SwitcherChoice: Equatable, Hashable {
         hasher.combine(isProject)
         hasher.combine(visited)
         hasher.combine(current)
+        hasher.combine(place)
     }
 }
 
@@ -8005,7 +8031,8 @@ public struct FfiConverterTypeSwitcherChoice: FfiConverterRustBuffer {
                 muted: FfiConverterBool.read(from: &buf), 
                 isProject: FfiConverterBool.read(from: &buf), 
                 visited: FfiConverterOptionInt64.read(from: &buf), 
-                current: FfiConverterBool.read(from: &buf)
+                current: FfiConverterBool.read(from: &buf), 
+                place: FfiConverterString.read(from: &buf)
         )
     }
 
@@ -8018,6 +8045,7 @@ public struct FfiConverterTypeSwitcherChoice: FfiConverterRustBuffer {
         FfiConverterBool.write(value.isProject, into: &buf)
         FfiConverterOptionInt64.write(value.visited, into: &buf)
         FfiConverterBool.write(value.current, into: &buf)
+        FfiConverterString.write(value.place, into: &buf)
     }
 }
 
@@ -10808,6 +10836,31 @@ public func photoRemoved(text: String, removed: UInt32) -> String  {
     )
 })
 }
+/**
+ * The place a chat's header and details show, and search matches:
+ * `arch`, `arch · sandbox home`, `sandbox home`; none as [`short`].
+ */
+public func placeFull(worker: String?, sandbox: String?) -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_place_full(
+        FfiConverterOptionString.lower(worker),
+        FfiConverterOptionString.lower(sandbox),$0
+    )
+})
+}
+/**
+ * The place a chat row shows before its folder: `arch`, `arch/home` for a
+ * sandbox on a worker, `home` for one off a coordinator; none for a host's
+ * own agent off a coordinator.
+ */
+public func placeShort(worker: String?, sandbox: String?) -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_place_short(
+        FfiConverterOptionString.lower(worker),
+        FfiConverterOptionString.lower(sandbox),$0
+    )
+})
+}
 public func projectColorName(color: UInt32) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_project_color_name(
@@ -12060,6 +12113,12 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_photo_removed() != 862) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_place_full() != 14217) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_place_short() != 19396) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_project_color_name() != 33809) {
