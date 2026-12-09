@@ -3,7 +3,9 @@
 //! refuses its plugins' fetches, the Mod's posts to its helper among them, and
 //! the agent reads unknown. A kept answer younger than [`FRESH`] is served
 //! as it is; an older one, up to [`KEEP`], is served and refreshed behind it.
-//! With none, the request goes upstream and a 200 is kept.
+//! With none, the request goes upstream and a 200 is kept, in memory and in
+//! a file beside the plugin's state, so a restart while the login has lapsed
+//! still answers Claude's start.
 
 use crate::forward::{rewrite, write_head};
 use anyhow::{Result, ensure};
@@ -61,9 +63,44 @@ pub enum Kept {
 pub struct Policy {
     kept: Mutex<Option<(Arc<Answer>, Instant)>>,
     refreshing: AtomicBool,
+    /// Where a kept answer is saved, read back at start.
+    file: Option<std::path::PathBuf>,
+}
+
+/// A kept answer as saved: its content type and body, and when, nothing else.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Saved {
+    saved_ms: u64,
+    content_type: Option<String>,
+    body: String,
 }
 
 impl Policy {
+    /// A store saved in `file`, holding what it kept before, if not too old.
+    pub fn saved_in(file: std::path::PathBuf) -> Self {
+        let kept = std::fs::read(&file)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Saved>(&bytes).ok())
+            .and_then(|saved| {
+                let age = crate::token::now_ms().checked_sub(saved.saved_ms)?;
+                let at = Instant::now().checked_sub(Duration::from_millis(age))?;
+                (age < KEEP.as_millis() as u64).then(|| {
+                    let answer = Answer {
+                        status: 200,
+                        reason: "OK".into(),
+                        content_type: saved.content_type.map(String::into_bytes),
+                        body: saved.body.into_bytes(),
+                    };
+                    (Arc::new(answer), at)
+                })
+            });
+        Self {
+            kept: Mutex::new(kept),
+            refreshing: AtomicBool::new(false),
+            file: Some(file),
+        }
+    }
+
     pub fn kept(&self) -> Kept {
         self.kept_at(Instant::now())
     }
@@ -86,6 +123,9 @@ impl Policy {
         if answer.status == 200 {
             *self.kept.lock().unwrap_or_else(|e| e.into_inner()) =
                 Some((answer.clone(), Instant::now()));
+            if let Some(file) = &self.file {
+                save(file, answer);
+            }
         }
     }
 
@@ -113,6 +153,43 @@ impl Policy {
         if spawned.is_err() {
             self.refreshing.store(false, Ordering::Release);
         }
+    }
+}
+
+/// Saves `answer` to `file`, private, whole or not at all.
+fn save(file: &std::path::Path, answer: &Answer) {
+    let (Ok(body), content_type) = (
+        String::from_utf8(answer.body.clone()),
+        answer
+            .content_type
+            .as_ref()
+            .and_then(|kind| String::from_utf8(kind.clone()).ok()),
+    ) else {
+        return;
+    };
+    let saved = Saved {
+        saved_ms: crate::token::now_ms(),
+        content_type,
+        body,
+    };
+    let Ok(text) = serde_json::to_vec(&saved) else {
+        return;
+    };
+    let temporary = file.with_extension("tmp");
+    let written = (|| -> std::io::Result<()> {
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut out = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&temporary)?;
+        out.write_all(&text)?;
+        out.sync_all()?;
+        std::fs::rename(&temporary, file)
+    })();
+    if let Err(error) = written {
+        eprintln!("vendetta-claude-proxy: policy not saved: {error}");
     }
 }
 
@@ -193,5 +270,37 @@ mod tests {
             String::from_utf8(out).unwrap(),
             "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 19\r\n\r\n{\"restrictions\":{}}"
         );
+    }
+
+    #[test]
+    fn a_kept_answer_outlives_a_restart() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("claude-proxy-policy.json");
+        let policy = Policy::saved_in(file.clone());
+        assert!(matches!(policy.kept(), Kept::None));
+        policy.keep(&Arc::new(Answer {
+            status: 200,
+            reason: "OK".into(),
+            content_type: Some(b"application/json".to_vec()),
+            body: br#"{"restrictions":{}}"#.to_vec(),
+        }));
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        let Kept::Fresh(answer) = Policy::saved_in(file.clone()).kept() else {
+            panic!("not kept across a restart");
+        };
+        assert_eq!(answer.body, br#"{"restrictions":{}}"#);
+        assert_eq!(
+            answer.content_type.as_deref(),
+            Some(&b"application/json"[..])
+        );
+        // One older than a day is gone.
+        let old = serde_json::json!({"saved_ms": crate::token::now_ms() - KEEP.as_millis() as u64 - 1000,
+            "content_type": null, "body": "{}"});
+        std::fs::write(&file, old.to_string()).unwrap();
+        assert!(matches!(Policy::saved_in(file).kept(), Kept::None));
     }
 }
