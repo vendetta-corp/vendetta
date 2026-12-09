@@ -14,7 +14,7 @@ Usage, after cargo build --profile itest --locked (or --release, naming target/r
     python3 tests/server_bench.py [BINARY_DIR] [--agents N] [--history N] [--running N]
                                   [--managed N] [--seconds S] [--no-extra] [--keep]
                                   [--prose] [--claude-records N] [--claude-beat S] [--peer] [--scan-ms MS]
-                                  [--strace THREAD] [--perf THREAD] [--processes N]
+                                  [--strace THREAD] [--perf THREAD] [--processes N] [--counts]
                                   [--lifecycle N] [--peer-polls HZ] [--listers HZ]
                                   [--connections N] [--runtimes N] [--dir PATH] [--router-trace MS]
 Run it under `tests/slot --integration`, before and after a change; windows of 300 s or
@@ -23,11 +23,16 @@ more keep status bursts from phase-locking with the worker's scan grid.
 --prose writes transcripts of varied words, which compress as real replies do (the
 default repeats one phrase, which deflate erases). --claude-records N keeps N native
 Claude status records rewritten with only their heartbeat changing, every
---claude-beat seconds (5, as Claude's helpers do; 0.25 as they did before). --peer adds a person (tests/people.py) linked to the
+--claude-beat seconds (2, as Claude's helpers do; 0.25 as they did before). --peer adds a person (tests/people.py) linked to the
 bench's worker, so it serves a peer while the windows run. --scan-ms sets the worker's
 agent discovery cadence (VENDETTA_TEST_AGENT_SCAN_MS) to compare cadences. --strace
 THREAD counts the syscalls of the worker's threads so named over the idle window
 (with sudo -n); strace slows what it traces, so that run's CPU is not comparable.
+--counts counts, with sudo -n strace, the worker's opens of /proc/PID/stat, stats (of
+history files apart), directory reads and all counted calls: per idle minute, and for the
+median request of list_agents, list_history, read_agent_messages, read_agent_progress,
+idle_agent_status and overview, on the thread that serves it. They vary far less between machines
+than times do: tests/perf/nightly.py holds them to baselines.
 --perf THREAD samples where those threads spend their time while agents run; give it
 the itest build (target/itest), which keeps symbols (with sudo -n, as --strace).
 --processes N starts N idle processes, so each scan of /proc walks as many as a busy
@@ -78,6 +83,22 @@ class Client(BaseClient):
         self.wire = collections.Counter()
         self.json = collections.Counter()
         self.count = collections.Counter()
+        # Set once a hello asked for the deflate stream and the first frame agreed.
+        self.inflater = None
+        self.streams = False
+        # Called with each frame received, a batch's events one by one.
+        self.on_frame = None
+
+    def receive(self):
+        frame = super().receive()
+        if self.on_frame:
+            self.on_frame(frame)
+        return frame
+
+    def hello(self, token, stream):
+        """Opens the session, with the deflate stream when `stream`."""
+        self.streams = stream
+        self.send({'type': 'hello', 'token': token, **({'deflate': 'stream'} if stream else {})})
 
     def frame(self):
         while True:
@@ -90,8 +111,16 @@ class Client(BaseClient):
                 size = struct.unpack('!Q', self.read_exact(8))[0]
             payload = self.read_exact(size)
             if opcode in (0x1, 0x2):
-                text = payload if opcode == 0x1 else zlib.decompress(payload, -15)
+                if opcode == 0x1:
+                    text = payload
+                elif self.inflater:
+                    text = self.inflater.decompress(payload + b'\0\0\xff\xff')
+                else:
+                    text = zlib.decompress(payload, -15)
                 frame = json.loads(text)
+                if self.streams and not self.inflater and frame.get('type') in ('welcome', 'snapshot'):
+                    assert frame.get('features', {}).get('deflate_stream'), 'the stream was refused'
+                    self.inflater = zlib.decompressobj(-15)
                 kinds = [event.get('type') for event in frame['events']] if frame.get('type') == 'events' else [frame.get('type')]
                 kind = frame.get('type') if len(kinds) != 1 else kinds[0]
                 self.wire[kind] += size
@@ -102,6 +131,57 @@ class Client(BaseClient):
                 return {'type': 'closed'}
             if opcode == 0x9:
                 self.sock.sendall(bytes([0x8A, 0x80 | len(payload)]) + b'\0\0\0\0' + payload)
+
+
+def throttled(port, rate, delay):
+    """A local port whose connections reach `port` with what comes back paced to `rate`
+    bytes a second and `delay` seconds late, as over a phone's slow link."""
+    import queue
+    import socket
+    listener = socket.socket()
+    listener.bind(('127.0.0.1', 0))
+    listener.listen()
+
+    def down(upstream, client):
+        due = queue.Queue()
+
+        def read():
+            try:
+                while chunk := upstream.recv(16384):
+                    due.put((time.monotonic() + delay, chunk))
+            except OSError:
+                pass
+            due.put((0, b''))
+        threading.Thread(target=read, daemon=True).start()
+        try:
+            while True:
+                at, chunk = due.get()
+                if not chunk:
+                    break
+                time.sleep(max(0, at - time.monotonic()))
+                for start in range(0, len(chunk), 1024):
+                    client.sendall(chunk[start:start + 1024])
+                    time.sleep(min(1024, len(chunk) - start) / rate)
+        except OSError:
+            pass
+        client.close()
+
+    def up(client, upstream):
+        try:
+            while chunk := client.recv(16384):
+                upstream.sendall(chunk)
+        except OSError:
+            pass
+        upstream.close()
+
+    def serve():
+        while True:
+            client, _ = listener.accept()
+            upstream = socket.create_connection(('127.0.0.1', port))
+            threading.Thread(target=down, args=(upstream, client), daemon=True).start()
+            threading.Thread(target=up, args=(client, upstream), daemon=True).start()
+    threading.Thread(target=serve, daemon=True).start()
+    return listener.getsockname()[1]
 
 
 # A pane process that names itself `omp` and waits.
@@ -337,6 +417,134 @@ def extra_config(root):
             f'[plugins.caller]\ncommand = ["{sys.executable}", "{root}/caller.py", "{root}"]\n')
 
 
+# What --counts counts: the worker's opens, stats and directory reads, by what they touch.
+COUNTED = ('openat', 'statx', 'newfstatat', 'getdents64', 'readlink')
+
+
+def traced(worker, action, method, thread=None):
+    """The worker's counted syscalls for each request for `method` while
+    `action` runs, every thread's or `thread`'s alone: a list of {kind: count},
+    one per request, counted from its arrival to the next on its thread."""
+    out = Path(tempfile.mkdtemp(prefix='vt-c-')) / 'trace'
+    target = ['-p', str(thread)] if thread else ['-f', '-p', str(worker.pid)]
+    tracer = subprocess.Popen(['sudo', '-n', 'strace', '-qq', '-ttt', '-s', '120',
+                               '-e', 'trace=' + ','.join(COUNTED + ('recvfrom', 'read')), '-o', str(out), *target],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    wait_for(lambda: out.exists() or tracer.poll() is not None, 'strace attached', timeout=30)
+    assert tracer.poll() is None, tracer.communicate()[1]
+    time.sleep(1.5)
+    action()
+    subprocess.run(['sudo', '-n', 'kill', '-INT', str(tracer.pid)], capture_output=True)
+    tracer.communicate(timeout=60)
+    asked = re.compile(r'method\\*"\s*:\s*\\*"' + method + r'\\*"')
+    requests, current = [], {}
+    for line in out.read_text(errors='replace').splitlines():
+        if not thread:
+            tid, _, line = line.partition(' ')
+        else:
+            tid = thread
+        # A request's read, whole or resumed after another thread's line.
+        if asked.search(line) and re.search(r'\b(recvfrom|read)\b', line):
+            current[tid] = collections.Counter()
+            requests.append(current[tid])
+            continue
+        match = re.match(r'\s*[\d.]+ (\w+)\((?:AT_FDCWD, |-?\d+, )?(?:"([^"]*)")?', line)
+        if not match:
+            continue
+        call, path = match.group(1), match.group(2) or ''
+        counts = current.get(tid)
+        if counts is None or call not in COUNTED:
+            continue
+        counts['all'] += 1
+        if call == 'openat' and re.fullmatch(r'/proc/\d+/stat', path):
+            counts['proc_stat'] += 1
+        elif path.startswith('/proc/'):
+            counts['proc_other'] += 1
+        if call in ('statx', 'newfstatat'):
+            counts['stat'] += 1
+            if '/history/' in path or path.endswith('.jsonl'):
+                counts['history_stat'] += 1
+        if call == 'getdents64':
+            counts['getdents'] += 1
+    assert requests, f'no request for {method} seen'
+    return requests
+
+
+def idle_counts(worker, seconds=20):
+    """The worker's counted syscalls, every thread, over `seconds` idle."""
+    out = Path(tempfile.mkdtemp(prefix='vt-c-')) / 'trace'
+    tracer = subprocess.Popen(['sudo', '-n', 'strace', '-qq', '-f', '-ttt', '-e', 'trace=' + ','.join(COUNTED),
+                               '-o', str(out), '-p', str(worker.pid)],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    wait_for(lambda: out.exists() or tracer.poll() is not None, 'strace attached', timeout=30)
+    assert tracer.poll() is None, tracer.communicate()[1]
+    time.sleep(1.5)
+    started = time.time()
+    time.sleep(seconds)
+    ended = time.time()
+    subprocess.run(['sudo', '-n', 'kill', '-INT', str(tracer.pid)], capture_output=True)
+    tracer.communicate(timeout=60)
+    counts = collections.Counter()
+    for line in out.read_text(errors='replace').splitlines():
+        match = re.match(r'\d+\s+([\d.]+) (\w+)\((?:AT_FDCWD, |-?\d+, )?(?:"([^"]*)")?', line)
+        if not match or not started <= float(match.group(1)) <= ended:
+            continue
+        call, path = match.group(2), match.group(3) or ''
+        counts['all'] += 1
+        if call == 'openat' and re.fullmatch(r'/proc/\d+/stat', path):
+            counts['proc_stat'] += 1
+        elif path.startswith('/proc/'):
+            counts['proc_other'] += 1
+        if call in ('statx', 'newfstatat'):
+            counts['stat'] += 1
+            if '/history/' in path or path.endswith('.jsonl'):
+                counts['history_stat'] += 1
+        if call == 'getdents64':
+            counts['getdents'] += 1
+    return counts, ended - started
+
+
+def serving_thread(worker, connect):
+    """The worker thread that serves the connection `connect` opens: the
+    control-connect thread that was not there before."""
+    def threads():
+        return {task.name for task in Path(f'/proc/{worker.pid}/task').iterdir()
+                if (task / 'comm').read_text().strip() == 'control-connect'}
+    before = threads()
+    connection = connect()
+    connection.call('list_agents')
+    new = threads() - before
+    assert len(new) == 1, f'expected one new control-connect thread, found {sorted(new)}'
+    return connection, int(new.pop())
+
+
+def count_calls(env, control, root, worker, extra):
+    """--counts: what the worker reads while idle, per minute, and per call of
+    its hot reads above that, printed as `counts ...: kind=value` lines."""
+    idle, seconds = idle_counts(worker)
+    print('counts idle per minute: ' + '  '.join(f'{kind}={60 * idle.get(kind, 0) / seconds:.0f}' for kind in KINDS))
+    # Control calls on a connection of their own, traced on the thread that serves it alone;
+    # its handles are its own.
+    counted, thread = serving_thread(worker, lambda: owned_worker.Control(env, 'counts'))
+    first = counted.call('list_agents')['agents'][0]['id']
+    calls = [('list_agents', None), ('list_history', None), ('read_agent_messages', {'id': first}),
+             ('read_agent_progress', {'id': first}), ('idle_agent_status', {'id': first})]
+    n = 10
+    for method, params in calls + ([('overview', None)] if extra else []):
+        if method == 'overview':
+            # The caller plugin's connection: whichever thread received each request.
+            requests = traced(worker, lambda: plugin_timed(root, 'overview', n=n), method)
+        else:
+            requests = traced(worker, lambda: [counted.call(method, params) for _ in range(n)], method, thread)
+        # The median request: a listing kept for a moment makes most calls cheap and some
+        # dear, and a lost reuse moves the median.
+        print(f'counts per call {method}: ' + '  '.join(
+            f'{kind}={statistics.median(r.get(kind, 0) for r in requests):.0f}' for kind in KINDS))
+
+
+KINDS = ('all', 'proc_stat', 'proc_other', 'stat', 'history_stat', 'getdents')
+
+
 def timed(control, method, params=None, n=10):
     times = []
     for _ in range(n):
@@ -383,12 +591,14 @@ def main():
     parser.add_argument('--running', type=int, default=5)
     parser.add_argument('--managed', type=int, default=8)
     parser.add_argument('--seconds', type=int, default=20)
+    parser.add_argument('--throttle', type=float, metavar='KBPS',
+                        help="the running window's two app clients over a link paced to KBPS kB/s, 150 ms late")
     parser.add_argument('--no-extra', action='store_true', help='without the ntfy and speech plugins')
     parser.add_argument('--keep', action='store_true', help='keep the owned state directory')
     parser.add_argument('--prose', action='store_true', help='transcripts of varied prose, compressing as real ones do')
     parser.add_argument('--claude-records', type=int, default=0, metavar='N',
                         help='N native Claude records rewritten every --claude-beat seconds, heartbeat only')
-    parser.add_argument('--claude-beat', type=float, default=5.0, metavar='S',
+    parser.add_argument('--claude-beat', type=float, default=2.0, metavar='S',
                         help="seconds between a Claude record's heartbeat-only rewrites")
     parser.add_argument('--blobs', action='store_true',
                         help="the app plugin's memory after 50 uploads, 20 pages and 20 voice clips")
@@ -408,6 +618,8 @@ def main():
                         help="where the owned state directory goes (default under /tmp); a disk's fsync costs show only on it")
     parser.add_argument('--router-trace', type=int, metavar='MS',
                         help="print the app router's ticks slower than MS, by phase and control method")
+    parser.add_argument('--counts', action='store_true',
+                        help="count the worker's opens and stats, idle and per hot read (with sudo -n strace)")
     parser.add_argument('--strace', metavar='THREAD', help="count syscalls of the worker's threads so named, idle")
     parser.add_argument('--perf', metavar='THREAD',
                         help="sample the worker's threads so named while agents run, with perf; "
@@ -594,6 +806,8 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop, 
         # The caller plugin takes the request once it runs.
         print(plugin_timed(root, 'overview', n=5))
         transcribe_bench(control, root)
+    if args.counts:
+        count_calls(env, control, root, worker, not args.no_extra)
     # App: pair, snapshot, actions, reconnects.
     pairing = subprocess.run([str(plugin), 'pair'], env=env, capture_output=True, text=True, timeout=20, check=True).stdout
     code = re.search(r'Pairing code: ([A-Z0-9-]+)', pairing).group(1)
@@ -798,10 +1012,54 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop, 
     running = threading.Thread(target=run, daemon=True)
     running.start()
     # A connected app, timing a finished reply from an idle agent while others run.
-    live = Client(port)
-    live.send({'type': 'hello', 'token': token})
+    # The app as both apps connect, beside one reading frames as before, each
+    # reading history after every state change as the web client does: what
+    # each costs on the wire.
+    linked = throttled(port, args.throttle * 1000, 0.15) if args.throttle else port
+    live = Client(linked)
+    live.hello(token, stream=True)
     live.until(lambda f: f['type'] in ('welcome', 'snapshot'), 'live app', timeout=60)
     live.sock.settimeout(30)
+    plain = Client(linked)
+    plain.hello(token, stream=False)
+    plain.until(lambda f: f['type'] in ('welcome', 'snapshot'), 'plain app', timeout=60)
+    plain.sock.settimeout(1)
+    etag = ['']
+    # When each awaited state change was written, and how long each client took to show it.
+    awaited = {}
+    shown = {'stream': [], 'per-frame': []}
+
+    def arrived(name, frame):
+        topic = frame.get('topic') if frame.get('type') == 'topic' else None
+        if isinstance(topic, dict):
+            written = awaited.get((name, topic.get('conversation'), topic.get('state')))
+            if written:
+                shown[name].append(1000 * (time.perf_counter() - written))
+                del awaited[(name, topic.get('conversation'), topic.get('state'))]
+
+    def moved(held, frame):
+        """Whether `frame` changes a chat's state, as the web client reads history again on."""
+        topic = frame.get('topic') if frame.get('type') == 'topic' else None
+        if not isinstance(topic, dict):
+            return False
+        was = held.get(topic.get('id'))
+        held[topic.get('id')] = topic.get('state')
+        return was is not None and was != topic.get('state')
+    held_live, held_plain = {}, {}
+
+    def read_history(client, tagged):
+        client.send({'type': 'agents', 'request': f'h{time.monotonic_ns()}', 'action': 'history',
+                     **({'args': {'etag': etag[0]}} if tagged else {})})
+
+    def shadow():
+        while not windowed.is_set():
+            try:
+                frame = plain.receive()
+            except (OSError, AssertionError):
+                continue
+            arrived('per-frame', frame)
+            if moved(held_plain, frame):
+                read_history(plain, False)
     latencies = []
 
     states = []
@@ -827,6 +1085,8 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop, 
                     write_record(state, dict(flipper['record'], state=wanted,
                                              updated_ms=int(time.time() * 1000), detail=f'{wanted} {n}'))
                     started = time.perf_counter()
+                    for name in shown:
+                        awaited[(name, conversation, wanted)] = started
                     try:
                         live.until(lambda f: topic_state(f, wanted, conversation), wanted, timeout=20)
                         states.append(1000 * (time.perf_counter() - started))
@@ -852,12 +1112,24 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop, 
                 live.until(lambda f: False, 'more frames', timeout=1)
             except AssertionError:
                 pass
+
+    def seen(frame):
+        """Reads history again after a state change, naming the answer held."""
+        arrived('stream', frame)
+        if moved(held_live, frame):
+            read_history(live, True)
+        elif frame.get('type') == 'agents_result' and frame.get('action') == 'history':
+            etag[0] = (frame.get('value') or {}).get('etag', '')
+    live.on_frame = seen
     windowed = threading.Event()
     timer = threading.Thread(target=replies, daemon=True)
     timer.start()
+    shadowing = threading.Thread(target=shadow, daemon=True)
+    shadowing.start()
     window(f'{args.running} running', perf=args.perf)
     windowed.set()
     timer.join()
+    shadowing.join()
     print('reply to app under load (ms):', ' '.join(f'{v:.0f}' for v in latencies))
     if states:
         print('state change to app under load (ms):', ' '.join(f'{v:.0f}' for v in states),
@@ -868,7 +1140,14 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop, 
         pass
     for kind in sorted(live.count, key=lambda k: -live.wire[k]):
         print(f'app frames {kind:12s} {live.count[kind]:5d}  wire {live.wire[kind]:9d} B  json {live.json[kind]:9d} B')
+    for name, times in shown.items():
+        if times:
+            print(f'state change to the {name} app{f" over {args.throttle:g} kB/s" if args.throttle else ""} (ms): '
+                  + ' '.join(f'{v:.0f}' for v in times) + f'  median {statistics.median(times):.0f}')
+    print(f'app wire total: stream {sum(live.wire.values())} B in {sum(live.count.values())} frames; '
+          f'per-frame deflate and whole reads {sum(plain.wire.values())} B in {sum(plain.count.values())} frames')
     live.close()
+    plain.close()
     if args.blobs:
         blob_phase(env, token, port, snapshot, agents[args.running], state, worker)
     stop.set()

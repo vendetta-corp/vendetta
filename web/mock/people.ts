@@ -23,9 +23,9 @@ export interface PeopleDeps {
   takeRefusal(): boolean;
 }
 
-const KIND_ORDER = ["claude", "git", "voice", "skill", "mcp", "vault", "item"];
-const BASIC_TITLE: Record<string, string> = { claude: "Claude", git: "Git", voice: "Voice" };
-const BASIC_DETAIL: Record<string, string> = { claude: "Your login, through you", git: "git.example.dev, github.com", voice: "Transcription and reading aloud" };
+const KIND_ORDER = ["claude", "codex", "agy", "git", "voice", "skill", "mcp", "vault", "item"];
+const BASIC_TITLE: Record<string, string> = { claude: "Claude", codex: "Codex", agy: "Antigravity", git: "Git", voice: "Voice" };
+const BASIC_DETAIL: Record<string, string> = { claude: "Your login, through you", codex: "Your ChatGPT login, from the coordinator", agy: "Your Google login, from the coordinator", git: "git.example.dev, github.com", voice: "Transcription and reading aloud" };
 const kindOf = (what: string) => (isClaude(what) ? "claude" : what.includes(":") ? what.slice(0, what.indexOf(":")) : what);
 /** The worker's `[claude] login` in the mock: the coordinator's. */
 const DEFAULT_LOGIN = "coordinator";
@@ -115,6 +115,7 @@ export function createPeople(d: PeopleDeps) {
     for (const item of found.values()) {
       const theirs = own.get(to)?.get(item.what);
       if (theirs) Object.assign(item, { state: "own", detail: theirs });
+      if (item.kind === "codex" || item.kind === "agy") item.detail = `Your ${item.kind === "codex" ? "ChatGPT" : "Google"} login, from ${login.uses === "own" ? "this worker" : "the coordinator"}`;
       if (item.kind === "claude") Object.assign(item, { what: claude, detail: claudeDetail(login), restart: restarts.get(to) ?? [], login });
     }
     if (always) found.delete("claude");
@@ -192,6 +193,7 @@ export function createPeople(d: PeopleDeps) {
       if (!project) return no(to.slice(8).includes("/") ? "sharing_unknown" : "not_sandbox", `${to.slice(8).includes("/") ? "sharing_unknown" : "not_sandbox"}: ${to.slice(8)} is no sandbox project`);
       if (kind === "voice" || (!project.owner && kind === "git")) return no("sharing_not_here", `sharing_not_here: ${BASIC_TITLE[kind]} can't be set on a project`);
     } else if (to === "host") {
+      // My own agents here always have my Codex and Google logins.
       if (!["claude", "skill", "mcp", "tool"].includes(kind)) return no("sharing_not_here", "sharing_not_here: your own agents take skills, MCP tools, and Claude's source only");
     } else if (to !== "everyone") return no("sharing_unknown", `sharing_unknown: no target ${to}`);
     if (to === "person:cleo" && what === "mcp:brave" && on) return no("sharing_busy", "sharing_busy: the sharing store is busy; try again");

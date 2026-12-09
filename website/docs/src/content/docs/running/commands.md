@@ -58,6 +58,7 @@ Every command of the `vendetta` binary. This page is written from `vendetta 0.1.
 | [`vendetta api`](#vendetta-api) | The control socket's and app protocol's machine-readable schemas |
 | [`vendetta plugin`](#vendetta-plugin) | Plugins from a Git repository: install, list, update, remove, turn on or off, and search the public index |
 | [`vendetta workflow`](#vendetta-workflow) | Workflows: instructions for the Master, managers, members, and agents, and team settings, from a repository; install, scope, and edit them |
+| [`vendetta owner`](#vendetta-owner) | What agents may do in your place ([owner] agents\_may), and your confirm of it |
 | [`vendetta app`](#vendetta-app) | Pair and manage app devices (pair, devices, revoke) and inspect the app's recovery |
 | [`vendetta apps`](#vendetta-apps) | Apps: ready-made pages from the marketplace, used by your chat |
 | [`vendetta claude-proxy`](#vendetta-claude-proxy) | The Claude proxy: the admin's Claude login for sandboxes and instances (status) |
@@ -2377,6 +2378,8 @@ Arguments:
 Options:
       --claude                 
       --claude-login <SOURCE>  Where TARGET's Claude login comes from: `own` (this worker's), `coordinator`, or `default` (the worker's `[claude] login`) [possible values: own, coordinator, default]
+      --codex                  Your Codex (ChatGPT) login, from TARGET's Claude source
+      --agy                    Your Antigravity (Google) login, from TARGET's Claude source
       --git                    
       --voice                  
       --skill <NAME>           One of your skills, by name
@@ -3634,6 +3637,35 @@ vendetta workflow check [OPTIONS] <FOLDER>
 ```text
 Arguments:
   <FOLDER>  
+```
+
+## `vendetta owner`
+
+What agents may do in your place ([owner] agents\_may), and your confirm of it
+
+```text
+vendetta owner [OPTIONS] <COMMAND>
+```
+
+### `vendetta owner status`
+
+[owner] agents\_may: as configured, confirmed, in force, and waiting for you
+
+```text
+vendetta owner status [OPTIONS]
+```
+
+```text
+Options:
+      --json             
+```
+
+### `vendetta owner confirm`
+
+Confirm [owner] agents\_may as it stands: agents may then call those in your place
+
+```text
+vendetta owner confirm [OPTIONS]
 ```
 
 ## `vendetta app`

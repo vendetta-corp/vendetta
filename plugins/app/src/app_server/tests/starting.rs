@@ -553,6 +553,48 @@ fn auto_delete_never_counts_down_or_deletes_a_chat_with_a_start() {
 }
 
 #[test]
+fn an_exited_chat_that_cannot_continue_says_why() {
+    let fixture = fixture_with(None);
+    let record = crate::app::StartRecord {
+        phase: crate::app_wire::StartPhase::Failed,
+        reason: Some("The agent exited before it took input".into()),
+        since_ms: 1,
+        retry: false,
+        manager: false,
+        choices: json!({"provider": "claude", "project": "p", "cwd": "/tmp"}),
+    };
+    let topic = fixture
+        .hub
+        .lock()
+        .open_chat(
+            "p",
+            None,
+            "Claude",
+            record,
+            crate::app::LaunchRecord::default(),
+        )
+        .unwrap();
+    let why = "This conversation can't continue: its saved conversation is gone. Delete it or start a new chat";
+    fixture.hub.lock().set_chats(vec![crate::app::BoundChat {
+        topic: topic.clone(),
+        conversation_key: "conv-gone".into(),
+        ended: Some(why.into()),
+        ..Default::default()
+    }]);
+    let meta = fixture.hub.lock().topic(&topic).cloned().unwrap();
+    assert_eq!(
+        fixture.hub.lock().wire_topic(&meta).ended.as_deref(),
+        Some(why)
+    );
+    fixture.hub.lock().set_chats(vec![crate::app::BoundChat {
+        topic: topic.clone(),
+        conversation_key: "conv-gone".into(),
+        ..Default::default()
+    }]);
+    assert_eq!(fixture.hub.lock().wire_topic(&meta).ended, None);
+}
+
+#[test]
 fn a_managers_voice_note_is_transcribed_into_its_brief_and_read_once_briefed() {
     let directory = tempfile::tempdir().unwrap();
     let socket_path = directory.path().join("speech.sock");

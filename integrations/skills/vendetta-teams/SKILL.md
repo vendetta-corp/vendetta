@@ -159,7 +159,8 @@ own|coordinator|default` sets one target. `vendetta claude-proxy status` prints 
 default, both logins, and where each target's comes from. omp agents on the host follow
 the host's source for Anthropic models, and Codex and agy agents for their ChatGPT and
 Google logins: on the coordinator's, they run on a placeholder through the coordinator's
-proxy. People don't get the Codex or Google login.
+proxy. People and sandbox projects get the Codex or Google login only when the owner
+shares it (`vendetta share TARGET --codex --agy`), never with Claude.
 
 ## People and sharing
 
@@ -255,7 +256,8 @@ prompt = "Review last week's work."
   or local `main` with no remote): a working copy or another branch changes
   nothing. Commit it and push it there, or ask the owner to merge it.
 - Nothing runs until the owner trusts the project in the Vendetta app or the
-  chooser; only they can. Tell them to open the project and trust its
+  chooser; only they can, unless their `[owner] agents_may` lets agents
+  (`vendetta owner status`; never edit that setting yourself). Tell them to open the project and trust its
   `vendetta.toml` there. An id added later waits for their approval too.
 - `vendetta project status` shows each file, its project, and whether it waits
   for trust or has an error.
@@ -265,3 +267,11 @@ prompt = "Review last week's work."
   (`host` is this host). An agent no place matches waits for one.
 - A declared agent leads a team when `manager = true`, another declared agent
   names it in `manager = "ID"`, or it starts agents of its own, which join its team.
+
+## Owner-only calls
+
+A call refused `owner_only:` is the owner's: tell them what to run, or where in the
+apps. They may let agents make some in their place (installing, updating, and removing
+workflows, trusting projects) with `[owner] agents_may`; `vendetta owner status` shows
+what agents may do now. Never edit that setting yourself. Each call you make this way
+shows in your chat, so say in your reply why you made it.

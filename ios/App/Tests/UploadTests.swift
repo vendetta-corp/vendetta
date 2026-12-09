@@ -178,6 +178,32 @@ final class UploadTests: XCTestCase {
         XCTAssertTrue(model.uploadSends.isEmpty)
     }
 
+    func testSevenVideosGoInOneMessage() async throws {
+        let model = await online()
+        let clips = try (0..<7).map { try video(name: "clip\($0).mov") }
+        model.send(text: "seven", topic: "t-running", attachments: clips)
+        let accepted = await wait(20) { self.message(model, "seven")?.delivery == .accepted }
+        XCTAssertTrue(accepted)
+        XCTAssertEqual(message(model, "seven")?.blobs.count, 7)
+        XCTAssertEqual(MockSocket.uploads.frames.filter { $0["type"] == "upload_start" }.count, 7)
+    }
+
+    func testASendWhoseUploadsPassAGigabyteIsRefusedBeforeUploading() async throws {
+        let model = await online()
+        let large = try (0..<2).map { index -> OutgoingAttachment in
+            let url = try Staging.write(Data(), name: "big\(index).mov")
+            let handle = try FileHandle(forWritingTo: url)
+            try handle.truncate(atOffset: UInt64(OutgoingAttachment.maxUploadBytes / 2 + 1))
+            try handle.close()
+            return .uploaded(kind: .video, file: url, mime: "video/quicktime", fileName: "big\(index).mov", durationMs: 4_000)
+        }
+        model.send(text: "too much", topic: "t-running", attachments: large)
+        XCTAssertNil(message(model, "too much"))
+        XCTAssertEqual(model.toast?.text, AttachButton.tooLarge.text)
+        XCTAssertTrue(MockSocket.uploads.frames.isEmpty)
+        for file in large { Staging.remove(file.file) }
+    }
+
     func testALargeDocumentUploadsAndASmallOneGoesInline() async throws {
         let model = await online()
         let big = try Staging.write(Data(count: DocumentPreparation.maxBytes + 1), name: "dump.bin")

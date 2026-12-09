@@ -59,12 +59,12 @@ export function handleUploadStart(ws: any, frame: J) {
   const h = held.get(upload);
   // The same ID with another kind, type, or size starts over.
   if (!h || h.kind !== frame.kind || h.mime !== frame.mime || h.size !== size) held.set(upload, { kind: frame.kind, mime: frame.mime, size, file_name: frame.file_name, parts: [], received: 0, complete: false });
-  // Four at most on a device: a fifth removes the least recently used.
+  // Twenty at most on a device, two messages' worth: another removes the least recently used.
   else {
     held.delete(upload);
     held.set(upload, h);
   }
-  while (held.size > 4) held.delete(held.keys().next().value!);
+  while (held.size > 20) held.delete(held.keys().next().value!);
   reply(ws, upload);
 }
 

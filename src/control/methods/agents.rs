@@ -550,11 +550,14 @@ fn project_item(control: &mut Control, name: &str, arguments: Value) -> Result<V
     // The owner as rules 1 and 2 say (`crate::control::owner`): no agent
     // runs the caller, and its terminal shows to a person, which a
     // detached tmux window, setsid, or a timer an agent starts does not.
-    control.owner_check().map_err(|why| {
-        anyhow::anyhow!(
+    // An agent only as `[owner] agents_may` lets it trust or approve.
+    if let Err(why) = control.owner_check()
+        && !(matches!(name, "trust_project" | "approve_project_item") && control.delegated(name))
+    {
+        bail!(
             "owner_only: only the owner trusts a project, approves what its file adds, or starts its agents, from the chooser or the Vendetta app: {why}"
-        )
-    })?;
+        );
+    }
     let args: ProjectItem = serde_json::from_value(arguments)?;
     if name == "approve_project_item" {
         let (Some(kind), Some(id)) = (args.kind.as_deref(), args.id.as_deref()) else {
@@ -758,17 +761,30 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
     let names = crate::agents::names::owner();
     let mut entries = Vec::new();
     let master = control.master_project();
-    let listed = match &args.conversation_key {
-        Some(key) => {
-            ensure!(
-                !key.is_empty() && key.len() <= 8192,
-                "conversation_key must be 1 to 8192 bytes"
-            );
-            let mut listed = history::refresh_conversation(&panes, &control.unplaced, key);
-            listed.truncate(limit);
-            listed
-        }
-        None => history::refresh(&panes, &control.unplaced, limit),
+    ensure!(
+        args.conversation_key.is_none() || args.conversation_keys.is_empty(),
+        "Name conversation_key or conversation_keys, not both"
+    );
+    ensure!(
+        args.conversation_keys.len() <= 256,
+        "conversation_keys names at most 256"
+    );
+    let keys: Vec<&str> = args
+        .conversation_key
+        .iter()
+        .chain(&args.conversation_keys)
+        .map(String::as_str)
+        .collect();
+    ensure!(
+        keys.iter().all(|key| !key.is_empty() && key.len() <= 8192),
+        "conversation_key must be 1 to 8192 bytes"
+    );
+    let listed = if keys.is_empty() {
+        history::refresh(&panes, &control.unplaced, limit)
+    } else {
+        let mut listed = history::refresh_conversations(&panes, &control.unplaced, &keys);
+        listed.truncate(limit);
+        listed
     };
     for mut entry in listed {
         let is_master = crate::agents::master_start::is_master(master, &entry.project, &entry.cwd);

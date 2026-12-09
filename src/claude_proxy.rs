@@ -146,9 +146,9 @@ pub struct Target {
     pub inside: PathBuf,
     /// Whether it gets the admin's Claude login; without it, only what is shared.
     pub claude: bool,
-    /// Whether it gets the admin's Codex and Antigravity logins beside
-    /// Claude's, from the same source. Never a person's without a share of
-    /// its own (#341).
+    /// Whether it gets the admin's Codex and Antigravity logins, from its
+    /// Claude login's source: the host's own agents always, everyone else
+    /// only where granted (#341).
     pub codex: bool,
     pub agy: bool,
     /// Where its Claude login comes from: this worker's proxy, or the coordinator's.
@@ -177,16 +177,28 @@ pub fn prepare_sandbox(dir: &Path, admin: bool) -> Result<()> {
     Ok(())
 }
 
-/// What a target gets from the resolver: the admin's Claude login and its
-/// source, and the skills and servers shared with it.
+/// What a target gets from the resolver.
+struct Given {
+    /// The admin's Claude login.
+    claude: bool,
+    /// The admin's Codex and Antigravity logins (#341).
+    codex: bool,
+    agy: bool,
+    /// Where they come from.
+    login: Login,
+    /// The skills and servers shared with it.
+    shared: crate::tools::shared::Set,
+}
+
 fn given(
     store: &crate::people::sharing::Store,
     target: &crate::people::sharing::To,
     default: Login,
-) -> (bool, Login, crate::tools::shared::Set) {
+) -> Given {
     use crate::people::sharing::What;
     let mut shared = crate::tools::shared::Set::default();
     let (mut claude, mut login) = (false, default);
+    let (mut codex, mut agy) = (false, false);
     for item in crate::people::sharing::resolve::resolve_in(store, target) {
         match item.what {
             What::Claude(source) => {
@@ -198,6 +210,8 @@ fn given(
                 ) || claude;
                 login = source.unwrap_or(default);
             }
+            What::Codex => codex = true,
+            What::Agy => agy = true,
             What::Skill(name) => {
                 shared.skills.insert(name);
             }
@@ -210,7 +224,13 @@ fn given(
             _ => {}
         }
     }
-    (claude, login, crate::tools::shared::shareable_now(shared))
+    Given {
+        claude,
+        codex,
+        agy,
+        login,
+        shared: crate::tools::shared::shareable_now(shared),
+    }
 }
 
 /// Every target: the admin's sandboxes (always the admin's Claude), and each
@@ -226,11 +246,17 @@ pub fn targets(
         .sandbox_targets(sandboxes, people, reported)
         .into_iter()
         .map(|target| {
-            let (claude, login, shared) = given(store, &target.project(), default);
+            let Given {
+                claude,
+                codex,
+                agy,
+                login,
+                shared,
+            } = given(store, &target.project(), default);
             Target {
                 claude: target.instance.is_none() || claude,
-                codex: false,
-                agy: false,
+                codex,
+                agy,
                 id: target.id,
                 kind: "sandbox",
                 instance: target.instance,
@@ -271,7 +297,11 @@ pub fn current_targets() -> Result<Vec<Target>> {
     let store = crate::people::sharing::store::read(&state)?;
     let default = default_login();
     let mut targets = targets(&sandboxes, &people, &reported, &store, default);
-    let (_, host_login, host_shared) = given(&store, &crate::people::sharing::To::Host, default);
+    let Given {
+        login: host_login,
+        shared: host_shared,
+        ..
+    } = given(&store, &crate::people::sharing::To::Host, default);
     // The agents this worker starts on its own host take the
     // coordinator's login through a socket of their own (`worker::proxies`);
     // with this worker's, their own Claude's login as it is.

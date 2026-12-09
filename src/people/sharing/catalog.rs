@@ -95,6 +95,35 @@ pub(crate) fn shown(what: &What, to: &To) -> Shown {
                 },
             }
         }
+        What::Codex | What::Agy => {
+            // From the target's Claude source (#341).
+            let login = super::resolve::resolve(to)
+                .ok()
+                .and_then(|items| super::resolve::claude_source(&items))
+                .unwrap_or_else(crate::claude_proxy::default_login);
+            Shown {
+                title: if *what == What::Codex {
+                    "Codex"
+                } else {
+                    "Antigravity"
+                }
+                .into(),
+                detail: match (what, login) {
+                    (What::Codex, crate::claude_proxy::Login::Own) => {
+                        "Your ChatGPT login, from this worker"
+                    }
+                    (What::Codex, _) => "Your ChatGPT login, from the coordinator",
+                    (_, crate::claude_proxy::Login::Own) => "Your Google login, from this worker",
+                    _ => "Your Google login, from the coordinator",
+                }
+                .into(),
+                state: if crate::claude_proxy::available(login) {
+                    State::Ok
+                } else {
+                    State::Unavailable
+                },
+            }
+        }
         What::Git => {
             let status = crate::git_proxy::status();
             let hosts: Vec<&str> = status["source"]["hosts"]

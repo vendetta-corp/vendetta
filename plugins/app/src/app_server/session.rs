@@ -9,6 +9,8 @@ pub(super) struct Handshake {
     pub(super) cursor: u64,
     /// Content keys of messages it holds, for a snapshot to leave out.
     pub(super) known: HashSet<String>,
+    /// Frames after the first continue one deflate stream.
+    pub(super) stream: bool,
 }
 
 pub(super) fn session(
@@ -22,7 +24,14 @@ pub(super) fn session(
         epoch,
         cursor,
         known,
+        stream,
     } = handshake;
+    let features = || wire::Features {
+        deflate_stream: *stream,
+        ..shared.features()
+    };
+    // The first frame goes as every client reads it; it says whether the stream follows.
+    let mut out = Sender::new(false);
     let cursor = *cursor;
     socket.get_ref().set_read_timeout(Some(SLICE))?;
     let waker = shared.hub.lock().wakers.register(connection)?;
@@ -35,7 +44,7 @@ pub(super) fn session(
                     epoch: state.epoch.clone(),
                     seq: state.seq,
                     device: device.to_owned(),
-                    features: shared.features(),
+                    features: features(),
                     harnesses: state.harnesses.clone(),
                     workers: state.workers.clone(),
                 };
@@ -48,7 +57,7 @@ pub(super) fn session(
                 )
             }
             None => {
-                let snapshot = state.snapshot_text(device, shared.features(), known);
+                let snapshot = state.snapshot_text(device, features(), known);
                 (
                     snapshot,
                     Vec::new(),
@@ -58,12 +67,15 @@ pub(super) fn session(
             }
         }
     };
-    send_text(socket, first)?;
-    send_events(socket, &missed, cursor, &copies)?;
-    send(socket, &ui::frame(shared))?;
+    out.text(socket, first)?;
+    if *stream {
+        out = Sender::new(true);
+    }
+    out.events(socket, &missed, cursor, &copies)?;
+    out.send(socket, &ui::frame(shared))?;
     let lanes = shared.hub.lock().lanes_frame();
     if let Some(lanes) = lanes {
-        send(socket, &lanes)?;
+        out.send(socket, &lanes)?;
     }
     let mut epoch = shared.hub.lock().epoch.clone();
     // The device's sends lost in a restart, told once per time some were found.
@@ -85,7 +97,7 @@ pub(super) fn session(
                     last_frame = Instant::now();
                     let reply = handle(shared, connection, device, &value);
                     if let Some(reply) = reply {
-                        send(socket, &reply)?;
+                        out.send(socket, &reply)?;
                     }
                 }
                 // A pong to the ping below is the peer answering: it is not idle,
@@ -101,7 +113,7 @@ pub(super) fn session(
                     if error.downcast_ref::<serde_json::Error>().is_some()
                         || error.to_string() == "Invalid app message"
                     {
-                        send(
+                        out.send(
                             socket,
                             &refusal(wire::ErrorCode::Invalid, "Invalid message"),
                         )?;
@@ -127,7 +139,7 @@ pub(super) fn session(
                 .iter()
                 .any(|record| record.id == device)
             {
-                let _ = send(
+                let _ = out.send(
                     socket,
                     &refusal(wire::ErrorCode::Unauthorized, "This device was revoked"),
                 );
@@ -169,7 +181,7 @@ pub(super) fn session(
                 }
                 None => {
                     cursor = state.seq;
-                    let snapshot = state.snapshot_text(device, shared.features(), known);
+                    let snapshot = state.snapshot_text(device, features(), known);
                     (
                         Vec::new(),
                         std::collections::HashMap::new(),
@@ -180,11 +192,11 @@ pub(super) fn session(
             }
         };
         if let Some(snapshot) = resync {
-            send_text(socket, snapshot)?;
+            out.text(socket, snapshot)?;
         }
-        send_events(socket, &events, cursor, &copies)?;
+        out.events(socket, &events, cursor, &copies)?;
         for payload in direct {
-            send(socket, &payload)?;
+            out.send(socket, &payload)?;
         }
         let lost = {
             let state = shared.hub.lock();
@@ -196,7 +208,7 @@ pub(super) fn session(
                 .flatten()
         };
         if let Some(lost) = lost {
-            send(socket, &lost)?;
+            out.send(socket, &lost)?;
         }
         socket.flush()?;
         let (input, output) = wait(socket.get_ref(), &waker, WAIT)?;

@@ -1677,6 +1677,10 @@ pub struct FixStep {
 pub enum SharingKind {
     #[default]
     Claude,
+    /// The admin's Codex (ChatGPT) login, from the target's Claude source.
+    Codex,
+    /// The admin's Antigravity (Google) login, likewise.
+    Agy,
     Git,
     Voice,
     Skill,
@@ -2446,6 +2450,11 @@ pub struct Topic {
     /// never history.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub history: Option<TopicHistory>,
+    /// Its agent exited and its conversation can't continue (its saved
+    /// conversation or project is gone): why, as a sentence. Clients show it
+    /// with Delete in place of the composer; live state, never history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended: Option<String>,
     /// When auto-delete will remove this stopped conversation; absent while
     /// it is live, kept, otherwise exempt, or auto-delete is off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2703,6 +2712,11 @@ pub struct Features {
     /// show a banner asking the owner to restart it. The admin's devices only.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub worker_outdated: bool,
+    /// The hello asked for `deflate: "stream"` and gets it: every frame after
+    /// this one is binary, continuing one raw deflate stream (RFC 1951), each
+    /// ending at a sync flush with its last four bytes (`00 00 ff ff`) left off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deflate_stream: bool,
 }
 
 /// Where a voice call is.

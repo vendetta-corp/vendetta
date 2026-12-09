@@ -189,6 +189,7 @@ pub fn typed_methods() -> Vec<Typed> {
     .chain(rpc::plugins::schemas())
     .chain(rpc::ui::schemas())
     .chain(rpc::workflows::schemas())
+    .chain(rpc::owner::schemas())
     .collect()
 }
 

@@ -120,3 +120,14 @@ test("a file over 20 MB uploads first and is saved from Vendetta's copy", async 
   await row.getByRole("button", { name: "Download big.zip" }).click();
   expect((await download).suggestedFilename()).toBe("big.zip");
 });
+
+test("seven videos go in one message, each uploaded before it", async ({ page }) => {
+  await open(page, "#/topic/t5");
+  await library(page).setInputFiles(Array.from({ length: 7 }, (_, i) => ({ name: `clip${i}.mp4`, mimeType: "video/mp4", buffer: clip })));
+  await expect(page.locator(".tray__item")).toHaveCount(7);
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(mine(page).locator('.video-tile[data-blob^="m-"]')).toHaveCount(7, { timeout: 30_000 });
+  const log = await uploads();
+  expect(log.starts).toHaveLength(7);
+  await expect.poll(async () => (await uploads()).cancels).toHaveLength(7);
+});

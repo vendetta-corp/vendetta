@@ -548,7 +548,10 @@ test.describe("project sharing", () => {
     await expect(page).toHaveURL(/#\/project\/vendetta\/sharing$/);
     const screen = page.getByRole("article", { name: "vendetta sharing" });
     await expect(screen.getByText("Claude and Git are your own login.", { exact: false })).toBeVisible();
-    await expect(screen.getByRole("switch")).toHaveCount(0);
+    // Claude and Git are mine; Codex and Antigravity are grants of their own (#341).
+    await expect(screen.getByRole("switch")).toHaveCount(2);
+    await expect(screen.getByRole("switch", { name: "Codex" })).not.toBeChecked();
+    await expect(screen.getByRole("switch", { name: "Antigravity" })).not.toBeChecked();
     await expect(screen.getByRole("button", { name: "MCP servers: 1" })).toContainText("gateway");
     await expect(screen.getByRole("button", { name: "Skills: 1" })).toContainText("1 from Everyone");
     await screen.getByRole("button", { name: "Share with someone" }).click();
@@ -566,7 +569,7 @@ test.describe("project sharing", () => {
     const screen = page.getByRole("article", { name: "pinebox sharing" });
     await expect(screen.locator(".people-chips .q-chip.is-dim")).toHaveText(["Git", "humanizer", "writing-plans", "Team", "GitHub PAT"]);
     await expect(screen.getByRole("button", { name: "MCP servers: 1" })).toContainText("gateway");
-    await screen.getByRole("button", { name: "Add Skills or Passwords" }).click();
+    await screen.getByRole("button", { name: "Add Codex, Antigravity, Skills, or Passwords" }).click();
     await dialog(page).getByRole("button", { name: "Passwords" }).click();
     await expect(dialog(page).getByRole("heading", { name: "Passwords for pinebox" })).toBeVisible();
     await expect(dialog(page).getByRole("checkbox", { name: "Team" })).toBeDisabled();

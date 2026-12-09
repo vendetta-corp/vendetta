@@ -76,6 +76,8 @@ pub struct Config {
     pub claude: crate::claude_proxy::Settings,
     /// Workflows (`[workflows.NAME]`): instructions and team settings.
     pub workflows: std::collections::BTreeMap<String, crate::workflows::Configured>,
+    /// What agents may do in the owner's place (`[owner]`).
+    pub owner: crate::control::delegated::Settings,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
@@ -140,6 +142,7 @@ impl Default for Config {
             updates: Updates::default(),
             claude: crate::claude_proxy::Settings::default(),
             workflows: std::collections::BTreeMap::new(),
+            owner: crate::control::delegated::Settings::default(),
         }
     }
 }
@@ -217,6 +220,7 @@ impl Config {
         crate::people::sandboxes::validate_tags("worker.tags", &config.worker.tags)?;
         crate::worker::coordinator::validate(&config.coordinator)?;
         crate::workflows::validate(&config.workflows)?;
+        crate::control::delegated::validate(&config.owner)?;
         Ok(config)
     }
 }

@@ -401,6 +401,12 @@ paths = ["src/agents/plans.rs", "src/control/methods/conversation.rs", "src/agen
 before = ["itest"]
 
 [[test]]
+run = "python3 tests/owner_agents.py"
+paths = ["src/control/delegated.rs", "src/control/delegated_cli.rs", "src/control/methods.rs", "src/control/methods/workflows.rs", "src/control/methods/agents.rs", "src/config.rs", "crates/protocol/src/rpc/owner.rs", "tests/owner_agents.py"]
+before = ["itest"]
+note = "An owned worker and a fixture agent: [owner] agents_may applies only once the owner confirms it, an agent cannot confirm, a confirmed install runs and is logged and noted in the agent's chat, a method left out stays refused, a name taken out stops at once and one added waits."
+
+[[test]]
 run = "python3 tests/ephemeral.py"
 paths = ["src/agents/auto_delete.rs", "src/agents/kept.rs", "src/agents/deletion.rs", "src/agents/prompts.rs", "src/agents/lifecycle.rs", "crates/chat-router/src/service.rs", "tests/ephemeral.py"]
 before = ["itest"]
@@ -747,6 +753,12 @@ run = "ios/scripts/isim-history.sh --build"
 paths = ["ios/App/Sources/Views/ChatView.swift", "ios/App/Sources/Model/UITestScenario.swift", "ios/App/Sources/Model/MockWorld.swift", "ios/Packages/VendettaKit/Sources/VendettaKit/Models.swift", "ios/Packages/VendettaKit/Sources/VendettaKit/ChatEngine.swift", "ios/scripts/isim-history.sh", "ios/scripts/isim-scenario.sh", "ios/scripts/isim-build.sh"]
 needs = "isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md)"
 note = "Two driven isim processes under MemoryMax=8G (ISIM_MEMORY_MAX)."
+
+[[test]]
+run = "ios/scripts/isim-ended.sh --build"
+paths = ["ios/App/Sources/Views/ChatView.swift", "ios/App/Sources/Model/UITestScenario.swift", "ios/App/Sources/Model/MockWorld.swift", "ios/Packages/VendettaKit/Sources/VendettaKit/Models.swift", "ios/Packages/VendettaKit/Sources/VendettaKit/ChatEngine.swift", "ios/scripts/isim-ended.sh", "ios/scripts/isim-scenario.sh", "ios/scripts/isim-build.sh"]
+needs = "isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md)"
+note = "One driven isim process under MemoryMax=8G (ISIM_MEMORY_MAX)."
 
 [[test]]
 run = "ios/scripts/isim-search.sh --build"
@@ -1356,7 +1368,7 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/claude_proxy.py"
-paths = ["plugins/claude-proxy/**", "src/claude_proxy.rs", "crates/git-proxy/src/http.rs", "crates/git-proxy/src/listen.rs"]
+paths = ["plugins/claude-proxy/**", "src/claude_proxy.rs", "crates/git-proxy/src/http.rs", "crates/git-proxy/src/listen.rs", "src/people/sharing/**", "tests/claude_proxy.py"]
 before = ["itest"]
 needs = "claude"
 
@@ -1787,3 +1799,8 @@ note = "Fails when a generated reference or a skill's generated block is stale, 
 run = "cargo test --locked -p vendetta --bin vendetta config_reference_is_current"
 paths = ["src/config.rs", "src/config_keys.rs", "src/**/*.rs", "crates/protocol/src/**/*.rs", "crates/vm/src/settings.rs", "docs/configuration-keys.md"]
 note = "Fails when docs/configuration-keys.md differs from the config types: UPDATE_SCHEMA=1 cargo test -p vendetta config_reference."
+
+[[test]]
+run = "python3 tests/perf/nightly.py --self-test"
+paths = ["tests/perf/**", "tests/server_bench.py", ".github/workflows/perf.yml"]
+note = "The nightly check's parsing and comparison, offline. The measuring itself runs in .github/workflows/perf.yml."

@@ -73,12 +73,14 @@ These rules are the owner's: change them only when asked, and add new ones here,
   all at least every 15 s. A prompts event is passed on only when their prompts
   changed, so two linked workers never bounce one.
 - What the admin gives is one store, `sharing.json`, and one resolver (owner, 2026-11-22):
-  Everyone, a person, or a sandbox project gets Claude, Git, Voice, a skill, an MCP server (all its tools) or one of its tools,
+  Everyone, a person, or a sandbox project gets Claude, Codex, Antigravity, Git, Voice, a skill, an MCP server (all its tools) or one of its tools,
   a vault, or an item; a container gets Everyone's, its owner person's, and its own.
   A target's Claude is one entry whose source (`claude@own`, `claude@coordinator`) the
   narrowest level naming one gives (owner, 2026-12-01); the admin's projects and `host`
   take only a source, from their own entry (`plugins/claude-proxy/AGENTS.md`). A new
-  person gets Claude, Git, and Voice; nothing takes away. The proxies, Voice, secrets, and the
+  person gets Claude, Git, and Voice; nothing takes away. Codex and Antigravity (`codex`,
+  `agy`) are grants of their own, never implied by Claude (owner, 12-09, #341), taking the
+  target's Claude source; the host's agents always have them, so `host` takes neither. The proxies, Voice, secrets, and the
   overview read the resolver per target; nothing else decides. Claude and Git switch at once
   (the proxies serve a target's socket only while it gets them; every person's sandbox mounts
   both folders); a sandbox's own Claude login is chosen when its container is made. Agents set

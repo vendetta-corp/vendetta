@@ -140,6 +140,15 @@ export interface HistoryEntry {
   shared?: SharedFrom;
 }
 
+/**
+ * A read asked with an `etag`: `{etag, value}`, or `{etag, unchanged: true}`
+ * when the answer held is still current.
+ */
+export function tagged(value: unknown): { etag?: string; unchanged: boolean; value: unknown } {
+  const read = (value ?? {}) as { etag?: unknown; unchanged?: unknown; value?: unknown };
+  return { etag: typeof read.etag === "string" ? read.etag : undefined, unchanged: read.unchanged === true, value: read.value };
+}
+
 /** History as the server orders it: live first, running before the rest, then by recent activity. */
 export function parseHistory(value: unknown): HistoryEntry[] {
   return ((value as { entries?: Wire.HistoryEntry[] }).entries ?? []).map((entry) => {

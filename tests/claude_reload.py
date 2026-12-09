@@ -160,8 +160,15 @@ def main():
         assert receipt.get('submitted') is True, receipt
         wait(lambda: 'task' in kinds, f'The background subagent never ran its command:\n{screen()}\n{kinds}', timeout=60)
         before = helpers()
+        # Claude's own notices of each Mod reload, the scrollback included.
+        reloads = lambda: tmux('capture-pane', '-p', '-S', '-', '-t', 'reload').count('vendetta: reloaded')
+        reloaded = reloads()
         bridge.write_text(bridge.read_text() + '\n// Another owned test change.\n')
         wait(lambda: BACKGROUND_REPLY in screen(), f'The background turn did not finish:\n{screen()}', timeout=60)
+        turn_ended = time.monotonic()
+        # When Claude reloads the Mod is its own, and slow on a loaded host: the takeover is
+        # timed from the reload.
+        wait(lambda: reloads() > reloaded, f'Claude did not reload the Mod again:\n{screen()}', timeout=60)
         ended = time.monotonic()
         # The subagent's command still runs in the old Mod; the reloaded one reports regardless.
         wait(lambda: helpers() - before,
@@ -173,10 +180,12 @@ def main():
                      timeout=max(.5, TAKEOVER_S - (time.monotonic() - ended)))
         assert not gate[0].exists() and 'report' not in kinds, kinds
         took = time.monotonic() - ended
+        since_turn = time.monotonic() - turn_ended
         gate[0].touch()
         wait(lambda: 'report' in kinds, f'The subagent never reported:\n{screen()}\n{kinds}', timeout=60)
         wait(idle, f'Claude did not read idle once the subagent ended:\n{screen()}', timeout=60)
-        print(f'PASS a reloaded Mod reports within {took:.1f}s while the old one holds a background call')
+        print(f'PASS a reloaded Mod reports {took:.1f}s after Claude reloaded it ({since_turn:.1f}s after the turn) '
+              'while the old one holds a background call')
     finally:
         release.set()
         if gate:

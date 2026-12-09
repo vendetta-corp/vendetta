@@ -15,6 +15,7 @@ pub mod harnesses;
 pub mod hosts;
 pub mod launch;
 pub mod overview;
+pub mod owner;
 pub mod people;
 pub mod plugins;
 pub mod projects;

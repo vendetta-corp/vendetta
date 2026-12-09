@@ -2,6 +2,8 @@
 //! who the owner is among its callers (`owner`), and the commands asked again
 //! under their request ID (`requests`).
 
+pub(crate) mod delegated;
+pub(crate) mod delegated_cli;
 pub(crate) mod methods;
 pub(crate) mod owner;
 pub(crate) mod requests;

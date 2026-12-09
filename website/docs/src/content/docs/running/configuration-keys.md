@@ -57,6 +57,8 @@ Every key `~/.config/vendetta/config.toml` takes, with its default. [Configurati
 | `[notifications] include_reply` | boolean | `false` | Finished-turn alerts show the start of the agent's final reply. |
 | `[notifications] include_title` | boolean | `false` | Alerts name the agent by its title, which may hold private text. |
 | `[notifications] label` | string | `""` | A host name shown in each alert; empty for none. |
+| `[owner]` | table | | What agents may do in the owner's place (`[owner]`). |
+| `[owner] agents_may` | list of string | `[]` | Owner-only methods agents may call in the owner's place, once the owner confirms them (`vendetta owner confirm`). |
 | `[people]` | table | | What each person's sandboxes may use (the admin's). |
 | `[people] cpus` | number | `2.0` | Each sandbox's CPUs. |
 | `[people] master` | boolean | `true` | Make each person's Master: an agent in their `master` sandbox project. |

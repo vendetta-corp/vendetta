@@ -146,6 +146,9 @@ fn heartbeats_keep_the_activity_time_until_the_state_changes() {
     host.persist().unwrap();
     assert_eq!(host.hook_inode, inode);
     assert_eq!(read(&host).heartbeat_ms, first.heartbeat_ms);
+    // ...until the last write is a beat old, which leaves the worker's 5 s
+    // freshness a margin over the Mod's polls.
+    assert!(BEAT * 2 <= FRESH);
     // ...until the last write is a beat old.
     if let Some((_, at)) = host.written.as_mut() {
         *at -= BEAT;

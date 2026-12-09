@@ -132,19 +132,73 @@ pub(super) fn send_text(socket: &mut WebSocket<TcpStream>, text: String) -> Resu
     Ok(())
 }
 
-/// One event goes as it is; several go as one `events` frame up to `seq`.
-/// `copies` are [`crate::app::State::copies`] of `events`, taken with them.
-pub(super) fn send_events(
-    socket: &mut WebSocket<TcpStream>,
-    events: &[Arc<String>],
-    seq: u64,
-    copies: &std::collections::HashMap<String, Option<Value>>,
-) -> Result<()> {
-    match events {
-        [] => Ok(()),
-        [event] => send_text(socket, event.as_str().to_owned()),
-        _ => send_text(socket, crate::app::batch(events, seq, copies).to_string()),
+/// How one connection's frames go: as [`send_text`] sends them, or, once
+/// its hello asked for `deflate: "stream"`, each binary, continuing one raw
+/// deflate stream to a sync flush, its last four bytes (`00 00 ff ff`) left
+/// off. A frame like one before then costs a few bytes: a topic's ~750 B
+/// change goes in ~60.
+pub(super) struct Sender(Option<flate2::Compress>);
+
+/// What a sync flush ends with.
+const SYNC_TAIL: [u8; 4] = [0, 0, 0xff, 0xff];
+
+impl Sender {
+    pub(super) fn new(stream: bool) -> Self {
+        Self(stream.then(|| flate2::Compress::new(flate2::Compression::default(), false)))
     }
+
+    pub(super) fn send(&mut self, socket: &mut WebSocket<TcpStream>, value: &Value) -> Result<()> {
+        self.text(socket, value.to_string())
+    }
+
+    pub(super) fn text(&mut self, socket: &mut WebSocket<TcpStream>, text: String) -> Result<()> {
+        match &mut self.0 {
+            None => send_text(socket, text),
+            Some(compress) => {
+                socket.send(Message::binary(deflate_sync(compress, text.as_bytes())?))?;
+                Ok(())
+            }
+        }
+    }
+
+    /// One event goes as it is; several go as one `events` frame up to `seq`.
+    /// `copies` are [`crate::app::State::copies`] of `events`, taken with them.
+    pub(super) fn events(
+        &mut self,
+        socket: &mut WebSocket<TcpStream>,
+        events: &[Arc<String>],
+        seq: u64,
+        copies: &std::collections::HashMap<String, Option<Value>>,
+    ) -> Result<()> {
+        match events {
+            [] => Ok(()),
+            [event] => self.text(socket, event.as_str().to_owned()),
+            _ => self.text(socket, crate::app::batch(events, seq, copies).to_string()),
+        }
+    }
+}
+
+/// `input` deflated into `compress`'s stream up to a sync flush, the flush's
+/// tail left off.
+pub(super) fn deflate_sync(compress: &mut flate2::Compress, input: &[u8]) -> Result<Vec<u8>> {
+    let mut out = Vec::with_capacity(input.len() / 2 + 64);
+    let start = compress.total_in();
+    loop {
+        if out.len() == out.capacity() {
+            out.reserve(out.capacity());
+        }
+        let read = (compress.total_in() - start) as usize;
+        compress.compress_vec(&input[read..], &mut out, flate2::FlushCompress::Sync)?;
+        let read = (compress.total_in() - start) as usize;
+        // Done once all is read and the flush fit: room was left over.
+        if read == input.len() && out.len() < out.capacity() {
+            break;
+        }
+    }
+    if out.ends_with(&SYNC_TAIL) {
+        out.truncate(out.len() - SYNC_TAIL.len());
+    }
+    Ok(out)
 }
 
 /// What one bounded read brought: a message, a sign the peer is there (a pong
@@ -278,7 +332,7 @@ pub(super) fn connection(stream: TcpStream, shared: &Arc<Shared>) -> Result<()> 
             .map(Opening::Hello),
         _ => None,
     };
-    let (device, epoch, cursor, known) = match opening {
+    let (device, epoch, cursor, known, stream) = match opening {
         Some(Opening::Pair(pair)) => {
             let code = pair.code.as_deref().unwrap_or_default();
             let name = pair.device_name.as_deref().unwrap_or("iPhone");
@@ -294,7 +348,7 @@ pub(super) fn connection(stream: TcpStream, shared: &Arc<Shared>) -> Result<()> 
                             },
                         ),
                     )?;
-                    (device, String::new(), 0, Vec::new())
+                    (device, String::new(), 0, Vec::new(), false)
                 }
                 Err(error) => {
                     fail(shared);
@@ -326,6 +380,7 @@ pub(super) fn connection(stream: TcpStream, shared: &Arc<Shared>) -> Result<()> 
                 hello.epoch.unwrap_or_default(),
                 hello.cursor.as_ref().map_or(0, wire::Cursor::seq),
                 hello.known.unwrap_or_default(),
+                hello.deflate.as_deref() == Some("stream"),
             )
         }
         None => {
@@ -348,6 +403,7 @@ pub(super) fn connection(stream: TcpStream, shared: &Arc<Shared>) -> Result<()> 
             .take(MAX_KNOWN)
             .filter(|key| key.len() <= 64)
             .collect(),
+        stream,
     };
     {
         let mut state = shared.hub.lock();

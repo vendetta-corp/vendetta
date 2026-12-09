@@ -58,6 +58,34 @@ vendetta config reload   # apply it now and print what changed
 | `[instances] display_name` | What people you add see you called | your login name | [People](/running/people/) |
 | `[people]` | Limits on each person's sandboxes, and whether they get a Master | | [People](/running/people/#what-add-makes) |
 | `[person]` | Written by the admin into a person's config; do not edit | | |
+| `[owner] agents_may` | Owner-only methods agents may call in your place, once you confirm them with `vendetta owner confirm` | `[]` | [below](#agents-in-your-place) |
+
+## Agents in your place
+
+Some calls are yours alone: an agent asking for them is refused `owner_only:`. Name those
+your agents may make for you:
+
+```toml
+[owner]
+agents_may = ["workflow_install", "workflow_update", "workflow_remove", "trust_project"]
+```
+
+It may name `workflow_install`, `workflow_update`, `workflow_remove`, `workflow_set`,
+`trust_project`, and `approve_project_item`; any other name makes the file invalid.
+Approvals stay yours whatever it says: permission prompts, secret requests and grants, the
+secrets policy, vault settings.
+
+A name applies only once you confirm it, at your terminal or in the Vendetta app, so an
+agent that edits the file grants itself nothing. Removing a name applies at once.
+
+```sh
+vendetta owner status    # configured, confirmed, in force, waiting for you
+vendetta owner confirm   # confirm agents_may as it stands
+```
+
+Each call an agent makes this way is a line in the worker's log and a note in that agent's
+chat. The config file is yours: agents run as you and can write it, which is why nothing in
+`[owner]` applies before you confirm it.
 
 ## Harnesses
 

@@ -157,6 +157,8 @@ export interface Topic {
   staleBuild?: Wire.StaleBuild;
   /** Its history could not be read (`failed`: "Couldn't load this chat's history" with Retry), or is read again (`retrying`). Live state, never saved. */
   history?: Wire.TopicHistory;
+  /** Its exited conversation can't continue: why, shown with Delete in place of the composer. Live state, never saved. */
+  ended?: string;
   /** Its conversation's hash, as `vendetta://conversation/HASH` names it, while it has one. */
   conversation?: string;
   /** Its conversation as every endpoint of the fleet names it, by which a switch of endpoints finds it again. */
