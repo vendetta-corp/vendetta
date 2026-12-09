@@ -925,7 +925,14 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
         {topic && hasQueue && !running && <QueueBar topic={topic} />}
         {((simple ? !!simpleLine : running) || !!progress) && <WorkingBar working={simple ? !!simpleLine : running} label={simple ? simpleLine : undefined} since={running ? since : undefined} progress={progress} topic={topic} queued={topic && hasQueue && running ? topic : undefined} background={simple ? undefined : background} accessory={!voiceHere && !blocked && !away && !simple ? <ComposerModes topic={topic} compact /> : undefined} />}
         {topic && info?.subagents?.length ? <SubagentStrip subagents={info.subagents} /> : null}
-        {away ? (
+        {topic && info?.ended && info.state === "exited" ? (
+          <div className="shared-line ended-line" role="status">
+            <span>{info.ended}</span>
+            <Button size="sm" variant="danger" icon={<Trash2 size={14} />} onClick={() => setConfirm(deleteConfirmation([chatTarget(topic)]))}>
+              Delete
+            </Button>
+          </div>
+        ) : away ? (
           <div className="shared-line" role="status">
             <Server size={14} aria-hidden />
             <span>{workerUnreachableNote(away.name, direct)}</span>

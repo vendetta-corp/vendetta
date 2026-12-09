@@ -482,6 +482,9 @@ struct ChatView: View {
                     } else if let voice = model.voiceMode, voice.topic == topic {
                         VoiceModeBar(voice: voice)
                             .transition(.opacity)
+                    } else if let ended = info?.ended {
+                        // Its conversation can't continue: said before anything is written.
+                        EndedComposerNote(note: ended) { confirmDelete = true }
                     } else if let away {
                         UnreachableComposerNote(note: workerUnreachableNote(name: away.name, direct: model.unreachableDirect))
                     } else if let note = info?.access.composerNote {
@@ -3324,6 +3327,33 @@ struct InterruptedMark: View {
 
 /// In the composer's place while the chat's worker is out of reach: the app is direct
 /// to another worker, and nothing reaches this one until the coordinator is back.
+/// In place of the composer, for an exited chat whose conversation can't
+/// continue: why, and Delete.
+struct EndedComposerNote: View {
+    var note: String
+    var delete: () -> Void
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 12) {
+            Text(note)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier("ended-composer-note")
+            Button(role: .destructive, action: delete) {
+                Label("Delete", systemImage: "trash")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .accessibilityIdentifier("ended-delete")
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(.bar)
+    }
+}
+
 struct UnreachableComposerNote: View {
     var note: String
 
