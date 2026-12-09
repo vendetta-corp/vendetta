@@ -42,6 +42,8 @@ const FILE: &str = "proxies.json";
 /// The mirrored sockets, kept so they stay across a restart while unlinked.
 const SOCKETS_FILE: &str = "proxy-sockets.json";
 pub const CLAUDE_SOCKET: &str = "claude.sock";
+/// The Codex login's, beside it on every target that takes Claude's (#298).
+pub const CODEX_SOCKET: &str = "codex.sock";
 pub const GITCONFIG: &str = "gitconfig";
 pub const CLAUDE_PLUGIN: &str = "claude-proxy";
 pub const GIT_PLUGIN: &str = "git-proxy";
@@ -180,6 +182,14 @@ pub fn launch_environment(provider: &str) -> Vec<String> {
     {
         environment.extend(claude_login_environment(provider, &dir.join(CLAUDE_SOCKET)));
     }
+    // Codex's login comes from where Claude's does (#298), through the
+    // worker's loopback bridge.
+    if provider == "codex"
+        && host_login() == crate::claude_proxy::Login::Coordinator
+        && let Some(bridge) = crate::worker::codex_bridge::ensure()
+    {
+        environment.extend(codex_login_environment(&bridge));
+    }
     if git() {
         environment.extend([
             "GIT_CONFIG_COUNT=1".into(),
@@ -195,6 +205,15 @@ pub fn launch_environment(provider: &str) -> Vec<String> {
 /// tools the owner picked for this worker's agents with `--plugin-dir`, as
 /// Claude does through `CLAUDE_CODE_PLUGIN_DIRS`.
 pub fn launch_arguments(provider: &str) -> Vec<String> {
+    if crate::people::sandboxes::inside::inside() {
+        return Vec::new();
+    }
+    if provider == "codex"
+        && host_login() == crate::claude_proxy::Login::Coordinator
+        && let Some(bridge) = crate::worker::codex_bridge::ensure()
+    {
+        return codex_login_arguments(&bridge);
+    }
     let plugin = crate::claude_proxy::host_tools_dir().join("shared/plugin");
     if provider == "omp" && plugin.join(".claude-plugin/plugin.json").is_file() {
         return vec!["--plugin-dir".into(), plugin.display().to_string()];
@@ -236,6 +255,38 @@ pub fn claude_login_environment(provider: &str, socket: &Path) -> Vec<String> {
         environment.push(format!("{OMP_CLAUDE_SOCKET}={}", socket.display()));
     }
     environment
+}
+
+/// Where Codex's base URLs point under the bridge's origin, as the Claude
+/// proxy's Codex side serves them (`plugins/claude-proxy/src/codex`).
+const CODEX_AUTHAPI_PATH: &str = "/authapi";
+const CODEX_OPENAI_PATH: &str = "/backend-api/codex";
+const CODEX_CHATGPT_PATH: &str = "/backend-api/";
+
+/// The variables that give Codex the login behind `bridge`: its key as a
+/// personal access token, which only the bridge takes, and where Codex
+/// checks it. Neither is a credential of the owner's.
+pub fn codex_login_environment(bridge: &crate::worker::codex_bridge::Bridge) -> Vec<String> {
+    vec![
+        format!("CODEX_ACCESS_TOKEN={}", bridge.key),
+        format!(
+            "CODEX_AUTHAPI_BASE_URL={}{}",
+            bridge.origin(),
+            CODEX_AUTHAPI_PATH
+        ),
+    ]
+}
+
+/// Codex's base URLs on `bridge`, which it reads only from its config:
+/// `-c` overrides at launch, never kept in its own config.
+pub fn codex_login_arguments(bridge: &crate::worker::codex_bridge::Bridge) -> Vec<String> {
+    let origin = bridge.origin();
+    vec![
+        "-c".into(),
+        format!("openai_base_url=\"{origin}{}\"", CODEX_OPENAI_PATH),
+        "-c".into(),
+        format!("chatgpt_base_url=\"{origin}{}\"", CODEX_CHATGPT_PATH),
+    ]
 }
 
 /// What `provider` starts with in a sandbox: Claude takes the admin's login
@@ -424,12 +475,18 @@ pub fn watch() {
                     .filter(|target| {
                         target.claude && target.login == crate::claude_proxy::Login::Coordinator
                     })
-                    .take(MAX_SOCKETS)
-                    .map(|target| {
-                        let path = target.dir.join(CLAUDE_SOCKET);
-                        ((target.id, CLAUDE_SOCKET.to_owned()), path)
+                    .flat_map(|target| {
+                        // The Codex login goes where the Claude login goes (#298).
+                        [CLAUDE_SOCKET, CODEX_SOCKET].map(|socket| {
+                            let path = target.dir.join(socket);
+                            ((target.id.clone(), socket.to_owned()), path)
+                        })
                     })
+                    .take(MAX_SOCKETS)
                     .collect();
+                if wanted.keys().any(|(target, _)| target == HOST) {
+                    crate::worker::codex_bridge::ensure();
+                }
                 *CLAUDE_SOCKETS.lock().unwrap() = Some(wanted);
                 sync();
                 thread::sleep(crate::worker::timer(
@@ -609,18 +666,28 @@ fn accept(target: &str, socket: &str, listener: &UnixListener, stop: &AtomicBool
             continue;
         }
         let link = crate::worker::fleet::link().filter(|link| !link.closed());
-        let claude_socket = !is_git(socket);
+        let login_socket = !is_git(socket);
         let why = match &link {
-            _ if !claude_socket => None,
+            _ if !login_socket => None,
             _ if !joined() => Some(NOT_JOINED),
             None => Some(UNREACHABLE),
             Some(_) if !claude() => Some(NOT_OFFERED),
             Some(_) => None,
         };
         if let Some(why) = why {
+            let login = if socket == CODEX_SOCKET {
+                "Codex"
+            } else {
+                "Claude"
+            };
             let _ = thread::Builder::new()
-                .name("claude refusal".into())
-                .spawn(move || refuse(stream, why));
+                .name("login refusal".into())
+                .spawn(move || {
+                    refuse(
+                        stream,
+                        &why.replace("Claude login", &format!("{login} login")),
+                    )
+                });
             continue;
         }
         let Some(link) = link else {
