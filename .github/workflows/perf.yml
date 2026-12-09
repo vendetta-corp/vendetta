@@ -1,7 +1,7 @@
 # Nightly performance check: tests/perf/nightly.py runs the server bench (counts, timings, CPU,
 # memory) and VendettaKit's benchmarks three times and holds their medians to
-# tests/perf/baseline.json. A regression fails the run and is filed as a GitHub issue, or
-# commented on the open one for that metric. A push to a perf/** branch runs it on that branch.
+# tests/perf/baseline.json. A regression fails the run and is filed as a GitHub issue per
+# call or phase, or commented on the open one. A push to a perf/** branch runs it on that branch.
 name: perf
 on:
   schedule:

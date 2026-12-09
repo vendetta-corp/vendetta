@@ -21,8 +21,9 @@ A metric regresses when its median is above its baseline by more than both the r
 tolerance and the absolute floor (tests/perf/baseline.json, or the defaults below by
 prefix). Metrics missing from the baseline are reported, never failed. Any regression
 exits 1; with --file-issues (GH_TOKEN, GITHUB_REPOSITORY set) each one is filed as a
-GitHub issue titled "Perf regression: METRIC", or commented on the open one of that title,
-with the baseline, the value, every run's value, and the commits since the last passing run.
+GitHub issue per family (a call's or a phase's metrics, such as count.list_history), titled
+"Perf regression: FAMILY", or commented on the open one of that title, with each metric's
+baseline, value and runs, and the commits since the last passing run.
 
 To move a baseline on purpose (a feature that costs more, or a faster runner), run the
 workflow, download its `perf-results` artifact, then commit what
@@ -190,29 +191,36 @@ def gh(*args, check=True):
 
 
 def commit_range(repo, sha):
-    """The commits since the last passing run of this workflow on this branch."""
+    """The commits since the last passing run of this workflow: on this branch,
+    else on main, else on any branch."""
     workflow = os.environ.get('PERF_WORKFLOW', 'perf.yml')
     branch = os.environ.get('GITHUB_REF_NAME', 'main')
-    last = gh('run', 'list', '-R', repo, '--workflow', workflow, '--branch', branch, '--status', 'success',
-              '--limit', '1', '--json', 'headSha', '-q', '.[0].headSha // ""', check=False).strip()
-    if last and last != sha:
-        return f'https://github.com/{repo}/compare/{last}...{sha}', f'{last[:9]}..{sha[:9]}'
+    for scope in (['--branch', branch], ['--branch', 'main'], []):
+        last = gh('run', 'list', '-R', repo, '--workflow', workflow, *scope, '--status', 'success',
+                  '--limit', '1', '--json', 'headSha', '-q', '.[0].headSha // ""', check=False).strip()
+        if last and last != sha:
+            return f'https://github.com/{repo}/compare/{last}...{sha}', f'{last[:9]}..{sha[:9]}'
     return f'https://github.com/{repo}/commits/{sha}', f'up to {sha[:9]} (no earlier passing run)'
 
 
-def issue_body(regression, repo, sha, run_url):
-    name, base, value, runs, relative, floor = regression
+def family(name):
+    """What one cause moves together: a call's or a phase's metrics (count.list_history,
+    cpu.idle), each kit benchmark."""
+    return '.'.join(name.split('.')[:2])
+
+
+def issue_body(group, repo, sha, run_url):
     url, span = commit_range(repo, sha)
-    return (f'The nightly performance check found `{name}` over its baseline.\n\n'
-            f'| | |\n|---|---|\n| baseline | {base:g} |\n| value (median) | {value:g} |\n'
-            f'| runs | {" ".join("-" if v is None else f"{v:g}" for v in runs)} |\n'
-            f'| limit | +{relative:.0%} and +{floor:g} |\n'
-            f'| commits | [{span}]({url}) |\n| branch | `{os.environ.get("GITHUB_REF_NAME", "?")}` |\n'
-            f'| run | {run_url} |\n\n'
-            'What the metric measures and how to move its baseline on purpose: `tests/perf/nightly.py`.')
+    rows = '\n'.join(f'| `{name}` | {base:g} | {value:g} | {" ".join("-" if v is None else f"{v:g}" for v in runs)} '
+                     f'| +{relative:.0%} and +{floor:g} |' for name, base, value, runs, relative, floor in group)
+    return (f'The nightly performance check found `{family(group[0][0])}` over its baseline.\n\n'
+            f'| metric | baseline | value (median) | runs | limit |\n|---|---|---|---|---|\n{rows}\n\n'
+            f'Commits: [{span}]({url}) on `{os.environ.get("GITHUB_REF_NAME", "?")}`. Run: {run_url}\n\n'
+            'What each metric measures, and how to move a baseline on purpose: `tests/perf/nightly.py`.')
 
 
 def file_issues(regressions):
+    """One issue per family, or a comment on the open one of the same title."""
     repo, sha = os.environ['GITHUB_REPOSITORY'], os.environ.get('GITHUB_SHA', '')
     run_url = f'{os.environ.get("GITHUB_SERVER_URL", "https://github.com")}/{repo}/actions/runs/{os.environ.get("GITHUB_RUN_ID", "")}'
     gh('label', 'create', LABEL, '-R', repo, '--color', 'B60205', '--description',
@@ -220,9 +228,12 @@ def file_issues(regressions):
     open_issues = json.loads(gh('issue', 'list', '-R', repo, '--label', LABEL, '--state', 'open',
                                 '--limit', '200', '--json', 'number,title'))
     by_title = {issue['title']: issue['number'] for issue in open_issues}
+    groups = {}
     for regression in regressions:
-        title = f'Perf regression: {regression[0]}'
-        body = issue_body(regression, repo, sha, run_url)
+        groups.setdefault(family(regression[0]), []).append(regression)
+    for name, group in sorted(groups.items()):
+        title = f'Perf regression: {name}'
+        body = issue_body(group, repo, sha, run_url)
         if title in by_title:
             print(gh('issue', 'comment', str(by_title[title]), '-R', repo, '--body', body).strip())
         else:
@@ -271,6 +282,7 @@ counts per call overview: all=40  proc_stat=0  proc_other=0  stat=30  history_st
     assert regressions == [], regressions  # within tolerance or under the floor
     _, new = compare({'kit.x': {'median': 1, 'runs': [1]}}, {'metrics': {}})
     assert new == ['kit.x']
+    assert family('count.list_history.stat') == 'count.list_history' and family('kit.tree_x3') == 'kit.tree_x3'
     print('nightly.py self-test passed')
 
 
