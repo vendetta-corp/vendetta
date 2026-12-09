@@ -846,7 +846,11 @@ fn recorded_in(dir: &Path, key: &str, now: i64) -> Vec<Entry> {
         .collect()
 }
 
-fn load_newest(dir: &Path, now: i64, journals: usize, window: Window) -> Vec<Entry> {
+/// The history folder's journals, with their metadata. One listing serves
+/// every reader: a listing is reused by its site alone, so a reader that wants
+/// only some journals filters this one rather than listing with its own filter,
+/// which another reader's reused listing would answer.
+fn journal_files(dir: &Path) -> Option<Vec<(PathBuf, fs::Metadata)>> {
     // A journal renamed over during the listing is still read by its path.
     let journal = |path: &Path| {
         path.file_name().is_some_and(|name| name != "deleted.json")
@@ -854,7 +858,11 @@ fn load_newest(dir: &Path, now: i64, journals: usize, window: Window) -> Vec<Ent
                 .extension()
                 .is_some_and(|extension| extension == "json" || extension == "lock")
     };
-    let Some(files) = crate::listing::list_reusing(dir, "history journals", journal) else {
+    crate::listing::list_reusing(dir, "history journals", journal)
+}
+
+fn load_newest(dir: &Path, now: i64, journals: usize, window: Window) -> Vec<Entry> {
+    let Some(files) = journal_files(dir) else {
         return vec![];
     };
     let cleanup_lock = fs::File::open(dir)
@@ -1003,8 +1011,9 @@ fn own_session_file(
             .and_then(|name| name.to_str())
             .is_some_and(|name| name.ends_with(&suffix))
     };
-    crate::listing::list_reusing(directory, "history named", named)?
+    journal_files(directory)?
         .into_iter()
+        .filter(|(path, _)| named(path))
         .filter(|(_, metadata)| metadata.modified().is_ok_and(|modified| !expired(modified)))
         .filter_map(|(path, _)| fs::read(path).ok())
         .filter_map(|raw| serde_json::from_slice::<Vec<Entry>>(&raw).ok())

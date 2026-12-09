@@ -48,6 +48,8 @@ static REUSED: LazyLock<Mutex<Reused>> = LazyLock::new(|| Mutex::new(HashMap::ne
 /// As [`list`], for a directory whose files are only ever replaced by a
 /// rename: while the directory itself is unchanged, the last listing this
 /// `site` made of it within [`REUSE`], without statting each file again.
+/// A reused listing was filtered by its first caller's `keep`: every call at
+/// one `site` passes the same filter.
 pub fn list_reusing(
     dir: &Path,
     site: &'static str,

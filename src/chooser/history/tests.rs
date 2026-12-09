@@ -1,4 +1,5 @@
 use super::*;
+use std::time::{Duration, SystemTime};
 use vendetta_protocol::{State, pane::same_server};
 
 #[test]
@@ -468,6 +469,59 @@ fn a_transcript_hint_comes_from_the_journal_named_for_its_process() {
         ),
         Some(PathBuf::from("/transcripts/observed.jsonl"))
     );
+}
+
+#[test]
+fn each_process_finds_its_own_journal_while_another_listing_is_reused() {
+    let dir = crate::test_support::tempdir().unwrap();
+    let observed = |pid: u32| {
+        let mut entry = entry();
+        entry.provider = "fixture".into();
+        entry.pid = pid;
+        entry.session_file = format!("/transcripts/{pid}.jsonl");
+        append(dir.path(), "observed", &entry).unwrap();
+        entry
+    };
+    let first = observed(100);
+    let second = observed(200);
+    // The second's journal is older than the newest journals a listing reads,
+    // so only the journal named for it can say where its transcript is.
+    let old = SystemTime::now() - Duration::from_secs(3600);
+    for name in [
+        "observed-fixture-200-99.json",
+        "observed-fixture-200-99.lock",
+    ] {
+        let path = dir.path().join(name);
+        if path.exists() {
+            fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(old)
+                .unwrap();
+        }
+    }
+    for pid in 1000..1000 + LISTED_JOURNALS as u32 {
+        observed(pid);
+    }
+    // A listing is reused only while its folder has been quiet a moment.
+    fs::File::open(dir.path())
+        .unwrap()
+        .set_modified(SystemTime::now() - Duration::from_secs(1))
+        .unwrap();
+    let hint = |entry: &Entry| {
+        session_file_from(
+            dir.path(),
+            &entry.boot,
+            "fixture",
+            entry.pid,
+            &entry.process_start,
+            &entry.session_id,
+            entry.updated_ms,
+        )
+    };
+    assert_eq!(hint(&first), Some(PathBuf::from("/transcripts/100.jsonl")));
+    assert_eq!(hint(&second), Some(PathBuf::from("/transcripts/200.jsonl")));
 }
 
 #[test]
