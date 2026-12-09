@@ -50,4 +50,5 @@ brief = "You are this project's general manager under the vendetta workflow. Rea
 
 [schedules.pull-request]
 agent = "general"
+quiet = true
 prompt = "GitHub sent a pull request event, below. Route it as your instructions say."

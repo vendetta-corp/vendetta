@@ -121,6 +121,9 @@ An agent in a [sandbox](/running/sandboxes/) reads the workflows of the Vendetta
 for the sandbox's project, with roles from its teams there, and takes its named roles; the
 sandbox's own config has none. While the sandbox cannot reach its host, its agents read none.
 
+[Reviewed pull requests](/using/review-workflow/) is a complete one: a manager per GitHub issue,
+and an independent reviewer bot for each pull request.
+
 ## Vendetta's own: default
 
 The `default` workflow ships with Vendetta and applies everywhere: its manager text is how a
