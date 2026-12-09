@@ -52,7 +52,7 @@ pub(crate) fn before(config: Option<&Path>) -> Result<Before> {
     let settings = crate::config::Config::load(config.map(Path::to_path_buf))?;
     let tmux_socket = settings.tmux_socket();
     let scheduler = scheduler_pid(&tmux_socket)?.map(|pid| service(pid, "schedule"));
-    let running = crate::worker::notifications::running()?;
+    let running = crate::update::above::above().running()?;
     // The worker is the process that answers, else the one its state names.
     let pid = answering()
         .map(|(pid, _)| pid)
@@ -200,7 +200,7 @@ const STOP_WAIT: Duration = Duration::from_secs(30);
 /// Asks the running worker to stop as `notify stop` does, then ends every
 /// worker process of this state directory that outlived it.
 fn stop_workers() {
-    if let Err(error) = crate::worker::notifications::stop_running() {
+    if let Err(error) = crate::update::above::above().stop_running() {
         eprintln!("Stopping the worker: {error:#}");
     }
     let deadline = Instant::now() + vendetta_protocol::timer("UPDATE_STOP", STOP_WAIT);
@@ -377,7 +377,7 @@ fn unhealthy(before: &Before, expected: &str) -> Result<Option<String>> {
     if !others.is_empty() {
         return Ok(Some(format!("other workers still run: {others:?}")));
     }
-    let Some(running) = crate::worker::notifications::running()? else {
+    let Some(running) = crate::update::above::above().running()? else {
         return Ok(Some("the worker has no state yet".into()));
     };
     if running.pid != pid || !running.ready {

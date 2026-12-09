@@ -348,14 +348,7 @@ fn stop(paths: &Paths) -> Result<()> {
     }
 }
 
-/// The running worker as `vendetta update` restarts it.
-pub(crate) struct RunningWorker {
-    pub(crate) pid: u32,
-    pub(crate) ready: bool,
-    /// Each plugin's state.
-    pub(crate) plugins: BTreeMap<String, String>,
-}
-
+pub(crate) use crate::update::above::RunningWorker;
 /// The running worker; `None` while it is stopped.
 pub(crate) fn running() -> Result<Option<RunningWorker>> {
     let paths = Paths::new()?;

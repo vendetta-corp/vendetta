@@ -330,7 +330,7 @@ note = "Leases on an owned coordinator and two owned workers with scripted lease
 
 [[test]]
 run = "python3 tests/rollout.py"
-paths = ["src/coordinator/rollout.rs", "src/coordinator/serve.rs", "src/coordinator/mod.rs", "src/coordinator/registry.rs", "src/worker/coordinator.rs", "src/base/enrollment.rs", "src/base/identity.rs", "src/update/**", "crates/protocol/src/rpc/coordinator.rs", "tests/rollout.py", "src/base/settings/coordinator.rs", "src/base/link/**"]
+paths = ["src/coordinator/rollout.rs", "src/coordinator/serve.rs", "src/coordinator/mod.rs", "src/coordinator/registry.rs", "src/worker/coordinator.rs", "src/base/enrollment.rs", "src/base/identity.rs", "src/update/**", "crates/protocol/src/rpc/coordinator.rs", "tests/rollout.py", "src/base/settings/coordinator.rs", "src/base/link/**", "src/worker/above.rs"]
 before = ["itest"]
 note = "An owned coordinator and two owned workers on their own installs: a good rollout, and one a worker fails, which rolls every one back."
 
@@ -1587,7 +1587,7 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/update.py"
-paths = ["src/update/**", "integrations/binaries.txt", "src/worker/notifications.rs", "src/people/sharing/mod.rs", "src/config.rs", "crates/scheduler/src/lib.rs", "crates/protocol/src/rpc/coordinator.rs", "tests/update.py", "src/base/settings/notifications.rs", "src/base/settings/mod.rs", "src/base/mod.rs", "src/base/files.rs"]
+paths = ["src/update/**", "integrations/binaries.txt", "src/worker/notifications.rs", "src/people/sharing/mod.rs", "src/config.rs", "crates/scheduler/src/lib.rs", "crates/protocol/src/rpc/coordinator.rs", "tests/update.py", "src/base/settings/notifications.rs", "src/base/settings/mod.rs", "src/base/mod.rs", "src/base/files.rs", "src/worker/above.rs"]
 before = ["itest"]
 
 [[test]]
