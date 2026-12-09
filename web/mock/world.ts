@@ -663,7 +663,15 @@ export const LAUNCH_OPTIONS = {
       team: { model: "sonnet", effort: "high" },
     },
     { provider: "codex", models: [], team: {} },
-    { provider: "omp", models: [], team: {} },
+    {
+      provider: "omp",
+      models: [],
+      team: {},
+      logins: [
+        { provider: "claude", default: "own", choose: true },
+        { provider: "codex", default: "coordinator", choose: true },
+      ],
+    },
     { provider: "opencode", models: [], team: {} },
   ],
 };

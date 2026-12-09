@@ -303,9 +303,10 @@ pub fn current_targets() -> Result<Vec<Target>> {
         ..
     } = given(&store, &crate::people::sharing::To::Host, default);
     // The agents this worker starts on its own host take the
-    // coordinator's login through a socket of their own (`worker::proxies`);
-    // with this worker's, their own Claude's login as it is.
-    if host_login == Login::Coordinator {
+    // coordinator's logins through sockets of their own (`worker::proxies`),
+    // there while joined so any one agent may (`agents::logins`); with this
+    // worker's, their own Claude's login as it is.
+    if host_login == Login::Coordinator || crate::worker::proxies::joined() {
         let dir = crate::worker::proxies::dir();
         targets.push(Target {
             id: crate::coordinator::proxies::HOST.into(),

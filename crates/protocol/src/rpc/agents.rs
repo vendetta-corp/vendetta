@@ -99,6 +99,9 @@ pub struct LaunchProvider {
     /// What a manager's agents of this provider run with when its team chose
     /// nothing: the team settings of the workflows every project reads.
     pub team: TeamChoice,
+    /// The logins its agents run on, one per provider its harness uses.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub logins: Vec<crate::rpc::ui::LaunchLogin>,
 }
 
 /// A model and effort, each null for the provider's own default.
@@ -328,6 +331,10 @@ pub struct ConversationInfo {
     #[serde(default)]
     pub id: Option<String>,
     pub conversation_key: String,
+    /// Where its running agent takes each provider's login it uses, as it
+    /// was started; empty when it is not running or its harness uses none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub logins: Vec<crate::rpc::ui::AgentLogin>,
 }
 
 /// The slash commands a conversation's provider offers.

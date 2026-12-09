@@ -413,10 +413,16 @@ fn agent_info_now(control: &mut Control, _name: &str, arguments: Value) -> Resul
     if let (Some(id), Some(path)) = (&args.id, path) {
         control.transcript_paths.insert(id.clone(), path);
     }
+    // Where its live agent takes its logins, as it was started.
+    let logins = control
+        .live_pid(&conversation)
+        .map(|pid| crate::agents::logins::wire(&crate::agents::logins::of_process(pid)))
+        .unwrap_or_default();
     Ok(serde_json::to_value(ConversationInfo {
         info,
         id: args.id,
         conversation_key: conversation,
+        logins,
     })?)
 }
 

@@ -11,6 +11,30 @@ final class NewAgentTests: XCTestCase {
         ProjectSession(name: "Vendetta", cwd: "/Users/me/projects/vendetta"),
     ]
 
+    /// A new agent's logins: those a create may choose, sent only when
+    /// changed, and a running agent's as its details say them.
+    func testLoginsAreSentOnlyWhereChanged() throws {
+        let value: JSON = [
+            "default_provider": "omp", "ephemeral_after_ms": 1,
+            "providers": [["provider": "omp", "models": [], "team": [:], "logins": [
+                ["provider": "claude", "default": "own", "choose": true],
+                ["provider": "codex", "default": "coordinator", "choose": false],
+            ]]],
+        ]
+        let omp = try XCTUnwrap(LaunchOptions(value)?.choices(for: ""))
+        XCTAssertEqual(omp.choosableLogins.map(\.provider), [.claude])
+        XCTAssertNil(omp.loginArgs([:]))
+        XCTAssertNil(omp.loginArgs([.claude: .own]))
+        XCTAssertEqual(
+            omp.loginArgs([.claude: .coordinator, .codex: .own]),
+            .array([["provider": "claude", "source": "coordinator"]]))
+        let reply: JSON = ["provider": "omp", "logins": [
+            ["provider": "claude", "source": "coordinator"], ["provider": "codex", "source": "own"],
+        ]]
+        let info = try reply.decode(AgentInfo.self)
+        XCTAssertEqual(info.loginsLine, "Claude: Coordinator · Codex: This worker")
+    }
+
     /// Without a query the server's order stays: most recently used first.
     func testProjectsKeepTheServersOrder() {
         XCTAssertEqual(ProjectSession.search(projects, ""), projects)

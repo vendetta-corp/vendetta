@@ -160,34 +160,40 @@ pub fn remember(proxies: &Proxies) {
     sync();
 }
 
-/// What an agent this worker starts on its host runs with: `provider`'s
-/// Claude login from the coordinator's proxy, and git to its hosts
-/// through the coordinator's, by an include of this worker's `gitconfig`.
-/// Empty with no coordinator proxy. Sandboxes take theirs from the image,
-/// but for omp's login (`sandbox_login_environment`).
-pub fn launch_environment(provider: &str) -> Vec<String> {
+/// What an agent this worker starts on its host runs with: each provider's
+/// login `logins` takes from the coordinator's proxy (`agents::logins`),
+/// and git to its hosts through the coordinator's, by an include of this
+/// worker's `gitconfig`. Sandboxes take theirs from the image, but for
+/// omp's login (`sandbox_login_environment`).
+pub fn launch_environment(provider: &str, logins: &crate::agents::logins::Logins) -> Vec<String> {
+    use vendetta_protocol::LoginProvider;
+    let mut environment: Vec<String> = crate::agents::logins::marker(logins).into_iter().collect();
     if crate::people::sandboxes::inside::inside() {
         let proxy = std::env::var("VENDETTA_CLAUDE_PROXY").unwrap_or_default();
-        return sandbox_login_environment(provider, &proxy);
+        environment.extend(sandbox_login_environment(provider, &proxy));
+        return environment;
     }
-    let mut environment = Vec::new();
     // The skills and tools the owner picked for this worker's own agents.
     let plugin = crate::claude_proxy::host_tools_dir().join("shared/plugin");
     if provider == "claude" && plugin.join(".claude-plugin/plugin.json").is_file() {
         environment.push(format!("CLAUDE_CODE_PLUGIN_DIRS={}", plugin.display()));
     }
     let dir = dir();
-    // The coordinator's login, when this worker's agents take it: a refusal
-    // naming why while it cannot serve them.
-    if matches!(provider, "claude" | "omp")
-        && host_login() == crate::claude_proxy::Login::Coordinator
-    {
+    let coordinator = |login| logins.get(&login) == Some(&crate::claude_proxy::Login::Coordinator);
+    // The coordinator's login, when this agent takes it: a refusal naming
+    // why while it cannot serve them.
+    if coordinator(LoginProvider::Claude) {
         environment.extend(claude_login_environment(provider, &dir.join(CLAUDE_SOCKET)));
     }
-    // Codex's and agy's logins come from where Claude's does (#298, #299),
-    // through the worker's loopback bridge.
-    if matches!(provider, "codex" | "agy")
-        && host_login() == crate::claude_proxy::Login::Coordinator
+    // omp's Codex models on the coordinator's Codex login, through the
+    // socket its extension routes them to.
+    if provider == "omp" && coordinator(LoginProvider::Codex) {
+        environment.extend(omp_codex_environment(&dir.join(CODEX_SOCKET)));
+    }
+    // Codex's and agy's own CLIs through the worker's loopback bridge
+    // (#298, #299).
+    if ((provider == "codex" && coordinator(LoginProvider::Codex))
+        || (provider == "agy" && coordinator(LoginProvider::Google)))
         && let Some(bridge) = crate::worker::login_bridge::ensure()
     {
         if provider == "codex" {
@@ -207,15 +213,17 @@ pub fn launch_environment(provider: &str) -> Vec<String> {
 }
 
 /// The arguments an agent this worker starts on its host takes after its own:
+/// Codex's base URLs on the bridge while it takes the coordinator's login;
 /// omp, which reads no variable for it, loads the plugin of the skills and
 /// tools the owner picked for this worker's agents with `--plugin-dir`, as
 /// Claude does through `CLAUDE_CODE_PLUGIN_DIRS`.
-pub fn launch_arguments(provider: &str) -> Vec<String> {
+pub fn launch_arguments(provider: &str, logins: &crate::agents::logins::Logins) -> Vec<String> {
     if crate::people::sandboxes::inside::inside() {
         return Vec::new();
     }
     if provider == "codex"
-        && host_login() == crate::claude_proxy::Login::Coordinator
+        && logins.get(&vendetta_protocol::LoginProvider::Codex)
+            == Some(&crate::claude_proxy::Login::Coordinator)
         && let Some(bridge) = crate::worker::login_bridge::ensure()
     {
         return codex_login_arguments(&bridge);
@@ -225,6 +233,20 @@ pub fn launch_arguments(provider: &str) -> Vec<String> {
         return vec!["--plugin-dir".into(), plugin.display().to_string()];
     }
     Vec::new()
+}
+
+/// The variable naming the socket omp's extension sends its Codex
+/// (`openai-codex`) requests to (`plugins/harness-omp/integrations/omp.ts`).
+pub const OMP_CODEX_SOCKET: &str = "VENDETTA_CODEX_UNIX_SOCKET";
+
+/// The variables that give omp's Codex models the login behind `socket`:
+/// the socket for its extension, and plain HTTP, which the proxy speaks,
+/// in place of omp's WebSocket transport. None holds a credential.
+pub fn omp_codex_environment(socket: &Path) -> Vec<String> {
+    vec![
+        format!("{OMP_CODEX_SOCKET}={}", socket.display()),
+        "PI_CODEX_WEBSOCKET=0".into(),
+    ]
 }
 
 /// Where omp's Anthropic requests go while it takes a proxied login: a host
@@ -327,7 +349,7 @@ fn sandbox_login_environment(provider: &str, proxy: &str) -> Vec<String> {
 }
 
 /// Where the agents this worker starts on its host take their Claude login.
-fn host_login() -> crate::claude_proxy::Login {
+pub(crate) fn host_login() -> crate::claude_proxy::Login {
     let store = crate::people::sharing::store::read(&vendetta_protocol::state_directory())
         .unwrap_or_default();
     let items =

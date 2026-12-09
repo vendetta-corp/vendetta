@@ -3143,6 +3143,17 @@ impl Control {
             .map(str::to_owned)
     }
 
+    /// The process of a conversation's live agent, if one runs.
+    fn live_pid(&mut self, conversation: &str) -> Option<u32> {
+        let listing = self.call("list_agents", json!({})).ok()?;
+        listing["agents"]
+            .as_array()?
+            .iter()
+            .find(|agent| agent["conversation_key"] == conversation)
+            .and_then(|agent| agent["pid"].as_u64())
+            .and_then(|pid| u32::try_from(pid).ok())
+    }
+
     fn resolve(&mut self, id: &str) -> Result<(Option<Pane>, Agent)> {
         self.resolve_scan(id).map(|(pane, agent, _)| (pane, agent))
     }

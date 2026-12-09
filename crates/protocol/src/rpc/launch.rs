@@ -115,6 +115,12 @@ pub struct CreateAgent {
     /// The provider's effort, as `model`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
+    /// Where it takes the logins named, each a provider its harness uses:
+    /// `own` or `coordinator`; one left out takes the harness's default
+    /// (`launch_choices`). Refused with `login_unavailable` while the
+    /// coordinator cannot serve one named `coordinator`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub logins: Vec<crate::rpc::ui::AgentLogin>,
     /// The manager whose team the new agent joins, muted, from its start: no
     /// listing shows it without that manager. Default: the calling agent,
     /// which becomes a manager if it was not one; none for the owner.

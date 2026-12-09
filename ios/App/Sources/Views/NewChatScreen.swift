@@ -28,6 +28,8 @@ struct NewChatScreen: View {
     @State private var kind: NewAgentSheet.Kind = .agent
     @State private var provider = ""
     @State private var pick = LaunchPick()
+    /// Where its logins come from, where picked other than the default.
+    @State private var logins: [WireLoginProvider: WireLoginSource] = [:]
     @State private var typingModel = false
     @State private var typedModel = ""
     @State private var starting = false
@@ -442,6 +444,13 @@ struct NewChatScreen: View {
                             }
                         }
                     }
+                    if !sandbox {
+                        ForEach(current.choosableLogins, id: \.provider) { login in
+                            LoginChoice(login: login, id: "new-chat-login-\(login.provider.rawValue)", logins: $logins) { title, value, id, items in
+                                ChoiceChip(value: value, prefix: title, id: id) { items }
+                            }
+                        }
+                    }
                 }
             }
             .padding(.horizontal, 12)
@@ -481,7 +490,8 @@ struct NewChatScreen: View {
             }
             // Vendetta answers at once with the new chat, which opens and shows the start.
             let ok = await model.startAgent(
-                in: session, place: chosenPlace, provider: provider(for: session), pick: pick, manager: manager,
+                in: session, place: chosenPlace, provider: provider(for: session), pick: pick,
+                logins: model.launchOptions?.choices(for: effectiveProvider).flatMap { $0.loginArgs(logins) }, manager: manager,
                 task: manager ? first : "", prompt: manager ? "" : first, ephemeral: ephemeral,
                 attachments: manager ? notes : sent, inTeam: inTeam)
             starting = false

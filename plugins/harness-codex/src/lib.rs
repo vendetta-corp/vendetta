@@ -83,6 +83,7 @@ impl Plugin for Codex {
             profile_tools: Vec::new(),
             refusals: Default::default(),
             status_source: "hook".into(),
+            logins: vec![vendetta_protocol::LoginProvider::Codex],
             open_transcript_prefix: Some("rollout-".into()),
             // A spinner over a generic name is no title: the conversation's is.
             pane_title: PaneTitle {

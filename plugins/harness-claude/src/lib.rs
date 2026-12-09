@@ -153,6 +153,7 @@ impl Plugin for Claude {
                 ),
             },
             status_source: "hook".into(),
+            logins: vec![vendetta_protocol::LoginProvider::Claude],
             open_transcript_prefix: None,
             // Claude leads its title with a status glyph it cycles while working.
             pane_title: PaneTitle {

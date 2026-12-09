@@ -162,6 +162,12 @@ Google logins: on the coordinator's, they run on a placeholder through the coord
 proxy. People and sandbox projects get the Codex or Google login only when the owner
 shares it (`vendetta share TARGET --codex --agy`), never with Claude.
 
+A harness's config can set its own: `[harnesses.omp] logins = { claude = "own", codex =
+"coordinator" }` (omp's Codex models then use the coordinator's Codex login). One agent can
+take another: `vendetta agent create --login codex=coordinator` (repeatable; `agent
+options` lists each harness's logins and whether a create may choose). `vendetta agent info
+AGENT` shows where a running agent takes them.
+
 ## People and sharing
 
 People are other Vendettas on this host, the owner's to manage. Act on them, and

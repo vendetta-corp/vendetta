@@ -317,17 +317,38 @@ const projectFileNotice = (path: string, error: string) =>
 export const claudeSocketVariable = "VENDETTA_ANTHROPIC_UNIX_SOCKET";
 export const claudeOrigin = "http://claude.vendetta.invalid";
 export const claudePlaceholder = "sk-ant-oat01-vendetta-placeholder";
-const claudeKey = Symbol.for("vendetta.omp.claude");
+const routesKey = Symbol.for("vendetta.omp.routes");
 
-export function claudeFetch(original: typeof fetch, socket: string): typeof fetch {
+// Requests to each origin in `routes` go to its socket, as plain http on
+// localhost; any other goes as before.
+export function socketFetch(original: typeof fetch, routes: Map<string, string>): typeof fetch {
   const routed = ((input: string | URL | Request, init?: RequestInit) => {
     const href = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-    if (!href.startsWith(`${claudeOrigin}/`)) return original(input, init);
-    const url = `http://localhost${href.slice(claudeOrigin.length)}`;
-    const request = input instanceof Request ? new Request(url, input) : url;
-    return original(request, { ...init, unix: socket } as RequestInit);
+    for (const [origin, socket] of routes) {
+      if (!href.startsWith(`${origin}/`)) continue;
+      const url = `http://localhost${href.slice(origin.length)}`;
+      const request = input instanceof Request ? new Request(url, input) : url;
+      return original(request, { ...init, unix: socket } as RequestInit);
+    }
+    return original(input, init);
   }) as typeof fetch;
   return Object.assign(routed, original);
+}
+
+export function claudeFetch(original: typeof fetch, socket: string): typeof fetch {
+  return socketFetch(original, new Map([[claudeOrigin, socket]]));
+}
+
+// `origin`'s requests through `socket`, by one wrapper of `target`'s fetch
+// however often the extension loads.
+function route(target: { fetch: typeof fetch }, origin: string, socket: string): typeof fetch {
+  const holder = target as typeof target & { [routesKey]?: Map<string, string> };
+  if (!holder[routesKey]) {
+    holder[routesKey] = new Map();
+    target.fetch = socketFetch(target.fetch, holder[routesKey]);
+  }
+  holder[routesKey].set(origin, socket);
+  return ((input: string | URL | Request, init?: RequestInit) => target.fetch(input, init)) as typeof fetch;
 }
 
 // omp's usage meter on the shared login. omp polls with its own stored login and
@@ -427,14 +448,94 @@ export function claudeModels(routed: typeof fetch, catalog = builtinCatalog) {
 export function sharedClaudeLogin(pi: Pick<ExtensionAPI, "registerProvider">, env = process.env, target: { fetch: typeof fetch } = globalThis, builtin = builtinClaudeUsage, catalog = builtinCatalog) {
   const socket = env[claudeSocketVariable];
   if (!socket) return;
-  const holder = target as typeof target & { [claudeKey]?: true };
-  if (!holder[claudeKey]) {
-    target.fetch = claudeFetch(target.fetch, socket);
-    holder[claudeKey] = true;
-  }
-  const routed = ((input: string | URL | Request, init?: RequestInit) => target.fetch(input, init)) as typeof fetch;
+  const routed = route(target, claudeOrigin, socket);
   pi.registerProvider("anthropic", {
     apiKey: claudePlaceholder, usage: claudeUsage(routed, builtin), fetchDynamicModels: claudeModels(routed, catalog),
+  });
+}
+
+// The shared Codex login for omp's Codex models (#370), as Claude's: the worker
+// names the coordinator's Codex socket and turns omp's WebSocket transport off
+// (`PI_CODEX_WEBSOCKET=0`, src/worker/proxies.rs `omp_codex_environment`), the
+// proxy speaking plain HTTP. omp's `openai-codex` provider goes to `codexBase`,
+// which resolves nowhere, with a placeholder the proxy drops for the login and
+// its account. omp's own Codex login stays stored and unused.
+export const codexSocketVariable = "VENDETTA_CODEX_UNIX_SOCKET";
+export const codexOrigin = "http://codex.vendetta.invalid";
+export const codexBase = `${codexOrigin}/backend-api`;
+export const codexPlaceholder = "vendetta-codex-placeholder";
+export const codexUsagePath = "/backend-api/wham/usage";
+export const codexModelsPath = "/backend-api/codex/models";
+export const codexUsageAccount = "vendetta-shared-codex-login";
+// Where omp's Codex usage reader asks: the canonical origin, whatever the base.
+const codexCanonical = "https://chatgpt.com";
+const builtinCodexUsage = async (): Promise<Usage | undefined> =>
+  (await import("@oh-my-pi/pi-ai") as { openaiCodexUsageProvider?: Usage }).openaiCodexUsageProvider;
+type CodexCatalog = {
+  openaiCodexModelManagerOptions(config: { resolveAccounts?: () => Promise<readonly { accessToken: string; accountId?: string }[] | null>; baseUrl?: string; fetch?: typeof fetch }): { fetchDynamicModels?: () => Promise<readonly any[] | null> };
+};
+const builtinCodexCatalog = async (): Promise<CodexCatalog> => await import("@oh-my-pi/pi-catalog") as unknown as CodexCatalog;
+const codexRefusal = () => Promise.resolve(new Response('{"error":{"type":"vendetta_proxy","message":"not forwarded"}}',
+  { status: 403, headers: { "content-type": "application/json" } }));
+
+// Lets out `GET path` alone, on the socket: at the proxy's origin, or the
+// canonical one omp's usage reader always asks.
+export function codexOnly(routed: typeof fetch, path: string): typeof fetch {
+  return ((input: string | URL | Request, init?: RequestInit) => {
+    const href = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+    const origin = [codexOrigin, codexCanonical].find(origin => href.startsWith(`${origin}/`));
+    const rest = origin ? href.slice(origin.length) : "";
+    if (method !== "GET" || rest.split("?")[0] !== path) return codexRefusal();
+    return routed(`${codexOrigin}${rest}`, init);
+  }) as typeof fetch;
+}
+
+export function codexUsage(routed: typeof fetch, builtin = builtinCodexUsage): Usage {
+  const loaded = builtin().catch(() => undefined);
+  let reader: Usage | undefined;
+  void loaded.then(value => { reader = value; });
+  const credential = () => ({ type: "oauth", accessToken: codexPlaceholder });
+  return {
+    id: "openai-codex",
+    supports: params => {
+      if (params.provider !== "openai-codex") return false;
+      Object.assign(params, { baseUrl: codexBase, credential: credential() });
+      return true;
+    },
+    async fetchUsage(params, ctx) {
+      const own = await loaded;
+      if (!own || params.provider !== "openai-codex") return null;
+      const report = await own.fetchUsage(
+        { ...params, baseUrl: codexBase, credential: credential() } as never,
+        { ...ctx, fetch: codexOnly(routed, codexUsagePath) },
+      );
+      return report && { ...report, metadata: { ...report.metadata, accountId: codexUsageAccount } };
+    },
+    parseRateLimitHeaders: (headers, now, context) => reader?.parseRateLimitHeaders?.(headers, now, context) ?? null,
+  };
+}
+
+// The models the shared login's account lists, by omp's own Codex discovery.
+export function codexModels(routed: typeof fetch, catalog = builtinCodexCatalog) {
+  return async () => {
+    const own = await catalog();
+    const listed = await own.openaiCodexModelManagerOptions({
+      resolveAccounts: async () => [{ accessToken: codexPlaceholder }],
+      baseUrl: codexBase,
+      fetch: codexOnly(routed, codexModelsPath),
+    }).fetchDynamicModels?.();
+    if (!listed) throw new Error("the shared Codex login's model list is unavailable");
+    return listed.map(model => ({ ...model, baseUrl: codexBase }));
+  };
+}
+
+export function sharedCodexLogin(pi: Pick<ExtensionAPI, "registerProvider">, env = process.env, target: { fetch: typeof fetch } = globalThis, builtin = builtinCodexUsage, catalog = builtinCodexCatalog) {
+  const socket = env[codexSocketVariable];
+  if (!socket) return;
+  const routed = route(target, codexOrigin, socket);
+  pi.registerProvider("openai-codex", {
+    baseUrl: codexBase, apiKey: codexPlaceholder, usage: codexUsage(routed, builtin), fetchDynamicModels: codexModels(routed, catalog),
   });
 }
 
@@ -542,6 +643,7 @@ export function launchName(name: string): boolean {
 
 export default function vendetta(pi: ExtensionAPI) {
   try { sharedClaudeLogin(pi); } catch { /* omp's own login stays; the base URL reaches nothing. */ }
+  try { sharedCodexLogin(pi); } catch { /* omp's own Codex login stays; the base URL reaches nothing. */ }
   const owner = {};
   let selfPath = "";
   try { selfPath = fileURLToPath(import.meta.url); } catch { /* Not a file: never replaced. */ }

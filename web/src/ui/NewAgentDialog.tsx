@@ -1,8 +1,9 @@
 // The new agent and new manager dialog: project and its place, provider, model and effort, and a manager's team.
 import { Check, ChevronDown, Folder, Plus, Search, X } from "lucide-react";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
 import * as chat from "../kit/chatState";
-import { type Choice, type LaunchProject, choiceArgs, launchableProviders, sandboxOnlyWords, sandboxProvider, sandboxProviders, keepChoice, launchKey, launchNote, launchPlace, launchProjects, launchWhere, CHATS_NOTE, modelProblem, providerChoices, rankProjects, shortPath, teamArg } from "../kit/launch";
+import { type Choice, type LaunchProject, choiceArgs, choosableLogins, loginArgs, loginName, sourceName, launchableProviders, sandboxOnlyWords, sandboxProvider, sandboxProviders, keepChoice, launchKey, launchNote, launchPlace, launchProjects, launchWhere, CHATS_NOTE, modelProblem, providerChoices, rankProjects, shortPath, teamArg } from "../kit/launch";
+import type * as Wire from "../kit/wire";
 import { CHATS } from "../kit/constants";
 import { readLocal, writeLocal } from "../model/storage";
 import { store, useApp } from "../model/store";
@@ -82,6 +83,8 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
   const [choice, setChoice] = useState<Choice>({ model: "", effort: "" });
   /** What a manager's own agents run on, for the provider chosen. */
   const [teamPick, setTeamPick] = useState<Choice>({ model: "", effort: "" });
+  /** Where its logins come from, where the owner picked other than the default. */
+  const [logins, setLogins] = useState<Partial<Record<Wire.LoginProvider, Wire.LoginSource>>>({});
   const [starting, setStarting] = useState<string | null>(null);
   /** The project Enter picks, moved with the arrow keys. */
   const [active, setActive] = useState(0);
@@ -166,7 +169,7 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
     const where = launchWhere(p, p === chosenProject ? placePick : undefined);
     const launch = simple
       ? { ...where, provider: sandboxOnly(p) ? inSandboxProvider() : undefined, prompt: firstMessage }
-      : { ...where, provider: sandboxOnly(p) ? inSandboxProvider() : provider || undefined, ...choiceArgs(choice) };
+      : { ...where, provider: sandboxOnly(p) ? inSandboxProvider() : provider || undefined, ...choiceArgs(choice), ...(sandboxOnly(p) ? {} : { logins: loginArgs(choices, logins) }) };
     const outcome = managing ? await store.createAgent({ ...launch, manager: true, members, task: request, team: teamArg(choices?.provider, teamPick) }) : await store.createAgent(launch);
     setStarting(null);
     if (outcome.kind === "failed") return;
@@ -250,6 +253,24 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
           }))}
         />
         {choices && <ChoicePicker key={choices.provider} provider={choices} choice={choice} onChange={setChoice} onModelEnter={toProject} />}
+        {!inSandbox &&
+          choosableLogins(choices).map((login) => (
+            <Fragment key={login.provider}>
+              <span className="launch-choices__label" aria-hidden>
+                {loginName(login.provider)} login
+              </span>
+              <Segmented
+                label={`${loginName(login.provider)} login`}
+                value={logins[login.provider] ?? login.default}
+                onChange={(source: Wire.LoginSource) => setLogins({ ...logins, [login.provider]: source })}
+                options={(["own", "coordinator"] as const).map((source) => ({
+                  value: source,
+                  label: sourceName(source),
+                  title: source === login.default ? "Its harness’s default" : undefined,
+                }))}
+              />
+            </Fragment>
+          ))}
         {managing && choices && (
           <ChoicePicker
             key={`team-${choices.provider}`}

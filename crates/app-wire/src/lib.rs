@@ -1764,6 +1764,70 @@ pub enum LoginSource {
     Coordinator,
 }
 
+/// A provider whose login an agent runs on: its harness's own, or the
+/// coordinator's through its proxy (#370).
+#[typeshare]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum LoginProvider {
+    /// Anthropic's Claude login.
+    Claude,
+    /// The ChatGPT login Codex uses.
+    Codex,
+    /// The Google login Antigravity uses.
+    Google,
+}
+
+impl LoginProvider {
+    pub const ALL: [Self; 3] = [Self::Claude, Self::Codex, Self::Google];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Codex => "codex",
+            Self::Google => "google",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|provider| provider.name() == text)
+    }
+}
+
+/// Where an agent takes one provider's login: `agents create`'s `logins`,
+/// and a running agent's in `agents info`.
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct AgentLogin {
+    pub provider: LoginProvider,
+    pub source: LoginSource,
+}
+
+/// A login a new agent of a harness runs on: where it comes from unless the
+/// create names another, and whether it may (`choose`: only while the
+/// coordinator serves that login).
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct LaunchLogin {
+    pub provider: LoginProvider,
+    pub default: LoginSource,
+    pub choose: bool,
+}
+
 /// A Claude item's source: `sharing` `login` changes it on the list's own target.
 #[typeshare]
 #[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -3193,6 +3257,9 @@ pub struct LaunchProvider {
     pub provider: String,
     pub models: Vec<LaunchModel>,
     pub team: LaunchChoice,
+    /// The logins its agents run on, one per provider its harness uses.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub logins: Vec<LaunchLogin>,
 }
 
 /// A model a provider's picker offers: `id`, what a launch or a change takes,

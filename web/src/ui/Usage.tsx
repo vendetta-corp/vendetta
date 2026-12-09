@@ -21,7 +21,7 @@ import {
   tokens,
   whole,
 } from "../kit/usage";
-import { choiceOffered, modelProblem, providerChoices } from "../kit/launch";
+import { choiceOffered, loginsLine, modelProblem, providerChoices } from "../kit/launch";
 import { store, useApp } from "../model/store";
 import { Button, Dialog, Spinner } from "./common";
 
@@ -203,6 +203,7 @@ function Details({ info, now, topic, reread }: { info: AgentInfo; now: number; t
             {model?.effort && <span className="chip usage__effort">{model.effort} effort</span>}
           </div>
           {model?.detail && <p className="usage__detail">{model.detail}</p>}
+          {info.logins && <p className="usage__detail">Logins · {loginsLine(info.logins)}</p>}
           <Switcher topic={topic} info={info} reread={reread} />
         </div>
       </Section>

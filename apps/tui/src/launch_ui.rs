@@ -125,7 +125,24 @@ enum Input {
     Effort,
     TeamModel,
     TeamEffort,
+    /// Where it takes one login.
+    Login(vendetta_app_wire::LoginProvider),
     Request,
+}
+
+fn login_label(login: vendetta_app_wire::LoginProvider) -> &'static str {
+    match login {
+        vendetta_app_wire::LoginProvider::Claude => "Claude login",
+        vendetta_app_wire::LoginProvider::Codex => "Codex login",
+        vendetta_app_wire::LoginProvider::Google => "Google login",
+    }
+}
+
+fn source_label(source: vendetta_app_wire::LoginSource) -> &'static str {
+    match source {
+        vendetta_app_wire::LoginSource::Own => "This worker",
+        vendetta_app_wire::LoginSource::Coordinator => "Coordinator",
+    }
 }
 
 /// The provider's suggested model after `current`, or before it; the
@@ -231,6 +248,11 @@ pub struct Dialog {
     team_model: String,
     /// A new manager's team effort, 1-based; 0 leaves it to the workflows.
     team_effort: usize,
+    /// Where it takes each login, where picked other than its default.
+    logins: std::collections::BTreeMap<
+        vendetta_app_wire::LoginProvider,
+        vendetta_app_wire::LoginSource,
+    >,
     field: usize,
     confirming: bool,
     dispatched: bool,
@@ -348,6 +370,7 @@ impl Dialog {
             effort: 0,
             team_model: String::new(),
             team_effort: 0,
+            logins: Default::default(),
             field: 0,
             confirming: false,
             dispatched: false,
@@ -739,6 +762,18 @@ impl Dialog {
 
     /// Switches provider, keeping the efforts when the new one has them too.
     /// Models are each provider's own, so the models go back to default.
+    /// Where it takes `login`: as picked, else its default.
+    fn login(&self, login: vendetta_app_wire::LoginProvider) -> vendetta_app_wire::LoginSource {
+        self.logins.get(&login).copied().unwrap_or_else(|| {
+            crate::launch_options::logins(&self.provider)
+                .into_iter()
+                .find(|offered| offered.provider == login)
+                .map_or(vendetta_app_wire::LoginSource::Own, |offered| {
+                    offered.default
+                })
+        })
+    }
+
     fn switch_provider(&mut self, backwards: bool) {
         let old = std::mem::take(&mut self.provider);
         self.provider = cycled_provider(&old, backwards);
@@ -746,6 +781,7 @@ impl Dialog {
         self.profile = 0;
         self.model.clear();
         self.team_model.clear();
+        self.logins.clear();
         self.effort = effort_index(new, effort_name(&old, self.effort).as_deref());
         self.team_effort = effort_index(new, effort_name(&old, self.team_effort).as_deref());
     }
@@ -784,6 +820,14 @@ impl Dialog {
         inputs.extend([Input::Folder, Input::Profile, Input::Model]);
         if !self.efforts().is_empty() {
             inputs.push(Input::Effort);
+        }
+        // A sandbox's agents take what its Sharing grants.
+        if self.sandbox().is_none() {
+            inputs.extend(
+                crate::launch_options::logins(&self.provider)
+                    .into_iter()
+                    .map(|login| Input::Login(login.provider)),
+            );
         }
         if self.members.is_empty() {
             inputs.push(Input::Type);
@@ -898,6 +942,24 @@ impl Dialog {
         }
         if let Some(effort) = effort_name(provider, self.effort) {
             value["effort"] = effort.into();
+        }
+        // The logins picked other than their default; a sandbox's are its Sharing's.
+        let logins: Vec<_> = if self.sandbox().is_some() {
+            Vec::new()
+        } else {
+            crate::launch_options::logins(provider)
+                .into_iter()
+                .filter_map(|login| {
+                    let source = *self.logins.get(&login.provider)?;
+                    (source != login.default).then_some(vendetta_app_wire::AgentLogin {
+                        provider: login.provider,
+                        source,
+                    })
+                })
+                .collect()
+        };
+        if !logins.is_empty() {
+            value["logins"] = serde_json::to_value(logins)?;
         }
         if self.manager {
             value["manager"] = true.into();
@@ -1169,6 +1231,14 @@ impl Dialog {
                     Input::Profile => {
                         self.profile = cycled(self.profile, self.profiles().count() + 1, backwards);
                     }
+                    Input::Login(login) => {
+                        use vendetta_app_wire::LoginSource;
+                        let next = match self.login(login) {
+                            LoginSource::Own => LoginSource::Coordinator,
+                            LoginSource::Coordinator => LoginSource::Own,
+                        };
+                        self.logins.insert(login, next);
+                    }
                     _ => {}
                 }
             }
@@ -1286,6 +1356,9 @@ impl Dialog {
                 }
                 Input::Model => dialog::Field::text("Model", &self.model),
                 Input::Effort => dialog::Field::choice("Effort", &effort),
+                Input::Login(login) => {
+                    dialog::Field::choice(login_label(*login), source_label(self.login(*login)))
+                }
                 Input::TeamModel if self.team_model.is_empty() => {
                     dialog::Field::choice("Team model", &team_model)
                 }

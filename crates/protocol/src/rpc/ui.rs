@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-pub use vendetta_app_wire::{FixStep, LoginSource};
+pub use vendetta_app_wire::{AgentLogin, FixStep, LaunchLogin, LoginSource};
 
 /// This group's typed methods, as `crate::schema::typed::<T>()`.
 pub(crate) fn schemas() -> Vec<Typed> {

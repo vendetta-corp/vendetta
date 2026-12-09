@@ -58,6 +58,8 @@ pub(crate) struct Info {
     pub plan: Option<String>,
     /// The balance, or None for unlimited.
     pub credits: Option<Option<String>>,
+    /// Where its running agent takes its logins: "Claude: Coordinator · Codex: This worker".
+    pub logins: Option<String>,
 }
 
 fn text(value: &Value) -> Option<String> {
@@ -74,6 +76,28 @@ fn count(value: &Value) -> Option<u64> {
 
 fn instant(value: &Value) -> Option<i64> {
     value.as_f64().filter(|n| *n > 0.0).map(|n| n as i64)
+}
+
+/// A running agent's logins as details show them; none when it reports none.
+fn logins_line(value: &Value) -> Option<String> {
+    let logins: Vec<vendetta_app_wire::AgentLogin> =
+        serde_json::from_value(value.clone()).unwrap_or_default();
+    let parts: Vec<_> = logins
+        .iter()
+        .map(|login| {
+            let name = match login.provider {
+                vendetta_app_wire::LoginProvider::Claude => "Claude",
+                vendetta_app_wire::LoginProvider::Codex => "Codex",
+                vendetta_app_wire::LoginProvider::Google => "Google",
+            };
+            let source = match login.source {
+                vendetta_app_wire::LoginSource::Own => "This worker",
+                vendetta_app_wire::LoginSource::Coordinator => "Coordinator",
+            };
+            format!("{name}: {source}")
+        })
+        .collect();
+    (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
 /// The `info` reply; anything without a provider is not one.
@@ -133,6 +157,7 @@ pub(crate) fn parse(value: &Value) -> Option<Info> {
         limits,
         plan: text(&value["plan"]),
         credits,
+        logins: logins_line(&value["logins"]),
     })
 }
 
@@ -502,6 +527,9 @@ impl UsageDialog {
             out.push(Line::from(spans));
             if let Some(detail) = info.model.as_ref().and_then(|m| m.detail.clone()) {
                 out.push(Line::styled(detail, muted));
+            }
+            if let Some(logins) = &info.logins {
+                out.push(Line::styled(format!("Logins · {logins}"), muted));
             }
             out.push(Line::default());
             out.push(heading("Context"));

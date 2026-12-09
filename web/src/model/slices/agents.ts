@@ -208,7 +208,7 @@ export class AgentsSlice {
    * the owner's request, and `team`, its members' model and effort. `inTeam`, a manager's
    * chat, starts either in that manager's team.
    */
-  async createAgent(this: AppStore, args: { project?: string; cwd?: string; project_id?: string; place?: string; provider?: string; model?: string; effort?: string; manager?: boolean; members?: string[]; task?: string; team?: Record<string, Wire.LaunchChoice>; group?: string; prompt?: string; ephemeral?: boolean; attachments?: Outgoing[]; voice?: VoiceNote; inTeam?: string }): Promise<RequestOutcome> {
+  async createAgent(this: AppStore, args: { project?: string; cwd?: string; project_id?: string; place?: string; provider?: string; model?: string; effort?: string; logins?: Wire.AgentLogin[]; manager?: boolean; members?: string[]; task?: string; team?: Record<string, Wire.LaunchChoice>; group?: string; prompt?: string; ephemeral?: boolean; attachments?: Outgoing[]; voice?: VoiceNote; inTeam?: string }): Promise<RequestOutcome> {
     // Neither a project nor a folder: a chat, in a new folder in Chats.
     const payload: Record<string, unknown> = {};
     if (args.project) payload.project = args.project;
@@ -232,6 +232,7 @@ export class AgentsSlice {
     if (args.provider) payload.provider = args.provider;
     if (args.model) payload.model = args.model;
     if (args.effort) payload.effort = args.effort;
+    if (args.logins?.length) payload.logins = args.logins;
     // Its first message: photos and files with the text as their caption, or a voice note alone,
     // which is all a manager takes: its transcript the request.
     const prompt = args.prompt?.trim();
