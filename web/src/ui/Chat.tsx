@@ -840,7 +840,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
           {!messages.length && !info?.history && !loading && away && <Empty title={`${away.name} can't be reached`}>{direct ? "Its messages show once the coordinator is back." : "Its messages show once it links again."}</Empty>}
           {!messages.length && !info?.history && !loading && !info?.start && !away && (
             <Empty title="No messages yet">
-              {topic ? "Send a prompt to start." : "Vendetta commands go here."}
+              {!topic ? "Vendetta commands go here." : info?.ended ? null : "Send a prompt to start."}
             </Empty>
           )}
           {rows.map((row, index) => {

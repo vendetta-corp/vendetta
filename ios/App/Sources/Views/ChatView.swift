@@ -235,7 +235,7 @@ struct ChatView: View {
                     } else if messages.isEmpty {
                         ContentUnavailableView(
                             "No messages yet", systemImage: "bubble.left.and.bubble.right",
-                            description: Text("Send a prompt to start."))
+                            description: info?.ended == nil ? Text("Send a prompt to start.") : nil)
                             .padding(.top, 80)
                     }
                     let byId = Dictionary(messages.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
