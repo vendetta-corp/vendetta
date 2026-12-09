@@ -45,7 +45,14 @@ extension MockSocket {
              "updated_ms": .number(now - 10 * 3_600_000), "topic": "t-pantry", "conversation_key": "conv-t-pantry", "kept": false, "ephemeral": false,
              "sandbox": sandboxes["t-pantry"]!],
         ]
-        return entries.filter { !MockSocket.deleted.contains($0["id"].string ?? "") }.map(withKeep)
+        return entries.filter { !MockSocket.deleted.contains($0["id"].string ?? "") }.map(withKeep).map(withMuted)
+    }
+
+    /// A history entry muted as its chat is, as the worker lists it.
+    static func withMuted(_ value: JSON) -> JSON {
+        guard case .object(var fields) = value else { return value }
+        fields["muted"] = .bool(fields["topic"]?.string.map(muted.contains) ?? false)
+        return .object(fields)
     }
 
     /// Agents in the groceries sandbox: Grocery list's sandbox runs,

@@ -246,7 +246,8 @@ enum HomePlaces {
 }
 
 /// Vendetta's activity history, like the TUI's: live agents first, then exited
-/// conversations newest first. Live ones open their chat; exited ones resume.
+/// conversations newest first, and the muted agents below them in the same
+/// order. Live ones open their chat; exited ones resume.
 struct HistoryList: View {
     @Environment(AppModel.self) private var model
     var query: String
@@ -256,10 +257,10 @@ struct HistoryList: View {
     @State private var loaded = false
 
     var body: some View {
-        let entries = model.history.filter { $0.matches(query) }
-        let live = entries.filter { !$0.exited }
-        let exited = entries.filter(\.exited)
-        let projects = Array(Set(live.map(\.project))).sorted()
+        let entries = model.history.filter { $0.matches(query) }.map(model.shown)
+        // The unmuted on top; the muted below, as the owner cares less how they go.
+        let (live, exited, muted) = HistoryEntry.sections(entries)
+        let projects = Array(Set((live + muted.filter { !$0.exited }).map(\.project))).sorted()
         List {
             HomeTabs(tab: $tab).quietListRows()
             if !loaded && model.history.isEmpty {
@@ -281,6 +282,10 @@ struct HistoryList: View {
                 }
                 if !exited.isEmpty {
                     Section { ForEach(exited) { row($0) } } header: { header("Exited", count: exited.count) }
+                }
+                if !muted.isEmpty {
+                    Section { ForEach(muted) { row($0) } } header: { header("Muted", count: muted.count) }
+                        .accessibilityIdentifier("history-muted")
                 }
             }
             .quietListRows()
@@ -414,6 +419,10 @@ struct HistoryRow: View {
                 HStack(alignment: .center, spacing: 6) {
                     Text(entry.title).font(Quiet.Fonts.rowTitle).lineLimit(1)
                         .foregroundStyle(exited ? Quiet.muted : Quiet.ink)
+                    if entry.muted {
+                        Image(systemName: "bell.slash.fill").font(.caption).foregroundStyle(.secondary)
+                            .accessibilityLabel("Muted")
+                    }
                     KeptMark(kept: entry.kept, ephemeral: entry.ephemeral)
                     SandboxMark(sandbox: entry.sandbox)
                     if model.keeping.contains(model.keepKey(entry)) {

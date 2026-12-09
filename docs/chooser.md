@@ -210,8 +210,8 @@ row per member. `[tui.preview] show = "chat"` shows the chat first.
 
 ## Activity history
 
-History lists every live agent, running first, then exited conversations, newest first;
-**g** focuses it. The order stays fixed while the chooser is open. A Claude whose Mod
+History lists every live agent, running first, then exited conversations, newest first,
+and the muted agents below a **Muted** line, in the same order; **g** focuses it. The order stays fixed while the chooser is open. A Claude whose Mod
 stopped reporting reads unknown, with how long ("status stale for 3h").
 
 - **Enter on an exited conversation** restores it in a fresh pane of its project's Agents

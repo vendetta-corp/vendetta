@@ -172,3 +172,101 @@ final class SearchTests: XCTestCase {
         }
     }
 }
+
+/// Muted agents go after the rest: in History's sections and in what a search
+/// finds (owner, 2026-12-08), in the kit's order.
+final class MutedLastTests: XCTestCase {
+    func testMessagesInMutedChatsComeAfterTheRestEachNewestFirst() {
+        var state = ChatState()
+        state.topics["t1"] = Topic(id: "t1", title: "Lead", state: .idle, group: "g")
+        state.topics["t2"] = Topic(id: "t2", title: "Member", state: .idle, group: "g", muted: true)
+        state.messages["t1"] = [1, 2].map { Message(id: "a\($0)", topic: "t1", from: .agent, ts: $0, text: "fix \($0)") }
+        state.messages["t2"] = [3, 4].map { Message(id: "b\($0)", topic: "t2", from: .agent, ts: $0, text: "fix \($0)") }
+        XCTAssertEqual(state.search("fix").map(\.id), ["a2", "a1", "b4", "b3"])
+        XCTAssertEqual(state.search("fix", limit: 3).map(\.id), ["a2", "a1", "b4"])
+    }
+
+    func testHistorySectionsPutTheMutedBelowEachInTheOrderGiven() {
+        func entry(_ id: String, exited: Bool, muted: Bool, topic: String? = nil) -> HistoryEntry {
+            HistoryEntry(wire: WireHistoryEntry(
+                id: id, title: id, provider: "claude", project: "p", state: exited ? .exited : .idle, updated_ms: 1, topic: topic,
+                conversation_key: "k-\(id)", muted: muted, kept: false, ephemeral: false, deletes_ms: nil, sandbox: nil,
+                declared: nil, shared: nil))
+        }
+        let entries = [
+            entry("a", exited: false, muted: true), entry("b", exited: false, muted: false), entry("c", exited: true, muted: true),
+            entry("d", exited: true, muted: false), entry("e", exited: false, muted: false),
+        ]
+        let sections = HistoryEntry.sections(entries)
+        XCTAssertEqual(sections.live.map(\.id), ["b", "e"])
+        XCTAssertEqual(sections.exited.map(\.id), ["d"])
+        XCTAssertEqual(sections.muted.map(\.id), ["a", "c"])
+        XCTAssertEqual(entries.mutedLast(\.muted).map(\.id), ["b", "d", "e", "a", "c"])
+        // A chat muted or unmuted since history was read moves its entry.
+        let listed = entry("f", exited: false, muted: false, topic: "t1")
+        XCTAssertTrue(listed.following(Topic(id: "t1", title: "f", state: .idle, group: "g", muted: true)).muted)
+        XCTAssertFalse(entry("g", exited: false, muted: true, topic: "t2").following(Topic(id: "t2", title: "g", state: .idle, group: "g")).muted)
+    }
+
+    func testTheSearchPopupRanksMutedAfterTheUnmutedItOutranks() {
+        func choice(_ title: String, activity: Int64, muted: Bool = false) -> SwitcherChoice {
+            SwitcherChoice(
+                title: title, project: "p", activity: activity, exited: false, muted: muted, isProject: false, visited: nil,
+                current: false)
+        }
+        let choices = [choice("Deploy web", activity: 50, muted: true), choice("Old web", activity: 2), choice("Other", activity: 40)]
+        XCTAssertEqual(switcherRank(choices: choices, query: "web", limit: 60), [1, 0])
+        XCTAssertEqual(switcherRank(choices: choices, query: "", limit: 60), [2, 1, 0])
+    }
+}
+
+/// The search's chats and projects, as the web's: by name and when used,
+/// the muted after the rest; with nothing typed, the last visited first.
+final class SwitcherTests: XCTestCase {
+    func listing() -> (Tree, Listing) {
+        var state = ChatState()
+        state.groups = ["g-web": ProjectGroup(id: "g-web", name: "web"), "g-ops": ProjectGroup(id: "g-ops", name: "ops")]
+        state.topics = [
+            "t1": Topic(id: "t1", title: "Fix web login", state: .idle, group: "g-web", createdMs: 5),
+            "t2": Topic(id: "t2", title: "Deploy web", state: .running, group: "g-ops", createdMs: 9, muted: true),
+            "t3": Topic(id: "t3", title: "Old web notes", state: .exited, group: "g-web", createdMs: 1),
+        ]
+        let listing = Listing(state)
+        return (listing.tree(filter: "", exited: true), listing)
+    }
+
+    func testChoicesListEveryChatOnceThenEachProject() {
+        let (tree, listing) = listing()
+        let choices = Switcher.choices(tree, listing: listing)
+        XCTAssertEqual(Set(choices.filter { !$0.isProject }.map(\.title)), ["Fix web login", "Deploy web", "Old web notes"])
+        XCTAssertEqual(Set(choices.filter(\.isProject).map(\.title)), ["web", "ops"])
+        XCTAssertEqual(choices.first { $0.title == "web" }?.kind, .project(agents: 2))
+        XCTAssertEqual(choices.first { $0.title == "Deploy web" }?.muted, true)
+        XCTAssertEqual(choices.first { $0.title == "Old web notes" }?.exited, true)
+    }
+
+    func testATypedNameRanksTheMutedLastAndNothingTypedTheLastVisitedFirst() {
+        let (tree, listing) = listing()
+        let choices = Switcher.choices(tree, listing: listing)
+        let typed = Switcher.ranked(choices, query: "web", visits: [:], current: nil).map(\.title)
+        XCTAssertEqual(typed.last, "Deploy web", "\(typed)")
+        XCTAssertLessThan(typed.firstIndex(of: "Fix web login")!, typed.firstIndex(of: "Old web notes")!)
+        let visits = ["chat:t3": Int64(20), "chat:t1": 30]
+        // The one shown now goes second, so the first is the one before it.
+        let empty = Switcher.ranked(choices, query: "", visits: visits, current: "chat:t1").map(\.title)
+        XCTAssertEqual(Array(empty.prefix(2)), ["Old web notes", "Fix web login"])
+    }
+
+    func testVisitsKeepTheNewestAndResumableTakesTheUnmutedFirst() {
+        let visits = Switcher.withVisit(["a": 1, "b": 2], "c", at: 3, kept: 2)
+        XCTAssertEqual(visits, ["b": 2, "c": 3])
+        func entry(_ id: String, muted: Bool, topic: String? = nil) -> HistoryEntry {
+            HistoryEntry(wire: WireHistoryEntry(
+                id: id, title: "web \(id)", provider: "claude", project: "p", state: .exited, updated_ms: 1, topic: topic,
+                conversation_key: "k-\(id)", muted: muted, kept: false, ephemeral: false, deletes_ms: nil, sandbox: nil,
+                declared: nil, shared: nil))
+        }
+        let history = [entry("a", muted: true), entry("b", muted: false), entry("c", muted: false, topic: "t1")]
+        XCTAssertEqual(Switcher.resumable(history, query: "web") { $0 == "t1" }.map(\.id), ["b", "a"])
+    }
+}
