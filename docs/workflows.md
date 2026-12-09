@@ -84,7 +84,7 @@ prompt = "A pull request changed: have a reviewer check it, then tell me."
 They run only in projects whose file you trusted, under the workflow's name: here
 `issue-flow.general` in each, started and kept running as the file's own agents are, and
 shown with the file. A schedule's `agent` names one of the workflow's agents. An agent's
-`role` names one of its `[roles]`; starting an agent in it is not built yet. An update
+`role` names one of its `[roles]`, which it starts in. An update
 that changes them applies on the worker's next pass. Format 1 refuses these sections.
 
 A [webhook](webhooks.md) runs such a schedule:
@@ -110,8 +110,8 @@ own subagents and teammates get none. `vendetta workflow mine` prints
 what the calling agent reads.
 
 An agent in a [sandbox](sandboxes.md) reads the workflows of the Vendetta that hosts it,
-for the sandbox's project, with roles from its teams there; the sandbox's own config has
-none. While the sandbox cannot reach its host, its agents read none.
+for the sandbox's project, with roles from its teams there, and takes its named roles; the
+sandbox's own config has none. While the sandbox cannot reach its host, its agents read none.
 
 ## Vendetta's own: default
 

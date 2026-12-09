@@ -2456,6 +2456,10 @@ fn create_args(
     if let Some(effort) = &choice.effort {
         args["effort"] = json!(effort);
     }
+    // Its workflow's named role, which adds that role's text to its own.
+    if let Some(role) = &spec.role {
+        args["role"] = json!(role);
+    }
     if spec.manager {
         args["manager"] = json!(true);
         if let Some(brief) = &spec.brief {

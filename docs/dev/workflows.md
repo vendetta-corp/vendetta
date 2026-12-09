@@ -22,7 +22,7 @@ and its decisions: `docs/dev/plans/workflows.md`; the methods: docs/protocol.md,
   `vendetta workflow`. `host.rs`: a sandbox's asks to its host (`host_calls`, payload
   `{workflows: instructions|team, args}`), each answer kept 30 s and asked again in the background,
   a first one waited for 5 s, none on failure; the host's side (`serve`, from
-  `link.rs`'s `serve_host_call`) takes only the agent's key, finds it in the sandbox's
+  `link.rs`'s `serve_host_call`) takes only the agent's key and named role, finds it in the sandbox's
   listing, and composes for its project as the host lists it (`route::listed_as`) and its
   roles by the sandbox's teams and the host's.
 - `src/workflows/page.rs`: Settings → Workflows (`docs/dev/plugin-ui-settings.md`), answered in
@@ -63,11 +63,12 @@ and its decisions: `docs/dev/plans/workflows.md`; the methods: docs/protocol.md,
   `NAME.ID`. Project trust approves them (`Trust::approves`, `file::from_workflow`); a file's
   own ids have no `.`. One that does not check in a project is skipped and noted. A changed
   workflow (`resolve::digests`) applies the files again. `role` is kept on the agent and its
-  binding's spec, not yet sent with its create. `trigger_schedule` takes
+  binding's spec and sent with its create (`reconcile::create_args`). `trigger_schedule` takes
   `workflow:NAME/ID[@PROJECT]` (`file::workflow_schedules`): each trusted project's synced
   schedule `NAME.ID`.
-- Inside a sandbox, `agent_instructions`, the preamble, and `team_settings` are the host's
-  (decision 10): never the sandbox's own config.
+- Inside a sandbox, `agent_instructions`, the preamble, `team_settings`, and a create's
+  named role (`resolve::named_role`, the `role` ask) are the host's (decision 10): never the
+  sandbox's own config.
 
 - Nothing from a repository applies before the owner saw that commit's text: install and
   update name the commit and are refused (`changed`) when the source moved. Local folders are
