@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::{fmt::Write, path::Path};
 
 /// The kernel's command line every guest boots with.
-pub const CMDLINE: &str = "root=/dev/vda rw console=ttyS0 quiet";
+pub const CMDLINE: &str = "root=/dev/vda rw console=ttyS0 quiet selinux=0";
 /// Where the domain's metadata element lives.
 pub const NAMESPACE: &str = "https://vendetta.sh/xmlns/vm/1";
 
