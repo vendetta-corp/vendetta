@@ -360,6 +360,11 @@ fn file_sync(file: &mut File, view: &View, sync: ProjectsSync) {
             }
             known.checkouts.retain(|checkout| checkout.worker != caller);
             known.checkouts.extend(own);
+            // Kept by worker, each worker's in the order it reports them: a
+            // sync that reports the same checkouts leaves the record as it
+            // was. Appended last, two workers' syncs would swap them every
+            // time, each a change the other is told of, and syncs again.
+            known.checkouts.sort_by(|a, b| a.worker.cmp(&b.worker));
             known.checkouts.truncate(MAX_CHECKOUTS * 4);
         }
     }
@@ -497,6 +502,35 @@ mod tests {
             "places": [{"place": "host", "os": "linux", "tags": ["gpu"]}],
             "trust": {"git:git.example.dev/o/api": {"trusted_ms": 1}}
         })
+    }
+
+    #[test]
+    fn two_workers_syncing_the_same_checkouts_again_change_nothing() {
+        let temp = tempfile::tempdir().unwrap();
+        let projects = Projects::open(temp.path().join("projects.json")).unwrap();
+        let workers = [worker("aaaa", "alpha"), worker("bbbb", "beta")];
+        let sync_from = |caller: &str, path: &str| {
+            projects
+                .serve(
+                    &workers,
+                    &BTreeSet::new(),
+                    caller,
+                    "projects_sync",
+                    sync(path),
+                )
+                .unwrap()
+                .1
+        };
+        assert!(sync_from("aaaa", "/a/api"));
+        assert!(sync_from("bbbb", "/b/api"));
+        // Each told the other of the change and syncs again: nothing changes,
+        // so nobody is told again.
+        for _ in 0..3 {
+            assert!(!sync_from("aaaa", "/a/api"));
+            assert!(!sync_from("bbbb", "/b/api"));
+        }
+        // A real change is still one.
+        assert!(sync_from("aaaa", "/a/moved"));
     }
 
     #[test]
