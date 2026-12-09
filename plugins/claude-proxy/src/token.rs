@@ -19,6 +19,9 @@ pub const WINDOW_MS: u64 = 5 * 60 * 1000;
 pub const WAIT: Duration = Duration::from_secs(30);
 /// A refresh that takes longer is killed.
 pub const DEADLINE: Duration = Duration::from_secs(60);
+/// How soon a refresh that left the token as it was runs again: Claude may
+/// keep a token still minutes from expiry, and one try would let it lapse.
+pub const RETRY: Duration = Duration::from_secs(60);
 
 pub use vendetta_git_proxy::now_ms;
 
@@ -66,8 +69,9 @@ struct State {
     read: Read,
     refresh: Option<Refresh>,
     refreshed_ms: Option<u64>,
-    /// The expiry a refresh last ran for: at most one per value.
-    tried_for: Option<Option<u64>>,
+    /// When a refresh last ran, and for which expiry: one per expiry each
+    /// [`RETRY`], so a run that left the token as it was runs again.
+    tried: Option<(Option<u64>, Instant)>,
 }
 
 /// The login under a synced `claude` credential (#39; docs/coordinator.md,
@@ -93,6 +97,7 @@ pub struct Login {
     config_dir: Option<PathBuf>,
     state: Mutex<State>,
     done: Condvar,
+    retry: Duration,
 }
 
 #[derive(Deserialize)]
@@ -140,6 +145,7 @@ impl Login {
             config_dir,
             state: Mutex::new(State::default()),
             done: Condvar::new(),
+            retry: RETRY,
         }
     }
 
@@ -271,11 +277,13 @@ impl Login {
             let Some(token) = state.read.token.clone() else {
                 return;
             };
-            if state.refresh == Some(Refresh::Running) || state.tried_for == Some(token.expires_ms)
-            {
+            let tried = state.tried.is_some_and(|(expiry, at)| {
+                expiry == token.expires_ms && at.elapsed() < self.retry
+            });
+            if state.refresh == Some(Refresh::Running) || tried {
                 return;
             }
-            state.tried_for = Some(token.expires_ms);
+            state.tried = Some((token.expires_ms, Instant::now()));
             state.refresh = Some(Refresh::Running);
         }
         let login = self.clone();
@@ -293,6 +301,11 @@ impl Login {
                 state.refresh = Some(if ok && fresh {
                     Refresh::Ok
                 } else {
+                    eprintln!(
+                        "vendetta-claude-proxy: claude auth status {}; the login stays due, tried again in {} s",
+                        if ok { "left the token as it was" } else { "failed" },
+                        RETRY.as_secs()
+                    );
                     Refresh::Failed
                 });
                 state.refreshed_ms = Some(now_ms());
@@ -469,7 +482,7 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_refresh_runs_once_per_expiry_and_an_expired_token_is_refused() {
+    fn a_failed_refresh_runs_once_per_retry_and_an_expired_token_is_refused() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join(".credentials.json");
         write(&path, "old", now_ms().saturating_sub(1000));
@@ -486,6 +499,38 @@ mod tests {
         // A new login (another expiry) is tried again.
         write(&path, "newer", now_ms() + 3_600_000);
         assert_eq!(login.for_request().unwrap().access, "newer");
+    }
+
+    #[test]
+    fn a_refresh_that_left_the_token_runs_again() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join(".credentials.json");
+        // Due, minutes from expiry: Claude keeps it the first time.
+        write(&path, "old", now_ms() + 120_000);
+        let fresh = now_ms() + 8 * 3_600_000;
+        let count = directory.path().join("count");
+        let claude = stand_in(
+            directory.path(),
+            &format!(
+                "echo x >> '{count}'; [ $(wc -l < '{count}') -ge 2 ] || exit 0; \
+                 printf '{{\"claudeAiOauth\":{{\"accessToken\":\"new\",\"expiresAt\":{fresh}}}}}' > \"$CLAUDE_CONFIG_DIR/.credentials.json\"",
+                count = count.display()
+            ),
+        );
+        let mut login = Login::new(path.clone(), claude, None);
+        login.retry = Duration::from_secs(2);
+        let login = Arc::new(login);
+        assert_eq!(login.for_request().unwrap().access, "old");
+        assert_eq!(login.status().1, Some(Refresh::Failed));
+        login.refresh_ahead();
+        assert_eq!(
+            login.for_request().unwrap().access,
+            "old",
+            "tried again too soon"
+        );
+        thread::sleep(Duration::from_millis(2100));
+        assert_eq!(login.for_request().unwrap().access, "new");
+        assert_eq!(std::fs::read_to_string(&count).unwrap().lines().count(), 2);
     }
 
     #[test]
