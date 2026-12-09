@@ -78,6 +78,7 @@ brief = "Start a manager for each issue. Merge what the reviewer approves."
 
 [schedules.review]        # no cron or at: only a trigger runs it
 agent = "general"
+quiet = true              # its turns alert nobody unless the agent flags its reply
 prompt = "A pull request changed: have a reviewer check it, then tell me."
 ```
 
@@ -112,6 +113,9 @@ what the calling agent reads.
 An agent in a [sandbox](sandboxes.md) reads the workflows of the Vendetta that hosts it,
 for the sandbox's project, with roles from its teams there, and takes its named roles; the
 sandbox's own config has none. While the sandbox cannot reach its host, its agents read none.
+
+[Reviewed pull requests](review-workflow.md) is a complete one: a manager per GitHub issue,
+and an independent reviewer bot for each pull request.
 
 ## Vendetta's own: default
 
