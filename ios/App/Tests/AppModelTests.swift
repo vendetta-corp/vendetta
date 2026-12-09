@@ -450,7 +450,7 @@ final class AppModelTests: XCTestCase {
     /// each screen shown is a visit, kept across launches; Cmd+K and the
     /// list's field open it, the field with what was typed.
     func testTheSearchListsTheLastVisitedFirstAndOpensWithWhatWasTyped() async throws {
-        let saved = UserDefaults.standard.data(forKey: AppModel.visitsKey)
+        let saved = UserDefaults.standard.string(forKey: AppModel.visitsKey)
         defer { UserDefaults.standard.set(saved, forKey: AppModel.visitsKey) }
         UserDefaults.standard.removeObject(forKey: AppModel.visitsKey)
         let model = model()

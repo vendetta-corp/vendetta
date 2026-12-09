@@ -361,12 +361,14 @@ final class AppModel {
     func noteVisit(_ route: Route?, at: Date = .now) {
         guard let key = Self.visit(route) else { return }
         visits = Switcher.withVisit(visits, key, at: Int64(at.timeIntervalSince1970 * 1000))
-        if let data = try? JSONEncoder().encode(visits) { UserDefaults.standard.set(data, forKey: Self.visitsKey) }
+        if let data = try? JSONEncoder().encode(visits) {
+            UserDefaults.standard.set(String(decoding: data, as: UTF8.self), forKey: Self.visitsKey)
+        }
     }
 
     static func readVisits() -> [String: Int64] {
-        guard let data = UserDefaults.standard.data(forKey: visitsKey) else { return [:] }
-        return (try? JSONDecoder().decode([String: Int64].self, from: data)) ?? [:]
+        guard let text = UserDefaults.standard.string(forKey: visitsKey) else { return [:] }
+        return (try? JSONDecoder().decode([String: Int64].self, from: Data(text.utf8))) ?? [:]
     }
 
     /// A chat is on screen, which shows voice mode within its own layout.
