@@ -88,10 +88,10 @@ final class PluginUITests: XCTestCase {
                        "lane:a": {"kind": "lane", "count": "visible", "children": ["agent:1", "agent:2"]},
                        "agent:1": {"kind": "agent", "facets": {"project": ["web"]}, "search": ["Checkout form"],
                          "agent": {"id": "1", "title": "Checkout", "provider": "codex", "project": "web", "state": "running",
-                           "detail": "", "updated_ms": 0, "conversation_key": "c1", "kept": false, "ephemeral": false}},
+                           "detail": "", "updated_ms": 0, "conversation_key": "c1", "kept": false, "muted": false, "ephemeral": false}},
                        "agent:2": {"kind": "agent", "facets": {"project": ["api"]}, "search": ["Orders"],
                          "agent": {"id": "2", "title": "Orders", "provider": "codex", "project": "api", "state": "idle",
-                           "detail": "", "updated_ms": 0, "conversation_key": "c2", "kept": false, "ephemeral": false}},
+                           "detail": "", "updated_ms": 0, "conversation_key": "c2", "kept": false, "muted": false, "ephemeral": false}},
                        "later": {"kind": "chart", "required": true}
                      }}
                     """)))
@@ -117,7 +117,7 @@ final class PluginUITests: XCTestCase {
             {"type": "ui_patch", "rev": 4, "title": "Agents", "set": {
               "agent:2": null,
               "agent:1": {"kind": "agent", "agent": {"id": "1", "title": "Checkout v2", "provider": "codex", "project": "web",
-                "state": "idle", "detail": "", "updated_ms": 0, "conversation_key": "c1", "kept": false, "ephemeral": false}}
+                "state": "idle", "detail": "", "updated_ms": 0, "conversation_key": "c1", "kept": false, "muted": false, "ephemeral": false}}
             }}
             """)
         let next = page.applying(patch)
