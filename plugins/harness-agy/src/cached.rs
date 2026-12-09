@@ -74,10 +74,52 @@ impl Cached {
     }
 }
 
+/// Where agy's agents go while this host takes the coordinator's login
+/// (#299): its token file holds the worker's bridge key
+/// (`src/worker/login_bridge.rs`), so `agy models` and `agy usage` go to the
+/// bridge as its agents do, and read the login they run on.
+pub fn bridge_environment(
+    home: &std::path::Path,
+    state: &std::path::Path,
+) -> Vec<(String, String)> {
+    let stored = std::fs::read(home.join(".gemini/antigravity-cli/antigravity-oauth-token"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
+    let placeholder = stored
+        .as_ref()
+        .and_then(|stored| stored["token"]["access_token"].as_str());
+    let bridge = std::fs::read(state.join("coordinator/login-bridge.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
+    let (Some(placeholder), Some(bridge)) = (placeholder, bridge) else {
+        return Vec::new();
+    };
+    let (Some(port), Some(key)) = (bridge["port"].as_u64(), bridge["agy_key"].as_str()) else {
+        return Vec::new();
+    };
+    if placeholder != key {
+        return Vec::new();
+    }
+    let origin = format!("http://127.0.0.1:{port}");
+    vec![
+        ("CLOUD_CODE_URL".into(), origin.clone()),
+        (
+            "USER_INFO_OVERRIDE_URL".into(),
+            format!("{origin}/userinfo"),
+        ),
+        ("AGY_CLI_FORCE_FILE_TOKEN_STORAGE".into(), "1".into()),
+    ]
+}
+
 /// `agy ARGUMENTS`'s standard output when it succeeds within the limit.
 fn run(arguments: &[&str]) -> Option<String> {
+    let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
     let mut child = Command::new("agy")
         .args(arguments)
+        .envs(bridge_environment(
+            &home,
+            &vendetta_protocol::state_directory(),
+        ))
         .current_dir(std::env::temp_dir())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -104,4 +146,46 @@ fn run(arguments: &[&str]) -> Option<String> {
     };
     let text = reader.join().ok().flatten()?;
     status.filter(|status| status.success()).map(|_| text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn agy_reads_through_the_bridge_only_on_its_key() {
+        let home = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let slot = home
+            .path()
+            .join(".gemini/antigravity-cli/antigravity-oauth-token");
+        std::fs::create_dir_all(slot.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(state.path().join("coordinator")).unwrap();
+        std::fs::write(
+            state.path().join("coordinator/login-bridge.json"),
+            r#"{"port":4123,"codex_key":"at-vendetta-c","agy_key":"vendetta-agy-k"}"#,
+        )
+        .unwrap();
+        assert!(bridge_environment(home.path(), state.path()).is_empty());
+        std::fs::write(&slot, r#"{"token":{"access_token":"ya29.own"}}"#).unwrap();
+        assert!(bridge_environment(home.path(), state.path()).is_empty());
+        std::fs::write(&slot, r#"{"token":{"access_token":"vendetta-agy-k"}}"#).unwrap();
+        assert_eq!(
+            bridge_environment(home.path(), state.path()),
+            [
+                (
+                    "CLOUD_CODE_URL".to_owned(),
+                    "http://127.0.0.1:4123".to_owned()
+                ),
+                (
+                    "USER_INFO_OVERRIDE_URL".to_owned(),
+                    "http://127.0.0.1:4123/userinfo".to_owned()
+                ),
+                (
+                    "AGY_CLI_FORCE_FILE_TOKEN_STORAGE".to_owned(),
+                    "1".to_owned()
+                ),
+            ]
+        );
+    }
 }
