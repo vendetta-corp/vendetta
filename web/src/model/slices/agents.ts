@@ -5,7 +5,7 @@ import * as chat from "../../kit/chatState";
 import { displayName } from "../../kit/chatState";
 import type * as Wire from "../../kit/wire";
 import { obj, str } from "../../kit/models";
-import { type HistoryEntry, type ProjectSession, RESUME_WAIT, parseHistory, parseProjects, resumeKey, stillResuming } from "../../kit/support";
+import { type HistoryEntry, type ProjectSession, RESUME_WAIT, parseHistory, parseProjects, resumeKey, stillResuming, tagged } from "../../kit/support";
 import { type PictureChoice, avatarArgs } from "../../kit/avatar";
 import { type Mention, agentMention, taskMention } from "../../kit/mentions";
 import { type Choice as LaunchPick, type LaunchProvider, choiceArgs, choiceSummary, parseChoiceChange, parseLaunchOptions, parseTeamChoices, teamChoiceArgs } from "../../kit/launch";
@@ -72,10 +72,12 @@ export class AgentsSlice {
   async refreshProjects(this: AppStore): Promise<void> {
     this.projectsLoading = true;
     this.changed();
-    const outcome = await this.call("agents", "projects");
+    const outcome = await this.call("agents", "projects", { etag: this.projects ? (this.projectsEtag ?? "") : "" });
     this.projectsLoading = false;
     if (outcome.kind === "done") {
-      this.projects = parseProjects(outcome.value);
+      const read = tagged(outcome.value);
+      if (!read.unchanged) this.projects = parseProjects(read.value);
+      this.projectsEtag = this.projects ? read.etag : undefined;
       this.projectsError = undefined;
     } else {
       this.projectsError = outcome.message;
@@ -171,12 +173,15 @@ export class AgentsSlice {
   async refreshHistory(this: AppStore): Promise<void> {
     this.historyLoading = true;
     this.changed();
-    const outcome = await this.call("agents", "history");
+    const outcome = await this.call("agents", "history", { etag: this.history ? (this.historyEtag ?? "") : "" });
     this.historyLoading = false;
     if (outcome.kind === "done") {
-      this.history = parseHistory(outcome.value);
+      const read = tagged(outcome.value);
+      // Unchanged keeps what is held; one dropped meanwhile is read whole next time.
+      if (!read.unchanged) this.history = parseHistory(read.value);
+      this.historyEtag = this.history ? read.etag : undefined;
       this.historyError = undefined;
-      this.settleStarting(this.history.map((entry) => ({ key: resumeKey(entry), state: entry.state })));
+      this.settleStarting((this.history ?? []).map((entry) => ({ key: resumeKey(entry), state: entry.state })));
     } else {
       this.historyError = outcome.message;
     }

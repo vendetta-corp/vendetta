@@ -422,6 +422,8 @@ final class AppModel {
     var tasks: TaskList?
     var tasksLoading = false
     var history: [HistoryEntry] = []
+    /// The etag of the `history` read held, which the next read names.
+    @ObservationIgnored var historyEtag: String?
     var historyError: String?
     /// Every project colour the server keeps, as `project_colors` last said.
     var colors: WireProjectColors?
@@ -534,6 +536,8 @@ final class AppModel {
     /// highlight once.
     var referenceTarget: ReferenceTarget?
     var projects: [ProjectSession] = []
+    /// The etag of the `projects` read held, which the next read names.
+    @ObservationIgnored var projectsEtag: String?
     /// The server answered for its projects at least once, so an empty list is
     /// none rather than not yet known.
     var projectsLoaded = false

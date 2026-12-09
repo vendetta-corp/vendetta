@@ -2662,6 +2662,11 @@ pub struct Features {
     /// show a banner asking the owner to restart it. The admin's devices only.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub worker_outdated: bool,
+    /// The hello asked for `deflate: "stream"` and gets it: every frame after
+    /// this one is binary, continuing one raw deflate stream (RFC 1951), each
+    /// ending at a sync flush with its last four bytes (`00 00 ff ff`) left off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deflate_stream: bool,
 }
 
 /// Where a voice call is.

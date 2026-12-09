@@ -2578,8 +2578,12 @@ public struct WireFeatures: Codable, Equatable, Sendable {
 	/// The worker still runs a binary an install has since replaced: clients
 	/// show a banner asking the owner to restart it. The admin's devices only.
 	public let worker_outdated: Bool?
+	/// The hello asked for `deflate: "stream"` and gets it: every frame after
+	/// this one is binary, continuing one raw deflate stream (RFC 1951), each
+	/// ending at a sync flush with its last four bytes (`00 00 ff ff`) left off.
+	public let deflate_stream: Bool?
 
-	public init(personal_hub: Bool, narration: Bool, narration_rewrite: Bool, transcription: Bool?, voice_max_seconds: UInt32, web_push_key: String?, admin: Bool?, live_activities: Bool?, voice_conversation: Bool?, worker_outdated: Bool?) {
+	public init(personal_hub: Bool, narration: Bool, narration_rewrite: Bool, transcription: Bool?, voice_max_seconds: UInt32, web_push_key: String?, admin: Bool?, live_activities: Bool?, voice_conversation: Bool?, worker_outdated: Bool?, deflate_stream: Bool?) {
 		self.personal_hub = personal_hub
 		self.narration = narration
 		self.narration_rewrite = narration_rewrite
@@ -2590,6 +2594,7 @@ public struct WireFeatures: Codable, Equatable, Sendable {
 		self.live_activities = live_activities
 		self.voice_conversation = voice_conversation
 		self.worker_outdated = worker_outdated
+		self.deflate_stream = deflate_stream
 	}
 }
 

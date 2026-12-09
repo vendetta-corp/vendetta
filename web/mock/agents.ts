@@ -396,7 +396,7 @@ export function handleAgents(ws: any, frame: J) {
     }
     case "projects":
       // Every record, Chats first, then most recently used first: never alphabetical.
-      return ok(projectChoices(empty));
+      return ok(tagged(frame.args, projectChoices(empty)));
     case "project_set": {
       const set = projectSet(frame.args ?? {});
       if (set.error) return fail(set.error);
@@ -414,7 +414,7 @@ export function handleAgents(ws: any, frame: J) {
     case "options":
       return ok(LAUNCH_OPTIONS);
     case "history":
-      return ok({ entries: historyEntries() });
+      return ok(tagged(frame.args, { entries: historyEntries() }));
     case "rename": {
       const topic = topics[frame.args?.topic];
       if (!topic) return out(ws, JSON.stringify({ type: "agents_result", request: frame.request, action: frame.action, ok: false, message: "That chat has no conversation to name" }));
@@ -883,4 +883,11 @@ export function handleAgents(ws: any, frame: J) {
     }
   }
   return;
+}
+
+/** A read's answer as the server tags it when the request names an `etag`: `{etag, value}`, or `{etag, unchanged: true}`. */
+function tagged(args: { etag?: unknown } | undefined, value: unknown): unknown {
+  if (typeof args?.etag !== "string") return value;
+  const etag = createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 16);
+  return etag === args.etag ? { etag, unchanged: true } : { etag, value };
 }

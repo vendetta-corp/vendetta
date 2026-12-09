@@ -46,6 +46,15 @@ The server sends each frame of 2 KiB or more, such as a snapshot or a batch,
 as a binary frame holding that frame's JSON deflated (RFC 1951, no header),
 about a fifth of its size. Shorter frames are text.
 
+A `hello` with `deflate: "stream"` asks for more: the first frame comes as
+above, and its `features.deflate_stream` says the server agreed. Every frame
+after it is binary and continues one raw deflate stream for the connection,
+each ending at a sync flush with its last four bytes (`00 00 ff ff`) left off,
+as WebSocket's permessage-deflate does. A frame much like an earlier one, such
+as a chat's topic after a tool starts, then costs tens of bytes; a device's
+stream is about a fifth of what per-frame deflate sends. A frame the client
+cannot inflate breaks the stream: it reconnects. Both apps ask for it.
+
 ## Synchronization
 
 `snapshot` carries `epoch`, `seq`, `device`, `features`
@@ -54,7 +63,7 @@ transcribe voice, which [voice marks](#voice-in-marks) need, and `voice_max_seco
 the most voice one send carries, a voice note or all of a marked send's clips
 together; clients stop recording there and send; `web_push_key`, while
 [Web Push](#web-push) is on; `admin`: this device's person is the admin, whose devices
-manage [people](#people); `voice_conversation`: a [voice call](#voice-conversation) can start; `worker_outdated`: the admin's devices only, while the worker still runs a binary an install has since replaced, checked every 10 s: clients show a banner on every screen asking to restart it), `harnesses` (below), `groups`, `topics`, each chat's
+manage [people](#people); `deflate_stream`: later frames continue one deflate stream (above); `voice_conversation`: a [voice call](#voice-conversation) can start; `worker_outdated`: the admin's devices only, while the worker still runs a binary an install has since replaced, checked every 10 s: clients show a banner on every screen asking to restart it), `harnesses` (below), `groups`, `topics`, each chat's
 20 newest `messages`, `older`, `root_read`, `queues`, `progress` (each chat's [Progress](#progress),
 absent when none has one), `workers` (below), and `home` (the [Home Screen pins](#home-screen-pins),
 absent when there are none); `welcome` carries the same `epoch`,
@@ -1448,6 +1457,13 @@ too, and an exact session any; sandboxes run those with `sandboxes`; the usage
 strip shows those with `usage_limits`.
 
 ### Agents
+
+A read (`projects`, `options`, `history`, `project_colors`, `project_files`,
+`info`, `commands`, `team_choices`) whose `args` carry `etag` (empty when the client
+holds no answer) is replied as `{etag, value}`, `value` the answer below, or as
+`{etag, unchanged: true}` when `etag` is the current answer's: the client keeps
+what it holds. Both apps read `history` and `projects` this way: history is read
+again after every chat's state change, mostly to the same ~30 KB.
 
 `agents` actions map to the agent tools: `projects` (`list_projects`, replied as
 `{projects:[{id, name, color, default_place, chats, agents, places:[{place, kind?, on?, os, tags,
