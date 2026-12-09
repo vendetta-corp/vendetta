@@ -19,7 +19,7 @@ pub fn contribution() -> Value {
 /// What the worker publishes now: nothing on a person's worker, nor on one
 /// that runs no Claude proxy and joined no coordinator.
 pub fn published() -> Option<(Value, (String, Value))> {
-    if crate::people::person::is_person() {
+    if crate::base::settings::person::is_person() {
         return None;
     }
     let status = crate::claude_proxy::status();

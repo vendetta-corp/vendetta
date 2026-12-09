@@ -3,7 +3,10 @@
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 /// Inside a sandbox, the worker's environment says so: only there does a
 /// reporter exec'd from outside get the owner's rights.
@@ -438,4 +441,90 @@ pub(crate) fn validate(settings: &Settings) -> Result<()> {
 /// Whether this worker runs in a sandbox.
 pub(crate) fn inside() -> bool {
     std::env::var_os(INSIDE_ENV).is_some()
+}
+
+/// Refuses a host launch or session in a sandbox's folder: a clone there is
+/// the container's, and whatever runs in it on the host (an agent's hooks, a
+/// shell prompt's git) runs what the container put there. Inside a sandbox,
+/// its own clone alone (`VENDETTA_PROJECT_DIR`, set by its container's spec)
+/// is let through: where the host's home is the image's (a host VM's
+/// `/home/agent`), the clone is bound under the sandbox's own state folder.
+pub(crate) fn refuse_clone(cwd: &str) -> Result<()> {
+    let own = std::env::var_os(INSIDE_ENV)
+        .and(std::env::var_os("VENDETTA_PROJECT_DIR"))
+        .map(PathBuf::from);
+    refuse_clone_on(cwd, &vendetta_protocol::state_directory(), own.as_deref())
+}
+
+/// [`refuse_clone`] with this worker's state folder and, inside a sandbox,
+/// its own clone.
+pub(crate) fn refuse_clone_on(cwd: &str, state: &Path, own_clone: Option<&Path>) -> Result<()> {
+    let resolve = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let cwd = Path::new(cwd);
+    if let Some(own) = own_clone.filter(|own| own.is_absolute())
+        && resolve(cwd).starts_with(resolve(own))
+        && !cwd
+            .components()
+            .any(|part| part == std::path::Component::ParentDir)
+    {
+        return Ok(());
+    }
+    let sandboxes = state.join("sandboxes");
+    ensure!(
+        !resolve(cwd).starts_with(resolve(&sandboxes)) && !cwd.starts_with(&sandboxes),
+        "sandbox_unsupported: the host never runs anything in a sandbox's folder: {}",
+        cwd.display()
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn nothing_on_the_host_runs_in_a_sandboxes_folder() {
+        let state = vendetta_protocol::state_directory();
+        let clone = state.join("sandboxes/g/g");
+        assert!(refuse_clone(clone.to_str().unwrap()).is_err());
+        assert!(refuse_clone(state.join("sandboxes/g/g/../g/src").to_str().unwrap()).is_err());
+        assert!(refuse_clone(state.to_str().unwrap()).is_ok());
+        assert!(refuse_clone("/tmp").is_ok());
+        // A sandbox's own clone, under its own state folder on a host VM.
+        let inside = Path::new("/home/agent/.local/state/vendetta");
+        let own = "/home/agent/.local/state/vendetta/sandboxes/shop/shop";
+        let clone = Path::new(own);
+        assert!(refuse_clone_on(own, inside, Some(clone)).is_ok());
+        assert!(refuse_clone_on(&format!("{own}/src"), inside, Some(clone)).is_ok());
+        assert!(refuse_clone_on(own, inside, None).is_err());
+        // Any other folder of its sandboxes' is still refused there.
+        for other in [
+            "/home/agent/.local/state/vendetta/sandboxes/shop",
+            "/home/agent/.local/state/vendetta/sandboxes/shop/inbox",
+            "/home/agent/.local/state/vendetta/sandboxes/other/other",
+            "/home/agent/.local/state/vendetta/sandboxes/shop/shop-x",
+            "/home/agent/.local/state/vendetta/sandboxes/shop/shop/../inbox",
+        ] {
+            assert!(
+                refuse_clone_on(other, inside, Some(clone)).is_err(),
+                "{other}"
+            );
+        }
+        // A link in the clone to another sandbox's folder is refused by where it leads.
+        let state = tempfile::tempdir().unwrap();
+        let clone = state.path().join("sandboxes/shop/shop");
+        std::fs::create_dir_all(&clone).unwrap();
+        std::fs::create_dir_all(state.path().join("sandboxes/other/other")).unwrap();
+        std::os::unix::fs::symlink(
+            state.path().join("sandboxes/other/other"),
+            clone.join("out"),
+        )
+        .unwrap();
+        let out = clone.join("out");
+        assert!(refuse_clone_on(out.to_str().unwrap(), state.path(), Some(&clone)).is_err());
+        assert!(refuse_clone_on(clone.to_str().unwrap(), state.path(), Some(&clone)).is_ok());
+        // A relative clone names nothing.
+        assert!(refuse_clone_on(own, inside, Some(Path::new(""))).is_err());
+    }
 }

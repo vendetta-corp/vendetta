@@ -189,21 +189,7 @@ fn private_folder(path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Where a person's worker reads what it takes from the admin: in its state
-/// folder.
-/// Write a file through a temporary beside it, so readers see old or new.
-pub(crate) fn write_replacing(path: &Path, text: &str, mode: u32) -> Result<()> {
-    let directory = path.parent().context("No parent")?;
-    fs::create_dir_all(directory)?;
-    let temporary: PathBuf = directory.join(format!(
-        ".{}.tmp",
-        path.file_name().unwrap().to_string_lossy()
-    ));
-    fs::write(&temporary, text)?;
-    fs::set_permissions(&temporary, fs::Permissions::from_mode(mode))?;
-    fs::rename(&temporary, path)?;
-    Ok(())
-}
+pub(crate) use crate::base::files::write_replacing;
 
 #[cfg(test)]
 mod tests {

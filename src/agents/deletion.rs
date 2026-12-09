@@ -148,12 +148,12 @@ impl Carry for Deletion {
             .collect();
         // Unreadable declared agents never block the owner's deletion: then
         // nothing restarts one either.
-        let paused =
-            crate::projects::file::pause(&keys.iter().map(String::as_str).collect::<Vec<_>>())
-                .unwrap_or_else(|error| {
-                    eprintln!("Declared agents unreadable; deleting without pausing: {error:#}");
-                    Vec::new()
-                });
+        let paused = crate::agents::above::above()
+            .pause(&keys.iter().map(String::as_str).collect::<Vec<_>>())
+            .unwrap_or_else(|error| {
+                eprintln!("Declared agents unreadable; deleting without pausing: {error:#}");
+                Vec::new()
+            });
         // The agents no close has gone out to yet (an exited one never needs
         // one): only theirs is a pause to take back if this fails. One whose
         // close went out stays paused, exited by now or not.
@@ -234,7 +234,7 @@ impl Carry for Deletion {
             );
             for (entry, _) in &self.entries {
                 // A sandbox's entry is in its own history, which it deleted.
-                if crate::people::sandboxes::route::entry_sandbox(entry).is_some() {
+                if entry.sandbox().is_some() {
                     continue;
                 }
                 let mut exited = entry.clone();
@@ -252,7 +252,7 @@ impl Carry for Deletion {
                 .into_iter()
                 .flat_map(|(conversation, process)| [conversation, process])
                 .collect();
-            let _ = crate::projects::file::unpause(&paused, &unclosed);
+            let _ = crate::agents::above::above().unpause(&paused, &unclosed);
             for request in &requests {
                 if !crate::agents::lifecycle::recover_prepared(&directory, request).unwrap_or(false)
                 {
@@ -323,11 +323,6 @@ pub(crate) fn forget(gone: &[String], processes: &[String]) {
         crate::agents::mutes::forget(mutes, |key| gone.iter().any(|deleted| deleted == key));
         Ok(())
     });
-    for key in gone {
-        crate::people::peers::notes::forget(key);
-    }
-    // A deleted conversation's grants end with it.
-    crate::secrets::worker().forget(|key| gone.iter().any(|deleted| deleted == key));
     for store in [&crate::agents::kept::KEPT, &crate::agents::kept::EPHEMERAL] {
         let _ = store.update(|kept| {
             crate::agents::kept::forget(kept, |key| {
@@ -336,11 +331,6 @@ pub(crate) fn forget(gone: &[String], processes: &[String]) {
             Ok(())
         });
     }
-    crate::workflows::assigned::forget(|key| {
-        gone.iter().chain(processes).any(|deleted| deleted == key)
-    });
-    // A declared agent whose conversation the owner deleted is paused,
-    // and starts fresh when they start it again.
-    let deleted: Vec<String> = gone.iter().chain(processes).cloned().collect();
-    let _ = crate::projects::file::forget_conversations(&deleted);
+    // Notes, grants, workflow roles, and declarations, above agents.
+    crate::agents::above::above().forget(gone, processes);
 }

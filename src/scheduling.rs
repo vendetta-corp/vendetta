@@ -73,7 +73,7 @@ impl vendetta_scheduler::Agents for Worker {
 
     fn keep_finished(&self) -> Result<usize> {
         let config = crate::config::load_current()?;
-        crate::plugins::identify_kept_harnesses(&config);
+        crate::agents::harness_plugins::identify_kept_harnesses(&config);
         Ok(config.schedules.keep_finished)
     }
 

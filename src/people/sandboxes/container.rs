@@ -1096,11 +1096,7 @@ mod tests {
             [("Shopping list", false), ("Meal plan", true)]
         );
         // Each is the sandbox's, so its keys are wrapped and no host process is looked for.
-        assert!(
-            running
-                .iter()
-                .all(|e| crate::people::sandboxes::route::entry_sandbox(e) == Some("groceries"))
-        );
+        assert!(running.iter().all(|e| e.sandbox() == Some("groceries")));
         assert!(crate::agents::lifecycle::conversation(&running[0]).contains("groceries"));
         // A sandbox that is not running runs none of them.
         assert!(conversations(&sandbox, false).iter().all(|e| e.exited));

@@ -251,10 +251,9 @@ fn schedule_summary(
 ) -> ScheduleSummary {
     let describe = |record: &Record| {
         let schedule = &record.schedule;
-        let named = schedule
-            .placement
-            .as_ref()
-            .and_then(|placement| crate::projects::registry::name_of(&placement.project_id));
+        let named = schedule.placement.as_ref().and_then(|placement| {
+            crate::agents::above::above().project_name(&placement.project_id)
+        });
         let project = match named {
             Some(name) => name,
             None if schedule.tmux_session.is_empty() => {

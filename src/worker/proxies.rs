@@ -302,18 +302,6 @@ pub(crate) fn host_login() -> crate::claude_proxy::Login {
         .unwrap_or_else(crate::claude_proxy::default_login)
 }
 
-/// `command` with [`launch_environment`] before it, as a host launches it.
-pub fn launch_command<'a>(environment: &'a [String], command: &[&'a str]) -> Vec<&'a str> {
-    if environment.is_empty() {
-        return command.to_vec();
-    }
-    let mut out = Vec::with_capacity(command.len() + environment.len() + 2);
-    out.extend(["env", "--"]);
-    out.extend(environment.iter().map(String::as_str));
-    out.extend_from_slice(command);
-    out
-}
-
 // The mirror.
 
 /// Each target's folders on this side, the Claude proxy's and the git
@@ -765,10 +753,13 @@ mod tests {
     fn a_launch_takes_the_environment_before_its_command() {
         let environment = vec!["A=1".to_owned()];
         assert_eq!(
-            launch_command(&environment, &["claude", "--x"]),
+            crate::agents::launch::launch_command(&environment, &["claude", "--x"]),
             ["env", "--", "A=1", "claude", "--x"]
         );
-        assert_eq!(launch_command(&[], &["claude"]), ["claude"]);
+        assert_eq!(
+            crate::agents::launch::launch_command(&[], &["claude"]),
+            ["claude"]
+        );
     }
 
     #[test]

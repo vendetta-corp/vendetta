@@ -5,6 +5,7 @@
 pub(crate) mod credentials;
 pub(crate) mod enrollment;
 pub(crate) mod file_wake;
+pub(crate) mod files;
 pub(crate) mod harnesses;
 pub(crate) mod identity;
 pub(crate) mod link;

@@ -1978,11 +1978,6 @@ fn sandbox_entry(name: &str, entry: &Value) -> Result<crate::agents::history::En
     Ok(entry)
 }
 
-/// Whether a history entry is a sandbox's, and which.
-pub fn entry_sandbox(entry: &crate::agents::history::Entry) -> Option<&str> {
-    entry.sandbox()
-}
-
 fn delete_history(
     control: &mut dyn Handle,
     links: &Arc<Links>,

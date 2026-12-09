@@ -91,7 +91,7 @@ impl Context {
 /// Only the admin makes hosts: a person's worker runs in the admin's account.
 fn require_admin(name: &str) -> Result<()> {
     ensure!(
-        !crate::people::person::is_person(),
+        !crate::base::settings::person::is_person(),
         "admin_only: {name}: a person's Vendetta makes no hosts"
     );
     Ok(())
@@ -138,7 +138,7 @@ fn provisioned() -> Vec<ProvisionedWorker> {
 /// `host_options`.
 pub fn options() -> Result<HostOptionList> {
     let context = Context::load()?;
-    let person = crate::people::person::is_person();
+    let person = crate::base::settings::person::is_person();
     let mut kinds = vms::kinds(context.vms());
     if person {
         for kind in &mut kinds {
@@ -260,7 +260,12 @@ fn sizes(
     let cpus = size.cpus.unwrap_or(vms.cpus);
     let memory = size.memory.clone().unwrap_or_else(|| vms.memory.clone());
     let disk = size.disk.clone().unwrap_or_else(|| vms.disk.clone());
-    crate::people::sandboxes::validate_size("host", Some(cpus), Some(&memory), Some(&disk))?;
+    crate::base::settings::sandboxes::validate_size(
+        "host",
+        Some(cpus),
+        Some(&memory),
+        Some(&disk),
+    )?;
     Ok((cpus, memory, disk))
 }
 
@@ -315,7 +320,7 @@ pub fn create(args: HostCreate) -> Result<Job> {
         "A host is a vm or a microvm, not {}",
         args.kind
     );
-    crate::people::sandboxes::validate_tags("tags", &args.tags)?;
+    crate::base::settings::sandboxes::validate_tags("tags", &args.tags)?;
     let context = Context::load()?;
     let (cpus, memory, disk) = sizes(context.vms(), &args.size)?;
     let parent = coordinator()?;

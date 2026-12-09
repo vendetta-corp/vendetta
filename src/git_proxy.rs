@@ -60,7 +60,7 @@ pub fn targets(
 
 /// The worker's current targets: none on a person's.
 pub fn current_targets() -> Result<Vec<Target>> {
-    if crate::people::person::is_person() {
+    if crate::base::settings::person::is_person() {
         return Ok(Vec::new());
     }
     let state = vendetta_protocol::state_directory();

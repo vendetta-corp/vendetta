@@ -253,7 +253,7 @@ pub fn targets(
 
 /// The worker's current targets: none on a person's.
 pub fn current_targets() -> Result<Vec<Target>> {
-    if crate::people::person::is_person() {
+    if crate::base::settings::person::is_person() {
         return Ok(Vec::new());
     }
     let state = vendetta_protocol::state_directory();
@@ -548,7 +548,7 @@ pub fn status_answer() -> ClaudeStatus {
         && !listed
             .iter()
             .any(|target| target.id == crate::base::proxies::HOST)
-        && !crate::people::person::is_person()
+        && !crate::base::settings::person::is_person()
     {
         targets.push(ClaudeTargetLogin {
             state: ClaudeTargetState {

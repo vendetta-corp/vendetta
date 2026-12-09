@@ -405,7 +405,7 @@ pub(crate) fn team_choice(
     project: Option<&str>,
 ) -> Choice {
     let manager = manager.cloned().unwrap_or_default();
-    let settings = crate::workflows::resolve::team_settings(project.unwrap_or_default());
+    let settings = crate::agents::above::above().team_settings(project.unwrap_or_default());
     Choice {
         model: chosen
             .model
@@ -440,7 +440,7 @@ pub(crate) fn options() -> Result<vendetta_protocol::rpc::agents::LaunchChoices>
             effort: settings.efforts.get(provider).map(|o| o.value.clone()),
         };
     // What every project's workflows set; `project_teams` where one's differ.
-    let team = crate::workflows::resolve::team_settings("");
+    let team = crate::agents::above::above().team_settings("");
     let providers: Vec<_> = registry::launchable()
         .filter_map(|registered| {
             let provider = registered.plugin.id();
@@ -456,10 +456,11 @@ pub(crate) fn options() -> Result<vendetta_protocol::rpc::agents::LaunchChoices>
             })
         })
         .collect();
-    let project_teams = crate::workflows::resolve::scoped_projects()
+    let project_teams = crate::agents::above::above()
+        .scoped_projects()
         .into_iter()
         .filter_map(|project| {
-            let there = crate::workflows::resolve::team_settings(&project);
+            let there = crate::agents::above::above().team_settings(&project);
             let differ: BTreeMap<String, TeamChoice> = providers
                 .iter()
                 .filter_map(|listed| {
@@ -739,6 +740,7 @@ mod tests {
 
     #[test]
     fn a_team_choice_takes_the_workflows_of_its_project_under_the_managers() {
+        crate::worker::above::install();
         let folder = tempfile::tempdir().unwrap();
         std::fs::write(
             folder.path().join("vendetta-workflow.toml"),

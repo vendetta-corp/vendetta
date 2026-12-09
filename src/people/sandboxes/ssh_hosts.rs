@@ -104,7 +104,7 @@ fn record(state: &Path, on_host: &str, tag: &str, id: &str) -> Result<()> {
         .unwrap_or_else(|| serde_json::json!({}));
     images[on_host] = serde_json::json!({"tag": tag, "id": id});
     super::projects::directory(state)?;
-    crate::people::members::setup::write_replacing(
+    crate::base::files::write_replacing(
         &file,
         &format!("{}\n", serde_json::to_string_pretty(&images)?),
         0o600,

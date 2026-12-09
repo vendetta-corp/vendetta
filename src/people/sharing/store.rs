@@ -546,7 +546,7 @@ pub(crate) fn change<T>(state: &Path, edit: impl FnOnce(&mut Store) -> Result<T>
     let result = edit(&mut store)?;
     if store != before {
         let text = format!("{}\n", serde_json::to_string_pretty(&store.to_raw())?);
-        crate::people::members::setup::write_replacing(&file, &text, 0o600)?;
+        crate::base::files::write_replacing(&file, &text, 0o600)?;
     }
     Ok(result)
 }

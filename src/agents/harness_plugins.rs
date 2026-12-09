@@ -498,5 +498,14 @@ pub(crate) fn remote(id: &str) -> Option<Result<Arc<Remote>>> {
     }))
 }
 
+/// Outside the worker: identifies the agents of the enabled harness plugins'
+/// kept declarations.
+pub(crate) fn identify_kept_harnesses(config: &crate::config::Config) {
+    identify_kept(
+        &vendetta_protocol::state_directory().join("harnesses"),
+        &vendetta_plugins::harness_plugins(&config.plugins),
+    );
+}
+
 #[cfg(test)]
 mod tests;

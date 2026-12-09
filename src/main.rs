@@ -441,6 +441,7 @@ fn plugin_commands(config: Option<PathBuf>) -> Result<vendetta_plugins::commands
 fn main() -> Result<()> {
     vendetta_protocol::few_arenas();
     control::methods::install_handles();
+    worker::above::install();
     let (config_path, words) = command_words(std::env::args().skip(1));
     // Plugin commands under their own heading; an unreadable config lists none.
     let listing = plugin_listing(words.first().map(String::as_str));

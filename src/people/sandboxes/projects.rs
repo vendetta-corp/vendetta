@@ -100,7 +100,7 @@ pub fn update<T>(state: &Path, change: impl FnOnce(&mut Projects) -> Result<T>) 
     let result = change(&mut projects)?;
     if projects != before {
         ensure!(projects.len() <= LIMIT, "Too many sandbox projects");
-        crate::people::members::setup::write_replacing(
+        crate::base::files::write_replacing(
             &directory.join(FILE),
             &format!("{}\n", serde_json::to_string_pretty(&projects)?),
             0o600,

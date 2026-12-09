@@ -193,11 +193,7 @@ fn merge_sent(people: &mut Vec<Person>, me_display: &mut String, me: &str, sent:
 
 /// Saves the directory the admin's link sent, for the next start.
 pub fn save_sent(state: &Path, sent: &[Person]) -> Result<()> {
-    crate::people::members::setup::write_replacing(
-        &people_path(state),
-        &serde_json::to_string(sent)?,
-        0o600,
-    )
+    crate::base::files::write_replacing(&people_path(state), &serde_json::to_string(sent)?, 0o600)
 }
 
 #[cfg(test)]

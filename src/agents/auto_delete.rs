@@ -232,7 +232,7 @@ pub(super) struct Judge {
     kept: Result<Arc<crate::agents::kept::Kept>, String>,
     /// The ephemeral ones; unreadable, none are.
     ephemeral: Arc<crate::agents::kept::Kept>,
-    declared: Result<crate::projects::file::Store, String>,
+    declared: Result<crate::agents::above::Declared, String>,
     teams: Result<Arc<crate::agents::teams::Teams>, String>,
     /// Each schedule's id, provider, and the session it reuses or targets.
     schedules: Result<Vec<(String, String, String)>, String>,
@@ -279,7 +279,8 @@ impl Judge {
             ephemeral: crate::agents::kept::EPHEMERAL.current(),
             kept: crate::agents::kept::checked()
                 .map_err(|error| format!("Kept conversations: {error}")),
-            declared: crate::projects::file::store()
+            declared: crate::agents::above::above()
+                .declared()
                 .map_err(|error| format!("Declared agents: {error:#}")),
             teams: crate::agents::teams::checked().map_err(|error| format!("Teams: {error}")),
             schedules,
@@ -337,11 +338,9 @@ impl Judge {
             .declared
             .as_ref()
             .map_err(|why| Reason::Unreadable(why.clone()))?;
-        if declared.agents.iter().any(|agent| {
-            agent.active()
-                && (agent.names(candidate.conversation)
-                    || (!candidate.process.is_empty() && agent.names(candidate.process)))
-        }) {
+        if declared(candidate.conversation)
+            || (!candidate.process.is_empty() && declared(candidate.process))
+        {
             return Err(Reason::Declared);
         }
         if crate::agents::master_start::is_master(
@@ -858,7 +857,7 @@ mod tests {
                 "kept-process".to_owned(),
             ]))),
             teams: Ok(Arc::new(teams)),
-            declared: Ok(crate::projects::file::Store::default()),
+            declared: Ok(Box::new(|_| false)),
             schedules: Ok(vec![(
                 "daily".into(),
                 "fixture".into(),

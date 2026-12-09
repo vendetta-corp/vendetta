@@ -450,11 +450,7 @@ fn binders_running(serving: &[(String, String)]) -> Result<()> {
     known.extend(serving.iter().map(|(_, plugin)| plugin.clone()));
     if known.len() != before || !path.exists() {
         vendetta_protocol::private_state_directory(path.parent().context("state folder")?)?;
-        crate::people::members::setup::write_replacing(
-            &path,
-            &serde_json::to_string(&known)?,
-            0o600,
-        )?;
+        crate::base::files::write_replacing(&path, &serde_json::to_string(&known)?, 0o600)?;
     }
     Ok(())
 }
@@ -623,7 +619,7 @@ mod tests {
         let root = crate::test_support::tempdir().unwrap();
         let directory = root.path().join("notifications");
         let mut entry = entry();
-        entry.server = format!("{}shop", crate::people::sandboxes::route::ENTRY_SERVER);
+        entry.server = format!("{}shop", vendetta_protocol::history::SANDBOX_SERVER);
         assert!(process(&entry).starts_with("vendetta:machine:v1/4:shop/"));
         // The plugin is asked with the wrapped keys it bound.
         let source = binding(&entry, "12");

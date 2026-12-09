@@ -10,7 +10,7 @@ use vendetta_provision::Driver;
 use vendetta_vm::{budget::Budget, layout::Layout, settings::VmSettings};
 
 /// The VM kinds, each its provisioner's name.
-pub const KINDS: [&str; 2] = crate::people::sandboxes::VM_RUNTIMES;
+pub const KINDS: [&str; 2] = crate::base::settings::sandboxes::VM_RUNTIMES;
 
 /// How long a quick host call may take: below the worker's heartbeat limit.
 pub const QUICK: std::time::Duration = std::time::Duration::from_secs(30);

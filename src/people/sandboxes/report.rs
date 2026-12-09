@@ -153,7 +153,7 @@ fn providers() -> Vec<String> {
         .collect();
     let config = crate::config::Config::load(None).ok();
     if let Some(config) = &config {
-        crate::plugins::identify_kept_harnesses(config);
+        crate::agents::harness_plugins::identify_kept_harnesses(config);
         for id in vendetta_plugins::installed_harness_ids(&config.plugins) {
             let launches = registry::get(&id).is_none_or(|harness| harness.capabilities.launchable);
             if launches && !ids.contains(&id) {
