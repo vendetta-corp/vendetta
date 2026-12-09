@@ -16,7 +16,7 @@ Rules for discovering, launching, and controlling agents (`src/agents/`, the wor
 - `src/agents/prompts.rs`: what became of each prompt `send_message` accepted (waiting, read, dropped) in memory, and who sent the newest 1024 prompts others sent, saved by hash and origin in `prompt-origins.json`.
 - `src/agents/agent_cli.rs`: `vendetta agent` and `vendetta service`, the CLI an agent (the Master too) controls other agents
   with: a client of the worker's control socket, naming agents by process or conversation key.
-- `src/agents/teams.rs` and `workflows/default/manager.md` (the built-in workflow): managers and their teams, kept by conversation key, and a
+- `src/agents/teams.rs` and `workflows/default/manager.md`: managers and their teams, kept by conversation key, and a
   new manager's brief; `src/control/methods.rs` serves them as `teams`, `team`, `assign_agents`, `release_agents`, and `set_managers`.
   `src/agents/mutes.rs` keeps muted agents the same way (`mute_agents`); `src/agents/relay.rs` tells a manager of its muted
   members' events. `src/agents/kept.rs` keeps the owner's kept conversations the same way (`keep_agents`).
