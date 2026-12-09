@@ -12,7 +12,7 @@ pub fn command(json_output: bool) -> anyhow::Result<()> {
     )
 }
 
-/// One side's Claude login and, when it serves one, its Codex login.
+/// One side's Claude login and, when it serves them, its Codex and Antigravity logins.
 fn side_lines(out: &mut String, side: &str, source: &Value, now: u64) {
     login_line(
         out,
@@ -21,14 +21,19 @@ fn side_lines(out: &mut String, side: &str, source: &Value, now: u64) {
         "/login in Claude",
         now,
     );
-    if source["codex"].is_object() {
-        login_line(
-            out,
-            &format!("{side} Codex login"),
-            &source["codex"],
-            "codex login",
-            now,
-        );
+    for (key, name, again) in [
+        ("codex", "Codex", "codex login"),
+        ("agy", "Antigravity", "agy and sign in"),
+    ] {
+        if source[key].is_object() {
+            login_line(
+                out,
+                &format!("{side} {name} login"),
+                &source[key],
+                again,
+                now,
+            );
+        }
     }
 }
 
