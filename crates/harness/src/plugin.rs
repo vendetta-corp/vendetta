@@ -74,6 +74,7 @@ pub struct Capabilities {
     /// Its extension or Mod puts the owner's workflows in each root
     /// session's system prompt.
     pub system_instructions: bool,
+    pub launch_instructions: bool,
     /// Its permission prompts show only on its screen.
     pub screen_prompts: bool,
     /// Until its first status record, its process reads idle.
@@ -119,6 +120,7 @@ impl Capabilities {
             talks: has(Capability::Talks),
             master: has(Capability::Master),
             system_instructions: has(Capability::SystemInstructions),
+            launch_instructions: has(Capability::LaunchInstructions),
             screen_prompts: has(Capability::ScreenPrompts),
             idle_until_recorded: has(Capability::IdleUntilRecorded),
         }
@@ -212,6 +214,10 @@ pub trait Plugin: Send + Sync {
 
     /// The arguments that give a new conversation display name `name`, for a
     /// harness that declares `names_at_launch`.
+    fn instructions_arguments(&self, _text: &str) -> Vec<String> {
+        Vec::new()
+    }
+
     fn name_arguments(&self, _name: &str) -> Vec<String> {
         Vec::new()
     }

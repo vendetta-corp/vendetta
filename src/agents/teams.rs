@@ -8,7 +8,7 @@
 use crate::agents::kept::Store;
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, fs, path::PathBuf, sync::Arc, time::SystemTime};
+use std::{collections::BTreeMap, sync::Arc, time::SystemTime};
 
 /// The most agents, managers and members together, the store keeps.
 const LIMIT: usize = 4096;
@@ -45,7 +45,7 @@ pub(crate) struct Team {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) unnamed: bool,
     /// What the agents it creates run with, by provider, unless its create
-    /// names its own; a part left out is `[harnesses.PROVIDER] team`'s.
+    /// names its own; a part left out is the workflows' `[team]`'s.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) choices: BTreeMap<String, crate::agents::harnesses::Choice>,
 }
@@ -285,7 +285,7 @@ impl Teams {
     }
 
     /// Sets what `manager`'s team runs `provider` agents with; an empty
-    /// choice leaves it to `[harnesses.PROVIDER] team`.
+    /// choice leaves it to the workflows' `[team]`.
     pub(crate) fn set_choice(
         &mut self,
         manager: &str,
@@ -366,20 +366,6 @@ pub(crate) fn update<T>(change: impl FnMut(&mut Teams) -> Result<T>) -> Result<T
 /// The saved teams, as the coordinator's copy arrives.
 pub(crate) fn store() -> &'static Store<Teams> {
     &TEAMS
-}
-
-/// The manager's standing instructions: the owner's
-/// `~/.config/vendetta/manager-prompt.md`, or the one Vendetta ships.
-pub(super) fn instructions() -> String {
-    let owner = vendetta_protocol::dirs::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| {
-            vendetta_protocol::dirs::var_os("HOME").map(|home| PathBuf::from(home).join(".config"))
-        })
-        .map(|dir| dir.join("vendetta/manager-prompt.md"))
-        .and_then(|path| fs::read_to_string(path).ok())
-        .filter(|text| !text.trim().is_empty());
-    owner.unwrap_or_else(|| include_str!("../../integrations/manager-prompt.md").to_owned())
 }
 
 /// A member as a manager's brief lists it.
@@ -492,10 +478,7 @@ pub(crate) fn brief(
     above: Option<(&[Listed], bool)>,
 ) -> String {
     let above = above.filter(|(above, _)| !above.is_empty());
-    let mut text = format!(
-        "{}\n\nYou are the manager for the {project} project.",
-        instructions().trim_end()
-    );
+    let mut text = format!("You are the manager for the {project} project.");
     if members.is_empty() {
         text.push_str(" Your team has no agents yet; create them as the work needs.");
     } else {
@@ -633,6 +616,7 @@ pub(crate) fn mark_team_working(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     fn keys(values: &[&str]) -> Vec<String> {
         values.iter().map(|value| (*value).to_owned()).collect()

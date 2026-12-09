@@ -66,7 +66,7 @@ struct PeopleView: View {
         .navigationTitle("Sharing")
         .toolbar {
             // The admin's overview: a person's own has their admin's row instead.
-            if model.peopleOverview.map({ $0.admin == nil }) ?? model.state.admin {
+            if model.peopleOverview.map({ $0.admin == nil }) ?? model.listing.admin {
                 ToolbarItem(placement: .primaryAction) {
                     Button("Add") { adding = true }
                         .accessibilityIdentifier("people-add")

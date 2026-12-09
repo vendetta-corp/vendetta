@@ -638,7 +638,7 @@ struct TaskEditor: View {
 
     /// Projects with agents or sessions, and any a task already names.
     private var projectChoices: [String] {
-        let names = model.state.tree(filter: "").sections.map(\.title) + model.projects.map(\.name)
+        let names = model.listing.tree().sections.map(\.title) + model.projects.map(\.name)
             + (model.tasks?.tasks.flatMap(\.projectIds) ?? []) + [project]
         return Set(names.filter { !$0.isEmpty && $0 != "Master" }).sorted {
             $0.localizedCaseInsensitiveCompare($1) == .orderedAscending

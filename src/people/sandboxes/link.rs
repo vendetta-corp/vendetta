@@ -1289,6 +1289,9 @@ fn serve_host_call(link: &Link, links: &Links, call: u64) {
         if super::secrets::is_secret(&payload) {
             return super::secrets::serve(&link.sandbox.name, &payload, &AtomicBool::new(false));
         }
+        if crate::workflows::host::is_ask(&payload) {
+            return crate::workflows::host::serve(link, &payload);
+        }
         let caller = host_caller(&link.sandbox, &payload["caller"])?;
         let params = json!({"plugin": payload["plugin"], "action": payload["action"], "args": payload["args"]});
         let (inner, plugin, answer) = vendetta_plugins::ui::begin_command(&params, caller)?;

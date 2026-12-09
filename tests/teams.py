@@ -3,7 +3,7 @@
 with members and a request, briefed once it takes input; agents assigned to
 and released from a team, with the manager told; refusals; the `teams` event;
 `vendetta agent team|assign|release|adopt`; an agent a manager creates
-joining its team, muted, on `[harnesses.omp] team`'s effort unless it names
+joining its team, muted, on `[workflows.default.team]`'s effort unless it names
 one; muting: who may mute whom, refusals, `muted` on every listing, and the
 change events; and a manager deleting members it no longer needs, only its
 own and never a kept one. Nested teams: a manager's create --manager starts a
@@ -130,9 +130,8 @@ def main():
         hooks.chmod(0o700)
         config_home = temp / 'config'
         (config_home / 'vendetta').mkdir(parents=True)
-        (config_home / 'vendetta/manager-prompt.md').write_text('OWNED MANAGER INSTRUCTIONS\n')
         (config_home / 'vendetta/config.toml').write_text(
-            '[harnesses.omp]\nteam = { effort = "high" }\n\n' + owned_worker.master_start())
+            '[workflows.default.team]\nomp = { effort = "high" }\n\n' + owned_worker.master_start())
         bin_dir = temp / 'bin'
         bin_dir.mkdir()
         fake = bin_dir / 'omp'
@@ -197,9 +196,15 @@ def main():
                              lambda: f'The manager got no brief: {typed(receipt["pane"])!r}')
             time.sleep(1)
             assert typed(receipt['pane']).count('Ship the release') == 1, 'The brief was sent twice'
-            for text in ('OWNED MANAGER INSTRUCTIONS', 'manager for the work project',
+            for text in ('You are the manager for the', 'manager for the work project',
                          key['a'], key['b'], "The owner's request:"):
                 assert text in brief, (text, brief)
+            # How a manager works is the default workflow's, in its system prompt
+            # (omp reads it each turn), never typed in the brief.
+            assert 'You are a Vendetta manager' not in brief, brief
+            read = rpc.call('agent_instructions', {'key': lead})
+            assert read['roles'] == ['manager'] and 'You are a Vendetta manager' in read['text'], read
+            assert '## default' in read['text'], read
             teams = rpc.call('teams')['teams']
             assert teams == [{'manager': lead, 'members': [key['a'], key['b']],
                               'choices': {'omp': {'model': 'team-model'}}}], teams
@@ -302,7 +307,7 @@ def main():
             assert moved['members'] == [key['b']] and moved['notified'] is True, moved
             told = wait_for(lambda: typed(fixtures['c'][0])[len(before):],
                             'The new manager was not told')
-            assert 'OWNED MANAGER INSTRUCTIONS' in told and key['b'] in told, told
+            assert 'You are the manager for the' in told and key['b'] in told, told
             watched.expect('teams')
             assert {team['manager']: team['members'] for team in rpc.call('teams')['teams']} == {
                 lead: [key['a'], key['b']], key['c']: [key['b']]}
@@ -549,7 +554,7 @@ def main():
             bare = rpc.call('create_agent', {
                 'provider': 'omp', 'cwd': str(workdir), 'project': 'work', 'manager': True}, timeout=90)
             assert bare['briefed'] is True, bare
-            wait_for(lambda: 'OWNED MANAGER INSTRUCTIONS' in typed(bare['pane']), 'No brief')
+            wait_for(lambda: 'You are the manager for the' in typed(bare['pane']), 'No brief')
             found = lambda: {a['conversation_key']: a for a in agents().values()}[bare['conversation_key']]
             assert found()['title'] != 'Ship the release' and 'OWNED' not in found()['title'], found()
             sent = rpc.call('send_message', {'id': found()['id'], 'text': 'Plan the launch. Then report.'})
@@ -585,7 +590,7 @@ def main():
             assert '--thinking=high' in argv(sub_agent['pid']), argv(sub_agent['pid'])
             sub_brief = wait_for(lambda: 'Fix the API' in typed(sub_receipt['pane'])
                                  and typed(sub_receipt['pane']), 'The sub-manager got no brief')
-            for text in ('OWNED MANAGER INSTRUCTIONS', lead, 'never the owner',
+            for text in ('You are the manager for the', lead, 'never the owner',
                          "Your manager's request:"):
                 assert text in sub_brief, (text, sub_brief)
             assert "The owner's request" not in sub_brief, sub_brief
@@ -650,7 +655,7 @@ def main():
                             'The sub-manager was not told it joined')
             assert f'team ({lead})' in told and 'never the owner' in told, told
             assert told.count('Vendetta team change') == 1, told
-            assert 'OWNED MANAGER INSTRUCTIONS' not in told, 'A briefed manager was briefed again'
+            assert 'You are the manager for the' not in told, 'A briefed manager was briefed again'
             assert placed()[sub]['managers'] == [lead] and placed()[sub]['muted'] is True
             # An agent that is no manager gets no such notice.
             plain = rpc.call('release_agents', {'agents': [key['c']]})

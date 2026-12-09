@@ -72,6 +72,7 @@ fn host() -> Host {
         settled: None,
         hook: PathBuf::from("/unusable"),
         hook_inode: None,
+        written: None,
         observed: None,
         commands: None,
         deliveries: VecDeque::new(),
@@ -139,11 +140,21 @@ fn heartbeats_keep_the_activity_time_until_the_state_changes() {
     };
     host.persist().unwrap();
     let first = read(&host);
+    let inode = host.hook_inode;
+    // A poll that changes nothing but the heartbeat leaves the file alone...
     std::thread::sleep(Duration::from_millis(5));
+    host.persist().unwrap();
+    assert_eq!(host.hook_inode, inode);
+    assert_eq!(read(&host).heartbeat_ms, first.heartbeat_ms);
+    // ...until the last write is a beat old.
+    if let Some((_, at)) = host.written.as_mut() {
+        *at -= BEAT;
+    }
     host.persist().unwrap();
     let beat = read(&host);
     assert_eq!(beat.updated_ms, first.updated_ms);
     assert!(beat.heartbeat_ms > first.heartbeat_ms);
+    // A changed state is written at once.
     std::thread::sleep(Duration::from_millis(5));
     host.snapshot.as_mut().unwrap().state = State::Running;
     host.persist().unwrap();

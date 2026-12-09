@@ -1,7 +1,7 @@
 ---
 title: "Configuration keys"
 description: "Every key ~/.config/vendetta/config.toml takes, with its default."
-lastUpdated: 2026-12-08
+lastUpdated: 2026-12-09
 lead: false
 ---
 
@@ -29,9 +29,6 @@ Every key `~/.config/vendetta/config.toml` takes, with its default. [Configurati
 | `[harnesses.NAME] command` | list of string |  | The argv that starts the harness, in place of its own. |
 | `[harnesses.NAME.env.NAME]` | string | | Environment for the launched process only. |
 | `[harnesses.NAME] models` | list of string |  | Models the pickers offer; any other may be typed. |
-| `[harnesses.NAME.team]` | table | | The model and effort a manager's agents of this harness run with. |
-| `[harnesses.NAME.team] effort` | string |  |  |
-| `[harnesses.NAME.team] model` | string |  |  |
 | `[harnesses] default` | string |  | The harness preselected for new agents; the first that launches without. |
 | `[harnesses] restart_stale_when_idle` | boolean | `false` | Restart an agent idle for 10 minutes on an older build of its harness on the one installed now, resuming its conversation. |
 | `[harnesses] resume_after_limit` | boolean | `false` | Prompt an agent whose turn ended on its usage limit to continue a minute after the limit resets, once, if it still waits there. |

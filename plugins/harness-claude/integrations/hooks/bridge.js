@@ -401,10 +401,12 @@ export class Workflows {
       const late = new Promise(resolve => { timer = api.clock.after(LINKS_MS, () => resolve(null)); });
       const answer = await Promise.race([read, late]);
       if (typeof answer !== 'string') return this.text;
-      // Answered, even with a refusal: no new read before WORKFLOWS_MS.
-      this.read = now;
+      // Answered, even with a refusal: no new read before WORKFLOWS_MS,
+      // unless none applies, so a session that becomes a manager reads its
+      // text on its next turn.
       const text = JSON.parse(answer).text;
       if (typeof text === 'string') this.text = text;
+      this.read = this.text ? now : -Infinity;
     } catch { /* not a listed agent, or no worker: the last text stands */ }
     finally {
       timer?.cancel?.();

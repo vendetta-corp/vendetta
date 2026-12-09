@@ -293,6 +293,7 @@ impl Server {
         crate::secrets::worker().install(server.publisher());
         crate::agents::harness_plugins::install(&server.path, server.publisher());
         crate::projects::registry::install(server.publisher());
+        crate::people::sandboxes::host_calls::install(server.publisher());
         // `hello` answers with this executable's hash: read it now, off any
         // connection's first call.
         std::thread::Builder::new()
@@ -935,12 +936,20 @@ fn serve_connection(
                 // afresh. A supervised plugin hears events on a connection of
                 // its own, so its listings of history and idle status, asked
                 // after an event, read that scan too; its other calls scan as
-                // their own guards need.
+                // their own guards need. The coordinator's link relays other
+                // workers' owner reads of this one's agents, as an app's own
+                // connection would ask them after an event.
                 method
                     if crate::control::methods::reads_recent_scan(method)
                         && (subscription.is_some()
                             || (peer.plugin().is_some()
-                                && matches!(method, "list_history" | "idle_agent_status"))) =>
+                                && matches!(method, "list_history" | "idle_agent_status"))
+                            || (coordinator
+                                && (method.starts_with("read_agent_")
+                                    || matches!(
+                                        method,
+                                        "list_history" | "idle_agent_status"
+                                    )))) =>
                 {
                     control.read(|control| control.call(method, params))
                 }

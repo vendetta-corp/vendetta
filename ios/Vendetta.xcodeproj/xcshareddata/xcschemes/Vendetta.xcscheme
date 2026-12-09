@@ -15,7 +15,7 @@
             buildForAnalyzing = "YES">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "13EF62B47AFEA929FFBA4A1B"
+               BlueprintIdentifier = "095955F9E2AE95A7E93A1D94"
                BuildableName = "Vendetta.app"
                BlueprintName = "Vendetta"
                ReferencedContainer = "container:Vendetta.xcodeproj">
@@ -32,7 +32,7 @@
       <MacroExpansion>
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "13EF62B47AFEA929FFBA4A1B"
+            BlueprintIdentifier = "095955F9E2AE95A7E93A1D94"
             BuildableName = "Vendetta.app"
             BlueprintName = "Vendetta"
             ReferencedContainer = "container:Vendetta.xcodeproj">
@@ -44,7 +44,7 @@
             parallelizable = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "E4F358894C6F325CFD64452B"
+               BlueprintIdentifier = "51F15DBB727D7B858E9420A6"
                BuildableName = "VendettaTests.xctest"
                BlueprintName = "VendettaTests"
                ReferencedContainer = "container:Vendetta.xcodeproj">
@@ -55,7 +55,7 @@
             parallelizable = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "C24A087EF00E1729B397E354"
+               BlueprintIdentifier = "C0856318BBAAC7ABE430BC75"
                BuildableName = "VendettaUITests.xctest"
                BlueprintName = "VendettaUITests"
                ReferencedContainer = "container:Vendetta.xcodeproj">
@@ -79,7 +79,7 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "13EF62B47AFEA929FFBA4A1B"
+            BlueprintIdentifier = "095955F9E2AE95A7E93A1D94"
             BuildableName = "Vendetta.app"
             BlueprintName = "Vendetta"
             ReferencedContainer = "container:Vendetta.xcodeproj">
@@ -96,7 +96,7 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "13EF62B47AFEA929FFBA4A1B"
+            BlueprintIdentifier = "095955F9E2AE95A7E93A1D94"
             BuildableName = "Vendetta.app"
             BlueprintName = "Vendetta"
             ReferencedContainer = "container:Vendetta.xcodeproj">

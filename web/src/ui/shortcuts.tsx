@@ -7,7 +7,7 @@ import { ACTIONS, type BindingId, FIXED, type Group, MAC, type NavEntry, type Na
 import { stateLabel, type Topic } from "../kit/models";
 import { chatNextWaiting } from "../kit/rust";
 import { groupTitle } from "../kit/sharing";
-import { type HistoryEntry, arrange, historyMatches, shownEntry } from "../kit/support";
+import { type HistoryEntry, arrange, historyMatches, shownEntry, unmutedFirst } from "../kit/support";
 import { type MessageResults, type SearchScope, INITIAL_SCOPE, NO_MESSAGES, SCOPES, findsMessages, findsTitles, searchMessages, searchPrompt, searchable, snippet } from "../kit/search";
 import { type SwitcherEntry, chatVisit, projectVisit, rankSwitcher } from "../kit/switcher";
 import { above, foldTeams } from "../kit/teams";
@@ -511,7 +511,8 @@ function Switcher({ onClose, onConfirm }: { onClose: () => void; onConfirm: (c: 
     const entries: SwitcherEntry[] = all.map((c) => {
       const visit = c.kind === "chat" ? chatVisit(c.topic.id) : projectVisit(c.title);
       const current = c.kind === "chat" ? !!shownTopic && c.topic.id === shownTopic : c.title === shownProject;
-      return { title: c.title, project: c.project, activity: c.activity, exited: c.exited, isProject: c.kind === "project", visited: visits[visit], current };
+      const muted = c.kind === "chat" && !!c.topic.muted;
+      return { title: c.title, project: c.project, activity: c.activity, exited: c.exited, muted, isProject: c.kind === "project", visited: visits[visit], current };
     });
     return rankSwitcher(entries, query, 60).map((i) => all[i]);
   }, [all, query, visits, route, titles]);
@@ -524,8 +525,7 @@ function Switcher({ onClose, onConfirm }: { onClose: () => void; onConfirm: (c: 
   const exited = useMemo(
     () =>
       searching && titles
-        ? (history ?? [])
-            .filter((e) => e.exited && historyMatches(e, query) && !(e.topic && state.topics[e.topic]))
+        ? unmutedFirst((history ?? []).filter((e) => e.exited && historyMatches(e, query) && !(e.topic && state.topics[e.topic])))
             .slice(0, 20)
             .map((e) => shownEntry(e, starting, state.topics))
         : [],

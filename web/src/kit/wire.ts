@@ -1798,6 +1798,11 @@ export interface HistoryEntry {
 	topic?: string;
 	/** Vendetta's identity for the conversation, which notification links hash. */
 	conversation_key: string;
+	/**
+	 * The agent is muted, by the owner or its manager: History lists it
+	 * below the rest, and searches rank it after them.
+	 */
+	muted: boolean;
 	/** The owner keeps the conversation: auto-delete never removes it. */
 	kept: boolean;
 	/**
@@ -2020,6 +2025,11 @@ export interface LaunchOptions {
 	/** How long an ephemeral conversation stays idle before it goes. */
 	ephemeral_after_ms: number;
 	providers: LaunchProvider[];
+	/**
+	 * Per project, the providers whose team model and effort there differ
+	 * from their `team`, as that project's workflows set them.
+	 */
+	project_teams?: Record<string, Record<string, LaunchChoice>>;
 }
 
 /** One message of an overview peek, as one plain paragraph. */

@@ -200,6 +200,9 @@ pub enum Capability {
     /// to each root session's system prompt; otherwise the first prompt
     /// carries them.
     SystemInstructions,
+    /// It takes the owner's workflows as a launch argument, at start and at
+    /// each resume, rather than ahead of its first prompt.
+    LaunchInstructions,
     /// The transcript header holds the working directory a conversation resumes in.
     TranscriptCwd,
     /// It may write a final answer again; the record's identity dedupes it.

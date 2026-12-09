@@ -24,6 +24,7 @@ pub const LINK_ONLY: &[&str] = &[
     "projects_set",
     "projects_sync",
     "projects_trust",
+    "projects_workflows",
 ];
 
 /// A typed method: its name, and its arguments' and answer's schemas.

@@ -675,7 +675,7 @@ struct NewSandboxProjectSheet: View {
             .onChange(of: [name, url, path, person, host, source.rawValue]) { refused = nil }
             .task {
                 if model.sandboxHosts[""] == nil { await model.refreshSandboxProjects() }
-                if model.state.admin { await model.refreshPeople() }
+                if model.listing.admin { await model.refreshPeople() }
                 await model.refreshSandboxRuntimes()
                 if runtime.isEmpty { runtime = model.sandboxRuntimes?.initial?.runtime ?? "" }
             }
@@ -700,7 +700,7 @@ struct NewSandboxProjectSheet: View {
 
     @ViewBuilder private var form: some View {
         // Simple mode makes this person's own, empty or copied from a URL.
-        if !model.simple, model.state.admin, let people = model.people, !people.others.isEmpty {
+        if !model.simple, model.listing.admin, let people = model.people, !people.others.isEmpty {
             Section {
                 Picker("For", selection: $person) {
                     Text(people.me?.display_name ?? "Me").tag("")

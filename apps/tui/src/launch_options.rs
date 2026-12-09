@@ -10,6 +10,9 @@ use vendetta_protocol::rpc::launch::Choice;
 struct Options {
     default_provider: String,
     providers: Vec<(String, Vec<LaunchModel>, Choice)>,
+    /// Per project, by provider, the team model and effort its workflows set
+    /// where they differ from each provider's.
+    project_teams: std::collections::HashMap<String, std::collections::HashMap<String, Choice>>,
     window: bool,
     terminal: String,
 }
@@ -46,6 +49,23 @@ fn set(launch: &LaunchOptions, window: bool, terminal: String) {
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Options {
         default_provider: launch.default_provider.clone(),
         providers,
+        project_teams: launch
+            .project_teams
+            .iter()
+            .map(|(project, providers)| {
+                let providers = providers
+                    .iter()
+                    .map(|(provider, choice)| {
+                        let choice = Choice {
+                            model: choice.model.clone(),
+                            effort: choice.effort.clone(),
+                        };
+                        (provider.clone(), choice)
+                    })
+                    .collect();
+                (project.clone(), providers)
+            })
+            .collect(),
         window,
         terminal,
     });
@@ -64,6 +84,7 @@ fn with<R>(read: impl FnOnce(&Options) -> R) -> R {
         None => read(&Options {
             default_provider: String::new(),
             providers: Vec::new(),
+            project_teams: Default::default(),
             window: false,
             terminal: vendetta_terminal::TMUX.to_owned(),
         }),
@@ -102,9 +123,17 @@ pub(crate) fn model_name(provider: &str, id: &str) -> Option<String> {
         .map(|model| model.name)
 }
 
-/// What a manager's agents of `provider` run with when its team chose nothing.
-pub(crate) fn team(provider: &str) -> Choice {
+/// What a manager's agents of `provider` in `project` run with when its
+/// team chose nothing: that project's workflows' team settings.
+pub(crate) fn team(provider: &str, project: &str) -> Choice {
     with(|options| {
+        if let Some(choice) = options
+            .project_teams
+            .get(project)
+            .and_then(|providers| providers.get(provider))
+        {
+            return choice.clone();
+        }
         options
             .providers
             .iter()
@@ -166,6 +195,7 @@ pub(crate) mod tests {
                 default_provider: "claude".into(),
                 ephemeral_after_ms: 0,
                 providers,
+                project_teams: Default::default(),
             },
             false,
             vendetta_terminal::TMUX.to_owned(),

@@ -41,7 +41,7 @@ Each area's file holds its rules, file notes, and tests: read it before editing 
 | the chooser: `apps/tui`, `src/chooser/` | `docs/dev/chooser.md`, `docs/dev/chooser-start.md` |
 | the chooser's secret requests and Settings tab: `apps/tui/src/secrets_ui.rs`, `apps/tui/src/plugin_page/controls.rs` | `docs/dev/chooser.md` and `docs/dev/chooser-secrets.md` |
 | agents: `src/agents/`, `src/control/methods*`, `src/projects/`, schedules (`crates/scheduler`, `src/scheduling*`), webhooks | `docs/dev/agents.md` |
-| teams, mutes, the manager relay: `src/agents/{teams,mutes,relay}.rs`, `integrations/manager-prompt.md` | `docs/dev/teams.md` and `docs/dev/agents.md` |
+| teams, mutes, the manager relay: `src/agents/{teams,mutes,relay}.rs`, `workflows/default/` | `docs/dev/teams.md` and `docs/dev/agents.md` |
 | people, sharing, sandboxes, providers: `src/people/`, `plugins/github` | `docs/dev/people.md` |
 | worker: `src/worker/`, `src/control/server*`, `crates/secrets`, `crates/plugins`, `src/plugins*` (supervision, commands, services), `crates/protocol`, `crates/ui-common`, alerts, ntfy, Personal Hub | `docs/dev/worker.md` |
 | plugin UI: slots, plugin pages, `plugins/dashboard`, `crates/plugins/src/ui.rs`, the apps' renderers | `docs/dev/plugin-ui.md`; the iOS and chooser renderers also `docs/dev/plugin-ui-clients.md`; `plugins/dashboard` also `docs/dev/plugin-ui-dashboard.md`; providers, `src/people/connections.rs`, the Claude proxy's picker also `docs/dev/plugin-ui-providers.md`; settings pages also `docs/dev/plugin-ui-settings.md`, and `crates/secrets/src/page.rs` `docs/dev/plugin-ui-secrets.md` |

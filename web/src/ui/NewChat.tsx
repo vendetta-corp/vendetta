@@ -373,7 +373,7 @@ export function NewChat({ project: from, draft, inTeam, onClose }: { project?: s
           <div className="launch-choices">
             <ChoicePicker key={choices.provider} provider={choices} choice={choice} onChange={setChoice} onModelEnter={() => !problem && setChoosing(false)} />
             {managing && (
-              <ChoicePicker key={`team-${choices.provider}`} provider={choices} choice={teamPick} onChange={setTeamPick} names={{ model: "Team model", effort: "Team effort" }} defaults={teamDefaults(choices)} />
+              <ChoicePicker key={`team-${choices.provider}`} provider={choices} choice={teamPick} onChange={setTeamPick} names={{ model: "Team model", effort: "Team effort" }} defaults={teamDefaults(choices, options, project?.name)} />
             )}
           </div>
         </Dialog>

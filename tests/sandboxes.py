@@ -545,8 +545,18 @@ claude_dir = "{shared_admin}"
 agents_dir = "{scratch / 'admin-agents'}"
 claude_json = "{scratch / 'admin-claude.json'}"
 '''
+    # A workflow of the host's for the sandbox's project: its agents read it from the host.
+    sandboxed = scratch / 'sandboxed-workflow'
+    sandboxed.mkdir()
+    (sandboxed / 'vendetta-workflow.toml').write_text(
+        'vendetta_workflow = 1\nname = "sandboxed"\nversion = "1.0.0"\n[instructions]\nall = "all.md"\n')
+    (sandboxed / 'all.md').write_text('HOST WORKFLOW RULES\n')
     config = scratch / 'config.toml'
     config.write_text(owned_worker.tmux_table(tmux_socket) + proxy_table + share_table + git_table + github_table + f'''
+[workflows.sandboxed]
+path = "{sandboxed}"
+projects = ["{name}"]
+
 [sandboxes]
 runtime = "{runtime}"
 image = "{prefix}sandbox"
@@ -798,6 +808,13 @@ listen = "{relay_socket}"
             assert saved['log'] == ['the owner logged a set'], saved
             print('PASS vendetta apps inside a sandbox uses the gym log on the host; the owner\'s save reaches the agent and '
                   'its plan the page, the page\'s log kept')
+
+            # Its workflows are the host's, for the sandbox's project.
+            ran(f'run: vendetta workflow mine --json > {clone}/workflows.json')
+            mine = json.loads(run([*inside, 'cat', f'{clone}/workflows.json']).stdout)
+            assert 'HOST WORKFLOW RULES' in mine['text'] and mine['project'] == name, mine
+            assert mine['roles'] == ['agent'], mine
+            print('PASS a sandbox agent reads the host\'s workflows for the sandbox\'s project')
 
             # A turn that commits on a branch in no change: the change opens itself.
             git_as = f'git -C {clone} -c user.name=a -c user.email=a@example.invalid -c commit.gpgsign=false'

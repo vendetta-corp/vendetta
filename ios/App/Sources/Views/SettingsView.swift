@@ -62,7 +62,7 @@ struct SettingsView: View {
             // The `settings` slot after the app's own entries, by order: each a
             // row opening its page, such as the worker's Secrets.
             // The admin's Secrets live on Sharing.
-            let slot = model.uiSlot("settings").filter { !(model.state.admin && $0.isSecrets) }
+            let slot = model.uiSlot("settings").filter { !(model.listing.admin && $0.isSecrets) }
             if !slot.isEmpty {
                 Color.clear.frame(height: Quiet.Metrics.sectionAbove).quietSettingsRow(separator: false)
                 ForEach(slot) { entry in
@@ -85,7 +85,7 @@ struct SettingsView: View {
             note("Pages and apps you put on the Home Screen, which the Vendetta widget opens.")
 
             // The admin's fleet: hosts its workers make as VMs.
-            if model.state.admin && !model.simple {
+            if model.listing.admin && !model.simple {
                 SectionLabel(title: "Fleet").quietSettingsRow(separator: false)
                 NavigationLink(value: Route.hosts) {
                     HStack(spacing: 8) {

@@ -186,10 +186,26 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     if creator.is_some() {
         super::workflows::check_create(control, &workflow, args.manager)?;
     }
+    // A named role some workflow applying there declares.
+    let role = match args.role.as_deref().map(str::trim) {
+        Some(name) => {
+            let project = workflow_project.as_deref().unwrap_or_default();
+            let (_, role) = crate::workflows::resolve::named_role(project, name).with_context(|| {
+                format!("No workflow applying in {project} declares the role {name}; `vendetta workflow list` shows yours")
+            })?;
+            Some((name.to_owned(), role))
+        }
+        None => None,
+    };
+    let role_harness = role
+        .as_ref()
+        .and_then(|(_, role)| role.team.harness.clone());
     let provider = match (args.provider.take(), args.session_profile.as_ref()) {
         (Some(provider), _) => provider,
         (None, Some(profile)) => profile.provider.as_str().to_owned(),
-        (None, None) => match workflow.harness.as_ref().map(|origin| origin.value.clone()) {
+        (None, None) => match role_harness
+            .or_else(|| workflow.harness.as_ref().map(|origin| origin.value.clone()))
+        {
             Some(harness)
                 if crate::agents::harness::registry::id_of(&harness)
                     .is_some_and(|id| crate::agents::harness::capabilities(id).launchable) =>
@@ -332,9 +348,15 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         "cwd must be an existing absolute directory"
     );
     let launcher = control.creator();
+    // The role's model and effort for this provider, under what the create names.
+    let of_role = role
+        .as_ref()
+        .and_then(|(_, role)| role.team.providers.get(provider))
+        .cloned()
+        .unwrap_or_default();
     let chosen = crate::agents::harnesses::Choice {
-        model: args.model.take(),
-        effort: args.effort.take(),
+        model: args.model.take().or(of_role.model),
+        effort: args.effort.take().or(of_role.effort),
     };
     // An agent its manager starts runs as the owner configured for
     // teams, but for what its profile names.
@@ -397,6 +419,30 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         !args.project.is_empty() && !args.project.chars().any(char::is_control),
         "Invalid project label"
     );
+    // A harness that takes the owner's workflows at launch starts with
+    // them, as the agent it will be: a manager, a member, or neither.
+    use vendetta_protocol::rpc::workflows::Role;
+    let new_roles = match (args.manager, manager.is_some()) {
+        (true, true) => vec![Role::Manager, Role::Member],
+        (true, false) => vec![Role::Manager],
+        (false, true) => vec![Role::Member],
+        (false, false) => vec![Role::Agent],
+    };
+    let carried = crate::workflows::launch::arguments(
+        provider,
+        &args.project,
+        &new_roles,
+        role.as_ref().map(|(name, _)| name.as_str()),
+    );
+    let named: Vec<&str> = named
+        .iter()
+        .copied()
+        .chain(
+            carried
+                .iter()
+                .flat_map(|(arguments, _)| arguments.iter().map(String::as_str)),
+        )
+        .collect();
     let destination = LaunchDestination::New {
         name: &args.project,
     };
@@ -435,6 +481,19 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         joining.keyed(key);
         joining.test_hold();
     }
+    if let (Some((_, digest)), Ok(key)) = (&carried, &started) {
+        crate::workflows::launch::carried(key, digest);
+    }
+    // Its named role, before its first message reads it.
+    let role_error = match (&role, &started) {
+        (Some((name, _)), Ok(key)) => crate::workflows::assigned::set(key, name)
+            .err()
+            .map(|error| format!("{error:#}")),
+        (Some(_), Err(_)) => {
+            Some("The agent's process is unknown, so its role was not saved".into())
+        }
+        (None, _) => None,
+    };
     let mut briefing = None;
     let mut muted = false;
     let mut joined = None;
@@ -556,6 +615,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         brief_error: None,
         team: joined.as_ref().map(Result::is_ok),
         team_error: joined.and_then(Result::err),
+        role_error,
         sandbox: None,
         shared: None,
     };

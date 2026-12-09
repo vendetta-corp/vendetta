@@ -1,7 +1,7 @@
 ---
 title: "Configuration"
 description: "All settings live in ~/.config/vendetta/config.toml."
-lastUpdated: 2026-12-08
+lastUpdated: 2026-12-09
 lead: false
 ---
 
@@ -72,7 +72,7 @@ hosts may run the same harness through different programs.
 | `[harnesses.ID] command` | The program, then leading arguments | the ID on `PATH` |
 | `[harnesses.ID] args`, `env` | Launch arguments and environment | none |
 | `[harnesses.ID] models` | Models the pickers offer | the harness's own list |
-| `[harnesses.ID] team` | `{model, effort}` for agents a manager starts | none |
+| `[workflows.default.team] ID` | `{model, effort}` for agents a manager starts ([Workflows](/using/workflows/)) | none |
 
 ```toml
 [harnesses]
@@ -80,7 +80,9 @@ default = "claude"
 
 [harnesses.claude]
 command = ["claude"]
-team = { model = "opus", effort = "medium" }
+
+[workflows.default.team]
+claude = { model = "opus", effort = "medium" }   # what a manager's agents run on
 ```
 
 What `args` and `env` do to approvals: [Launch arguments](/using/agents/#launch-arguments).

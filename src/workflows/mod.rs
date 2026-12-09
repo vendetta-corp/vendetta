@@ -2,7 +2,10 @@
 //! role and team settings from a repository folder, installed as plugins
 //! are, applied everywhere or to chosen projects, stacked in order.
 
+pub(crate) mod assigned;
 pub(crate) mod cli;
+pub(crate) mod host;
+pub(crate) mod launch;
 pub(crate) mod manifest;
 pub(crate) mod page;
 pub(crate) mod resolve;
@@ -66,16 +69,6 @@ impl Configured {
         self.enabled != Some(false)
     }
 
-    /// Whether it applies in `project` at all.
-    pub fn in_project(&self, project: &str) -> bool {
-        self.enabled()
-            && !self.skip_projects.iter().any(|skip| skip == project)
-            && self
-                .projects
-                .as_ref()
-                .is_none_or(|projects| projects.iter().any(|named| named == project))
-    }
-
     /// Whether its text reaches `role`.
     pub fn for_role(&self, role: Role) -> bool {
         self.roles
@@ -104,6 +97,11 @@ pub fn check(name: &str, table: &Configured) -> Result<()> {
     ensure!(
         !(table.source.is_some() && table.path.is_some()),
         "[workflows.{name}]: a source or a path, not both"
+    );
+    ensure!(
+        name != resolve::DEFAULT || (table.source.is_none() && table.path.is_none()),
+        "[workflows.default] is Vendetta's own: it takes your settings (enabled, projects, \
+         roles, order, add, team, manager), not a source or path"
     );
     if let Some(source) = &table.source {
         crate::plugins::install::source::Source::parse(source, table.git_ref.as_deref())
@@ -162,7 +160,7 @@ mod tests {
         .unwrap();
         validate(&table).unwrap();
         let careful = &table["careful"];
-        assert!(careful.in_project("shop") && !careful.in_project("other"));
+        assert_eq!(careful.projects, Some(vec!["shop".to_owned()]));
         assert!(careful.for_role(Role::Member) && !careful.for_role(Role::Agent));
         assert_eq!(careful.add[&Part::Manager], "Merge on go.");
         assert_eq!(careful.team.harness.as_deref(), Some("codex"));
@@ -170,7 +168,7 @@ mod tests {
             careful.team.providers["claude"].effort.as_deref(),
             Some("high")
         );
-        assert!(!table["mine"].in_project("shop"));
+        assert!(careful.enabled() && !table["mine"].enabled());
         for bad in [
             "[x]\nsource = \"a/b\"\npath = \"/p\"\n",
             "[x]\nref = \"v1\"\n",

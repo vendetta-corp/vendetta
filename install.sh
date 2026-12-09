@@ -912,13 +912,10 @@ main() {
     if [ ! -e "$config_path" ]; then
         install -m 644 config.example.toml "$config_path"
     fi
-    local prompt
-    for prompt in master-prompt.md manager-prompt.md; do
-        prompt_path="${XDG_CONFIG_HOME:-$HOME/.config}/vendetta/$prompt"
-        if [ ! -e "$prompt_path" ]; then
-            install -m 644 "integrations/$prompt" "$prompt_path"
-        fi
-    done
+    prompt_path="${XDG_CONFIG_HOME:-$HOME/.config}/vendetta/master-prompt.md"
+    if [ ! -e "$prompt_path" ]; then
+        install -m 644 integrations/master-prompt.md "$prompt_path"
+    fi
     # Providers are optional: one that is missing or too old must not stop the rest.
     local integration output
     while read -r integration; do

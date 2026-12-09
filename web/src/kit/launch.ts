@@ -41,7 +41,7 @@ function parseChoice(value: unknown): Wire.LaunchChoice {
 
 /** `agents options`, keeping only well-formed providers, with what `harnesses` say of each. */
 export function parseLaunchOptions(value: unknown, harnesses: readonly Wire.Harness[] = []): LaunchOptions {
-  const raw = (value ?? {}) as { default_provider?: unknown; ephemeral_after_ms?: unknown; providers?: unknown };
+  const raw = (value ?? {}) as { default_provider?: unknown; ephemeral_after_ms?: unknown; providers?: unknown; project_teams?: unknown };
   const providers = (Array.isArray(raw.providers) ? raw.providers : []).flatMap((entry): LaunchProvider[] => {
     const p = (entry ?? {}) as Record<string, unknown>;
     if (typeof p.provider !== "string" || !p.provider) return [];
@@ -52,9 +52,28 @@ export function parseLaunchOptions(value: unknown, harnesses: readonly Wire.Harn
       default_provider: typeof raw.default_provider === "string" ? raw.default_provider : "",
       ephemeral_after_ms: typeof raw.ephemeral_after_ms === "number" ? raw.ephemeral_after_ms : 30 * 60 * 1000,
       providers,
+      ...(parseProjectTeams(raw.project_teams) ?? {}),
     },
     harnesses,
   );
+}
+
+/** Each project's team settings where its workflows set other ones, keeping only well-formed entries. */
+function parseProjectTeams(value: unknown): { project_teams: Record<string, Record<string, Wire.LaunchChoice>> } | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const project_teams: Record<string, Record<string, Wire.LaunchChoice>> = {};
+  for (const [project, providers] of Object.entries(value as Record<string, unknown>)) {
+    if (!providers || typeof providers !== "object" || Array.isArray(providers)) continue;
+    const parsed: Record<string, Wire.LaunchChoice> = {};
+    for (const [provider, choice] of Object.entries(providers as Record<string, unknown>)) parsed[provider] = parseChoice(choice);
+    project_teams[project] = parsed;
+  }
+  return Object.keys(project_teams).length ? { project_teams } : undefined;
+}
+
+/** What a manager's agents of `provider` run on in `project` when its team chose nothing: that project's workflows' team settings. */
+export function projectTeam(options: LaunchOptions | undefined, provider: LaunchProvider, project: string | undefined): Wire.LaunchChoice {
+  return (project !== undefined && options?.project_teams?.[project]?.[provider.provider]) || provider.team;
 }
 
 /** Each provider's efforts and live changes, as its harness now says; none for a provider no harness has. */

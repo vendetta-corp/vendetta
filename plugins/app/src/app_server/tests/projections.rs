@@ -55,6 +55,21 @@ fn a_live_manager_whose_team_works_lists_as_team_working_beside_running_agents()
 }
 
 #[test]
+fn history_entries_carry_whether_the_agent_is_muted() {
+    let entries = history_entries(&json!([
+        {"id": "a", "title": "Lead", "provider": "claude", "project": "p", "state": "idle",
+         "exited": false, "updated_ms": 2, "conversation_key": "c-a", "muted": false},
+        {"id": "b", "title": "Member", "provider": "claude", "project": "p", "state": "idle",
+         "exited": false, "updated_ms": 1, "conversation_key": "c-b", "muted": true},
+    ]));
+    let muted: Vec<(&str, bool)> = entries
+        .iter()
+        .map(|entry| (entry.id.as_str(), entry.muted))
+        .collect();
+    assert_eq!(muted, [("a", false), ("b", true)]);
+}
+
+#[test]
 fn project_colours_reach_the_app_and_drop_what_it_cannot_draw() {
     let directory = tempfile::tempdir().unwrap();
     let socket_path = directory.path().join("control.sock");

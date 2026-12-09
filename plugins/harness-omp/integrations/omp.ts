@@ -274,8 +274,10 @@ export function workflowReader(argv = ["vendetta", "workflow", "mine", "--json"]
   let pending: Promise<string> | null = null;
   const fetch = async () => {
     const answer = await vendettaJson(argv, "", 1 << 20);
-    read = Date.now();
     if (typeof answer?.text === "string") text = answer.text;
+    // None applying is read again next turn: a session that becomes a
+    // manager gets its text then.
+    read = text ? Date.now() : -Infinity;
     return text;
   };
   return () => {
