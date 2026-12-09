@@ -61,6 +61,9 @@ pub struct Coordinator {
     pub proxy_targets: super::proxies::Targets,
     /// Its own app's address, which a worker asks for (`coordinator_app`).
     pub app_url: Option<String>,
+    /// The `{ secret }` references `coordinator.toml`'s plugin tables name,
+    /// told the worker each relayed connection goes to (`plugins.rs`).
+    pub references: Vec<vendetta_protocol::secrets::ConfigReference>,
 }
 
 impl Coordinator {
@@ -168,6 +171,7 @@ pub fn run() -> Result<()> {
             config.coordinator.master_worker.clone(),
         ),
         supervision: vendetta_plugins::Supervision::default(),
+        references: vendetta_secrets::policy::coordinator_references(&config.plugins),
         shared: super::shared::Stores::open(&state)?,
         schedules: super::schedules::Schedules::open(state.join("schedules.json"))?,
         proxies: super::proxies::offered(&config.plugins),
@@ -364,6 +368,14 @@ fn control_connection(
                     tmux_socket: Default::default(),
                     build: coordinator.registry.build().clone(),
                 })?),
+                // Another plugin of the coordinator's reading a `{ secret }` its table names.
+                vendetta_protocol::secrets::SECRET_CONFIG => {
+                    let plugin = coordinator
+                        .supervision
+                        .plugin(peer)
+                        .context("secret_config is a plugin's")?;
+                    super::plugins::secret_config(coordinator, &plugin, params)
+                }
                 "subscribe" => {
                     let subscribe: Subscribe = serde_json::from_value(params)?;
                     subscribers

@@ -1814,3 +1814,105 @@ fn a_confirmation_ends_when_config_changes_or_is_confirmed_elsewhere() {
         .unwrap();
     assert_eq!(held.state, RequestState::Granted);
 }
+
+#[test]
+fn a_coordinators_references_wait_for_confirmation_on_the_card_and_then_read() {
+    let setup = setup();
+    let reference = SecretRef::parse("test://Agents/GitHub PAT").unwrap();
+    let plugins: toml::Table = toml::from_str(
+        "[ntfy]\ntoken = { secret = \"test://Agents/GitHub PAT\" }\n\
+         [git-proxy.hosts.\"forge.example\"]\ntoken = { env = \"T\" }\n",
+    )
+    .unwrap();
+    let references = policy::coordinator_references(&plugins);
+    assert_eq!(references.len(), 1);
+    assert_eq!(references[0].plugin, "coordinator-ntfy");
+    // Unknown before a relayed plugin tells them: not found.
+    assert_eq!(
+        code(
+            setup
+                .secrets
+                .config_value("coordinator-ntfy", &reference, Duration::ZERO, &stop())
+        ),
+        Some(ErrorCode::NotFound)
+    );
+    setup.secrets.set_coordinator_references(references.clone());
+    assert_eq!(
+        code(
+            setup
+                .secrets
+                .config_value("coordinator-ntfy", &reference, Duration::ZERO, &stop())
+        ),
+        Some(ErrorCode::Pending)
+    );
+    // The worker's own plugin of that name reads none of it, nor the other way.
+    assert_eq!(
+        code(
+            setup
+                .secrets
+                .config_value("ntfy", &reference, Duration::ZERO, &stop())
+        ),
+        Some(ErrorCode::NotFound)
+    );
+    // An agent's `secret confirm` shows it on its card.
+    let asked = setup
+        .secrets
+        .confirm_request(&agent("c1"), Some(0), None, &stop())
+        .unwrap();
+    let id = asked.request.unwrap();
+    let card = setup.secrets.requests(&Who::Owner)[0].clone();
+    let changes = &card.confirm.as_ref().unwrap().changes;
+    assert!(
+        changes
+            .iter()
+            .any(|change| change.title == "coordinator-ntfy · token"),
+        "{changes:?}"
+    );
+    setup
+        .secrets
+        .decide(
+            &APP(),
+            &DecideArgs {
+                request: id,
+                allow: true,
+                scope: None,
+                minutes: None,
+                vault: None,
+                value: None,
+            },
+        )
+        .unwrap();
+    let value = setup
+        .secrets
+        .config_value("coordinator-ntfy", &reference, Duration::ZERO, &stop())
+        .unwrap();
+    assert_eq!(value.expose(), VALUE);
+    // A worker's config confirmed again keeps them; another reference waits again.
+    setup
+        .secrets
+        .set_coordinator_references(policy::coordinator_references(
+            &toml::from_str("[ntfy]\ntoken = { secret = \"test://Agents/Bank\" }\n").unwrap(),
+        ));
+    let elsewhere = SecretRef::parse("test://Agents/Bank").unwrap();
+    assert_eq!(
+        code(
+            setup
+                .secrets
+                .config_value("coordinator-ntfy", &elsewhere, Duration::ZERO, &stop())
+        ),
+        Some(ErrorCode::Pending)
+    );
+    // A worker's own config never names a coordinator's plugin.
+    *setup.config.lock().unwrap() = format!(
+        "{CONFIG}\n[plugins.coordinator-ntfy]\ntoken = {{ secret = \"test://Agents/GitHub PAT\" }}\n"
+    );
+    setup.secrets.set_coordinator_references(Vec::new());
+    assert_eq!(
+        code(
+            setup
+                .secrets
+                .config_value("coordinator-ntfy", &reference, Duration::ZERO, &stop())
+        ),
+        Some(ErrorCode::NotFound)
+    );
+}

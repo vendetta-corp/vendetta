@@ -63,7 +63,8 @@ or with Confirm in Sharing → Passwords. An agent that changed the config runs
 `vendetta secret confirm` itself: you get a card in its chat in the apps and the chooser,
 listing what changed, with Confirm and Deny. Restarts read a confirmed reference without
 asking. Pointing a plugin at another item, naming a new one, or changing the `command`
-of a table that names one waits for you again. A plugin reads only the references in its
+of a table that names one waits for you again. A coordinator's references are confirmed
+on the worker that reads them ([Coordinator](coordinator.md#the-coordinators-config)). A plugin reads only the references in its
 own table.
 
 ## What agents see

@@ -217,6 +217,58 @@ fn answered(coordinator: &Coordinator, method: &str) -> Option<Result<Value>> {
     }
 }
 
+/// The hello of a channel relaying `plugin`: with every `{ secret }`
+/// reference `coordinator.toml` names, which the worker confirms and reads.
+fn relay_hello(coordinator: &Coordinator, plugin: &str) -> Value {
+    json!({
+        "plugin": format!("relay:{plugin}"),
+        "protocol": vendetta_protocol::PROTOCOL,
+        "references": coordinator.references,
+    })
+}
+
+/// `secret_config` from the coordinator's plugin `plugin` that is not
+/// relayed (a proxy, or another): asked of the worker its relayed plugins go
+/// to, which reads only what `coordinator.toml`'s `[plugins.PLUGIN]` names.
+pub fn secret_config(coordinator: &Coordinator, plugin: &str, params: Value) -> Result<Value> {
+    let (worker, link) =
+        pick(coordinator).context("coordinator_unreachable: no worker is linked; try again")?;
+    let wait = params
+        .get("wait_ms")
+        .and_then(Value::as_u64)
+        .unwrap_or(vendetta_protocol::secrets::DEFAULT_WAIT_MS)
+        .min(vendetta_protocol::secrets::MAX_WAIT_MS);
+    let channel = link.open_stream()?;
+    channel.set_read_timeout(Some(Duration::from_millis(wait) + Duration::from_secs(15)))?;
+    let mut to_worker = channel.try_clone()?;
+    let mut from_worker = BufReader::new(channel.try_clone()?);
+    let mut call = |id: u64, method: &str, params: Value| -> Result<Value> {
+        vendetta_protocol::write_frame(
+            &mut to_worker,
+            &Frame::Request {
+                id,
+                method: method.into(),
+                params,
+            },
+        )?;
+        match vendetta_protocol::read_frame(&mut from_worker)? {
+            Some(Frame::Response {
+                error: None,
+                result,
+                ..
+            }) => Ok(result.unwrap_or(Value::Null)),
+            Some(Frame::Response {
+                error: Some(error), ..
+            }) => bail!("{error}"),
+            other => bail!("coordinator_unreachable: worker {worker} answered {other:?}"),
+        }
+    };
+    call(0, "hello", relay_hello(coordinator, plugin))?;
+    let answer = call(1, vendetta_protocol::secrets::SECRET_CONFIG, params);
+    let _ = channel.shutdown(std::net::Shutdown::Both);
+    answer
+}
+
 /// One connection of the coordinator's plugin `plugin`, relayed to a worker.
 pub fn relay(stream: UnixStream, plugin: &str, coordinator: &Coordinator) -> Result<()> {
     let writer = Arc::new(Mutex::new(stream.try_clone()?));
@@ -246,7 +298,7 @@ pub fn relay(stream: UnixStream, plugin: &str, coordinator: &Coordinator) -> Res
         &Frame::Request {
             id: 0,
             method: "hello".into(),
-            params: json!({"plugin": format!("relay:{plugin}"), "protocol": vendetta_protocol::PROTOCOL}),
+            params: relay_hello(coordinator, plugin),
         },
     )?;
     match vendetta_protocol::read_frame(&mut from_worker)? {
