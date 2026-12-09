@@ -74,7 +74,7 @@ listen = "{relay_socket}"
     owned_worker.sandbox_projects(env, {name: repo})
     cli = [str(BINARY), '--config', str(config), 'sandbox']
     tag = None
-    base = 'docker.io/library/debian:trixie-slim'
+    base = 'quay.io/fedora/fedora-bootc:45'
     had_base = run([runtime, 'image', 'inspect', base], check=False).returncode == 0
     try:
         run(['git', 'init', '-q', '-b', 'main', str(repo)])

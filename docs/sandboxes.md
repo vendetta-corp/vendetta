@@ -215,7 +215,7 @@ These always build locally: token mode, a pinned `--claude`, Docker as a user ot
 than 1000, and `registry = ""`.
 
 A local build copies this install's binaries into the image. Where they cannot run on its
-Debian (a host with a newer glibc), it compiles them instead from the install's clean
+Fedora (a host with a newer glibc), it compiles them instead from the install's clean
 checkout (`install.toml`, written by `install.sh`) in the Dockerfile's Rust image, with
 Podman or Docker, keeping cargo's cache in the `vendetta-sandbox-cargo` volume so the next
 compile is incremental; `CARGO_BUILD_JOBS` caps its jobs and CPUs. That image stays current
@@ -343,15 +343,15 @@ shell prompt that shows git status is enough.
 
 ## Inside the image
 
-Debian, tmux, git, a pinned Claude Code with its autoupdater off, a pinned omp, and Vendetta's
+Fedora (the bootc base the VM and machine images share), tmux, git, a pinned Claude Code with its autoupdater off, a pinned omp, and Vendetta's
 worker, tmux plugin, changes and apps plugins, and Claude and omp harnesses, all root's in
 `/usr/local/bin`. The worker runs inside with the Claude Mod, and each start installs Vendetta's
 omp extension. omp's folder (`PI_CODING_AGENT_DIR`, its sessions and extensions) is in the state
 volume, so a recreate keeps its conversations.
-There is no sudo, so agents cannot become root inside.
+Nothing in it is setuid or holds file capabilities, so agents cannot become root inside.
 
-It also holds what Playwright's `install-deps chromium` installs on Debian 13 (Chromium's
-libraries, Xvfb, fonts), Noto and DejaVu fonts for Cyrillic text, `xz-utils`, and `unzip`.
+It also holds Chromium's libraries, Xvfb, and fonts (what Playwright's `install-deps chromium`
+installs), Noto and DejaVu fonts for Cyrillic text, `xz`, and `unzip`.
 Node and browsers are not in it: agents install them under `~/.local/share`, which stays
 across recreate. `PLAYWRIGHT_BROWSERS_PATH` points Playwright's browsers there.
 

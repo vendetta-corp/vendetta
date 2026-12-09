@@ -83,7 +83,7 @@ listen = "{relay_socket}"
     chooser_config.write_text('tui.view = "all"\nicons = "text"\ntui.refresh_ms = 250\n' + owned_worker.TREE_LAYOUT)
     cli = [str(BINARY), '--config', str(config), 'sandbox']
     tag = None
-    base = 'docker.io/library/debian:trixie-slim'
+    base = 'quay.io/fedora/fedora-bootc:45'
     had_base = run([runtime, 'image', 'inspect', base], check=False).returncode == 0
     client = None
     master, slave = pty.openpty()

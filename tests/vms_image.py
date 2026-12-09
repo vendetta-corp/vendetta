@@ -55,7 +55,7 @@ def skip_reason():
 
 
 def guest_binaries():
-    """vendetta-guest and the host's vendetta-provision-podman, built on the image's Debian
+    """vendetta-guest and the host's vendetta-provision-podman, built in the Dockerfile's Rust stage
     as the sandbox's binaries are."""
     target = sandbox_build.TARGET
     cargo_home = target / 'cargo-home'

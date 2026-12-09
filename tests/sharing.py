@@ -140,7 +140,7 @@ listen = "{ana_relay}"
         done = run([*share_cli, *arguments], env=env, check=False)
         assert done.returncode == 0, f'vendetta share {" ".join(arguments)}: {done.stderr}'
         return done
-    base = 'docker.io/library/debian:trixie-slim'
+    base = 'quay.io/fedora/fedora-bootc:45'
     had_base = run([runtime, 'image', 'inspect', base], check=False).returncode == 0
     workers = contextlib.ExitStack()
     georgi_worker = contextlib.ExitStack()

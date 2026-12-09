@@ -14,7 +14,7 @@ volume, base, and image it made, and asserts its `[vms] dir` held nothing else.
 
 Skipped, with the reason, without a writable /dev/kvm, cloud-hypervisor-static, passt,
 Podman, a systemd user manager, or the sandbox image's binaries (tests/fixtures/sandbox_build.py);
-it builds vendetta-guest and vendetta-provision-podman on the image's Debian the same way.
+it builds vendetta-guest and vendetta-provision-podman in the Dockerfile's Rust stage the same way.
 VENDETTA_TEST_MICROVM_IMAGE and VENDETTA_TEST_MICROVM_HOST_IMAGE name prebuilt images
 instead, which it keeps.
 """
@@ -88,7 +88,7 @@ class Provisioner:
 
 
 def vm_binaries():
-    """vendetta-guest and vendetta-provision-podman, built on the image's Debian as the
+    """vendetta-guest and vendetta-provision-podman, built in the Dockerfile's Rust stage as the
     sandbox's binaries are (tests/fixtures/sandbox_build.py)."""
     target = sandbox_build.TARGET
     cargo_home = target / 'cargo-home'

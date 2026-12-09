@@ -1,7 +1,8 @@
 //! The image pipeline: a container image (the `guest` or `host` target) to a
 //! VM's base, once per image id. A never-started container of it is exported
 //! and `mke2fs -d` makes a sparse raw ext4 of the tar, with no root and every
-//! owner kept; its kernel and initrd are copied out of `/boot`.
+//! owner kept; its kernel and initramfs are copied out of
+//! `/usr/lib/modules/VERSION` (Fedora bootc's layout).
 
 use crate::{
     budget::{self, Budget},
@@ -237,33 +238,34 @@ fn export(images: &Images, image: &str, tar: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Copies `/boot/vmlinuz-*` and `/boot/initrd.img-*` (the newest) out of the
-/// tar into `dir`; the kernel's version.
+/// Copies the newest kernel's `usr/lib/modules/VERSION/{vmlinuz,initramfs.img}`
+/// out of the tar into `dir`; the kernel's version.
 fn boot_files(tar: &Path, dir: &Path) -> Result<String> {
     let names = run("tar", ["-tf".as_ref(), tar.as_os_str()])?;
-    let newest = |prefix: &str| -> Option<(String, String)> {
-        let mut found: Vec<(String, String)> = names
+    let entry = |version: &str, file: &str| {
+        let wanted = format!("usr/lib/modules/{version}/{file}");
+        names
             .lines()
-            .filter_map(|name| {
-                let bare = name.strip_prefix("./").unwrap_or(name);
-                let version = bare.strip_prefix(prefix)?;
-                (!version.is_empty() && !version.contains('/'))
-                    .then(|| (version.to_owned(), name.to_owned()))
-            })
-            .collect();
-        found.sort();
-        found.pop()
+            .find(|name| name.strip_prefix("./").unwrap_or(name) == wanted)
+            .map(str::to_owned)
     };
-    let Some((version, kernel)) = newest("boot/vmlinuz-") else {
-        bail!("The image has no kernel in /boot: build its guest target");
-    };
-    let initrd = names
+    let mut versions: Vec<&str> = names
         .lines()
-        .find(|name| {
-            name.strip_prefix("./").unwrap_or(name) == format!("boot/initrd.img-{version}")
+        .filter_map(|name| {
+            let bare = name.strip_prefix("./").unwrap_or(name);
+            let version = bare
+                .strip_prefix("usr/lib/modules/")?
+                .strip_suffix("/vmlinuz")?;
+            (!version.is_empty() && !version.contains('/')).then_some(version)
         })
-        .with_context(|| format!("The image has no /boot/initrd.img-{version}"))?
-        .to_owned();
+        .collect();
+    versions.sort_by(|a, b| compare_versions(a, b));
+    let Some(version) = versions.pop().map(str::to_owned) else {
+        bail!("The image has no kernel in /usr/lib/modules: build its guest target");
+    };
+    let kernel = entry(&version, "vmlinuz").context("vmlinuz")?;
+    let initrd = entry(&version, "initramfs.img")
+        .with_context(|| format!("The image has no /usr/lib/modules/{version}/initramfs.img"))?;
     let unpacked = dir.join("boot");
     std::fs::create_dir(&unpacked)?;
     run(
@@ -286,6 +288,16 @@ fn boot_files(tar: &Path, dir: &Path) -> Result<String> {
         std::fs::set_permissions(dir.join(file), std::fs::Permissions::from_mode(0o600))?;
     }
     Ok(version)
+}
+
+/// Kernel versions compared by their numbers: `6.18.2` after `6.9.0`.
+fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {
+    let parts = |v: &str| -> Vec<(u64, String)> {
+        v.split(|c: char| !c.is_ascii_alphanumeric())
+            .map(|part| (part.parse().unwrap_or(0), part.to_owned()))
+            .collect()
+    };
+    parts(a).cmp(&parts(b))
 }
 
 /// A sparse ext4 of `size` at `path`, its root owned by `owner`, filled from

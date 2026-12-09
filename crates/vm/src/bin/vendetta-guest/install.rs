@@ -99,11 +99,6 @@ fn guest() -> Result<()> {
     enable(SYSTEMD, "vendetta-guest.service", "multi-user.target")?;
     enable(SYSTEMD, "vendetta-sandbox.service", "multi-user.target")?;
     write(
-        "/etc/systemd/network/20-vendetta.network",
-        guest_file!("network.network"),
-        0o644,
-    )?;
-    write(
         "/etc/modules-load.d/vendetta.conf",
         guest_file!("modules-load.conf"),
         0o644,
