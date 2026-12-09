@@ -219,6 +219,12 @@ fn print_review(review: &Reviewed) {
     for (name, value) in &review.params {
         println!("Param {name} = {value}");
     }
+    if !review.declared.is_empty() {
+        println!("\nStarts in each trusted project it applies in:");
+        for line in &review.declared {
+            println!("  {line}");
+        }
+    }
 }
 
 fn line(entry: &WorkflowEntry) -> String {
@@ -596,6 +602,9 @@ pub fn run(command: Command, config: Option<PathBuf>) -> Result<()> {
                 workflow.texts.len(),
                 workflow.role_texts.len()
             );
+            for line in workflow.manifest.declared() {
+                println!("  {line}");
+            }
         }
     }
     Ok(())

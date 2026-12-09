@@ -304,6 +304,9 @@ pub struct Reviewed {
     pub roles: BTreeMap<String, NamedRole>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub params: BTreeMap<String, Param>,
+    /// One line for each agent and schedule it declares (format 2).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub declared: Vec<String>,
     /// The commit installed now, when it is installed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub installed: Option<String>,

@@ -468,7 +468,9 @@ struct ApproveButton: View {
             } message: {
                 Text(
                     (file.runLine(item).isEmpty ? "" : "\(file.runLine(item))\n\n")
-                        + (item.kind == "agent" ? "It starts now and always runs." : "It runs on its schedule from now on."))
+                        + (item.kind == "agent" ? "It starts now and always runs."
+                            : item.kind == "workflow" ? "Its text reaches the project's agents from their next turn."
+                            : "It runs on its schedule from now on."))
             }
     }
 }
