@@ -2,7 +2,8 @@
 """A format-2 workflow's agents and schedules through an owned worker on an owned
 tmux server: its declared agent starts in a trusted project it applies in, as
 `NAME.ID`, with its named role, and in none untrusted; a webhook naming `workflow:NAME/ID` runs its
-trigger-only schedule once, to that agent, with the request's body. Every agent
+trigger-only schedule once, to that agent, with the request's body, in a turn
+that alerts nobody (`quiet`); an event the hook's `events` leaves out runs nothing. Every agent
 is project_file.py's harmless fixture `omp`; the webhooks plugin is the real one."""
 import http.client
 import json
@@ -43,6 +44,7 @@ instructions = "lead.md"
 
 [schedules.review]
 agent = "general"
+quiet = true
 prompt = "REVIEW THE PULL REQUEST"
 '''
 
@@ -102,6 +104,7 @@ listen = "127.0.0.1:{port}"
 schedule = "workflow:run/review"
 secret = {{ env = "OWNED_SECRET" }}
 body = true
+events = ["pull_request.opened"]
 ''')
         env = {**os.environ, 'TERM': 'xterm-256color', 'XDG_STATE_HOME': str(state),
                'XDG_CONFIG_HOME': str(config_home), 'CLAUDE_CONFIG_DIR': str(temp / 'claude'),
@@ -173,17 +176,27 @@ def run(temp, env, projects, socket, config, port):
     print('PASS a format-2 workflow\'s agent starts in the trusted project it applies in, '
           'as run.general, and in no untrusted one')
 
-    connection = http.client.HTTPConnection('127.0.0.1', port, timeout=15)
-    body = b'PR 42: owned body ' + uuid.uuid4().hex.encode()
+    body = json.dumps({'action': 'opened', 'number': 42, 'marker': 'owned body ' + uuid.uuid4().hex}).encode()
     wait_for(lambda: subprocess.run([str(BINARY), '--socket', str(socket), '--config', str(config),
                                      'notify', 'status'], env=env, capture_output=True,
                                     text=True).stdout.count('webhooks=running'),
              'The webhooks plugin did not report running', timeout=30)
-    connection.request('POST', '/hooks/review', body=body, headers={'Authorization': f'Bearer {SECRET}'})
-    response = connection.getresponse()
-    assert response.status == 202, (response.status, response.read())
-    run_id = json.loads(response.read())['run']
-    connection.close()
+    assert not general()['quiet'], general()
+
+    def post(event, payload):
+        connection = http.client.HTTPConnection('127.0.0.1', port, timeout=15)
+        connection.request('POST', '/hooks/review', body=payload,
+                           headers={'Authorization': f'Bearer {SECRET}', 'X-GitHub-Event': event})
+        response = connection.getresponse()
+        answer = (response.status, json.loads(response.read() or b'{}'))
+        connection.close()
+        return answer
+
+    skipped = post('pull_request', json.dumps({'action': 'labeled', 'number': 42}).encode())
+    assert skipped == (202, {'skipped': True, 'hook': 'review'}), skipped
+    status, answer = post('pull_request', body)
+    assert status == 202, (status, answer)
+    run_id = answer['run']
     text = wait_for(lambda: (lambda typed_text: 'REVIEW THE PULL REQUEST' in typed_text
                              and body.decode() in typed_text and typed_text)(typed(lead['session_id'])),
                     lambda: f'The webhook did not prompt the workflow\'s agent: {typed(lead["session_id"])!r}',
@@ -196,7 +209,9 @@ def run(temp, env, projects, socket, config, port):
              lambda: f'The run did not finish: {history()}')
     assert typed(lead['session_id']).count('REVIEW THE PULL REQUEST') == 1, text
     assert len([record for record in history() if record['occurrence'].startswith('webhook:')]) == 1, history()
-    print('PASS a webhook naming workflow:run/review runs it once, to the workflow\'s agent, with the body')
+    assert general()['quiet'], 'the quiet schedule\'s run started a turn that alerts the owner'
+    print('PASS a webhook naming workflow:run/review runs it once, to the workflow\'s agent, with the body, '
+          'in a quiet turn; an event its hook leaves out runs nothing')
 
 
 if __name__ == '__main__':

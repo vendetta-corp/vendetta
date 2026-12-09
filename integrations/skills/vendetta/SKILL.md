@@ -244,7 +244,10 @@ vendetta secret grants                   # what you may read; `vendetta secret r
   of that name. `search` cannot list a custom item's fields: ask the owner for the name.
 - `exec` puts the value in an environment variable (`--env NAME=REF`), on stdin
   (`--stdin REF`), or in a private file whose path is in the variable
-  (`--file NAME=REF`), runs the command, and exits with its status. The command's output
+  (`--file NAME=REF`), runs the command, and exits with its status. For a GitHub App,
+  `--github-app GH_TOKEN=REF --app-id ID --repo OWNER/REPO` takes the App's private key
+  at REF and gives the command only an installation token for that repository, an hour
+  long, so it acts as the App's bot. The command's output
   shows `[secret]` in place of the value. Don't try to see a value: printing it, writing
   it to a file, or transforming it puts it in your transcript. The command's own errors
   can still echo a value, such as a token in a failed URL: never pass a secret where a

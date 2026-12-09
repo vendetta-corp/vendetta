@@ -21,6 +21,7 @@ export const nav = [
   { href: "/use-cases", label: "Use cases" },
   { href: "/#features", label: "Features" },
   { href: "/plugins", label: "Plugins" },
+  { href: "/workflows", label: "Workflows" },
   { href: DOCS_URL, label: "Docs" },
 ];
 
@@ -31,6 +32,7 @@ export const footer = [
       { href: "/#features", label: "Features" },
       { href: "/install", label: "Install" },
       { href: "/plugins", label: "Plugins" },
+      { href: "/workflows", label: "Workflows" },
       { href: "/changelog", label: "Changelog" },
     ],
   },

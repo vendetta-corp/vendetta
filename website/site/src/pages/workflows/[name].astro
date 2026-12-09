@@ -1,0 +1,180 @@
+---
+import Base from "../../layouts/Base.astro";
+import Code from "../../components/Code.astro";
+import Arrow from "../../components/Arrow.astro";
+import { SOURCE_URL } from "../../lib/site";
+import { docsUrl, inline } from "../../lib/plugins";
+import { sourceOf, when, workflows, type Workflow } from "../../lib/workflows";
+
+export function getStaticPaths() {
+  return workflows.map((workflow) => ({ params: { name: workflow.slug }, props: { workflow } }));
+}
+interface Props { workflow: Workflow }
+const { workflow: w } = Astro.props;
+const install = `vendetta workflow install ${sourceOf(w.name)}${w.installFlags ? ` \\\n  ${w.installFlags}` : ""}`;
+const declares = w.agents.length > 0 || w.schedules.length > 0;
+const agentName = (id?: string) => w.agents.find((a) => a.id === id)?.name ?? id;
+const others = workflows.filter((o) => o !== w).sort((a, b) => a.title.localeCompare(b.title));
+---
+<Base title={`${w.title}: Vendetta workflows`} description={w.description} og="plugins">
+  <section class="page-head">
+    <div class="col">
+      <p class="crumb mono rise"><a href="/workflows">Workflows</a> / {w.name}</p>
+      <h1 class="rise">{w.title}</h1>
+      <p class="lead rise" style="--i:1">{w.description}</p>
+      <ul class="facts mono rise" style="--i:2">
+        <li>{w.builtIn ? "Always installed" : `v${w.version}`}</li>
+        {w.tags.map((tag) => <li>{tag}</li>)}
+        <li><a href={`${SOURCE_URL}/tree/main/${w.folder}`}>{w.folder}</a></li>
+      </ul>
+    </div>
+  </section>
+
+  <div class="col prose about">
+    {w.body.map((block) =>
+      block.kind === "heading" ? <h2>{block.text}</h2>
+      : block.kind === "code" ? <Code lang={block.lang === "sh" ? "sh" : "text"} code={block.code} />
+      : <p set:html={inline(block.text)} />)}
+
+    <h2>What it adds</h2>
+    <ul class="adds">
+      {w.parts.length > 0 && <li><b>Instructions</b> for {w.parts.join(", ")}</li>}
+      {w.roles.map((role) => <li><b>Role <code>{role.name}</code></b>: {role.description} <span class="muted">(reads the {role.base} text too)</span></li>)}
+      {w.agents.map((agent) => <li><b>Agent {agent.name}</b>, <code>{w.name}.{agent.id}</code>{agent.manager && ", a manager"}{agent.role && <> in role <code>{agent.role}</code></>}</li>)}
+      {w.schedules.map((s) => <li><b>Schedule <code>{s.id}</code></b>: {when(s.cron)}{s.agent && <>, prompting {agentName(s.agent)}</>}</li>)}
+    </ul>
+    {declares && (
+      <p>Its agents and schedules start only in projects whose <a class="link" href={docsUrl("running/project-file")}>project file</a> you trust, so install it for the projects it is for.</p>
+    )}
+
+    {w.params.length > 0 && (
+      <>
+        <h2>Params</h2>
+        <p>Set each with <code>vendetta workflow param {w.name} NAME VALUE</code>; the text reads it as <code>{"{{NAME}}"}</code>.</p>
+        <table class="params">
+          <thead><tr><th>Param</th><th>Default</th><th>What it is</th></tr></thead>
+          <tbody>
+            {w.params.map((p) => <tr><td><code>{p.name}</code></td><td><code>{p.value}</code></td><td>{p.note ?? ""}</td></tr>)}
+          </tbody>
+        </table>
+      </>
+    )}
+
+    <h2>Install</h2>
+    {w.builtIn ? (
+      <>
+        <p>Every install has it, and each release updates it. Turn it off, or on again:</p>
+        <Code lang="sh" code={`vendetta workflow disable ${w.name}\nvendetta workflow enable ${w.name}`} />
+      </>
+    ) : (
+      <>
+        <p>It prints the whole workflow and installs at that commit once you confirm{w.installFlags && <>; name the projects it applies in</>}.</p>
+        <Code lang={w.installFlags ? "text" : "sh"} code={install} />
+        <h2>Update or remove it</h2>
+        <p><code>update</code> shows what changed and moves to the new commit once you confirm; your params and text stay.</p>
+        <Code lang="sh" code={`vendetta workflow update ${w.name}\nvendetta workflow remove ${w.name}`} />
+      </>
+    )}
+    <p class="guide"><a class="more" href={docsUrl(w.docs)}>Read the guide<Arrow /></a></p>
+  </div>
+
+  <section class="col related">
+    <h2>More workflows</h2>
+    <ul>
+      {others.map((o) => (
+        <li><a href={`/workflows/${o.slug}`}><span>{o.title}</span><span class="muted">{o.description}</span></a></li>
+      ))}
+    </ul>
+  </section>
+</Base>
+
+<style>
+  .crumb {
+    margin: 0 0 12px;
+    font-size: var(--s-small);
+    color: var(--color-muted);
+  }
+  .crumb a {
+    color: inherit;
+  }
+  .facts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    list-style: none;
+    margin: 24px 0 0;
+    padding: 0;
+    font-size: 0.75rem;
+  }
+  .facts li {
+    padding: 4px 10px;
+    border: 1px solid var(--color-rule-2);
+    border-radius: 999px;
+    color: var(--color-ink-2);
+  }
+  .facts a {
+    color: inherit;
+  }
+  .about {
+    margin-top: var(--s-section);
+  }
+  .adds b {
+    font-weight: 500;
+  }
+  .params {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: var(--s-ui);
+    display: block;
+    overflow-x: auto;
+  }
+  .params th,
+  .params td {
+    text-align: left;
+    padding: 8px 12px 8px 0;
+    border-bottom: 1px solid var(--color-rule);
+    vertical-align: top;
+  }
+  .params td:first-child {
+    white-space: nowrap;
+  }
+  .params td:nth-child(2) code {
+    overflow-wrap: anywhere;
+  }
+  .guide {
+    margin-top: 32px;
+  }
+  .related {
+    margin-top: var(--s-section);
+    padding-top: 24px;
+    border-top: 1px solid var(--color-rule);
+  }
+  .related h2 {
+    font-size: var(--s-h3);
+    margin: 0 0 12px;
+  }
+  .related ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .related a {
+    display: grid;
+    grid-template-columns: 12rem minmax(0, 1fr);
+    gap: 16px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--color-rule);
+    color: var(--color-ink);
+    text-decoration: none;
+    font-size: var(--s-ui);
+  }
+  .related a:hover span:first-child {
+    text-decoration: underline;
+  }
+  @media (max-width: 560px) {
+    .related a {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 2px;
+    }
+  }
+</style>

@@ -15,17 +15,24 @@ a value from stdin or `--from` into a vault without it reaching the agent,
 minting once even when `--request` picks the decision up,
 asking the owner unless `save_vaults` names the vault, and the owner may pick
 another vault; a read-only vault refuses; `ask` hands a value the owner typed on the
-agent's card to one command, once, and an agent's `confirm` with nothing pending asks nothing; the owner's own exec needs no card;
-a script's is refused; and no value is kept anywhere.
+agent's card to one command, once, and an agent's `confirm` with nothing pending asks
+nothing; the owner's own exec needs no card;
+a script's is refused; `--github-app` signs with an App's key to mint an
+installation token from (a stand-in for) GitHub's API, and only that token,
+redacted, reaches the command; and no value is kept anywhere.
 
 Usage: tests/secrets_exec.py
 """
+import base64
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
 import signal
 import subprocess
 import sys
+import tempfile
+import threading
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import secrets_world  # noqa: E402
@@ -44,6 +51,8 @@ MINTED_TWICE = 'vt-fixture-minted-once-Sd8Fh2Jk5Lq1'
 ASKED = 'vt-fixture-asked-Pw4Rz8Qe1Ty6Ko3M'
 NEW = {'saved': SAVED, 'picked': PICKED, 'minted': MINTED, 'minted-once': MINTED_TWICE, 'asked': ASKED}
 PENDING_EXIT = 75
+APP = 'test://Agents/GitHub App'
+APP_TOKEN = 'vt-fixture-app-token-Rk4Wn8Pz1Hc6'
 
 # Prints each value in the ways a command leaks one, then what it can see.
 SHOW_ENV = r'''
@@ -107,12 +116,91 @@ pathlib.Path(sys.argv[1]).write_text("ran")
 '''
 
 
+def app_key(folder):
+    """A throwaway RSA key in GitHub's PKCS#1 form, and its public half."""
+    key, public = folder / 'app.pem', folder / 'app.pub'
+    made = subprocess.run(['openssl', 'genrsa', '-traditional', '-out', key, '2048'], capture_output=True)
+    if made.returncode != 0:
+        subprocess.run(['openssl', 'genrsa', '-out', key, '2048'], check=True, capture_output=True)
+    subprocess.run(['openssl', 'rsa', '-in', key, '-pubout', '-out', public], check=True, capture_output=True)
+    return key.read_text(), public
+
+
+class GitHub:
+    """GitHub's two App calls, on loopback: the installation of `vendetta-corp/app-test`
+    and a token for it, each only for a JWT the App's key signed."""
+
+    def __init__(self, public):
+        self.public, self.seen = public, []
+        github = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def reply(self, status, body):
+                data = json.dumps(body).encode()
+                self.send_response(status)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def answer(self):
+                length = int(self.headers.get('Content-Length') or 0)
+                body = self.rfile.read(length) if length else b''
+                claims = github.verified(self.headers.get('Authorization', ''))
+                github.seen.append((self.command, self.path, claims, body.decode()))
+                if claims is None:
+                    return self.reply(401, {'message': 'A JSON web token could not be decoded'})
+                if self.command == 'GET' and self.path == '/repos/vendetta-corp/app-test/installation':
+                    return self.reply(200, {'id': 4242})
+                if self.command == 'GET' and self.path.startswith('/repos/'):
+                    return self.reply(404, {'message': 'Not Found'})
+                if self.command == 'POST' and self.path == '/app/installations/4242/access_tokens':
+                    return self.reply(201, {'token': APP_TOKEN, 'expires_at': '2099-01-01T00:00:00Z'})
+                return self.reply(404, {'message': 'Not Found'})
+
+            do_GET = do_POST = answer
+
+        self.server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = f'http://127.0.0.1:{self.server.server_address[1]}'
+
+    def verified(self, header):
+        """The JWT's claims when its RS256 signature is the key's, else None."""
+        if not header.startswith('Bearer '):
+            return None
+        parts = header[len('Bearer '):].split('.')
+        if len(parts) != 3:
+            return None
+        decode = lambda part: base64.urlsafe_b64decode(part + '=' * (-len(part) % 4))
+        with tempfile.TemporaryDirectory() as folder:
+            signature, signed = Path(folder) / 'sig', Path(folder) / 'data'
+            signature.write_bytes(decode(parts[2]))
+            signed.write_text(f'{parts[0]}.{parts[1]}')
+            checked = subprocess.run(['openssl', 'dgst', '-sha256', '-verify', self.public, '-signature',
+                                      signature, signed], capture_output=True)
+        if checked.returncode != 0:
+            return None
+        return json.loads(decode(parts[1]))
+
+    def close(self):
+        self.server.shutdown()
+
+
 def main():
     world = secrets_world.World('secrets-exec')
     # The worker's once-a-minute sweep of folders a killed CLI left, every second here.
     world.env['VENDETTA_TEST_SECRETS_SWEEP_MS'] = '1000'
     code = 1
     try:
+        key, public = app_key(world.root)
+        (world.vault / 'items.json').write_text(json.dumps({'vaults': fake.VAULTS, 'items': fake.ITEMS + [
+            {'id': 'i-app', 'vault': 'v-agents', 'title': 'GitHub App', 'kind': 'note',
+             'fields': {'password': key}}]}))
+        github = GitHub(public)
+        world.stack.callback(github.close)
         world.start()
         a1 = world.agent('a1', 'alpha')
         scripts = world.root / 'bin'
@@ -125,7 +213,7 @@ def main():
         secrets_dir = world.root / 'run' / 'vendetta' / 'secrets'
         visible = {'agent_vaults': ['test://Agents']}
         allowed = {**visible, 'allow': [{'item': GITHUB, 'projects': ['alpha']}, {'item': SLASH},
-                                        {'item': NPM}, {'item': KUBE}]}
+                                        {'item': NPM}, {'item': KUBE}, {'item': APP}]}
 
         def clean(result, *labels):
             """No fixture or new value, or its base64, in a command's output."""
@@ -472,8 +560,36 @@ def main():
         world.check("ask hands a value the owner typed on the agent's card to one command, once, redacted; "
                     'a denied one runs nothing; confirm with nothing pending asks nothing', ask)
 
+        def github_app():
+            world.reset()
+            world.policy(**allowed)
+            github.seen.clear()
+            result = a1.cli('exec', '--github-app', f'A={APP}', '--app-id', '777', '--repo',
+                            'vendetta-corp/app-test', '--github-api', github.url, '--env', f'B={NPM}', '--',
+                            python, scripts / 'show_two.py')
+            clean(result)
+            body = ''.join(line for line in key.splitlines() if not line.startswith('-----'))
+            assert body[40:80] not in result['stdout'] + result['stderr'], 'the App key reached the agent'
+            assert result['code'] == 0, world.redact(result)
+            assert f'sha {sha(APP_TOKEN)} {sha(fake.value(NPM))}' in result['stdout'], result['stdout']
+            calls = [(method, path) for method, path, _, _ in github.seen]
+            assert calls == [('GET', '/repos/vendetta-corp/app-test/installation'),
+                             ('POST', '/app/installations/4242/access_tokens')], github.seen
+            claims = github.seen[0][2]
+            assert claims['iss'] == '777' and claims['exp'] - claims['iat'] == 600, claims
+            assert json.loads(github.seen[1][3]) == {'repositories': ['app-test']}, github.seen[1]
+            shown = a1.cli('exec', '--github-app', f'T={APP}', '--app-id', '777', '--repo', 'vendetta-corp/app-test',
+                           '--github-api', github.url, '--', 'sh', '-c', 'echo "raw:$T"')
+            assert 'raw:[secret]' in shown['stdout'].splitlines(), world.redact(shown)
+            missing = a1.cli('exec', '--github-app', f'T={APP}', '--app-id', '777', '--repo', 'vendetta-corp/other',
+                             '--github-api', github.url, '--', python, scripts / 'mark.py', world.root / 'ran')
+            assert missing['code'] != 0 and 'installed on the repository' in missing['stderr'], world.redact(missing)
+            assert not (world.root / 'ran').exists(), 'a command ran without its token'
+        world.check('exec --github-app mints an installation token with the App key; only the token, '
+                    'redacted, reaches the command; an App not installed runs nothing', github_app)
+
         def nothing_kept():
-            assert world.leaks(NEW) == [], world.leaks(NEW)
+            assert world.leaks({**NEW, 'app-token': APP_TOKEN}) == [], world.leaks(NEW)
             assert not list(secrets_dir.glob('exec-*')), 'an exec folder was left'
         world.check('no value is kept in the state, the runtime folder, or logs', nothing_kept)
         code = world.summary()

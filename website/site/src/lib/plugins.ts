@@ -82,7 +82,7 @@ function parse(file: string): { meta: Record<string, string>; body: string } {
 }
 
 /** The docs pages the docs site has: synced from docs/, and its own. */
-function docsPages(): Set<string> {
+export function docsPages(): Set<string> {
   const sync = fs.readFileSync(path.join(repo, "website/docs/scripts/sync.ts"), "utf8");
   const pages = new Set([...sync.matchAll(/"[a-z-]+\.md": "([a-z/-]+)"/g)].map((m) => m[1]));
   const content = path.join(repo, "website/docs/src/content/docs");

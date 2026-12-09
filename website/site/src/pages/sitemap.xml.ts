@@ -3,6 +3,7 @@ import type { APIRoute } from "astro";
 import { SITE_URL } from "../lib/site";
 import { usecases } from "../data/usecases";
 import { plugins } from "../lib/plugins";
+import { workflows } from "../lib/workflows";
 
 const paths = [
   "/",
@@ -13,6 +14,8 @@ const paths = [
   "/press",
   "/plugins",
   ...plugins.map((plugin) => `/plugins/${plugin.slug}`),
+  "/workflows",
+  ...workflows.map((workflow) => `/workflows/${workflow.slug}`),
   "/changelog",
   "/privacy",
   "/licence",

@@ -471,6 +471,30 @@ pub struct ClaudeSource {
     /// The login synced through the coordinator: `off`, `holder`, or `follower`.
     #[serde(default)]
     pub synced: Option<String>,
+    /// The Codex login the same proxy serves to the same targets (#298).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex: Option<ProxyLogin>,
+    /// The Antigravity (Google) login the same proxy serves to the same targets (#299).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agy: Option<ProxyLogin>,
+}
+
+/// A proxy's Codex (ChatGPT) or Antigravity (Google) login, as it reports
+/// it. Never a token.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProxyLogin {
+    #[serde(default)]
+    pub present: bool,
+    #[serde(default)]
+    pub expires_ms: Option<u64>,
+    #[serde(default)]
+    pub refreshed_ms: Option<u64>,
+    #[serde(default)]
+    pub refresh: Option<String>,
+    /// The plan, where the login names it (ChatGPT's).
+    #[serde(default)]
+    pub plan: Option<String>,
 }
 
 /// A target's state and use, as its proxy reports it.
@@ -587,6 +611,12 @@ pub struct ProxyTarget {
     pub inside: PathBuf,
     /// Whether it gets the admin's Claude login.
     pub claude: bool,
+    /// Whether it gets the admin's Codex login beside it (#298, #341).
+    #[serde(default)]
+    pub codex: bool,
+    /// Whether it gets the admin's Antigravity login beside it (#299, #341).
+    #[serde(default)]
+    pub agy: bool,
     pub login: LoginSource,
     /// The skills, MCP servers, and tools shared with it.
     pub shared: SharedNames,

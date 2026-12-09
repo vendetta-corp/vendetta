@@ -1,0 +1,32 @@
+vendetta_workflow = 2
+name = "bug-triage"
+version = "0.1.0"
+description = "A triage agent reads each new GitHub issue: reproduces bugs, labels them, finds duplicates, and asks for what is missing."
+tags = ["github", "issues"]
+
+[params]
+repo = "OWNER/REPO"                          # the repository on GitHub
+github_token = "pass://Agents/GitHub token"  # a token that may label and comment on issues
+labels = "bug, enhancement, question, duplicate, needs-info"   # labels it uses, as the repository names them
+
+[roles.triager]
+description = "Triages the repository's new issues."
+base = "agent"
+instructions = "triager.md"
+
+[agents.triage]
+name = "Triage"
+role = "triager"
+idle_stop = true
+brief = "You triage new issues on this project's GitHub repository. Read your instructions, then triage any open issue with no label."
+
+[schedules.issue]
+agent = "triage"
+quiet = true
+prompt = "GitHub sent an issue event, below. Triage it as your instructions say."
+
+[schedules.sweep]
+cron = "0 9 * * 1-5"
+agent = "triage"
+quiet = true
+prompt = "Morning sweep: triage every open issue with no label."

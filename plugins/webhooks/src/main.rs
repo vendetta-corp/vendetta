@@ -103,6 +103,11 @@ struct HookSettings {
     /// Runs accepted per minute.
     #[serde(default = "default_per_minute")]
     per_minute: u32,
+    /// The forge events that run it, as `EVENT` or `EVENT.ACTION`: the event from
+    /// `X-GitHub-Event` (or Forgejo's, Gitea's), the action from the body's `action`.
+    /// Empty: every request.
+    #[serde(default)]
+    events: Vec<String>,
 }
 
 fn default_per_minute() -> u32 {
@@ -147,11 +152,47 @@ fn validate(settings: &Settings) -> Result<()> {
             }),
             "plugins.webhooks.hooks.{name}.signature_header is a header name"
         );
+        ensure!(
+            hook.events.len() <= 32 && hook.events.iter().all(|event| valid_event(event)),
+            "plugins.webhooks.hooks.{name}.events lists at most 32 events, as EVENT or EVENT.ACTION, such as pull_request.opened"
+        );
         hook.secret
             .validate()
             .with_context(|| format!("plugins.webhooks.hooks.{name}.secret"))?;
     }
     Ok(())
+}
+
+/// `EVENT` or `EVENT.ACTION`, each lowercase letters and `_`.
+fn valid_event(event: &str) -> bool {
+    let word = |word: &str| {
+        (1..=64).contains(&word.len()) && word.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+    };
+    match event.split_once('.') {
+        Some((event, action)) => word(event) && word(action),
+        None => word(event),
+    }
+}
+
+/// Whether a request is one of `events`: its forge's event header, and its body's
+/// `action` where an entry names one.
+fn wanted(events: &[String], request: &http::Request) -> bool {
+    if events.is_empty() {
+        return true;
+    }
+    let Some(event) = ["X-GitHub-Event", "X-Forgejo-Event", "X-Gitea-Event"]
+        .iter()
+        .find_map(|name| http::header(&request.headers, name))
+    else {
+        return false;
+    };
+    let action = serde_json::from_slice::<serde_json::Value>(&request.body)
+        .ok()
+        .and_then(|body| body["action"].as_str().map(str::to_owned));
+    events.iter().any(|wanted| match wanted.split_once('.') {
+        Some((name, wanted_action)) => name == event && action.as_deref() == Some(wanted_action),
+        None => wanted == event,
+    })
 }
 
 /// A token bucket: `capacity` at once, refilled over a minute.
@@ -186,6 +227,8 @@ impl Bucket {
 
 struct Hook {
     schedule: String,
+    /// The events that run it; empty, every request.
+    events: Vec<String>,
     /// None while its secret could not be read.
     auth: Mutex<Option<Arc<auth::Auth>>>,
     /// Where the secret comes from, read again as [`REREAD`] allows.
@@ -284,6 +327,7 @@ fn hooks(settings: &Settings, now: Instant) -> BTreeMap<String, Hook> {
                 name.clone(),
                 Hook {
                     schedule: hook.schedule.clone(),
+                    events: hook.events.clone(),
                     auth: Mutex::new(source.load().map(Arc::new)),
                     source: Some(source),
                     body: hook.body,
@@ -332,6 +376,11 @@ fn answer(
         if !rotated {
             return Response::error(401, "Unauthorized");
         }
+    }
+    // A proven request for another event runs nothing and takes none of the rate; the
+    // forge still reads it as delivered.
+    if !wanted(&hook.events, &request) {
+        return Response::new(202, "Accepted", json!({"skipped": true, "hook": name}));
     }
     if let Err(seconds) = hook.bucket.lock().unwrap().take(now) {
         let mut response = Response::error(429, "Too Many Requests");
@@ -516,6 +565,7 @@ mod tests {
         let (jobs, queue) = mpsc::sync_channel(2);
         let hook = |auth: Option<auth::Auth>| Hook {
             schedule: "deploy-review".into(),
+            events: Vec::new(),
             auth: Mutex::new(auth.map(Arc::new)),
             source: None,
             body,
@@ -586,6 +636,45 @@ mod tests {
             Instant::now(),
         );
         assert_eq!(queue.try_recv().unwrap().data, None);
+    }
+
+    #[test]
+    fn only_the_events_named_run_and_others_are_answered_as_skipped() {
+        let events: Vec<String> = ["pull_request.opened", "pull_request.synchronize", "push"]
+            .map(str::to_owned)
+            .into();
+        assert!(events.iter().all(|event| valid_event(event)));
+        assert!(!valid_event("pull_request.") && !valid_event("Push") && !valid_event("a.b.c"));
+        let (mut shared, queue) = shared(true, 6);
+        shared.hooks.get_mut("deploy").unwrap().events = events;
+        let sent = |event: &str, body: &str| {
+            let mut request = post("/hooks/deploy", "a long enough secret", body).unwrap();
+            request
+                .headers
+                .push(("x-github-event".into(), event.as_bytes().to_vec()));
+            answer(&shared, Ok(request), Instant::now())
+        };
+        let opened = sent("pull_request", r#"{"action":"opened","number":7}"#);
+        assert_eq!(
+            (opened.status, opened.body["skipped"].is_null()),
+            (202, true)
+        );
+        assert!(queue.try_recv().is_ok());
+        let labeled = sent("pull_request", r#"{"action":"labeled"}"#);
+        assert_eq!(
+            (labeled.status, labeled.body["skipped"].as_bool()),
+            (202, Some(true))
+        );
+        assert_eq!(sent("ping", "{}").body["skipped"].as_bool(), Some(true));
+        assert!(sent("push", "not json").body["skipped"].is_null());
+        assert!(queue.try_recv().is_ok());
+        assert!(queue.try_recv().is_err());
+        // Unproven, it is refused before its event is read.
+        let mut forged = post("/hooks/deploy", "wrong", "{}").unwrap();
+        forged
+            .headers
+            .push(("X-GitHub-Event".into(), b"ping".to_vec()));
+        assert_eq!(answer(&shared, Ok(forged), Instant::now()).status, 401);
     }
 
     fn shared_without_body() -> (Shared, Receiver<Job>) {

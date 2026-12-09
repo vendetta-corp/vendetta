@@ -221,10 +221,31 @@ Anthropic models go through the same proxy, whatever omp's own `/login` holds, a
 usage meter shows that login's usage, never using or refreshing omp's own, and its Anthropic model list is that login's, so newer models show; its other providers are untouched. On this worker's own login, omp uses its own `/login`, as
 before. This needs Vendetta's omp extension (`vendetta install omp`).
 
+Codex agents on the host follow the host's source as well. On the coordinator's login, the
+coordinator's Claude proxy also serves its Codex login (`~/.codex/auth.json` there): the
+worker starts Codex with a placeholder token and base URLs on a loopback port that only
+its own agents' placeholder opens, and each request goes over the link to the
+coordinator, which adds the real token. Codex's model, compaction, model list, and usage
+calls go through; nothing else does. Only the coordinator refreshes that login (it runs
+`codex app-server` near expiry). On this worker's own login, Codex uses its own login, as
+before. Sandboxes don't run Codex yet.
+
+Antigravity (`agy`) agents follow it the same way. The coordinator's proxy serves its
+Google login, read from the keyring where `agy` keeps it, else from
+`~/.gemini/antigravity-cli/antigravity-oauth-token`. On a worker using the coordinator's
+login, Vendetta puts a placeholder in that token file and starts `agy` with its Cloud Code
+URL on the same loopback port. A worker whose token file already holds a login of its own
+keeps it, and its `agy` keeps using it. agy's sign-in, model list, quota, and model calls
+go through; nothing else does. Only the coordinator refreshes the login (its `agy`
+refreshes it near expiry). On this worker's own login, the placeholder is removed and
+`agy` signs in as before.
+
+People don't get the Codex or Google login yet, whatever Claude they are shared.
+
 While the coordinator is down, or this worker is not joined, or the coordinator runs no
 Claude proxy, a target that takes the coordinator's login gets an error from Claude saying
-which, and Claude retries; targets on this worker's login keep working. Settings, Claude
-Login shows the default, both logins, and each target with where its login comes from;
+which, and Claude retries; targets on this worker's login keep working. Settings, Logins
+shows the default, both sides' Claude, Codex, and Antigravity logins, and each target with where its login comes from;
 `vendetta claude-proxy status` prints the same.
 
 Without proxies on the coordinator, each worker's agents use that worker's own `claude`
@@ -439,8 +460,9 @@ hosts, put TLS in front of it, with the Tailscale plugin's `coordinator` target
 Workers then join with the `https://` URL.
 
 `coordinator.toml` takes `[coordinator]`, `[plugins.app]`, `[plugins.ntfy]`,
-`[plugins.claude-proxy]`, `[plugins.git-proxy]`, and `[plugins.tools]`; any other section
-is refused.
+`[plugins.claude-proxy]`, `[plugins.git-proxy]`, `[plugins.tools]`, and
+`[plugins.webhooks]` ([Webhooks](webhooks.md#on-a-coordinator)); any other section is
+refused.
 
 | Key | Default | |
 |---|---|---|

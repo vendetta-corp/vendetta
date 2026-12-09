@@ -125,6 +125,14 @@ pub fn read(
     })
 }
 
+/// The first header called `name`, in any case, as text.
+pub fn header<'a>(headers: &'a [(String, Vec<u8>)], name: &'a str) -> Option<&'a str> {
+    named(headers, name)
+        .next()
+        .and_then(|(_, value)| std::str::from_utf8(value).ok())
+        .map(str::trim)
+}
+
 /// The headers called `name`, in any case.
 fn named<'a>(
     headers: &'a [(String, Vec<u8>)],

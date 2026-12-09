@@ -92,7 +92,9 @@ before that re-encode, are archived in the bucket under `originals/site/public/m
 
 ## Deploying
 
-Both sites are Cloudflare Pages projects with direct upload: build here, upload `dist/`.
+Both sites are Cloudflare Pages projects with direct upload: build, then upload `dist/`.
+Each push to main that changes them deploys both from GitHub CI (`.github/workflows/website.yml`,
+job `deploy`, with the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` Actions secrets).
 Production branch `main`; any other `--branch` makes a preview at
 `BRANCH.vendetta-site.pages.dev` or `BRANCH.vendetta-docs-93c.pages.dev`.
 
@@ -101,7 +103,7 @@ Production branch `main`; any other `--branch` makes a preview at
 | `site/` | `vendetta-site` | https://vendetta.sh (www.vendetta.sh redirects), https://vendetta-site.pages.dev |
 | `docs/` | `vendetta-docs` | https://docs.vendetta.sh, https://vendetta-docs-93c.pages.dev |
 
-Log in once with `bunx wrangler login`; the account holding the zone is `263cc969cab9502c13d0b787b23829d2`.
+To deploy by hand, log in once with `bunx wrangler login`; the account holding the zone is `263cc969cab9502c13d0b787b23829d2`.
 
 ```sh
 export CLOUDFLARE_ACCOUNT_ID=263cc969cab9502c13d0b787b23829d2

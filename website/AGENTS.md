@@ -21,6 +21,12 @@ slugs, and media rules: `CONTRACT.md`; writing docs pages: `docs/WRITING.md`; ca
   `platforms`, `docs` (a docs page slug), optional `requires`, `media` (manifest slugs),
   `turn-on`, and `install` for one no group installs; the body is one paragraph. The build
   fails on a missing file, key, docs page, or media slug.
+- `/workflows` and `/workflows/NAME` are built from each `workflows/*/vendetta-workflow.toml`
+  and its `WORKFLOW.md` (`site/src/lib/workflows.ts`): frontmatter `title`, `docs` (a docs
+  page slug), optional `install` (flags after the source, such as `--project PROJECT`); the
+  body is paragraphs, `## ` headings, and fenced code. Each but `default` is listed in
+  `site/public/plugins.json`'s `workflows` with its manifest's description; the build fails
+  otherwise.
 - Copy follows the owner's website rules in `~/AGENTS.md`: no numbered steps, no AI-sounding
   phrasing.
 
@@ -39,6 +45,7 @@ The site's build downloads its videos from R2 first. `tests/map.toml` selects th
 
 ## Deploy
 
-By hand with wrangler: `README.md`, "Deploying". Try a change on a preview first:
-`--branch NAME` instead of `--branch main` gives `NAME.vendetta-site.pages.dev`. Production
-deploys are the owner's call.
+GitHub CI deploys both sites to production on every push to main that changes them
+(`.github/workflows/website.yml`, job `deploy`); merging to main is publishing. By hand with
+wrangler: `README.md`, "Deploying". Try a change on a preview first: `--branch NAME` instead of
+`--branch main` gives `NAME.vendetta-site.pages.dev`.

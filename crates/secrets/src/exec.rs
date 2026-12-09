@@ -40,6 +40,19 @@ pub struct ExecArgs {
     /// holds its path. Repeatable.
     #[arg(long = "file", value_name = "NAME=REF")]
     file: Vec<String>,
+    /// NAME=REF: a GitHub App's private key (PEM) at REF mints an installation token for
+    /// --repo, valid an hour, which NAME holds; the key reaches no command.
+    #[arg(long = "github-app", value_name = "NAME=REF", requires_all = ["app_id", "repo"])]
+    github_app: Option<String>,
+    /// With --github-app: the App's ID, from its settings page.
+    #[arg(long, value_name = "ID", requires = "github_app")]
+    app_id: Option<String>,
+    /// With --github-app: the repository the token is for, which the App is installed on.
+    #[arg(long, value_name = "OWNER/REPO", requires = "github_app")]
+    repo: Option<String>,
+    /// With --github-app: the API, for GitHub Enterprise (https://HOST/api/v3).
+    #[arg(long, value_name = "URL", requires = "github_app")]
+    github_api: Option<String>,
     /// Why, shown to the owner (at most 200 characters).
     #[arg(long)]
     reason: Option<String>,
@@ -248,17 +261,33 @@ pub(crate) fn exec(args: ExecArgs) -> Result<()> {
         Some(reference) => Some(index(&mut references, parse(reference)?)),
         None => None,
     };
+    let app = match &args.github_app {
+        Some(entry) => {
+            let (name, reference) = binding(entry, "--github-app")?;
+            let app_id = args.app_id.clone().unwrap_or_default();
+            let repo = args.repo.clone().unwrap_or_default();
+            if !crate::github_app::valid_app_id(&app_id) {
+                bail!("--app-id takes the App's numeric ID");
+            }
+            if !crate::github_app::valid_repo(&repo) {
+                bail!("--repo takes OWNER/REPO");
+            }
+            Some((name, index(&mut references, reference), app_id, repo))
+        }
+        None => None,
+    };
     let mut names: Vec<&str> = env
         .iter()
         .chain(&files)
         .map(|(name, _)| name.as_str())
+        .chain(app.iter().map(|(name, ..)| name.as_str()))
         .collect();
     names.sort_unstable();
     if let Some(twice) = names.windows(2).find(|pair| pair[0] == pair[1]) {
         bail!("{} is given twice", twice[0]);
     }
     if references.is_empty() {
-        bail!("Name a value with --env, --stdin, or --file");
+        bail!("Name a value with --env, --stdin, --file, or --github-app");
     }
     if references.len() > MAX_REFERENCES {
         bail!("At most {MAX_REFERENCES} values per command");
@@ -301,6 +330,13 @@ pub(crate) fn exec(args: ExecArgs) -> Result<()> {
     }
     if let Some(index) = stdin {
         command = command.stdin(copy(index));
+    }
+    if let Some((name, index, app_id, repo)) = &app {
+        let api = args.github_api.as_deref().unwrap_or(crate::github_app::API);
+        let token =
+            crate::github_app::installation_token(values[*index].expose(), app_id, repo, api)
+                .context("vendetta secret exec --github-app")?;
+        command = command.env(name.clone(), token);
     }
     drop(values);
     match command.run() {

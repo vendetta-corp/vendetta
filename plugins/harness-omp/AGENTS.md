@@ -66,6 +66,12 @@ These rules are the owner's: change them only when asked, and add new ones here,
   plan (first 48 KiB), an option per choice it offers but Refine, whose feedback is the
   owner's own words; answered through `resolvePlanReview`, and gone once omp closes it.
   Prompts wait while it is open.
+- Its plan's limits (#326) are omp's usage reports (`authStorage.usage.reports()`) of the
+  session's account (the one report of its model's provider, else the one naming its active
+  account), read at each start and turn's end, written as Vendetta's limits to
+  `omp-limits.json` by provider, never an email or account id; the plugin reads it for the
+  transcript's provider. A turn ended on a usage limit asks again (`invalidate`) and puts
+  the latest exhausted window's reset on the record (`limit_resets_ms`).
 - A refused login (401, expired or revoked token, `/login`; never a usage limit) at a turn's
   end is `auth_failed` while omp sits idle, until its next turn starts.
 - A deploy that rewrites the extension: `inspect` reports `replaced` (its file's digest
