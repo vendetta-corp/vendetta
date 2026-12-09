@@ -1368,8 +1368,9 @@ fn pull(context: &Sandboxes) -> Result<()> {
         found_sources == sources,
         "{latest} is commit {}, built from other sources than this install's commit {}: \
          CI builds after each push to main that changes them, so this commit is unpushed or \
-         CI is still building it. Run vendetta sandbox image refresh once CI is done, or \
+         {}. Run vendetta sandbox image refresh once CI is done, or \
          build it here with {local}",
+        super::updates::NOT_PUBLISHED,
         if found.is_empty() {
             "(none)".into()
         } else {

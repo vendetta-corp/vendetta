@@ -71,7 +71,8 @@ Read with people.md, which points here. File notes for sandboxes (`src/people/sa
   one entry point for it: `vendetta sandbox update-all` (the worker's `sandboxes_update_all`,
   a `sandboxes_update` job running `update-all --run`). Whatever updates a worker (the
   coordinator's release apply) calls it after; the worker also starts it itself after an
-  install and while a sandbox is behind. Stopped sandboxes are recreated at once, running
+  install and while a sandbox is behind; a failed job starts again only when it failed at
+  its image step waiting for CI's image (`NOT_PUBLISHED`, `starts_again`). Stopped sandboxes are recreated at once, running
   ones one at a time once none of their agents is mid-turn (asked of the worker), their open
   conversations resumed after; then images nothing uses go, here and on SSH hosts. `sandbox
   recreate --stop` resumes the same way. Each is resumed inside, by `vendetta agent resume`
