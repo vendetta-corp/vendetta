@@ -77,7 +77,7 @@ struct TopicListView: View {
                         if model.simple {
                             simpleRows
                         } else {
-                            HomeTabs(tab: $tab, layout: $layout, command: model.state.transcription ? { model.enterCommand() } : nil)
+                            HomeTabs(tab: $tab, layout: $layout, command: model.listing.transcription ? { model.enterCommand() } : nil)
                             rows
                         }
                     }
@@ -119,12 +119,20 @@ struct TopicListView: View {
             .modifier(menu)
             .modifier(
                 TopicListChrome(
-                    query: $query, scope: $scope, searchActive: $searchActive, tab: $tab, selecting: $selecting,
+                    query: $query, scope: $scope, searchActive: $searchActive, tab: $tab, selecting: $selecting, pops: pops,
                     editPins: { editingPins = true }, newProject: { newSandboxProject = true }))
     }
 
+    /// The search field opens the one search over the chats, as the web's does:
+    /// History, the Projects layout, and choosing agents filter in place.
+    private var pops: Bool { (model.simple || (tab == .chats && layout == .tree)) && !selecting }
+
     var body: some View {
         framed
+        .onChange(of: pops, initial: true) { _, popping in
+            // Text a filter in place left behind goes as its list does.
+            if popping && !query.isEmpty { query = "" }
+        }
         .onChange(of: !searchActive && query.isEmpty) { _, left in
             // Cancelled: the next search starts on titles. Opening a chat keeps it.
             if left { scope = .initial }
@@ -415,7 +423,7 @@ struct TopicListView: View {
             // resume; one whose chat is listed is found as its chat.
             let exited = model.history.filter { entry in
                 entry.exited && entry.matches(query) && !(entry.topic.map { model.listing.topics[$0] != nil } ?? false)
-            }.prefix(20)
+            }.mutedLast(\.muted).prefix(20)
             if !exited.isEmpty {
                 Section("Exited") {
                     ForEach(Array(exited)) { entry in
@@ -669,6 +677,8 @@ struct TopicListChrome: ViewModifier {
     @Binding var searchActive: Bool
     @Binding var tab: HomeTab
     @Binding var selecting: Bool
+    /// The field opens the search rather than filtering the list.
+    var pops = false
     var editPins: () -> Void
     var newProject: () -> Void = {}
     @State private var width: CGFloat = 0
@@ -690,11 +700,14 @@ struct TopicListChrome: ViewModifier {
         // In the navigation bar's drawer, always: on iOS 26 the default puts it at the
         // bottom, under the floating dock, where the two overlapped.
         .searchable(
-            text: $query, isPresented: $searchActive, placement: .navigationBarDrawer(displayMode: .always),
-            prompt: model.simple ? "Chats and projects" : tab == .chats ? scope.prompt : "History")
+            text: Binding(get: { pops ? "" : query }, set: { text in if pops { if !text.isEmpty { model.openSearch(text) } } else { query = text } }),
+            isPresented: Binding(get: { pops ? false : searchActive }, set: { on in if pops { if on { model.openSearch() } } else { searchActive = on } }),
+            placement: .navigationBarDrawer(displayMode: .always),
+            prompt: pops ? (model.simple ? "Chats and projects" : "Chats, projects, messages")
+                : model.simple ? "Chats and projects" : tab == .chats ? scope.prompt : "History")
         .searchScopes($scope) {
-            // Simple finds chats and projects by name alone.
-            if tab == .chats && !model.simple {
+            // Simple finds chats and projects by name alone; the search has scopes of its own.
+            if tab == .chats && !model.simple && !pops {
                 ForEach(SearchScope.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }
         }
@@ -1581,12 +1594,12 @@ struct ChatPictureSheet: View {
     ]
 
     var body: some View {
-        let info = model.state.topics[topic]
+        let info = model.listing.topics[topic]
         NavigationStack {
             Form {
                 Section {
                     AgentAvatar(
-                        name: model.state.displayName(topic), state: nil,
+                        name: model.listing.displayName(topic), state: nil,
                         symbol: info?.master == true ? "crown.fill" : nil, picture: info?.picture, size: 96
                     )
                     .frame(maxWidth: .infinity)
@@ -2252,9 +2265,9 @@ struct TopicRow: View {
 
     func subtitle(_ latest: Message?) -> String {
         // Out of reach: its last words, never a state it may no longer be in.
-        if away != nil { return latest.flatMap { _ in model.state.rowPreview(topic.id, state: .idle) } ?? "" }
+        if away != nil { return latest.flatMap { _ in model.rowPreview(topic.id, state: .idle) } ?? "" }
         if state.needsAttention { return state.label }
-        return latest.flatMap { _ in model.state.rowPreview(topic.id, state: state) } ?? state.label
+        return latest.flatMap { _ in model.rowPreview(topic.id, state: state) } ?? state.label
     }
 }
 
@@ -2927,7 +2940,7 @@ struct SearchHitRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text(model.state.displayName(hit.topic)).font(.caption.weight(.semibold)).lineLimit(1)
+                Text(model.listing.displayName(hit.topic)).font(.caption.weight(.semibold)).lineLimit(1)
                 Spacer()
                 Text(hit.message.date, style: .date).font(.caption2).foregroundStyle(.secondary)
             }

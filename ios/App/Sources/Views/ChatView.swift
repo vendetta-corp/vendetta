@@ -57,6 +57,9 @@ struct ChatView: View {
     /// only the newest `eagerKept` are.
     static let eagerMost = 40
     static let eagerKept = 20
+    /// A chat of this many rows or fewer has them all laid out lazily: its lazy stack draws
+    /// every row of a chat this short, and one stack of them all costs isim seconds a frame.
+    static let eagerFew = 8
     /// A new list for the chat, after its lazy stack left the screen blank (`PullTracker.rebuild`).
     @State private var listGeneration = 0
 
@@ -65,6 +68,12 @@ struct ChatView: View {
     /// an agent's send to the Master) leave a scrolled-up reader where they are.
     static func follows(_ newest: Message?, following: Bool) -> Bool {
         following || newest?.id.hasPrefix("local-") == true
+    }
+
+    /// Where the rows laid out together start among `rows`: none in a chat of `eagerFew` rows
+    /// or fewer, else from `eagerStart`.
+    static func eagerIndex(_ rows: [ChatRow], from: Int64?) -> Int {
+        rows.count <= eagerFew ? rows.count : eagerStart(rows, from: from)
     }
 
     /// Where the rows always laid out start among `rows`: the first sent at or after `from`.
@@ -238,7 +247,7 @@ struct ChatView: View {
                         rows: rows, messages: messages, byId: byId, found: found, threads: threads, places: places,
                         working: working, interruptMarks: interruptMarks)
                     let numbered = Array(rows.enumerated())
-                    let eager = Self.eagerStart(rows, from: eagerFrom)
+                    let eager = Self.eagerIndex(rows, from: eagerFrom)
                     ForEach(numbered[..<eager], id: \.element.id) { index, row in
                         chatRow(index, row, context, proxy: proxy)
                     }
@@ -269,9 +278,10 @@ struct ChatView: View {
             .chatAnchor(keepingEnd: puller.keepsEnd)
             .id(listGeneration)
             #if DEBUG
-                // UI tests read how many frames showed a following chat away from its end.
+                // UI tests read how many frames showed a following chat away from its end;
+                // only theirs (MUX_FRAME_PROBE): isim redraws the whole chat at each of its ticks.
                 .overlay(alignment: .topLeading) {
-                    if VendettaApp.testing {
+                    if VendettaApp.testing && PullTracker.probesFrames {
                         TimelineView(.periodic(from: .now, by: 0.25)) { _ in
                             Text(puller.frames).font(.system(size: 2)).opacity(0.02)
                                 .accessibilityIdentifier("chat-frames")
@@ -1934,6 +1944,9 @@ final class PullTracker {
         @ObservationIgnored private var frameObserver: CFRunLoopObserver?
         @ObservationIgnored private var frameLink: CADisplayLink?
 
+        /// Whether a chat shows its frame probe (`MUX_FRAME_PROBE=1`), for the UI tests that read it.
+        static let probesFrames = ProcessInfo.processInfo.environment["MUX_FRAME_PROBE"] == "1"
+
         var frames: String {
             String(format: "away committed %d shown %d most %.1f before %d | ", framesAway.committed, framesAway.shown, mostAway, framesBefore)
                 + trail.joined(separator: " ")
@@ -2641,7 +2654,7 @@ struct VoiceModeBar: View {
             Capsule().fill(Color.secondary.opacity(0.4)).frame(width: 36, height: 5)
                 .accessibilityHidden(true)
             if showsChat {
-                Text(model.state.displayName(voice.topic)).font(.subheadline.weight(.semibold))
+                Text(model.listing.displayName(voice.topic)).font(.subheadline.weight(.semibold))
                     .foregroundStyle(.secondary)
             }
             ZStack {
@@ -2840,8 +2853,9 @@ struct QueueSheet: View {
     @State private var draft = ""
 
     var body: some View {
-        let queue = model.state.queues[topic]
-        let dropped = model.state.droppedQueues[topic] ?? []
+        let feed = model.feed(topic)
+        let queue = feed.queue
+        let dropped = feed.dropped ?? []
         NavigationStack {
             List {
                 if queue?.paused == true {
@@ -3016,7 +3030,7 @@ struct AgentInfoSheet: View {
             .background { Quiet.paper.ignoresSafeArea() }
             // Below the bar, clear of its buttons; the app's own toasts are under this sheet.
             .overlay(alignment: .top) { ToastView() }
-            .navigationTitle(model.state.displayName(topic))
+            .navigationTitle(model.listing.displayName(topic))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .principal) { title }
@@ -3066,7 +3080,7 @@ struct AgentInfoSheet: View {
     /// The agent's name, and when its figures were read or that they are being read again.
     private var title: some View {
         VStack(spacing: 0) {
-            Text(model.state.displayName(topic)).font(.headline).lineLimit(1).minimumScaleFactor(0.7)
+            Text(model.listing.displayName(topic)).font(.headline).lineLimit(1).minimumScaleFactor(0.7)
             if !typeSize.isAccessibilitySize {
                 Group {
                     if asked && info != nil {
@@ -3146,7 +3160,7 @@ struct AgentInfoSheet: View {
                     Text(detail).font(.caption).foregroundStyle(Quiet.muted)
                 }
                 if let choices = model.launchOptions?.choices(for: info.provider ?? ""),
-                    AgentChoice.offered(model.state.topics[topic], choices) {
+                    AgentChoice.offered(model.listing.topics[topic], choices) {
                     switcher(info, choices).padding(.top, 4)
                 }
             }

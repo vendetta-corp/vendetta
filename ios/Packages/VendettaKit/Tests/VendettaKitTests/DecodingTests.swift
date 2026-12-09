@@ -130,7 +130,7 @@ final class DecodingTests: XCTestCase {
         XCTAssertNil(decoded(WireTopic.self, topic + #","kept":"yes"}"#))
         XCTAssertNil(decoded(WireTopic.self, topic + #","kept":true,"deletes_ms":1.5}"#))
 
-        let entry = #"{"id":"h1","title":"A","provider":"claude","project":"p","state":"exited","updated_ms":7,"topic":"t1","conversation_key":"c1","ephemeral":false"#
+        let entry = #"{"id":"h1","title":"A","provider":"claude","project":"p","state":"exited","updated_ms":7,"topic":"t1","conversation_key":"c1","ephemeral":false,"muted":false"#
         XCTAssertEqual(decoded(WireHistoryEntry.self, entry + #","kept":true}"#)?.kept, true)
         XCTAssertEqual(decoded(WireHistoryEntry.self, entry + #","kept":false,"deletes_ms":99}"#)?.deletes_ms, 99)
 

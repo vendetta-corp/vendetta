@@ -1798,6 +1798,11 @@ export interface HistoryEntry {
 	topic?: string;
 	/** Vendetta's identity for the conversation, which notification links hash. */
 	conversation_key: string;
+	/**
+	 * The agent is muted, by the owner or its manager: History lists it
+	 * below the rest, and searches rank it after them.
+	 */
+	muted: boolean;
 	/** The owner keeps the conversation: auto-delete never removes it. */
 	kept: boolean;
 	/**

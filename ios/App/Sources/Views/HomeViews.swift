@@ -206,7 +206,7 @@ enum HomePlaces {
             DockItem(id: "chats", symbol: "bubble.left.and.bubble.right", label: "Chats"),
         ]
         // The admin's Sharing (people and passwords), beside the chats.
-        if model.state.admin {
+        if model.listing.admin {
             items.append(DockItem(id: "people", symbol: "person.2", label: "Sharing", identifier: "dock-people"))
         }
         // The plugins' entries, such as the dashboard's Overview, in the modes they name.
@@ -246,7 +246,8 @@ enum HomePlaces {
 }
 
 /// Vendetta's activity history, like the TUI's: live agents first, then exited
-/// conversations newest first. Live ones open their chat; exited ones resume.
+/// conversations newest first, and the muted agents below them in the same
+/// order. Live ones open their chat; exited ones resume.
 struct HistoryList: View {
     @Environment(AppModel.self) private var model
     var query: String
@@ -256,10 +257,10 @@ struct HistoryList: View {
     @State private var loaded = false
 
     var body: some View {
-        let entries = model.history.filter { $0.matches(query) }
-        let live = entries.filter { !$0.exited }
-        let exited = entries.filter(\.exited)
-        let projects = Array(Set(live.map(\.project))).sorted()
+        let entries = model.history.filter { $0.matches(query) }.map(model.shown)
+        // The unmuted on top; the muted below, as the owner cares less how they go.
+        let (live, exited, muted) = HistoryEntry.sections(entries)
+        let projects = Array(Set((live + muted.filter { !$0.exited }).map(\.project))).sorted()
         List {
             HomeTabs(tab: $tab).quietListRows()
             if !loaded && model.history.isEmpty {
@@ -281,6 +282,10 @@ struct HistoryList: View {
                 }
                 if !exited.isEmpty {
                     Section { ForEach(exited) { row($0) } } header: { header("Exited", count: exited.count) }
+                }
+                if !muted.isEmpty {
+                    Section { ForEach(muted) { row($0) } } header: { header("Muted", count: muted.count) }
+                        .accessibilityIdentifier("history-muted")
                 }
             }
             .quietListRows()
@@ -414,6 +419,10 @@ struct HistoryRow: View {
                 HStack(alignment: .center, spacing: 6) {
                     Text(entry.title).font(Quiet.Fonts.rowTitle).lineLimit(1)
                         .foregroundStyle(exited ? Quiet.muted : Quiet.ink)
+                    if entry.muted {
+                        Image(systemName: "bell.slash.fill").font(.caption).foregroundStyle(.secondary)
+                            .accessibilityLabel("Muted")
+                    }
                     KeptMark(kept: entry.kept, ephemeral: entry.ephemeral)
                     SandboxMark(sandbox: entry.sandbox)
                     if model.keeping.contains(model.keepKey(entry)) {
@@ -620,7 +629,7 @@ struct NewAgentSheet: View {
             }
             .task {
                 // A manager starts where the first of its team runs, unless a project was named.
-                chosen = project ?? team.first.flatMap { model.state.topics[$0] }.map(model.state.projectName)
+                chosen = project ?? team.first.flatMap { model.listing.topics[$0] }.map(model.listing.projectName)
                 if inSandbox { provider = model.sandboxProvider(provider) ?? "" }
                 async let sandboxes: Void = model.refreshSandboxProjects()
                 await model.refreshProjects()
@@ -839,7 +848,7 @@ struct NewAgentSheet: View {
         // A project is chosen for a manager, for an agent whose project was named, in Simple mode,
         // and once one that asks where is chosen.
         let picking = managing || project != nil || simple || chosenSession?.offersPlaces == true
-        let state = model.state
+        let state = model.listing
         let live = Dictionary(grouping: state.topics.values.filter { !$0.master && $0.state != .exited }, by: state.projectName)
             .mapValues(\.count)
         let found: [ProjectSession] = {
@@ -982,8 +991,8 @@ struct NewAgentSheet: View {
     }
 
     private func member(_ id: String) -> some View {
-        let topic = model.state.topics[id]
-        let title = model.state.displayName(id)
+        let topic = model.listing.topics[id]
+        let title = model.listing.displayName(id)
         return HStack(spacing: 12) {
             RowMark(state: topic?.state, picture: topic?.picture, size: 34)
             VStack(alignment: .leading, spacing: 1) {
@@ -993,7 +1002,7 @@ struct NewAgentSheet: View {
                 if let topic {
                     HStack(spacing: 4) {
                         TeamTagMark(topic: topic, part: .manager, followed: true)
-                        Text(model.state.projectName(topic)).lineLimit(1)
+                        Text(model.listing.projectName(topic)).lineLimit(1)
                         TeamTagMark(topic: topic, part: .member, separated: true)
                     }
                     .font(.caption).foregroundStyle(.secondary)
@@ -1147,7 +1156,7 @@ struct TeamChoicesSheet: View {
     @State private var typedModel = ""
 
     var body: some View {
-        let name = model.state.displayName(topic)
+        let name = model.listing.displayName(topic)
         NavigationStack {
             List {
                 if editor.saved != nil, let options = model.launchOptions {
@@ -1287,7 +1296,7 @@ struct ManagerPicker: View {
     @State private var assigning: String?
 
     var body: some View {
-        let state = model.state
+        let state = model.listing
         let joining = Set(members)
         let candidates = state.tree(filter: query).sections.flatMap(\.topics)
             .filter { candidate in !joining.contains(candidate.id) && !joining.contains { state.under(candidate.id, $0) } }
@@ -1331,7 +1340,7 @@ struct ManagerPicker: View {
     }
 
     private func row(_ topic: Topic) -> some View {
-        let state = model.state
+        let state = model.listing
         let team = state.topics.values.filter { $0.managers.contains(topic.id) }.count
         let exited = topic.state == .exited
         return Button {
@@ -1394,7 +1403,7 @@ struct PinsSheet: View {
                     ForEach(pins.chats, id: \.self) { chat in
                         Label {
                             HStack(spacing: 6) {
-                                Text(model.state.displayName(chat)).lineLimit(1)
+                                Text(model.listing.displayName(chat)).lineLimit(1)
                                 TeamTagMark(topic: model.listing.topics[chat], opens: false)
                             }
                         } icon: {
@@ -1426,7 +1435,7 @@ struct ManagersSheet: View {
     @State private var saving = false
 
     var body: some View {
-        let state = model.state
+        let state = model.listing
         let current = state.topics[topic]?.managers ?? []
         let picked = chosen ?? current
         let theirs = current.compactMap { state.topics[$0] }
@@ -1478,7 +1487,7 @@ struct ManagersSheet: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(candidate.title).font(.body.weight(.medium)).lineLimit(1)
                         .foregroundStyle(exited ? Color.secondary : Color.primary)
-                    Text(model.state.projectName(candidate)).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    Text(model.listing.projectName(candidate)).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 4)
                 Image(systemName: on ? "checkmark.circle.fill" : "circle")

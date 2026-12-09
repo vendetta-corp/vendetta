@@ -9,7 +9,7 @@ import { type AgentState, needsAttention, onWorkers, stateLabel, workerNames } f
 import type { BindingId } from "../kit/keymap";
 import type { UiStatus } from "../kit/ui";
 import { type MessageResults, type SearchScope, INITIAL_SCOPE, NO_MESSAGES, SCOPES, findsMessages, findsTitles, searchMessages, searchPrompt, searchable, snippet } from "../kit/search";
-import { type HistoryEntry, arrange, entryProject, historyMatches, shownEntry } from "../kit/support";
+import { type HistoryEntry, arrange, entryProject, historyMatches, shownEntry, unmutedFirst } from "../kit/support";
 import { type FileNeed, type ProjectSummary, COUNTED_STATES, countsLabel, fileNeedSpoken, fileNeedTag, homeTree, inHomeOrder, matchingProjects, projectSummaries } from "../kit/projects";
 import { countIn, overdue } from "../kit/tasks";
 import { between, foldTeams, inTeams } from "../kit/teams";
@@ -366,8 +366,7 @@ function ChatsList({ query, scope, onNewAgent, onResume, onConfirm }: { query: s
   const hits = scanning ? found.hits : [];
   // Exited conversations without a chat, ready to resume; one whose chat is listed is found as its chat.
   const exited = searching
-    ? (s.history ?? [])
-        .filter((e) => e.exited && historyMatches(e, query) && !(e.topic && s.state.topics[e.topic]))
+    ? unmutedFirst((s.history ?? []).filter((e) => e.exited && historyMatches(e, query) && !(e.topic && s.state.topics[e.topic])))
         .slice(0, 20)
         .map((e) => shownEntry(e, s.resuming, s.state.topics))
     : [];

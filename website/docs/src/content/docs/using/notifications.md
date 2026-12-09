@@ -1,7 +1,7 @@
 ---
 title: "Notifications"
 description: "The worker alerts you when an agent finishes a turn, asks a question, requests approval, or fails."
-lastUpdated: 2026-12-06
+lastUpdated: 2026-12-08
 lead: false
 ---
 
@@ -59,6 +59,9 @@ in the chooser, or `vendetta agent mute KEY` and `unmute`. Agents a manager star
 muted: their finished turns, questions, and errors go to the manager, which tells you
 what matters ([Managers](/using/master/#managers)). A muted agent with no manager alerts
 nobody.
+
+History lists muted agents in a section of their own below the rest, and every search
+ranks them after the unmuted.
 
 ## Quiet notes
 

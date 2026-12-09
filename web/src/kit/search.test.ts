@@ -41,6 +41,16 @@ function stateWith(texts: string[]): chat.ChatState {
 describe("chat list search", () => {
   afterEach(() => vi.useRealTimers());
 
+  it("lists messages in muted chats after the rest, each newest first", () => {
+    const state = stateWith(["fix one", "fix two"]);
+    state.topics.t2 = { ...state.topics.t1, id: "t2", title: "Member", muted: true } as Topic;
+    state.messages.t2 = [3, 4].map((ts) => ({ ...state.messages.t1[0], id: `m${ts}`, topic: "t2", ts, text: `fix ${ts}` }) as Message);
+    state.messages.t1 = state.messages.t1.slice(0, 2);
+    const hits = chat.search(state, "fix").map((h) => `${h.topic}:${h.message.ts}`);
+    expect(hits).toEqual(["t1:2", "t1:1", "t2:4", "t2:3"]);
+    expect(chat.search(state, "fix", { limit: 3 }).map((h) => h.topic)).toEqual(["t1", "t1", "t2"]);
+  });
+
   it("starts on titles", () => {
     expect(INITIAL_SCOPE).toBe("titles");
     expect(SCOPES[0].value).toBe("titles");

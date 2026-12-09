@@ -1,6 +1,7 @@
 //! The jump dialog's list as both apps rank it: agents and projects by name,
 //! fuzzily, or with nothing typed the ones last visited on this device first,
-//! as Alt+Tab orders windows (owner, 2026-11-23).
+//! as Alt+Tab orders windows (owner, 2026-11-23). Every search, and History,
+//! puts muted agents after the rest (owner, 2026-12-08).
 
 /// One entry: an agent, or a project, which ranks by its newest agent.
 #[derive(Clone, Copy, Debug, Default)]
@@ -11,6 +12,8 @@ pub struct Choice<'a> {
     /// When it was last active, in milliseconds; a project's newest agent's.
     pub activity: i64,
     pub exited: bool,
+    /// Muted, by the owner or its manager: it ranks after the unmuted.
+    pub muted: bool,
     pub is_project: bool,
     /// When this device last showed it, in milliseconds; none if never.
     pub visited: Option<i64>,
@@ -56,8 +59,9 @@ pub fn fuzzy(query: &str, name: &str) -> Option<f64> {
 
 /// The entries shown for `query`, best first, at most `limit`. With nothing
 /// typed: those visited on this device, last visited first, but the one shown
-/// now second, so the first is the one before it; then the rest, most recently
-/// active first, an agent before its project when they tie. With a query, by
+/// now second, so the first is the one before it; then the rest, unmuted
+/// first, most recently active first, an agent before its project when they
+/// tie. With a query, the unmuted before the muted, and within each, by
 /// name and when used (owner, 2026-11-25): live before exited; then names
 /// holding the query at a word start, holding it elsewhere, projects holding
 /// it, and letters in order; within each, the last used first, by this
@@ -70,6 +74,11 @@ pub fn rank(choices: &[Choice], query: &str, limit: usize) -> Vec<usize> {
             choices[*j]
                 .visited
                 .cmp(&choices[*i].visited)
+                .then_with(|| {
+                    // Visited ones keep their order: the owner opened them here.
+                    let unvisited = choices[*i].visited.is_none();
+                    (unvisited && choices[*i].muted).cmp(&(unvisited && choices[*j].muted))
+                })
                 .then(choices[*j].activity.cmp(&choices[*i].activity))
                 .then(choices[*i].is_project.cmp(&choices[*j].is_project))
                 .then(i.cmp(j))
@@ -102,8 +111,9 @@ pub fn rank(choices: &[Choice], query: &str, limit: usize) -> Vec<usize> {
         let used = |choice: &Choice| choice.visited.unwrap_or(i64::MIN).max(choice.activity);
         scored.sort_by(|(tier_a, score_a, i), (tier_b, score_b, j)| {
             let (a, b) = (&choices[*i], &choices[*j]);
-            a.exited
-                .cmp(&b.exited)
+            a.muted
+                .cmp(&b.muted)
+                .then(a.exited.cmp(&b.exited))
                 .then(tier_b.cmp(tier_a))
                 .then(used(b).cmp(&used(a)))
                 .then(score_b.total_cmp(score_a))
@@ -112,6 +122,30 @@ pub fn rank(choices: &[Choice], query: &str, limit: usize) -> Vec<usize> {
         });
         scored.into_iter().map(|(_, _, index)| index).collect()
     };
+    order.truncate(limit);
+    order
+}
+
+/// The order of a list with its muted entries after the rest, each keeping
+/// its order: History's two sections, and the conversations a search finds.
+pub fn unmuted_first(muted: &[bool]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..muted.len()).collect();
+    order.sort_by_key(|i| muted[*i]);
+    order
+}
+
+/// Messages a search found, best first, at most `limit`: those in unmuted
+/// chats, then the muted ones', each newest first. `times[i]` is when hit i
+/// was sent, `muted[i]` whether its chat is muted.
+pub fn rank_hits(times: &[i64], muted: &[bool], limit: usize) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..times.len()).collect();
+    let muted = |i: usize| muted.get(i).copied().unwrap_or(false);
+    order.sort_by(|i, j| {
+        muted(*i)
+            .cmp(&muted(*j))
+            .then(times[*j].cmp(&times[*i]))
+            .then(i.cmp(j))
+    });
     order.truncate(limit);
     order
 }
@@ -261,5 +295,42 @@ mod tests {
         assert_eq!(held("print", "expires print"), Some(true));
         assert_eq!(held("pri", "sprint"), Some(false));
         assert_eq!(held("xyz", "sprint"), None);
+    }
+
+    #[test]
+    fn muted_rank_after_the_unmuted_in_every_search() {
+        let mut muted = agent("Deploy web", "infra", 50);
+        muted.muted = true;
+        let mut exited = agent("Web notes", "docs", 1);
+        exited.exited = true;
+        let choices = [
+            muted,
+            agent("Old web", "app", 2),
+            exited,
+            agent("Other", "x", 40),
+        ];
+        // Typed: the unmuted, live before exited, then the muted.
+        assert_eq!(rank(&choices, "web", 60), [1, 2, 0]);
+        // Nothing typed: never visited, the unmuted by activity, then the muted.
+        assert_eq!(rank(&choices, "", 60), [3, 1, 2, 0]);
+        // A muted one visited here keeps its place among the visited.
+        let mut visited = choices;
+        visited[0].visited = Some(5);
+        assert_eq!(rank(&visited, "", 60), [0, 3, 1, 2]);
+    }
+
+    #[test]
+    fn muted_go_last_each_keeping_its_order() {
+        assert_eq!(unmuted_first(&[true, false, true, false]), [1, 3, 0, 2]);
+        assert!(unmuted_first(&[]).is_empty());
+        // Hits: unmuted newest first, then muted newest first, cut at the limit.
+        assert_eq!(
+            rank_hits(&[5, 9, 7, 1], &[false, true, false, false], 10),
+            [2, 0, 3, 1]
+        );
+        assert_eq!(
+            rank_hits(&[5, 9, 7, 1], &[false, true, false, false], 2),
+            [2, 0]
+        );
     }
 }
