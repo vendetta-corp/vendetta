@@ -159,7 +159,8 @@ you.
   start it again. Typing `/exit` in its terminal does not: Vendetta resumes it.
 - **Renaming** happens in the file.
 - **Model and effort** come from the file (`model`, `effort`). A member without them
-  takes its manager's team choices, then `[harnesses.PROVIDER] team`.
+  takes its manager's team choices, then its [workflows'](/using/workflows/) team settings
+  (`[workflows.default.team]`).
 - **An agent that keeps exiting** soon after it starts is marked failed, and you are
   told. It waits for you to start it.
 

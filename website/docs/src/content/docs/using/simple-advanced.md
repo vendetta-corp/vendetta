@@ -33,7 +33,7 @@ The choice belongs to the device: each browser and each phone keeps its own, and
 | New agent | Agent or Manager, the provider, the model, the effort |
 | In a chat | The queue, voice mode, Interrupt, View terminal, Usage & Context (where a running Claude or omp agent switches model or effort), Keep, Team model & effort, the chat's picture, the transcript settings |
 | Search | Message text across chats (Simple finds chats and projects by name) |
-| Settings | The Chats section, Claude Login |
+| Settings | The Chats section, Logins |
 | Voice | Voice mode and Talk to Master (voice notes stay in Simple) |
 
 Two things differ between the apps in Simple: the web client hides **Make Ephemeral** and the iPhone app keeps it, and the web client's header calls a busy chat Running where the iPhone says Working.
