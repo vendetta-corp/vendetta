@@ -47,6 +47,13 @@ the peer's pid and start time from `SO_PEERCRED`, never a request field:
   `resume_agent`, and quit commands of a declared agent, administration, sandboxes, and
   owner-kind [service](#services) calls are the owner's. No setting extends it to
   terminal-less callers; the apps reach it through the app plugin.
+- **Agents in the owner's place**: an agent of this worker's may call an owner-only
+  method that `[owner] agents_may` names and the owner confirmed (`owner_agents_confirm`):
+  `workflow_install`, `workflow_update`, `workflow_remove`, `workflow_set`,
+  `trust_project`, and `approve_project_item`, and no others. Each such call is a line in
+  the worker's log and a [note](#annotations-and-notes) in the agent's chat. Approvals
+  (permission prompts, secret requests and grants, the secrets policy and its confirm,
+  vault settings) and `owner_agents_confirm` itself are never an agent's.
 
 Same-user processes are never a security boundary: an agent can still type into the
 owner's pane or show a window of its own on the owner's screen. These rules keep it from
@@ -719,6 +726,8 @@ project; `params` the owner's values over the workflow's.
 | `workflow_remove {name}` | Its files and its table. Same callers. `{}`. |
 | `workflow_set {name, enabled?, order?, scope?, add?, team?, manager?, params?}` | The owner's settings: `scope` replaces where it applies, `add` sets the owner's text by part (an empty one removes it), `team`, `manager`, and `params` replace the owner's. Same callers. The entry. |
 | `workflow_effective {project, roles}` | What applies in `project` to an agent of `roles`: `{sections: [{workflow, commit, text}], text, digest, settings: {harness?, models, efforts, remind_after?, max_members?, sub_managers?}}`, each setting `{value, from}`. Any client. |
+| `owner_agents {}` | `{configured, confirmed, effective, pending, delegable}`: the owner-only methods `[owner] agents_may` names, those the owner confirmed, those agents may call now (both), those waiting for the owner's confirm, and every name it may hold ([Who may call](#who-may-call)). Any client. |
+| `owner_agents_confirm {agents_may}` | Confirms `[owner] agents_may` as the owner was shown it, refused when the config now names another list: from then agents may call those. The owner, or a plugin relaying them; never an agent. The state, as `owner_agents`. |
 | `agent_instructions {key?}` | A listed agent's: `{key, project, roles, role?, sections, text, digest}`, `roles` from the teams and the Master, with a named `role`'s base added, and `role` the named role it took at its create. An agent asks for its own (no `key`); supervised plugins and the owner for any. `text` is empty when none applies. In a sandbox its host answers, for the sandbox's project and teams, kept 30 s; empty while the host does not answer. |
 
 ## Auto-delete
