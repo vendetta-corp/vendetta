@@ -332,6 +332,8 @@ ElevenLabs calls it. The plugin publishes it with Funnel on port 8443
 (`tailscale funnel --bg --https=8443 --set-path /voice http://127.0.0.1:8749/voice`)
 while the asking plugin runs, and removes it when it stops. Funnel publishes the whole
 port, so it never publishes a path while port 8443 serves anything it didn't add.
+With `coordinator` set and `webhooks` in `public`, it publishes the coordinator's own
+[webhooks](/using/webhooks/#on-a-coordinator) at `/hooks` the same way.
 Funnel needs the `funnel` node attribute; until the tailnet policy has it, the target
 says so, with the snippet to add:
 

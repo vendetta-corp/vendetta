@@ -44,6 +44,10 @@ tailscale funnel --bg --https=8443 http://127.0.0.1:8787
 # https://HOST.TAILNET.ts.net:8443/hooks/NAME, from anywhere; only /hooks/NAME answers
 ```
 
+With a [coordinator](/running/coordinator/), serve the hook there instead, so it works whichever
+worker runs the project ([Webhooks](/using/webhooks/#on-a-coordinator)); its secret then comes
+from `env` or a `command`.
+
 ### Create the reviewer App
 
 The reviewer posts as a GitHub App, so its reviews are its own and its tokens last an hour.

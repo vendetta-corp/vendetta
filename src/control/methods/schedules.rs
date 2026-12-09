@@ -63,19 +63,33 @@ fn preview_schedule(_control: &mut Control, _name: &str, arguments: Value) -> Re
 
 /// A plugin's run of one enabled schedule, such as a webhook's, with what
 /// its trigger sent passed on as untrusted data when the plugin says so.
+/// With a coordinator, a schedule another worker runs is triggered there,
+/// and its outcome comes back; the coordinator's link brings such a run here.
 fn trigger_schedule(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
-    control.require_supervised(name)?;
+    if !control.is_coordinator_link() {
+        control.require_supervised(name)?;
+    }
     let args: TriggerSchedule = serde_json::from_value(arguments)?;
     let trigger = vendetta_scheduler::Trigger {
-        source: args.source,
-        name: args.name,
-        run: args.run,
-        data: args.data,
+        source: args.source.clone(),
+        name: args.name.clone(),
+        run: args.run.clone(),
+        data: args.data.clone(),
     };
     // A workflow's schedule runs in each trusted project that has it.
-    let ids = crate::projects::file::workflow_schedules(&args.id)?.unwrap_or(vec![args.id]);
+    let ids = crate::projects::file::workflow_schedules(&args.id)?.unwrap_or(vec![args.id.clone()]);
     let mut outcomes = Vec::new();
     for id in ids {
+        if let Some(worker) = runs_elsewhere(control, &id)? {
+            let forwarded = TriggerSchedule { id, ..args.clone() };
+            let ran: Outcomes = serde_json::from_value(crate::worker::fleet::schedule_call(
+                &worker,
+                name,
+                serde_json::to_value(forwarded)?,
+            )?)?;
+            outcomes.extend(ran.outcomes);
+            continue;
+        }
         let ran = vendetta_scheduler::trigger(
             &crate::scheduling::Worker,
             control.terminals.socket(),
@@ -86,6 +100,23 @@ fn trigger_schedule(control: &mut Control, name: &str, arguments: Value) -> Resu
         outcomes.extend(ran.outcomes);
     }
     Ok(serde_json::to_value(Outcomes { outcomes })?)
+}
+
+/// The worker that runs schedule `id`, when it is another than this one
+/// and the coordinator did not send the call here.
+fn runs_elsewhere(control: &Control, id: &str) -> Result<Option<String>> {
+    if control.is_coordinator_link() {
+        return Ok(None);
+    }
+    let Some(me) = crate::worker::coordinator::enrolled_id() else {
+        return Ok(None);
+    };
+    Ok(vendetta_scheduler::records()?
+        .into_iter()
+        .find(|record| record.schedule.id == id)
+        .and_then(|record| record.target)
+        .map(|target| target.worker)
+        .filter(|worker| *worker != me))
 }
 
 /// The owner's view: every schedule, including the Master's,
