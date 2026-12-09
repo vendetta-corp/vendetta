@@ -481,6 +481,19 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         joining.keyed(key);
         joining.test_hold();
     }
+    if let (Some((_, digest)), Ok(key)) = (&carried, &started) {
+        crate::workflows::launch::carried(key, digest);
+    }
+    // Its named role, before its first message reads it.
+    let role_error = match (&role, &started) {
+        (Some((name, _)), Ok(key)) => crate::workflows::assigned::set(key, name)
+            .err()
+            .map(|error| format!("{error:#}")),
+        (Some(_), Err(_)) => {
+            Some("The agent's process is unknown, so its role was not saved".into())
+        }
+        (None, _) => None,
+    };
     let mut briefing = None;
     let mut muted = false;
     let mut joined = None;
@@ -551,19 +564,6 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         }
         joined = Some(change.map(|_| ()).map_err(|error| format!("{error:#}")));
     }
-    if let (Some((_, digest)), Ok(key)) = (&carried, &started) {
-        crate::workflows::launch::carried(key, digest);
-    }
-    // Its named role, before its first message reads it.
-    let role_error = match (&role, &started) {
-        (Some((name, _)), Ok(key)) => crate::workflows::assigned::set(key, name)
-            .err()
-            .map(|error| format!("{error:#}")),
-        (Some(_), Err(_)) => {
-            Some("The agent's process is unknown, so its role was not saved".into())
-        }
-        (None, _) => None,
-    };
     drop(joining);
     // Ephemeral from its start, before anything it is sent.
     let ephemeral = args.ephemeral
