@@ -39,6 +39,8 @@ pub trait Service {
     const NAME: &'static str;
     /// The login, in the log: `codex`, `agy`.
     const LOG: &'static str;
+    /// What a connection past the limit gets.
+    const BUSY: &'static str;
     fn plan(&self, method: &str, target: &str, upgrade: bool) -> Plan<'_>;
     /// A token for one request; `None` with no usable login.
     fn token(&self) -> Option<Self::Token>;

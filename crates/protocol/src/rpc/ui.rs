@@ -611,6 +611,12 @@ pub struct ProxyTarget {
     pub inside: PathBuf,
     /// Whether it gets the admin's Claude login.
     pub claude: bool,
+    /// Whether it gets the admin's Codex login beside it (#298, #341).
+    #[serde(default)]
+    pub codex: bool,
+    /// Whether it gets the admin's Antigravity login beside it (#299, #341).
+    #[serde(default)]
+    pub agy: bool,
     pub login: LoginSource,
     /// The skills, MCP servers, and tools shared with it.
     pub shared: SharedNames,

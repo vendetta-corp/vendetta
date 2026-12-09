@@ -99,6 +99,7 @@ pub struct Codex {
 impl Service for Codex {
     type Token = login::Token;
     const NAME: &'static str = "Codex";
+    const BUSY: &'static str = r#"{"error":{"type":"vendetta_proxy","message":"Vendetta's Codex proxy has too many connections"}}"#;
     const LOG: &'static str = "codex";
 
     fn plan(&self, method: &str, target: &str, upgrade: bool) -> Plan<'_> {

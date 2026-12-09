@@ -159,6 +159,11 @@ struct Target {
     inside: PathBuf,
     /// Whether it gets the Claude login.
     claude: bool,
+    /// Whether it gets the Codex and Antigravity logins beside it (#341).
+    #[serde(default)]
+    codex: bool,
+    #[serde(default)]
+    agy: bool,
 }
 
 impl Target {
@@ -190,7 +195,10 @@ struct Live {
 impl Live {
     /// Whether every socket it should have is served.
     fn complete(&self) -> bool {
-        !self.target.claude || (self.claude.is_some() && self.codex.is_some() && self.agy.is_some())
+        !self.target.claude
+            || (self.claude.is_some()
+                && (!self.target.codex || self.codex.is_some())
+                && (!self.target.agy || self.agy.is_some()))
     }
 
     fn refused_ms(&self) -> u64 {
@@ -249,59 +257,30 @@ fn start(target: Target, shared: &Arc<Shared>, last_used: u64) -> Live {
             Ok(listener) => live.claude = Some(listener),
             Err(error) => errors.push(format!("{error:#}")),
         }
-        // The Codex login goes where the Claude login goes (#298).
-        let (upstream, login, stats, id) = (
-            shared.codex_upstream.clone(),
-            shared.codex.clone(),
-            live.stats.clone(),
-            target.id.clone(),
-        );
-        let service = Arc::new(codex::Codex { upstream, login });
-        let handler: Handler = Arc::new(move |stream| {
-            let context = login_proxy::Connection {
-                id: id.clone(),
-                head_idle: forward::HEAD_IDLE,
-                head_deadline: forward::HEAD_DEADLINE,
-                stats: stats.clone(),
-            };
-            if let Err(error) = login_proxy::serve(stream, &context, service.as_ref()) {
-                quiet_error(&context.id, &error);
-            }
+        // Codex's and agy's logins go where Claude's goes (#298, #299), only
+        // to the targets that get them: never a person's without a share (#341).
+        let codex = Arc::new(codex::Codex {
+            upstream: shared.codex_upstream.clone(),
+            login: shared.codex.clone(),
         });
-        let busy = r#"{"error":{"type":"vendetta_proxy","message":"Vendetta's Codex proxy has too many connections"}}"#;
-        match listen(
-            &target.spot(),
-            CODEX_SOCKET,
-            &shared.slots,
-            Some(busy),
-            handler,
-        ) {
-            Ok(listener) => live.codex = Some(listener),
-            Err(error) => errors.push(format!("{error:#}")),
-        }
-        // And the Antigravity login (#299).
-        let (service, stats, id) = (shared.agy.clone(), live.stats.clone(), target.id.clone());
-        let handler: Handler = Arc::new(move |stream| {
-            let context = login_proxy::Connection {
-                id: id.clone(),
-                head_idle: forward::HEAD_IDLE,
-                head_deadline: forward::HEAD_DEADLINE,
-                stats: stats.clone(),
-            };
-            if let Err(error) = login_proxy::serve(stream, &context, service.as_ref()) {
-                quiet_error(&context.id, &error);
+        let served = [
+            target
+                .codex
+                .then(|| serve_login(&target, shared, CODEX_SOCKET, codex, &live.stats)),
+            target
+                .agy
+                .then(|| serve_login(&target, shared, AGY_SOCKET, shared.agy.clone(), &live.stats)),
+        ];
+        let [codex, agy] = served;
+        for (socket, served, slot) in [
+            (CODEX_SOCKET, codex, &mut live.codex),
+            (AGY_SOCKET, agy, &mut live.agy),
+        ] {
+            match served {
+                None => remove_stale(&target.dir, socket),
+                Some(Ok(listener)) => *slot = Some(listener),
+                Some(Err(error)) => errors.push(format!("{error:#}")),
             }
-        });
-        let busy = r#"{"error":{"type":"vendetta_proxy","message":"Vendetta's Antigravity proxy has too many connections"}}"#;
-        match listen(
-            &target.spot(),
-            AGY_SOCKET,
-            &shared.slots,
-            Some(busy),
-            handler,
-        ) {
-            Ok(listener) => live.agy = Some(listener),
-            Err(error) => errors.push(format!("{error:#}")),
         }
     } else {
         remove_stale(&target.dir, SOCKET);
@@ -318,6 +297,37 @@ fn start(target: Target, shared: &Arc<Shared>, last_used: u64) -> Live {
         live.error = Some(text);
     }
     live
+}
+
+/// A login served beside Claude's on `socket` of `target`, by `service`.
+fn serve_login<S: login_proxy::Service + Send + Sync + 'static>(
+    target: &Target,
+    shared: &Arc<Shared>,
+    socket: &'static str,
+    service: Arc<S>,
+    stats: &Arc<forward::Stats>,
+) -> Result<Listener> {
+    let (stats, id) = (stats.clone(), target.id.clone());
+    {
+        let handler: Handler = Arc::new(move |stream| {
+            let context = login_proxy::Connection {
+                id: id.clone(),
+                head_idle: forward::HEAD_IDLE,
+                head_deadline: forward::HEAD_DEADLINE,
+                stats: stats.clone(),
+            };
+            if let Err(error) = login_proxy::serve(stream, &context, service.as_ref()) {
+                quiet_error(&context.id, &error);
+            }
+        });
+        listen(
+            &target.spot(),
+            socket,
+            &shared.slots,
+            Some(S::BUSY),
+            handler,
+        )
+    }
 }
 
 /// Stops a target's socket.
@@ -350,8 +360,27 @@ fn report(
 ) -> Value {
     let now = token::now_ms();
     let (token, refresh, refreshed) = login.status();
-    let (codex_token, codex_refresh, codex_refreshed) = codex.status();
-    let (agy_token, agy_refresh, agy_refreshed) = agy.status();
+    // Codex's and agy's logins are read only while a target gets them.
+    let beside = |gets: fn(&Target) -> bool| targets.values().any(|live| gets(&live.target));
+    let codex = beside(|target| target.codex).then(|| {
+        let (token, refresh, refreshed) = codex.status();
+        json!({
+            "present": token.is_some(),
+            "expires_ms": token.as_ref().and_then(|token| token.expires_ms),
+            "refreshed_ms": refreshed,
+            "refresh": refresh.map(token::Refresh::name),
+            "plan": token.as_ref().map(|token| token.plan.clone()).filter(|plan| !plan.is_empty()),
+        })
+    });
+    let agy = beside(|target| target.agy).then(|| {
+        let (token, refresh, refreshed) = agy.status();
+        json!({
+            "present": token.is_some(),
+            "expires_ms": token.as_ref().and_then(|token| token.expires_ms),
+            "refreshed_ms": refreshed,
+            "refresh": refresh.map(token::Refresh::name),
+        })
+    });
     json!({
         "source": {
             "present": token.is_some(),
@@ -364,21 +393,9 @@ fn report(
                 token::Synced::Holder => "holder",
                 token::Synced::Follower(_) => "follower",
             },
-            // The Codex login (#298), served beside it: never a token.
-            "codex": {
-                "present": codex_token.is_some(),
-                "expires_ms": codex_token.as_ref().and_then(|token| token.expires_ms),
-                "refreshed_ms": codex_refreshed,
-                "refresh": codex_refresh.map(token::Refresh::name),
-                "plan": codex_token.as_ref().map(|token| token.plan.clone()).filter(|plan| !plan.is_empty()),
-            },
-            // The Antigravity login (#299), the same way.
-            "agy": {
-                "present": agy_token.is_some(),
-                "expires_ms": agy_token.as_ref().and_then(|token| token.expires_ms),
-                "refreshed_ms": agy_refreshed,
-                "refresh": agy_refresh.map(token::Refresh::name),
-            },
+            // The Codex and Antigravity logins (#298, #299), served beside it: never a token.
+            "codex": codex,
+            "agy": agy,
         },
         "targets": targets.values().map(|live| {
             let used = live.stats.last_used_ms.load(Ordering::Relaxed);
@@ -652,8 +669,8 @@ fn run() -> Result<()> {
                 .any(|live| live.stats.last_used_ms.load(Ordering::Relaxed) + IN_USE > now)
             {
                 login.refresh_ahead();
-                codex_login.refresh_ahead();
-                agy_login.refresh_ahead();
+                codex_login.refresh_ahead(IN_USE);
+                agy_login.refresh_ahead(IN_USE);
             }
         }
         if report_at.elapsed() >= report_every {
@@ -759,6 +776,8 @@ mod tests {
             dir: directory.path().join("sandboxes/m/claude"),
             inside: "/run/vendetta-claude".into(),
             claude: true,
+            codex: false,
+            agy: false,
         };
         let first = bind(&target.spot(), SOCKET).unwrap();
         drop(first);
@@ -821,6 +840,8 @@ mod tests {
             dir: directory.path().join("m"),
             inside: "/run/vendetta-claude".into(),
             claude: true,
+            codex: true,
+            agy: true,
         };
         let live = start(target.clone(), &shared, 0);
         assert!(live.error.is_none() && live.complete(), "{:?}", live.error);
@@ -834,6 +855,17 @@ mod tests {
         assert_eq!(mode, 0o600);
         // No git of any kind: that is the git proxy's.
         assert!(!target.dir.join("git.sock").exists() && !target.dir.join("gitconfig").exists());
+        stop(live);
+        // Claude's login alone, as a person shared Claude gets it (#341).
+        let claude_only = Target {
+            codex: false,
+            agy: false,
+            ..target.clone()
+        };
+        let live = start(claude_only, &shared, 0);
+        assert!(live.complete() && live.codex.is_none() && live.agy.is_none());
+        assert!(target.dir.join(SOCKET).exists());
+        assert!(!target.dir.join(CODEX_SOCKET).exists() && !target.dir.join(AGY_SOCKET).exists());
         stop(live);
         // A person with their own Claude and something shared: no socket.
         let shared_only = Target {

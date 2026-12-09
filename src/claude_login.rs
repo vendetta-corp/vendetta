@@ -140,7 +140,7 @@ pub fn page(status: &Value, names: &BTreeMap<String, String>) -> Value {
         logins.push("own".into());
         // Codex's and agy's logins go wherever Claude's goes (#298, #299).
         for (key, name, again) in BESIDE {
-            if own.get(key).is_some() {
+            if !own[key].is_null() {
                 nodes.insert(
                     format!("own_{key}"),
                     login_row(
