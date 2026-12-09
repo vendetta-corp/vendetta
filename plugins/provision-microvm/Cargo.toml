@@ -8,6 +8,8 @@ license = "AGPL-3.0-only"
 [[bin]]
 name = "vendetta-provision-microvm"
 path = "src/main.rs"
+# Its tests are in the library.
+test = false
 
 [dependencies]
 anyhow.workspace = true

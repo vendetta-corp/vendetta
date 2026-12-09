@@ -12,6 +12,8 @@ path = "src/lib.rs"
 [[bin]]
 name = "vendetta-discord"
 path = "src/main.rs"
+# Its tests are in the library.
+test = false
 
 [dependencies]
 anyhow.workspace = true
