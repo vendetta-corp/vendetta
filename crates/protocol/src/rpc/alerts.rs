@@ -165,7 +165,7 @@ pub struct LiveActivity {
     pub conversation_key: Option<String>,
     /// What set it last; an agent's conversation is `conversation_key`.
     pub origin: Origin,
-    pub content: vendetta_kit::live::Content,
+    pub content: vendetta_app_wire::live::Content,
     pub started_ms: i64,
     pub updated_ms: i64,
     pub state: LiveState,
@@ -186,9 +186,9 @@ pub struct LiveActivity {
 #[serde(deny_unknown_fields)]
 pub struct LiveSet {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub content: Option<vendetta_kit::live::Content>,
+    pub content: Option<vendetta_app_wire::live::Content>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub update: Option<vendetta_kit::live::Update>,
+    pub update: Option<vendetta_app_wire::live::Update>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
 }

@@ -10,7 +10,6 @@ anyhow.workspace = true
 libc.workspace = true
 vendetta-credentials = { path = "../credentials" }
 vendetta-app-wire = { path = "../app-wire" }
-vendetta-kit = { path = "../kit", features = ["schema"] }
 vendetta-schedule = { path = "../schedule" }
 serde.workspace = true
 serde_json.workspace = true

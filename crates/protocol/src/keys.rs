@@ -73,7 +73,7 @@ pub fn conversation_identity(key: &str) -> Option<(&str, &str)> {
 
 /// A typed project name folded to a sandbox name, as clients preview it;
 /// the shared kit holds the rules (`fixtures/sandbox-names.json`).
-pub use vendetta_kit::names::{sandbox_name, valid_person_name, valid_sandbox_name};
+pub use vendetta_app_wire::names::{sandbox_name, valid_person_name, valid_sandbox_name};
 
 /// A key naming one of a sandbox's own process or conversation keys, which
 /// the host wraps around every key that sandbox reports. `None` for an

@@ -4667,7 +4667,6 @@ dependencies = [
  "toml 0.9.12+spec-1.1.0",
  "vendetta-app-wire",
  "vendetta-credentials",
- "vendetta-kit",
  "vendetta-schedule",
 ]
 
