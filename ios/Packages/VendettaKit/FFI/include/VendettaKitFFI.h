@@ -452,6 +452,27 @@ int8_t uniffi_vendetta_kit_fn_method_kitendpoints_worker_unreachable(void*_Nonnu
 void uniffi_vendetta_kit_fn_method_kitendpoints_workers(void*_Nonnull ptr, RustBuffer workers, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_CLONE_KITINFLATER
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_CLONE_KITINFLATER
+void*_Nonnull uniffi_vendetta_kit_fn_clone_kitinflater(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FREE_KITINFLATER
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FREE_KITINFLATER
+void uniffi_vendetta_kit_fn_free_kitinflater(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_CONSTRUCTOR_KITINFLATER_NEW
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_CONSTRUCTOR_KITINFLATER_NEW
+void*_Nonnull uniffi_vendetta_kit_fn_constructor_kitinflater_new(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITINFLATER_FRAME
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_METHOD_KITINFLATER_FRAME
+RustBuffer uniffi_vendetta_kit_fn_method_kitinflater_frame(void*_Nonnull ptr, RustBuffer bytes, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_AGENT_NEEDS_ATTENTION
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_AGENT_NEEDS_ATTENTION
 int8_t uniffi_vendetta_kit_fn_func_agent_needs_attention(RustBuffer state, RustCallStatus *_Nonnull out_status
@@ -2802,6 +2823,12 @@ uint16_t uniffi_vendetta_kit_checksum_method_kitendpoints_workers(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITINFLATER_FRAME
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_METHOD_KITINFLATER_FRAME
+uint16_t uniffi_vendetta_kit_checksum_method_kitinflater_frame(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_CONSTRUCTOR_CHATENGINE_NEW
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_CONSTRUCTOR_CHATENGINE_NEW
 uint16_t uniffi_vendetta_kit_checksum_constructor_chatengine_new(void
@@ -2811,6 +2838,12 @@ uint16_t uniffi_vendetta_kit_checksum_constructor_chatengine_new(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_CONSTRUCTOR_KITENDPOINTS_NEW
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_CONSTRUCTOR_KITENDPOINTS_NEW
 uint16_t uniffi_vendetta_kit_checksum_constructor_kitendpoints_new(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_CONSTRUCTOR_KITINFLATER_NEW
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_CONSTRUCTOR_KITINFLATER_NEW
+uint16_t uniffi_vendetta_kit_checksum_constructor_kitinflater_new(void
     
 );
 #endif

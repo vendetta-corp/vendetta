@@ -36,9 +36,10 @@ extension AppModel {
     /// Live and exited conversations, as Vendetta's activity history lists them.
     @discardableResult
     func refreshHistory(timeout: Double = 45) async -> Bool {
-        switch await request("agents", "history", timeout: timeout) {
+        switch await request("agents", "history", ["etag": .string(historyEtag ?? "")], timeout: timeout) {
         case .done(let value):
-            history = HistoryEntry.list(value)
+            if value["unchanged"].bool != true || historyEtag == nil { history = HistoryEntry.list(value["value"]) }
+            historyEtag = value["etag"].string
             historyError = nil
             return true
         case .failed(let message), .uncertain(let message):
@@ -203,9 +204,10 @@ extension AppModel {
     /// The projects a new agent can start in, and what it can run with.
     func refreshProjects() async {
         async let options: Void = refreshLaunchOptions()
-        switch await request("agents", "projects") {
+        switch await request("agents", "projects", ["etag": .string(projectsEtag ?? "")]) {
         case .done(let value):
-            projects = ProjectSession.list(value)
+            if value["unchanged"].bool != true || projectsEtag == nil { projects = ProjectSession.list(value["value"]) }
+            projectsEtag = value["etag"].string
             projectsLoaded = true
             projectsError = nil
         case .failed(let message), .uncertain(let message):

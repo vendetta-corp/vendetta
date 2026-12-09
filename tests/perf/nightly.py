@@ -52,6 +52,8 @@ DEFAULTS = [
     ('kit.', 1.0, 0.05),
     ('cpu.', 0.6, 0.6),
     ('mem.', 0.3, 4.0),
+    # Bytes to one app: how many frames a window holds varies with timing.
+    ('wire.', 0.5, 4096),
 ]
 
 
@@ -87,6 +89,18 @@ def parse_bench(text):
             worker = re.search(r'\bvendetta=([\d.]+)%', match.group(3))
             if worker:
                 metrics[f'cpu.{phase}.worker'] = float(worker.group(1))
+            app = re.search(r'\bvendetta-app=([\d.]+)%', match.group(3))
+            if app:
+                metrics[f'cpu.{phase}.app'] = float(app.group(1))
+            continue
+        match = re.match(r'app wire total: stream (\d+) B .*?; per-frame deflate and whole reads (\d+) B', line)
+        if match:
+            metrics['wire.running.stream'] = float(match.group(1))
+            metrics['wire.running.per_frame'] = float(match.group(2))
+            continue
+        match = re.match(r'app pair\+snapshot .*on the wire (\d+) B', line)
+        if match:
+            metrics['wire.snapshot'] = float(match.group(1))
             continue
         match = re.match(r'thread CPU (idle|\d+ running)[^:]*:(.*)', line)
         if match:
@@ -142,6 +156,25 @@ def run_kit():
         sys.stderr.write(done.stdout[-4000:] + done.stderr[-4000:])
         raise SystemExit(f'the kit benchmarks failed ({done.returncode})')
     return parse_kit(done.stdout)
+
+
+def run_stream():
+    """The app link's deflate stream against a deflate per frame, over three busy
+    minutes: the server's and a phone's CPU (crates/kit/src/stream.rs)."""
+    done = subprocess.run(['cargo', 'test', '--locked', '-p', 'vendetta-kit', '--release', '--lib',
+                           'stream::tests::cost', '--', '--ignored', '--nocapture'],
+                          cwd=REPO, capture_output=True, text=True, timeout=3600)
+    sys.stdout.write('\n'.join(line for line in done.stdout.splitlines()
+                               if line.startswith(('benchmark', 'stream:'))) + '\n')
+    if done.returncode:
+        sys.stderr.write(done.stdout[-4000:] + done.stderr[-4000:])
+        raise SystemExit(f'the stream benchmark failed ({done.returncode})')
+    metrics = parse_kit(done.stdout)
+    sizes = re.search(r'per-frame deflate (\d+) B, stream (\d+) B', done.stdout)
+    if sizes:
+        metrics['wire.kit.per_frame'] = float(sizes.group(1))
+        metrics['wire.kit.stream'] = float(sizes.group(2))
+    return metrics
 
 
 def medians(runs):
@@ -257,7 +290,8 @@ app history   median   16.3 ms  min   13.8  61736 bytes  agents_result
 CPU idle, one app connected: 3.6% of a core  vendetta=2.59%  vendetta-termin=0.55%
 PSS anon MB idle, one app connected: vendetta=22.1  vendetta-app=12.3
 thread CPU idle, one app connected: vendetta/control-events=2.11%  vendetta/project-files=0.20%
-CPU 5 running: 12.6% of a core  vendetta=8.51%
+CPU 5 running: 12.6% of a core  vendetta=8.51%  vendetta-app=0.40%
+app wire total: stream 21450 B in 310 frames; per-frame deflate and whole reads 98012 B in 312 frames
 thread CPU 5 running: vendetta/control-connect=3.97%
 counts idle per minute: all=1200  proc_stat=900  proc_other=10  stat=120  history_stat=0  getdents=6
 counts per call overview: all=40  proc_stat=0  proc_other=0  stat=30  history_stat=24  getdents=1
@@ -267,7 +301,8 @@ counts per call overview: all=40  proc_stat=0  proc_other=0  stat=30  history_st
             'time.app_history': 16.3, 'cpu.idle.tree': 3.6, 'cpu.idle.worker': 2.59, 'mem.idle.worker_heap': 22.1,
             'cpu.idle.control_events': 2.11, 'cpu.running.tree': 12.6, 'cpu.running.worker': 8.51,
             'cpu.running.control_events': 0.0, 'count.idle_per_minute.proc_stat': 900.0,
-            'count.overview.history_stat': 24.0}
+            'count.overview.history_stat': 24.0, 'cpu.running.app': 0.4,
+            'wire.running.stream': 21450.0, 'wire.running.per_frame': 98012.0}
     for name, value in want.items():
         assert got.get(name) == value, (name, got.get(name), value)
     assert parse_kit('benchmark Listing.tree() x3: 0.002 ms\nbenchmark snapshot: 412 KiB\n') == \
@@ -308,6 +343,8 @@ def main():
             kit = [run_kit() for _ in range(args.runs)]
             for run, extra in zip(runs, kit):
                 run.update(extra)
+        for run in runs:
+            run.update(run_stream())
         results = medians(runs)
     if args.out:
         args.out.write_text(json.dumps(results, indent=2, sort_keys=True) + '\n')

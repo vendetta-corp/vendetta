@@ -371,6 +371,8 @@ export class AppStore {
   schedulesError?: string;
   schedulesLoading = false;
   projects?: ProjectSession[];
+  /** The etag of the `projects` read held, which the next read names. */
+  projectsEtag?: string;
   projectsError?: string;
   projectsLoading = false;
   /** The server's harnesses, as its snapshot, welcome, or latest `harnesses` event says. */
@@ -379,6 +381,8 @@ export class AppStore {
   launchOptions?: LaunchOptions;
   launchOptionsPending: Promise<void> | undefined;
   history?: HistoryEntry[];
+  /** The etag of the `history` read held, which the next read names. */
+  historyEtag?: string;
   historyError?: string;
   historyLoading = false;
   /** Every project colour the server keeps, as `project_colors` last said. */

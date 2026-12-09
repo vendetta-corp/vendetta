@@ -5,7 +5,9 @@ use super::*;
 fn agent_history_projects_create_and_resume_reach_their_tools() {
     let directory = tempfile::tempdir().unwrap();
     let socket_path = directory.path().join("control.sock");
-    let calls = fake_control(socket_path.clone(), |method, _| match method {
+    let calls = fake_control(socket_path.clone(), |method, args| match method {
+        // The etag is the app's, never the worker's.
+        "list_history" if args.get("etag").is_some() => Some(Err("etag forwarded".into())),
         "list_history" => Some(Ok(json!({"entries":[
             {"id":"history-1","exited":true,"title":"Personal coach","conversation_key":"conv-coach"}
         ]}))),
@@ -32,6 +34,20 @@ fn agent_history_projects_create_and_resume_reach_their_tools() {
     );
     let history = next_of(&mut socket, "agents_result");
     assert_eq!(history["value"]["entries"][0]["topic"], thread);
+    // A client that keeps the answer names its etag: the same answer again is a word.
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"e","action":"history","args":{"etag":""}}),
+    );
+    let tagged = next_of(&mut socket, "agents_result")["value"].clone();
+    assert_eq!(tagged["value"], history["value"], "{tagged}");
+    let etag = tagged["etag"].as_str().unwrap().to_owned();
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"f","action":"history","args":{"etag":etag}}),
+    );
+    let again = next_of(&mut socket, "agents_result")["value"].clone();
+    assert_eq!(again, json!({"etag":etag,"unchanged":true}));
     for (request, action, args) in [
         ("p", "projects", json!(null)),
         ("r", "resume", json!({"id":"history-1"})),
@@ -75,6 +91,8 @@ fn agent_history_projects_create_and_resume_reach_their_tools() {
         methods,
         [
             "list_history",
+            "list_history",
+            "list_history",
             "list_projects",
             "resume_agent",
             "rename_agent",
@@ -82,10 +100,10 @@ fn agent_history_projects_create_and_resume_reach_their_tools() {
         ]
     );
     assert_eq!(
-        calls[3].1,
+        calls[5].1,
         json!({"conversation_key":"conv-coach","name":"Coach"})
     );
-    assert_eq!(calls[4].1, json!({"conversation_key":"conv-coach"}));
+    assert_eq!(calls[6].1, json!({"conversation_key":"conv-coach"}));
 }
 
 #[test]

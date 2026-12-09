@@ -1,5 +1,6 @@
 // Keeps one authenticated WebSocket alive with reconnect and resume.
 import type { Endpoints, WorkerAddress } from "../kit/connect";
+import { Inflater } from "../kit/rust";
 import { Backoff } from "../kit/support";
 
 export type Credentials = { kind: "token"; token: string } | { kind: "pairing"; code: string; deviceName: string };
@@ -373,7 +374,7 @@ export class Session {
       } else {
         const point = this.fresh ? { epoch: "", seq: 0 } : this.options.resume();
         this.fresh = false;
-        first = { type: "hello", token: this.credentials.token, epoch: point.epoch, cursor: String(point.seq) };
+        first = { type: "hello", token: this.credentials.token, epoch: point.epoch, cursor: String(point.seq), deflate: "stream" };
         let known: string[] = [];
         try {
           known = this.options.known?.() ?? [];
@@ -395,21 +396,45 @@ export class Session {
         if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "ping" }));
       }, interval);
     };
+    // Once the first frame agrees, every binary frame continues one deflate stream
+    // (`features.deflate_stream`); before that, each is deflated on its own.
+    let inflater: Inflater | undefined;
+    let closed = false;
+    const decode = async (data: unknown): Promise<string> => {
+      if (typeof data === "string") return data;
+      // A frame queued past the link's end is dropped, as receive drops what is not JSON.
+      if (closed) return "";
+      if (!inflater) return inflate(data as ArrayBuffer);
+      return inflater.frame(new Uint8Array(data as ArrayBuffer));
+    };
+    /** The stream cannot go on past a frame it could not read: the link starts over. */
+    const broken = (error: unknown) => {
+      console.error("Vendetta: the link's deflate stream broke", error);
+      if (this.socket === socket) socket.close();
+    };
     // A deflated frame is inflated first; later frames wait for it, in order.
     let inflating: Promise<void> | undefined;
     socket.onmessage = (event) => {
       this.lastFrame = Date.now();
       const data: unknown = event.data;
-      if (typeof data === "string" && !inflating) return receive(data);
-      const step = (inflating ?? Promise.resolve()).then(async () =>
-        receive(typeof data === "string" ? data : await inflate(data as ArrayBuffer)),
-      );
+      if (!inflating && (typeof data === "string" || inflater)) {
+        let text: string;
+        try {
+          text = typeof data === "string" ? data : inflater!.frame(new Uint8Array(data as ArrayBuffer));
+        } catch (error) {
+          return broken(error);
+        }
+        return receive(text);
+      }
+      const step = (inflating ?? Promise.resolve()).then(async () => receive(await decode(data)));
       inflating = step;
       // A frame that cannot be inflated is said and skipped; the link stays, as closing it
       // only to be sent the same frame again would loop. Before the welcome, the link is of
       // no use without it: it is tried again now, not once the connect timeout ends it.
+      // A stream's frame cannot be skipped.
       step.catch((error) => {
-        if (this.socket === socket && !this.authenticated) {
+        if (inflater) broken(error);
+        else if (this.socket === socket && !this.authenticated) {
           console.error("Vendetta: the server's first frame could not be read", error);
           socket.close();
         } else this.frameError(error);
@@ -448,6 +473,7 @@ export class Session {
         this.options.onWorkers?.(Array.isArray(frame.workers) ? (frame.workers as WorkerAddress[]) : []);
       }
       if (!this.authenticated && (type === "snapshot" || type === "welcome")) {
+        if ((frame.features as { deflate_stream?: boolean } | undefined)?.deflate_stream) inflater = new Inflater();
         this.authenticated = true;
         clearTimeout(this.connectTimer);
         this.connections++;
@@ -461,6 +487,10 @@ export class Session {
       }
     };
     socket.onclose = () => {
+      // Frames still queued read none: the stream's memory goes with the link.
+      closed = true;
+      inflater?.free();
+      inflater = undefined;
       // Only a connection's own end counts against its endpoint: one this session replaced does not.
       const own = this.socket === socket && !this.replaced.has(socket);
       clearInterval(this.pinger);

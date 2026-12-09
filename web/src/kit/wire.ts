@@ -1595,6 +1595,12 @@ export interface Features {
 	 * show a banner asking the owner to restart it. The admin's devices only.
 	 */
 	worker_outdated?: boolean;
+	/**
+	 * The hello asked for `deflate: "stream"` and gets it: every frame after
+	 * this one is binary, continuing one raw deflate stream (RFC 1951), each
+	 * ending at a sync flush with its last four bytes (`00 00 ff ff`) left off.
+	 */
+	deflate_stream?: boolean;
 }
 
 /** `voice_start`: opens a voice call; one at a time per owner. */

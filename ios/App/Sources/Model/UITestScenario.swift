@@ -372,6 +372,16 @@ final class MockUploads {
 }
 
 final class MockSocket: SocketConnection, @unchecked Sendable {
+    /// A read's answer as the server tags it when the request names an `etag`:
+    /// `{etag, value}`, or `{etag, unchanged: true}` when it is the one held.
+    static func tagged(_ args: JSON, _ value: JSON) -> JSON {
+        guard let held = args["etag"].string else { return value }
+        var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+        for byte in value.serialized().utf8 { hash = (hash ^ UInt64(byte)) &* 0x100_0000_01b3 }
+        let etag = String(hash, radix: 16)
+        return etag == held ? ["etag": .string(etag), "unchanged": true] : ["etag": .string(etag), "value": value]
+    }
+
     /// Each streamed turn's message as it now is, by ID, for `get_message`.
     nonisolated(unsafe) static var copies: [String: JSON] = [:]
     /// The `get_message` requests the app sent, in order.
@@ -1195,7 +1205,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             switch frame["action"].string {
             case "history":
                 Self.historyReads += 1
-                value = ["entries": .array(Self.history(now: now))]
+                value = Self.tagged(frame["args"], ["entries": .array(Self.history(now: now))])
             case "delete":
                 // As the server: by chat or by conversation key, refused as the worker refuses.
                 let entries = Self.history(now: now)
@@ -1258,7 +1268,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 let fresh = ProcessInfo.processInfo.arguments.contains("-UITestNoProjects")
                     || ProcessInfo.processInfo.environment["MUX_NO_PROJECTS"] != nil
                 let all = Self.projectChoices["projects"].array ?? []
-                value = ["projects": .array(fresh ? Array(all.prefix(1)) : all)]
+                value = Self.tagged(frame["args"], ["projects": .array(fresh ? Array(all.prefix(1)) : all)])
             case "project_set":
                 let set = projectSet(frame["args"])
                 guard set.ok else {

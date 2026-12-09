@@ -83,6 +83,22 @@ class Client(BaseClient):
         self.wire = collections.Counter()
         self.json = collections.Counter()
         self.count = collections.Counter()
+        # Set once a hello asked for the deflate stream and the first frame agreed.
+        self.inflater = None
+        self.streams = False
+        # Called with each frame received, a batch's events one by one.
+        self.on_frame = None
+
+    def receive(self):
+        frame = super().receive()
+        if self.on_frame:
+            self.on_frame(frame)
+        return frame
+
+    def hello(self, token, stream):
+        """Opens the session, with the deflate stream when `stream`."""
+        self.streams = stream
+        self.send({'type': 'hello', 'token': token, **({'deflate': 'stream'} if stream else {})})
 
     def frame(self):
         while True:
@@ -95,8 +111,16 @@ class Client(BaseClient):
                 size = struct.unpack('!Q', self.read_exact(8))[0]
             payload = self.read_exact(size)
             if opcode in (0x1, 0x2):
-                text = payload if opcode == 0x1 else zlib.decompress(payload, -15)
+                if opcode == 0x1:
+                    text = payload
+                elif self.inflater:
+                    text = self.inflater.decompress(payload + b'\0\0\xff\xff')
+                else:
+                    text = zlib.decompress(payload, -15)
                 frame = json.loads(text)
+                if self.streams and not self.inflater and frame.get('type') in ('welcome', 'snapshot'):
+                    assert frame.get('features', {}).get('deflate_stream'), 'the stream was refused'
+                    self.inflater = zlib.decompressobj(-15)
                 kinds = [event.get('type') for event in frame['events']] if frame.get('type') == 'events' else [frame.get('type')]
                 kind = frame.get('type') if len(kinds) != 1 else kinds[0]
                 self.wire[kind] += size
@@ -935,10 +959,41 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop, 
     running = threading.Thread(target=run, daemon=True)
     running.start()
     # A connected app, timing a finished reply from an idle agent while others run.
+    # The app as both apps connect, beside one reading frames as before, each
+    # reading history after every state change as the web client does: what
+    # each costs on the wire.
     live = Client(port)
-    live.send({'type': 'hello', 'token': token})
+    live.hello(token, stream=True)
     live.until(lambda f: f['type'] in ('welcome', 'snapshot'), 'live app', timeout=60)
     live.sock.settimeout(30)
+    plain = Client(port)
+    plain.hello(token, stream=False)
+    plain.until(lambda f: f['type'] in ('welcome', 'snapshot'), 'plain app', timeout=60)
+    plain.sock.settimeout(1)
+    etag = ['']
+
+    def moved(held, frame):
+        """Whether `frame` changes a chat's state, as the web client reads history again on."""
+        topic = frame.get('topic') if frame.get('type') == 'topic' else None
+        if not isinstance(topic, dict):
+            return False
+        was = held.get(topic.get('id'))
+        held[topic.get('id')] = topic.get('state')
+        return was is not None and was != topic.get('state')
+    held_live, held_plain = {}, {}
+
+    def read_history(client, tagged):
+        client.send({'type': 'agents', 'request': f'h{time.monotonic_ns()}', 'action': 'history',
+                     **({'args': {'etag': etag[0]}} if tagged else {})})
+
+    def shadow():
+        while not windowed.is_set():
+            try:
+                frame = plain.receive()
+            except (OSError, AssertionError):
+                continue
+            if moved(held_plain, frame):
+                read_history(plain, False)
     latencies = []
 
     states = []
@@ -989,12 +1044,23 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop, 
                 live.until(lambda f: False, 'more frames', timeout=1)
             except AssertionError:
                 pass
+
+    def seen(frame):
+        """Reads history again after a state change, naming the answer held."""
+        if moved(held_live, frame):
+            read_history(live, True)
+        elif frame.get('type') == 'agents_result' and frame.get('action') == 'history':
+            etag[0] = (frame.get('value') or {}).get('etag', '')
+    live.on_frame = seen
     windowed = threading.Event()
     timer = threading.Thread(target=replies, daemon=True)
     timer.start()
+    shadowing = threading.Thread(target=shadow, daemon=True)
+    shadowing.start()
     window(f'{args.running} running', perf=args.perf)
     windowed.set()
     timer.join()
+    shadowing.join()
     print('reply to app under load (ms):', ' '.join(f'{v:.0f}' for v in latencies))
     if states:
         print('state change to app under load (ms):', ' '.join(f'{v:.0f}' for v in states),
@@ -1005,7 +1071,10 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop, 
         pass
     for kind in sorted(live.count, key=lambda k: -live.wire[k]):
         print(f'app frames {kind:12s} {live.count[kind]:5d}  wire {live.wire[kind]:9d} B  json {live.json[kind]:9d} B')
+    print(f'app wire total: stream {sum(live.wire.values())} B in {sum(live.count.values())} frames; '
+          f'per-frame deflate and whole reads {sum(plain.wire.values())} B in {sum(plain.count.values())} frames')
     live.close()
+    plain.close()
     if args.blobs:
         blob_phase(env, token, port, snapshot, agents[args.running], state, worker)
     stop.set()
