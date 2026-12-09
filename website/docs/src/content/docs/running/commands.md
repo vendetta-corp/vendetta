@@ -696,7 +696,7 @@ Options:
       --name <NAME>
           The session's name from the start, for a harness that takes one at launch
       --model <MODEL>
-          The provider's model, such as opus or gpt-5.5 (default: the provider's, or for a manager's agent, [harnesses.PROVIDER] team's)
+          The provider's model, such as opus or gpt-5.5 (default: the provider's, or for a manager's agent, its workflows' team setting)
       --effort <EFFORT>
           The provider's effort, such as high; `vendetta agent options` lists each provider's (default: as --model)
       --profile <PROFILE>
@@ -710,7 +710,7 @@ Options:
       --task <TASK>
           The owner's request for the new manager; "-" reads stdin
       --team-model <TEAM_MODEL>
-          The model the new manager's agents of its --provider run with (default: [harnesses.PROVIDER] team's); `team-defaults` changes it
+          The model the new manager's agents of its --provider run with (default: its workflows' team setting); `team-defaults` changes it
       --team-effort <TEAM_EFFORT>
           The effort the new manager's agents run with, as --team-model
       --person <PERSON>
@@ -721,6 +721,8 @@ Options:
           The first message, or with --manager the task, read from this file: a brief written ahead, kept out of the shell's argv
       --ephemeral
           Delete the conversation once it has been idle for [auto_delete] ephemeral_after (default 30m), stopping it first
+      --role <ROLE>
+          A named role a workflow applying in the project declares, such as reviewer: the agent reads its text and starts on its harness, model, and effort unless given here
   -h, --help
           Print help (see a summary with '-h')
 ```
@@ -731,7 +733,7 @@ Prints the `create_agent` answer as JSON.
 
 ### `vendetta agent team-defaults`
 
-The model and effort a manager's agents of one provider run with when its create names none. Without --manager, the calling agent's team; an agent changes only its own, when the owner asks. Without --model or --effort, shows them; "default" leaves that part to [harnesses.PROVIDER] team
+The model and effort a manager's agents of one provider run with when its create names none. Without --manager, the calling agent's team; an agent changes only its own, when the owner asks. Without --model or --effort, shows them; "default" leaves that part to the workflows' team setting
 
 ```text
 vendetta agent team-defaults [OPTIONS]
@@ -1299,7 +1301,7 @@ Options:
 
 ```text
 Prints the `launch_options` answer as JSON:
-{default_provider, ephemeral_after_ms, master_start, places, providers: [{models: [{id, name}], provider, team: {effort, model}}], terminal, window}
+{default_provider, ephemeral_after_ms, master_start, places, project_teams: {NAME: {NAME: {effort, model}}}, providers: [{models: [{id, name}], provider, team: {effort, model}}], terminal, window}
 ```
 
 ### `vendetta agent commands`

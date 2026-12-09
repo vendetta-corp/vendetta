@@ -83,7 +83,6 @@ def main():
         hooks.chmod(0o700)
         config_home = temp / 'config'
         (config_home / 'vendetta').mkdir(parents=True)
-        (config_home / 'vendetta/manager-prompt.md').write_text('OWNED MANAGER INSTRUCTIONS\n')
         (config_home / 'vendetta/config.toml').write_text(owned_worker.master_start())
         bin_dir = temp / 'bin'
         bin_dir.mkdir()
@@ -163,7 +162,7 @@ def main():
             joined = started(owned, lead, "the owner's create --in-team")
             told = wait_for(lambda: joined['conversation_key'] in typed(pane)[len(before):]
                             and typed(pane)[len(before):], 'The named manager was not told')
-            assert 'joined' in told or 'OWNED MANAGER INSTRUCTIONS' in told, told
+            assert 'joined' in told or 'Your team' in told, told
             print('PASS the manager --in-team names is told of its new member')
             assert watcher.seen_events > 0, 'The watcher heard no agents or teams event'
 
