@@ -4432,7 +4432,6 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
- "vendetta-harness",
  "vendetta-harness-omp",
  "vendetta-media",
  "vendetta-protocol",

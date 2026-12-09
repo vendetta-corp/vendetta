@@ -1447,7 +1447,6 @@ impl VaultTarget {
     }
 }
 
-#[cfg(any(test, feature = "samples"))]
 pub mod samples;
 #[cfg(test)]
 mod tests;

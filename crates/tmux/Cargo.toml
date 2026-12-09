@@ -14,5 +14,4 @@ vendetta-terminal = { path = "../terminal" }
 vendetta-protocol = { path = "../protocol" }
 
 [dev-dependencies]
-vendetta-protocol = { path = "../protocol", features = ["isolated-dirs"] }
 tempfile.workspace = true
