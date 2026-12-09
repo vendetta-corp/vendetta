@@ -71,8 +71,9 @@ def main():
     assert manifest['default_permissions']['pull_requests'] == 'write', manifest
     assert manifest['redirect_url'].startswith('http://127.0.0.1:'), manifest
     assert traded == ['the-code'], traded
-    assert saved == [('Agents', 'Shop reviewer key', PEM),
-                     ('Agents', 'Shop reviewer webhook secret', HOOK_SECRET)], saved
+    assert saved == [('pass://Agents', 'Shop reviewer key', PEM),
+                     ('pass://Agents', 'Shop reviewer webhook secret', HOOK_SECRET)], saved
+    assert app.vault('synced://Team/') == 'synced://Team', 'a vault with its scheme is kept'
     assert PEM not in printed and HOOK_SECRET not in printed, 'a secret was printed'
     assert result == {
         'app_id': 4242, 'slug': 'shop-reviewer', 'bot': 'shop-reviewer[bot]',

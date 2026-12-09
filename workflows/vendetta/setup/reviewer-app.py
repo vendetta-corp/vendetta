@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Creates the reviewer GitHub App for the vendetta workflow from its manifest, once.
 
-    python3 reviewer-app.py --org ORG --webhook-url https://HOST/hooks/github-pr --vault VAULT
+    python3 reviewer-app.py --org ORG --webhook-url https://HOST/hooks/github-pr --vault pass://VAULT
 
 Open the page it prints, in a browser signed in to GitHub as an owner of ORG, and
 confirm. GitHub sends the browser back here with a one-time code; this trades it for
@@ -56,13 +56,20 @@ def save(vault, title, value, note):
                           input=value.encode(), timeout=700).returncode
 
 
+def vault(name):
+    """`pass://VAULT` for a bare name; a name with its scheme as given."""
+    name = name.rstrip('/')
+    return name if '://' in name else f'pass://{name}'
+
+
 def parse(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     where = parser.add_mutually_exclusive_group(required=True)
     where.add_argument('--org', help='the organization that owns the App')
     where.add_argument('--user', action='store_true', help='your own account owns the App')
     parser.add_argument('--webhook-url', required=True, help='where GitHub sends pull request events')
-    parser.add_argument('--vault', required=True, help='the Proton Pass vault the key and secret go in')
+    parser.add_argument('--vault', required=True, type=vault,
+                        help='the vault the key and secret go in, such as pass://VAULT; a bare name is a Proton Pass vault')
     parser.add_argument('--name', default='Vendetta reviewer', help='the App\'s name, unique on GitHub')
     return parser.parse_args(argv)
 
@@ -129,8 +136,8 @@ def setup(args, convert=convert, save=save, opener=webbrowser.open, timeout=1800
     return {
         'app_id': app['id'], 'slug': app['slug'], 'bot': f'{app["slug"]}[bot]',
         'settings': app.get('html_url'), 'install': f'{app.get("html_url")}/installations/new',
-        'key': f'pass://{args.vault}/{title} key',
-        'webhook_secret': f'pass://{args.vault}/{title} webhook secret',
+        'key': f'{args.vault}/{title} key',
+        'webhook_secret': f'{args.vault}/{title} webhook secret',
     }
 
 
