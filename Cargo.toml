@@ -120,6 +120,7 @@ lto = "thin"
 inherits = "release"
 lto = false
 strip = false
+incremental = true
 codegen-units = 256
 
 # The kit's WebAssembly for the web client: small over fast.
