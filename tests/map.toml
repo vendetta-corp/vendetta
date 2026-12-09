@@ -253,10 +253,17 @@ note = "omp on the coordinator's Claude login: an owned coordinator with the rea
 
 [[test]]
 run = "python3 tests/codex_login.py"
-paths = ["src/worker/proxies.rs", "src/worker/codex_bridge.rs", "src/claude_proxy.rs", "plugins/claude-proxy/src/codex/**", "plugins/claude-proxy/src/main.rs", "src/coordinator/proxies.rs", "src/agents/launch.rs", "tests/codex_login.py"]
+paths = ["src/worker/proxies.rs", "src/worker/login_bridge.rs", "src/claude_proxy.rs", "plugins/claude-proxy/src/codex/**", "plugins/claude-proxy/src/login_proxy.rs", "plugins/claude-proxy/src/main.rs", "src/coordinator/proxies.rs", "src/agents/launch.rs", "tests/codex_login.py"]
 before = ["itest"]
 needs = "codex"
 note = "Codex on the coordinator's ChatGPT login (#298): an owned coordinator with the real Claude proxy on a synthetic Codex login and a stand-in ChatGPT, an owned worker joined to it starting Codex through create_agent; codex.sock served beside claude.sock; the launch carries the bridge's placeholder and base URLs, no token; real Codex answers with the coordinator's token and account, never the placeholder, nothing off the allow list forwarded, no connect but loopback; the bridge refuses a stranger; on the host's own login Codex launches as before."
+
+[[test]]
+run = "python3 tests/agy_login.py"
+paths = ["src/worker/proxies.rs", "src/worker/login_bridge.rs", "src/claude_proxy.rs", "plugins/claude-proxy/src/agy/**", "plugins/claude-proxy/src/login_proxy.rs", "plugins/claude-proxy/src/main.rs", "plugins/harness-agy/src/cached.rs", "src/coordinator/proxies.rs", "src/agents/launch.rs", "tests/agy_login.py"]
+before = ["itest"]
+needs = "agy, bwrap (it runs in its own mount and network namespace: agy's folders are empty stand-ins, the keyring unreachable, no network)"
+note = "agy on the coordinator's Antigravity login (#299): an owned coordinator with the real Claude proxy on a synthetic agy login and a stand-in Cloud Code, an owned worker joined to it starting agy through create_agent; agy.sock served beside claude.sock; the placeholder in agy's token file and Cloud Code on the bridge, no token; real agy answers with the coordinator's token, never the placeholder, nothing off the allow list forwarded; the bridge refuses a stranger; on the host's own login agy launches as before and the placeholder leaves its token file."
 
 [[test]]
 run = "python3 tests/shared_tools.py --coordinator"
