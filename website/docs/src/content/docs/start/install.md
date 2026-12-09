@@ -1,7 +1,7 @@
 ---
 title: "Install"
 description: "Vendetta runs on Linux (x8664 and arm64) and on macOS 13 or newer (Apple silicon)."
-lastUpdated: 2026-12-08
+lastUpdated: 2026-12-09
 lead: false
 ---
 

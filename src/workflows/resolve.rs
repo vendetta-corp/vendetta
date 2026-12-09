@@ -561,17 +561,28 @@ pub(crate) fn named_role(
         return super::host::named_role(name);
     }
     let loaded = loaded();
-    applied(&loaded, project, &named_in(project)).into_iter().find_map(|loaded| {
-        let workflow = loaded.workflow.as_ref().ok()?;
-        let role = workflow.manifest.roles.get(name)?;
-        Some((loaded.name.clone(), role.clone()))
-    })
+    applied(&loaded, project, &named_in(project))
+        .into_iter()
+        .find_map(|loaded| {
+            let workflow = loaded.workflow.as_ref().ok()?;
+            let role = workflow.manifest.roles.get(name)?;
+            Some((loaded.name.clone(), role.clone()))
+        })
 }
 
-/// The projects some enabled workflow names or skips: only theirs can
-/// differ from what every project reads.
+/// The projects some enabled workflow names or skips, or whose file names
+/// workflows: only theirs can differ from what every project reads.
 pub(crate) fn scoped_projects() -> std::collections::BTreeSet<String> {
-    scoped(&loaded())
+    let mut projects = scoped(&loaded());
+    projects.extend(with(|state| {
+        state
+            .files
+            .iter()
+            .filter(|(_, named)| !named.is_empty())
+            .map(|(project, _)| project.clone())
+            .collect::<Vec<_>>()
+    }));
+    projects
 }
 
 fn scoped(loaded: &[Loaded]) -> std::collections::BTreeSet<String> {

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A format-2 workflow's agents and schedules through an owned worker on an owned
 tmux server: its declared agent starts in a trusted project it applies in, as
-`NAME.ID`, and in none untrusted; a webhook naming `workflow:NAME/ID` runs its
+`NAME.ID`, with its named role, and in none untrusted; a webhook naming `workflow:NAME/ID` runs its
 trigger-only schedule once, to that agent, with the request's body. Every agent
 is project_file.py's harmless fixture `omp`; the webhooks plugin is the real one."""
 import http.client
@@ -35,6 +35,11 @@ name = "General"
 provider = "omp"
 manager = true
 brief = "GENERAL BRIEF"
+role = "lead"
+
+[roles.lead]
+base = "manager"
+instructions = "lead.md"
 
 [schedules.review]
 agent = "general"
@@ -71,6 +76,7 @@ def main():
         flow.mkdir()
         (flow / 'vendetta-workflow.toml').write_text(MANIFEST)
         (flow / 'all.md').write_text('RUN RULES\n')
+        (flow / 'lead.md').write_text('LEAD RULES\n')
         projects = {}
         for name in ('shop', 'lab'):
             projects[name] = owned_worker.git_repo(temp / name)
@@ -154,6 +160,9 @@ def run(temp, env, projects, socket, config, port):
     lead = wait_for(general, lambda: f'The workflow\'s agent is not listed: {agents()}')
     assert lead['title'] == 'General' and Path(lead['cwd']) == projects['shop'], lead
     wait_for(lambda: 'GENERAL BRIEF' in typed(lead['session_id']), 'The workflow\'s agent got no brief')
+    mine = owner.call('agent_instructions', {'key': lead['conversation_key'] or lead['process_key']})
+    assert mine['role'] == 'lead' and 'manager' in mine['roles'], mine
+    assert 'LEAD RULES' in mine['text'] and 'RUN RULES' in mine['text'], mine
     shown = {schedule['id']: schedule for schedule in files()[shop]['schedules']}
     assert shown['run.review']['agent'] == 'run.general' and 'cron' not in shown['run.review'], shown
     lab_file = files()[lab]
