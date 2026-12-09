@@ -536,7 +536,7 @@ struct ScheduleDetailView: View {
             }
             ForEach(runs) { run in
                 VStack(spacing: 0) {
-                    if let topic = run.topic, model.state.topics[topic] != nil {
+                    if let topic = run.topic, model.listing.topics[topic] != nil {
                         Button { model.push(.topic(topic)) } label: {
                             RunRow(run: run).contentShape(Rectangle())
                         }
@@ -568,11 +568,11 @@ struct ScheduleDetailView: View {
     private func reused(_ schedule: Schedule) -> some View {
         if let agent = schedule.conversation {
             let entry = model.history.first { $0.conversationKey == agent.conversationKey }
-            if let topic = entry?.topic, model.state.topics[topic] != nil {
+            if let topic = entry?.topic, model.listing.topics[topic] != nil {
                 Button { model.push(.topic(topic)) } label: {
                     RuledRow(label: "Agent") {
                         HStack(spacing: 4) {
-                            Text(model.state.displayName(topic))
+                            Text(model.listing.displayName(topic))
                             Image(systemName: "arrow.up.right").imageScale(.small).foregroundStyle(Quiet.muted)
                         }
                     }
@@ -832,7 +832,7 @@ struct ScheduleEditor: View {
                 TextField("Project (tmux session)", text: $tmuxSession)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                let projects = Set(model.state.groups.values.map(\.name) + model.projects.map(\.name)).sorted()
+                let projects = Set(model.listing.groups.values.map(\.name) + model.projects.map(\.name)).sorted()
                 if !projects.isEmpty && !pinned {
                     Menu {
                         ForEach(projects, id: \.self) { name in Button(name) { tmuxSession = name } }
@@ -980,7 +980,7 @@ struct ScheduleEditor: View {
     private func load() {
         guard let original else {
             filled = true
-            if tmuxSession.isEmpty, let first = project ?? model.state.groups.values.map(\.name).sorted().first {
+            if tmuxSession.isEmpty, let first = project ?? model.listing.groups.values.map(\.name).sorted().first {
                 tmuxSession = first
             }
             if model.projects.isEmpty {

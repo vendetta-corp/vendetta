@@ -763,6 +763,13 @@ final class AppModel {
         chat.rowCount(topic, from: index, options)
     }
 
+    /// A chat's row preview: its newest message's words, or its state. It
+    /// changes only with the feed's `latest`, which the row reads, so reading
+    /// it never redraws the row for another chat's change.
+    func rowPreview(_ topic: String?, state: AgentState) -> String? {
+        chat.rowPreview(topic, state: state)
+    }
+
     func feed(_ topic: String?) -> ChatFeed {
         let key = ChatState.key(topic)
         if let feed = feeds[key] { return feed }
@@ -775,15 +782,14 @@ final class AppModel {
     /// brings up to date only the feeds and listing of what it reports changed.
     @discardableResult
     private func change(_ body: (inout ChatState) -> Changes) -> Changes {
-        let hub = chat.personalHub
         var changes = Changes()
         withMutation(keyPath: \.state) { changes = body(&chat) }
+        let settings = chat.personalHub != listing.personalHub || chat.transcription != listing.transcription
+            || chat.admin != listing.admin
         // A working agent's tool calls change its chat every few seconds; the
         // listing leaves them out, so it stays unless something else changed.
-        let stays = !changes.groups && changes.chats.isEmpty && hub == chat.personalHub
-            && chat.transcription == listing.transcription
-            && listing.holds(changes.topics, of: chat)
-        project(changes, listing: !changes.topics.isEmpty || changes.groups || !changes.chats.isEmpty || hub != chat.personalHub, stays: stays)
+        let stays = !changes.groups && changes.chats.isEmpty && !settings && listing.holds(changes.topics, of: chat)
+        project(changes, listing: !changes.topics.isEmpty || changes.groups || !changes.chats.isEmpty || settings, stays: stays)
         return changes
     }
 
@@ -2502,7 +2508,7 @@ final class AppModel {
     /// The chat the call is about: the Master's for the Master.
     var voiceCallTopic: String? {
         guard let call = voiceCall else { return nil }
-        return call.topic ?? state.tree(filter: "").master?.id
+        return call.topic ?? listing.tree().master?.id
     }
 
     /// The call talks to this chat.

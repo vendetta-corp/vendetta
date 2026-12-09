@@ -77,7 +77,7 @@ struct TopicListView: View {
                         if model.simple {
                             simpleRows
                         } else {
-                            HomeTabs(tab: $tab, layout: $layout, command: model.state.transcription ? { model.enterCommand() } : nil)
+                            HomeTabs(tab: $tab, layout: $layout, command: model.listing.transcription ? { model.enterCommand() } : nil)
                             rows
                         }
                     }
@@ -1594,12 +1594,12 @@ struct ChatPictureSheet: View {
     ]
 
     var body: some View {
-        let info = model.state.topics[topic]
+        let info = model.listing.topics[topic]
         NavigationStack {
             Form {
                 Section {
                     AgentAvatar(
-                        name: model.state.displayName(topic), state: nil,
+                        name: model.listing.displayName(topic), state: nil,
                         symbol: info?.master == true ? "crown.fill" : nil, picture: info?.picture, size: 96
                     )
                     .frame(maxWidth: .infinity)
@@ -2265,9 +2265,9 @@ struct TopicRow: View {
 
     func subtitle(_ latest: Message?) -> String {
         // Out of reach: its last words, never a state it may no longer be in.
-        if away != nil { return latest.flatMap { _ in model.state.rowPreview(topic.id, state: .idle) } ?? "" }
+        if away != nil { return latest.flatMap { _ in model.rowPreview(topic.id, state: .idle) } ?? "" }
         if state.needsAttention { return state.label }
-        return latest.flatMap { _ in model.state.rowPreview(topic.id, state: state) } ?? state.label
+        return latest.flatMap { _ in model.rowPreview(topic.id, state: state) } ?? state.label
     }
 }
 
@@ -2940,7 +2940,7 @@ struct SearchHitRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text(model.state.displayName(hit.topic)).font(.caption.weight(.semibold)).lineLimit(1)
+                Text(model.listing.displayName(hit.topic)).font(.caption.weight(.semibold)).lineLimit(1)
                 Spacer()
                 Text(hit.message.date, style: .date).font(.caption2).foregroundStyle(.secondary)
             }
