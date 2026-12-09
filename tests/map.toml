@@ -1396,9 +1396,20 @@ paths = ["src/control/methods/workflows.rs", "src/control/methods.rs", "src/cont
 before = ["itest"]
 
 [[test]]
+run = "cargo nextest run -p vendetta --bin vendetta shipped_review_workflow"
+paths = ["workflows/vendetta/**"]
+within = "tests/rust-tests"
+note = "The shipped vendetta workflow reads, has its three roles, its agent and schedule, and names only its own params."
+
+[[test]]
+run = "python3 tests/review_workflow_setup.py"
+paths = ["workflows/vendetta/setup/**", "tests/review_workflow_setup.py"]
+note = "The reviewer App setup, without GitHub: its manifest, its state check, and the key and webhook secret saved, never printed."
+
+[[test]]
 run = "python3 tests/workflow_agents.py"
-note = "A format-2 workflow's agent starts in a trusted project as NAME.ID and in no untrusted one; a webhook naming workflow:NAME/ID runs its trigger-only schedule once, to that agent, with the body."
-paths = ["src/workflows/{manifest,resolve}.rs", "src/projects/{file,reconcile}.rs", "src/control/methods/schedules.rs", "plugins/webhooks/**", "tests/workflow_agents.py", "tests/project_file.py"]
+note = "A format-2 workflow's agent starts in a trusted project as NAME.ID and in no untrusted one; a webhook naming workflow:NAME/ID runs its trigger-only schedule once, to that agent, with the body, in a quiet turn; an event the hook leaves out runs nothing."
+paths = ["src/workflows/{manifest,resolve}.rs", "src/projects/{file,reconcile}.rs", "src/control/methods/schedules.rs", "src/scheduling/dispatch.rs", "src/agents/relay.rs", "crates/schedule/**", "plugins/webhooks/**", "tests/workflow_agents.py", "tests/project_file.py"]
 before = ["itest"]
 
 [[test]]

@@ -23,9 +23,9 @@ One issue, one issue manager, titled `#NUMBER short title`. Several issues run a
 
 The `pull-request` schedule prompts you with a GitHub event body. Read `action`, `number`, `pull_request.head.ref`, `pull_request.head.sha`, `pull_request.head.repo.full_name`, `pull_request.draft`, and `pull_request.merged`:
 
-- A repository other than {{repo}}, or a head from a fork: start no reviewer, and tell the owner (`vendetta agent notify`).
+- A repository other than {{repo}}, or a head from a fork: start no reviewer, and tell the owner.
 - A draft: nothing until `ready_for_review`.
-- `opened`, `reopened`, `ready_for_review`, `synchronize`: if a reviewer titled `Review PR #NUMBER` is in your team, send it `Head SHA: review it.` Otherwise start one in a fresh worktree of that head:
+- `opened`, `reopened`, `ready_for_review`, `synchronize`: if a reviewer titled `Review PR #NUMBER` is in your team, send it `Head SHA: review it.` Otherwise start one in a worktree of that head (an earlier reviewer's, when it is still there, checked out at the new head):
 
 ```sh
 git fetch origin pull/7/head
@@ -40,7 +40,9 @@ vendetta agent create --role reviewer --ephemeral --name "Review PR #7" --cwd ~/
 
 ## Reviews
 
-A reviewer's finished turn reaches you as a team update. Tell the pull request's issue manager (its branch `issue-NUMBER-…` matches the manager titled `#NUMBER …`) in one line that round N is posted, with the review's link; don't pass on its text. A reviewer asking you something: answer only from the pull request, the repository, and this workflow.
+A reviewer's finished turn reaches you as a team update. Tell the pull request's issue manager (its branch `issue-NUMBER-…` matches the manager titled `#NUMBER …`) in one line that round N is posted, with the review's link; don't pass on its text. An issue manager that answered a round without pushing asks you for another: send its reviewer `Head SHA, unchanged: read the replies and review again.` A reviewer asking you something: answer only from the pull request, the repository, and this workflow.
+
+Your turns that GitHub events or team updates start alert nobody. When the owner must know (a fork's pull request, a closed one, a decision for them, something that failed, or what shipped), run `vendetta agent notify` in that turn.
 
 ## Merging
 
