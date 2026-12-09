@@ -40,7 +40,7 @@ want ask && run ask "wait 8; openurl $chat; wait 10; dump views $out/ask.txt; sh
 want sent && run sent "wait 8; openurl $chat; wait 10; dump views $out/sent.txt; shot $out/sent.png; taptext Sent; wait 6; dump views $out/sent-open.txt; shot $out/sent-open.png; quit" MUX_SECRETS=sent
 want confirm && run confirm "wait 8; openurl $chat; wait 10; dump views $out/confirm.txt; shot $out/confirm.png; quit" MUX_SECRETS=confirm
 [ -n "${CASES:-}" ] && { cases_done; exit 0; }
-run settings "wait 8; openurl vendetta://people; wait 8; dump views $out/settings.txt; shot $out/settings.png; tapid settings-ui-vendetta-secrets; wait 15; dump views $out/page.txt; shot $out/page.png; quit" MUX_SECRETS=1
+run settings "wait 8; openurl vendetta://people; wait 30; dump views $out/settings.txt; shot $out/settings.png; tapid settings-ui-vendetta-secrets; wait 15; dump views $out/page.txt; shot $out/page.png; quit" MUX_SECRETS=1
 run actions "wait 8; openurl $page; wait 12; tapid toggle-secrets-yolo; wait 2; dump views $out/yolo-ask.txt; shot $out/yolo-ask.png; taptext Turn on YOLO; wait 8; dump views $out/yolo-on.txt; tapid toggle-secrets-grant:g-release-action-0; wait 2; dump views $out/revoke-ask.txt; shot $out/revoke-ask.png; quit" MUX_SECRETS=1
 run read "wait 8; openurl $chat; wait 10; dump views $out/read.txt; shot $out/read.png; tapid secret-choice-always; wait 4; dump views $out/always-ask.txt; shot $out/always-ask.png; quit" MUX_SECRETS=read
 run save "wait 8; openurl $chat; wait 10; dump views $out/save.txt; shot $out/save.png; tapid secret-vault-v-work; wait 6; dump views $out/save-work.txt; shot $out/save-work.png; quit" MUX_SECRETS=save
