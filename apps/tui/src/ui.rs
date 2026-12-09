@@ -196,6 +196,9 @@ struct Teams {
     entry_projects: HashMap<(String, String, u32, String), Located>,
     /// Each live agent's checkout branch, by provider and PID, where it has one.
     agent_branches: HashMap<(String, u32), String>,
+    /// This worker's name in its coordinator's fleet (`coordinator_status`);
+    /// none off a coordinator, where a host's own agents name no place.
+    own_worker: Option<String>,
 }
 
 impl Teams {
@@ -1629,6 +1632,34 @@ impl App {
     /// The sandbox agent or conversation `pid` names, when it is a handle.
     fn sandbox(&self, pid: u32) -> Option<&crate::sandboxes_ui::SandboxAgent> {
         self.teams.sandboxes.get(&pid)
+    }
+
+    /// Where the agent or conversation `pid` runs (#381), as the apps name it:
+    /// `(short, full)`, as `arch/home` and `arch · sandbox home`; none for a
+    /// host's own agent off a coordinator.
+    fn place_of(&self, pid: u32) -> Option<(String, String)> {
+        let (worker, sandbox) = match self.sandbox(pid) {
+            Some(agent) => (
+                agent
+                    .worker
+                    .clone()
+                    .or_else(|| self.teams.own_worker.clone()),
+                Some(agent.name.clone()).filter(|name| !name.is_empty()),
+            ),
+            None => (self.teams.own_worker.clone(), None),
+        };
+        let short = vendetta_kit::place::short(worker.clone(), sandbox.clone())?;
+        Some((short, vendetta_kit::place::full(worker, sandbox)?))
+    }
+
+    /// Where a row's one agent runs, as `place_of` names it.
+    fn row_place(&self, row: &Row) -> Option<(String, String)> {
+        let mut agents = row_agents(row, &self.panes, &self.unplaced);
+        let agent = agents.next()?;
+        if agents.next().is_some() {
+            return None;
+        }
+        self.place_of(agent.pid)
     }
 
     /// The project an agent outside tmux is listed under: its git project, or

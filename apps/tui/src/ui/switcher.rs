@@ -49,6 +49,8 @@ pub(super) struct Entry {
     pub(super) title: String,
     /// An agent's project; empty for a project.
     pub(super) project: String,
+    /// Where an agent runs (#381); empty for a project, or an agent unnamed.
+    pub(super) place: String,
     pub(super) activity: i64,
     /// Its key among the visits.
     pub(super) visit: String,
@@ -99,6 +101,10 @@ impl App {
             }
             entries.push(Entry {
                 title: name,
+                place: self
+                    .place_of(entry.pid)
+                    .map(|(_, full)| full)
+                    .unwrap_or_default(),
                 project,
                 activity: entry.updated_ms,
                 visit: conversation.clone(),
@@ -122,6 +128,7 @@ impl App {
         entries.extend(projects.into_iter().map(|(name, activity)| Entry {
             title: name.clone(),
             project: String::new(),
+            place: String::new(),
             activity,
             visit: project_visit(&name),
             exited: false,
@@ -139,6 +146,7 @@ impl App {
             .map(|entry| Choice {
                 title: &entry.title,
                 project: Some(entry.project.as_str()).filter(|p| !p.is_empty()),
+                place: Some(entry.place.as_str()).filter(|p| !p.is_empty()),
                 activity: entry.activity,
                 exited: entry.exited,
                 muted: matches!(entry.goal, Goal::Agent(_))
