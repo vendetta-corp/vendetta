@@ -27,7 +27,7 @@ These rules are the owner's (2026-11-29): change them only when asked.
 - Each worker's target is one on the coordinator (`worker:ID` for its host,
   `worker:ID/INNER` for each sandbox and person's sandbox; person `worker:ID` or
   `worker:ID/NAME`, limited on its own), its folder `p/KEY`. A pipe a worker opens names
-  one of its own targets and a socket of it (`claude.sock`, `codex.sock`, `git.sock`), and joins that folder's socket only, never another worker's or
+  one of its own targets and a socket of it (`claude.sock`, `codex.sock`, `agy.sock`, `git.sock`), and joins that folder's socket only, never another worker's or
   a path the worker names.
 - A worker mirrors each of its targets' folders into the one its own proxy would use
   (host: `coordinator/proxies/`; sandboxes and people's sandboxes as before): the
@@ -44,11 +44,13 @@ These rules are the owner's (2026-11-29): change them only when asked.
 - A worker keeps a proxy's reports only from the side that runs it for it now, and forgets
   them when it moves either way; the Claude proxy's two sides' reports are kept apart, each
   for its own targets.
-- `codex.sock` is bound beside `claude.sock` for `host` alone, and Codex reaches it through
-  the worker's loopback bridge (`src/worker/codex_bridge.rs`), which Codex's TCP-only client
-  needs; started once the host is listed, its port and key kept for agents already running.
+- `codex.sock` and `agy.sock` are bound beside `claude.sock` for the targets whose `codex`
+  and `agy` flags are set (`host` alone for now), and Codex and agy reach them through the
+  worker's loopback bridge (`src/worker/login_bridge.rs`), which their TCP-only clients
+  need; started once the host is listed, its port and keys kept for agents already running.
 - Agents it starts on its host get Claude's socket mode, or omp's routed base URL
-  (`plugins/harness-omp/AGENTS.md`), or Codex's placeholder and base URLs to the bridge,
+  (`plugins/harness-omp/AGENTS.md`), or Codex's placeholder and base URLs to the bridge, or
+  agy's Cloud Code URL on it and its key in agy's token file,
   while `host` takes the coordinator's login, and an
   include of the `gitconfig` in their launch environment, added at launch and never kept
   in the saved launch.

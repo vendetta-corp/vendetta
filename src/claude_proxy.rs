@@ -146,6 +146,11 @@ pub struct Target {
     pub inside: PathBuf,
     /// Whether it gets the admin's Claude login; without it, only what is shared.
     pub claude: bool,
+    /// Whether it gets the admin's Codex and Antigravity logins beside
+    /// Claude's, from the same source. Never a person's without a share of
+    /// its own (#341).
+    pub codex: bool,
+    pub agy: bool,
     /// Where its Claude login comes from: this worker's proxy, or the coordinator's.
     pub login: Login,
     /// The admin's skills, MCP servers, and tools it gets, as the resolver says.
@@ -224,6 +229,8 @@ pub fn targets(
             let (claude, login, shared) = given(store, &target.project(), default);
             Target {
                 claude: target.instance.is_none() || claude,
+                codex: false,
+                agy: false,
                 id: target.id,
                 kind: "sandbox",
                 instance: target.instance,
@@ -278,6 +285,8 @@ pub fn current_targets() -> Result<Vec<Target>> {
             inside: dir.clone(),
             dir,
             claude: true,
+            codex: true,
+            agy: true,
             login: Login::Coordinator,
             shared: std::default::Default::default(),
             bridge: None,
@@ -296,6 +305,8 @@ pub fn current_targets() -> Result<Vec<Target>> {
             inside: dir.clone(),
             dir,
             claude: false,
+            codex: false,
+            agy: false,
             login: host_login,
             shared,
             bridge: std::env::current_exe().ok(),
@@ -349,6 +360,8 @@ impl Target {
             dir: self.dir.clone(),
             inside: self.inside.clone(),
             claude: self.claude,
+            codex: self.codex,
+            agy: self.agy,
             login: self.login.into(),
             shared: (&self.shared).into(),
             bridge: self.bridge.clone(),
@@ -413,12 +426,15 @@ fn valid(report: &Value) -> bool {
                     "refresh",
                     "synced",
                     "codex",
+                    "agy",
                 ],
-            ) && (source.get("codex").is_none()
-                || crate::proxies::only(
-                    &source["codex"],
-                    &["present", "expires_ms", "refreshed_ms", "refresh", "plan"],
-                ))
+            ) && ["codex", "agy"].iter().all(|login| {
+                source[login].is_null()
+                    || crate::proxies::only(
+                        &source[login],
+                        &["present", "expires_ms", "refreshed_ms", "refresh", "plan"],
+                    )
+            })
         },
         4096,
         &[
