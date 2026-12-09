@@ -233,7 +233,9 @@ until the install's image sources change.
 ## Updates
 
 After an install, the worker moves every sandbox onto the new image by itself, a minute
-after it starts and every 15 minutes while one is behind. `vendetta sandbox update-all`
+after it starts and every 15 minutes while one is behind. A run that failed because CI had
+not published this install's image yet is tried again then; any other failure waits for the
+worker's next start or `update-all`. `vendetta sandbox update-all`
 starts the same job now; `--wait` waits for it to end. The job:
 
 - gets this install's image, as `image build` does (keeping a pinned Claude);
