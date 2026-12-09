@@ -2,9 +2,11 @@
 """Teams and mutes held by the coordinator, on owned processes only: an owned coordinator
 and two owned workers, A and B, with fixture agents (never a real provider). A manager on
 A starts a member on B, which A's `team` lists; the member's finished turn on B reaches
-the manager on A as a team update; a mute made on B shows on A; and with the coordinator
-down, reads still work and a mute change is refused coordinator_unreachable."""
+the manager on A as a team update; a webhook on A runs a schedule for the manager's
+conversation while A lists B's member too; a mute made on B shows on A; and with the
+coordinator down, reads still work and a mute change is refused coordinator_unreachable."""
 import contextlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -20,10 +22,12 @@ import teams
 from fixtures import build, waiting
 
 BINARY = build.BIN / 'vendetta'
+HOOK_TOKEN = 'teams-hook-token-Qx81Vb'
 
 
 def main():
-    assert BINARY.is_file(), f'Build the test binary first: {BINARY}'
+    assert BINARY.is_file() and (BINARY.parent / 'vendetta-webhooks').is_file(), \
+        f'Build the test binaries first: {BINARY}, vendetta-webhooks'
     with tempfile.TemporaryDirectory(prefix='vt-ct-') as temporary, contextlib.ExitStack() as stack:
         temp = Path(temporary)
         base = {key: value for key, value in os.environ.items() if not key.startswith(('TMUX', 'VENDETTA'))}
@@ -75,6 +79,7 @@ def main():
         terminal.chmod(0o755)
 
         workers = {}
+        hooks_port = waiting.free_port()
         for name in ('a', 'b'):
             env = environment(name)
             hooks = temp / name / 's/vendetta'
@@ -92,8 +97,13 @@ def main():
                 env['PATH'] = str(temp / 'b/bin') + os.pathsep + env['PATH']
             socket = str(temp / name / 'tmux.sock')
             config = temp / name / 'worker.toml'
-            config.write_text(owned_worker.tmux_table(socket) + '[harnesses]\ndefault = "codex"\n[launch]\n'
-                              f'window = [{json.dumps(str(terminal))}, "--directory", "{{cwd}}", "--"]\n')
+            text = owned_worker.tmux_table(socket) + '[harnesses]\ndefault = "codex"\n[launch]\n' \
+                f'window = [{json.dumps(str(terminal))}, "--directory", "{{cwd}}", "--"]\n'
+            if name == 'a':
+                env['HOOK_TOKEN'] = HOOK_TOKEN
+                text += (f'[plugins.webhooks]\nlisten = "127.0.0.1:{hooks_port}"\n'
+                         '[plugins.webhooks.hooks.lead]\nschedule = "to-lead"\nsecret = { env = "HOOK_TOKEN" }\n')
+            config.write_text(text)
             env['VENDETTA_CONFIG'] = str(config)
             tmux = ['tmux', '-S', socket]
             subprocess.run([*tmux, '-f', '/dev/null', 'new-session', '-d', '-s', 'Work', 'sleep 900'],
@@ -234,6 +244,36 @@ def main():
         assert told.count('MEMBER ON B DONE') == 1, f'The manager heard the turn more than once:\n{told}'
         assert f'vendetta:worker:v1/{len(b["id"])}:{b["id"]}/' not in told, told
         print('PASS the member\'s finished turn on B reaches the manager on A as a team update, once')
+
+        # A webhook on A runs a schedule for the manager's conversation, while A's listing
+        # holds B's member too: the run prompts the manager here, never fails on B's handle.
+        assert a['control'].call('start_scheduler')['running'] is True
+        stack.callback(lambda: a['control'].call('stop_scheduler', timeout=30))
+        a['control'].call('create_schedule', dict(id='to-lead', on_demand=True, provider=lead['provider'],
+                                                  session_id=lead['session_id'], prompt='PROMPT TO LEAD',
+                                                  cwd=str(work), tmux_session='Work'))
+
+        def post(token):
+            connection = http.client.HTTPConnection('127.0.0.1', hooks_port, timeout=15)
+            try:
+                connection.request('POST', '/hooks/lead', body=b'{}', headers={'Authorization': f'Bearer {token}'})
+                response = connection.getresponse()
+                return response.status, response.read()
+            except OSError as error:
+                return None, str(error).encode()
+            finally:
+                connection.close()
+        waiting.wait(lambda: post('wrong-token-0000000')[0] == 401, 'A\'s webhooks never answered', 30)
+        before = typed()
+        status, raw = post(HOOK_TOKEN)
+        assert status == 202, (status, raw)
+        run = json.loads(raw)['run']
+        entry = waiting.wait(lambda: next((e for e in a['control'].call('schedule_history', {'id': 'to-lead'})['history']
+                                           if run in e['occurrence'] and e['finished_ms']), None),
+                             'The hook\'s run did not finish', 60)
+        assert entry['status'] == 'succeeded' and not entry.get('error'), entry
+        waiting.wait(lambda: 'PROMPT TO LEAD' in typed()[len(before):], 'The hook\'s run did not prompt the manager', 30)
+        print('PASS a webhook on a linked worker runs a schedule for its own agent while the fleet lists another\'s')
 
         # A mute made on B shows on A.
         changed(b, 'mute_agents', {'agents': [f'vendetta:worker:v1/{len(a["id"])}:{a["id"]}/{len(lead_key)}:{lead_key}'],

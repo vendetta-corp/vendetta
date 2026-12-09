@@ -4057,7 +4057,9 @@ impl Control {
         launched: Option<(&str, &str)>,
     ) -> Result<Value> {
         let panes = self.terminals.panes()?;
-        let mut listed = self.call("list_agents", json!({}))?;
+        // This worker's agents alone: a run for another worker's goes there, and
+        // another worker's agents carry fleet handles no prompt here resolves.
+        let mut listed = self.call("list_agents", json!({"local": true}))?;
         let processes = discovery::processes();
         ensure!(
             processes.contains_key(&std::process::id()),
