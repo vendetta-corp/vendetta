@@ -117,7 +117,9 @@ export function SharingList({
  * on (my own agents and projects), only that.
  */
 export function BasicRow({ kind, target, items, owner, disabled }: { kind: Basic; target: Target; items: Item[]; owner?: string; disabled?: boolean }) {
-  const item = basicItem(items, kind);
+  const found = basicItem(items, kind);
+  // With its source menu beside it, the row does not say the source again.
+  const item = found && loginChoice(found) ? { ...found, detail: undefined } : found;
   const busy = useApp((s) => s.sharingBusy.has(`set:${target}:${kind}`));
   const b = BASIC[kind];
   const inherited = !!item && !item.here && !item.always;

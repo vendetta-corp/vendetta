@@ -2377,6 +2377,8 @@ Arguments:
 Options:
       --claude                 
       --claude-login <SOURCE>  Where TARGET's Claude login comes from: `own` (this worker's), `coordinator`, or `default` (the worker's `[claude] login`) [possible values: own, coordinator, default]
+      --codex                  Your Codex (ChatGPT) login, from TARGET's Claude source
+      --agy                    Your Antigravity (Google) login, from TARGET's Claude source
       --git                    
       --voice                  
       --skill <NAME>           One of your skills, by name
