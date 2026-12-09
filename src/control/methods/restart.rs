@@ -220,14 +220,20 @@ impl Control {
     /// replaced since it loaded, with nothing typed in its terminal; never for a
     /// harness with a Mod, which reloads its own.
     pub(crate) fn integration_replaced(&mut self, id: &str) -> bool {
-        let Ok((_, agent)) = self.resolve(id) else {
+        // Decided by its listed provider first: resolving scans /proc afresh,
+        // which for every idle agent of a harness with a Mod is wasted.
+        let Some((provider, start)) = self
+            .agents
+            .get(id)
+            .map(|identity| (identity.provider.clone(), identity.start.clone()))
+        else {
             return false;
         };
-        let capabilities = crate::agents::harness::capabilities(agent.provider.as_str());
+        let capabilities = crate::agents::harness::capabilities(provider.as_str());
         if capabilities.has_mod || !capabilities.native_interaction {
             return false;
         }
-        let Some(start) = self.agents.get(id).map(|identity| identity.start.clone()) else {
+        let Ok((_, agent)) = self.resolve(id) else {
             return false;
         };
         crate::agents::interactive::inspect(&agent, &start)
