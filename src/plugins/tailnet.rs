@@ -184,8 +184,16 @@ fn public_targets() -> Vec<Target> {
         .collect()
 }
 
+/// The public target of this host's coordinator's webhooks.
+const COORDINATOR_HOOKS: &str = "public:coordinator-webhooks:hooks";
+/// The path the coordinator's webhooks plugin serves its hooks under.
+const HOOKS_PATH: &str = "/hooks";
+
 /// The path of public target `id`, while it is held.
 fn held_path(id: &str) -> Option<String> {
+    if id == COORDINATOR_HOOKS {
+        return Some(HOOKS_PATH.to_owned());
+    }
     PUBLIC
         .lock()
         .unwrap()
@@ -401,7 +409,9 @@ pub(super) fn current_targets() -> Result<Vec<Target>> {
 /// This host's coordinator, at its `listen` port, and its app
 /// (`coordinator-app`, at its `[plugins.app] listen`, default 8743) when it
 /// runs one, while the plugin that exposes has a `coordinator` key (its
-/// Service name) and `coordinator.toml` exists.
+/// Service name) and `coordinator.toml` exists; and its webhooks' `/hooks`,
+/// published with Funnel, when it runs them and that plugin's `public`
+/// names `webhooks`.
 fn coordinator_targets() -> Vec<Target> {
     let Ok(config) = crate::config::load_current() else {
         return Vec::new();
@@ -439,7 +449,34 @@ fn coordinator_targets() -> Vec<Target> {
             public: false,
         });
     }
+    if let Some(port) = coordinator_hooks_port(&coordinator.plugins)
+        && public_allowed().iter().any(|plugin| plugin == "webhooks")
+    {
+        targets.push(Target {
+            id: COORDINATOR_HOOKS.into(),
+            instance: None,
+            port,
+            path: Some(HOOKS_PATH.into()),
+            public: true,
+        });
+    }
     targets
+}
+
+/// The port of the coordinator's webhooks: its enabled `[plugins.webhooks]`'s
+/// `listen`, default 8787.
+fn coordinator_hooks_port(plugins: &toml::Table) -> Option<u16> {
+    let hooks = plugins.get("webhooks")?.as_table()?;
+    if hooks.get("enabled").and_then(toml::Value::as_bool) == Some(false) {
+        return None;
+    }
+    match hooks.get("listen").and_then(toml::Value::as_str) {
+        Some(listen) => listen
+            .parse::<std::net::SocketAddr>()
+            .ok()
+            .map(|at| at.port()),
+        None => Some(8787),
+    }
 }
 
 /// The port of the coordinator's app: its enabled `[plugins.app]`'s `listen`.
@@ -951,6 +988,22 @@ mod tests {
             coordinator_app_port(&plugins("[app]\nenabled = false\n")),
             None
         );
+    }
+
+    #[test]
+    fn the_coordinators_hooks_are_published_at_their_port_while_enabled() {
+        let plugins = |raw: &str| -> toml::Table { toml::from_str(raw).unwrap() };
+        assert_eq!(coordinator_hooks_port(&plugins("")), None);
+        assert_eq!(coordinator_hooks_port(&plugins("[webhooks]\n")), Some(8787));
+        assert_eq!(
+            coordinator_hooks_port(&plugins("[webhooks]\nlisten = \"127.0.0.1:8788\"\n")),
+            Some(8788)
+        );
+        assert_eq!(
+            coordinator_hooks_port(&plugins("[webhooks]\nenabled = false\n")),
+            None
+        );
+        assert_eq!(held_path(COORDINATOR_HOOKS).as_deref(), Some("/hooks"));
     }
 
     #[test]
