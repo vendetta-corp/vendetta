@@ -29,16 +29,18 @@ jobs:
       - name: System packages
         run: |
           sudo apt-get update -q
-          sudo apt-get install -yq tmux strace pkg-config libasound2-dev
+          sudo apt-get install -yq tmux strace
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Build
-        # The Hyprland and Kitty HUD crates are desktop-only; the bench starts none of them.
+        # The desktop crates (HUDs, dictation's audio) need GTK and PipeWire; the bench starts none.
         run: |
           cargo build --profile itest --locked --workspace \
             --exclude vendetta-hyprland-ui \
-            --exclude vendetta-dictation-hyprland \
             --exclude vendetta-hud \
-            --exclude vendetta-hud-kitty
+            --exclude vendetta-hud-kitty \
+            --exclude vendetta-dictation \
+            --exclude vendetta-dictation-plugin \
+            --exclude vendetta-dictation-hyprland
       - name: Measure and compare
         env:
           GH_TOKEN: ${{ github.token }}
