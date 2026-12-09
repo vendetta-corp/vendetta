@@ -289,7 +289,7 @@ pub(super) fn place(discovered: Vec<Discovered>, panes: &mut [Pane]) -> Vec<Disc
             continue;
         };
         let pane = &mut panes[index];
-        let terminal = crate::chooser::titles::terminal(&pane.title);
+        let terminal = crate::agents::titles::terminal(&pane.title);
         found.agent.title = registry::get(found.agent.provider.as_str()).map_or_else(
             || terminal.trim().to_owned(),
             |harness| {
@@ -531,7 +531,7 @@ impl Monitor {
                 signal.question_pending = hook.state == State::Input
                     && hook
                         .question_pending
-                        .unwrap_or(hook.activity == Some(crate::chooser::history::Activity::Input));
+                        .unwrap_or(hook.activity == Some(crate::agents::history::Activity::Input));
                 signal.detail = hook_detail(hook);
                 signal.updated_ms = hook.updated_ms;
                 signal.limit_resets_ms = hook.limit_resets_ms;

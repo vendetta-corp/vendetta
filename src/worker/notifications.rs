@@ -3,8 +3,8 @@
 use crate::base::settings::notifications::visible;
 pub(crate) use crate::base::settings::notifications::{Settings, validate};
 use crate::{
+    agents::history::{self, Activity, Entry},
     agents::relay::{self, Relay},
-    chooser::history::{self, Activity, Entry},
     config::Config,
     control::server::Server,
 };

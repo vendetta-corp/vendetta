@@ -3217,10 +3217,10 @@ fn scan(control: &mut Control, host: &Terminals, observed: &mut Observed) -> Vec
     // Hundreds of journals: listed again only after a change in the folder.
     if (observed
         .history_changes
-        .maybe(&crate::chooser::history::directory())
+        .maybe(&crate::agents::history::directory())
         && changed(
             &mut observed.history,
-            directory_stamp(&crate::chooser::history::directory()),
+            directory_stamp(&crate::agents::history::directory()),
         ))
         || names
         || teams
@@ -3543,7 +3543,7 @@ fn locate_with(
 
 fn transcript_path(process_key: &str, provider: &str, session_id: &str) -> Option<PathBuf> {
     let (server, _, pid, start) = crate::control::methods::process_identity(process_key)?;
-    let recorded = crate::chooser::history::session_file(server, provider, pid, start, session_id);
+    let recorded = crate::agents::history::session_file(server, provider, pid, start, session_id);
     if recorded.is_none() {
         locate_later(process_key, provider, session_id);
     }

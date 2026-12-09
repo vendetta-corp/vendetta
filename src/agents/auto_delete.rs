@@ -188,7 +188,7 @@ pub(super) struct Candidate<'a> {
 
 impl<'a> Candidate<'a> {
     pub(super) fn of(
-        entry: &'a crate::chooser::history::Entry,
+        entry: &'a crate::agents::history::Entry,
         conversation: &'a str,
         process: &'a str,
     ) -> Self {
@@ -461,11 +461,11 @@ pub(crate) fn mark(entries: &mut [Value], master: Option<&str>) {
 /// why each other one stays. While auto-delete is off, what it would do
 /// once enabled, with `enabled: false`.
 pub(crate) fn plan(
-    entries: &[crate::chooser::history::Entry],
+    entries: &[crate::agents::history::Entry],
     master: Option<&str>,
     now_ms: i64,
 ) -> AutoDeletion {
-    let keys = |entry: &crate::chooser::history::Entry| {
+    let keys = |entry: &crate::agents::history::Entry| {
         (
             crate::agents::lifecycle::conversation(entry),
             crate::control::methods::process_key(

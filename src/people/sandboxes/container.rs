@@ -856,7 +856,7 @@ fn clone_warning(changes: usize, unfetched: &[String]) -> String {
 pub fn conversations(
     sandbox: &super::Sandbox,
     running: bool,
-) -> Vec<crate::chooser::history::Entry> {
+) -> Vec<crate::agents::history::Entry> {
     let entries = std::fs::read(sandbox.history_cache())
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
@@ -867,7 +867,7 @@ pub fn conversations(
         .into_iter()
         .filter_map(|value| {
             let live = running && !value["exited"].as_bool().unwrap_or(true);
-            let mut entry: crate::chooser::history::Entry = serde_json::from_value(value).ok()?;
+            let mut entry: crate::agents::history::Entry = serde_json::from_value(value).ok()?;
             entry.server = format!("{}{}", super::route::ENTRY_SERVER, sandbox.name);
             entry.exited = !live;
             seen.insert(crate::agents::lifecycle::conversation(&entry))

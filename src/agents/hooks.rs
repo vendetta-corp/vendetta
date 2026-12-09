@@ -174,8 +174,7 @@ fn journal(observed: Vec<HookRecord>) {
         let mut journaled = JOURNALED.lock().unwrap();
         let journaled = journaled.get_or_insert_with(HashMap::new);
         let fresh = unjournaled(journaled, observed);
-        journaled
-            .retain(|(pid, start, _), _| !crate::chooser::history::process_exited(*pid, start));
+        journaled.retain(|(pid, start, _), _| !crate::agents::history::process_exited(*pid, start));
         fresh
     };
     if fresh.is_empty() {
@@ -190,10 +189,10 @@ fn journal(observed: Vec<HookRecord>) {
                 for (record, first) in records {
                     // The first record of a conversation after a restart is
                     // most often what the history already holds.
-                    if first && crate::chooser::history::hook_journaled(&record) {
+                    if first && crate::agents::history::hook_journaled(&record) {
                         continue;
                     }
-                    if let Err(error) = crate::chooser::history::record_hook(&record) {
+                    if let Err(error) = crate::agents::history::record_hook(&record) {
                         eprintln!("History of hook record: {error:#}");
                     }
                 }

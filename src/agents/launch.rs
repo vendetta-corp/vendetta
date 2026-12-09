@@ -36,7 +36,7 @@ struct SavedLaunch {
 }
 
 impl SavedLaunch {
-    fn validate(&self, entry: &crate::chooser::history::Entry) -> Result<()> {
+    fn validate(&self, entry: &crate::agents::history::Entry) -> Result<()> {
         ensure!(
             self.provider == entry.provider
                 && self.cwd == entry.cwd
@@ -483,7 +483,7 @@ fn remember_launch<H: Terminal + ?Sized>(
 }
 
 pub(crate) fn validate_idle_restore(
-    entry: &crate::chooser::history::Entry,
+    entry: &crate::agents::history::Entry,
     pane_pid: u32,
     pane_start: &str,
     persist: bool,
@@ -522,7 +522,7 @@ pub(crate) fn validate_idle_restore(
 
 pub(crate) fn restore<H: Terminal + ?Sized>(
     host: &H,
-    entry: &crate::chooser::history::Entry,
+    entry: &crate::agents::history::Entry,
 ) -> Result<LaunchReceipt> {
     let mut entry = entry.clone();
     crate::agents::harness::recover_metadata(&mut entry)?;
@@ -530,8 +530,8 @@ pub(crate) fn restore<H: Terminal + ?Sized>(
     ensure!(
         !server.is_empty()
             && (entry.server.is_empty()
-                || crate::chooser::history::server_namespace(&server)
-                    == crate::chooser::history::server_namespace(&entry.server)),
+                || crate::agents::history::server_namespace(&server)
+                    == crate::agents::history::server_namespace(&entry.server)),
         "This history belongs to a different tmux socket"
     );
     let guard = ResumeGuard::acquire(host, &entry.provider, &entry.session_id)?;

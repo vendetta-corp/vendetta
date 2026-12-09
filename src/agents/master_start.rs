@@ -224,8 +224,7 @@ pub(crate) struct Receipt {
 
 impl Receipt {
     pub(super) fn exited(&self) -> bool {
-        let Some((_, _, _, Some(boot))) = crate::chooser::history::server_parts(&self.server)
-        else {
+        let Some((_, _, _, Some(boot))) = crate::agents::history::server_parts(&self.server) else {
             return false;
         };
         if boot.len() != 36
@@ -244,7 +243,7 @@ impl Receipt {
             return false;
         }
         boot != current.trim()
-            || crate::chooser::history::process_exited(self.pane_pid, &self.pane_start)
+            || crate::agents::history::process_exited(self.pane_pid, &self.pane_start)
     }
 }
 

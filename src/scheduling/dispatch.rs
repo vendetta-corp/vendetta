@@ -317,7 +317,7 @@ fn may_already_run(schedule: &Schedule, before: &[Value]) -> bool {
 /// owner deleted it from the history, or its provider no longer has it, where
 /// it was (`hint`) or anywhere the provider keeps conversations.
 fn gone(provider: &str, session_id: &str, hint: Option<&Path>) -> Result<Option<&'static str>> {
-    if crate::chooser::history::conversation_deleted(provider, session_id)? {
+    if crate::agents::history::conversation_deleted(provider, session_id)? {
         return Ok(Some("deleted"));
     }
     Ok(
@@ -338,7 +338,7 @@ pub(crate) fn reusable(
     let provider = crate::agents::harness::registry::id_of(&schedule.provider)
         .filter(|provider| crate::agents::harness::capabilities(provider).transcripts)
         .with_context(|| format!("Cannot reuse a {} conversation", schedule.provider))?;
-    if crate::chooser::history::conversation_deleted(provider, session_id)? {
+    if crate::agents::history::conversation_deleted(provider, session_id)? {
         return Ok(None);
     }
     let hint = hint.filter(|file| file.is_file());

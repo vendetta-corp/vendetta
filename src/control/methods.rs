@@ -2,8 +2,8 @@
 
 use crate::{
     agents::discovery::{self, Agent, Discovered, Monitor, State},
+    agents::history,
     agents::transcripts,
-    chooser::history,
     control::owner::{Owner, Refusal},
     terminals::terminal::{Input, LaunchDestination, Pane, Terminal, TerminalRef},
 };

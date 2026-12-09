@@ -1966,8 +1966,8 @@ fn plan_deletion(control: &mut Control, links: &Arc<Links>, args: &Value) -> Res
 /// The sandbox's history entry as the host's deletion path takes it: its
 /// `server` marks the sandbox, so its keys are wrapped and its process is
 /// never looked for in the host's /proc.
-fn sandbox_entry(name: &str, entry: &Value) -> Result<crate::chooser::history::Entry> {
-    let mut entry: crate::chooser::history::Entry = serde_json::from_value(entry.clone())
+fn sandbox_entry(name: &str, entry: &Value) -> Result<crate::agents::history::Entry> {
+    let mut entry: crate::agents::history::Entry = serde_json::from_value(entry.clone())
         .context("The sandbox's history entry is malformed")?;
     entry.server = format!("{ENTRY_SERVER}{name}");
     entry.exited = true;
@@ -1975,7 +1975,7 @@ fn sandbox_entry(name: &str, entry: &Value) -> Result<crate::chooser::history::E
 }
 
 /// Whether a history entry is a sandbox's, and which.
-pub fn entry_sandbox(entry: &crate::chooser::history::Entry) -> Option<&str> {
+pub fn entry_sandbox(entry: &crate::agents::history::Entry) -> Option<&str> {
     entry.sandbox()
 }
 

@@ -43,11 +43,11 @@ impl vendetta_scheduler::Agents for Worker {
     }
 
     fn session_file_of(&self, provider: &str, session_id: &str) -> Option<String> {
-        crate::chooser::history::session_file_of(provider, session_id)
+        crate::agents::history::session_file_of(provider, session_id)
     }
 
     fn conversation_deleted(&self, provider: &str, session_id: &str) -> Result<bool> {
-        crate::chooser::history::conversation_deleted(provider, session_id)
+        crate::agents::history::conversation_deleted(provider, session_id)
     }
 
     fn reusable(

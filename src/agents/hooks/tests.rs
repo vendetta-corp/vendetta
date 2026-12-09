@@ -1,6 +1,6 @@
 use super::*;
 use crate::agents::discovery::process_start;
-use crate::chooser::history::Activity;
+use crate::agents::history::Activity;
 
 #[test]
 fn dead_native_bridge_cannot_recover_readiness_from_observer_records() {

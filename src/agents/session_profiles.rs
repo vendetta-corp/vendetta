@@ -292,7 +292,7 @@ pub(crate) fn verify_launch(
         "Agent launch token does not match the expected launch"
     );
     ensure!(
-        crate::chooser::history::server_parts(expected_server)
+        crate::agents::history::server_parts(expected_server)
             .is_some_and(|(_, _, _, boot)| boot.is_some())
             && server == expected_server,
         "Agent server does not match the expected launch"
@@ -309,7 +309,7 @@ pub(crate) fn bind(
     Store::open(&directory())?.bind(provider, session, token, expected)
 }
 
-pub(super) fn restore(entry: &crate::chooser::history::Entry) -> Result<Option<(String, Profile)>> {
+pub(super) fn restore(entry: &crate::agents::history::Entry) -> Result<Option<(String, Profile)>> {
     lookup(
         &entry.provider,
         &entry.session_id,
@@ -324,7 +324,7 @@ pub(super) fn lookup(
 ) -> Result<Option<(String, Profile)>> {
     let saved_marker = marker
         .is_none()
-        .then(|| crate::chooser::history::session_profile_marker(provider, session))
+        .then(|| crate::agents::history::session_profile_marker(provider, session))
         .flatten();
     let marker = marker.or(saved_marker.as_deref());
     let dir = directory();
