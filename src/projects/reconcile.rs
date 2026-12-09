@@ -2015,11 +2015,19 @@ impl Reconciler {
             .into_iter()
             .map(|place| place.place)
             .collect();
+        // Asked once a project: its many checkouts and worktrees share it.
+        let runs: std::cell::RefCell<HashMap<String, bool>> = Default::default();
+        let runs_declared = |id: &str| {
+            *runs
+                .borrow_mut()
+                .entry(id.to_owned())
+                .or_insert_with(|| projects.runs_declared(id))
+        };
         let roots: HashMap<String, String> = self
             .roots
             .iter()
             .filter_map(|root| Some((file::project_key(root)?, root.clone())))
-            .filter(|(id, _)| projects.runs_declared(id))
+            .filter(|(id, _)| runs_declared(id))
             .collect();
         let held = |id: &str| -> Vec<Value> {
             shared
@@ -2033,9 +2041,7 @@ impl Reconciler {
             let key_of = |declared: &Declared| file::project_key(&declared.folder);
             store.agents.retain(|declared| match key_of(declared) {
                 Some(id) => {
-                    roots.contains_key(&id)
-                        || !shared.contains_key(&id)
-                        || projects.runs_declared(&id)
+                    roots.contains_key(&id) || !shared.contains_key(&id) || runs_declared(&id)
                 }
                 None => true,
             });
