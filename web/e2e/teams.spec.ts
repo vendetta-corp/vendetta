@@ -34,6 +34,24 @@ test("nests a manager's team beneath it, marks the manager, and never the Master
   await expect(agents.locator(".row", { hasText: "Fix the HUD resize" }).locator(".team-tag--manager")).toBeVisible();
 });
 
+test("New agent in team starts one in the manager's project and team, beneath it from its first frame", async ({ page }) => {
+  await open(page);
+  await row(page, "Fix the HUD resize").click();
+  await page.getByRole("main", { name: "Fix the HUD resize" }).getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "New agent in team…" }).click();
+  const screen = page.getByRole("dialog", { name: "New chat" });
+  await expect(screen.getByTestId("new-chat-in-team")).toHaveText("Joins Fix the HUD resize’s team");
+  // Sent to its manager's team, never to the Master.
+  await expect(screen.getByRole("button", { name: "To Master" })).toHaveCount(0);
+  await screen.getByRole("textbox", { name: "First message" }).fill("Check the HUD on a second monitor");
+  await screen.getByRole("button", { name: "Start in vendetta" }).click();
+  await expect.poll(async () => (await launched()).at(-1)).toMatchObject({ in_team: "t2", prompt: "Check the HUD on a second monitor" });
+  // Beneath its manager, muted, never at the top level first.
+  const created = projectGroup(page, "vendetta").locator(".row", { has: page.locator(".row__title", { hasText: /^New / }) });
+  await expect(created).toHaveCount(1);
+  await expect(created).toHaveClass(/row--member/);
+});
+
 test("tags managers wherever their names show, and members wherever they are not beneath their manager", async ({ page }) => {
   await open(page);
   const lead = row(page, "Docs lead");

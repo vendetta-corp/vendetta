@@ -45,8 +45,9 @@ or a question; never to say "still waiting", "checks running", or "one test pass
 
 When the owner asks you to manage or absorb other agents, `vendetta agent adopt KEY...`
 makes you their manager: every client then shows them beneath you. `vendetta agent team`
-lists your team; agents you `create` join it, muted; `vendetta agent release KEY` takes
-one out of your team only. Plan, delegate with `send`, and verify; leave agents outside
+lists your team; agents you `create` join it, muted, from their start (`--in-team KEY`
+puts one in a sub-manager's team instead); `vendetta agent release KEY` takes one out
+of your team only. Plan, delegate with `send`, and verify; leave agents outside
 your team alone. Never adopt agents you didn't start unless the owner asks.
 
 - Tell each member in its brief: end a turn only with a finished report, a blocker, or a

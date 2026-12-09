@@ -848,3 +848,132 @@ fn a_chat_whose_agent_exits_before_the_router_binds_it_reads_exited() {
     // Kept across a restart: the launch says so.
     assert!(fixture.hub.lock().launch_of(&topic).unwrap().exited);
 }
+
+/// `in_team` names a manager's chat: the worker gets its conversation as
+/// `managed_by`, and the new chat shows under that manager, muted, from its
+/// first `topic` event, then as the router's listing has it once bound.
+#[test]
+fn a_new_agent_in_a_team_shows_under_its_manager_from_its_first_frame() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let launch = Gate::default();
+    let launching = launch.clone();
+    let calls = fake_control(socket_path.clone(), move |method, params| match method {
+        "create_agent" if params["check_only"] == true => Some(Ok(json!({"checked":true}))),
+        "create_agent" => {
+            launching.pass();
+            Some(Ok(json!({"process_key":"proc-1","provider":"omp"})))
+        }
+        "deliver_first" => Some(Ok(json!({"outcome":"ready"}))),
+        _ => None,
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+    seed_harnesses(&fixture);
+    let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
+    let lead = app.create("✓ p / Lead", None).unwrap().thread.unwrap();
+    std::fs::write(
+        fixture.directory.join("messaging-app-native-owner.json"),
+        json!({"topics":[{"conversation_key":"conv-lead","destination":{"channel":"app","thread":lead}}]})
+            .to_string(),
+    )
+    .unwrap();
+    let lead_chat = || crate::app::BoundChat {
+        topic: lead.clone(),
+        conversation_key: "conv-lead".into(),
+        ..Default::default()
+    };
+    fixture.hub.lock().set_chats(vec![lead_chat()]);
+    let (mut socket, _, _) = pair(&fixture);
+    // A chat with no agent behind it is no manager: refused before the worker.
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"x","action":"create","args":{"cwd":"/tmp",
+            "project":"p","provider":"omp","in_team":"t999"}}),
+    );
+    let refused = next_of(&mut socket, "agents_result");
+    assert_eq!(refused["ok"], false, "{refused}");
+    assert!(calls.lock().unwrap().is_empty());
+    let (epoch, seq) = {
+        let state = fixture.hub.lock();
+        (state.epoch.clone(), state.seq)
+    };
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"c","action":"create","args":{"cwd":"/tmp",
+            "project":"p","provider":"omp","prompt":"Help","in_team":lead}}),
+    );
+    let reply = next_of(&mut socket, "agents_result");
+    assert_eq!(reply["ok"], true, "{reply}");
+    let topic = reply["value"]["topic"].as_str().unwrap().to_owned();
+    let checked = calls.lock().unwrap()[0].clone();
+    assert_eq!(checked.1["managed_by"], "conv-lead");
+    assert!(checked.1.get("in_team").is_none());
+    // Its first frame already sits under the manager, muted.
+    let first_frame = fixture
+        .hub
+        .lock()
+        .events_after(&epoch, seq)
+        .unwrap()
+        .iter()
+        .map(|event| serde_json::from_str::<Value>(event).unwrap())
+        .find(|event| event["type"] == "topic" && event["topic"]["id"] == topic.as_str())
+        .unwrap();
+    assert_eq!(first_frame["topic"]["managers"], json!([lead]));
+    assert_eq!(first_frame["topic"]["muted"], true);
+    launch.open();
+    wait_until("the receipt", || {
+        fixture
+            .hub
+            .lock()
+            .launch_of(&topic)
+            .is_some_and(|launch| launch.process_key.is_some())
+    });
+    let launched = calls
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(m, p)| m == "create_agent" && p["defer_prompt"] == true)
+        .cloned()
+        .unwrap();
+    assert_eq!(launched.1["managed_by"], "conv-lead");
+    assert_eq!(
+        fixture
+            .hub
+            .lock()
+            .launch_of(&topic)
+            .unwrap()
+            .managed_by
+            .as_deref(),
+        Some("conv-lead")
+    );
+    // Bound, before the teams watcher places it: the listing's managers.
+    let seq = fixture.hub.lock().seq;
+    {
+        let mut state = fixture.hub.lock();
+        state.launches_bound(std::slice::from_ref(&topic));
+        state.set_chats(vec![
+            lead_chat(),
+            crate::app::BoundChat {
+                topic: topic.clone(),
+                conversation_key: "conv-new".into(),
+                muted: true,
+                managers: vec!["conv-lead".into()],
+                ..Default::default()
+            },
+        ]);
+    }
+    let state = fixture.hub.lock();
+    let shown = state.wire_topic(state.topic(&topic).unwrap());
+    assert_eq!(shown.managers, vec![lead.clone()]);
+    assert!(shown.muted);
+    // Nothing about its place changed, so devices hear of no move.
+    assert!(
+        state
+            .events_after(&epoch, seq)
+            .unwrap()
+            .iter()
+            .map(|event| serde_json::from_str::<Value>(event).unwrap())
+            .filter(|event| event["type"] == "topic" && event["topic"]["id"] == topic.as_str())
+            .all(|event| event["topic"]["managers"] == json!([lead]))
+    );
+}

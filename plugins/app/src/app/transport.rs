@@ -674,6 +674,15 @@ impl Transport for App {
         self.create(name, group)
     }
 
+    fn create_for(
+        &mut self,
+        name: &str,
+        group: Option<&str>,
+        agent: &crate::router::Agent,
+    ) -> Result<Destination> {
+        self.open_topic(name, group, Some(agent))
+    }
+
     fn rename(&mut self, destination: &Destination, name: &str) -> Result<RenameOutcome> {
         self.rename(destination, name)
     }
