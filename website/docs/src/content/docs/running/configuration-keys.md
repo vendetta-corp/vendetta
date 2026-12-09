@@ -1,7 +1,7 @@
 ---
 title: "Configuration keys"
 description: "Every key ~/.config/vendetta/config.toml takes, with its default."
-lastUpdated: 2026-12-09
+lastUpdated: 2026-12-08
 lead: false
 ---
 
