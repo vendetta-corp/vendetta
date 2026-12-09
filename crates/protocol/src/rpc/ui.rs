@@ -242,13 +242,13 @@ pub enum PageRead {
     /// The patches since the caller's revision, oldest first.
     Patches(PagePatches),
     /// The whole page.
-    Whole(vendetta_kit::ui::Page),
+    Whole(vendetta_app_wire::ui::Page),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct PagePatches {
     pub rev: u64,
-    pub patches: Vec<vendetta_kit::ui::Patch>,
+    pub patches: Vec<vendetta_app_wire::ui::Patch>,
 }
 
 /// The action of a node: its plugin's answer to the action and arguments it

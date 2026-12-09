@@ -1875,8 +1875,8 @@ With APNs set up, `features.live_activities` is `true` and the server shows Live
 Activities on iPhones through it (`apns-push-type: liveactivity`, topic the app's
 bundle identifier plus `.push-type.liveactivity`). Both kinds use the attributes type
 `VendettaActivity` with `{kind: "status"|"agent", key}`, `key` the activity's id and
-start (`ID@MS`); `content-state` is `vendetta_kit::live::Content`
-(`crates/kit/src/live.rs`): one-word keys, times in integer milliseconds. An agent's
+start (`ID@MS`); `content-state` is `vendetta_app_wire::live::Content`
+(`crates/app-wire/src/live.rs`; its limits `crates/kit/src/live.rs`): one-word keys, times in integer milliseconds. An agent's
 activity carries `source` (at most 40 characters): the agent's title, or the plugin's or
 process's name that started it; the status activity never does. The widget shows it as a
 small line on the lock screen and in the expanded island; a tap opens `topic`, the

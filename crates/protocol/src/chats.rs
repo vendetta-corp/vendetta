@@ -8,7 +8,7 @@ use std::{
 
 /// The built-in project's name, the same string as its tmux session's and as
 /// every client shows it.
-pub use vendetta_kit::constants::CHATS;
+pub use vendetta_app_wire::CHATS;
 
 /// Vendetta's per-user data root: `$XDG_DATA_HOME/vendetta`, else
 /// `$HOME/.local/share/vendetta`.

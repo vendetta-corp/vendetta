@@ -8,7 +8,10 @@ use serde::{Deserialize, Serialize};
 use typeshare::typeshare;
 
 pub mod frames;
+pub mod live;
+pub mod names;
 pub mod schema;
+pub mod ui;
 
 pub use frames::*;
 

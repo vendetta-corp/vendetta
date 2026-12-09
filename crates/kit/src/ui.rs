@@ -7,36 +7,10 @@ use crate::fold::Matcher;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashSet};
+pub use vendetta_app_wire::ui::{Page, Patch};
 
 /// The layer's version, which each `ui` frame carries.
 pub const VERSION: u32 = 1;
-
-/// A page: its title, its root's key, and every node by key. A node's
-/// fields are its kind's (docs/dev/plugin-ui.md).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct Page {
-    #[serde(default)]
-    pub rev: u64,
-    #[serde(default)]
-    pub title: String,
-    #[serde(default)]
-    pub root: String,
-    #[serde(default)]
-    pub nodes: BTreeMap<String, Value>,
-}
-
-/// What changed between two revisions: each node set, or removed (`null`),
-/// and the root and title when they changed.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct Patch {
-    pub rev: u64,
-    #[serde(default)]
-    pub set: Map<String, Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub root: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
-}
 
 /// The patch from `old` to `new`, numbered `rev`; none when nothing changed.
 pub fn diff(old: &Page, new: &Page, rev: u64) -> Option<Patch> {

@@ -17,8 +17,6 @@ wasm = ["dep:wasm-bindgen"]
 ffi = ["dep:uniffi"]
 # UniFFI's generator, which writes the Swift bindings.
 bindgen = ["ffi", "uniffi/cli"]
-# JSON Schemas of the Live Activity types, for the control socket's schema.
-schema = []
 
 [[bin]]
 name = "uniffi-bindgen"

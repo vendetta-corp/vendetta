@@ -11,7 +11,7 @@ case $prof in
   tests) cmd="cargo nextest run --workspace --locked --no-run" ;;
   clippy) cmd="cargo clippy --workspace --all-targets --locked -- -D warnings -A clippy::items_after_test_module" ;;
 esac
-waitload() { while awk '{exit !($1>=16)}' /proc/loadavg; do sleep 20; done; }
+waitload() { while awk '{exit !($1>=28)}' /proc/loadavg; do sleep 20; done; }
 $cmd >/dev/null 2>&1  # warm
 n=0
 for f in "$@"; do

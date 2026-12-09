@@ -1,11 +1,8 @@
 //! Names people type: a project's sandbox name as the worker folds it, the
 //! names a person or sandbox can have, what a display name or a person's
 //! name on this host must be, a clone's name, and who a chat is shared with.
-//! The worker (`vendetta_protocol`) uses these same rules.
-
-fn separator(c: char) -> bool {
-    matches!(c, '_' | '.' | '-')
-}
+//! The sandbox and person rules are `vendetta_app_wire::names`, which the
+//! worker checks too.
 
 /// The sandbox name a typed project name becomes: lowercase ASCII letters,
 /// digits, `_`, `.`, and `-` kept; every run of anything else, spaces
@@ -14,44 +11,10 @@ fn separator(c: char) -> bool {
 #[cfg_attr(feature = "ffi", uniffi::export(name = "name_sandbox"))]
 #[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen(js_name = sandboxName))]
 pub fn sandbox_name(typed: &str) -> Option<String> {
-    let mut folded = String::new();
-    for c in typed.chars() {
-        let c = c.to_ascii_lowercase();
-        if c.is_ascii_lowercase() || c.is_ascii_digit() || separator(c) {
-            folded.push(c);
-        } else if !folded.ends_with('-') {
-            folded.push('-');
-        }
-    }
-    let mut name = folded.trim_matches(separator).to_owned();
-    name.truncate(63);
-    let name = name.trim_end_matches(separator).to_owned();
-    valid_sandbox_name(&name).then_some(name)
+    vendetta_app_wire::names::sandbox_name(typed)
 }
 
-/// Whether `name` can name a project sandbox: what a container name allows,
-/// lowercase, at most 63 bytes.
-pub fn valid_sandbox_name(name: &str) -> bool {
-    let bytes = name.as_bytes();
-    !bytes.is_empty()
-        && bytes.len() <= 63
-        && (bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit())
-        && bytes.iter().all(|byte| {
-            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'_' | b'.' | b'-')
-        })
-}
-
-/// Whether `name` can name a person: an instance's Linux user name, or the
-/// admin's, as `vendetta instance` allows them.
-pub fn valid_person_name(name: &str) -> bool {
-    let bytes = name.as_bytes();
-    !bytes.is_empty()
-        && bytes.len() <= 32
-        && bytes[0].is_ascii_lowercase()
-        && bytes.iter().all(|byte| {
-            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'_' | b'-')
-        })
-}
+pub use vendetta_app_wire::names::{valid_person_name, valid_sandbox_name};
 
 /// Why a person's name on this host will not do, as `vendetta instance
 /// add` takes it: lowercase letters, digits, `-` and `_`, starting with a
