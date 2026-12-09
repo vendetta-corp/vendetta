@@ -1,6 +1,6 @@
 //! Where a plugin comes from: `OWNER/REPO[/SUBDIR]` on GitHub,
 //! `HOST/OWNER/REPO[/SUBDIR]` on any forge, or any git URL or local path,
-//! with `//SUBDIR` after it.
+//! with `//SUBDIR` after it. Fetching one is `plugins::install`'s.
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -32,15 +32,23 @@ fn scp_like(text: &str) -> bool {
     })
 }
 
+/// A relative path that stays inside its folder: no `..`, no leading `/`.
+pub(crate) fn inside(path: &str) -> bool {
+    let path = path.strip_prefix("./").unwrap_or(path);
+    !path.is_empty()
+        && !path.starts_with('/')
+        && !path.contains('\0')
+        && path
+            .split('/')
+            .all(|part| !part.is_empty() && part != "." && part != "..")
+}
+
 fn checked_subdir(subdir: &str) -> Result<Option<String>> {
     let subdir = subdir.trim_matches('/');
     if subdir.is_empty() {
         return Ok(None);
     }
-    ensure!(
-        super::manifest::inside(subdir),
-        "{subdir}: a folder in the repository"
-    );
+    ensure!(inside(subdir), "{subdir}: a folder in the repository");
     Ok(Some(subdir.to_owned()))
 }
 
@@ -118,37 +126,6 @@ impl Source {
             subdir: checked_subdir(&rest[2..].join("/"))?,
             git_ref,
         })
-    }
-
-    /// Clones it into `into` (absent), its default branch or `ref`, and
-    /// gives the commit.
-    pub fn fetch(&self, into: &std::path::Path, quiet: bool) -> Result<String> {
-        let mut argv: Vec<String> = ["git", "clone", "--quiet", "--depth", "1", "--no-tags"]
-            .map(str::to_owned)
-            .into();
-        if let Some(git_ref) = &self.git_ref {
-            argv.extend(["--branch".into(), git_ref.clone()]);
-        }
-        argv.extend([
-            "--".into(),
-            self.url.clone(),
-            into.to_string_lossy().into_owned(),
-        ]);
-        super::run(&argv, None, super::FETCH_TIME, quiet)
-            .with_context(|| format!("Fetching {}", self.url))?;
-        let output = std::process::Command::new("git")
-            .args(["-C"])
-            .arg(into)
-            .args(["rev-parse", "HEAD"])
-            .output()?;
-        ensure!(output.status.success(), "{}: no commit", self.url);
-        let commit = String::from_utf8(output.stdout)?.trim().to_owned();
-        ensure!(
-            commit.len() >= 40 && commit.bytes().all(|b| b.is_ascii_hexdigit()),
-            "{}: no commit",
-            self.url
-        );
-        Ok(commit)
     }
 
     /// The plugin's folder in a clone at `checkout`.

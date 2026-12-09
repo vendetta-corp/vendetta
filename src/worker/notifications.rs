@@ -1,5 +1,7 @@
 //! The resident worker: what each alert pushes, and plugin lifetime and status.
 
+use crate::base::settings::notifications::visible;
+pub(crate) use crate::base::settings::notifications::{Settings, validate};
 use crate::{
     agents::relay::{self, Relay},
     chooser::history::{self, Activity, Entry},
@@ -45,17 +47,6 @@ const MAX_STATE_BYTES: u64 = 4096;
 // State files must never follow a symlink supplied by another process.
 const NOFOLLOW: i32 = libc::O_NOFOLLOW;
 
-#[derive(Clone, Default, Deserialize, schemars::JsonSchema)]
-#[serde(default, deny_unknown_fields)]
-pub(crate) struct Settings {
-    /// A host name shown in each alert; empty for none.
-    pub(super) label: String,
-    /// Alerts name the agent by its title, which may hold private text.
-    pub(super) include_title: bool,
-    /// Finished-turn alerts show the start of the agent's final reply.
-    pub(super) include_reply: bool,
-}
-
 #[derive(clap::Subcommand)]
 pub(crate) enum Command {
     /// Start one detached worker for this state directory.
@@ -72,21 +63,6 @@ pub(crate) enum Command {
     /// Send a test alert through every plugin that delivers alerts;
     /// fail if any of them fails.
     Test,
-}
-
-fn visible(character: char) -> bool {
-    !character.is_control()
-        && !matches!(character, '\u{061c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
-}
-
-pub(crate) fn validate(settings: &Settings) -> Result<()> {
-    ensure!(
-        (settings.label.is_empty() || !settings.label.trim().is_empty())
-            && settings.label.chars().count() <= 64
-            && settings.label.chars().all(visible),
-        "notifications.label must be empty or contain at most 64 visible characters, without control characters"
-    );
-    Ok(())
 }
 
 pub(crate) fn command(
@@ -894,7 +870,7 @@ fn reload(
         crate::agents::master_start::configure(
             &new.config.master,
             new.config.terminal_tmux().socket.as_deref(),
-            crate::agents::master_start::config_path().map(Path::to_path_buf),
+            crate::config::running().map(Path::to_path_buf),
         )?;
     }
     if plan.harnesses {

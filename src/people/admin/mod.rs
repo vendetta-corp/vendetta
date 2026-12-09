@@ -233,7 +233,7 @@ pub(crate) fn route(control: &mut Control, name: &str, args: &Value) -> Result<O
             require_owner(control, name)?;
             let name = sandbox_name(&args.name)?;
             let removal = crate::people::sandboxes::container::removal(
-                crate::agents::master_start::config_path().map(ToOwned::to_owned),
+                crate::config::running().map(ToOwned::to_owned),
                 name,
                 args.delete_folder,
             )?;
@@ -261,7 +261,7 @@ pub(crate) fn route(control: &mut Control, name: &str, args: &Value) -> Result<O
             ensure!(
                 args.stop
                     || !crate::people::sandboxes::container::running(
-                        crate::agents::master_start::config_path().map(ToOwned::to_owned),
+                        crate::config::running().map(ToOwned::to_owned),
                         &name
                     )?,
                 "sandbox_busy: {name} is running. Recreating it stops it first, which ends its agents."
@@ -524,7 +524,7 @@ fn project_create(args: wire::SandboxProjectCreate) -> Result<Value> {
 /// A recorded project whose sandbox was never made: its sandbox actions
 /// are refused, in the apps' words, before anything runs.
 fn unfinished(name: &str) -> Result<()> {
-    let config = crate::agents::master_start::config_path().map(ToOwned::to_owned);
+    let config = crate::config::running().map(ToOwned::to_owned);
     let recorded = crate::people::sandboxes::projects::read(&vendetta_protocol::state_directory())?
         .contains_key(name);
     ensure!(
@@ -537,7 +537,7 @@ fn unfinished(name: &str) -> Result<()> {
 /// Finishes each create a restart cut off, once, as its own job; a create
 /// that failed on its own waits for the person's Retry.
 fn resume_cut_off() {
-    let config = crate::agents::master_start::config_path().map(ToOwned::to_owned);
+    let config = crate::config::running().map(ToOwned::to_owned);
     for name in crate::people::sandboxes::container::cut_off(config) {
         // A create still running, outside the worker that started it, is not cut off.
         if create_running(&name) {
@@ -607,7 +607,7 @@ fn create_job_for(
     // Checked now, so the app hears `not_git`, an unknown host, or a VM
     // runtime that cannot run here before any job.
     let plan = crate::people::sandboxes::container::resolve(
-        crate::agents::master_start::config_path().map(ToOwned::to_owned),
+        crate::config::running().map(ToOwned::to_owned),
         source.clone(),
         make_git,
         remote,
@@ -672,7 +672,7 @@ fn project_remove(control: &mut Control, plan: &str) -> Result<Value> {
     let (name, delete_folder) = crate::people::sandboxes::container::parse_plan(plan)?;
     // The conversations the owner confirmed: the plan lists them, so it
     // still being the same plan means they are the same ones.
-    let config = crate::agents::master_start::config_path().map(ToOwned::to_owned);
+    let config = crate::config::running().map(ToOwned::to_owned);
     let current =
         crate::people::sandboxes::container::removal(config.clone(), &name, delete_folder)?;
     ensure!(
@@ -740,7 +740,7 @@ fn project_remove(control: &mut Control, plan: &str) -> Result<Value> {
 
 /// A pairing code of this person's app, for the admin to hand over.
 pub(super) fn pair_here() -> Result<Value> {
-    let file = crate::agents::master_start::config_path();
+    let file = crate::config::running();
     let config = crate::config::Config::load(file.map(Into::into))?;
     let argv: Vec<OsString> = vendetta_plugins::pairing(&config.plugins, file, true)?
         .into_iter()

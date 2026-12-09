@@ -138,7 +138,7 @@ pub(crate) fn while_starting<T>(id: &str, mut attempt: impl FnMut() -> Result<T>
     };
     hold_until_kept(
         &vendetta_protocol::state_directory().join("harnesses"),
-        &crate::plugins::harness_plugin_names(&config),
+        &vendetta_plugins::harness_plugin_names(&config.plugins),
         id,
         || crate::plugins::identify_kept_harnesses(&config),
         attempt,
@@ -183,7 +183,7 @@ pub(crate) fn first_launchable() -> Result<vendetta_protocol::ProviderId> {
         return first();
     };
     let directory = vendetta_protocol::state_directory().join("harnesses");
-    let plugins = crate::plugins::harness_plugin_names(&config);
+    let plugins = vendetta_plugins::harness_plugin_names(&config.plugins);
     hold(
         STARTING,
         || {

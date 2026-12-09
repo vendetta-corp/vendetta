@@ -582,11 +582,10 @@ fn drop_shadowed(records: &mut [ProjectRecord]) -> bool {
 /// Every record, Chats first, after a sweep of gone checkouts.
 pub(crate) fn records() -> Result<Vec<ProjectRecord>> {
     // The places a checkout can be on: this worker and its configured sandboxes.
-    let places = crate::people::sandboxes::settings(
-        crate::agents::master_start::config_path().map(ToOwned::to_owned),
-    )
-    .ok()
-    .map(|settings| settings.projects.keys().cloned().collect::<Vec<_>>());
+    let places =
+        crate::people::sandboxes::settings(crate::config::running().map(ToOwned::to_owned))
+            .ok()
+            .map(|settings| settings.projects.keys().cloned().collect::<Vec<_>>());
     records_in(
         &vendetta_protocol::state_directory(),
         now_ms(),

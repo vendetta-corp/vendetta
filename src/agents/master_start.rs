@@ -18,7 +18,6 @@ use std::{
 struct Configuration {
     socket: Option<PathBuf>,
     start: Option<Settings>,
-    path: Option<PathBuf>,
 }
 
 impl Configuration {
@@ -39,19 +38,12 @@ pub(crate) fn configure(
     path: Option<PathBuf>,
 ) -> Result<()> {
     let socket = socket.map(absolute).transpose()?;
-    let path = path.as_deref().map(absolute).transpose()?;
+    crate::config::set_running(path.as_deref().map(absolute).transpose()?);
     CONFIGURATION.set(Configuration {
         socket,
         start: settings.start.clone(),
-        path,
     });
     Ok(())
-}
-
-pub(crate) fn config_path() -> Option<&'static Path> {
-    CONFIGURATION
-        .get()
-        .and_then(|config| config.path.as_deref())
 }
 
 /// Whether there is a Master, whatever the server: `[master.start]` is set.

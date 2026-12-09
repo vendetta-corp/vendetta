@@ -22,8 +22,9 @@ impl vendetta_scheduler::Agents for Worker {
         // An enabled harness plugin is known before its declaration arrives,
         // as `[harnesses]` takes it.
         let plugin = format!("harness-{provider}");
-        crate::config::load_current()
-            .is_ok_and(|config| crate::plugins::harness_plugin_names(&config).contains(&plugin))
+        crate::config::load_current().is_ok_and(|config| {
+            vendetta_plugins::harness_plugin_names(&config.plugins).contains(&plugin)
+        })
     }
 
     fn capabilities(&self, provider: &str) -> Capabilities {
@@ -68,7 +69,7 @@ impl vendetta_scheduler::Agents for Worker {
     }
 
     fn config_path(&self) -> Option<PathBuf> {
-        crate::agents::master_start::config_path().map(ToOwned::to_owned)
+        crate::config::running().map(ToOwned::to_owned)
     }
 
     fn keep_finished(&self) -> Result<usize> {

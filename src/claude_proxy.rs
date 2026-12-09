@@ -7,9 +7,10 @@
 //! The same targets, with what the admin shares besides the login, are the
 //! tools plugin's (`crate::tools`).
 
+pub(crate) use crate::base::settings::claude::{Default, Settings};
 pub(crate) use crate::people::sharing::Login;
 use anyhow::{Context, Result};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use vendetta_protocol::rpc::ui::{
@@ -80,27 +81,6 @@ pub fn forward(listen: &str, socket: &Path) -> Result<()> {
         });
     }
     Ok(())
-}
-
-/// `[claude]`: where this worker's targets' Claude login comes from when
-/// their entry names no source.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
-#[serde(default, deny_unknown_fields)]
-pub struct Settings {
-    pub login: Default,
-}
-
-/// `[claude] login`.
-#[derive(
-    Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, schemars::JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum Default {
-    /// The coordinator's proxy while joined to one that runs it, else this worker's.
-    #[default]
-    Auto,
-    Own,
-    Coordinator,
 }
 
 static CONFIGURATION: crate::config::Live<Settings> = crate::config::Live::new();

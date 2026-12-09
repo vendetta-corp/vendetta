@@ -1,22 +1,13 @@
 //! Launches into a new terminal window, for agents outside any multiplexer.
 use anyhow::{Context, Result, ensure};
-use serde::Deserialize;
+
+pub(crate) use crate::base::settings::launch::Settings;
 use std::{
     os::unix::process::CommandExt,
     path::Path,
     process::{Command, Stdio},
     sync::LazyLock,
 };
-
-#[derive(Clone, Debug, Default, Deserialize, schemars::JsonSchema)]
-#[serde(default, deny_unknown_fields)]
-pub(crate) struct Settings {
-    /// The argv that opens a terminal window; the agent command is appended and
-    /// `{cwd}` is replaced.
-    pub(super) window: Vec<String>,
-    /// The terminal a launch goes to when nothing says where: `tmux`, `kitty`, ...
-    pub(super) terminal: String,
-}
 
 static CONFIGURATION: crate::config::Live<Settings> = crate::config::Live::new();
 static DEFAULTS: LazyLock<Settings> = LazyLock::new(Settings::default);
@@ -49,16 +40,6 @@ pub(crate) fn expected(kind: &str) -> bool {
 
 fn settings() -> &'static Settings {
     CONFIGURATION.get().unwrap_or(&DEFAULTS)
-}
-
-pub(crate) fn validate(settings: &Settings) -> Result<()> {
-    ensure!(
-        settings.window.is_empty()
-            || (!settings.window[0].is_empty()
-                && settings.window.iter().all(|arg| !arg.contains('\0'))),
-        "launch.window must be a nonempty argv without NUL bytes"
-    );
-    Ok(())
 }
 
 /// The terminal launches go to when nothing says where.
@@ -140,6 +121,7 @@ pub(crate) fn launch(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::base::settings::launch::validate;
 
     #[test]
     fn window_argv_must_be_usable() {

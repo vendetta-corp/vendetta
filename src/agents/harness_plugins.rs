@@ -463,7 +463,7 @@ pub(crate) fn kept_pending(directory: &Path, plugins: &[String], id: &str) -> bo
 /// starting, or no run has declared it.
 pub(crate) fn any_starting() -> bool {
     crate::config::load_current().is_ok_and(|config| {
-        crate::plugins::harness_plugin_names(&config)
+        vendetta_plugins::harness_plugin_names(&config.plugins)
             .iter()
             .filter_map(|plugin| plugin.strip_prefix("harness-"))
             .any(starting)
@@ -480,8 +480,9 @@ pub(crate) fn starting(id: &str) -> bool {
     // One no run has declared yet starts with its enabled plugin.
     known.unwrap_or_else(|| {
         let plugin = format!("harness-{id}");
-        crate::config::load_current()
-            .is_ok_and(|config| crate::plugins::harness_plugin_names(&config).contains(&plugin))
+        crate::config::load_current().is_ok_and(|config| {
+            vendetta_plugins::harness_plugin_names(&config.plugins).contains(&plugin)
+        })
     })
 }
 

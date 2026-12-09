@@ -872,7 +872,7 @@ fn list_sandboxes(links: &Links) -> Result<wire::SandboxList> {
 
 /// A sandbox's owner tags, from the settings now.
 pub(crate) fn tags_of(sandbox: &super::Sandbox) -> Vec<String> {
-    super::settings(crate::agents::master_start::config_path().map(ToOwned::to_owned))
+    super::settings(crate::config::running().map(ToOwned::to_owned))
         .map(|settings| sandbox_tags(&settings, sandbox))
         .unwrap_or_default()
 }

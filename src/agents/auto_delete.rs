@@ -6,9 +6,7 @@
 //! files stay. Kept conversations, other live ones, those a schedule
 //! remembers, the Master, and a manager with members never go; nor does
 //! anything while any of that cannot be read.
-use anyhow::{Context, Result, bail, ensure};
-use regex::Regex;
-use serde::Deserialize;
+use anyhow::Result;
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
@@ -18,14 +16,9 @@ use std::{
 };
 use vendetta_protocol::rpc::deletions::{AutoDeleted, AutoDeletion};
 
-const MINUTE_MS: i64 = 60 * 1000;
-const HOUR_MS: i64 = 60 * MINUTE_MS;
-const DAY_MS: i64 = 24 * HOUR_MS;
-/// The shortest `after`.
-const MIN_AFTER_MS: i64 = MINUTE_MS;
-/// The longest `after`: the history keeps a stopped conversation seven days
-/// from its last activity, and a pass can delete only what it still lists.
-const MAX_AFTER_MS: i64 = 6 * DAY_MS;
+use crate::base::settings::auto_delete::MINUTE_MS;
+pub(crate) use crate::base::settings::auto_delete::{Policy, Settings, duration_ms};
+
 /// The most conversations one pass deletes; the next pass takes the rest.
 const PER_PASS: usize = 16;
 /// The most ephemeral conversations one check deletes.
@@ -38,140 +31,21 @@ const INTERVAL: Duration = Duration::from_secs(10 * 60);
 /// How long after the configuration changes a pass runs.
 const SETTLE: Duration = Duration::from_secs(5);
 
-/// `[auto_delete]`.
-#[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
-#[serde(default, deny_unknown_fields)]
-pub(crate) struct Settings {
-    /// Delete stopped conversations once `after` has passed.
-    pub(super) enabled: bool,
-    /// How long a conversation stays after it stopped, as `72h`, `3d`, or `1d12h`.
-    pub(super) after: String,
-    /// Regexes over project names; empty means every project.
-    pub(crate) projects: Vec<String>,
-    /// Regexes over project names; a match is never auto-deleted.
-    pub(super) skip_projects: Vec<String>,
-    /// How long an ephemeral conversation stays idle before it goes, enabled
-    /// or not.
-    pub(super) ephemeral_after: String,
-}
-
-impl Default for Settings {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            after: "72h".into(),
-            projects: Vec::new(),
-            skip_projects: Vec::new(),
-            ephemeral_after: "30m".into(),
-        }
+/// Why `policy` leaves a project alone, if it does.
+fn excludes(policy: &Policy, project: &str) -> Option<Reason> {
+    if let Some(skip) = policy.skip.iter().find(|skip| skip.is_match(project)) {
+        return Some(Reason::Skipped(skip.as_str().to_owned()));
     }
-}
-
-/// The checked settings.
-#[derive(Debug)]
-pub(super) struct Policy {
-    pub(super) after: String,
-    pub(super) after_ms: i64,
-    pub(super) ephemeral_after: String,
-    pub(super) ephemeral_ms: i64,
-    projects: Vec<Regex>,
-    skip: Vec<Regex>,
-}
-
-impl Settings {
-    pub(super) fn policy(&self) -> Result<Policy> {
-        let after_ms = duration_ms(&self.after).context("auto_delete.after")?;
-        ensure!(
-            (MIN_AFTER_MS..=MAX_AFTER_MS).contains(&after_ms),
-            "auto_delete.after must be from 1m to 6d: the history keeps a stopped conversation seven days"
-        );
-        let ephemeral_ms =
-            duration_ms(&self.ephemeral_after).context("auto_delete.ephemeral_after")?;
-        ensure!(
-            (MIN_AFTER_MS..=MAX_AFTER_MS).contains(&ephemeral_ms),
-            "auto_delete.ephemeral_after must be from 1m to 6d: the history keeps a stopped conversation seven days"
-        );
-        let compile = |name: &str, patterns: &[String]| {
-            patterns
-                .iter()
-                .enumerate()
-                .map(|(index, pattern)| {
-                    ensure!(
-                        !pattern.is_empty(),
-                        "auto_delete.{name}[{index}] is empty; it would match every project"
-                    );
-                    Regex::new(pattern).with_context(|| {
-                        format!("auto_delete.{name}[{index}] {pattern:?} is not a valid regex")
-                    })
-                })
-                .collect::<Result<Vec<_>>>()
-        };
-        Ok(Policy {
-            after: self.after.trim().to_owned(),
-            after_ms,
-            ephemeral_after: self.ephemeral_after.trim().to_owned(),
-            ephemeral_ms,
-            projects: compile("projects", &self.projects)?,
-            skip: compile("skip_projects", &self.skip_projects)?,
-        })
-    }
-}
-
-pub(crate) fn validate(settings: &Settings) -> Result<()> {
-    settings.policy().map(drop)
-}
-
-/// A duration of days, hours, and minutes, largest first, each at most
-/// once: `72h`, `3d`, `90m`, `1d12h`.
-pub(crate) fn duration_ms(text: &str) -> Result<i64> {
-    let invalid = || format!("Invalid duration {text:?}; use a form like 72h, 3d, 90m, or 1d12h");
-    let mut total = 0i64;
-    let mut number = String::new();
-    let mut last = 0;
-    for character in text.trim().chars() {
-        if character.is_ascii_digit() {
-            number.push(character);
-            continue;
-        }
-        let (rank, unit) = match character {
-            'd' => (3, DAY_MS),
-            'h' => (2, HOUR_MS),
-            'm' => (1, MINUTE_MS),
-            _ => bail!(invalid()),
-        };
-        ensure!(
-            !number.is_empty() && number.len() <= 6 && (last == 0 || rank < last),
-            invalid()
-        );
-        last = rank;
-        total += number
-            .parse::<i64>()
-            .map_err(|_| anyhow::anyhow!(invalid()))?
-            * unit;
-        number.clear();
-    }
-    ensure!(number.is_empty() && last != 0, invalid());
-    Ok(total)
-}
-
-impl Policy {
-    /// Why a project is left alone, if it is.
-    fn excludes(&self, project: &str) -> Option<Reason> {
-        if let Some(skip) = self.skip.iter().find(|skip| skip.is_match(project)) {
-            return Some(Reason::Skipped(skip.as_str().to_owned()));
-        }
-        (!self.projects.is_empty() && !self.projects.iter().any(|only| only.is_match(project)))
-            .then_some(Reason::NotIncluded)
-    }
+    (!policy.projects.is_empty() && !policy.projects.iter().any(|only| only.is_match(project)))
+        .then_some(Reason::NotIncluded)
 }
 
 type Stamp = Option<(SystemTime, u64)>;
 
 /// The configuration file and when it last changed, as far as it tells.
 pub(crate) fn stamp() -> Result<(Option<PathBuf>, Stamp), String> {
-    let path =
-        crate::config::path(crate::agents::master_start::config_path().map(ToOwned::to_owned))
-            .map_err(|error| format!("{error:#}"))?;
+    let path = crate::config::path(crate::config::running().map(ToOwned::to_owned))
+        .map_err(|error| format!("{error:#}"))?;
     let stamp = path.as_ref().and_then(|path| {
         let meta = std::fs::metadata(path).ok()?;
         Some((meta.modified().ok()?, meta.len()))
@@ -500,7 +374,7 @@ impl Judge {
         if candidate.activity == Activity::Busy {
             return Err(Reason::Active);
         }
-        let excluded = self.policy.excludes(candidate.project);
+        let excluded = excludes(&self.policy, candidate.project);
         let after = (self.enabled && stopped && excluded.is_none())
             .then(|| candidate.since_ms.saturating_add(self.policy.after_ms));
         if ephemeral {
@@ -841,6 +715,7 @@ pub(crate) fn start(tmux_socket: PathBuf) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::base::settings::auto_delete::{DAY_MS, HOUR_MS, validate};
 
     #[test]
     fn durations_take_days_hours_and_minutes_largest_first() {

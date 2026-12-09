@@ -7,8 +7,7 @@ use anyhow::Result;
 use vendetta_protocol::rpc::hosts::{SandboxRuntime, SandboxRuntimeList};
 
 pub fn list() -> Result<SandboxRuntimeList> {
-    let settings =
-        super::settings(crate::agents::master_start::config_path().map(ToOwned::to_owned))?;
+    let settings = super::settings(crate::config::running().map(ToOwned::to_owned))?;
     Ok(listed(&settings, |name| {
         Runtime::named(&settings, name).and_then(|runtime| runtime.describe())
     }))

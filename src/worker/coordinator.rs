@@ -5,6 +5,7 @@
 //! backoff when the link ends. With no `[coordinator]` table it never dials,
 //! and `coordinator_status` reads `off`: a worker alone works as it did.
 
+pub(crate) use crate::base::settings::coordinator::Settings;
 use crate::coordinator::{Line, Own, endpoint, now_ms, serve};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -21,21 +22,6 @@ use vendetta_protocol::{
     Event,
     rpc::coordinator::{CoordinatorStatusReply, Join, Joined, LINK_PROTOCOL, LinkHello, LinkState},
 };
-
-/// `[coordinator]` in a worker's config: which coordinator it joined.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct Settings {
-    /// The coordinator's address, as `vendetta coordinator join` wrote it.
-    pub url: String,
-}
-
-pub fn validate(settings: &Option<Settings>) -> Result<()> {
-    if let Some(settings) = settings {
-        endpoint(&settings.url).context("[coordinator] url")?;
-    }
-    Ok(())
-}
 
 /// What `join` gave this worker: `coordinator/enrollment.json`, private.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1165,6 +1151,7 @@ pub(crate) fn report(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::base::settings::coordinator::validate;
 
     #[test]
     fn join_adds_the_table_and_leave_takes_only_it() {

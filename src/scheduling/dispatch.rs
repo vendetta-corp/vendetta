@@ -683,10 +683,8 @@ fn renamed(schedule: &Schedule) -> Schedule {
 
 /// The sandbox a schedule's project runs in, if it is a sandbox project.
 fn sandbox_project(schedule: &Schedule) -> Option<String> {
-    let settings = crate::people::sandboxes::settings(
-        crate::agents::master_start::config_path().map(ToOwned::to_owned),
-    )
-    .ok()?;
+    let settings =
+        crate::people::sandboxes::settings(crate::config::running().map(ToOwned::to_owned)).ok()?;
     let state = vendetta_protocol::state_directory();
     crate::people::sandboxes::configured(&settings, &state)
         .into_iter()

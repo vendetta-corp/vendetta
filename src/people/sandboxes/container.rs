@@ -975,8 +975,7 @@ pub fn listing(
     let state = vendetta_protocol::state_directory();
     let shares = crate::people::peers::shares::current();
     let settings =
-        super::settings(crate::agents::master_start::config_path().map(ToOwned::to_owned))
-            .unwrap_or_default();
+        super::settings(crate::config::running().map(ToOwned::to_owned)).unwrap_or_default();
     let projects: Vec<wire::SandboxProject> = projects::read(&state)?
         .into_iter()
         // An attached sandbox is its host's to manage; the apps list its agents.

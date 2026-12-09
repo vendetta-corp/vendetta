@@ -7,6 +7,7 @@
 use super::Configured;
 use super::manifest::{self, Workflow};
 use super::store::{self, Record};
+pub(crate) use crate::base::settings::workflows::DEFAULT;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
@@ -29,10 +30,6 @@ pub struct Loaded {
     pub record: Option<Record>,
     pub read_at: Instant,
 }
-
-/// Vendetta's own workflow: how its managers lead their teams, shipped
-/// with each build and applied everywhere unless the owner turns it off.
-pub const DEFAULT: &str = "default";
 
 /// The default workflow as this build ships it.
 pub fn builtin() -> Workflow {

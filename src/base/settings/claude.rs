@@ -1,0 +1,24 @@
+//! `[claude]`: where targets' Claude login comes from by default.
+
+use serde::{Deserialize, Serialize};
+
+/// `[claude]`: where this worker's targets' Claude login comes from when
+/// their entry names no source.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct Settings {
+    pub(crate) login: Default,
+}
+
+/// `[claude] login`.
+#[derive(
+    Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Default {
+    /// The coordinator's proxy while joined to one that runs it, else this worker's.
+    #[default]
+    Auto,
+    Own,
+    Coordinator,
+}

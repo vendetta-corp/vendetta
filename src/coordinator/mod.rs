@@ -25,6 +25,7 @@ pub mod shared;
 pub mod status;
 pub mod tools;
 
+pub(crate) use crate::base::settings::coordinator::endpoint;
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -399,27 +400,6 @@ pub fn silence() -> Duration {
 /// How often a linked worker pings.
 pub fn ping_every() -> Duration {
     silence() / 3
-}
-
-/// The `/v1/worker` endpoint of a coordinator `url`: `http`, `https`,
-/// `ws`, or `wss`, with no path but `/`.
-pub fn endpoint(url: &str) -> Result<String> {
-    let url = url.trim_end_matches('/');
-    let (scheme, rest) = url
-        .split_once("://")
-        .context("A coordinator URL starts with https://, http://, wss://, or ws://")?;
-    let scheme = match scheme {
-        "https" | "wss" => "wss",
-        "http" | "ws" => "ws",
-        _ => bail!("A coordinator URL starts with https://, http://, wss://, or ws://"),
-    };
-    ensure!(
-        !rest.is_empty()
-            && !rest.contains(['/', '?', '#', '@'])
-            && !rest.chars().any(|c| c.is_whitespace() || c.is_control()),
-        "A coordinator URL is its scheme and host, with an optional port"
-    );
-    Ok(format!("{scheme}://{rest}/v1/worker"))
 }
 
 /// The app endpoint these `[plugins]` tables run, as devices reach it:

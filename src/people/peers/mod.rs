@@ -98,7 +98,7 @@ impl Peers {
 
 /// `[instances] display_name`, the admin's own, from the configuration.
 fn display_name_setting() -> Option<String> {
-    let path = crate::agents::master_start::config_path().map(std::path::Path::to_path_buf);
+    let path = crate::config::running().map(std::path::Path::to_path_buf);
     let config = crate::config::Config::load(path).ok()?;
     config.instances.display_name
 }

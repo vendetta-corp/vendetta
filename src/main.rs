@@ -2,6 +2,7 @@
 //! chooser is `vendetta tui` (`apps/tui`), a command its plugin registers.
 
 mod agents;
+mod base;
 mod chooser;
 mod claude_login;
 mod claude_proxy;
