@@ -157,8 +157,9 @@ default: `auto` (the coordinator's while joined to one that runs a Claude proxy,
 this worker's), `own`, or `coordinator`; `vendetta share TARGET --claude-login
 own|coordinator|default` sets one target. `vendetta claude-proxy status` prints the
 default, both logins, and where each target's comes from. omp agents on the host follow
-the host's source for Anthropic models, and Codex agents for their ChatGPT login: on the
-coordinator's, Codex runs on a placeholder through the coordinator's proxy.
+the host's source for Anthropic models, and Codex and agy agents for their ChatGPT and
+Google logins: on the coordinator's, they run on a placeholder through the coordinator's
+proxy. People don't get the Codex or Google login.
 
 ## People and sharing
 
