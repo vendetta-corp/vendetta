@@ -360,6 +360,16 @@ extension Array where Element == WireHarness {
 
     /// The launchable ones a sandbox runs.
     public var inSandboxes: [WireHarness] { filter { $0.launchable && $0.capabilities.contains("sandboxes") } }
+
+    /// The harness a launch in a sandbox names, as the worker picks one: the
+    /// chosen one when sandboxes run it, else the default when they do, else
+    /// Claude, else the first they run; nil when they run none.
+    public func sandboxProvider(_ chosen: String, default fallback: String?) -> String? {
+        let ids = inSandboxes.map(\.id)
+        if ids.contains(chosen) { return chosen }
+        if let fallback, ids.contains(fallback) { return fallback }
+        return ids.contains("claude") ? "claude" : ids.first
+    }
 }
 
 /// What a new agent can run with, as `agents options` lists it.

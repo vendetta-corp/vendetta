@@ -52,7 +52,7 @@ pub(super) const LABEL_INSTANCE: &str = "dev.vendetta.instance";
 /// A person's sandboxes also carry their name.
 pub(super) const LABEL_PERSON: &str = "dev.vendetta.person";
 
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Settings {
     /// The provisioner, `vendetta-provision-NAME`: `docker` or `podman`
@@ -60,15 +60,19 @@ pub(crate) struct Settings {
     pub(super) runtime: String,
     /// The runtime's own program, passed to the provisioner.
     pub(super) runtime_path: Option<PathBuf>,
+    /// The sandbox image's name.
     pub(super) image: String,
     /// Where CI publishes the image (`:latest`); empty to build locally.
     pub(super) registry: String,
+    /// Each sandbox's memory, as `podman run --memory` takes it.
     pub(super) memory: String,
     /// Each sandbox's CPUs and processes, when limited.
     pub(super) cpus: Option<f64>,
+    /// Each sandbox's processes, when limited.
     pub(super) pids: Option<u32>,
     /// The most sandbox projects, when limited.
     pub(super) max_projects: Option<usize>,
+    /// What each sandbox container's name starts with.
     pub(super) prefix: String,
     /// How sandboxes' Claude reaches the admin's Claude proxy.
     pub(super) claude_proxy: ProxyMode,
@@ -95,7 +99,7 @@ pub(crate) struct Settings {
 /// A host: another host whose Docker or Podman runs sandboxes, made by
 /// the `ssh` provisioner, which is given this table as it is; or, with
 /// `vendetta`, one whose own Vendetta runs them, attached to and never made.
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct HostSettings {
     /// The SSH destination: `user@host`, or a host in `ssh_config`.
@@ -153,7 +157,9 @@ fn podman() -> String {
 
 /// `socket`: Claude's native socket mode. `token`: a dummy token and a base
 /// URL on a forwarder inside the sandbox, for a Claude whose socket mode broke.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[derive(
+    Clone, Copy, Debug, Default, Deserialize, serde::Serialize, PartialEq, Eq, schemars::JsonSchema,
+)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum ProxyMode {
     #[default]

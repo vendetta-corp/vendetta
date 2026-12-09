@@ -57,6 +57,8 @@ type Help = {
   usage: string;
   // "Arguments:" and "Options:" blocks, as printed.
   blocks: { title: string; lines: string[] }[];
+  // What follows the blocks, such as what an `agent` command prints.
+  after: string[];
   commands: { name: string; summary: string; plugin: boolean }[];
 };
 
@@ -84,6 +86,7 @@ function parse(text: string): Help {
   const commands: Help["commands"] = [];
   let title = "";
   let current: string[] = [];
+  const after: string[] = [];
   const close = () => {
     if (!title) return;
     if (/commands$/i.test(title)) {
@@ -101,15 +104,19 @@ function parse(text: string): Help {
   };
   for (const line of lines.slice(usageEnd)) {
     const heading = /^([A-Z][A-Za-z ]*):$/.exec(line);
-    if (heading) {
+    if (heading && after.length === 0) {
       close();
       title = heading[1];
+    } else if (after.length > 0 || (title && line !== "" && !line.startsWith(" "))) {
+      // Unindented text past the blocks is the command's closing words.
+      if (title) close();
+      after.push(line);
     } else if (title) {
       current.push(line);
     }
   }
   close();
-  return { about, usage, blocks, commands };
+  return { about, usage, blocks, commands, after };
 }
 
 // Prose from --help, safe as Markdown: its `code` stays, the rest loses its meaning.
@@ -150,6 +157,7 @@ function section(path: string[], help: Help, out: string[]): void {
     if (lines.length === 0) continue;
     out.push("```text", `${block.title}:`, ...lines, "```", "");
   }
+  if (help.after.length > 0) out.push("```text", ...help.after, "```", "");
   for (const command of help.commands) {
     section([...path, command.name], parse(run([...path, command.name])), out);
   }

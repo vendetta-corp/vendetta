@@ -22,7 +22,7 @@ pub(crate) use resolve::configure;
 pub const MAX_ADD: usize = 16 * 1024;
 
 /// `[workflows.NAME]`: where a workflow comes from and the owner's settings.
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Configured {
     /// The repository, as `vendetta workflow install` took it.

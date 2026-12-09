@@ -155,7 +155,7 @@ The terminal tests use synthetic model and Bot API endpoints on loopback, so the
 - A method or event change updates `docs/protocol.md` in the same commit. A frame change updates `docs/app-protocol.md`.
 - A change to public behaviour or a default updates `docs/`, the `website/` pages, the README where it says the same thing, and `config.example.toml`.
 - The docs site copies many `docs/*.md` pages. After changing one, run `bun run sync` in `website/docs` and commit what it writes; `bun run check:sync` fails until you do.
-- A change to what an agent can send the owner, or how, updates the `vendetta`, `vendetta-pages`, and `vendetta-alerts` skills.
+- A change to what an agent can send the owner, or how, updates the `vendetta`, `vendetta-teams`, `vendetta-pages`, and `vendetta-alerts` skills.
 
 Docs are terse and written for the person using the thing. They carry no history of what a feature replaced.
 

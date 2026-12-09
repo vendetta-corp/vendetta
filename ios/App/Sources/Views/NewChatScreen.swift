@@ -16,6 +16,8 @@ struct NewChatScreen: View {
     var draft: String? = nil
     /// Called once the agent is on its way.
     var started: () -> Void = {}
+    /// A manager's chat: the new agent starts in its team.
+    var inTeam: String? = nil
 
     @State private var text = ""
     @State private var attachments: [OutgoingAttachment] = []
@@ -98,6 +100,17 @@ struct NewChatScreen: View {
             beside: { canSend in AnyView(toMasterButton(canSend)) }
         ) {
             topBar
+            if let inTeam {
+                Text("Joins \(model.listing.displayName(inTeam))’s team")
+                    .font(.footnote)
+                    .foregroundStyle(Quiet.muted)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 4)
+                    .accessibilityIdentifier("new-chat-in-team")
+            }
             placeLine
             if ephemeral {
                 Text("Deletes after \(model.ephemeralAfter) idle")
@@ -470,7 +483,7 @@ struct NewChatScreen: View {
             let ok = await model.startAgent(
                 in: session, place: chosenPlace, provider: provider(for: session), pick: pick, manager: manager,
                 task: manager ? first : "", prompt: manager ? "" : first, ephemeral: ephemeral,
-                attachments: manager ? notes : sent)
+                attachments: manager ? notes : sent, inTeam: inTeam)
             starting = false
             if ok {
                 // Vendetta holds what it was given now.
@@ -495,7 +508,7 @@ struct NewChatScreen: View {
     /// mic, dimmed, until there is something to send, then beside Send.
     @ViewBuilder
     private func toMasterButton(_ canSend: Bool) -> some View {
-        if let master, !managing {
+        if let master, !managing, inTeam == nil {
             Button {
                 toMaster(master)
             } label: {

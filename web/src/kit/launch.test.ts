@@ -1,5 +1,5 @@
 import { describe, expect, it, test } from "vitest";
-import { choiceOffered, choiceSummary, defaultProject, parseChoiceChange, idleWords, choiceArgs, defaultLabel, keepChoice, launchKey, launchNote, launchPlace, launchProjects, launchWhere, CHATS_PROJECT, resumeNote, modelProblem, parseHarnesses, parseLaunchOptions, parseTeamChoices, projectTeam, providerChoices, rankProjects, sameChoice, shortPath, modelName, suggests, teamArg, teamChoice, teamChoiceArgs, withHarnesses } from "./launch";
+import { choiceOffered, choiceSummary, defaultProject, parseChoiceChange, idleWords, choiceArgs, defaultLabel, keepChoice, launchKey, launchNote, launchPlace, launchProjects, launchWhere, CHATS_PROJECT, resumeNote, modelProblem, parseHarnesses, parseLaunchOptions, parseTeamChoices, projectTeam, providerChoices, rankProjects, sameChoice, sandboxProvider, shortPath, modelName, suggests, teamArg, teamChoice, teamChoiceArgs, withHarnesses } from "./launch";
 
 const harness = (id: string, efforts: string[], capabilities: string[] = []) => ({ id, name: id, capabilities: ["launch", ...capabilities], efforts, launchable: true, running: true });
 const harnesses = [
@@ -282,5 +282,19 @@ describe("a running agent's model and effort", () => {
     expect(choiceSummary(now!)).toBe("Now on sonnet, low effort");
     expect(choiceSummary({ model: "claude-opus-5-5", queued: false, saved: true }, { provider: "claude", models: [{ id: "claude-opus-5-5", name: "Opus 5.5" }], efforts: [], team: {} })).toBe("Now on Opus 5.5");
     expect(choiceSummary({ effort: "max", queued: true, saved: false })).toBe("Switches to max effort when this turn ends");
+  });
+});
+
+describe("a sandbox launch's harness", () => {
+  const harness = (id: string, sandboxes: boolean) => ({ id, name: id, capabilities: sandboxes ? ["launch", "sandboxes"] : ["launch"], efforts: [], launchable: true, running: true });
+  const listed = [harness("codex", false), harness("omp", true), harness("claude", true)];
+
+  it("takes the chosen one, else the default, else Claude whatever the order, else the first sandboxes run", () => {
+    expect(sandboxProvider(listed, "omp", "claude")).toBe("omp");
+    expect(sandboxProvider(listed, "codex", "omp")).toBe("omp");
+    expect(sandboxProvider(listed, "codex", "codex")).toBe("claude");
+    expect(sandboxProvider(listed, "", undefined)).toBe("claude");
+    expect(sandboxProvider([harness("omp", true)], "codex", "codex")).toBe("omp");
+    expect(sandboxProvider([harness("codex", false)], "codex", "codex")).toBeUndefined();
   });
 });

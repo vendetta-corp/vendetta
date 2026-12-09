@@ -1506,6 +1506,33 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.listing.projectName(topic), Kit.constants.chats)
     }
 
+    /// New Agent in Team: `in_team` names the manager's chat, and the new chat
+    /// is beneath it, muted, from its first frame.
+    func testANewAgentInATeamNamesItsManagerAndStartsBeneathIt() async throws {
+        let teams = MockSocket.teams, muted = MockSocket.muted
+        defer {
+            MockSocket.created = []
+            MockSocket.newGroups = [:]
+            MockSocket.lastCreate = nil
+            MockSocket.teams = teams
+            MockSocket.muted = muted
+        }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        let project = ProjectSession(name: "vendetta", cwd: "/home/me/projects/vendetta")
+        let started = await model.startAgent(in: project, provider: nil, prompt: "Check the HUD", inTeam: "t-lead")
+        XCTAssertTrue(started)
+        XCTAssertEqual(MockSocket.lastCreate?["in_team"].string, "t-lead")
+        guard case .topic(let id?) = model.path.last else { return XCTFail("the chat did not open") }
+        let topic = try XCTUnwrap(model.state.topics[id])
+        XCTAssertEqual(topic.managers, ["t-lead"])
+        XCTAssertTrue(topic.muted)
+        // Without it, an agent joins no team.
+        _ = await model.startAgent(in: project, provider: nil, prompt: "Alone")
+        XCTAssertNil(MockSocket.lastCreate?["in_team"].string)
+    }
+
     func testNewAgentsGetOptionsAndProjectsInTheServersOrderAndRunOnTheChoices() async throws {
         defer {
             MockSocket.created = []

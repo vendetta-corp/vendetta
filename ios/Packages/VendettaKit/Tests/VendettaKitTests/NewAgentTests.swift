@@ -107,6 +107,25 @@ final class NewAgentTests: XCTestCase {
         XCTAssertEqual(ScheduleTarget.session.providers, ["claude", "codex", "opencode", "gemini"])
     }
 
+    /// A sandbox launch takes the chosen harness, else the default, else Claude,
+    /// whatever order the list has, else the first sandboxes run.
+    func testASandboxLaunchFallsBackToClaudeWhateverTheOrder() {
+        let list = harnesses([
+            ["id": "codex", "name": "Codex", "capabilities": ["launch"], "efforts": [], "launchable": true, "running": true],
+            ["id": "omp", "name": "OMP", "capabilities": ["launch", "sandboxes"], "efforts": [], "launchable": true, "running": true],
+            ["id": "claude", "name": "Claude", "capabilities": ["launch", "sandboxes"], "efforts": [], "launchable": true, "running": true],
+        ])
+        XCTAssertEqual(list.sandboxProvider("omp", default: "claude"), "omp")
+        XCTAssertEqual(list.sandboxProvider("codex", default: "omp"), "omp")
+        XCTAssertEqual(list.sandboxProvider("codex", default: "codex"), "claude")
+        XCTAssertEqual(list.sandboxProvider("", default: nil), "claude")
+        let ompOnly = harnesses([
+            ["id": "omp", "name": "OMP", "capabilities": ["launch", "sandboxes"], "efforts": [], "launchable": true, "running": true],
+        ])
+        XCTAssertEqual(ompOnly.sandboxProvider("codex", default: "codex"), "omp")
+        XCTAssertNil(harnesses([]).sandboxProvider("claude", default: "claude"))
+    }
+
     /// Changing provider keeps only the choices the new one takes.
     func testChangingProviderResetsWhatNoLongerApplies() {
         let claude = options.choices(for: "claude"), codex = options.choices(for: "codex")

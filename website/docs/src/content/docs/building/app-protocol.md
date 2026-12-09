@@ -1577,7 +1577,10 @@ optional `task` (the owner's request), and `members` (chat IDs) starts a manager
 that team, and replies at once with its chat as any `create` does, its `start` marked
 `manager`. The start ends once the manager was briefed; when it started but was not
 briefed, the start ends all the same and a notice in its chat says why, the manager and
-its team standing either way. `assign {manager, members}` (chat IDs) adds a manager to agents,
+its team standing either way. `create` with `in_team` (a manager's chat ID), an agent or
+a manager, starts it in that manager's team (`create_agent`'s `managed_by`): its chat's
+`topic` shows it under the manager and muted from its first event, as does the chat of
+an agent a manager starts. `assign {manager, members}` (chat IDs) adds a manager to agents,
 which keep the managers they had; `release {topics, manager?}` takes them out of
 `manager`'s team, or, without it, out of every team, dismissing managers among them in
 none; `managers {topic, managers}` (`set_managers`) sets a chat's managers to exactly

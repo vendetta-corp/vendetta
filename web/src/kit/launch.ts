@@ -297,12 +297,12 @@ export function sandboxProviders(harnesses: readonly Wire.Harness[]): string[] {
   return harnesses.filter((h) => h.capabilities.includes("sandboxes")).map((h) => h.id);
 }
 
-/** The harness a launch in a project sandbox names: the chosen one when sandboxes run it, else the default when they do, else the first they run; none when they run none. */
+/** The harness a launch in a project sandbox names, as the worker picks one: the chosen one when sandboxes run it, else the default when they do, else Claude, else the first they run; none when they run none. */
 export function sandboxProvider(harnesses: readonly Wire.Harness[], chosen: string, fallback: string | undefined): string | undefined {
   const ids = sandboxProviders(harnesses);
   if (ids.includes(chosen)) return chosen;
   if (fallback && ids.includes(fallback)) return fallback;
-  return ids[0];
+  return ids.includes("claude") ? "claude" : ids[0];
 }
 
 /** What a sandbox's project says while a harness sandboxes do not run is picked: its names and "only". */

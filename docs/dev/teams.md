@@ -1,7 +1,7 @@
 # Teams and the manager relay
 
 Rules for managers, their teams, mutes, and the relay of muted members' events
-(`src/agents/teams.rs`, `src/agents/mutes.rs`, `src/agents/relay.rs`, the relay's routing in
+(`src/agents/teams.rs`, `src/agents/mutes.rs`, `src/agents/joining.rs`, `src/agents/relay.rs`, the relay's routing in
 `src/worker/notifications.rs`, `workflows/default/manager.md`). Launches and the rest of
 the agents area: `docs/dev/agents.md`.
 
@@ -60,6 +60,15 @@ These rules are the owner's: change them only when asked, and add new ones here.
   release, or deletion of it from that manager, and no owner prompt) brings that
   manager one reminder team update `[teams] remind_after` later (default 15m, `off`
   never), a newer event replacing it; kept in memory only.
+- An agent created in a team is in it from its start (owner, 2026-12-08, #322): no
+  listing, event, alert, or relay ever sees it without its manager or unmuted. The
+  worker holds the manager and mute in memory from just before the launch until both
+  are saved (`joining.rs`, read through `teams::current` and `mutes::current`); readers on
+  other threads wait for a local launch's key, at most 5 s. Another worker puts it in
+  the team itself (`managed_by` forwarded through the coordinator); a sandbox's host
+  takes an agent new there since the launch began as the one joining until the sandbox
+  answers. This holds for a manager's create, `managed_by` (`create --in-team`, the
+  owner's or an agent's), declared agents, sub-managers, and every `place`.
 - A host agent's agents in a sandbox are its muted members, as on the host (owner,
   2026-12-06, #259): the host keeps that team and its mutes, under the wrapped keys,
   following a process key to its conversation in the merged listing
@@ -71,11 +80,23 @@ These rules are the owner's: change them only when asked, and add new ones here.
   (`route::note_read`, #261). An owner's mute of a sandbox agent in no host team is the
   sandbox's: the host's alerts take it from the activity entry's route and its listing
   (`notifications.rs` `muted_there`, #262). A sandbox's own managers lead only agents there.
-- A member's turn that ends while its background work runs reads running, yet its
-  managers hear it finished at once, the update naming the jobs still running; the
-  worker sees it in the listing's `background` (`Transitions`) or, for omp, in its
-  journal. A finished turn is relayed once: when that work ends, the same reply is not
-  told again (`relay::first_telling`); the owner hears of it only then (owner, 2026-12-02).
+- A member's turn that ends while its background work runs reads running; the worker
+  sees it in the listing's `background` (`Transitions`) or, for omp, in its journal. Its
+  managers hear it only once that work ends, or `[teams] hold_background` (default 30m)
+  later, the update naming the jobs still running; the member's next event replaces it
+  untold, and the next finished turn says how many it replaced (owner, 2026-12-08, #311:
+  69% of team updates came with background work running, most of them status-only;
+  `off` tells at once, as before). A finished turn is relayed once: when that work ends,
+  the same reply is not told again (`relay::first_telling`); the owner hears of it only
+  then (owner, 2026-12-02).
+- No forgotten members (owner, 2026-12-08, #311): a member idle with nothing to do
+  (idle, no team at work, nothing asked, not kept) past `[teams] idle_after` (default 2h)
+  is marked `idle_member_ms` in `list_agents`, shown on the Overview as "Idle member,
+  nothing to do", and listed to each of its managers in one team update per idle
+  stretch (`src/agents/idle_members.rs`, polled by the relay each minute); a manager's
+  act on it, or `vendetta agent ack` (`acknowledge_members`), counts as told. A manager
+  in no team that exits with members left alerts the owner; a muted one's exit tells its
+  managers how many it left. Deleting a manager with members stays refused.
 - A manager that is idle while any agent beneath it, at any depth, runs, asks, needs
   approval, or starts is "Team working" (owner, 2026-11-22): the worker derives it once,
   in `list_agents` (`team_working`, docs/protocol.md), and every surface that shows an
@@ -91,6 +112,10 @@ These rules are the owner's: change them only when asked, and add new ones here.
 Team changes also run `python3 tests/teams.py`, which launches, briefs, assigns, and
 releases fixture agents through an owned worker on an owned tmux server, and
 `python3 tests/tmux_teams.py`, which checks the chooser nests, absorbs, and releases them.
+Changes to how an agent joins its team at creation also run `python3 tests/team_create.py`,
+which watches `agents` and `teams` events and listings from each create to the agent's
+first idle, with the team change held back (`VENDETTA_TEST_JOIN_HOLD_MS`), and fails if
+the agent ever lists without its manager or unmuted.
 Mute and manager relay changes also run `python3 tests/team_relay.py`, which has fixture
 members finish, ask, wait on approval, and exit, and checks their managers' notices and the
 owner's HUD notifications.

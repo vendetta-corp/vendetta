@@ -21,7 +21,9 @@ pub fn config_path(explicit: Option<PathBuf>) -> (PathBuf, bool) {
 
 /// The top-level `icons`: how the clients choose glyphs, by local Nerd Font
 /// coverage, always Nerd, or text. The worker only checks it.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[derive(
+    Clone, Copy, Debug, Default, Deserialize, serde::Serialize, PartialEq, Eq, schemars::JsonSchema,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum Icons {
     #[default]

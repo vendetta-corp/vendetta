@@ -26,7 +26,7 @@ const DRAFT = "newChatDraft";
  * `draft`, from a page's New agent, leads the first message, before what was
  * left typed here; `project` is picked when it is one of the list's.
  */
-export function NewChat({ project: from, draft, onClose }: { project?: string; draft?: string; onClose: () => void }) {
+export function NewChat({ project: from, draft, inTeam, onClose }: { project?: string; draft?: string; inTeam?: string; onClose: () => void }) {
   const listed = useApp((s) => s.projects);
   const sandboxes = useApp((s) => s.sandboxes[""]);
   const received = useApp((s) => s.state.shares?.received);
@@ -43,6 +43,8 @@ export function NewChat({ project: from, draft, onClose }: { project?: string; d
   // The Master's chat as the list shows it: the most recently active of them, as an
   // owner with older, exited Master chats has several.
   const master = useApp((s) => s.masterTopic);
+  // The manager whose team it joins.
+  const lead = useApp((s) => (inTeam ? s.state.topics[inTeam]?.title : undefined));
 
   const [text, setText] = useState(() => withDraft(readLocal(DRAFT, ""), draft));
   const [attachments, setAttachments] = useState<Outgoing[]>([]);
@@ -145,7 +147,7 @@ export function NewChat({ project: from, draft, onClose }: { project?: string; d
     const typed = text.trim();
     // Sent: the draft goes, and comes back only if the start is refused.
     writeLocal(DRAFT, "");
-    const where = { ...launchWhere(project, placePick), ...(ephemeral ? { ephemeral: true } : {}) };
+    const where = { ...launchWhere(project, placePick), ...(ephemeral ? { ephemeral: true } : {}), ...(inTeam ? { inTeam } : {}) };
     // Simple leaves the provider and its model and effort to the server, but in a sandbox.
     const runs = simple ? { provider: inSandbox ? chosenProvider || undefined : undefined } : { provider: chosenProvider || undefined, ...choiceArgs(choice) };
     const outcome =
@@ -232,6 +234,11 @@ export function NewChat({ project: from, draft, onClose }: { project?: string; d
             setMaking(true);
           }} simple={simple} />
         </header>
+        {inTeam && (
+          <p className="new-chat__note" data-testid="new-chat-in-team">
+            Joins {lead ?? "the manager"}’s team
+          </p>
+        )}
         {project && place && <PlaceLine project={project} place={place} onOpen={() => setPickingPlace(true)} />}
         {ephemeral && (
           <p className="new-chat__note" role="status">
@@ -313,7 +320,7 @@ export function NewChat({ project: from, draft, onClose }: { project?: string; d
           )}
           <span className="new-chat__spacer" />
           {/* Always there for an agent, beside the mic while empty, waiting for something to send. */}
-          {master && !managing && (
+          {master && !managing && !inTeam && (
             <Button variant="secondary" icon={<Crown size={15} />} onClick={() => toMaster()} disabled={!filled || busy !== null || recording} title="Send this to the Master’s chat instead">
               To Master
             </Button>

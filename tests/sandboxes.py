@@ -613,10 +613,10 @@ listen = "{relay_socket}"
                     'echo x > /etc/claude-code/CLAUDE.md'], check=False).returncode != 0
         print('PASS instructions reach the sandbox read-only')
         # Its agents list the three Vendetta skills at the binary's version, written at start.
-        for skill in ('vendetta', 'vendetta-pages', 'vendetta-alerts'):
+        for skill in ('vendetta', 'vendetta-teams', 'vendetta-pages', 'vendetta-alerts'):
             listed = run([*inside, 'sh', '-c', f'cat "$CLAUDE_CONFIG_DIR/skills/{skill}/SKILL.md"']).stdout
             assert listed == (ROOT / 'integrations/skills' / skill / 'SKILL.md').read_text(), skill
-        print('PASS a sandbox agent\'s skills folder holds the vendetta, pages, and alerts skills at the binary\'s version')
+        print('PASS a sandbox agent\'s skills folder holds the vendetta, teams, pages, and alerts skills at the binary\'s version')
         # The clone's config is the container's: a host git that read it would touch MARKER.
         run([*inside, 'git', '-C', str(clone), 'config', 'core.fsmonitor', f'touch {marker}'])
         for hook in ('post-receive', 'pre-receive', 'post-update', 'reference-transaction', 'post-checkout'):

@@ -81,6 +81,8 @@ export const groups: Group[] = [
       ["project-file", "Project file"],
       ["configuration", "Configuration reference"],
       ["commands", "Command reference"],
+      ["configuration-keys", "Configuration keys"],
+      ["delivery-log", "Delivery log"],
       ["terminals", "Terminals: tmux, Kitty"],
       ["plugins", "Plugins"],
       ["upgrade", "Upgrade"],
