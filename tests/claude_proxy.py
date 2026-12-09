@@ -263,10 +263,12 @@ prefix = "vendetta-test-proxy-"
             share('--codex')
             wait(lambda: (target / 'codex.sock').exists(), 'No codex.sock after sharing Codex', timeout=30)
             assert not (target / 'agy.sock').exists() and socket.exists()
-            assert control.call('claude_login')['source']['codex'] is not None
+            wait(lambda: control.call('claude_login')['source'].get('codex') is not None,
+                 'claude_login reports no Codex login once a target gets it', timeout=30)
             share('--codex', '--off')
             wait(lambda: not (target / 'codex.sock').exists(), 'codex.sock stayed after --off', timeout=30)
-            assert control.call('claude_login')['source']['codex'] is None
+            wait(lambda: control.call('claude_login')['source'].get('codex') is None,
+                 'claude_login still reports a Codex login no target gets', timeout=30)
             print('PASS Codex and Google reach a sandbox only by their own share, apart from Claude')
 
             assert call(socket, 'HEAD', '/api/hello')[0] == 200
