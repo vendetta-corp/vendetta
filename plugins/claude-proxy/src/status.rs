@@ -12,10 +12,33 @@ pub fn command(json_output: bool) -> anyhow::Result<()> {
     )
 }
 
-/// One login's line: present, expiry, refresh.
-fn login_line(out: &mut String, label: &str, source: &Value, now: u64) {
+/// One side's Claude login and, when it serves one, its Codex login.
+fn side_lines(out: &mut String, side: &str, source: &Value, now: u64) {
+    login_line(
+        out,
+        &format!("{side} Claude login"),
+        source,
+        "/login in Claude",
+        now,
+    );
+    if source["codex"].is_object() {
+        login_line(
+            out,
+            &format!("{side} Codex login"),
+            &source["codex"],
+            "codex login",
+            now,
+        );
+    }
+}
+
+/// One login's line: present, plan, expiry, refresh.
+fn login_line(out: &mut String, label: &str, source: &Value, again: &str, now: u64) {
     out.push_str(label);
     if source["present"] == true {
+        if let Some(plan) = source["plan"].as_str() {
+            out.push_str(&format!(" ({plan} plan)"));
+        }
         match source["expires_ms"].as_u64() {
             Some(expires) if expires > now => out.push_str(&format!(
                 ": present, expires in {}m",
@@ -25,7 +48,7 @@ fn login_line(out: &mut String, label: &str, source: &Value, now: u64) {
             None => out.push_str(": present"),
         }
     } else {
-        out.push_str(": none (run /login in Claude there)");
+        out.push_str(&format!(": none (run {again} there)"));
     }
     if let Some(refresh) = source["refresh"].as_str() {
         out.push_str(&format!("; last refresh {refresh}"));
@@ -48,17 +71,14 @@ pub fn describe(status: &Value, now: u64) -> String {
     out.push_str(&format!("Default source: {setting} ({default})\n"));
     let sources = &status["sources"];
     if !sources["own"].is_null() {
-        login_line(&mut out, "This worker's Claude login", &sources["own"], now);
+        side_lines(&mut out, "This worker's", &sources["own"], now);
     } else {
         out.push_str("This worker's Claude proxy: not running\n");
     }
     match status["coordinator"].as_str() {
-        Some("serving") if !sources["coordinator"].is_null() => login_line(
-            &mut out,
-            "Coordinator's Claude login",
-            &sources["coordinator"],
-            now,
-        ),
+        Some("serving") if !sources["coordinator"].is_null() => {
+            side_lines(&mut out, "Coordinator's", &sources["coordinator"], now);
+        }
         Some("serving") => out.push_str("Coordinator: serving, no report yet\n"),
         Some("unreachable") => out.push_str("Coordinator: unreachable\n"),
         Some("no_proxy") => out.push_str("Coordinator: runs no Claude proxy\n"),
@@ -108,7 +128,9 @@ mod tests {
             "default": {"setting": "auto", "login": "coordinator"},
             "coordinator": "unreachable",
             "sources": {"own": {"present": true, "expires_ms": now + 3_600_000,
-                                "refreshed_ms": now - 120_000, "refresh": "ok"},
+                                "refreshed_ms": now - 120_000, "refresh": "ok",
+                                "codex": {"present": true, "expires_ms": now + 7_200_000,
+                                          "plan": "pro", "refresh": null}},
                         "coordinator": null},
             "targets": [{"id": "sandbox:groceries", "login": "own", "state": "active",
                          "last_used_ms": now - 5000, "requests": 3, "input_tokens": 10,
@@ -117,7 +139,7 @@ mod tests {
                          "error": "The coordinator is unreachable"}]});
         let text = describe(&status, now);
         assert!(
-            text.starts_with("Default source: auto (the coordinator)\nThis worker's Claude login: present, expires in 60m; last refresh ok 2m ago\nCoordinator: unreachable\n"),
+            text.starts_with("Default source: auto (the coordinator)\nThis worker's Claude login: present, expires in 60m; last refresh ok 2m ago\nThis worker's Codex login (pro plan): present, expires in 120m\nCoordinator: unreachable\n"),
             "{text}"
         );
         assert!(text.contains("sandbox:groceries"), "{text}");

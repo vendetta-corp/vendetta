@@ -154,10 +154,10 @@ pub fn page(status: &Value, names: &BTreeMap<String, String>) -> Value {
             "Not logged in on the coordinator",
             CLAUDE_AGAIN,
         ),
-        "unreachable" => json!({"kind": "toggle_row", "title": "Coordinator's login",
+        "unreachable" => json!({"kind": "toggle_row", "title": "Coordinator's Claude login",
             "status": "Unreachable", "tone": "alarm",
             "detail": "Targets that take it fail until it is back; this worker's keep working."}),
-        "no_proxy" => json!({"kind": "toggle_row", "title": "Coordinator's login",
+        "no_proxy" => json!({"kind": "toggle_row", "title": "Coordinator's Claude login",
             "status": "Runs no Claude proxy", "tone": "muted"}),
         _ => Value::Null,
     };
