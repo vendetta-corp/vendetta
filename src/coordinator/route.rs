@@ -154,7 +154,7 @@ impl Router {
             },
             // The coordinator's proxies' own to hear (`proxies.rs`).
             Event::ProxyTargets => return,
-            event if crate::worker::fleet::passed_on(&event) => event,
+            event if crate::base::link::wire::passed_on(&event) => event,
             _ => return,
         };
         for (_, _, link) in self.others(from) {

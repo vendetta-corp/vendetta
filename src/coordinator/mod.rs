@@ -107,7 +107,7 @@ pub enum Command {
     },
 }
 
-pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
+pub fn command(command: Command) -> Result<()> {
     match command {
         Command::Run => serve::run(),
         Command::Setup {
@@ -126,16 +126,8 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
         Command::Workers { json } => enroll::workers_command(json),
         Command::Releases => rollout::releases_command(),
         Command::Rollout { revision, json } => rollout::rollout_command(revision, json),
-        Command::Join {
-            url,
-            code,
-            name,
-            tags,
-        } => {
-            let code = invite_code(code, std::io::stdin().lock())?;
-            crate::worker::coordinator::join(config, &url, &code, name, tags)
-        }
-        Command::Leave => crate::worker::coordinator::leave(config),
+        // The worker's own: `main` runs them.
+        Command::Join { .. } | Command::Leave => unreachable!("main runs join and leave"),
         Command::Pair { json } => plugins::pair(json),
         Command::Status { json } => status::command(json),
         Command::Devices => plugins::devices(),
@@ -385,7 +377,7 @@ mod tests {
 }
 
 /// An invite's code as `join` was given it: `-` is the first line of `input`.
-fn invite_code(code: String, mut input: impl std::io::BufRead) -> Result<String> {
+pub(crate) fn invite_code(code: String, mut input: impl std::io::BufRead) -> Result<String> {
     if code != "-" {
         return Ok(code);
     }

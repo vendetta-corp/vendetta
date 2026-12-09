@@ -175,3 +175,25 @@ pub(crate) struct File {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) link: Option<String>,
 }
+
+/// The events a worker passes on to its fleet: what makes a listing change.
+pub fn passed_on(event: &vendetta_protocol::Event) -> bool {
+    matches!(
+        event,
+        vendetta_protocol::Event::Agents
+            | vendetta_protocol::Event::History
+            | vendetta_protocol::Event::Sandboxes
+            | vendetta_protocol::Event::Projects
+            | vendetta_protocol::Event::Alerts
+            | vendetta_protocol::Event::Live
+            | vendetta_protocol::Event::Notifications
+            | vendetta_protocol::Event::Transcript { .. }
+            | vendetta_protocol::Event::ProxyTargets
+    )
+}
+
+/// The plugins a coordinator relays to a worker.
+pub(crate) fn relayed(plugin: &str) -> Option<vendetta_plugins::Manifest> {
+    vendetta_plugins::shipped_manifest(plugin)
+        .filter(|manifest| manifest.serves_apps || manifest.delivers_alerts || plugin == "webhooks")
+}

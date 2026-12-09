@@ -33,21 +33,7 @@ pub struct Hooks {
     pub deliver: Box<dyn Fn(&Event) + Send + Sync>,
 }
 
-/// The events a worker passes on to its fleet: what makes a listing change.
-pub fn passed_on(event: &Event) -> bool {
-    matches!(
-        event,
-        Event::Agents
-            | Event::History
-            | Event::Sandboxes
-            | Event::Projects
-            | Event::Alerts
-            | Event::Live
-            | Event::Notifications
-            | Event::Transcript { .. }
-            | Event::ProxyTargets
-    )
-}
+pub use crate::base::link::wire::passed_on;
 
 /// What a handle for another worker's agent or entry names.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

@@ -380,7 +380,7 @@ fn notifications() -> PathBuf {
 /// The devices to copy: every paired device, its token's digest and push
 /// tokens with it; never a pending pairing.
 fn paired() -> Option<Value> {
-    crate::worker::app_devices::paired_in(&notifications()).map(Value::Array)
+    crate::base::app_devices::paired_in(&notifications()).map(Value::Array)
 }
 
 /// Set once the coordinator's plugins started: its app's web push key is
@@ -414,7 +414,7 @@ pub fn adopt(
     devices: &[Value],
     web_push: Option<&Value>,
 ) -> Result<()> {
-    use crate::worker::app_devices::{Merge, WEB_PUSH_KEY, keyed, merge_into, public_key};
+    use crate::base::app_devices::{Merge, WEB_PUSH_KEY, keyed, merge_into, public_key};
     let master = coordinator
         .master
         .resolve(&coordinator.registry)
@@ -499,9 +499,9 @@ pub fn copy_devices(coordinator: Arc<Coordinator>) -> Result<()> {
                         .ok()
                         .and_then(|meta| Some((meta.modified().ok()?, meta.len())))
                 };
-                let key = notifications().join(crate::worker::app_devices::WEB_PUSH_KEY);
+                let key = notifications().join(crate::base::app_devices::WEB_PUSH_KEY);
                 let now = (
-                    crate::worker::app_devices::stamp(&notifications()),
+                    crate::base::app_devices::stamp(&notifications()),
                     file(revoked_file()),
                     file(key.clone()),
                 );
@@ -510,7 +510,7 @@ pub fn copy_devices(coordinator: Arc<Coordinator>) -> Result<()> {
                     let public = std::fs::read(&key)
                         .ok()
                         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-                        .and_then(|file| crate::worker::app_devices::public_key(&file));
+                        .and_then(|file| crate::base::app_devices::public_key(&file));
                     current = paired().map(|devices| (devices, revoked(), public));
                 }
                 if let Some(devices) = &current {

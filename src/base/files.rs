@@ -20,3 +20,20 @@ pub(crate) fn write_replacing(path: &Path, text: &str, mode: u32) -> Result<()> 
     fs::rename(&temporary, path)?;
     Ok(())
 }
+
+/// The path of the binary process `pid` runs when an install has since put
+/// another file there (or removed it): the process still runs the old one.
+pub(crate) fn replaced_binary(pid: u32) -> Option<PathBuf> {
+    use std::os::unix::fs::MetadataExt;
+    let exe = PathBuf::from(format!("/proc/{pid}/exe"));
+    let link = std::fs::read_link(&exe).ok()?;
+    let path = link
+        .to_str()
+        .and_then(|text| text.strip_suffix(" (deleted)"))
+        .map_or_else(|| link.clone(), PathBuf::from);
+    let running = std::fs::metadata(&exe).ok()?;
+    let same = std::fs::metadata(&path).is_ok_and(|installed| {
+        (installed.dev(), installed.ino()) == (running.dev(), running.ino())
+    });
+    (!same).then_some(path)
+}

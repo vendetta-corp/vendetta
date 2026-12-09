@@ -559,7 +559,19 @@ fn main() -> Result<()> {
         return people::members::command(cli.config, command);
     }
     if let Some(Action::Coordinator { command }) = cli.command {
-        return coordinator::command(cli.config, command);
+        return match command {
+            coordinator::Command::Join {
+                url,
+                code,
+                name,
+                tags,
+            } => {
+                let code = coordinator::invite_code(code, std::io::stdin().lock())?;
+                worker::coordinator::join(cli.config, &url, &code, name, tags)
+            }
+            coordinator::Command::Leave => worker::coordinator::leave(cli.config),
+            command => coordinator::command(command),
+        };
     }
     if let Some(Action::Host { command }) = cli.command {
         return hosts::cli::command(cli.config, command);
