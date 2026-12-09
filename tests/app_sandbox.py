@@ -48,7 +48,7 @@ HARNESSES = [
                                  'changes_model_live', 'session_profiles', 'usage_limits',
                                  'sandboxes']),
     harness('opencode', 'OpenCode', ['launch', 'native_images', 'native_interaction']),
-    harness('gemini', 'Gemini', [], False),
+    harness('agy', 'Antigravity', [], False),
 ]
 
 

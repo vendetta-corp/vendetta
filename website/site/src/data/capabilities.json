@@ -304,7 +304,7 @@
      }
     },
     {
-     "name": "Claude Code, Codex, omp, OpenCode, Gemini CLI",
+     "name": "Claude Code, Codex, omp, OpenCode, Antigravity CLI",
      "summary": "Agents of five providers, each reporting its state through an integration Vendetta installs.",
      "clients": {
       "ios": {
@@ -329,7 +329,7 @@
       },
       "cli": {
        "level": "full",
-       "how": "`vendetta install claude|codex|omp|opencode|gemini`; `agent create --provider`"
+       "how": "`vendetta install claude|codex|omp|opencode|agy`; `agent create --provider`"
       }
      }
     },
@@ -1146,7 +1146,7 @@
       },
       "chat": {
        "level": "partial",
-       "how": "omp/Codex/Claude replies from transcripts; OpenCode/Gemini as labelled terminal snapshots"
+       "how": "omp/Codex/Claude/Antigravity replies from transcripts; OpenCode as labelled terminal snapshots"
       },
       "desktop": {
        "level": "partial",
@@ -1909,7 +1909,7 @@
       },
       "cli": {
        "level": "partial",
-       "how": "send/questions/images work; Codex and Gemini prompts need tmux or Kitty"
+       "how": "send/questions/images work; Codex and Antigravity prompts need tmux or Kitty"
       }
      }
     },

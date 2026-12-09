@@ -45,7 +45,7 @@ print("\\x1b]2;" + sys.argv[2] + "\\x07", flush=True)
 while True:
     time.sleep(.05)
 ''')
-    providers = ('codex', 'omp', 'claude', 'opencode', 'gemini')
+    providers = ('codex', 'omp', 'claude', 'opencode', 'agy')
     # A harness plugin runs only while its program is on PATH: one this
     # computer lacks stands in, never launched.
     stand_ins = temp / 'bin'
@@ -79,8 +79,13 @@ while True:
             return {agent['provider']: agent for pane in snapshot() for agent in pane['agents']}
 
         wait_for(lambda: set(agents()) == set(providers), 'native provider detection failed')
-        assert all(agent['state'] == 'unknown' and agent['source'] == 'process' for agent in agents().values())
-        print('PASS native Claude/OpenCode/Gemini detection without guessed activity')
+        listed = agents()
+        assert all(agent['source'] == 'process' for agent in listed.values()), listed
+        # agy runs its first hook with its first prompt: until then it waits for one.
+        assert all(agent['state'] == ('idle' if provider == 'agy' else 'unknown')
+                   for provider, agent in listed.items()), listed
+        assert listed['agy']['detail'] == 'Ready for a prompt', listed['agy']
+        print('PASS native Claude/OpenCode/Antigravity detection without guessed activity; agy waits for its first prompt')
         elsewhere = [str(BINARY), '--socket', str(temp / 'other-server'), '--config', str(config), 'snapshot']
         assert json.loads(subprocess.check_output(elsewhere, env=ENV, text=True, timeout=5)) == [], \
             'A process naming another tmux server reached this one'
@@ -97,30 +102,30 @@ while True:
             scratch.write_text(json.dumps(signal))
             scratch.replace(path)
 
-        record('gemini', 'approval', claimed='omp')
-        assert agents()['gemini']['state'] == 'unknown', 'cross-provider status leaked'
-        record('gemini', 'approval', stale=True)
-        assert agents()['gemini']['state'] == 'unknown', 'reused PID accepted'
-        record('gemini', 'approval')
+        record('agy', 'approval', claimed='omp')
+        assert agents()['agy']['state'] == 'idle', 'cross-provider status leaked'
+        record('agy', 'approval', stale=True)
+        assert agents()['agy']['state'] == 'idle', 'reused PID accepted'
+        record('agy', 'approval')
         # Claude status comes only from its native helper, never classic hook records.
         record('claude', 'approval')
         # Age alone must never turn a quiet running agent idle.
         record('opencode', 'running', updated_ms=1)
         current = agents()
-        assert current['gemini']['state'] == 'approval' and current['gemini']['source'] == 'hook'
+        assert current['agy']['state'] == 'approval' and current['agy']['source'] == 'hook'
         assert current['claude']['state'] == 'unknown' and current['claude']['source'] == 'process'
         assert current['opencode']['state'] == 'running' and current['opencode']['source'] == 'plugin'
         print('PASS provider/start-time isolation, hook/plugin attribution, native-only Claude status')
 
         # Real Node entry points: process names alone are insufficient.
-        gemini = temp / 'node_modules/@google/gemini-cli/dist/index.js'
-        gemini.parent.mkdir(parents=True)
-        gemini.write_text('process.stdout.write("\\x1b]2;runtime-gemini\\x07"); setInterval(() => {}, 1000);')
-        runtime_pane = tmux('new-window', '-d', '-t', 'providers:', '-P', '-F', '#{pane_id}', 'node', str(gemini))
+        script = temp / 'node_modules/@anthropic-ai/claude-code/cli.js'
+        script.parent.mkdir(parents=True)
+        script.write_text('process.stdout.write("\\x1b]2;runtime-claude\\x07"); setInterval(() => {}, 1000);')
+        runtime_pane = tmux('new-window', '-d', '-t', 'providers:', '-P', '-F', '#{pane_id}', 'node', str(script))
         ordinary = temp / 'ordinary.js'
         ordinary.write_text('setInterval(() => {}, 1000);')
-        ordinary_pane = tmux('new-window', '-d', '-t', 'providers:', '-P', '-F', '#{pane_id}', 'node', str(ordinary), 'claude', 'gemini')
-        wait_for(lambda: any(a['provider'] == 'gemini' and a['title'] == 'runtime-gemini' for p in snapshot() for a in p['agents']), 'Node Gemini entry point not detected')
+        ordinary_pane = tmux('new-window', '-d', '-t', 'providers:', '-P', '-F', '#{pane_id}', 'node', str(ordinary), 'claude', 'agy')
+        wait_for(lambda: any(a['provider'] == 'claude' and a['title'] == 'runtime-claude' for p in snapshot() for a in p['agents']), 'Node Claude entry point not detected')
         assert not next(p for p in snapshot() if p['id'] == ordinary_pane)['agents']
         tmux('kill-pane', '-t', runtime_pane)
         tmux('kill-pane', '-t', ordinary_pane)
@@ -161,7 +166,7 @@ while True:
         with (temp / 'worker.log').open('w') as log:
             worker = subprocess.Popen([*notify, 'run'], env=ENV, stdout=log, stderr=log)
         wait_for(lambda: 'terminal-tmux=running' in subprocess.run([*notify, 'status'], env=ENV, capture_output=True, text=True).stdout, 'tmux host did not start')
-        for provider, badge in (('claude', 'Claude'), ('opencode', 'OpenCode'), ('gemini', 'Gemini')):
+        for provider, badge in (('claude', 'Claude'), ('opencode', 'OpenCode'), ('agy', 'Antigravity')):
             wait_for(lambda: badge in tmux('display-message', '-p', '-t', panes[provider], '#{@vendetta-tab-label}') and f'{provider}-task' in tmux('display-message', '-p', '-t', panes[provider], '#{@vendetta-tab-label}'), f'{provider} tab mislabeled')
         tmux('respawn-pane', '-k', '-t', panes['claude'], 'sleep', '300')
         wait_for(lambda: 'claude' not in agents(), 'closed Claude remained live')

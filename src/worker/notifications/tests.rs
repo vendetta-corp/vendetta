@@ -486,7 +486,7 @@ fn observed_questions_approvals_and_flickers() {
         "c resumed within the hold and d was interrupted"
     );
     let mut codex = listing(&[("e", "running", false, "")]);
-    codex[0]["provider"] = "gemini".into();
+    codex[0]["provider"] = "agy".into();
     transitions.observe(&codex, start);
     codex[0]["state"] = "idle".into();
     transitions.observe(&codex, start);
@@ -541,7 +541,7 @@ fn hud_notices_name_the_agent_and_project_and_keep_all_it_said() {
     .unwrap();
     assert_eq!(long.agent, "Fixture");
     assert_eq!(long.text.chars().count(), HUD_CHARS + 1);
-    assert!(hud_notice("gemini", Activity::Completed, ("t", "p", ""), false, "x").is_none());
+    assert!(hud_notice("agy", Activity::Completed, ("t", "p", ""), false, "x").is_none());
     assert_eq!(asked("bridged-native-idle"), "");
     assert_eq!(asked("Fix the -native- parser"), "Fix the -native- parser");
     assert_eq!(

@@ -414,3 +414,20 @@ fn an_unknown_agent_waiting_on_claudes_policy_says_so() {
     // Only while unknown: a state the Mod reported stands.
     assert_eq!(hook_detail(&record("idle", true)), "claude-native-idle");
 }
+
+#[test]
+fn an_open_transcript_is_named_by_its_prefix_or_its_folder() {
+    let open = |path: &str, prefix: &str| super::open_transcript(Path::new(path), prefix);
+    assert!(open("/h/.codex/sessions/rollout-1.jsonl", "rollout-"));
+    assert!(!open("/h/.codex/sessions/other.jsonl", "rollout-"));
+    assert!(open(
+        "/h/.gemini/antigravity-cli/conversations/a.db",
+        "conversations/"
+    ));
+    assert!(!open(
+        "/h/.gemini/antigravity-cli/log/cli.log",
+        "conversations/"
+    ));
+    assert!(open("/h/x/conversations/a.db", "conversations/a"));
+    assert!(!open("/h/x/conversations/b.db", "conversations/a"));
+}

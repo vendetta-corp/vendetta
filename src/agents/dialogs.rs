@@ -51,7 +51,7 @@ fn remember_unclosed(id: &str) {
 
 /// Whether `pane` is a live tmux pane: keys are typed there alone, never into
 /// another host's terminal or an agent outside every host.
-fn in_tmux(pane: Option<&Pane>) -> bool {
+pub(crate) fn in_tmux(pane: Option<&Pane>) -> bool {
     pane.is_some_and(|pane| {
         !pane.dead
             && vendetta_protocol::pane::server_kind(&pane.server)
