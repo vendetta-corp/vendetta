@@ -79,7 +79,7 @@ describe("a project whose chats are all gone", () => {
   });
 
   it("opens to its history and starts agents there", () => {
-    const history: HistoryEntry[] = [{ id: "h1", title: "calendar sync", provider: "claude", project: "shkolo-calendar", state: "exited", exited: true, updatedMs: 5, conversationKey: "c1", kept: false, ephemeral: false }];
+    const history: HistoryEntry[] = [{ id: "h1", title: "calendar sync", provider: "claude", project: "shkolo-calendar", state: "exited", exited: true, updatedMs: 5, conversationKey: "c1", muted: false, kept: false, ephemeral: false }];
     const summaries = projectSummaries(state, withProjects(tree(state, "", true), state, []), history);
     expect(summaries.map((p) => [p.name, p.section?.group?.id, p.exited])).toEqual([
       ["Chats", "g-chats", 0],
@@ -113,7 +113,7 @@ describe("home's one order", () => {
     queues: [],
   });
   const pins = { projects: ["pinned"], chats: [] };
-  const history: HistoryEntry[] = [{ id: "h1", title: "notes", provider: "claude", project: "notes", state: "exited", exited: true, updatedMs: 5, conversationKey: "c1", kept: false, ephemeral: false }];
+  const history: HistoryEntry[] = [{ id: "h1", title: "notes", provider: "claude", project: "notes", state: "exited", exited: true, updatedMs: 5, conversationKey: "c1", muted: false, kept: false, ephemeral: false }];
   const sandboxes = [sandbox("garden")];
   const home = homeTree(state, sandboxes, pins, history);
   const order = ["Chats", "pinned", "vendetta", "shop", "garden", "calendar", "notes"];

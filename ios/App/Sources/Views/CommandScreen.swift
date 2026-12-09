@@ -163,14 +163,14 @@ struct CommandAgentRow: View {
     let row: CommandMode.Row
 
     var body: some View {
-        let state = model.state.topics[row.topic]?.state ?? .unknown
+        let state = model.listing.topics[row.topic]?.state ?? .unknown
         Button {
             Haptics.select()
             command.look(at: .init(topic: row.topic, hash: row.hash))
         } label: {
             HStack(spacing: 10) {
                 StateGlyph(state: state, size: 10)
-                Text(model.state.displayName(row.topic))
+                Text(model.listing.displayName(row.topic))
                     .font(Quiet.Fonts.rowTitle)
                     .foregroundStyle(Quiet.ink)
                     .lineLimit(1)
@@ -185,7 +185,7 @@ struct CommandAgentRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(model.state.displayName(row.topic)), \(state.label)")
+        .accessibilityLabel("\(model.listing.displayName(row.topic)), \(state.label)")
         .accessibilityIdentifier("command-row-\(row.topic)")
     }
 }

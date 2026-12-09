@@ -276,7 +276,7 @@ struct ProgressItemRow: View {
 
     /// The chat doing it, by its name here; a reply in it says so.
     private func linkLabel(_ link: WireRef) -> String {
-        let chat = link.topic.map { model.state.displayName($0) } ?? "Agent"
+        let chat = link.topic.map { model.listing.displayName($0) } ?? "Agent"
         return link.anchor == nil ? chat : "Reply in \(chat)"
     }
 }
@@ -304,7 +304,7 @@ struct ProgressCard: View {
     var progress: WireProgress
 
     var body: some View {
-        let current = model.state.progress[message.topic ?? ""]
+        let current = model.feed(message.topic).progress
         VStack(alignment: .leading, spacing: 10) {
             ProgressHeading(done: progress.summary.done, total: progress.summary.total)
             ProgressList(progress: progress) { item in

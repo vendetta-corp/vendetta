@@ -61,7 +61,7 @@ def wait_for(fn, description, timeout=12):
         if result:
             return result
         time.sleep(0.08)
-    raise AssertionError(description)
+    raise AssertionError(description() if callable(description) else description)
 
 
 def screen(ansi=False):
@@ -226,8 +226,11 @@ for count in range(900):
     sys.stdout.flush()
     time.sleep(0.3)
 ''')
+        # The history check's worker lists it: it reports to that worker's state
+        # folder, short enough for native bridges' sockets (tests/slot checks).
+        history_state = Path(temp) / "h"
         fixture = tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", SESSION + ":", "-n", "fixture",
-                       "python3", str(fixture_script))
+                       "env", f"XDG_STATE_HOME={history_state}", "python3", str(fixture_script))
         # Wider than any preview the client can show, so there is room to scroll.
         columns = max(200, width)
         tmux("resize-window", "-t", fixture, "-x", str(columns), "-y", "80")
@@ -306,9 +309,10 @@ for count in range(900):
             wait_for(lambda: uploaded_ids.issubset(set(re.findall(rb"a=d,d=I,i=(\d+)", wire))), "provider images were not released on close")
 
         # History uses only an owned target and a temporary state directory.
-        history_state = Path(temp) / "history-state"
         history_dir = history_state / "vendetta/history"
-        history_dir.mkdir(parents=True)
+        # The worker takes only a private state folder.
+        (history_state / "vendetta").mkdir(mode=0o700, parents=True)
+        history_dir.mkdir()
         history_server = tmux("display-message", "-p", "#{socket_path},#{pid}")
         server_stat = Path("/proc/" + history_server.rsplit(",", 1)[1] + "/stat").read_text()
         history_server += "," + server_stat.rsplit(")", 1)[1].split()[19]
@@ -329,13 +333,20 @@ for count in range(900):
         # no notifications.
         history_config = Path(temp) / "history-worker.toml"
         history_config.write_text(f"[plugins.terminal-tmux]\nsocket = {json.dumps(SOCKET)}\n")
+        # The tree and history over a preview, whatever the owner's own layout;
+        # Enter on an agent goes to its pane.
+        history_tui = Path(temp) / "history-tui.toml"
+        history_tui.write_text('tui.enter = "pane"\n' + owned_worker.TREE_LAYOUT)
         history_env = {**os.environ, "XDG_STATE_HOME": str(history_state)}
         history_env.pop("VENDETTA_CONFIG", None)
         with owned_worker.worker(BINARY, SOCKET, history_config, history_env, Path(temp) / "history-worker.log"):
             chooser = tmux("new-window", "-P", "-F", "#{pane_id}", "-t", SESSION + ":", "-n", "history-chooser",
-                           "env", "XDG_STATE_HOME=" + str(history_state), str(TUI), "--socket", SOCKET, "--client", client_name)
+                           # It opens on the live server, so it gets the owned worker's folders.
+                           "env", *(f"{name}={value}" for name, value in history_env.items() if name.startswith("XDG_")),
+                           str(TUI), "--socket", SOCKET, "--client", client_name, "--config", str(history_tui))
             tmux("switch-client", "-c", client_name, "-t", chooser)
-            wait_for(lambda: "Activity history" in screen() and "History live fixture" in screen(), "live history fixture missing")
+            wait_for(lambda: "Activity history" in screen() and "History live fixture" in screen(),
+                     lambda: "live history fixture missing:\n" + screen() + "\n" + (Path(temp) / "history-worker.log").read_text(errors="replace")[-3000:])
             key("g")
             key("Home")
             # Other observed agents may be newer; search isolates our recorded request.
@@ -359,7 +370,7 @@ for count in range(900):
             tmux("resize-window", "-t", chooser, "-x", str(width), "-y", str(height))
             wait_for(lambda: "VENDETTA" in screen() and "ANSI COLOR FIXTURE 界" in screen(), "live resize lost history selection or preview")
             key("Enter")
-            wait_for(lambda: current() == fixture, "live history opened the wrong pane")
+            wait_for(lambda: current() == fixture, lambda: f"live history opened {current()}, not {fixture}:\n{screen()}")
             print("PASS live history focus, search, jump confirmation, compact resizing, terminal preview, and exact target")
 
         # Keep all direct-jump targets visible for the 18-row alphabet test.

@@ -24,6 +24,15 @@ struct RootView: View {
                 AccentStore.shared.applyToWindows()
             }
             .sheet(item: inspection) { InspectionSheet(request: $0) }
+            .sheet(isPresented: searchOn) { SearchSheet(query: model.searchQuery).environment(model) }
+            .background {
+                // Cmd+K on a hardware keyboard opens the search from anywhere, as Ctrl+K does on the web.
+                if model.hasCredentials {
+                    Button("Search") { model.openSearch() }
+                        .keyboardShortcut("k", modifiers: .command)
+                        .opacity(0).allowsHitTesting(false).accessibilityHidden(true)
+                }
+            }
             .fullScreenCover(item: newAgentAsk) { ask in NewChatScreen(project: ask.project, draft: ask.draft).environment(model) }
             .sheet(item: forwardAsk) { ask in ForwardSheet(draft: ask.draft).environment(model) }
             .fullScreenCover(item: pageViewAsk) { view in AppPageScreen(view: view).environment(model) }
@@ -68,8 +77,10 @@ struct RootView: View {
                 restore()
             }
             .onChange(of: sizeClass) { _, size in model.wide = size == .regular }
-            .onChange(of: model.current) { _, route in
+            .onChange(of: model.current, initial: true) { _, route in
                 if restored { savedRoute = route?.path ?? "" }
+                // The search lists the last visited first.
+                model.noteVisit(route)
             }
             .onOpenURL { url in
                 guard model.hasCredentials else { return }
@@ -81,6 +92,9 @@ struct RootView: View {
                 } else if url.scheme == "vendetta", url.host() == "command" {
                     // vendetta://command opens the line to the Master, as the Live Activity does.
                     model.enterCommand()
+                } else if url.scheme == "vendetta", url.host() == "search" {
+                    // vendetta://search[/QUERY] opens the search, with QUERY typed.
+                    model.openSearch(url.pathComponents.dropFirst().joined(separator: " "))
                 } else if mockSay(url) {
                 } else if url.scheme == "vendetta", url.host() == "voice" {
                     // vendetta://voice talks to Master from wherever you are;
@@ -89,7 +103,7 @@ struct RootView: View {
                         model.show(.topic(id))
                         model.startVoiceMode(topic: id)
                     } else {
-                        model.startVoiceMode(topic: model.state.tree(filter: "").master?.id)
+                        model.startVoiceMode(topic: model.listing.tree().master?.id)
                     }
                 } else if let page = HomePinLink.page(url) {
                     // vendetta://pin/PAGE, as the Home Screen widget opens it: the page alone.
@@ -109,6 +123,10 @@ struct RootView: View {
                     model.show(route)
                 }
             }
+    }
+
+    private var searchOn: Binding<Bool> {
+        Binding(get: { model.searchOpen }, set: { model.searchOpen = $0 })
     }
 
     /// Command mode's screen shows while the line is open; closing it ends the line.
@@ -531,7 +549,7 @@ struct VoicePill: View {
                 model.show(.topic(voice.topic))
             } label: {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(model.state.displayName(voice.topic)).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Text(model.listing.displayName(voice.topic)).font(.subheadline.weight(.semibold)).lineLimit(1)
                     Text(title).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
             }

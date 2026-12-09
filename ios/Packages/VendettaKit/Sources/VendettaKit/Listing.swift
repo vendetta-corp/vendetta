@@ -19,8 +19,19 @@ public struct Listing: Equatable, Sendable {
     public private(set) var personalHub = false
     /// The server transcribes voice, so the lists offer voice notes.
     public private(set) var transcription = false
+    /// This device's person is the admin, so the home menu offers Sharing.
+    public private(set) var admin = false
+    /// The trees this listing made: a listing never changes, and one redraw
+    /// of the home screen asks for the same tree several times.
+    private let trees = Trees()
 
     public init() {}
+
+    public static func == (a: Listing, b: Listing) -> Bool {
+        a.topics == b.topics && a.groups == b.groups && a.activity == b.activity
+            && a.unreadExited == b.unreadExited && a.personalHub == b.personalHub
+            && a.transcription == b.transcription && a.admin == b.admin
+    }
 
     public init(_ state: ChatState) {
         topics = state.topics.mapValues(Self.listed)
@@ -30,6 +41,7 @@ public struct Listing: Equatable, Sendable {
             state.topics.values.filter { $0.state == .exited && !$0.muted && state.unread($0.id) > 0 }.map(\.id))
         personalHub = state.personalHub
         transcription = state.transcription
+        admin = state.admin
     }
 
     /// A chat as the lists hold it: without what a working agent changes all the time.
@@ -52,10 +64,12 @@ public struct Listing: Equatable, Sendable {
 
     /// The chats by project, as `ChatState.tree` has them.
     public func tree(filter: String = "", exited: Bool = true, starting: Set<String> = [], project: String? = nil) -> Tree {
-        Tree(
-            topics: topics, groups: groups, activity: { activity[$0.id] ?? $0.createdMs },
-            unread: { unreadExited.contains($0.id) }, filter: filter, exited: exited, starting: starting,
-            project: project)
+        trees.tree(for: Trees.Key(filter: filter, exited: exited, starting: starting, project: project)) {
+            Tree(
+                topics: topics, groups: groups, activity: { activity[$0.id] ?? $0.createdMs },
+                unread: { unreadExited.contains($0.id) }, filter: filter, exited: exited, starting: starting,
+                project: project)
+        }
     }
 
     /// When a chat was last active, as the list orders it.
@@ -79,6 +93,35 @@ public struct Listing: Equatable, Sendable {
 
     public func displayName(_ topic: String?) -> String {
         topic.flatMap { topics[$0]?.title } ?? "Vendetta"
+    }
+
+    /// Whether `topic` is in `manager`'s team at any depth.
+    public func under(_ topic: String, _ manager: String) -> Bool {
+        Tree.under(topic, manager, topics: topics)
+    }
+}
+
+/// A listing's trees by what each was asked with; a few at most, as a search
+/// asks for a new one with each keystroke.
+private final class Trees: @unchecked Sendable {
+    struct Key: Hashable {
+        var filter: String
+        var exited: Bool
+        var starting: Set<String>
+        var project: String?
+    }
+
+    private let lock = NSLock()
+    private var made: [Key: Tree] = [:]
+
+    func tree(for key: Key, make: () -> Tree) -> Tree {
+        if let tree = lock.withLock({ made[key] }) { return tree }
+        let tree = make()
+        lock.withLock {
+            if made.count >= 16 { made.removeAll() }
+            made[key] = tree
+        }
+        return tree
     }
 }
 

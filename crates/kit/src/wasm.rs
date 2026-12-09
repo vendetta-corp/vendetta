@@ -985,7 +985,7 @@ pub fn photo_edit_arrow_head(
 
 /// The jump dialog's order, as `switcher::rank` gives it: `projects[i]` is
 /// entry i's project, empty for none; `flags[i]` bit 0 marks it exited, bit 1
-/// a project, bit 2 the one shown now; `visited[i]` when this device last
+/// a project, bit 2 the one shown now, bit 3 muted; `visited[i]` when this device last
 /// showed it, negative for never.
 #[wasm_bindgen(js_name = switcherRank)]
 pub fn switcher_rank(
@@ -1012,11 +1012,35 @@ pub fn switcher_rank(
                 exited: flag & 1 != 0,
                 is_project: flag & 2 != 0,
                 current: flag & 4 != 0,
+                muted: flag & 8 != 0,
                 visited: visited.get(i).filter(|at| **at >= 0.0).map(|at| *at as i64),
             }
         })
         .collect();
     crate::switcher::rank(&choices, query, limit)
+        .into_iter()
+        .map(|i| i as u32)
+        .collect()
+}
+
+/// A list's order with its muted entries after the rest, as
+/// `switcher::unmuted_first` gives it: `muted[i]` is nonzero for a muted one.
+#[wasm_bindgen(js_name = unmutedFirst)]
+pub fn unmuted_first(muted: Vec<u8>) -> Vec<u32> {
+    let muted: Vec<bool> = muted.iter().map(|m| *m != 0).collect();
+    crate::switcher::unmuted_first(&muted)
+        .into_iter()
+        .map(|i| i as u32)
+        .collect()
+}
+
+/// Found messages' order, as `switcher::rank_hits` gives it: `times[i]` when
+/// hit i was sent, `muted[i]` nonzero when its chat is muted.
+#[wasm_bindgen(js_name = rankHits)]
+pub fn rank_hits(times: Vec<f64>, muted: Vec<u8>, limit: usize) -> Vec<u32> {
+    let times: Vec<i64> = times.iter().map(|t| *t as i64).collect();
+    let muted: Vec<bool> = muted.iter().map(|m| *m != 0).collect();
+    crate::switcher::rank_hits(&times, &muted, limit)
         .into_iter()
         .map(|i| i as u32)
         .collect()

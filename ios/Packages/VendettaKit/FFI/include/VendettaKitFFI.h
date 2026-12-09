@@ -843,6 +843,11 @@ RustBuffer uniffi_vendetta_kit_fn_func_provider_status_line(RustBuffer status, R
 int8_t uniffi_vendetta_kit_fn_func_question_shows_buttons(int8_t has_buttons, RustBuffer answerable, RustBuffer shared, int8_t approval, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_RANK_HITS
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_RANK_HITS
+RustBuffer uniffi_vendetta_kit_fn_func_rank_hits(RustBuffer times, RustBuffer muted, uint32_t limit, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_RESTART_OFFERS_FORCE
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_RESTART_OFFERS_FORCE
 int8_t uniffi_vendetta_kit_fn_func_restart_offers_force(RustBuffer message, RustCallStatus *_Nonnull out_status
@@ -1058,6 +1063,11 @@ RustBuffer uniffi_vendetta_kit_fn_func_subtitle_send_problem(RustBuffer marks, R
 RustBuffer uniffi_vendetta_kit_fn_func_subtitle_track_title(RustBuffer label, RustBuffer language, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_SWITCHER_RANK
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_SWITCHER_RANK
+RustBuffer uniffi_vendetta_kit_fn_func_switcher_rank(RustBuffer choices, RustBuffer query, uint32_t limit, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_TASK_ORDER
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_TASK_ORDER
 RustBuffer uniffi_vendetta_kit_fn_func_task_order(RustBuffer tasks, RustCallStatus *_Nonnull out_status
@@ -1192,6 +1202,11 @@ uint32_t uniffi_vendetta_kit_fn_func_ui_preview_width(RustCallStatus *_Nonnull o
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_UI_VISIBLE
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_UI_VISIBLE
 RustBuffer uniffi_vendetta_kit_fn_func_ui_visible(RustBuffer page, RustBuffer filter, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_UNMUTED_FIRST
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_UNMUTED_FIRST
+RustBuffer uniffi_vendetta_kit_fn_func_unmuted_first(RustBuffer muted, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_UPDATE_LABEL
@@ -2031,6 +2046,12 @@ uint16_t uniffi_vendetta_kit_checksum_func_question_shows_buttons(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_RANK_HITS
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_RANK_HITS
+uint16_t uniffi_vendetta_kit_checksum_func_rank_hits(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_RESTART_OFFERS_FORCE
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_RESTART_OFFERS_FORCE
 uint16_t uniffi_vendetta_kit_checksum_func_restart_offers_force(void
@@ -2289,6 +2310,12 @@ uint16_t uniffi_vendetta_kit_checksum_func_subtitle_track_title(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_SWITCHER_RANK
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_SWITCHER_RANK
+uint16_t uniffi_vendetta_kit_checksum_func_switcher_rank(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_TASK_ORDER
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_TASK_ORDER
 uint16_t uniffi_vendetta_kit_checksum_func_task_order(void
@@ -2448,6 +2475,12 @@ uint16_t uniffi_vendetta_kit_checksum_func_ui_preview_width(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_UI_VISIBLE
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_UI_VISIBLE
 uint16_t uniffi_vendetta_kit_checksum_func_ui_visible(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_UNMUTED_FIRST
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_UNMUTED_FIRST
+uint16_t uniffi_vendetta_kit_checksum_func_unmuted_first(void
     
 );
 #endif

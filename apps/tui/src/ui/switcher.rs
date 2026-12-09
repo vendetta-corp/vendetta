@@ -1,5 +1,6 @@
 //! The jump dialog: every agent the chooser knows, live or exited, and every
-//! project, ranked as the apps' switcher ranks them (`vendetta_kit::switcher`).
+//! project, ranked as the apps' switcher ranks them (`vendetta_kit::switcher`),
+//! muted agents after the rest.
 //! An agent opens the way Enter on its row does, its row selected first; a
 //! project is selected in the tree.
 
@@ -140,6 +141,8 @@ impl App {
                 project: Some(entry.project.as_str()).filter(|p| !p.is_empty()),
                 activity: entry.activity,
                 exited: entry.exited,
+                muted: matches!(entry.goal, Goal::Agent(_))
+                    && self.teams.muted.contains(&entry.visit),
                 is_project: matches!(entry.goal, Goal::Project(_)),
                 visited: self.visits.get(&entry.visit).copied(),
                 current: self.current_visit.as_ref() == Some(&entry.visit),

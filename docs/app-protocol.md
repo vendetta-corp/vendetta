@@ -1461,9 +1461,10 @@ worktrees, `gone` once its folder is), `project_set {id, name?, color?, default_
 what `create` may take, `project_teams` (`{PROJECT: {PROVIDER: {model?, effort?}}}`) a
 project's team settings where its workflows set others than `team`; its efforts are the [harness](#harnesses)'s, and a running agent of one
 with `changes_model_live` takes `set_choice`), `history` (`list_history`,
-replied as `entries:[{id,title,provider,project,state,updated_ms,topic?,conversation_key,kept,ephemeral,deletes_ms?}]`,
+replied as `entries:[{id,title,provider,project,state,updated_ms,topic?,conversation_key,muted,kept,ephemeral,deletes_ms?}]`,
 live agents first with running ones leading, then by recent activity; an entry
-with an app chat carries it as `topic`; no event says history changed, so a client
+with an app chat carries it as `topic`; `muted` marks an agent the owner or its manager
+muted, which clients list below the rest and rank after them in searches; no event says history changed, so a client
 holding it reads it again when a chat appears, goes, or changes `state`), `create` (an optional
 `model` and `effort` from `options` start it on them; `project_id`, a project's `id`
 from `projects`, starts it in that project's checkout on `place` (its `default_place` when
