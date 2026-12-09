@@ -93,7 +93,7 @@ fn fetch_loop() {
     let mut failing: HashMap<PathBuf, String> = HashMap::new();
     loop {
         heartbeat.beat();
-        let every = crate::worker::timer("PROJECT_FETCH", FETCH_EVERY);
+        let every = vendetta_protocol::timer("PROJECT_FETCH", FETCH_EVERY);
         let due: Vec<_> = FETCHED
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -277,7 +277,7 @@ struct Reconciler {
     files: BTreeMap<String, Seen>,
     runs: HashMap<(String, String), Run>,
     starts: VecDeque<Instant>,
-    wake: crate::worker::file_wake::Wake,
+    wake: crate::base::file_wake::Wake,
     /// Started with the worker: a recorded start whose outcome is unknown.
     first: bool,
     /// A watched folder changed.
@@ -313,7 +313,7 @@ impl Reconciler {
             files: BTreeMap::new(),
             runs: HashMap::new(),
             starts: VecDeque::new(),
-            wake: crate::worker::file_wake::Wake::new(),
+            wake: crate::base::file_wake::Wake::new(),
             first: true,
             woken: false,
             started: false,
@@ -414,7 +414,7 @@ impl Reconciler {
         }
         let due = std::mem::take(&mut self.woken)
             || self.read_at.is_none_or(|at| {
-                now.duration_since(at) >= crate::worker::timer("PROJECT_READ", WARM)
+                now.duration_since(at) >= vendetta_protocol::timer("PROJECT_READ", WARM)
             });
         let workflows = crate::workflows::resolve::digests();
         let workflows_changed = workflows != self.workflows_at;
@@ -495,7 +495,7 @@ impl Reconciler {
             }
         }
         crate::workflows::resolve::set_project_files(projects);
-        if !crate::projects::registry::coordinated() || !crate::worker::fleet::linked() {
+        if !crate::projects::registry::coordinated() || !crate::base::link::linked() {
             return;
         }
         let store = crate::projects::registry::store();
@@ -2002,7 +2002,7 @@ impl Reconciler {
     /// runs now, which the coordinator holds, are dropped here (their agents
     /// run on, that worker's to keep); and each changed one is sent up.
     fn hand_over(&mut self, heartbeat: &vendetta_protocol::Heartbeat) {
-        let Some(me_id) = crate::worker::coordinator::worker_id() else {
+        let Some(me_id) = crate::base::enrollment::worker_id() else {
             return;
         };
         let me = crate::projects::registry::me();
@@ -2077,7 +2077,7 @@ impl Reconciler {
             return;
         }
         for (id, agents) in sends {
-            if !crate::worker::fleet::linked() {
+            if !crate::base::link::linked() {
                 break;
             }
             heartbeat.beat();
@@ -2105,7 +2105,7 @@ impl Reconciler {
                             .is_some_and(|placed| self.fleet.contains(&placed.place))
                 })
             });
-        if !placed || !crate::worker::fleet::linked() {
+        if !placed || !crate::base::link::linked() {
             return;
         }
         if let Ok(control) = self.routed() {
@@ -2129,7 +2129,7 @@ impl Reconciler {
     /// or another worker, and whether it can be reached now.
     fn away(&self, declared: &Declared) -> Option<(String, bool)> {
         if let Some(place) = self.worker_place(declared) {
-            return Some((place, crate::worker::fleet::linked()));
+            return Some((place, crate::base::link::linked()));
         }
         self.view
             .of(declared.root())
@@ -2527,7 +2527,7 @@ fn await_agent(
         },
         ready,
         true,
-        crate::worker::timer("PROJECT_STARTUP", STARTUP),
+        vendetta_protocol::timer("PROJECT_STARTUP", STARTUP),
         heartbeat,
     )
 }
@@ -2993,7 +2993,7 @@ fn taken_binding(agent: Value, folder: &str, me_id: &str, me: &str) -> Option<De
 /// With a coordinator, this worker's own place `place` as the others name
 /// it: its name, or `NAME/SANDBOX`. None alone, or before it was told its name.
 fn own_alias(place: &str) -> Option<String> {
-    if !crate::worker::coordinator::enrolled() {
+    if !crate::base::enrollment::enrolled() {
         return None;
     }
     let me = crate::projects::registry::me();

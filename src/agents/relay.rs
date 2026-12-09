@@ -328,11 +328,11 @@ fn run<T>(
     let mut batches: Vec<Batch> = Vec::new();
     let mut pending: HashMap<u64, Pending<T>> = HashMap::new();
     let mut next: u64 = 0;
-    let window = crate::worker::timer("RELAY_WINDOW", WINDOW);
+    let window = vendetta_protocol::timer("RELAY_WINDOW", WINDOW);
     // Turns that ended with background work running, each waiting for its
     // member's next event or its time (`hold_background`).
     let mut held: Vec<(String, Told, Instant)> = Vec::new();
-    let idle_poll = crate::worker::timer("RELAY_IDLE_POLL", IDLE_POLL);
+    let idle_poll = vendetta_protocol::timer("RELAY_IDLE_POLL", IDLE_POLL);
     let mut polled = Instant::now();
     loop {
         heartbeat.beat();

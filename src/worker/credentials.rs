@@ -8,34 +8,16 @@
 //! it, which re-wraps the key. Under a `refresh:NAME` lease, only its holder
 //! pushes, with its epoch.
 
+use crate::base::credentials::{held, me, mine, records, value};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{sync::Mutex, time::Duration};
 use vendetta_protocol::Event;
 use vendetta_protocol::rpc::people as wire;
 use vendetta_protocol::rpc::ui;
-use vendetta_secrets::sealed::{Kept, Sealed, public_key, valid_name};
+use vendetta_secrets::sealed::{Sealed, public_key, valid_name};
 
 const CALL_TIME: Duration = Duration::from_secs(20);
-
-/// The sealed copies kept here.
-fn records() -> Kept {
-    Kept::new(vendetta_protocol::state_directory().join("coordinator/credentials"))
-}
-
-/// The sealed copy kept here of `name`, if any.
-fn kept(name: &str) -> Option<Sealed> {
-    records().get(name).ok().flatten()
-}
-
-/// The copy kept here of `name` when it is sealed to this worker's id now.
-/// One sealed to another id, of an earlier enrollment or another
-/// coordinator, says nothing of this one's versions and opens nothing: a
-/// worker joining a fresh coordinator gets a new id and takes its version 1.
-fn mine(name: &str) -> Option<Sealed> {
-    let me = me().ok()?;
-    kept(name).filter(|sealed| sealed.keys.contains_key(&me))
-}
 
 fn keep(sealed: &Sealed) -> Result<()> {
     records().put(sealed)
@@ -102,13 +84,8 @@ impl vendetta_secrets::Synced for Page {
     }
 }
 
-fn me() -> Result<String> {
-    crate::worker::coordinator::worker_id()
-        .context("coordinator_off: this worker has joined no coordinator")
-}
-
 fn link() -> Result<std::sync::Arc<crate::coordinator::link::Link>> {
-    crate::worker::fleet::link().context("coordinator_unreachable: the coordinator's link is down")
+    crate::base::link::link().context("coordinator_unreachable: the coordinator's link is down")
 }
 
 fn ask(method: &str, params: Value) -> Result<Value> {
@@ -163,33 +140,9 @@ fn fetch(name: &str) -> Result<bool> {
         return Ok(false);
     }
     // Kept only once it opens: a record this worker cannot read is no update.
-    sealed.open(&me, &crate::worker::identity::seal_secret()?)?;
+    sealed.open(&me, &crate::base::identity::seal_secret()?)?;
     keep(&sealed)?;
     Ok(true)
-}
-
-/// The synced credentials sealed to this worker, by name.
-pub fn held() -> Vec<String> {
-    let Ok(me) = me() else {
-        return Vec::new();
-    };
-    records()
-        .all()
-        .into_iter()
-        .filter(|sealed| sealed.keys.contains_key(&me))
-        .map(|sealed| sealed.name)
-        .collect()
-}
-
-/// The value of synced credential `name`, opened here; `None` when it is not
-/// synced to this worker. For the worker's providers and the Claude proxy only.
-pub fn value(name: &str) -> Result<Option<Vec<u8>>> {
-    let Some(sealed) = mine(name) else {
-        return Ok(None);
-    };
-    Ok(Some(
-        sealed.open(&me()?, &crate::worker::identity::seal_secret()?)?,
-    ))
 }
 
 /// Each enrolled worker's id and public sealing key, as the coordinator lists them.
@@ -282,11 +235,7 @@ pub fn approve(name: &str, worker: &str) -> Result<wire::CredentialPushed> {
     if current.keys.contains_key(&id) {
         bail!("{worker} holds {name} already");
     }
-    let next = current.rewrapped(
-        &me,
-        &crate::worker::identity::seal_secret()?,
-        (&id, &public),
-    )?;
+    let next = current.rewrapped(&me, &crate::base::identity::seal_secret()?, (&id, &public))?;
     push(&next, None)
 }
 

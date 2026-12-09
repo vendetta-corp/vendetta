@@ -319,8 +319,8 @@ impl Waiting {
 
 fn run(tmux_socket: &Path) {
     let heartbeat = vendetta_protocol::Heartbeat::new("Command feed", Duration::from_secs(120));
-    let short = crate::worker::timer("COMMAND_URGENT", URGENT);
-    let long = crate::worker::timer("COMMAND_BATCH", BATCH);
+    let short = vendetta_protocol::timer("COMMAND_URGENT", URGENT);
+    let long = vendetta_protocol::timer("COMMAND_BATCH", BATCH);
     let mut control: Option<crate::control::methods::Control> = None;
     loop {
         heartbeat.beat();

@@ -38,7 +38,7 @@ const NOTIFICATIONS: usize = 100;
 /// Numbers each connection, so the one that reported a dictation owns it.
 static CONNECTIONS: AtomicU64 = AtomicU64::new(0);
 /// Files are stat'ed every tick, and as soon as a live agent's transcript or
-/// a status record is written (see [`crate::worker::file_wake`]), at most once
+/// a status record is written (see [`crate::base::file_wake`]), at most once
 /// per [`WAKE_GAP`]. Native helpers rewrite their records several times a
 /// second as heartbeats, so a record's wake reads only the records written,
 /// and a heartbeat alone goes no further. Agent discovery queries tmux and
@@ -59,7 +59,7 @@ const AGENT_SCAN: Duration = Duration::from_secs(2);
 /// for an owned test worker by `VENDETTA_TEST_AGENT_SCAN_MS`.
 pub(crate) fn agent_scan() -> Duration {
     static SCAN: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
-    *SCAN.get_or_init(|| crate::worker::timer("AGENT_SCAN", AGENT_SCAN))
+    *SCAN.get_or_init(|| vendetta_protocol::timer("AGENT_SCAN", AGENT_SCAN))
 }
 /// Transcript lookups walk provider directories; retry misses slowly.
 const RESOLVE_RETRY: Duration = Duration::from_secs(10);
@@ -1607,7 +1607,7 @@ fn serve_connection(
                             .context("proxy_report takes {source, targets}")?;
                     if !crate::worker::proxies::counts(
                         as_proxy,
-                        crate::worker::proxies::CLAUDE_PLUGIN,
+                        crate::base::proxies::CLAUDE_PLUGIN,
                     ) {
                         return Ok(serde_json::to_value(vendetta_protocol::rpc::ui::Done {})?);
                     }
@@ -1697,8 +1697,7 @@ fn serve_connection(
                     let args: vendetta_protocol::rpc::ui::GitReport =
                         serde_json::from_value(params)
                             .context("git_report takes {source, targets}")?;
-                    if !crate::worker::proxies::counts(as_proxy, crate::worker::proxies::GIT_PLUGIN)
-                    {
+                    if !crate::worker::proxies::counts(as_proxy, crate::base::proxies::GIT_PLUGIN) {
                         return Ok(serde_json::to_value(vendetta_protocol::rpc::ui::Done {})?);
                     }
                     crate::git_proxy::report(&args)?;
@@ -2023,7 +2022,7 @@ fn serve_connection(
     if proxy_reported {
         crate::claude_proxy::forget();
     }
-    if git_reported && !crate::worker::proxies::elsewhere(crate::worker::proxies::GIT_PLUGIN) {
+    if git_reported && !crate::worker::proxies::elsewhere(crate::base::proxies::GIT_PLUGIN) {
         crate::git_proxy::forget();
     }
     if shares_reported && crate::tools::shared::forget() {
@@ -2311,7 +2310,7 @@ fn expose_role(peer: &Peer, method: &str) -> Result<()> {
 /// Only the plugin that proxies (its manifest's `proxies`) reads its targets
 /// and reports.
 fn proxy_role(peer: &Peer, as_proxy: Option<&str>, method: &str) -> Result<()> {
-    if as_proxy == Some(crate::worker::proxies::CLAUDE_PLUGIN) {
+    if as_proxy == Some(crate::base::proxies::CLAUDE_PLUGIN) {
         return Ok(());
     }
     peer.role(method, "proxies", |manifest| manifest.proxies)
@@ -2326,7 +2325,7 @@ fn tools_role(peer: &Peer, method: &str) -> Result<()> {
 /// Only the plugin that proxies git (`proxies_git`) reads its targets and
 /// reports.
 fn git_proxy_role(peer: &Peer, as_proxy: Option<&str>, method: &str) -> Result<()> {
-    if as_proxy == Some(crate::worker::proxies::GIT_PLUGIN) {
+    if as_proxy == Some(crate::base::proxies::GIT_PLUGIN) {
         return Ok(());
     }
     peer.role(method, "proxies_git", |manifest| manifest.proxies_git)
@@ -2838,9 +2837,9 @@ struct Observed {
     listing: Option<Listing>,
     transcripts: HashMap<String, Transcript>,
     history: Option<u64>,
-    history_changes: crate::worker::file_wake::Changes,
+    history_changes: crate::base::file_wake::Changes,
     deletions: Option<u64>,
-    deletion_changes: crate::worker::file_wake::Changes,
+    deletion_changes: crate::base::file_wake::Changes,
     statuses: Option<u64>,
     names: Option<u64>,
     teams: Option<u64>,
@@ -2892,7 +2891,7 @@ fn publish_loop(tmux_socket: &Path, hub: &Mutex<Hub>, stop: &AtomicBool) {
     crate::agents::harness_link::forbid_calls_on_this_thread();
     let mut control = None;
     let mut observed = Observed::default();
-    let mut wake = crate::worker::file_wake::Wake::new();
+    let mut wake = crate::base::file_wake::Wake::new();
     wake.records(&crate::agents::hooks::directory());
     // The last pass that looked at everything; one a transcript write wakes
     // between ticks looks at transcripts alone.
@@ -3255,7 +3254,7 @@ fn status_events(
     control: &mut Control,
     host: &Terminals,
     observed: &mut Observed,
-    written: &crate::worker::file_wake::Written,
+    written: &crate::base::file_wake::Written,
 ) -> Vec<Event> {
     let mut events = Vec::new();
     let directory = crate::agents::hooks::directory();

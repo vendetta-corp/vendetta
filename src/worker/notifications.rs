@@ -515,7 +515,7 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
                 .install_owner_agents(std::sync::Arc::new(crate::control::delegated::Card));
             // What the admin gives this person, on their Connections.
             crate::people::connections::start(server.publisher());
-            crate::worker::serving();
+            crate::base::serving();
             // The sharing store, whoever wrote it: `sharing` when it changed.
             crate::people::sharing::watch(server.publisher());
             // Which targets take the coordinator's Claude login: their sockets here.
@@ -598,10 +598,10 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
     // The loop wakes with every change in the state folder, many a second
     // while agents work; the history folder's ~1,400 journals are listed
     // again only once it changed (a hook journal unchanged is skipped anyway).
-    let mut history_changes = crate::worker::file_wake::Changes::default();
+    let mut history_changes = crate::base::file_wake::Changes::default();
     crate::agents::harness_link::forbid_calls_on_this_thread();
     // `vendetta notify stop` is answered at once, not at the loop's next tick.
-    let mut stopping = crate::worker::file_wake::Wake::named("stop.json");
+    let mut stopping = crate::base::file_wake::Wake::named("stop.json");
     let state_dir = std::collections::HashSet::from([paths.dir.clone()]);
     stopping.watch(&state_dir);
     let heartbeat =
@@ -1320,7 +1320,7 @@ impl Transitions {
                 };
                 if let Some(activity) = activity {
                     self.pending.push((
-                        now + crate::worker::timer("ALERT_HOLD", HOLD),
+                        now + vendetta_protocol::timer("ALERT_HOLD", HOLD),
                         Observed {
                             process: process.to_owned(),
                             provider: provider.to_owned(),
@@ -1398,7 +1398,7 @@ impl Transitions {
     }
 
     fn due(&mut self, now: Instant) -> Vec<Observed> {
-        let repeat = crate::worker::timer("ALERT_REPEAT", REPEAT);
+        let repeat = vendetta_protocol::timer("ALERT_REPEAT", REPEAT);
         self.recent
             .retain(|_, (at, _)| now.saturating_duration_since(*at) < repeat);
         let (due, held): (Vec<_>, Vec<_>) = std::mem::take(&mut self.pending)

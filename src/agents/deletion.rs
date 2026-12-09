@@ -314,7 +314,7 @@ pub(crate) fn forget(gone: &[String], processes: &[String]) {
     let changed = crate::agents::teams::update(|teams| {
         let before = teams.clone();
         teams.forget(|key| gone.iter().any(|deleted| deleted == key));
-        Ok(crate::worker::shared::Shared::dropped(&before, teams))
+        Ok(crate::agents::shared::Shared::dropped(&before, teams))
     });
     for dropped in changed.unwrap_or_default() {
         eprintln!("Teams: {dropped}: its conversation was deleted");

@@ -6,7 +6,8 @@
 //! (`proxies.rs`), windowed as `vendetta_link::pipes` carries them.
 //! One thread owns the WebSocket ([`drive`]); everything else queues lines.
 
-use super::{Line, Own};
+pub(crate) mod wire;
+
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -25,6 +26,7 @@ use std::{
 use tungstenite::{Message, WebSocket};
 use vendetta_link::{Channels, EVENTS, Pipe, Pipes, Side};
 use vendetta_protocol::{Event, Frame, Uncertain};
+use wire::{Line, Own};
 
 /// Lines queued for the peer at most; past it, the link closes.
 const QUEUED: usize = 4096;
@@ -576,7 +578,7 @@ pub fn drive<S: Read + Write>(
     mut tick: impl FnMut() -> Result<bool>,
 ) -> Result<()> {
     use std::os::fd::AsRawFd;
-    let silence = super::silence();
+    let silence = wire::silence();
     let (mut heard, mut pinged) = (Instant::now(), Instant::now());
     // Since when queued bytes have waited for the peer to read them.
     let mut stalled: Option<Instant> = None;
@@ -667,7 +669,7 @@ pub fn drive<S: Read + Write>(
                 }
             }
             ensure!(heard.elapsed() < silence, "The other side went silent");
-            if pinged.elapsed() >= super::ping_every() {
+            if pinged.elapsed() >= wire::ping_every() {
                 pinged = Instant::now();
                 link.send(&Line::Other(Own::Ping))?;
             }
@@ -714,6 +716,51 @@ pub fn serve_frames(
     }
 }
 
+/// This worker's link to its coordinator, while it is up.
+static LINK: std::sync::Mutex<Option<Arc<Link>>> = Mutex::new(None);
+
+/// The coordinator's link while it is up.
+pub(crate) fn set_link(link: Option<Arc<Link>>) {
+    *LINK.lock().unwrap() = link;
+}
+
+pub(crate) fn link() -> Option<Arc<Link>> {
+    LINK.lock().unwrap().clone().filter(|link| !link.closed())
+}
+
+/// Whether the coordinator's link is up.
+pub(crate) fn linked() -> bool {
+    link().is_some()
+}
+
+/// A store call to the coordinator (`projects_*`), refused
+/// `coordinator_unreachable` while its link is down.
+pub(crate) fn coordinator_call(method: &str, params: Value) -> Result<Value> {
+    let link = link().ok_or_else(|| {
+        anyhow::anyhow!(
+            "{}: the coordinator cannot be reached",
+            vendetta_protocol::rpc::coordinator::COORDINATOR_UNREACHABLE
+        )
+    })?;
+    ask(&link, method, params, Duration::from_secs(20))
+}
+
+/// Asks the coordinator `method`, while this worker is linked.
+pub(crate) fn ask_coordinator(method: &str, params: Value, timeout: Duration) -> Result<Value> {
+    let link = link().ok_or_else(|| anyhow::anyhow!("The coordinator is not linked"))?;
+    ask(&link, method, params, timeout)
+}
+
+/// Asks the coordinator, on a channel of this worker's.
+pub(crate) fn ask(
+    link: &Arc<Link>,
+    method: &str,
+    params: Value,
+    timeout: Duration,
+) -> Result<Value> {
+    link.lease()?.call(method, params, timeout)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -752,13 +799,13 @@ mod tests {
             let (link, lines, got, errors) = end(Side::Listener, got[0].clone(), errors.clone());
             thread::spawn(move || {
                 let (stream, _) = listener.accept().unwrap();
-                super::super::serve::prepare(&stream).unwrap();
+                crate::coordinator::serve::prepare(&stream).unwrap();
                 let fd = std::os::fd::AsRawFd::as_raw_fd(&stream);
                 let mut socket = finish(tungstenite::accept(stream));
                 let result = drive(
                     &mut socket,
                     fd,
-                    super::super::serve::TICK,
+                    crate::coordinator::serve::TICK,
                     &link,
                     &lines,
                     |_| {

@@ -21,7 +21,7 @@ pub(crate) fn supervision() -> vendetta_plugins::Supervision {
     })
     .with_leases(std::sync::Arc::new(crate::worker::leases::gate))
     .with_elsewhere(
-        crate::worker::proxies::PLUGINS,
+        crate::base::proxies::PLUGINS,
         std::sync::Arc::new(crate::worker::proxies::elsewhere),
     )
 }

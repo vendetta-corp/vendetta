@@ -384,7 +384,7 @@ pub(super) fn checked() -> Result<Arc<Teams>, String> {
 /// coordinator changes the coordinator's (`worker/shared.rs`): `change` may run
 /// again on a newer copy, and is refused while the coordinator is down.
 pub(crate) fn update<T>(change: impl FnMut(&mut Teams) -> Result<T>) -> Result<T> {
-    crate::worker::shared::update(&TEAMS, crate::worker::shared::TEAMS, change)
+    crate::agents::shared::update(&TEAMS, crate::agents::shared::TEAMS, change)
 }
 
 /// The saved teams, as the coordinator's copy arrives.

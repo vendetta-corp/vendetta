@@ -161,7 +161,7 @@ fn login(store: &Store, to: &To) -> wire::SharingLogin {
         uses: login_source(named.unwrap_or(default)),
         here: here.map(login_source),
         default: login_source(default),
-        choose: crate::worker::proxies::joined() || named.is_some(),
+        choose: crate::base::proxies::joined() || named.is_some(),
     }
 }
 

@@ -88,8 +88,8 @@ pub(crate) fn start(
         .spawn(move || {
             let heartbeat =
                 vendetta_protocol::Heartbeat::new("Limit resume", Duration::from_secs(120));
-            let every = crate::worker::timer("LIMIT_RESUME_CHECK", CHECK);
-            let grace = crate::worker::timer("LIMIT_RESUME_GRACE", GRACE);
+            let every = vendetta_protocol::timer("LIMIT_RESUME_CHECK", CHECK);
+            let grace = vendetta_protocol::timer("LIMIT_RESUME_GRACE", GRACE);
             let grace_ms = i64::try_from(grace.as_millis()).unwrap_or(i64::MAX);
             let mut control: Option<crate::control::methods::Control> = None;
             let mut waiting = Waiting::default();

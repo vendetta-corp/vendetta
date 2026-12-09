@@ -106,7 +106,7 @@ impl Seen {
 /// Idle or waiting for input, with no question open, for `REPLACED_IDLE`:
 /// when a replaced integration may be restarted, and asked about.
 fn replaced_due(agent: &Value, now_ms: i64) -> bool {
-    let idle_for = crate::worker::timer("REPLACED_IDLE", REPLACED_IDLE);
+    let idle_for = vendetta_protocol::timer("REPLACED_IDLE", REPLACED_IDLE);
     let idle_for = i64::try_from(idle_for.as_millis()).unwrap_or(i64::MAX);
     matches!(agent["state"].as_str(), Some("idle" | "input"))
         && agent["question_pending"] != true
@@ -126,7 +126,7 @@ pub(crate) fn start(
         .spawn(move || {
             let heartbeat =
                 vendetta_protocol::Heartbeat::new("Agent restarts", Duration::from_secs(300));
-            let every = crate::worker::timer("AGENT_RESTARTS_CHECK", CHECK);
+            let every = vendetta_protocol::timer("AGENT_RESTARTS_CHECK", CHECK);
             let mut control: Option<crate::control::methods::Control> = None;
             let mut seen = Seen::default();
             let mut next = Instant::now();
@@ -295,7 +295,7 @@ pub(crate) fn resend(
                 return;
             };
             let mut control = crate::control::methods::Control::new(host).local_only();
-            let deadline = Instant::now() + crate::worker::timer("RESTART_READY", READY);
+            let deadline = Instant::now() + vendetta_protocol::timer("RESTART_READY", READY);
             let id = loop {
                 let found = control
                     .call("list_agents", json!({}))

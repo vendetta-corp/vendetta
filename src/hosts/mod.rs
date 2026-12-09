@@ -101,8 +101,8 @@ fn require_admin(name: &str) -> Result<()> {
 /// link is down.
 fn coordinator() -> Result<String> {
     parent(
-        crate::worker::coordinator::worker_id(),
-        crate::worker::fleet::linked(),
+        crate::base::enrollment::worker_id(),
+        crate::base::link::linked(),
     )
 }
 
@@ -123,10 +123,10 @@ fn parent(enrolled: Option<String>, linked: bool) -> Result<String> {
 
 /// The workers this one made, as the coordinator says; none while unlinked.
 fn provisioned() -> Vec<ProvisionedWorker> {
-    if !crate::worker::fleet::linked() {
+    if !crate::base::link::linked() {
         return Vec::new();
     }
-    crate::worker::fleet::coordinator_call(
+    crate::base::link::coordinator_call(
         "coordinator_provisioned",
         serde_json::to_value(CoordinatorProvisioned {}).unwrap_or_default(),
     )
@@ -150,8 +150,8 @@ pub fn options() -> Result<HostOptionList> {
         kinds,
         budget: vms::budget(context.vms()),
         can_enroll: !person
-            && crate::worker::coordinator::worker_id().is_some()
-            && crate::worker::fleet::linked(),
+            && crate::base::enrollment::worker_id().is_some()
+            && crate::base::link::linked(),
     })
 }
 
@@ -436,7 +436,7 @@ fn make(
             .and_then(default_gateway),
     )?;
     let invitation: vendetta_protocol::rpc::coordinator::Invitation = serde_json::from_value(
-        crate::worker::fleet::coordinator_call(
+        crate::base::link::coordinator_call(
             "coordinator_invite_for",
             serde_json::to_value(CoordinatorInviteFor {
                 name: name.to_owned(),
@@ -517,13 +517,13 @@ pub fn elsewhere(at: &str, method: &str, mut params: Value) -> Result<Value> {
     if let Some(params) = params.as_object_mut() {
         params.remove("at");
     }
-    crate::worker::fleet::ask_coordinator(
+    crate::base::link::ask_coordinator(
         "fleet_host",
         json!({"worker": at, "method": method, "params": params}),
         FLEET_TIME,
     )
     .map_err(|error| {
-        if crate::worker::fleet::linked() {
+        if crate::base::link::linked() {
             error
         } else {
             anyhow::anyhow!(
@@ -596,7 +596,7 @@ pub fn start(name: &str) -> Result<Job> {
         step("start");
         vms::driver(context.vms(), &made.kind)?
             .host::<Value>(HostRequest::Start { name: host.clone() }, CREATE_DEADLINE)?;
-        if made.worker_id.is_some() && crate::worker::fleet::linked() {
+        if made.worker_id.is_some() && crate::base::link::linked() {
             linked(&host, step)?;
         }
         Ok(None)
@@ -623,10 +623,10 @@ pub fn stop(name: &str) -> Result<Job> {
 /// The agents that run on worker `id` now, by title: none while it is not
 /// linked.
 fn agents_on(id: &str) -> Result<Vec<String>> {
-    if !crate::worker::fleet::linked() {
+    if !crate::base::link::linked() {
         return Ok(Vec::new());
     }
-    let answer = crate::worker::fleet::coordinator_call(
+    let answer = crate::base::link::coordinator_call(
         "fleet_list",
         json!({"method": "list_agents", "params": {}}),
     )?;
@@ -726,7 +726,7 @@ pub fn destroy(name: &str) -> Result<Job> {
         if let Some(id) = &made.worker_id
             && provisioned().iter().any(|worker| &worker.id == id)
         {
-            crate::worker::fleet::coordinator_call(
+            crate::base::link::coordinator_call(
                 "coordinator_remove_provisioned",
                 serde_json::to_value(CoordinatorRemoveProvisioned { id: id.clone() })?,
             )

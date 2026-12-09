@@ -688,7 +688,7 @@ fn place_in_teams(agents: &mut [Value]) {
         // Unlinked, nothing changed: it is made again at the next listing.
         if let Ok((before, renamed, after)) = changed {
             {
-                use crate::worker::shared::Shared;
+                use crate::agents::shared::Shared;
                 for (process, conversation) in &named {
                     if before.managers.contains_key(process)
                         || before

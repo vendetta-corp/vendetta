@@ -428,8 +428,8 @@ fn plugin_commands(config: Option<PathBuf>) -> Result<vendetta_plugins::commands
     let mut config = config::Config::load(config)?;
     // A proxy this worker's coordinator runs for it keeps its status
     // command with no table here.
-    for name in worker::proxies::PLUGINS {
-        if worker::proxies::offered(name) && !config.plugins.contains_key(*name) {
+    for name in base::proxies::PLUGINS {
+        if base::proxies::offered(name) && !config.plugins.contains_key(*name) {
             config
                 .plugins
                 .insert((*name).to_owned(), toml::from_str("")?);

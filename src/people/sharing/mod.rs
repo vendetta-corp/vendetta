@@ -118,7 +118,7 @@ pub(crate) fn watch(publish: Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync
         .spawn(move || {
             let mut last = store::read(&admin_state()).ok();
             loop {
-                std::thread::sleep(crate::worker::timer(
+                std::thread::sleep(vendetta_protocol::timer(
                     "SHARING_WATCH",
                     std::time::Duration::from_secs(2),
                 ));

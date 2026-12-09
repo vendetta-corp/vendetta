@@ -50,7 +50,7 @@ pub(crate) fn current() -> Arc<Mutes> {
 /// accepted, and only when it changed something. On a worker joined to a
 /// coordinator, the coordinator's, as `teams::update`.
 pub(crate) fn update<T>(change: impl FnMut(&mut Mutes) -> Result<T>) -> Result<T> {
-    crate::worker::shared::update(&MUTES, crate::worker::shared::MUTES, change)
+    crate::agents::shared::update(&MUTES, crate::agents::shared::MUTES, change)
 }
 
 /// The saved mutes, as the coordinator's copy arrives.

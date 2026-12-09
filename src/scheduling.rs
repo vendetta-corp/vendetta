@@ -15,8 +15,7 @@ pub(crate) struct Worker;
 
 impl vendetta_scheduler::Agents for Worker {
     fn knows_harness(&self, provider: &str) -> bool {
-        if !crate::worker::in_worker() || crate::agents::harness::registry::get(provider).is_some()
-        {
+        if !crate::base::in_worker() || crate::agents::harness::registry::get(provider).is_some() {
             return true;
         }
         // An enabled harness plugin is known before its declaration arrives,
@@ -79,7 +78,7 @@ impl vendetta_scheduler::Agents for Worker {
     }
 
     fn coordinated(&self) -> Option<String> {
-        crate::worker::coordinator::enrolled_id()
+        crate::base::enrollment::enrolled_id()
     }
 
     /// The agent running this command, as the worker finds it among the
@@ -167,7 +166,7 @@ impl vendetta_scheduler::Agents for Worker {
 /// A call on the coordinator's schedules: on the link in the worker, else
 /// through the worker's `schedule_sync`.
 fn coordinated(method: &str, params: Value) -> Result<Value> {
-    if crate::worker::in_worker() {
+    if crate::base::in_worker() {
         return crate::worker::fleet::schedules(method, params);
     }
     let client = vendetta_protocol::Client::connect(&vendetta_protocol::socket_path()?, "schedule")

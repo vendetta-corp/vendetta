@@ -56,7 +56,7 @@ fn follow(wait: bool) -> Result<Sandboxes> {
     if !wait {
         return Ok(sandboxes);
     }
-    let deadline = Instant::now() + crate::worker::timer("UPDATE_SANDBOXES", WAIT);
+    let deadline = Instant::now() + vendetta_protocol::timer("UPDATE_SANDBOXES", WAIT);
     loop {
         let jobs = client.call("jobs", json!({}))?;
         let Some(job) = jobs["jobs"]

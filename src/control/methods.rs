@@ -1357,8 +1357,8 @@ impl Control {
     /// `send_message`'s guards: the reason it was not taken, or `None`.
     pub(crate) fn tell_master(&mut self, text: &str, name: &str) -> Option<String> {
         // Another worker runs the Master: the prompt goes there.
-        if let crate::worker::coordinator::MasterPlace::Elsewhere(_) =
-            crate::worker::coordinator::master_place()
+        if let crate::base::enrollment::MasterPlace::Elsewhere(_) =
+            crate::base::enrollment::master_place()
         {
             return match crate::worker::fleet::master_call(
                 "master_feed",
@@ -1404,7 +1404,7 @@ impl Control {
     ) -> Option<String> {
         // A manager on another worker: that worker tells it, as its own.
         if vendetta_protocol::worker_identity(manager).is_some() {
-            return match crate::worker::fleet::ask_coordinator(
+            return match crate::base::link::ask_coordinator(
                 "fleet_call",
                 json!({"key": manager, "history": false, "method": "team_update",
                        "params": {"manager": manager, "text": text, "update": update,
@@ -1641,7 +1641,7 @@ impl Control {
         task: Option<&str>,
     ) -> (String, Handoff) {
         let (server, pane) = launch_pane(receipt);
-        let wait = crate::worker::timer("BRIEF", BRIEF_TIMEOUT);
+        let wait = vendetta_protocol::timer("BRIEF", BRIEF_TIMEOUT);
         let (key, ready) = self.await_input((&server, &pane), started, "manager", wait);
         if let Err(reason) = ready {
             if process_gone(started).is_ok_and(|(gone, _)| !gone) {
@@ -1763,7 +1763,7 @@ impl Control {
         provider: &str,
         images: Vec<vendetta_media::Image>,
     ) -> (String, Handoff) {
-        let wait = crate::worker::timer("FIRST_PROMPT", FIRST_PROMPT_WAIT);
+        let wait = vendetta_protocol::timer("FIRST_PROMPT", FIRST_PROMPT_WAIT);
         let (server, pane) = launch_pane(receipt);
         let (key, ready) = self.await_input((&server, &pane), started, "agent", wait);
         let id = match ready {
@@ -3541,7 +3541,7 @@ impl Control {
         }
         crate::agents::stopping::record(&key, pid, &start);
         // Still running past the wait: it is stopping, and may be force stopped.
-        if !process.exited(crate::worker::timer("CLOSE_EXIT", CLOSE_EXIT))? {
+        if !process.exited(vendetta_protocol::timer("CLOSE_EXIT", CLOSE_EXIT))? {
             return Ok(Closed {
                 stopping: true,
                 ..closed(false)
@@ -3593,7 +3593,7 @@ impl Control {
             ));
         }
         process.kill()?;
-        process.wait_for_exit(crate::worker::timer("CLOSE_EXIT", CLOSE_EXIT))?;
+        process.wait_for_exit(vendetta_protocol::timer("CLOSE_EXIT", CLOSE_EXIT))?;
         crate::agents::stopping::forget(&key);
         Ok(Killed {
             id: id.to_owned(),
@@ -3906,7 +3906,7 @@ impl Control {
             let _ = crate::projects::file::idle_unstop(&marked);
             return Err(error);
         }
-        process.wait_for_exit(crate::worker::timer("CLOSE_EXIT", CLOSE_EXIT))?;
+        process.wait_for_exit(vendetta_protocol::timer("CLOSE_EXIT", CLOSE_EXIT))?;
         Ok(closed(true))
     }
 

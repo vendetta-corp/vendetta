@@ -108,7 +108,7 @@ fn runs_elsewhere(control: &Control, id: &str) -> Result<Option<String>> {
     if control.is_coordinator_link() {
         return Ok(None);
     }
-    let Some(me) = crate::worker::coordinator::enrolled_id() else {
+    let Some(me) = crate::base::enrollment::enrolled_id() else {
         return Ok(None);
     };
     Ok(vendetta_scheduler::records()?
@@ -257,7 +257,7 @@ fn schedule_command(control: &mut Control, name: &str, arguments: Value) -> Resu
     // worker's goes there, unless the coordinator sent it here.
     if let vendetta_scheduler::Command::RunNow { id } = &command
         && !control.is_coordinator_link()
-        && let Some(me) = crate::worker::coordinator::enrolled_id()
+        && let Some(me) = crate::base::enrollment::enrolled_id()
         && let Some(target) = vendetta_scheduler::records()?
             .into_iter()
             .find(|record| record.schedule.id == *id)

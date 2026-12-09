@@ -1094,10 +1094,10 @@ fn acknowledge_members(control: &mut Control, _name: &str, arguments: Value) -> 
     ensure!(!request.agents.is_empty(), "Name a member to acknowledge");
     // A key as a reminder named it, and as this worker holds it: one of its own
     // agents wrapped in its own worker id is that agent.
-    let own = crate::worker::coordinator::worker_id();
+    let own = crate::base::enrollment::worker_id();
     let mut keys = request.agents.clone();
     keys.extend(request.agents.iter().filter_map(|key| {
-        let down = crate::worker::shared::down(own.as_deref()?, key);
+        let down = crate::agents::shared::down(own.as_deref()?, key);
         (down != *key).then_some(down)
     }));
     if control.is_owner() {
@@ -1116,7 +1116,7 @@ fn acknowledge_members(control: &mut Control, _name: &str, arguments: Value) -> 
     let settles = |agent: &String| {
         let down = own.as_deref().map_or_else(
             || agent.clone(),
-            |id| crate::worker::shared::down(id, agent),
+            |id| crate::agents::shared::down(id, agent),
         );
         teams.manages(&caller, &down) || crate::agents::relay::names(&caller, agent)
     };

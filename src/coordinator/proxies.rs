@@ -17,9 +17,9 @@
 //! in that worker's own target's folder only ([`socket`]).
 
 use super::serve::Coordinator;
+pub(crate) use crate::base::link::wire::{File, Folder};
 use anyhow::{Context, Result, bail};
 use base64::Engine as _;
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -80,32 +80,6 @@ pub fn offered(plugins: &toml::Table) -> Proxies {
 /// fleet (`super::tools`).
 pub fn is_proxy(plugin: &str) -> bool {
     plugin == CLAUDE || plugin == GIT || plugin == TOOLS
-}
-
-// What a target's folder holds, as both sides name it.
-
-/// One target's folder: the sockets the proxies serve in it, and its files.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Folder {
-    pub target: String,
-    pub sockets: Vec<String>,
-    /// Every file, when they changed since this link last heard them.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub files: Option<Vec<File>>,
-}
-
-/// A file of a folder: its contents, base64, or a symbolic link's target;
-/// with neither, a folder.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct File {
-    pub path: String,
-    pub mode: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub data: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub link: Option<String>,
 }
 
 /// A socket of a target's folder: the Claude proxy's or the git proxy's.

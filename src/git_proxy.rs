@@ -72,8 +72,8 @@ pub fn current_targets() -> Result<Vec<Target>> {
     );
     // A joined worker's coordinator runs the proxy for all of them, and for
     // its host's agents (`worker::proxies`).
-    if crate::worker::proxies::git() {
-        let dir = crate::worker::proxies::dir();
+    if crate::base::proxies::git() {
+        let dir = crate::base::proxies::dir();
         targets.push(Target {
             id: crate::coordinator::proxies::HOST.into(),
             kind: "worker",

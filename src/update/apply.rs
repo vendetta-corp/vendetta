@@ -6,7 +6,7 @@
 
 use super::publish::{ARCHIVE, MANIFEST, MAX_FILES, valid_revision};
 use super::{layout, restart};
-use crate::worker::identity;
+use crate::base::identity;
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;

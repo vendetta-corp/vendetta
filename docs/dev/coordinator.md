@@ -88,6 +88,8 @@ more at once than the sockets hold.
 
 ## Files
 
+- `src/base/`: what every area reads, using no area itself: config tables (`settings/`),
+  enrollment, identity, the link, the proxies' word, sealed credentials.
 - `src/coordinator/mod.rs`: the `vendetta coordinator` commands, `coordinator.toml`
   (`[coordinator]` and `[plugins.app|ntfy|claude-proxy|git-proxy|tools|webhooks]` only), its state and socket paths,
   and the link's own lines (`Own`: hello, join, leave, welcome, joined, left, refused,
@@ -122,7 +124,7 @@ more at once than the sockets hold.
   Hub's reminder acks) before a write elsewhere that its lease guards.
 - `crates/plugins`: `Manifest::lease` and a table's `lease`, `Plugin::lease_job`, and the
   supervisor's `standby` while the gate is shut.
-- `src/coordinator/link.rs`: one link as either end runs it: leases on channels this end
+- `src/base/link/`: one link as either end runs it: leases on channels this end
   opens, channels the other opens served by a local stream, events on channel 0, pipes to
   the coordinator's proxies (`coordinator-proxies.md`), and `drive`, the one thread that
   owns the WebSocket. Everything on a live link goes
@@ -140,14 +142,15 @@ more at once than the sockets hold.
   who did not answer (a linked worker's failed call, or an enrolled one not linked, from
   `registry::fleet_places`), so every enrolled worker is a place of every project and a
   Resources host, unreachable ones refused `worker_unreachable`.
-- `src/worker/coordinator.rs`: the worker's `[coordinator] url`, `join` and `leave`,
-  `enrollment.json`, and the link thread `notifications.rs` starts: it rereads the
-  table and enrollment every `COORDINATOR_POLL`, so a join or leave needs no restart.
+- `src/base/enrollment.rs`: `enrollment.json` and the Master's place;
+  `src/worker/coordinator.rs`: the worker's `[coordinator] url`, `join` and `leave`,
+  and the link thread `notifications.rs` starts: it rereads the table and enrollment
+  every `COORDINATOR_POLL`, so a join or leave needs no restart.
   It uploads and fetches releases and runs updates (`coordinator-updates.md`).
   It keeps the coordinator's word on the Master's worker in `master.json`;
   `master_place` reads it (again whenever it or the enrollment changes), and
   `master_start::project` holds no Master on a worker that does not run it.
-- `src/worker/identity.rs`: the worker's keys, `coordinator/identity.pk8` (Ed25519) and
+- `src/base/identity.rs`: the worker's keys, `coordinator/identity.pk8` (Ed25519) and
   `seal.key` (X25519), 0600, made on first use: the one identity that join registers
   and releases are signed with.
 

@@ -19,7 +19,7 @@ pub(crate) const PLUGIN: &str = vendetta_secrets::policy::SYNCED_PROVIDER.1;
 
 /// Whether this worker serves it: once it joined a coordinator.
 pub(crate) fn served() -> bool {
-    crate::worker::coordinator::worker_id().is_some()
+    crate::base::enrollment::worker_id().is_some()
 }
 
 fn vault() -> VaultName {
@@ -61,7 +61,7 @@ pub(crate) fn search(args: &SearchArgs) -> SearchResult {
         .is_none_or(|vaults| vaults.iter().any(|vault| vault == VAULT));
     let query = args.query.to_lowercase();
     let items = if wanted {
-        crate::worker::credentials::held()
+        crate::base::credentials::held()
             .into_iter()
             .filter(|name| name.contains(&query))
             .take(args.limit)
@@ -80,7 +80,7 @@ fn named(vault: &str, name: &str, field: &str) -> Result<String> {
             "a synced credential is synced://synced/NAME",
         ));
     }
-    if !crate::worker::credentials::held()
+    if !crate::base::credentials::held()
         .iter()
         .any(|held| held == name)
     {
@@ -106,7 +106,7 @@ pub(crate) fn describe(reference: &SecretRef) -> Result<Described> {
 
 pub(crate) fn reveal(args: &RevealArgs) -> Result<SecretValue> {
     let name = named(&args.vault, &args.item, &args.field)?;
-    let Some(value) = crate::worker::credentials::value(&name)? else {
+    let Some(value) = crate::base::credentials::value(&name)? else {
         return Err(coded(
             ErrorCode::NotFound,
             "no such credential is synced to this worker",

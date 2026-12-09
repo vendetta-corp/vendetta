@@ -665,8 +665,8 @@ pub(crate) fn start(tmux_socket: PathBuf) -> std::io::Result<()> {
             let heartbeat =
                 vendetta_protocol::Heartbeat::new("Auto-delete", Duration::from_secs(120));
             let mut control: Option<crate::control::methods::Control> = None;
-            let first = crate::worker::timer("AUTO_DELETE_FIRST", FIRST_PASS);
-            let every = crate::worker::timer("AUTO_DELETE_CHECK", CHECK);
+            let first = vendetta_protocol::timer("AUTO_DELETE_FIRST", FIRST_PASS);
+            let every = vendetta_protocol::timer("AUTO_DELETE_CHECK", CHECK);
             let mut next = Instant::now() + first;
             let mut next_check = Instant::now() + first;
             let mut seen = stamp().ok();

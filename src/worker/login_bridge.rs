@@ -85,7 +85,7 @@ static SERVING: Mutex<Option<Bridge>> = Mutex::new(None);
 /// The bridge agents launch with. In the worker, started if it is not
 /// yet; elsewhere, what the worker kept.
 pub fn ensure() -> Option<Bridge> {
-    if !crate::worker::in_worker() {
+    if !crate::base::in_worker() {
         return kept();
     }
     let mut serving = SERVING.lock().unwrap();
@@ -120,11 +120,11 @@ fn start(kept: Option<Bridge>) -> Result<Bridge> {
     let keys = [
         (
             format!("Bearer {}", bridge.codex_key),
-            crate::worker::proxies::CODEX_SOCKET,
+            crate::base::proxies::CODEX_SOCKET,
         ),
         (
             format!("Bearer {}", bridge.agy_key),
-            crate::worker::proxies::AGY_SOCKET,
+            crate::base::proxies::AGY_SOCKET,
         ),
     ];
     thread::Builder::new()
@@ -211,7 +211,7 @@ fn serve(mut stream: TcpStream, keys: &[(String, &'static str); 2]) -> Result<()
         );
         return Ok(());
     };
-    let path = crate::worker::proxies::dir().join(socket);
+    let path = crate::base::proxies::dir().join(socket);
     let Ok(upstream) = UnixStream::connect(&path) else {
         answer(
             stream,

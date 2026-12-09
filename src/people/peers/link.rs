@@ -312,7 +312,7 @@ pub fn supervise(peers: Arc<Peers>) {
             loop {
                 heartbeat.beat();
                 // A person added or removed, or renamed, joins or leaves here.
-                if reloaded.elapsed() >= crate::worker::timer("PEER_RELOAD", RELOAD_EVERY) {
+                if reloaded.elapsed() >= vendetta_protocol::timer("PEER_RELOAD", RELOAD_EVERY) {
                     peers.reload();
                     reloaded = Instant::now();
                 }

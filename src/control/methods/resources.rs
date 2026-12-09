@@ -53,7 +53,7 @@ fn resources_snapshot(control: &mut Control, name: &str, arguments: Value) -> Re
 fn fleet_resources(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_not_agent(name)?;
     let _: FleetResources = serde_json::from_value(arguments)?;
-    let asked = match crate::worker::fleet::link() {
+    let asked = match crate::base::link::link() {
         Some(link) => crate::worker::fleet::asked(&link, "resources_snapshot", &json!({})),
         None => crate::worker::fleet::Asked {
             answered: Vec::new(),

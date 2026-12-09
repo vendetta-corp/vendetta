@@ -130,7 +130,7 @@ fn held_within(id: &str, wait: Duration) -> Result<HarnessLink> {
 /// worker started, while the enabled plugin has kept no declaration: the
 /// kept declarations are read again before each try.
 pub(crate) fn while_starting<T>(id: &str, mut attempt: impl FnMut() -> Result<T>) -> Result<T> {
-    if crate::worker::in_worker() {
+    if crate::base::in_worker() {
         return hold(STARTING, attempt, || super::harness_plugins::starting(id));
     }
     let Ok(config) = crate::config::load_current() else {
@@ -176,7 +176,7 @@ pub(crate) fn first_launchable() -> Result<vendetta_protocol::ProviderId> {
             .map(|harness| harness.id().clone())
             .context("harness_unavailable: no harness plugin has declared a harness")
     };
-    if crate::worker::in_worker() {
+    if crate::base::in_worker() {
         return hold(STARTING, first, super::harness_plugins::any_starting);
     }
     let Ok(config) = crate::config::load_current() else {
@@ -232,7 +232,7 @@ pub(crate) fn link(id: &str) -> Result<HarnessLink> {
         #[cfg(not(test))]
         bail!("{id} has no harness to call: {index}");
     }
-    if !crate::worker::in_worker() {
+    if !crate::base::in_worker() {
         ensure!(
             super::harness::registry::get(id).is_some(),
             "Unknown harness: {id}"
