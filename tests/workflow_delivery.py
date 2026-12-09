@@ -9,7 +9,9 @@ as `developer_instructions` and gets none typed, unless they are too long for
 a launch, when they go once ahead of its first prompt; one with a system
 channel (omp) gets none typed; a named role picks its harness and effort and
 adds its text to its base role's; a workflow's `max_members` and
-`sub_managers` refuse a manager's create.
+`sub_managers` refuse a manager's create. A project's `vendetta.toml`
+naming installed workflows applies them there once trusted, a name added
+later once approved, an unknown name noted, none once untrusted.
 
 Usage, after cargo build --profile itest --locked: tests/workflow_delivery.py
 """
@@ -24,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fixtures import build  # noqa: E402
 import owned_worker  # noqa: E402
 import teams  # noqa: E402
+from sandboxes import RELAY, Owner  # noqa: E402
 
 BINARY = build.BIN / 'vendetta'
 wait_for = teams.wait_for
@@ -50,6 +53,15 @@ codex = { effort = "high" }
 
 # Longer than a launch carries: a plain agent's text goes ahead of its prompt.
 PADDING = 'Keep each change small. ' * 400
+
+# A workflow the owner scoped elsewhere, which a project file turns on.
+SCOPED = '''vendetta_workflow = 1
+name = "{name}"
+version = "1.0.0"
+
+[instructions]
+all = "all.md"
+'''
 
 
 def main():
@@ -82,14 +94,28 @@ def main():
         for role in ('manager', 'member', 'reviewer'):
             (rules / f'{role}.md').write_text(f'{role.upper()} RULES\n')
         (rules / 'agent.md').write_text(f'AGENT RULES\n{PADDING}\n')
-        workdir = temp / 'work'
-        workdir.mkdir()
+        scoped = {}
+        for name in ('scoped', 'later'):
+            folder = scoped[name] = temp / name
+            folder.mkdir()
+            (folder / 'vendetta-workflow.toml').write_text(SCOPED.format(name=name))
+            (folder / 'all.md').write_text(f'{name.upper()} RULES\n')
+        workdir = owned_worker.git_repo(temp / 'work')
+        project_file = owned_worker.Committed(workdir)
+        project_file.write_text('project = "work"\nworkflows = ["scoped", "nobody"]\n')
+        (temp / 'relay.py').write_text(RELAY)
+        env['VENDETTA_TEST_PROJECT_READ_MS'] = '500'
         socket = str(temp / 'tmux.sock')
         tmux = ['tmux', '-S', socket]
         config = Path(env['XDG_CONFIG_HOME']) / 'vendetta/config.toml'
         config.parent.mkdir()
         config.write_text(owned_worker.tmux_table(socket)
-                          + f'\n[workflows.rules]\npath = {json.dumps(str(rules))}\n')
+                          + f'\n[workflows.rules]\npath = {json.dumps(str(rules))}\n'
+                          + ''.join(f'\n[workflows.{name}]\npath = {json.dumps(str(folder))}\n'
+                                    'projects = ["elsewhere"]\n' for name, folder in scoped.items())
+                          + f'\n[plugins.relay]\ncommand = [{json.dumps(sys.executable)}, '
+                          f'{json.dumps(str(temp / "relay.py"))}]\n'
+                          f'listen = {json.dumps(str(temp / "relay.sock"))}\n')
         log = temp / 'worker.log'
         pane = subprocess.check_output(
             [*tmux, '-f', '/dev/null', 'new-session', '-d', '-s', 'work', '-x', '160', '-y', '40',
@@ -201,8 +227,51 @@ def main():
                 assert 'starts no sub-managers' in sub['stderr'], sub
                 assert rpc.call('teams')['teams'][0]['members'] == [key]
                 print('PASS a workflow\'s max_members and sub_managers refuse a manager\'s create')
+
+                project_files(rpc, Owner(temp / 'relay.sock'), key, str(workdir), project_file)
         finally:
             subprocess.run([*tmux, 'kill-server'], env=env, capture_output=True)
+
+
+def project_files(rpc, owner, key, folder, project_file):
+    """A project file's workflows: trust gates them, a later name waits for
+    approval, an unknown one is noted, untrusting takes them away."""
+    def ours():
+        return next((file for file in owner.call('project_files')['files']
+                     if file['folder'] == folder), None)
+
+    def text():
+        return rpc.call('agent_instructions', {'key': key})['text']
+
+    found = wait_for(lambda: (lambda file: file and file['state'] == 'untrusted' and file)(ours()),
+                     lambda: f'The project file was not found: {ours()}', timeout=60)
+    assert found['workflows'] == ['scoped', 'nobody'], found
+    assert 'nobody' in (found.get('note') or ''), found
+    assert 'SCOPED RULES' not in text()
+    print('PASS an untrusted file\'s workflows apply nowhere; one not installed is noted')
+
+    owner.call('trust_project', {'folder': folder, 'trusted': True, 'hash': found['hash']})
+    wait_for(lambda: 'SCOPED RULES' in text(), lambda: f'The file\'s workflow did not apply: {text()!r}')
+    assert text().index('MEMBER RULES') < text().index('SCOPED RULES'), text()
+    print('PASS trusting the file applies the workflows it names, after every project\'s')
+
+    project_file.write_text('project = "work"\nworkflows = ["scoped", "nobody", "later"]\n')
+    waiting = wait_for(lambda: (lambda file: any(item['kind'] == 'workflow' and item['id'] == 'later'
+                                                 for item in file['pending']) and file)(ours()),
+                       lambda: f'The added workflow did not wait: {ours()}')
+    assert 'LATER RULES' not in text() and 'SCOPED RULES' in text(), text()
+    owner.call('approve_project_item', {'folder': folder, 'kind': 'workflow', 'id': 'later',
+                                        'hash': waiting['hash']})
+    wait_for(lambda: 'LATER RULES' in text(), lambda: f'The approved workflow did not apply: {text()!r}')
+    assert text().index('SCOPED RULES') < text().index('LATER RULES'), text()
+    print('PASS a workflow added to a trusted file waits for approval, then applies in the file\'s order')
+
+    project_file.write_text('project = "work"\nworkflows = ["later"]\n')
+    wait_for(lambda: 'SCOPED RULES' not in text(), 'A workflow taken out of the file still applied')
+    assert 'LATER RULES' in text(), text()
+    owner.call('trust_project', {'folder': folder, 'trusted': False})
+    wait_for(lambda: 'LATER RULES' not in text(), 'An untrusted file\'s workflow still applied')
+    print('PASS a workflow taken out of the file, or the file untrusted, stops applying')
 
 
 if __name__ == '__main__':

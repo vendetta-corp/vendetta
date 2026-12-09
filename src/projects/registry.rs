@@ -13,7 +13,7 @@ use super::identity;
 use anyhow::{Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::Path,
     sync::{Mutex, OnceLock},
     time::{Duration, Instant},
@@ -55,6 +55,10 @@ struct Saved {
     /// coordinator holds them (`reconcile.rs` hands them over).
     #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
     bindings: serde_json::Map<String, serde_json::Value>,
+    /// Coordinated: the workflows each project's file applies, by id, as
+    /// the worker that runs it sent them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    workflows: BTreeMap<String, Vec<String>>,
 }
 
 /// Where a folder is: its project, and the checkout it is in (none in Chats).
@@ -1119,6 +1123,36 @@ pub(crate) fn bindings() -> serde_json::Map<String, serde_json::Value> {
         .unwrap_or_default()
 }
 
+/// The workflows each project's file applies, by id, as the coordinator
+/// holds them: none while alone.
+pub(crate) fn shared_workflows() -> BTreeMap<String, Vec<String>> {
+    if !coordinated() {
+        return BTreeMap::new();
+    }
+    read(&vendetta_protocol::state_directory())
+        .map(|saved| saved.workflows)
+        .unwrap_or_default()
+}
+
+/// Sends the workflows project `id`'s file applies to the coordinator, and
+/// keeps them as sent.
+pub(crate) fn share_workflows(id: &str, workflows: Vec<String>) -> Result<()> {
+    let request = vendetta_protocol::rpc::coordinator::ProjectsWorkflows {
+        id: id.into(),
+        workflows: workflows.clone(),
+    };
+    crate::worker::fleet::coordinator_call("projects_workflows", serde_json::to_value(request)?)?;
+    update_in(&vendetta_protocol::state_directory(), |saved| {
+        if workflows.is_empty() {
+            saved.workflows.remove(id);
+        } else {
+            saved.workflows.insert(id.into(), workflows);
+        }
+        true
+    })?;
+    Ok(())
+}
+
 /// This worker's name, as the coordinator last said: empty before then.
 pub(crate) fn me() -> String {
     read(&vendetta_protocol::state_directory())
@@ -1266,6 +1300,7 @@ fn adopt_in(dir: &Path, reply: ProjectsSyncReply) -> Result<bool> {
         saved.me = reply.me;
         saved.places = reply.places;
         saved.bindings = reply.bindings;
+        saved.workflows = reply.workflows;
         changed = *saved != before;
         changed
     })?;
@@ -1754,6 +1789,7 @@ mod tests {
             }],
             trust: Default::default(),
             bindings: Default::default(),
+            workflows: Default::default(),
         };
         assert!(adopt_in(&state, reply.clone()).unwrap());
         assert!(!adopt_in(&state, reply).unwrap());
@@ -1935,6 +1971,7 @@ mod tests {
             places: Vec::new(),
             trust: Default::default(),
             bindings: Default::default(),
+            workflows: Default::default(),
         };
         assert!(adopt_in(&state, reply).unwrap());
         // Its own, not yet filed, stays for the next sync to file.

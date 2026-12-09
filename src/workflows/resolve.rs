@@ -1,13 +1,14 @@
 //! What applies where: the workflows the config names, read once per config
-//! change (a local folder again at most every few seconds), stacked for a
-//! project and roles, and the team settings they set with their origins.
-//! Composed text lives in memory only.
+//! change (a local folder again at most every few seconds), and those each
+//! trusted project file names, kept as the reconciler last applied them;
+//! stacked for a project and roles, and the team settings they set with
+//! their origins. Composed text lives in memory only.
 
 use super::Configured;
 use super::manifest::{self, Workflow};
 use super::store::{self, Record};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use vendetta_protocol::rpc::workflows::{
@@ -89,12 +90,27 @@ impl Loaded {
         }
     }
 
-    /// Where it ranks: every project's first, then those scoped to projects.
-    fn rank(&self) -> u8 {
-        if self.configured.projects.is_some() {
-            2
-        } else {
-            0
+    /// Where it ranks in `project`, and its order there, when it applies:
+    /// every project's first, then those the project's file names, in its
+    /// order, then those the owner scoped to the project. The owner's off
+    /// and `skip_projects` hold over a file.
+    fn place(&self, project: &str, named: &[String]) -> Option<(u8, i64)> {
+        let configured = &self.configured;
+        if self.workflow.is_err()
+            || !configured.enabled()
+            || configured.skip_projects.iter().any(|skip| skip == project)
+        {
+            return None;
+        }
+        match &configured.projects {
+            None => Some((0, configured.order)),
+            Some(projects) if projects.iter().any(|named| named == project) => {
+                Some((2, configured.order))
+            }
+            Some(_) => named
+                .iter()
+                .position(|name| *name == self.name)
+                .map(|at| (1, at as i64)),
         }
     }
 
@@ -189,6 +205,8 @@ fn expand(path: &str) -> std::path::PathBuf {
 struct State {
     configured: BTreeMap<String, Configured>,
     loaded: Arc<Vec<Loaded>>,
+    /// The workflows each trusted project file names, by project.
+    files: HashMap<String, Vec<String>>,
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -234,6 +252,26 @@ pub(crate) fn refresh(name: &str, configured: Option<&Configured>) {
     configure(&workflows);
 }
 
+/// Takes the workflows the trusted project files name, by project, as the
+/// reconciler applied them; each pass, kept only when changed.
+pub(crate) fn set_project_files(files: HashMap<String, Vec<String>>) {
+    with(|state| {
+        if state.files != files {
+            state.files = files;
+        }
+    });
+}
+
+/// The workflows `project`'s file names.
+fn named_in(project: &str) -> Vec<String> {
+    with(|state| state.files.get(project).cloned().unwrap_or_default())
+}
+
+/// Whether the owner's config has a workflow `name`.
+pub(crate) fn known(name: &str) -> bool {
+    name == DEFAULT || with(|state| state.configured.contains_key(name))
+}
+
 /// Every configured workflow, local folders read again once stale.
 pub(crate) fn loaded() -> Arc<Vec<Loaded>> {
     let current = with(|state| state.loaded.clone());
@@ -262,17 +300,66 @@ pub(crate) fn loaded() -> Arc<Vec<Loaded>> {
     fresh
 }
 
-/// The workflows that apply in `project`, in order.
-fn applied<'a>(loaded: &'a [Loaded], project: &str) -> Vec<&'a Loaded> {
-    let mut applied: Vec<&Loaded> = loaded
+/// The workflows that apply in `project`, whose file names `named`, in order.
+fn applied<'a>(loaded: &'a [Loaded], project: &str, named: &[String]) -> Vec<&'a Loaded> {
+    let mut applied: Vec<((u8, i64), &Loaded)> = loaded
         .iter()
-        .filter(|loaded| loaded.workflow.is_ok() && loaded.configured.in_project(project))
+        .filter_map(|loaded| Some((loaded.place(project, named)?, loaded)))
         .collect();
-    applied.sort_by(|a, b| {
-        (a.rank(), a.configured.order, &a.name).cmp(&(b.rank(), b.configured.order, &b.name))
-    });
+    applied.sort_by(|(a, x), (b, y)| (a, &x.name).cmp(&(b, &y.name)));
     applied.truncate(MAX_APPLIED);
-    applied
+    applied.into_iter().map(|(_, loaded)| loaded).collect()
+}
+
+/// What a workflow declares for a project: its agents and schedules.
+pub(crate) struct Declares {
+    pub name: String,
+    pub agents: crate::projects::file::Tables,
+    pub schedules: crate::projects::file::Tables,
+}
+
+/// The agents and schedules of the workflows that apply in a project known
+/// as any of `projects`, whose file names `named`, in order.
+pub(crate) fn declares(projects: &[&str], named: &[String]) -> Vec<Declares> {
+    let loaded = loaded();
+    let mut found: Vec<Declares> = Vec::new();
+    for project in projects {
+        for applied in applied(&loaded, project, named) {
+            let Ok(workflow) = &applied.workflow else {
+                continue;
+            };
+            let manifest = &workflow.manifest;
+            if (manifest.agents.is_empty() && manifest.schedules.is_empty())
+                || found.iter().any(|declares| declares.name == applied.name)
+            {
+                continue;
+            }
+            found.push(Declares {
+                name: applied.name.clone(),
+                agents: manifest.agents.clone(),
+                schedules: manifest.schedules.clone(),
+            });
+        }
+    }
+    found
+}
+
+/// What every configured workflow is, as read: a change to one is a reason
+/// to apply the project files again.
+pub(crate) fn digests() -> Vec<(String, String)> {
+    loaded()
+        .iter()
+        .map(|loaded| {
+            let digest = loaded
+                .workflow
+                .as_ref()
+                .map_or_else(Clone::clone, |w| w.digest.clone());
+            (
+                loaded.name.clone(),
+                format!("{digest} {:?}", loaded.configured),
+            )
+        })
+        .collect()
 }
 
 /// The parts `roles` read, `all` first, each once.
@@ -393,7 +480,7 @@ fn apply_manager(settings: &mut Settings, manager: &Manager, from: &str) {
 /// and the team settings.
 pub(crate) fn effective(project: &str, roles: &[Role], named: &[String]) -> Effective {
     let loaded = loaded();
-    let applied = applied(&loaded, project);
+    let applied = applied(&loaded, project, &named_in(project));
     let sections: Vec<Section> = applied
         .iter()
         .filter_map(|loaded| {
@@ -456,8 +543,11 @@ fn compose(applied: &[&Loaded], sections: &[Section], roles: &[Role]) -> String 
 
 /// The team settings that apply in `project`.
 pub(crate) fn team_settings(project: &str) -> Settings {
+    if crate::people::sandboxes::inside::inside() {
+        return super::host::team_settings();
+    }
     let loaded = loaded();
-    settings(&applied(&loaded, project))
+    settings(&applied(&loaded, project, &named_in(project)))
 }
 
 /// The named role `name` as the first workflow applying in `project` that
@@ -466,8 +556,12 @@ pub(crate) fn named_role(
     project: &str,
     name: &str,
 ) -> Option<(String, vendetta_protocol::rpc::workflows::NamedRole)> {
+    // In a sandbox, the host's workflows apply.
+    if crate::people::sandboxes::inside::inside() {
+        return super::host::named_role(name);
+    }
     let loaded = loaded();
-    applied(&loaded, project).into_iter().find_map(|loaded| {
+    applied(&loaded, project, &named_in(project)).into_iter().find_map(|loaded| {
         let workflow = loaded.workflow.as_ref().ok()?;
         let role = workflow.manifest.roles.get(name)?;
         Some((loaded.name.clone(), role.clone()))
@@ -581,7 +675,7 @@ mod tests {
                 Team::default(),
             ),
         ];
-        let applied = applied(&set, "shop");
+        let applied = applied(&set, "shop", &[]);
         let names: Vec<&str> = applied.iter().map(|l| l.name.as_str()).collect();
         assert_eq!(names, ["b-global", "a-global", "shop-rules"]);
         let roles = [Role::Manager, Role::Member];
@@ -600,11 +694,82 @@ mod tests {
         assert_eq!(settings.efforts["claude"].value, "high");
         assert_eq!(settings.efforts["claude"].from, "shop-rules");
         // Elsewhere, the shop's own workflow is left out.
-        let other: Vec<&str> = super::applied(&set, "other")
+        let other: Vec<&str> = super::applied(&set, "other", &[])
             .iter()
             .map(|l| l.name.as_str())
             .collect();
         assert_eq!(other, ["b-global", "a-global"]);
+    }
+
+    #[test]
+    fn a_project_file_turns_on_workflows_between_global_and_owner_scoped_ones() {
+        let scoped = |projects: &[&str]| Configured {
+            projects: Some(projects.iter().map(|p| (*p).to_owned()).collect()),
+            ..Default::default()
+        };
+        let set = vec![
+            loaded("global", Configured::default(), &[], Team::default()),
+            loaded("owner-shop", scoped(&["shop"]), &[], Team::default()),
+            loaded("elsewhere", scoped(&["other"]), &[], Team::default()),
+            loaded("zeta", scoped(&[]), &[], Team::default()),
+            loaded(
+                "off",
+                Configured {
+                    enabled: Some(false),
+                    ..Default::default()
+                },
+                &[],
+                Team::default(),
+            ),
+            loaded(
+                "skipped",
+                Configured {
+                    skip_projects: vec!["shop".into()],
+                    ..scoped(&[])
+                },
+                &[],
+                Team::default(),
+            ),
+        ];
+        let named: Vec<String> = ["zeta", "elsewhere", "off", "skipped", "global", "missing"]
+            .iter()
+            .map(|name| (*name).to_owned())
+            .collect();
+        let names = |project: &str, named: &[String]| -> Vec<String> {
+            applied(&set, project, named)
+                .iter()
+                .map(|l| l.name.clone())
+                .collect()
+        };
+        // The file's own in its order, after every project's, before the
+        // owner's for the project; off and skipped stay out.
+        assert_eq!(
+            names("shop", &named),
+            ["global", "zeta", "elsewhere", "owner-shop"]
+        );
+        // Without the file, only the owner's scopes apply.
+        assert_eq!(names("shop", &[]), ["global", "owner-shop"]);
+        assert_eq!(names("other", &[]), ["global", "elsewhere"]);
+    }
+
+    #[test]
+    fn project_files_are_kept_by_project_and_unknown_names_told() {
+        configure(&BTreeMap::from([(
+            "careful".to_owned(),
+            Configured {
+                path: Some("/nonexistent/careful".into()),
+                ..Default::default()
+            },
+        )]));
+        set_project_files(HashMap::from([(
+            "shop".to_owned(),
+            vec!["careful".to_owned()],
+        )]));
+        assert_eq!(named_in("shop"), ["careful"]);
+        assert!(named_in("other").is_empty());
+        assert!(known("careful") && known(DEFAULT) && !known("nobody"));
+        set_project_files(HashMap::new());
+        assert!(named_in("shop").is_empty());
     }
 
     #[test]
@@ -638,7 +803,7 @@ mod tests {
                 Team::default(),
             ),
         ];
-        let applied = applied(&set, "p");
+        let applied = applied(&set, "p", &[]);
         let sections: Vec<Section> = applied
             .iter()
             .map(|l| Section {

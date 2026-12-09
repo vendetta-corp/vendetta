@@ -1,7 +1,7 @@
 ---
 title: "Project file"
 description: "A vendetta.toml at a project's root declares agents that always run, or run on demand, and schedules for that project."
-lastUpdated: 2026-12-08
+lastUpdated: 2026-12-09
 lead: false
 ---
 
@@ -15,6 +15,7 @@ default branch, and nothing in it runs until you trust the project.
 # vendetta.toml
 project = "shop"              # optional: the project (tmux session) its agents open in;
                               # default: the one the folder shows under
+workflows = ["careful-teams"] # optional: installed workflows for this project; see Workflows
 
 [defaults]                    # optional: what every agent takes unless it says otherwise
 idle_stop = true              # stop agents idle for 6 hours; a prompt starts them again
@@ -233,6 +234,18 @@ stays in Vendetta, not the file. To change one, edit the file.
   retried.
 - Otherwise `provider`, `cwd`, and `new = true` (default) or `reuse = true`, as
   `vendetta schedule add` takes them.
+
+## Workflows
+
+`workflows` names [workflows](/using/workflows/) installed in your config, by name, at most 16.
+They apply to the project's agents beside those your config scopes there, once you trust
+the file; a name added after you trusted it waits for your approval, as an added agent
+does, and one taken out stops applying. Your config still decides: a workflow you turned
+off or whose `skip_projects` lists the project stays off. A name you have not installed
+is shown in the file's note and applies nothing. With a [coordinator](/running/coordinator/), the names
+reach the project's agents on every linked worker, each applying those it has installed.
+A workflow may also [start agents and keep schedules](/using/workflows/#agents-and-schedules)
+in the project, as `NAME.ID`, once you trust the file.
 
 ## Errors
 

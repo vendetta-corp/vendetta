@@ -4,7 +4,8 @@ owned workers, A and B, each with its own tmux server and fixture agents (never 
 provider), and checkouts of one fixture repository whose origin is a bare repository here,
 reached by its https URL. One record has checkouts on both workers; a launch from A on place
 `b` starts on B; the file's agent with `on = { place = "b" }`, trusted on A, is started on B
-by A alone and stays there across A's restart; with the coordinator down, project_set and new
+by A alone and stays there across A's restart; the workflow the file names reaches B's agents
+too; with the coordinator down, project_set and new
 trust are refused, and a checkout made meanwhile reaches B once it is back; moving the Master
 to B moves the file's binding with it, and nothing is started again."""
 import contextlib
@@ -24,7 +25,9 @@ from fixtures import git_env  # noqa: E402
 BINARY = build.BIN / 'vendetta'
 QUIET = {'GIT_CONFIG_NOSYSTEM': '1'}
 ID = 'git:git.example.dev/team/shop'
-FILE = '[agents.remote]\nprovider = "omp"\non = { place = "b" }\n'
+FILE = 'workflows = ["shop-rules"]\n\n[agents.remote]\nprovider = "omp"\non = { place = "b" }\n'
+# Installed on both workers, scoped elsewhere: only the file turns it on.
+RULES = 'vendetta_workflow = 1\nname = "shop-rules"\nversion = "1.0.0"\n\n[instructions]\nall = "all.md"\n'
 
 
 def main():
@@ -99,7 +102,13 @@ def main():
             env['PATH'] = str(fake.parent) + os.pathsep + env['PATH']
             socket = str(temp / name / 'tmux.sock')
             config = temp / name / 'worker.toml'
-            config.write_text(owned_worker.tmux_table(socket))
+            rules = temp / name / 'shop-rules'
+            rules.mkdir()
+            (rules / 'vendetta-workflow.toml').write_text(RULES)
+            (rules / 'all.md').write_text('SHOP RULES\n')
+            config.write_text(owned_worker.tmux_table(socket)
+                              + f'\n[workflows.shop-rules]\npath = {json.dumps(str(rules))}\n'
+                              'projects = ["elsewhere"]\n')
             env['VENDETTA_CONFIG'] = str(config)
             tmux = ['tmux', '-S', socket]
             subprocess.run([*tmux, '-f', '/dev/null', 'new-session', '-d', '-s', 'Work', 'sleep 900'],
@@ -203,6 +212,16 @@ def main():
         assert on_b == before + 2, agents(b)
         waiting.wait(lambda: b['control'].call('coordinator_status')['state'] == 'linked', 'B unlinked', 10)
         print('PASS on = { place = "b" } places the declared agent on B, started by A')
+
+        # The file's workflow, applied by A, reaches B's own agent in its checkout.
+        mine = next(agent['conversation_key'] for agent in agents(b)
+                    if Path(agent['cwd']) == b['checkout'] and not agent.get('declared'))
+
+        def rules_on_b():
+            return b['control'].call('agent_instructions', {'key': mine})['text']
+        waiting.wait(lambda: 'SHOP RULES' in rules_on_b(),
+                     lambda: f'The file\'s workflow did not reach B: {rules_on_b()!r}', 60)
+        print('PASS the workflow the file names applies to the project\'s agents on B, which does not run the file')
         a['running'].close()
         start(a, 'a')
         waiting.wait(lambda: a['control'].call('coordinator_status')['state'] == 'linked',
