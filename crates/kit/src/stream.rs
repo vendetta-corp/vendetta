@@ -271,6 +271,57 @@ mod tests {
         assert!(stream_bytes * 2 < single_bytes);
     }
 
+    /// Writes fixtures/kit/stream.json, the busy minutes as the server sends
+    /// them both ways, for the iOS kit's benchmark to inflate on a phone:
+    /// `cargo test -p vendetta-kit stream::tests::write_fixture -- --ignored`.
+    #[test]
+    #[ignore = "writes a fixture"]
+    fn write_fixture() {
+        use std::io::Write;
+        fn base64(bytes: &[u8]) -> String {
+            const ABC: &[u8; 64] =
+                b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+            let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+            for chunk in bytes.chunks(3) {
+                let n = (u32::from(chunk[0]) << 16)
+                    | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8)
+                    | u32::from(*chunk.get(2).unwrap_or(&0));
+                for i in 0..4 {
+                    out.push(if i <= chunk.len() {
+                        ABC[(n >> (18 - 6 * i)) as usize & 63] as char
+                    } else {
+                        '='
+                    });
+                }
+            }
+            out
+        }
+        let mut compress = Compress::new(Compression::default(), false);
+        let frames: Vec<serde_json::Value> = busy_minutes()
+            .iter()
+            .map(|text| {
+                let mut encoder =
+                    flate2::write::DeflateEncoder::new(Vec::new(), Compression::default());
+                encoder.write_all(text.as_bytes()).unwrap();
+                serde_json::json!({
+                    "length": text.len(),
+                    "stream": base64(&deflate(&mut compress, text)),
+                    "alone": base64(&encoder.finish().unwrap()),
+                })
+            })
+            .collect();
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/kit/stream.json"
+        );
+        let text = serde_json::to_string(&serde_json::json!({
+            "about": "Three busy minutes of one device's app link, written by crates/kit/src/stream.rs (write_fixture): each frame deflated as the stream continues it, and alone.",
+            "frames": frames,
+        }))
+        .unwrap();
+        std::fs::write(path, text + "\n").unwrap();
+    }
+
     #[test]
     fn a_broken_stream_fails() {
         let mut inflater = Inflater::default();

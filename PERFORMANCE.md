@@ -33,7 +33,26 @@ A save rewrites what changed, not the whole store, and skips the write when noth
   transcript cursor. Cursors and running-turn receipts now go to a small side file
   (`crates/chat-router/src/cursors.rs`): ~2 KB per save, 5.0 → 2.1 ms.
 - The Resources page republished as CPU percentages flickered: 29 → 5 `ui` frames in 3
-  minutes once its nav badge moved in 5-point steps, at most once a minute.
+  minutes in the bench once its nav badge moved in steps (below: live it still sent 31).
+
+## Send a device what changed
+
+Every frame to the app goes to every phone and browser, often over a slow mobile link.
+
+- A frame much like one before costs tens of bytes on the connection's deflate stream
+  (`deflate: "stream"` in the hello, `plugins/app/src/app_server/serve.rs` `Sender`, the
+  kit's `stream::Inflater`). 3 busy minutes on the bench: 307 → 140 KB to one device; over
+  a 4 kB/s link a chat's state change shows in 340 ms, not 1,018 ms. Don't add a frame type
+  that re-sends a large object per change without checking what it costs on the stream.
+- A read the client polls or repeats names the etag of the answer it holds; the same answer
+  comes back as `{etag, unchanged: true}` (`tagged_answer`). History was read again, ~30 KB,
+  after every chat's state change.
+- A figure that wavers (CPU, a count) moves in steps and not more often than a person reads
+  it: Resources' nav badge went out 31 times in 3 minutes (58 KB to one device); it now
+  moves at most every 20 s.
+- A heartbeat stays well inside the reader's freshness window, or the reader flaps: the
+  Claude helper's 5 s beat against the worker's 5 s window flipped running chats stale and
+  back, a ~750 B topic frame each time, three times per 10 s.
 
 ## Share one process scan
 
@@ -126,6 +145,9 @@ text.
   read on that connection's thread.
 - VendettaKit: `VENDETTA_BENCHMARK=1 ios/scripts/kit-test.sh --filter BenchmarkTests`. Redraw
   counts: `AppModelTests`.
+- The app link: `server_bench.py` prints `app wire total`, a streaming client beside one
+  reading per-frame, each reading history on state changes; `--throttle KBPS` puts both on a
+  slow link and prints how long a state change takes to show on each.
 - Nightly: `.github/workflows/perf.yml` runs `tests/perf/nightly.py`: three
   `server_bench.py --counts` runs and the kit's benchmarks, medians held to
   `tests/perf/baseline.json`. A regression past its tolerance fails the run and files or updates

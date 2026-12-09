@@ -133,6 +133,57 @@ class Client(BaseClient):
                 self.sock.sendall(bytes([0x8A, 0x80 | len(payload)]) + b'\0\0\0\0' + payload)
 
 
+def throttled(port, rate, delay):
+    """A local port whose connections reach `port` with what comes back paced to `rate`
+    bytes a second and `delay` seconds late, as over a phone's slow link."""
+    import queue
+    import socket
+    listener = socket.socket()
+    listener.bind(('127.0.0.1', 0))
+    listener.listen()
+
+    def down(upstream, client):
+        due = queue.Queue()
+
+        def read():
+            try:
+                while chunk := upstream.recv(16384):
+                    due.put((time.monotonic() + delay, chunk))
+            except OSError:
+                pass
+            due.put((0, b''))
+        threading.Thread(target=read, daemon=True).start()
+        try:
+            while True:
+                at, chunk = due.get()
+                if not chunk:
+                    break
+                time.sleep(max(0, at - time.monotonic()))
+                for start in range(0, len(chunk), 1024):
+                    client.sendall(chunk[start:start + 1024])
+                    time.sleep(min(1024, len(chunk) - start) / rate)
+        except OSError:
+            pass
+        client.close()
+
+    def up(client, upstream):
+        try:
+            while chunk := client.recv(16384):
+                upstream.sendall(chunk)
+        except OSError:
+            pass
+        upstream.close()
+
+    def serve():
+        while True:
+            client, _ = listener.accept()
+            upstream = socket.create_connection(('127.0.0.1', port))
+            threading.Thread(target=down, args=(upstream, client), daemon=True).start()
+            threading.Thread(target=up, args=(client, upstream), daemon=True).start()
+    threading.Thread(target=serve, daemon=True).start()
+    return listener.getsockname()[1]
+
+
 # A pane process that names itself `omp` and waits.
 RAW = '''import ctypes, os, sys, time
 ctypes.CDLL(None).prctl(15, sys.argv[1].encode(), 0, 0, 0)
@@ -540,6 +591,8 @@ def main():
     parser.add_argument('--running', type=int, default=5)
     parser.add_argument('--managed', type=int, default=8)
     parser.add_argument('--seconds', type=int, default=20)
+    parser.add_argument('--throttle', type=float, metavar='KBPS',
+                        help="the running window's two app clients over a link paced to KBPS kB/s, 150 ms late")
     parser.add_argument('--no-extra', action='store_true', help='without the ntfy and speech plugins')
     parser.add_argument('--keep', action='store_true', help='keep the owned state directory')
     parser.add_argument('--prose', action='store_true', help='transcripts of varied prose, compressing as real ones do')
@@ -962,15 +1015,27 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop, 
     # The app as both apps connect, beside one reading frames as before, each
     # reading history after every state change as the web client does: what
     # each costs on the wire.
-    live = Client(port)
+    linked = throttled(port, args.throttle * 1000, 0.15) if args.throttle else port
+    live = Client(linked)
     live.hello(token, stream=True)
     live.until(lambda f: f['type'] in ('welcome', 'snapshot'), 'live app', timeout=60)
     live.sock.settimeout(30)
-    plain = Client(port)
+    plain = Client(linked)
     plain.hello(token, stream=False)
     plain.until(lambda f: f['type'] in ('welcome', 'snapshot'), 'plain app', timeout=60)
     plain.sock.settimeout(1)
     etag = ['']
+    # When each awaited state change was written, and how long each client took to show it.
+    awaited = {}
+    shown = {'stream': [], 'per-frame': []}
+
+    def arrived(name, frame):
+        topic = frame.get('topic') if frame.get('type') == 'topic' else None
+        if isinstance(topic, dict):
+            written = awaited.get((name, topic.get('conversation'), topic.get('state')))
+            if written:
+                shown[name].append(1000 * (time.perf_counter() - written))
+                del awaited[(name, topic.get('conversation'), topic.get('state'))]
 
     def moved(held, frame):
         """Whether `frame` changes a chat's state, as the web client reads history again on."""
@@ -992,6 +1057,7 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop, 
                 frame = plain.receive()
             except (OSError, AssertionError):
                 continue
+            arrived('per-frame', frame)
             if moved(held_plain, frame):
                 read_history(plain, False)
     latencies = []
@@ -1019,6 +1085,8 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop, 
                     write_record(state, dict(flipper['record'], state=wanted,
                                              updated_ms=int(time.time() * 1000), detail=f'{wanted} {n}'))
                     started = time.perf_counter()
+                    for name in shown:
+                        awaited[(name, conversation, wanted)] = started
                     try:
                         live.until(lambda f: topic_state(f, wanted, conversation), wanted, timeout=20)
                         states.append(1000 * (time.perf_counter() - started))
@@ -1047,6 +1115,7 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop, 
 
     def seen(frame):
         """Reads history again after a state change, naming the answer held."""
+        arrived('stream', frame)
         if moved(held_live, frame):
             read_history(live, True)
         elif frame.get('type') == 'agents_result' and frame.get('action') == 'history':
@@ -1071,6 +1140,10 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop, 
         pass
     for kind in sorted(live.count, key=lambda k: -live.wire[k]):
         print(f'app frames {kind:12s} {live.count[kind]:5d}  wire {live.wire[kind]:9d} B  json {live.json[kind]:9d} B')
+    for name, times in shown.items():
+        if times:
+            print(f'state change to the {name} app{f" over {args.throttle:g} kB/s" if args.throttle else ""} (ms): '
+                  + ' '.join(f'{v:.0f}' for v in times) + f'  median {statistics.median(times):.0f}')
     print(f'app wire total: stream {sum(live.wire.values())} B in {sum(live.count.values())} frames; '
           f'per-frame deflate and whole reads {sum(plain.wire.values())} B in {sum(plain.count.values())} frames')
     live.close()
