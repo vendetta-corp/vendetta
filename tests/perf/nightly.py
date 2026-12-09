@@ -26,7 +26,7 @@ with the baseline, the value, every run's value, and the commits since the last 
 
 To move a baseline on purpose (a feature that costs more, or a faster runner), run the
 workflow, download its `perf-results` artifact, then commit what
-    python3 tests/perf/nightly.py --compare results.json --update-baseline
+    python3 tests/perf/nightly.py --compare perf-results.json --update-baseline
 writes, saying in the commit why the cost changed. A faster result moves no baseline on
 its own: update it after a fix so the gain is held.
 """
