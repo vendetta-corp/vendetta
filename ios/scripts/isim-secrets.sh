@@ -2,7 +2,10 @@
 # Secrets in isim, on the app's own mock (-UITestScenario paired, MUX_SECRETS): Settings
 # lists the worker's Secrets with its badge and opens its page; YOLO asks before turning
 # on; a grant's Revoke asks first. Deploy's chat shows an open read with its reason and
-# command, whose Always asks first, an open save whose vault chips pick Work, and the settled cards, one opened.
+# command, whose Always asks first, an open save whose vault chips pick Work, the settled cards, one opened,
+# an ask with its masked field (isim's keyboard covers it once typing: the dump shows what it holds),
+# an ask settled as sent, and a confirmation's changes. That Send carries the value is VendettaTests'
+# (testAnAsksSendCarriesTheValueAndAConfirmationsDenyNone).
 # Another plugin's settings page (MUX_BACKUPS) asks with a multi-line field (its button found by its words,
 # as isim names a page's first control for the page): lines typed into it,
 # Return between them, reach the plugin as lines.
@@ -20,7 +23,7 @@ export ISIM_MEMORY_MAX=${ISIM_MEMORY_MAX:-6G}
 . "$(dirname "$0")/isim-scenario.sh"
 scenario secrets "${1:-}"
 
-# A case's MUX_SECRETS is 1 for every card, or settled, read, save; its dumps land in $out/NAME*.txt.
+# A case's MUX_SECRETS is 1 for every card, or settled, read, save, ask, sent, confirm; its dumps land in $out/NAME*.txt.
 has() { grep -q "id=$2\b" "$out/$1.txt"; }
 says() { grep -q "text=.*$2" "$out/$1.txt"; }
 
@@ -33,6 +36,9 @@ want() { [ -z "${CASES:-}" ] || [[ " $CASES " == *" $1 "* ]]; }
 # Every case at once, each its own isim process with its own device data; then the checks.
 # The skipped lines typed with Return before, between, and after, so they stand as lines wherever the cursor lands.
 want backups && run backups "wait 8; openurl vendetta://page/backup/backups; wait 12; dump views $out/backups.txt; taptext Edit what to skip; wait 4; dump views $out/backups-ask.txt; shot $out/backups-ask.png; tapid ui-ask-field-skip; wait 2; key return; type dist; key return; type logs; key return; wait 2; shot $out/backups-typed.png; tapid ui-ask-0; wait 10; dump views $out/backups-saved.txt; shot $out/backups-saved.png; quit" MUX_BACKUPS=1
+want ask && run ask "wait 8; openurl $chat; wait 10; dump views $out/ask.txt; shot $out/ask.png; tap 200 604; wait 2; type 246810; wait 2; dump views $out/ask-typed.txt; shot $out/ask-typed.png; quit" MUX_SECRETS=ask
+want sent && run sent "wait 8; openurl $chat; wait 10; dump views $out/sent.txt; shot $out/sent.png; taptext Sent; wait 6; dump views $out/sent-open.txt; shot $out/sent-open.png; quit" MUX_SECRETS=sent
+want confirm && run confirm "wait 8; openurl $chat; wait 10; dump views $out/confirm.txt; shot $out/confirm.png; quit" MUX_SECRETS=confirm
 [ -n "${CASES:-}" ] && { cases_done; exit 0; }
 run settings "wait 8; openurl vendetta://people; wait 8; dump views $out/settings.txt; shot $out/settings.png; tapid settings-ui-vendetta-secrets; wait 15; dump views $out/page.txt; shot $out/page.png; quit" MUX_SECRETS=1
 run actions "wait 8; openurl $page; wait 12; tapid toggle-secrets-yolo; wait 2; dump views $out/yolo-ask.txt; shot $out/yolo-ask.png; taptext Turn on YOLO; wait 8; dump views $out/yolo-on.txt; tapid toggle-secrets-grant:g-release-action-0; wait 2; dump views $out/revoke-ask.txt; shot $out/revoke-ask.png; quit" MUX_SECRETS=1
@@ -73,6 +79,23 @@ check has backups-ask ui-ask-field-skip
 check says backups-saved "Skips line [0-9]*: “dist”"
 check says backups-saved "Skips line [0-9]*: “logs”"
 check says backups-saved "Skips line 5: "
+
+check says ask "asks you for"
+check says ask "GitHub 2FA code"
+check says ask "To type into"
+check has ask secret-deny
+check has ask secret-choice-once
+typed() { grep -q 'text="246810" (editing) contentType=one-time-code' "$out/ask-typed.txt"; }
+check typed
+check says sent "Sent"
+check not says sent "246810"
+check says sent-open "To type into"
+check not says sent-open "Type it here"
+
+check says confirm "asks you to confirm"
+check says confirm "Proton Pass: see Agents"
+check says confirm "Allow shop to read GitHub PAT"
+check says confirm "Confirm"
 
 check says settled "Expired"
 check says settled "Denied"

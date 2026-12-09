@@ -44,8 +44,11 @@ enum SecretWords {
         "“" + isolated(requester.name) + "”"
     }
 
-    /// What the card names: a save's new item, a read's one item, or how many.
+    /// What the card names: an ask's label quoted as the agent's words,
+    /// config's secrets, a save's new item, a read's one item, or how many.
     static func what(_ card: WireSecretCard) -> String {
+        if let ask = card.ask { return "“" + isolated(ask.label) + "”" }
+        if card.access == .confirm { return "config's secrets" }
         if let save = card.save { return isolated(save.title) }
         let titles = (card.items ?? []).map(\.title)
         if let first = titles.first, Set(titles).count == 1 { return isolated(first) }
@@ -53,12 +56,23 @@ enum SecretWords {
     }
 
     static func verb(_ card: WireSecretCard) -> String {
-        card.access == .save ? "asks to save" : "asks for"
+        switch card.access {
+        case .save: "asks to save"
+        case .ask: "asks you for"
+        case .confirm: "asks you to confirm"
+        case .read: "asks for"
+        }
+    }
+
+    /// Where an ask's value goes: the page a browser tool types it into.
+    static func origin(_ ask: WireSecretAsk) -> String? {
+        ask.origin.flatMap { $0.isEmpty ? nil : "To type into \(isolated($0))" }
     }
 
     /// The password manager the card is about.
     static func provider(_ card: WireSecretCard) -> String {
-        (card.save?.provider ?? card.items?.first?.provider).map(isolated) ?? "Secret"
+        if card.access == .confirm { return "Config" }
+        return (card.save?.provider ?? card.items?.first?.provider).map(isolated) ?? "Secret"
     }
 
     /// Who asks, beyond the agent's name: its harness, project, sandbox, and person.
@@ -82,9 +96,12 @@ enum SecretWords {
         return [fields, save.provider.isEmpty ? "" : isolated(save.provider)].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
-    /// How it ended, as the folded line says.
-    static func outcome(_ decision: WireSecretDecision) -> String {
+    /// How it ended, as the folded line says: an ask's yes is "Sent", a
+    /// confirmation's "Confirmed".
+    static func outcome(_ decision: WireSecretDecision, access: WireSecretAccess = .read) -> String {
         switch decision.state {
+        case .allowed where access == .ask: return "Sent"
+        case .allowed where access == .confirm: return "Confirmed"
         case .allowed:
             return (["Allowed", decision.scope.map(scope)] + [decision.vault.map { "to \(isolated($0))" }]).compactMap { $0 }.joined(separator: " · ")
         case .denied: return "Denied"
@@ -102,10 +119,11 @@ enum SecretWords {
 }
 
 /// An agent's request for a secret: who asks, what for, its own words and
-/// command marked as its own, a save's vault picker, and the ways to allow
-/// beside Deny. Once decided it folds to one line
-/// saying how it ended, which opens on a tap. Never shows a value: the
-/// request holds none.
+/// command marked as its own, a save's vault picker, an ask's masked field,
+/// a confirmation's changes, and the ways to allow beside Deny. Once decided
+/// it folds to one line saying how it ended, which opens on a tap. Never
+/// shows a value: the request holds none, and what the owner types for an
+/// ask lives only in the field until Send carries it.
 struct SecretCardView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.chatScroll) private var scroll
@@ -118,6 +136,9 @@ struct SecretCardView: View {
     @State private var vault: String?
     /// Always, pressed and waiting for the owner to confirm it.
     @State private var always: Choice?
+    /// What the owner types for an ask: kept nowhere else, cleared once sent,
+    /// settled, or gone from the screen.
+    @State private var typed = ""
 
     private var open: Bool { card.decision == nil }
     /// A button the message still holds, by its data: only those can be pressed.
@@ -136,7 +157,11 @@ struct SecretCardView: View {
         .frame(maxWidth: 520, alignment: .leading)
         .background(Quiet.paper2, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .onChange(of: message.buttons) { _, _ in pressed = nil }
-        .onChange(of: card) { _, _ in pressed = nil }
+        .onChange(of: card) { _, now in
+            pressed = nil
+            if now.decision != nil { typed = "" }
+        }
+        .onDisappear { typed = "" }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("\(open ? "secret-card" : "secret-settled")-\(card.request)")
         .onAppear { if open && message.edited == nil { Haptics.attention() } }
@@ -165,7 +190,9 @@ struct SecretCardView: View {
             headline
             details
             if let save = card.save { vault(save) }
+            if let confirm = card.confirm { changes(confirm) }
             if card.reason != nil || card.command != nil { words }
+            if open, card.ask != nil { field }
             if open { actions }
         }
         .padding(14)
@@ -225,6 +252,10 @@ struct SecretCardView: View {
             if let save = card.save {
                 Text(SecretWords.save(save)).font(Quiet.Fonts.meta).foregroundStyle(Quiet.muted)
             }
+            if let origin = card.ask.flatMap(SecretWords.origin) {
+                Text(origin).font(Quiet.Fonts.meta).foregroundStyle(Quiet.muted)
+                    .accessibilityIdentifier("secret-origin")
+            }
         }
         .fixedSize(horizontal: false, vertical: true)
         .accessibilityElement(children: .combine)
@@ -275,6 +306,59 @@ struct SecretCardView: View {
         }
     }
 
+    /// What confirming applies: each change's title over its detail, in the server's words.
+    private func changes(_ confirm: WireSecretConfirm) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(confirm.changes.enumerated()), id: \.offset) { index, change in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(SecretWords.plain(change.title))
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(Quiet.ink)
+                    if !change.detail.isEmpty {
+                        Text(SecretWords.plain(change.detail))
+                            .font(Quiet.Fonts.meta)
+                            .foregroundStyle(Quiet.muted)
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.leading, 10)
+                .overlay(alignment: .leading) { Rectangle().fill(Quiet.rule2).frame(width: 2) }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("secret-change-\(index)")
+            }
+        }
+    }
+
+    /// An ask's masked field: secure entry, no autocorrection or history;
+    /// Return sends as Send does.
+    private var field: some View {
+        SecureField("Type it here", text: $typed)
+            .textContentType(.oneTimeCode)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .submitLabel(.send)
+            .onSubmit { if let send = sendButton { press(send) } }
+            .font(.body)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 44)
+            .background(Quiet.paper, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Quiet.rule2))
+            .disabled(pressed != nil)
+            .accessibilityIdentifier("secret-ask-field")
+    }
+
+    /// Whether a card's first choice may be pressed: an ask's Send only once
+    /// its field holds something.
+    static func ready(_ card: WireSecretCard, typed: String) -> Bool {
+        card.ask == nil || !typed.isEmpty
+    }
+
+    /// An ask's Send, once the field holds something.
+    private var sendButton: Choice? {
+        guard card.ask != nil, open, Self.ready(card, typed: typed), pressed == nil else { return nil }
+        return card.choices.first.flatMap { button($0.data) }
+    }
+
     /// The agent's reason and command: its words, not Vendetta's, shown as written.
     private var words: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -310,6 +394,7 @@ struct SecretCardView: View {
                         Button { press(first.button) } label: { label(first.choice.label) }
                             .buttonStyle(.borderedProminent)
                             .controlSize(.large)
+                            .disabled(!Self.ready(card, typed: typed))
                             .accessibilityIdentifier("secret-choice-\(first.choice.scope.rawValue)")
                     }
                     if let deny {
@@ -356,7 +441,7 @@ struct SecretCardView: View {
     }
 
     private func settledLine(open: Bool) -> some View {
-        let outcome = card.decision.map(SecretWords.outcome) ?? ""
+        let outcome = card.decision.map { SecretWords.outcome($0, access: card.access) } ?? ""
         return HStack(spacing: 6) {
             Image(systemName: Self.symbol(card.decision?.state))
                 .font(.system(size: 13, weight: .semibold))
@@ -410,8 +495,9 @@ struct SecretCardView: View {
         withAnimation(.quietMotion) { opened.toggle() }
     }
 
-    /// A choice or Deny; a save's choice carries the vault picked here.
-    /// Always asks first, as an allow entry outlives the request.
+    /// A choice or Deny; a save's choice carries the vault picked here, an
+    /// ask's the value typed, which then leaves the field. Always asks
+    /// first, as an allow entry outlives the request.
     private func press(_ button: Choice, confirmed: Bool = false) {
         if !confirmed, card.choices.contains(where: { $0.data == button.data && $0.scope == .always }) {
             Haptics.select()
@@ -421,7 +507,13 @@ struct SecretCardView: View {
         always = nil
         pressed = button.data
         let choice = card.choices.contains { $0.data == button.data }
-        model.press(button, on: message, vault: choice ? card.save.map(picked) : nil)
+        var value: String?
+        if choice, card.ask != nil {
+            guard !typed.isEmpty else { pressed = nil; return }
+            value = typed
+        }
+        typed = ""
+        model.press(button, on: message, vault: choice ? card.save.map(picked) : nil, value: value)
         // A press the server answers only with a toast must not lock the card.
         Task {
             try? await Task.sleep(nanoseconds: 8_000_000_000)
