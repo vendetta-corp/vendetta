@@ -17,6 +17,9 @@ ran alongside, so treat single numbers as ±15%.
 - The biggest cheap wins are profile and feature settings, not the crate split: itest
   `lto = "off"` (-20% CPU of our crates), JsonSchema behind a feature (-24% of protocol's
   expanded code), `kit` out of `protocol`, one feature set for build and test.
+- #347 (new worktree recompiles our crates): copying a warm target doesn't help, with or
+  without path remapping; rustc's incremental caches are bound to the folder. Building less is
+  the fix.
 - Splitting src/ is a large refactor of one 100k-line cycle. Measured upside: cold critical path
   ~65 → ~25-30 s, src/ edits ~5.5 → ~2.5-3 s per profile. Worth it after the cheap wins.
 
@@ -130,11 +133,15 @@ every source a newer mtime. Their CPU was 455 s against 388 s cold: rustc's incr
 hold absolute paths, so the copied ones are read and thrown away. Seeding as is gains nothing
 over sccache.
 
-Open: whether `-Zremap-cwd-prefix=.` (same flag in every checkout, so the copied caches would
-match) lets them be reused. The first try was fresh only because the seed was built after the
-new checkout's files were written; it needs a rerun with the sources touched. If that works,
-the mtime problem is the rest: `-Zchecksum-freshness` (unstable cargo) judges sources by
-content, not mtime.
+With `-Zremap-cwd-prefix=.` on both builds (same flag in every checkout) and the sources
+touched as a checkout leaves them: still all 78 units, 470 s CPU. The caches are bound to more
+than the source paths (the target folder's own paths reach every crate through `--extern` and
+`-L`). In the same folder, a touch-only rebuild takes ~10 s (#287).
+
+So a new worktree's cold build can only shrink by building less (Phases 1-3) or by building at
+one fixed path: a shared `CARGO_TARGET_DIR` per profile, or each build run from a fixed mount of
+the checkout. Both serialize builds on cargo's lock or thrash its fingerprints between branches;
+not recommended at our build concurrency.
 
 Also: any `RUSTC_BOOTSTRAP` change dirties proc-macro2, anyhow and thiserror and everything above
 them (their build scripts watch it); a profile override by env does the same through sccache
@@ -145,6 +152,8 @@ misses.
 - Duplicate dependencies (`cargo tree -d`): syn 2+3 (clap_derive), toml 0.9+1.1 (gtk's
   system-deps), digest/getrandom pairs (tungstenite), nom/itertools/shlex (bindgen). sccache
   holds them; they only cost a cold cache.
+- `debug = 0` for dev (now `line-tables-only`): the cold tests build under it was not
+  comparable (dependencies missed sccache, load doubled) and wrote the same 8.5 GB; expect little.
 - Linker: rustc already links with LLD; no binary links for more than 0.5 s.
 - `opt-level = 1` for itest: slower than 2-3 with `lto = "off"` (44.5 vs 39.6 s).
 - One test binary: the 101 are each crate's own unit tests; 13 plugin bins have an empty test
