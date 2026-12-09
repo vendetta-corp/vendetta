@@ -454,6 +454,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     nonisolated(unsafe) static var historyFailed: [String: String] = Dictionary(
         uniqueKeysWithValues: (ProcessInfo.processInfo.environment["MUX_HISTORY_FAILED"] ?? "")
             .split(separator: ",").map { (String($0), "failed") })
+    /// Exited chats whose conversation can't continue (`MUX_ENDED=t-legacy,…`).
+    static let ended = Set((ProcessInfo.processInfo.environment["MUX_ENDED"] ?? "").split(separator: ",").map(String.init))
     nonisolated(unsafe) static var historyKept = Int(ProcessInfo.processInfo.environment["MUX_HISTORY_KEEP"] ?? "") ?? 0
     /// A Retry's read fails again (`MUX_HISTORY_RETRY=fail`).
     nonisolated(unsafe) static var historyRetryFails = ProcessInfo.processInfo.environment["MUX_HISTORY_RETRY"] == "fail"

@@ -669,7 +669,7 @@ fn resume_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     // week a listing reads, as its handle may have come from a
     // `conversation_key` listing.
     let key = crate::agents::lifecycle::conversation(&entry);
-    let current = history::refresh_conversation(&panes, &control.unplaced, &key)
+    let current = history::refresh_conversations(&panes, &control.unplaced, &[key.as_str()])
         .into_iter()
         .find(|current| {
             current.agent_key() == entry.agent_key() && current.session_id == entry.session_id

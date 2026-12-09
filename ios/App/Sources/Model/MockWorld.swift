@@ -206,6 +206,10 @@ extension MockSocket {
         }
         // Its history could not be read (MUX_HISTORY_FAILED), until a Retry reads it.
         if let history = historyFailed[id] { topic["history"] = .string(history) }
+        // Its conversation can't continue: its saved conversation is gone (MUX_ENDED).
+        if ended.contains(id), topic["state"] == "exited" {
+            topic["ended"] = "This conversation can't continue: its saved conversation is gone. Delete it or start a new chat"
+        }
         // Its agent ran on after the owner's Stop.
         if let since = stoppingSince[id], topic["state"] != "exited" { topic["stopping_ms"] = .number(since) }
         if let pins = pins[id], !pins.isEmpty { topic["pins"] = .array(pins) }
