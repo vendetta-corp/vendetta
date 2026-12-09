@@ -814,10 +814,11 @@ fn serve_connection(
     }
     // A coordinator's relay hello also carries the references its
     // `coordinator.toml` names (docs/protocol.md, "Coordinator").
+    let mut params = params;
     let references = params
-        .get("references")
+        .as_object_mut()
         .filter(|_| coordinator)
-        .cloned()
+        .and_then(|fields| fields.remove("references"))
         .map(serde_json::from_value::<Vec<vendetta_protocol::secrets::ConfigReference>>)
         .transpose()
         .context("references is a list of config references")?;

@@ -103,8 +103,9 @@ def main():
         world.check("an agent's secret confirm shows it on a card in its chat, where the owner confirms it", card)
 
         def pushes():
-            alerted = agent.run([BINARY, 'alert', 'coordinator secrets test'])
-            assert alerted['code'] == 0, world.redact(alerted)
+            tested = world.owner('test_notification', {})
+            delivered = {delivery.get('plugin'): delivery.get('delivered') for delivery in tested['deliveries']}
+            assert delivered.get('coordinator-ntfy') is True, world.redact(tested)
             wait(lambda: sha('Bearer ' + fake.value(NTFY_REF)) in ntfy.authorizations(),
                  lambda: f'the coordinator\'s ntfy never pushed with the token: {ntfy.authorizations()}',
                  timeout=60)
