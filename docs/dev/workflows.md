@@ -11,7 +11,9 @@ and its decisions: `docs/dev/plans/workflows.md`; the methods: docs/protocol.md,
 - `workflows/default/`: the built-in `default` (`resolve::DEFAULT`, `resolve::builtin`), the
   manager's text, compiled in; always loaded, `[workflows.default]` its settings alone.
 - `src/workflows/mod.rs`: `[workflows.NAME]` (`Configured`) and its checks.
-  `manifest.rs`: `vendetta-workflow.toml`, its files, bounds, params, named roles, digest.
+  `manifest.rs`: `vendetta-workflow.toml`, its files, bounds, params, named roles, digest;
+  format 2's `[agents]`/`[schedules]` as TOML tables, checked without a folder by
+  `projects::file::check_declared`, and `declared()` (a review's one line each).
   `store.rs`: installs under `<data>/workflows/NAME/COMMIT12/` with `install.json`, local
   folders, updates with their diff, fork, remove. `resolve.rs`: the workflows read per config
   change (local folders again after 3 s), stacked for a project and roles, and the team
@@ -46,6 +48,15 @@ and its decisions: `docs/dev/plans/workflows.md`; the methods: docs/protocol.md,
 - With a coordinator, the worker that runs a file (`runs_declared`) sends its applied names
   (`projects_workflows`) when they change; every other worker takes them from the sync
   (`registry::shared_workflows`) for that project's name, its own files first.
+- A format-2 workflow's agents and schedules apply only in a trusted file's project, added
+  to its applied `Checked` after the owner's approvals (`reconcile::with_workflows`,
+  `resolve::declares`, `file::check_workflow`) and checked there as the file's own, ids
+  `NAME.ID`. Project trust approves them (`Trust::approves`, `file::from_workflow`); a file's
+  own ids have no `.`. One that does not check in a project is skipped and noted. A changed
+  workflow (`resolve::digests`) applies the files again. `role` is kept on the agent and its
+  binding's spec, not yet sent with its create. `trigger_schedule` takes
+  `workflow:NAME/ID[@PROJECT]` (`file::workflow_schedules`): each trusted project's synced
+  schedule `NAME.ID`.
 - Inside a sandbox, `agent_instructions`, the preamble, and `team_settings` are the host's
   (decision 10): never the sandbox's own config.
 
@@ -66,6 +77,7 @@ and its decisions: `docs/dev/plans/workflows.md`; the methods: docs/protocol.md,
 `cargo nextest run -p vendetta workflows team_choice relay plugins::install`,
 `python3 tests/workflows.py` (owned worker, a local repository: review, install, a live
 folder, stacking, settings, the owner's text and params, scope, reload, update, remove),
-`python3 tests/workflow_delivery.py` (fixture agents: roles, the preamble, team limits), and
+`python3 tests/workflow_delivery.py` (fixture agents: roles, the preamble, team limits),
+`python3 tests/workflow_agents.py` (a format-2 workflow's agent and webhook schedule), and
 the extensions' tests (`tests/omp.test.ts`, `tests/opencode.test.ts`, the Mod's
 `bridge.test.mjs`).

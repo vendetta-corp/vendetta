@@ -311,6 +311,57 @@ fn applied<'a>(loaded: &'a [Loaded], project: &str, named: &[String]) -> Vec<&'a
     applied.into_iter().map(|(_, loaded)| loaded).collect()
 }
 
+/// What a workflow declares for a project: its agents and schedules.
+pub(crate) struct Declares {
+    pub name: String,
+    pub agents: crate::projects::file::Tables,
+    pub schedules: crate::projects::file::Tables,
+}
+
+/// The agents and schedules of the workflows that apply in a project known
+/// as any of `projects`, whose file names `named`, in order.
+pub(crate) fn declares(projects: &[&str], named: &[String]) -> Vec<Declares> {
+    let loaded = loaded();
+    let mut found: Vec<Declares> = Vec::new();
+    for project in projects {
+        for applied in applied(&loaded, project, named) {
+            let Ok(workflow) = &applied.workflow else {
+                continue;
+            };
+            let manifest = &workflow.manifest;
+            if (manifest.agents.is_empty() && manifest.schedules.is_empty())
+                || found.iter().any(|declares| declares.name == applied.name)
+            {
+                continue;
+            }
+            found.push(Declares {
+                name: applied.name.clone(),
+                agents: manifest.agents.clone(),
+                schedules: manifest.schedules.clone(),
+            });
+        }
+    }
+    found
+}
+
+/// What every configured workflow is, as read: a change to one is a reason
+/// to apply the project files again.
+pub(crate) fn digests() -> Vec<(String, String)> {
+    loaded()
+        .iter()
+        .map(|loaded| {
+            let digest = loaded
+                .workflow
+                .as_ref()
+                .map_or_else(Clone::clone, |w| w.digest.clone());
+            (
+                loaded.name.clone(),
+                format!("{digest} {:?}", loaded.configured),
+            )
+        })
+        .collect()
+}
+
 /// The parts `roles` read, `all` first, each once.
 fn parts(roles: &[Role]) -> Vec<Part> {
     let mut parts = vec![Part::All];

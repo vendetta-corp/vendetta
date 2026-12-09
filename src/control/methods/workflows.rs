@@ -75,6 +75,7 @@ pub(crate) fn review(source: &str, git_ref: Option<&str>) -> Result<Reviewed> {
             })
             .collect(),
         params: workflow.manifest.params.clone(),
+        declared: workflow.manifest.declared(),
         installed: installed.map(|record| record.commit),
         changes,
     })

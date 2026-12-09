@@ -24,6 +24,8 @@ const INDEX_FOR: Duration = Duration::from_secs(10 * 60);
 /// Reviews kept at once.
 const MAX_JOBS: usize = 4;
 /// A text node's most: a node holds 16 KiB.
+/// The most declaration lines a review shows: every one a manifest may have.
+const MAX_DECLARED_LINES: usize = 96;
 const CHUNK: usize = 12 * 1024;
 /// The most of the owner's text an edit's field starts with; more is edited
 /// in the config.
@@ -64,6 +66,8 @@ pub struct JobView {
     pub files: Vec<(String, String)>,
     /// What changed from the installed files, for an update.
     pub changes: Vec<String>,
+    /// One line for each agent and schedule it declares.
+    pub declared: Vec<String>,
 }
 
 /// What applies to one project (`""`: every project) and role.
@@ -173,11 +177,13 @@ fn view(job: &Job) -> JobView {
         commit: String::new(),
         files: Vec::new(),
         changes: Vec::new(),
+        declared: Vec::new(),
     };
     if let State::Ready(review) = &job.state {
         view.name = review.workflow.manifest.name.clone();
         view.version = review.workflow.manifest.version.clone();
         view.commit = review.staged.commit.clone();
+        view.declared = review.workflow.manifest.declared();
         match &job.update_of {
             Some(name) => {
                 view.changes = store::installed_files(name)
@@ -353,6 +359,18 @@ pub fn page(input: &Input) -> Value {
             row["actions"] = json!([discard]);
         }
         children.push(add(format!("job:{}", job.id), row));
+        if !job.declared.is_empty() {
+            children.push(add(
+                format!("job:{}:declares", job.id),
+                json!({"kind": "text", "style": "kicker", "text": "Starts in each trusted project it applies in"}),
+            ));
+        }
+        for (index, line) in job.declared.iter().take(MAX_DECLARED_LINES).enumerate() {
+            children.push(add(
+                format!("job:{}:declared:{index}", job.id),
+                json!({"kind": "text", "style": "caption", "text": clip(line, 200)}),
+            ));
+        }
         if job.update {
             if job.state == "ready" && job.changes.is_empty() {
                 children.push(add(
@@ -891,6 +909,7 @@ mod tests {
                         ("manager.md".into(), "line\n".repeat(4000)),
                     ],
                     changes: Vec::new(),
+                    declared: vec!["agent general, a manager".into()],
                 },
                 JobView {
                     id: 3,
@@ -905,6 +924,7 @@ mod tests {
                     changes: vec![
                         "--- manager.md\n+++ manager.md\n-Review first.\n+Review twice.\n".into(),
                     ],
+                    declared: Vec::new(),
                 },
             ],
             applies: vec![Applies {
@@ -956,6 +976,10 @@ mod tests {
             .map_while(|piece| nodes[format!("job:2:file:1:{piece}")]["text"].as_str())
             .collect();
         assert_eq!(pieces, "line\n".repeat(4000));
+        assert_eq!(
+            nodes["job:2:declared:0"]["text"],
+            "agent general, a manager"
+        );
         assert_eq!(nodes["job:3"]["actions"][0]["label"], "Update");
         assert!(
             nodes["job:3:change:0:0"]["text"]

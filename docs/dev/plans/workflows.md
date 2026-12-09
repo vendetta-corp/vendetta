@@ -275,7 +275,8 @@ and the general manager merging. The format expresses it so:
   runs it with the body as untrusted data, as webhooks run schedules today; its prompt
   goes to a declared agent (`agent = "general"`), which starts a per-issue manager. These
   sections need `vendetta_workflow = 2` and the project's trust, as a project file's
-  agents do. To build after the four merges.
+  agents do. Built (#316): ids `NAME.ID`, `workflow:NAME/ID[@PROJECT]` for webhooks; `role`
+  kept on the agent until creates take one.
 
 ## Phase 2 plan
 

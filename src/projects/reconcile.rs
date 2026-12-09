@@ -222,6 +222,8 @@ struct Seen {
     /// The file is gone or empty, as a branch switch or an editor writing in
     /// place leaves it: no change to what it declared.
     missing: bool,
+    /// Why a workflow that applies declares nothing here.
+    workflow_note: Option<String>,
 }
 
 /// One declared agent's run, in memory.
@@ -283,6 +285,8 @@ struct Reconciler {
     /// The last pass started an agent.
     started: bool,
     born: Instant,
+    /// The workflows as last applied: a change applies the files again.
+    workflows_at: Vec<(String, String)>,
 }
 
 impl Reconciler {
@@ -311,6 +315,7 @@ impl Reconciler {
             woken: false,
             started: false,
             born: Instant::now(),
+            workflows_at: Vec::new(),
         }
     }
 
@@ -407,7 +412,10 @@ impl Reconciler {
             || self.read_at.is_none_or(|at| {
                 now.duration_since(at) >= crate::worker::timer("PROJECT_READ", WARM)
             });
-        let read = due || trust_changed || new_roots;
+        let workflows = crate::workflows::resolve::digests();
+        let workflows_changed = workflows != self.workflows_at;
+        self.workflows_at = workflows;
+        let read = due || trust_changed || new_roots || workflows_changed;
         if read {
             self.read_at = Some(now);
             self.read_files();
@@ -785,7 +793,8 @@ impl Reconciler {
                         .collect();
                     file::keep_approvals(&folder, &present)?;
                     let approved = approved_only(checked, &file::trust()?);
-                    Some(self.as_approved(&folder, approved)?)
+                    let approved = self.as_approved(&folder, approved)?;
+                    Some(self.with_workflows(&folder, approved))
                 }
                 other => other,
             };
@@ -1904,6 +1913,39 @@ impl Reconciler {
         Ok(checked)
     }
 
+    /// A trusted file's project with what the workflows that apply there
+    /// declare, as `NAME.ID`: one that does not check there adds nothing,
+    /// and the file's note says why.
+    fn with_workflows(&mut self, folder: &str, mut checked: Checked) -> Checked {
+        let mut projects = vec![checked.project.clone()];
+        projects.extend(
+            file::project_key(folder).and_then(|id| crate::projects::registry::name_of(&id)),
+        );
+        let projects: Vec<&str> = projects.iter().map(String::as_str).collect();
+        let master = self.master();
+        let mut problems = Vec::new();
+        for declares in crate::workflows::resolve::declares(&projects, &checked.workflows) {
+            match file::check_workflow(
+                Path::new(folder),
+                &checked.project,
+                master.as_deref(),
+                &declares.name,
+                &declares.agents,
+                &declares.schedules,
+            ) {
+                Ok((agents, schedules)) => {
+                    checked.agents.extend(agents);
+                    checked.schedules.extend(schedules);
+                }
+                Err(error) => problems.push(format!("workflow {}: {error:#}", declares.name)),
+            }
+        }
+        if let Some(seen) = self.files.get_mut(folder) {
+            seen.workflow_note = (!problems.is_empty()).then(|| problems.join("; "));
+        }
+        checked
+    }
+
     /// Tells each running sandbox which of its agents its project file
     /// declares, when that changed and every [`TELL_AGAIN`], as its worker
     /// keeps that in memory only.
@@ -2121,8 +2163,20 @@ impl Reconciler {
                 .checked
                 .as_ref()
                 .filter(|_| seen.error.is_none() && seen.text.is_some());
+            // A workflow's, as applied.
+            let from_workflows = seen
+                .applied
+                .iter()
+                .flat_map(|applied| &applied.agents)
+                .filter(|agent| file::from_workflow(&agent.id))
+                .cloned();
             let declared: Vec<file::Agent> = match fresh {
-                Some(checked) => checked.agents.clone(),
+                Some(checked) => checked
+                    .agents
+                    .iter()
+                    .cloned()
+                    .chain(from_workflows)
+                    .collect(),
                 None => store
                     .agents
                     .iter()
@@ -2229,9 +2283,15 @@ impl Reconciler {
                 trusted,
                 error: seen.error.clone(),
                 note: note(
-                    seen.checked
-                        .as_ref()
-                        .and_then(|checked| checked.note.clone()),
+                    [
+                        seen.checked
+                            .as_ref()
+                            .and_then(|checked| checked.note.clone()),
+                        seen.workflow_note.clone(),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .reduce(|a, b| format!("{a}; {b}")),
                     fresh,
                 ),
                 pending: {
@@ -2257,14 +2317,26 @@ impl Reconciler {
                     .or(seen.applied.as_ref())
                     .map(|checked| checked.workflows.clone())
                     .unwrap_or_default(),
-                // The file's as hashed, else those in effect.
-                schedules: fresh
-                    .map(|checked| &checked.schedules)
-                    .or(seen.synced.as_ref())
-                    .into_iter()
-                    .flatten()
-                    .filter_map(schedule_status)
-                    .collect(),
+                // The file's as hashed, else those in effect; a workflow's in effect.
+                schedules: match fresh {
+                    Some(checked) => checked
+                        .schedules
+                        .iter()
+                        .chain(seen.synced.iter().flatten().filter(|schedule| {
+                            schedule
+                                .source
+                                .as_ref()
+                                .is_some_and(|source| file::from_workflow(&source.id))
+                        }))
+                        .filter_map(schedule_status)
+                        .collect(),
+                    None => seen
+                        .synced
+                        .iter()
+                        .flatten()
+                        .filter_map(schedule_status)
+                        .collect(),
+                },
                 agents,
             });
         }

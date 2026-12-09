@@ -244,6 +244,8 @@ does, and one taken out stops applying. Your config still decides: a workflow yo
 off or whose `skip_projects` lists the project stays off. A name you have not installed
 is shown in the file's note and applies nothing. With a [coordinator](/running/coordinator/), the names
 reach the project's agents on every linked worker, each applying those it has installed.
+A workflow may also [start agents and keep schedules](/using/workflows/#agents-and-schedules)
+in the project, as `NAME.ID`, once you trust the file.
 
 ## Errors
 

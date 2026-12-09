@@ -1,7 +1,7 @@
 ---
 title: "Workflows"
 description: "A workflow is a folder in a git repository holding instructions for your agents by role, and settings for teams."
-lastUpdated: 2026-12-08
+lastUpdated: 2026-12-09
 lead: false
 ---
 
@@ -62,6 +62,48 @@ sub_managers = true       # whether a manager may start sub-managers
 A named role's text and settings are read and shown; giving an agent one at its create is
 not built yet. Each file is plain text, at most 16 KiB; a workflow at most 64 KiB. `vendetta workflow new
 DIR NAME` starts one; `vendetta workflow check DIR` checks it.
+
+## Agents and schedules
+
+With `vendetta_workflow = 2`, a workflow can also start agents and keep schedules in each
+project it applies in. They take the keys of a [project file's](/running/project-file/)
+`[agents]` and `[schedules]`:
+
+```toml
+vendetta_workflow = 2
+name = "issue-flow"
+
+[roles.reviewer]
+base = "member"
+instructions = "reviewer.md"
+
+[agents.general]
+name = "General manager"
+manager = true
+brief = "Start a manager for each issue. Merge what the reviewer approves."
+
+[schedules.review]        # no cron or at: only a trigger runs it
+agent = "general"
+prompt = "A pull request changed: have a reviewer check it, then tell me."
+```
+
+They run only in projects whose file you trusted, under the workflow's name: here
+`issue-flow.general` in each, started and kept running as the file's own agents are, and
+shown with the file. A schedule's `agent` names one of the workflow's agents. An agent's
+`role` names one of its `[roles]`; starting an agent in it is not built yet. An update
+that changes them applies on the worker's next pass. Format 1 refuses these sections.
+
+A [webhook](/using/webhooks/) runs such a schedule:
+
+```toml
+[plugins.webhooks.hooks.pr]
+schedule = "workflow:issue-flow/review"          # in each trusted project that has it
+# schedule = "workflow:issue-flow/review@shop"   # in shop only
+secret = { env = "PR_HOOK_SECRET" }
+body = true
+```
+
+`vendetta workflow check`, `review`, and Settings → Workflows list what a workflow starts.
 
 ## How agents get it
 
