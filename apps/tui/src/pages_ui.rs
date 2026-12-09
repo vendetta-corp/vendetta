@@ -1455,10 +1455,11 @@ impl Screen {
                 typed.pop();
             }
             KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => typed.clear(),
-            KeyCode::Char(ch) if crate::keys::plain(&key) => {
-                if typed.len() + ch.len_utf8() <= vendetta_protocol::secrets::MAX_VALUE {
-                    typed.push(ch);
-                }
+            KeyCode::Char(ch)
+                if crate::keys::plain(&key)
+                    && typed.len() + ch.len_utf8() <= vendetta_protocol::secrets::MAX_VALUE =>
+            {
+                typed.push(ch);
             }
             _ => {}
         }
