@@ -952,10 +952,7 @@ fn run(client: &Client, command: Command) -> Result<Value> {
                                 .then(|| -> Result<Value> {
                                     let provider = match provider.clone() {
                                         Some(provider) => provider,
-                                        None => {
-                                            crate::agents::harnesses::default_provider()?
-                                                .to_string()
-                                        }
+                                        None => default_provider(client)?,
                                     };
                                     Ok(json!({provider: {"model": team_model, "effort": team_effort}}))
                                 })
@@ -979,7 +976,7 @@ fn run(client: &Client, command: Command) -> Result<Value> {
             })?;
             let provider = match provider {
                 Some(provider) => provider,
-                None => crate::agents::harnesses::default_provider()?.to_string(),
+                None => default_provider(client)?,
             };
             let current = team.choices.get(&provider).cloned().unwrap_or_default();
             if model.is_none() && effort.is_none() {
@@ -1494,6 +1491,12 @@ fn checkout_here(client: &Client, name: &str) -> Result<Option<PathBuf>> {
         .into_iter()
         .find(|listed| !listed.record.chats && listed.record.name == name)
         .and_then(|listed| listed.checkout_here().map(PathBuf::from)))
+}
+
+/// `[harnesses] default` as the worker reads it: this process never loads
+/// the harness settings, so its own reading falls to the first launchable.
+fn default_provider(client: &Client) -> Result<String> {
+    Ok(client.request(&LaunchOptions {})?.default_provider)
 }
 
 fn conversation(client: &Client, reference: &str) -> Result<String> {
