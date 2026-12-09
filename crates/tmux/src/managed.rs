@@ -188,6 +188,7 @@ fn tmux_environment(
         .env_clear()
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
         .spawn()?;
     let mut stdin = shell.stdin.take().context("Missing shell input")?;
     stdin.write_all(&script)?;
@@ -196,7 +197,8 @@ fn tmux_environment(
     let output = shell.wait_with_output()?;
     ensure!(
         output.status.success(),
-        "Cannot evaluate the tmux environment"
+        "Cannot evaluate the tmux environment: {}",
+        String::from_utf8_lossy(&output.stderr).trim()
     );
     parse_environment(&output.stdout)
 }

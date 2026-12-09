@@ -139,8 +139,13 @@ FROM sandbox AS guest
 USER root
 WORKDIR /
 # The base has the kernel, systemd, udev, NetworkManager (DHCP from passt), and resolved.
-# A sandbox VM is reached through the guest agent alone.
-RUN systemctl disable sshd.service
+# A sandbox VM is reached through the guest agent alone. bootc's own units run only on
+# an ostree boot: a direct-boot VM has no bootloader or deployment to update.
+RUN systemctl disable sshd.service \
+ && for unit in bootloader-update.service bootc-fetch-apply-updates.service rpm-ostree-countme.service; do \
+      mkdir -p "/etc/systemd/system/$unit.d" \
+      && printf '[Unit]\nConditionPathExists=/run/ostree-booted\n' > "/etc/systemd/system/$unit.d/ostree.conf"; \
+    done
 COPY --from=guest-binaries --chown=root:root --chmod=0755 /vendetta-guest /usr/local/sbin/
 RUN /usr/local/sbin/vendetta-guest install guest
 
