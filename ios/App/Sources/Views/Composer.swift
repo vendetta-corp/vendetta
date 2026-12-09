@@ -196,7 +196,7 @@ struct Composer: View {
         .fullScreenCover(isPresented: $expanded) {
             ExpandedComposer(
                 text: $text, attachments: $attachments, placeholder: placeholder,
-                title: topic.map { model.state.displayName($0) } ?? "Vendetta", send: send,
+                title: topic.map { model.listing.displayName($0) } ?? "Vendetta", send: send,
                 voice: model.listing.transcription && !queues ? { note in
                     model.send(text: "", topic: topic, replyTo: replyTo?.id, progressItem: replyItem, attachments: [note])
                     replyTo = nil

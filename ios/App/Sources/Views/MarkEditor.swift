@@ -172,7 +172,7 @@ struct MarkEditor: View {
                 if composing {
                     SendPanel(
                         draft: $draft, sending: sending, problem: problem, recorder: recorder,
-                        cancelling: $cancelRecording, slide: $recordingSlide, voice: model.state.transcription,
+                        cancelling: $cancelRecording, slide: $recordingSlide, voice: model.listing.transcription,
                         voiceLeft: draft.voiceSecondsLeft(maxSeconds: model.voiceLimit),
                         recorded: { note in
                             if let old = draft.replyVoice { model.blobs.release(old.id) }
@@ -641,7 +641,7 @@ struct MarkEditor: View {
     /// Hold to speak a note, as in the message box; dimmed where Vendetta can't transcribe.
     @ViewBuilder
     private func micButton(limit: Int, _ recorded: @escaping (OutgoingAttachment) -> Void) -> some View {
-        if model.state.transcription {
+        if model.listing.transcription {
             VoiceButton(recorder: recorder, cancelling: $cancelRecording, slide: $recordingSlide, limit: limit, send: recorded)
                 .accessibilityIdentifier("note-voice")
         } else {

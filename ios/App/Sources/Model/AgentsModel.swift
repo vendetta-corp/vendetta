@@ -180,7 +180,7 @@ extension AppModel {
     /// Agents and open tasks the message box can @mention. History supplies
     /// each chat's provider.
     func mentions() -> [Mention] {
-        let tree = state.tree(filter: "")
+        let tree = listing.tree()
         let entries = Dictionary(history.compactMap { entry in entry.topic.map { ($0, entry) } }, uniquingKeysWith: { first, _ in first })
         var found: [Mention] = []
         if let master = tree.master {
@@ -192,7 +192,7 @@ extension AppModel {
                 let entry = entries[topic.id]
                 found.append(
                     .agent(
-                        topic: topic.id, name: state.displayName(topic.id), project: state.projectName(topic),
+                        topic: topic.id, name: listing.displayName(topic.id), project: listing.projectName(topic),
                         provider: entry?.provider))
             }
         }
