@@ -8,7 +8,7 @@ An agent whose turn ended on its provider's usage limit: `State::Limited` and it
 - Harnesses: the Claude Mod's `limitHit` (`register.js`'s StopFailure) and the helper's
   `src/bridge/limit.rs`, which reads the reset from the window Claude's words name, else their
   time in their zone, else the latest exhausted window; Codex's `src/status.rs`
-  (`usage_limit_exceeded`, its exhausted window's reset); omp's `usageLimited` (no reset).
+  (`usage_limit_exceeded`, its exhausted window's reset); omp's `usageLimited`, with the reset its extension reads from omp's usage reports (`limitResets`).
 - `src/agents/discovery.rs`: `limit_shown`, the detail with the reset in the worker's time, and
   idle (`Usage limit reset`) once it has passed.
 - `src/agents/limit_resume.rs`: `[harnesses] resume_after_limit`, the watched thread that

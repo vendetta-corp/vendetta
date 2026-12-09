@@ -4,7 +4,7 @@ use serde_json::Value;
 use std::path::Path;
 use vendetta_harness::{
     UsageRecords,
-    usage::{self as info, ContextUse, Info, Tokens},
+    usage::{self as info, ContextUse, Info, Limit, Tokens},
 };
 
 /// What an OMP session says about the model, context, and usage.
@@ -82,9 +82,22 @@ impl UsageRecords for Usage {
                 .map(|tier| format!("{tier} tier"));
             model
         });
+        let (plan, limits) = self
+            .provider
+            .as_deref()
+            .map(|provider| {
+                plan_limits(
+                    &vendetta_protocol::state_directory().join("omp-limits.json"),
+                    provider,
+                    chrono::Utc::now().timestamp_millis(),
+                )
+            })
+            .unwrap_or_default();
         Info {
             as_of_ms: self.at,
             model,
+            plan,
+            limits,
             // OMP's model windows live only in its SQLite model cache.
             context: self.context.map(|used| ContextUse { used, window: None }),
             session: complete.then(|| self.totals.session(self.responses, self.cost)),
@@ -111,6 +124,68 @@ impl Usage {
     }
 }
 
+/// The plan and limits of `provider`'s account that omp's extension last read
+/// from omp's usage reports (`omp-limits.json`), those already reset left out.
+pub(crate) fn plan_limits(path: &Path, provider: &str, now: i64) -> (Option<String>, Vec<Limit>) {
+    use std::io::Read;
+    let mut text = String::new();
+    let Ok(file) = std::fs::File::open(path) else {
+        return (None, Vec::new());
+    };
+    if file.take(1 << 18).read_to_string(&mut text).is_err() || text.len() >= 1 << 18 {
+        return (None, Vec::new());
+    }
+    let Ok(value) = serde_json::from_str::<Value>(&text) else {
+        return (None, Vec::new());
+    };
+    let account = &value[provider];
+    let one_line = |text: &str, max: usize| {
+        !text.trim().is_empty() && text.len() <= max && !text.chars().any(char::is_control)
+    };
+    let plan = account["plan"]
+        .as_str()
+        .filter(|plan| one_line(plan, 64))
+        .map(str::to_owned);
+    let as_of = account["as_of_ms"].as_i64().filter(|at| *at > 0);
+    let limits = account["limits"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(16)
+        .filter_map(|limit| {
+            let used = limit["used_percent"]
+                .as_f64()
+                .filter(|used| used.is_finite() && (0.0..=1000.0).contains(used))?;
+            let resets = limit["resets_at_ms"].as_i64();
+            if resets.is_some_and(|resets| resets <= now) {
+                return None;
+            }
+            let minutes = limit["window_minutes"]
+                .as_u64()
+                .filter(|minutes| *minutes > 0);
+            let name = match minutes {
+                Some(minutes) => info::window_name(minutes),
+                None => limit["name"]
+                    .as_str()
+                    .filter(|name| one_line(name, 128))?
+                    .to_owned(),
+            };
+            Some(Limit {
+                name,
+                scope: limit["scope"]
+                    .as_str()
+                    .filter(|scope| one_line(scope, 128))
+                    .map(str::to_owned),
+                used_percent: used,
+                window_minutes: minutes,
+                resets_at_ms: resets,
+                as_of_ms: as_of,
+            })
+        })
+        .collect();
+    (plan, limits)
+}
+
 /// The context a response leaves, as OMP counts it: its recorded context
 /// tokens, else every token but orchestration's.
 fn context_tokens(usage: &Value) -> u64 {
@@ -135,4 +210,55 @@ fn context_tokens(usage: &Value) -> u64 {
             + info::count(&orchestration["output"])
             + info::count(&orchestration["cacheRead"]),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plan_limits_read_the_providers_account_leaving_out_reset_and_bad_windows() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("omp-limits.json");
+        assert_eq!(plan_limits(&path, "anthropic", 0), (None, Vec::new()));
+        std::fs::write(
+            &path,
+            serde_json::json!({
+                "anthropic": {"as_of_ms": 5, "plan": "max", "limits": [
+                    {"name": "5 hours", "used_percent": 42.5, "window_minutes": 300, "resets_at_ms": 200},
+                    {"name": "Weekly", "scope": "claude-opus-5-5", "used_percent": 10.0, "window_minutes": 10080},
+                    {"name": "Old", "used_percent": 100.0, "resets_at_ms": 50},
+                    {"name": "Spend", "used_percent": 7.0},
+                    {"name": "bad\u{7}", "used_percent": 1.0},
+                    {"name": "NaN", "used_percent": "x"},
+                ]},
+                "openai-codex": {"as_of_ms": 6, "limits": [{"name": "30 days", "used_percent": 1.0}]},
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let (plan, limits) = plan_limits(&path, "anthropic", 100);
+        assert_eq!(plan.as_deref(), Some("max"));
+        let read: Vec<_> = limits
+            .iter()
+            .map(|limit| {
+                (
+                    limit.name.as_str(),
+                    limit.scope.as_deref(),
+                    limit.used_percent,
+                    limit.resets_at_ms,
+                    limit.as_of_ms,
+                )
+            })
+            .collect();
+        assert_eq!(
+            read,
+            [
+                ("5-hour", None, 42.5, Some(200), Some(5)),
+                ("weekly", Some("claude-opus-5-5"), 10.0, None, Some(5)),
+                ("Spend", None, 7.0, None, Some(5)),
+            ]
+        );
+        assert_eq!(plan_limits(&path, "google", 100), (None, Vec::new()));
+    }
 }
