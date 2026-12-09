@@ -826,6 +826,65 @@ fn muted_agents_show_the_glyph_and_the_mute_key_toggles_them() {
 }
 
 #[test]
+fn history_lists_muted_agents_below_the_rest_and_the_jump_dialog_ranks_them_last() {
+    let mut app = team_fixture();
+    let entry = |pane: usize, title: &str, session: &str, time: i64| {
+        let mut entry = activity(&app.panes[pane], State::Idle, time);
+        entry.title = title.into();
+        entry.session_id = session.into();
+        entry
+    };
+    let (muted, plain, other) = (
+        entry(2, "Fix muted", "s-301", 3),
+        entry(0, "Fix plain", "s-302", 2),
+        entry(1, "Fix other", "s-303", 1),
+    );
+    app.teams.muted = HashSet::from([muted.conversation()]);
+    app.update_history(vec![muted.clone(), plain.clone(), other.clone()]);
+    let titles = |app: &App| {
+        app.history_rows
+            .iter()
+            .map(|i| app.history[*i].title.clone())
+            .collect::<Vec<_>>()
+    };
+    // The muted one first in the history's order goes below; the rest keep theirs.
+    assert_eq!(titles(&app), ["Fix plain", "Fix other", "Fix muted"]);
+    // A Muted line parts them; a click on it picks nothing, one below it the muted row.
+    let screen = rendered(&mut app, 160, 40);
+    assert!(screen.contains(" Muted ─"), "{screen}");
+    assert_eq!(app.history_muted_line(), Some(2));
+    assert_eq!(app.history_row_at(1), Some(1));
+    assert_eq!(app.history_row_at(2), None);
+    assert_eq!(app.history_row_at(3), Some(2));
+    // A panel too short for all three scrolls the muted row into view below the line.
+    app.history_height = 3;
+    app.history_selected = 2;
+    app.keep_visible();
+    assert_eq!(app.history_offset, 1);
+    assert_eq!(app.history_row_at(2), Some(2));
+    // A filter keeps the split.
+    app.query = "fix".into();
+    app.rebuild();
+    assert_eq!(titles(&app), ["Fix plain", "Fix other", "Fix muted"]);
+    // Unmuted, it takes its place again.
+    app.teams.muted.clear();
+    app.rebuild();
+    assert_eq!(titles(&app), ["Fix muted", "Fix plain", "Fix other"]);
+    // The jump dialog: a muted name after the unmuted ones it outranks.
+    app.teams.muted = HashSet::from([muted.conversation()]);
+    let shown: Vec<String> = app
+        .switcher_shown("fix")
+        .into_iter()
+        .map(|entry| entry.title)
+        .collect();
+    assert_eq!(
+        shown.last().map(String::as_str),
+        Some("Fix muted"),
+        "{shown:?}"
+    );
+}
+
+#[test]
 fn the_workers_first_history_takes_its_own_order_keeping_the_selected_agent() {
     let mut app = team_fixture();
     let entry = |pane: usize, title: &str, session: &str| {

@@ -2899,6 +2899,9 @@ public struct WireHistoryEntry: Codable, Equatable, Sendable {
 	public let topic: String?
 	/// Vendetta's identity for the conversation, which notification links hash.
 	public let conversation_key: String
+	/// The agent is muted, by the owner or its manager: History lists it
+	/// below the rest, and searches rank it after them.
+	public let muted: Bool
 	/// The owner keeps the conversation: auto-delete never removes it.
 	public let kept: Bool
 	/// It goes once idle for the server's `ephemeral_after_ms`; its
@@ -2913,7 +2916,7 @@ public struct WireHistoryEntry: Codable, Equatable, Sendable {
 	/// Another person shares this conversation.
 	public let shared: WireSharedFrom?
 
-	public init(id: String, title: String, provider: String, project: String, state: WireTopicState, updated_ms: Int64, topic: String?, conversation_key: String, kept: Bool, ephemeral: Bool, deletes_ms: Int64?, sandbox: WireAgentSandbox?, declared: WireDeclared?, shared: WireSharedFrom?) {
+	public init(id: String, title: String, provider: String, project: String, state: WireTopicState, updated_ms: Int64, topic: String?, conversation_key: String, muted: Bool, kept: Bool, ephemeral: Bool, deletes_ms: Int64?, sandbox: WireAgentSandbox?, declared: WireDeclared?, shared: WireSharedFrom?) {
 		self.id = id
 		self.title = title
 		self.provider = provider
@@ -2922,6 +2925,7 @@ public struct WireHistoryEntry: Codable, Equatable, Sendable {
 		self.updated_ms = updated_ms
 		self.topic = topic
 		self.conversation_key = conversation_key
+		self.muted = muted
 		self.kept = kept
 		self.ephemeral = ephemeral
 		self.deletes_ms = deletes_ms

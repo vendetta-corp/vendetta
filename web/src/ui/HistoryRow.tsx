@@ -2,7 +2,7 @@
 import { Bookmark, BookmarkOff, MessageSquareText, MoreHorizontal, Play, Flame, Infinity as Lasting, Trash2 } from "lucide-react";
 import { useEffect } from "react";
 import { sandboxDown, stateLabel } from "../kit/models";
-import { type HistoryEntry, historyMatches, shownEntry } from "../kit/support";
+import { type HistoryEntry, historyMatches, historySections, shownEntry } from "../kit/support";
 import { isManager, memberTags } from "../kit/teams";
 import { store, useApp } from "../model/store";
 import { type Confirmation, Empty, Menu, type MenuItem, DeletesIn, EphemeralMark, KeptMark, SandboxMark, MutedMark, TeamTags, SkeletonRows, Spinner, StateDot, cx, separator, useMenu, ChatMark, age, ManagerMark, ProjectBar, ProviderIcon } from "./common";
@@ -15,7 +15,6 @@ import { deleteConfirmation, withManagerItems } from "./chatActions";
 export function HistoryRow({ entry, onResume, onConfirm, query }: { entry: HistoryEntry; onResume: (e: HistoryEntry) => void; onConfirm: (c: Confirmation) => void; query: string }) {
   const live = useApp((s) => !!entry.topic && !!s.state.topics[entry.topic]);
   const avatar = useApp((s) => (entry.topic ? s.state.topics[entry.topic]?.avatar : undefined));
-  const muted = useApp((s) => !!entry.topic && !!s.state.topics[entry.topic]?.muted);
   const manager = useApp((s) => isManager(entry.topic ? s.state.topics[entry.topic] : undefined));
   // The Master's conversation is never the owner's to keep.
   const master = useApp((s) => !!entry.topic && !!s.state.topics[entry.topic]?.master);
@@ -83,7 +82,7 @@ export function HistoryRow({ entry, onResume, onConfirm, query }: { entry: Histo
             <span className="row__title">{highlight(entry.title, query)}</span>
             <span className="row__marks">
               <SharedMark shared={entry.shared} className="row__shared" />
-              {muted && <MutedMark className="row__muted" />}
+              {entry.muted && <MutedMark className="row__muted" />}
               {entry.kept && <KeptMark className="row__kept" />}
               {entry.ephemeral && <EphemeralMark className="row__kept" />}
               {keeping && <Spinner size={12} label={entry.kept ? "No longer keeping" : "Keeping"} className="row__busy" />}
@@ -142,8 +141,8 @@ export function HistoryList({ query, onResume, onConfirm }: { query: string; onR
     if (online) store.refreshHistory();
   }, [online]);
   const entries = (history ?? []).filter((e) => historyMatches(e, query)).map((e) => shownEntry(e, resuming, topics));
-  const live = entries.filter((e) => !e.exited);
-  const exited = entries.filter((e) => e.exited);
+  // The unmuted on top, live then exited; the muted below, as the owner cares less how they go.
+  const { live, exited, muted } = historySections(entries);
   if (!history) return error ? <Empty title="History unavailable">{error}</Empty> : <SkeletonRows count={6} label="Loading history" />;
   return (
     <div className="list" aria-busy={loading}>
@@ -154,6 +153,10 @@ export function HistoryList({ query, onResume, onConfirm }: { query: string; onR
       ))}
       {exited.length > 0 && <div className="list__label">Exited</div>}
       {exited.map((e) => (
+        <HistoryRow key={e.id} entry={e} onResume={onResume} onConfirm={onConfirm} query={query} />
+      ))}
+      {muted.length > 0 && <div className="list__label">Muted</div>}
+      {muted.map((e) => (
         <HistoryRow key={e.id} entry={e} onResume={onResume} onConfirm={onConfirm} query={query} />
       ))}
     </div>

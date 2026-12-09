@@ -53,6 +53,9 @@ muted: their finished turns, questions, and errors go to the manager, which tell
 what matters ([Managers](master.md#managers)). A muted agent with no manager alerts
 nobody.
 
+History lists muted agents in a section of their own below the rest, and every search
+ranks them after the unmuted.
+
 ## Quiet notes
 
 A note the worker writes in an agent's chat, such as "Reloaded to pick up new tools", is

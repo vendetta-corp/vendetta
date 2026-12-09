@@ -53,7 +53,7 @@ final class SandboxTests: XCTestCase {
     func testAHistoryEntryCarriesItsSandboxAndFollowsItsChat() throws {
         let wire = try JSON.object([
             "id": "h1", "title": "cart", "provider": "claude", "project": "groceries", "state": "exited",
-            "updated_ms": 0, "topic": "t1", "conversation_key": "k1", "kept": false, "ephemeral": false,
+            "updated_ms": 0, "topic": "t1", "conversation_key": "k1", "kept": false, "muted": false, "ephemeral": false,
             "sandbox": ["name": "groceries", "state": "stopped"],
         ]).decode(WireHistoryEntry.self)
         let entry = HistoryEntry(wire: wire)
@@ -66,7 +66,7 @@ final class SandboxTests: XCTestCase {
     func testOverviewAgentsInASandboxHaveNoHostPane() throws {
         let agent: JSON = [
             "id": "a", "title": "A", "provider": "claude", "project": "groceries", "state": "running", "detail": "",
-            "updated_ms": 1, "conversation_key": "k", "kept": false, "ephemeral": false, "pid": 0, "pane": "", "session": "",
+            "updated_ms": 1, "conversation_key": "k", "kept": false, "muted": false, "ephemeral": false, "pid": 0, "pane": "", "session": "",
             "sandbox": ["name": "groceries", "state": "running"],
         ]
         let parsed = try agent.decode(WireOverviewAgent.self)

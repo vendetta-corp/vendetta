@@ -6,7 +6,7 @@ final class OverviewTests: XCTestCase {
     func agent(_ state: String) -> JSON {
         [
             "id": "a", "title": "A", "provider": "codex", "project": "p", "state": .string(state), "detail": "",
-            "updated_ms": 1, "conversation_key": "k", "kept": false, "ephemeral": false,
+            "updated_ms": 1, "conversation_key": "k", "kept": false, "muted": false, "ephemeral": false,
         ]
     }
 

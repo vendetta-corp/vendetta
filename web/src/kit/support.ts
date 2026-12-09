@@ -126,6 +126,8 @@ export interface HistoryEntry {
   conversationKey: string;
   /** The app chat of this conversation, when it has one. */
   topic?: string;
+  /** Muted by the owner or its manager: History lists it below the rest, and searches rank it after them. */
+  muted: boolean;
   /** The owner keeps the conversation: auto-delete never removes it. */
   kept: boolean;
   /** It goes once idle for the server's `ephemeral_after_ms`. */
@@ -153,6 +155,7 @@ export function parseHistory(value: unknown): HistoryEntry[] {
       exited: entry.state === "exited",
       conversationKey: entry.conversation_key,
       topic: entry.topic,
+      muted: entry.muted === true,
       kept: entry.kept === true,
       ephemeral: entry.ephemeral === true,
       ...((entry.ephemeral === true || (entry.state === "exited" && !entry.kept)) && typeof entry.deletes_ms === "number" ? { deletesMs: entry.deletes_ms } : {}),
@@ -240,7 +243,7 @@ export function historyMoved(before: ChatState["topics"], after: ChatState["topi
 export function shownEntry(entry: HistoryEntry, resuming: ReadonlyMap<string, Resuming>, topics: ChatState["topics"]): HistoryEntry {
   const chat = entry.topic ? topics[entry.topic] : undefined;
   // The chat's topic events are newer than the history read: keeping and the sandbox follow them.
-  const kept = chat ? withSandbox(withKeep(entry, chat), chat) : entry;
+  const kept = chat ? withMute(withSandbox(withKeep(entry, chat), chat), chat) : entry;
   if (!entry.exited) return kept;
   if (chat && chat.state !== "exited") return live(kept, chat.state);
   return resuming.has(resumeKey(entry)) ? live(kept, "starting") : kept;
@@ -250,6 +253,22 @@ function withKeep(entry: HistoryEntry, chat: { kept: boolean; ephemeral: boolean
   if (entry.kept === chat.kept && entry.ephemeral === chat.ephemeral && entry.deletesMs === chat.deletesMs) return entry;
   const { deletesMs: _, ...rest } = entry;
   return { ...rest, kept: chat.kept, ephemeral: chat.ephemeral, ...(chat.deletesMs !== undefined ? { deletesMs: chat.deletesMs } : {}) };
+}
+
+/** The chat's mute, newer than the history read. */
+function withMute(entry: HistoryEntry, chat: { muted?: boolean }): HistoryEntry {
+  const muted = !!chat.muted;
+  return entry.muted === muted ? entry : { ...entry, muted };
+}
+
+/** History's sections: the unmuted, live then exited, and the muted below them, each in the order given. */
+export function historySections<T extends { exited: boolean; muted: boolean }>(entries: readonly T[]): { live: T[]; exited: T[]; muted: T[] } {
+  return { live: entries.filter((e) => !e.muted && !e.exited), exited: entries.filter((e) => !e.muted && e.exited), muted: entries.filter((e) => e.muted) };
+}
+
+/** `entries` with the muted after the rest, each keeping its order, as the kit ranks searches. */
+export function unmutedFirst<T extends { muted?: boolean }>(entries: readonly T[]): T[] {
+  return [...kit.unmutedFirst(Uint8Array.from(entries, (e) => (e.muted ? 1 : 0)))].map((i) => entries[i]);
 }
 
 function withSandbox(entry: HistoryEntry, chat: { sandbox?: AgentSandbox }): HistoryEntry {

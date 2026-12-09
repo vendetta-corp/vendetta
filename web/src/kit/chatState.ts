@@ -1034,8 +1034,10 @@ export function search(state: ChatState, query: string, options: { topic?: strin
       }
     }
   }
-  hits.sort((a, b) => b.message.ts - a.message.ts);
-  return hits.slice(0, options.limit ?? 50);
+  // Unmuted chats' first, each newest first (the kit's order).
+  const muted = Uint8Array.from(hits, (h) => (h.topic && state.topics[h.topic]?.muted ? 1 : 0));
+  const order = kit.rankHits(Float64Array.from(hits, (h) => h.message.ts), muted, options.limit ?? 50);
+  return [...order].map((i) => hits[i]);
 }
 
 export function displayName(state: ChatState, topic?: string): string {
