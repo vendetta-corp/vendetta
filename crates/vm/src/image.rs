@@ -266,20 +266,27 @@ fn boot_files(tar: &Path, dir: &Path) -> Result<String> {
     let kernel = entry(&version, "vmlinuz").context("vmlinuz")?;
     let initrd = entry(&version, "initramfs.img")
         .with_context(|| format!("The image has no /usr/lib/modules/{version}/initramfs.img"))?;
+    // A bootc image's are hard links into its ostree repository: the files they
+    // link to come out too, before them.
+    let verbose = run("tar", ["-tvf".as_ref(), tar.as_os_str()])?;
+    let mut members = Vec::new();
+    for name in [&kernel, &initrd] {
+        if let Some(target) = link_target(&verbose, name) {
+            members.push(target);
+        }
+        members.push(name.clone());
+    }
     let unpacked = dir.join("boot");
     std::fs::create_dir(&unpacked)?;
-    run(
-        "tar",
-        [
-            "-xf".as_ref(),
-            tar.as_os_str(),
-            "-C".as_ref(),
-            unpacked.as_os_str(),
-            "--no-same-owner".as_ref(),
-            kernel.as_ref(),
-            initrd.as_ref(),
-        ],
-    )?;
+    let mut args: Vec<&std::ffi::OsStr> = vec![
+        "-xf".as_ref(),
+        tar.as_os_str(),
+        "-C".as_ref(),
+        unpacked.as_os_str(),
+        "--no-same-owner".as_ref(),
+    ];
+    args.extend(members.iter().map(std::ffi::OsStr::new));
+    run("tar", args)?;
     std::fs::rename(unpacked.join(&kernel), dir.join(KERNEL))?;
     std::fs::rename(unpacked.join(&initrd), dir.join(INITRD))?;
     std::fs::remove_dir_all(&unpacked)?;
@@ -288,6 +295,15 @@ fn boot_files(tar: &Path, dir: &Path) -> Result<String> {
         std::fs::set_permissions(dir.join(file), std::fs::Permissions::from_mode(0o600))?;
     }
     Ok(version)
+}
+
+/// What `name` is a hard link to in a `tar -tv` listing (`NAME link to TARGET`).
+fn link_target(verbose: &str, name: &str) -> Option<String> {
+    let marker = format!(" {name} link to ");
+    verbose.lines().find_map(|line| {
+        let at = line.find(&marker)?;
+        Some(line[at + marker.len()..].to_owned())
+    })
 }
 
 /// Kernel versions compared by their numbers: `6.18.2` after `6.9.0`.
