@@ -740,26 +740,17 @@ pub fn run(
                     chats.hide_images();
                 }
                 events = event::EventStream::new();
-                let _ = execute!(
-                    std::io::stdout(),
-                    event::DisableMouseCapture,
-                    event::DisableBracketedPaste,
-                    crossterm::style::Print("\x1b[>4;0m"),
-                    crossterm::terminal::LeaveAlternateScreen
-                );
-                let _ = crossterm::terminal::disable_raw_mode();
-                let edited = crate::chat::editor::edit(&text);
-                crossterm::terminal::enable_raw_mode()?;
-                execute!(
-                    std::io::stdout(),
-                    crossterm::terminal::EnterAlternateScreen,
-                    event::EnableMouseCapture,
-                    event::EnableBracketedPaste,
-                    crossterm::style::Print("\x1b[>4;2m")
-                )?;
-                terminal.clear()?;
+                let edited = in_editor(&mut terminal, &text)?;
                 if let Some(chats) = app.chats.as_mut() {
                     chats.edited(edited);
+                }
+            }
+            // Enter on an ask's multiline field: its text in the editor, as a message's.
+            if let Some(text) = app.overview.as_mut().and_then(|screen| screen.take_edit()) {
+                events = event::EventStream::new();
+                let edited = in_editor(&mut terminal, &text)?;
+                if let Some(screen) = app.overview.as_mut() {
+                    screen.edited(edited);
                 }
             }
             terminal.draw(|f| app.draw(f))?;
@@ -1463,6 +1454,33 @@ fn origin_project(panes: &[Pane], origin: &str) -> Option<Origin> {
 /// Schedules, the worker's state, and recent runs, as the worker sees them.
 fn worker_schedules(socket: &std::path::Path) -> Result<vendetta_schedule::Snapshot> {
     crate::server::shared(socket)?.request(&vendetta_protocol::rpc::schedules::ScheduleSnapshot {})
+}
+
+/// `text` in the owner's editor, the chooser's screen given back to the
+/// terminal meanwhile and taken again after.
+fn in_editor(
+    terminal: &mut ratatui::DefaultTerminal,
+    text: &str,
+) -> Result<Result<Option<String>>> {
+    let _ = execute!(
+        std::io::stdout(),
+        event::DisableMouseCapture,
+        event::DisableBracketedPaste,
+        crossterm::style::Print("\x1b[>4;0m"),
+        crossterm::terminal::LeaveAlternateScreen
+    );
+    let _ = crossterm::terminal::disable_raw_mode();
+    let edited = crate::chat::editor::edit(text);
+    crossterm::terminal::enable_raw_mode()?;
+    execute!(
+        std::io::stdout(),
+        crossterm::terminal::EnterAlternateScreen,
+        event::EnableMouseCapture,
+        event::EnableBracketedPaste,
+        crossterm::style::Print("\x1b[>4;2m")
+    )?;
+    terminal.clear()?;
+    Ok(edited)
 }
 
 /// What the overview's outcome does in the chooser: `Some` ends it, with

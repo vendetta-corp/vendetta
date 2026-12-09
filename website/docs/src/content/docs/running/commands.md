@@ -123,6 +123,22 @@ Live agents: their keys, provider, state, title, whether a question is open, and
 vendetta agent list [OPTIONS]
 ```
 
+```text
+Options:
+      --socket <SOCKET>
+          Connect to a specific tmux socket
+      --client <CLIENT>
+          Originating tmux client (set by the popup binding)
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+```text
+Prints the `list_agents` answer as JSON:
+{agents: [{annotations, auth_failed: {login_renewed}, background: {jobs, since_ms}, branch, bridge_stale_ms, checkout: {path, place}, conversation_key, cwd, declared: {failed, folder, id, idle_stopped, paused}, deletes_ms, ephemeral, id, idle_member_ms, kept, launch_token, limit_resets_ms, managed, manager, managers, master, muted, pane, pane_index, pid, process_key, project, project_id, project_name, provider, question_pending, quiet, sandbox: {host_pane, name, pane, pid, session, state, window}, server_key, session_id, sessions: [{project, tmux_session_id, window_index, window_name}], shared: {by, key, person, state}, shares: [{id, name, person}], stale_build: {installed, running}, starting, state, stopping_ms, team_working, title, tmux_session_id, turn_started_ms, updated_ms, window, window_index, window_name, worker: {id, name, pane, pid, session, window}}]}
+Each agent and final reply also has `link`, which opens it in the owner's apps.
+```
+
 ### `vendetta agent key`
 
 Your own conversation\_key, printed alone, for VENDETTA\_AGENT.
@@ -151,6 +167,51 @@ Real tmux project sessions, shell-only ones included; `create --project` takes a
 vendetta agent sessions [OPTIONS]
 ```
 
+```text
+Options:
+      --socket <SOCKET>
+          Connect to a specific tmux socket
+      --client <CLIENT>
+          Originating tmux client (set by the popup binding)
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+```text
+Prints the `list_tmux_sessions` answer as JSON:
+{projects: [{cwd, name}], sessions: [{attached_clients, cwd, id, tmux_session_id, tmux_session_name}]}
+```
+
+### `vendetta agent find`
+
+Conversations, live first, then exited, whose title, project, folder, or key holds TEXT (any case; a title's status mark such as `✳ ` is ignored), or that a `vendetta://conversation/…` link names: `{matches: [entry]}`, each as `list` or `history` gives it, with its `link`
+
+```text
+vendetta agent find [OPTIONS] <TEXT>
+```
+
+```text
+Arguments:
+  <TEXT>
+```
+
+```text
+Options:
+      --limit <LIMIT>
+          Exited conversations searched, newest first, 1 to 2000 (default 2000)
+      --socket <SOCKET>
+          Connect to a specific tmux socket
+      --client <CLIENT>
+          Originating tmux client (set by the popup binding)
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+```text
+Prints the `find` matches as JSON:
+{matches: [entry]}, each entry as `list` or `history` gives it, with its `link`.
+```
+
 ### `vendetta agent history`
 
 Live and exited conversations, newest first
@@ -161,7 +222,20 @@ vendetta agent history [OPTIONS]
 
 ```text
 Options:
-      --limit <LIMIT>    At most this many, 1 to 2000 (default 256)
+      --limit <LIMIT>
+          At most this many, 1 to 2000 (default 256)
+      --socket <SOCKET>
+          Connect to a specific tmux socket
+      --client <CLIENT>
+          Originating tmux client (set by the popup binding)
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+```text
+Prints the `list_history` answer as JSON:
+{entries: [{activity, annotations, background, boot, branch, checkout: {path, place}, conversation_key, cwd, declared: {failed, folder, id, idle_stopped, paused}, deletes_ms, detail, ephemeral, exited, id, kept, managed, manager, managers, master, muted, named, pane, pid, process_key, process_start, project, project_id, project_name, provider, resumed, sandbox: {host_pane, name, pane, pid, session, state, window}, server, session_file, session_id, session_profile_id, shared: {by, key, person, state}, starting, state, tab, team_working, title, tmux_session, updated_ms, worker: {id, name, pane, pid, session, window}}]}
+Each agent and final reply also has `link`, which opens it in the owner's apps.
 ```
 
 ### `vendetta agent read`
@@ -174,13 +248,25 @@ vendetta agent read [OPTIONS] <AGENT>
 
 ```text
 Arguments:
-  <AGENT>  
+  <AGENT>
 ```
 
 ```text
 Options:
-      --lines <LINES>    
-      --check-input      Also report whether a prompt would be accepted now (input_ready, input_blocked_reason), without sending one
+      --lines <LINES>
+      --socket <SOCKET>
+          Connect to a specific tmux socket
+      --check-input
+          Also report whether a prompt would be accepted now (input_ready, input_blocked_reason), without sending one
+      --client <CLIENT>
+          Originating tmux client (set by the popup binding)
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+```text
+Prints the `read_agent` answer as JSON:
+{id, input_blocked_reason, input_ready, text, truncated, untrusted}
 ```
 
 ### `vendetta agent messages`
@@ -193,12 +279,24 @@ vendetta agent messages [OPTIONS] <AGENT>
 
 ```text
 Arguments:
-  <AGENT>  
+  <AGENT>
 ```
 
 ```text
 Options:
-      --cursor <CURSOR>  
+      --cursor <CURSOR>
+      --socket <SOCKET>
+          Connect to a specific tmux socket
+      --client <CLIENT>
+          Originating tmux client (set by the popup binding)
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+```text
+Prints the `read_agent_messages` answer as JSON:
+{cursor, has_more, id, local_root, messages: [{final_reference: {conversation, device, digest, inode, offset, path, peer, provider, record_id, sandbox, session_id, worker}, id, image_refs, images: [{data, mime_type}], images_error, schedule_run, text}], reset, supported, untrusted}
+Each agent and final reply also has `link`, which opens it in the owner's apps.
 ```
 
 ### `vendetta agent transcript`
@@ -211,14 +309,29 @@ vendetta agent transcript [OPTIONS] <AGENT>
 
 ```text
 Arguments:
-  <AGENT>  
+  <AGENT>
 ```
 
 ```text
 Options:
-      --limit <LIMIT>    At most this many, 1 to 60 (default 60)
-      --responses        Also the agent's text between steps
-      --reasoning        Also its readable thinking
+      --limit <LIMIT>
+          At most this many, 1 to 60 (default 60)
+      --socket <SOCKET>
+          Connect to a specific tmux socket
+      --client <CLIENT>
+          Originating tmux client (set by the popup binding)
+      --responses
+          Also the agent's text between steps
+      --reasoning
+          Also its readable thinking
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+```text
+Prints the `read_agent_history` answer as JSON:
+{messages: [{anchor, key, origin: {conversation_key, kind, name, via: {kind, name}}, owner, response, text, thinking, ts_ms}], supported}
+Each agent and final reply also has `link`, which opens it in the owner's apps.
 ```
 
 ### `vendetta agent progress`
@@ -231,16 +344,29 @@ vendetta agent progress [OPTIONS] <AGENT>
 
 ```text
 Arguments:
-  <AGENT>  
+  <AGENT>
 ```
 
 ```text
 Options:
-      --cursor <CURSOR>  
-      --from-turn-start  Start at the turn's beginning instead of the transcript's end
-      --tool-calls       One line per tool call, as ⏺ Tool(summary)
-      --no-commentary    
-      --no-reasoning     
+      --cursor <CURSOR>
+      --socket <SOCKET>
+          Connect to a specific tmux socket
+      --client <CLIENT>
+          Originating tmux client (set by the popup binding)
+      --from-turn-start
+          Start at the turn's beginning instead of the transcript's end
+      --tool-calls
+          One line per tool call, as ⏺ Tool(summary)
+      --no-commentary
+      --no-reasoning
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+```text
+Prints the `read_agent_progress` answer as JSON:
+{cursor, id, reset, schedule_run, subagents: [{activity, description, id, kind, model, name, started_ms, status, tools: [{detail, done, name}]}], supported, text, tools: [{detail, done, name}], turn_id}
 ```
 
 ### `vendetta agent todos`
@@ -253,7 +379,22 @@ vendetta agent todos [OPTIONS] <AGENT>
 
 ```text
 Arguments:
-  <AGENT>  
+  <AGENT>
+```
+
+```text
+Options:
+      --socket <SOCKET>
+          Connect to a specific tmux socket
+      --client <CLIENT>
+          Originating tmux client (set by the popup binding)
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+```text
+Prints the `read_agent_todos` answer as JSON:
+{id, supported, todos: {phases: [{items: [{change, link, status, text}], name}]}}
 ```
 
 ### `vendetta agent plan`
@@ -274,12 +415,25 @@ vendetta agent plan set [OPTIONS] <ITEMS>...
 
 ```text
 Arguments:
-  <ITEMS>...  
+  <ITEMS>...
 ```
 
 ```text
 Options:
-      --phase <PHASE>    The heading the items go under [default: Plan]
+      --phase <PHASE>
+          The heading the items go under
+          [default: Plan]
+      --socket <SOCKET>
+          Connect to a specific tmux socket
+      --client <CLIENT>
+          Originating tmux client (set by the popup binding)
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+```text
+Prints the `set_agent_plan` answer as JSON:
+{conversation_key, todos: {phases: [{items: [{change, link, status, text}], name}]}}
 ```
 
 ### `vendetta agent plan clear`
@@ -290,12 +444,42 @@ Clear your Progress: none shows until you or your harness set one
 vendetta agent plan clear [OPTIONS]
 ```
 
+```text
+Options:
+      --socket <SOCKET>
+          Connect to a specific tmux socket
+      --client <CLIENT>
+          Originating tmux client (set by the popup binding)
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+```text
+Prints the `set_agent_plan` answer as JSON:
+{conversation_key, todos: {phases: [{items: [{change, link, status, text}], name}]}}
+```
+
 ### `vendetta agent plan show`
 
 Your Progress as the apps show it
 
 ```text
 vendetta agent plan show [OPTIONS]
+```
+
+```text
+Options:
+      --socket <SOCKET>
+          Connect to a specific tmux socket
+      --client <CLIENT>
+          Originating tmux client (set by the popup binding)
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+```text
+Prints the `agent_plan` answer as JSON:
+{conversation_key, supported, todos: {phases: [{items: [{change, link, status, text}], name}]}}
 ```
 
 ### `vendetta agent question`
@@ -308,7 +492,22 @@ vendetta agent question [OPTIONS] <AGENT>
 
 ```text
 Arguments:
-  <AGENT>  
+  <AGENT>
+```
+
+```text
+Options:
+      --socket <SOCKET>
+          Connect to a specific tmux socket
+      --client <CLIENT>
+          Originating tmux client (set by the popup binding)
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+```text
+Prints the `read_agent_question` answer as JSON:
+{id, images_supported, question: {id, questions: [{custom, header, id, multi, options: [{description, label, preview}], question, recommended}]}, question_pending}
 ```
 
 ### `vendetta agent answer`
@@ -341,6 +540,11 @@ Options:
           Print help (see a summary with '-h')
 ```
 
+```text
+Prints the `answer_agent_question` answer as JSON:
+{id, reason, rejected, submitted}
+```
+
 ### `vendetta agent send`
 
 Submit a prompt (up to 64 KiB) to an idle, waiting, or running agent. Without TEXT, or with "-", reads it from stdin. An exited conversation is resumed first, once, and gets it once it takes input
@@ -351,13 +555,25 @@ vendetta agent send [OPTIONS] <AGENT> [TEXT]
 
 ```text
 Arguments:
-  <AGENT>  
-  [TEXT]   
+  <AGENT>
+  [TEXT]
 ```
 
 ```text
 Options:
-      --require-idle     Refuse a running agent
+      --require-idle
+          Refuse a running agent
+      --socket <SOCKET>
+          Connect to a specific tmux socket
+      --client <CLIENT>
+          Originating tmux client (set by the popup binding)
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+```text
+Prints the `send_message` answer as JSON:
+{closed_panel, completed, delivery, id, message, output, prompt, reason, rejected, submitted}
 ```
 
 ### `vendetta agent image`
@@ -370,13 +586,25 @@ vendetta agent image [OPTIONS] <AGENT> <FILES>...
 
 ```text
 Arguments:
-  <AGENT>     
-  <FILES>...  
+  <AGENT>
+  <FILES>...
 ```
 
 ```text
 Options:
-      --text <TEXT>      [default: ""]
+      --socket <SOCKET>
+          Connect to a specific tmux socket
+      --text <TEXT>
+          [default: ""]
+      --client <CLIENT>
+          Originating tmux client (set by the popup binding)
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+```text
+Prints the `send_image` answer as JSON:
+{completed, delivery, id, message, prompt, reason, rejected, submitted}
 ```
 
 ### `vendetta agent interrupt`
@@ -389,7 +617,22 @@ vendetta agent interrupt [OPTIONS] <AGENT>
 
 ```text
 Arguments:
-  <AGENT>  
+  <AGENT>
+```
+
+```text
+Options:
+      --socket <SOCKET>
+          Connect to a specific tmux socket
+      --client <CLIENT>
+          Originating tmux client (set by the popup binding)
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+```text
+Prints the `interrupt_agent` answer as JSON:
+{id, interrupt_sent, reason, rejected}
 ```
 
 ### `vendetta agent wait`
@@ -402,13 +645,26 @@ vendetta agent wait [OPTIONS] <AGENT>
 
 ```text
 Arguments:
-  <AGENT>  
+  <AGENT>
 ```
 
 ```text
 Options:
-      --state <STATE>      [possible values: running, input, approval, idle, unknown]
-      --timeout <TIMEOUT>  0 to 30 (default 10)
+      --socket <SOCKET>
+          Connect to a specific tmux socket
+      --state <STATE>
+          [possible values: running, input, approval, idle, unknown]
+      --client <CLIENT>
+          Originating tmux client (set by the popup binding)
+      --timeout <TIMEOUT>
+          0 to 30 (default 10)
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+```text
+Prints the `wait_for_agent` answer as JSON:
+{agent: {auth_failed: {login_renewed}, background: {jobs, since_ms}, branch, bridge_stale_ms, checkout: {path, place}, conversation_key, cwd, detail, id, launch_token, limit_resets_ms, managed, pane, pane_index, pid, process_key, project, project_id, project_name, provider, question_pending, server_key, session_id, source, stale_build: {installed, running}, starting, state, stopping_ms, title, tmux_session_id, tmux_session_name, turn_started_ms, updated_ms, window, window_index, window_name}, changed, detail, id, timed_out, unavailable}
 ```
 
 ### `vendetta agent create`
@@ -421,29 +677,63 @@ vendetta agent create [OPTIONS]
 
 ```text
 Options:
-      --cwd <CWD>                  Its working directory (default with --project: the project's main checkout here, else its worktree seen last, else the current one; without, a new chat folder)
-      --provider <PROVIDER>        A launchable harness's id, as `vendetta agent options` lists them (default: [harnesses] default)
-      --project <PROJECT>          The real project session whose Agents window shows it (default: --cwd's git root's, or Chats outside any repository)
-      --placement <PLACEMENT>      [possible values: tmux, terminal]
-      --place <PLACE>              Where it runs: `host` (this worker), a project sandbox, or, with a coordinator, another worker or one of its sandboxes (WORKER, WORKER/SANDBOX); `vendetta agent options` lists them (default: the project's default place). On another worker, --cwd is that worker's folder, and a manager's agent joins its team, muted, as here
-      --terminal <TERMINAL>        The terminal, such as tmux or kitty (default: [launch] terminal)
-      --name <NAME>                The session's name from the start, for a harness that takes one at launch
-      --model <MODEL>              The provider's model, such as opus or gpt-5.5 (default: the provider's, or for a manager's agent, [harnesses.PROVIDER] team's)
-      --effort <EFFORT>            The provider's effort, such as high; `vendetta agent options` lists each provider's (default: as --model)
-      --profile <PROFILE>          An immutable session profile, as JSON, for a harness that takes one
-      --manager                    Start a manager: it is briefed with its team and --task once it takes input, which create waits for (up to 30 s). Run by a manager, it starts a sub-manager in the caller's team, muted
-      --member <MEMBERS>           An agent for the new manager's team; repeat for more
-      --task <TASK>                The owner's request for the new manager; "-" reads stdin
-      --team-model <TEAM_MODEL>    The model the new manager's agents of its --provider run with (default: [harnesses.PROVIDER] team's); `team-defaults` changes it
-      --team-effort <TEAM_EFFORT>  The effort the new manager's agents run with, as --team-model
-      --person <PERSON>            In a sandbox project another person shares with you as a collaborator: their name, as `vendetta share people` lists it
-      --prompt <PROMPT>            A first message for the new agent, sent once it takes input, which create waits for (up to 30 s; still starting, it is held and sent later); "-" reads stdin. A manager's is --task
-      --ephemeral                  Delete the conversation once it has been idle for [auto_delete] ephemeral_after (default 30m), stopping it first
+      --cwd <CWD>
+          Its working directory (default with --project: the project's main checkout here, else its worktree seen last, else the current one; without, a new chat folder)
+      --socket <SOCKET>
+          Connect to a specific tmux socket
+      --client <CLIENT>
+          Originating tmux client (set by the popup binding)
+      --provider <PROVIDER>
+          A launchable harness's id, as `vendetta agent options` lists them (default: [harnesses] default)
+      --project <PROJECT>
+          The real project session whose Agents window shows it (default: --cwd's git root's, or Chats outside any repository)
+      --placement <PLACEMENT>
+          [possible values: tmux, terminal]
+      --place <PLACE>
+          Where it runs: `host` (this worker), a project sandbox, or, with a coordinator, another worker or one of its sandboxes (WORKER, WORKER/SANDBOX); `vendetta agent options` lists them (default: the project's default place). On another worker, --cwd is that worker's folder, and a manager's agent joins its team, muted, as here
+      --terminal <TERMINAL>
+          The terminal, such as tmux or kitty (default: [launch] terminal)
+      --name <NAME>
+          The session's name from the start, for a harness that takes one at launch
+      --model <MODEL>
+          The provider's model, such as opus or gpt-5.5 (default: the provider's, or for a manager's agent, its workflows' team setting)
+      --effort <EFFORT>
+          The provider's effort, such as high; `vendetta agent options` lists each provider's (default: as --model)
+      --profile <PROFILE>
+          An immutable session profile, as JSON, for a harness that takes one
+      --manager
+          Start a manager: it is briefed with its team and --task once it takes input, which create waits for (up to 30 s). Run by a manager, it starts a sub-manager in the caller's team, muted
+      --in-team <MANAGER>
+          The manager whose team the new agent joins, muted, from its start (default: the calling agent's). With --manager, a sub-manager in that team
+      --member <MEMBERS>
+          An agent for the new manager's team; repeat for more
+      --task <TASK>
+          The owner's request for the new manager; "-" reads stdin
+      --team-model <TEAM_MODEL>
+          The model the new manager's agents of its --provider run with (default: its workflows' team setting); `team-defaults` changes it
+      --team-effort <TEAM_EFFORT>
+          The effort the new manager's agents run with, as --team-model
+      --person <PERSON>
+          In a sandbox project another person shares with you as a collaborator: their name, as `vendetta share people` lists it
+      --prompt <PROMPT>
+          A first message for the new agent, sent once it takes input, which create waits for (up to 30 s; still starting, it is held and sent later); "-" reads stdin. A manager's is --task
+      --prompt-file <PROMPT_FILE>
+          The first message, or with --manager the task, read from this file: a brief written ahead, kept out of the shell's argv
+      --ephemeral
+          Delete the conversation once it has been idle for [auto_delete] ephemeral_after (default 30m), stopping it first
+      --role <ROLE>
+          A named role a workflow applying in the project declares, such as reviewer: the agent reads its text and starts on its harness, model, and effort unless given here
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+```text
+Prints the `create_agent` answer as JSON.
 ```
 
 ### `vendetta agent team-defaults`
 
-The model and effort a manager's agents of one provider run with when its create names none. Without --manager, the calling agent's team; an agent changes only its own, when the owner asks. Without --model or --effort, shows them; "default" leaves that part to [harnesses.PROVIDER] team
+The model and effort a manager's agents of one provider run with when its create names none. Without --manager, the calling agent's team; an agent changes only its own, when the owner asks. Without --model or --effort, shows them; "default" leaves that part to the workflows' team setting
 
 ```text
 vendetta agent team-defaults [OPTIONS]
@@ -467,7 +757,23 @@ vendetta agent team [OPTIONS] [MANAGER]
 
 ```text
 Arguments:
-  [MANAGER]  
+  [MANAGER]
+```
+
+```text
+Options:
+      --socket <SOCKET>
+          Connect to a specific tmux socket
+      --client <CLIENT>
+          Originating tmux client (set by the popup binding)
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+```text
+Prints the `team` answer as JSON:
+{choices: {NAME: {effort, model}}, manager, members}
+Each agent and final reply also has `link`, which opens it in the owner's apps.
 ```
 
 ### `vendetta agent adopt`
@@ -480,7 +786,22 @@ vendetta agent adopt [OPTIONS] <AGENTS>...
 
 ```text
 Arguments:
-  <AGENTS>...  
+  <AGENTS>...
+```
+
+```text
+Options:
+      --socket <SOCKET>
+          Connect to a specific tmux socket
+      --client <CLIENT>
+          Originating tmux client (set by the popup binding)
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+```text
+Prints the `assign_agents` answer as JSON:
+{dismissed, members, notice_error, notified, released}
 ```
 
 ### `vendetta agent assign`
@@ -493,8 +814,23 @@ vendetta agent assign [OPTIONS] <MANAGER> <AGENTS>...
 
 ```text
 Arguments:
-  <MANAGER>    
-  <AGENTS>...  
+  <MANAGER>
+  <AGENTS>...
+```
+
+```text
+Options:
+      --socket <SOCKET>
+          Connect to a specific tmux socket
+      --client <CLIENT>
+          Originating tmux client (set by the popup binding)
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+```text
+Prints the `assign_agents` answer as JSON:
+{dismissed, members, notice_error, notified, released}
 ```
 
 ### `vendetta agent release`
@@ -507,12 +843,24 @@ vendetta agent release [OPTIONS] <AGENTS>...
 
 ```text
 Arguments:
-  <AGENTS>...  
+  <AGENTS>...
 ```
 
 ```text
 Options:
-      --manager <MANAGER>  The manager whose team they leave; an agent names only itself
+      --manager <MANAGER>
+          The manager whose team they leave; an agent names only itself
+      --socket <SOCKET>
+          Connect to a specific tmux socket
+      --client <CLIENT>
+          Originating tmux client (set by the popup binding)
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+```text
+Prints the `release_agents` answer as JSON:
+{dismissed, members, notice_error, notified, released}
 ```
 
 ### `vendetta agent managers`
@@ -525,8 +873,23 @@ vendetta agent managers [OPTIONS] <AGENT> [MANAGERS]...
 
 ```text
 Arguments:
-  <AGENT>        
-  [MANAGERS]...  
+  <AGENT>
+  [MANAGERS]...
+```
+
+```text
+Options:
+      --socket <SOCKET>
+          Connect to a specific tmux socket
+      --client <CLIENT>
+          Originating tmux client (set by the popup binding)
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+```text
+Prints the `set_managers` answer as JSON:
+{added, agent, managers, notice_error, notified, removed}
 ```
 
 ### `vendetta agent notify`
@@ -535,6 +898,49 @@ Flag this turn's reply as needing the owner. A manager's turn started by a team 
 
 ```text
 vendetta agent notify [OPTIONS]
+```
+
+```text
+Options:
+      --socket <SOCKET>
+          Connect to a specific tmux socket
+      --client <CLIENT>
+          Originating tmux client (set by the popup binding)
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+```text
+Prints the `notify_reply` answer as JSON:
+{conversation_key, flagged, reason, rejected}
+```
+
+### `vendetta agent ack`
+
+Settle members' reminders without prompting them: what they reported needs nothing more from you, such as a member rightly idle until the next task. Only your own team's members
+
+```text
+vendetta agent ack [OPTIONS] <AGENTS>...
+```
+
+```text
+Arguments:
+  <AGENTS>...
+```
+
+```text
+Options:
+      --socket <SOCKET>
+          Connect to a specific tmux socket
+      --client <CLIENT>
+          Originating tmux client (set by the popup binding)
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+```text
+Prints the `acknowledge_members` answer as JSON:
+{agents, reason, rejected}
 ```
 
 ### `vendetta agent mute`
@@ -547,7 +953,22 @@ vendetta agent mute [OPTIONS] <AGENTS>...
 
 ```text
 Arguments:
-  <AGENTS>...  
+  <AGENTS>...
+```
+
+```text
+Options:
+      --socket <SOCKET>
+          Connect to a specific tmux socket
+      --client <CLIENT>
+          Originating tmux client (set by the popup binding)
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+```text
+Prints the `mute_agents` answer as JSON:
+{agents, muted}
 ```
 
 ### `vendetta agent unmute`
@@ -560,7 +981,22 @@ vendetta agent unmute [OPTIONS] <AGENTS>...
 
 ```text
 Arguments:
-  <AGENTS>...  
+  <AGENTS>...
+```
+
+```text
+Options:
+      --socket <SOCKET>
+          Connect to a specific tmux socket
+      --client <CLIENT>
+          Originating tmux client (set by the popup binding)
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+```text
+Prints the `mute_agents` answer as JSON:
+{agents, muted}
 ```
 
 ### `vendetta agent keep`
@@ -573,7 +1009,22 @@ vendetta agent keep [OPTIONS] <AGENTS>...
 
 ```text
 Arguments:
-  <AGENTS>...  
+  <AGENTS>...
+```
+
+```text
+Options:
+      --socket <SOCKET>
+          Connect to a specific tmux socket
+      --client <CLIENT>
+          Originating tmux client (set by the popup binding)
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+```text
+Prints the `keep_agents` answer as JSON:
+{agents, kept}
 ```
 
 ### `vendetta agent unkeep`
@@ -586,7 +1037,22 @@ vendetta agent unkeep [OPTIONS] <AGENTS>...
 
 ```text
 Arguments:
-  <AGENTS>...  
+  <AGENTS>...
+```
+
+```text
+Options:
+      --socket <SOCKET>
+          Connect to a specific tmux socket
+      --client <CLIENT>
+          Originating tmux client (set by the popup binding)
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+```text
+Prints the `keep_agents` answer as JSON:
+{agents, kept}
 ```
 
 ### `vendetta agent ephemeral`
@@ -599,12 +1065,24 @@ vendetta agent ephemeral [OPTIONS] <AGENTS>...
 
 ```text
 Arguments:
-  <AGENTS>...  
+  <AGENTS>...
 ```
 
 ```text
 Options:
-      --off              Make them no longer ephemeral
+      --off
+          Make them no longer ephemeral
+      --socket <SOCKET>
+          Connect to a specific tmux socket
+      --client <CLIENT>
+          Originating tmux client (set by the popup binding)
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+```text
+Prints the `ephemeral_agents` answer as JSON:
+{agents, ephemeral}
 ```
 
 ### `vendetta agent auto-delete`
@@ -617,7 +1095,18 @@ vendetta agent auto-delete [OPTIONS] --dry-run
 
 ```text
 Options:
-      --dry-run          
+      --dry-run
+      --socket <SOCKET>
+          Connect to a specific tmux socket
+      --client <CLIENT>
+          Originating tmux client (set by the popup binding)
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+```text
+Prints the `auto_delete_plan` answer as JSON:
+{after, delete: [{conversation_key, deletes_ms, detail, ephemeral, project, provider, reason, stopped_ms, title}], enabled, ephemeral_after, error, stay: [{conversation_key, deletes_ms, detail, ephemeral, project, provider, reason, stopped_ms, title}]}
 ```
 
 ### `vendetta agent resume`
@@ -630,7 +1119,22 @@ vendetta agent resume [OPTIONS] <CONVERSATION>
 
 ```text
 Arguments:
-  <CONVERSATION>  
+  <CONVERSATION>
+```
+
+```text
+Options:
+      --socket <SOCKET>
+          Connect to a specific tmux socket
+      --client <CLIENT>
+          Originating tmux client (set by the popup binding)
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+```text
+Prints the `resume_agent` answer as JSON:
+{conversation_key, launch_token, next, pane, process_key, sandbox: {host_pane, name, pane, state, target}, server_key, target, tmux_session_id, window}
 ```
 
 ### `vendetta agent rename`
@@ -643,8 +1147,23 @@ vendetta agent rename [OPTIONS] <AGENT> <NAME>
 
 ```text
 Arguments:
-  <AGENT>  
-  <NAME>   
+  <AGENT>
+  <NAME>
+```
+
+```text
+Options:
+      --socket <SOCKET>
+          Connect to a specific tmux socket
+      --client <CLIENT>
+          Originating tmux client (set by the popup binding)
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+```text
+Prints the `rename_agent` answer as JSON:
+{conversation_key, name}
 ```
 
 ### `vendetta agent close`
@@ -657,12 +1176,24 @@ vendetta agent close [OPTIONS] <AGENT>
 
 ```text
 Arguments:
-  <AGENT>  
+  <AGENT>
 ```
 
 ```text
 Options:
-      --guard-state      Refuse an agent in approval, unknown state, or with a question open
+      --guard-state
+          Refuse an agent in approval, unknown state, or with a question open
+      --socket <SOCKET>
+          Connect to a specific tmux socket
+      --client <CLIENT>
+          Originating tmux client (set by the popup binding)
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+```text
+Prints the `close_agent` answer as JSON:
+{id, reason, rejected, stopping, terminated}
 ```
 
 ### `vendetta agent restart`
@@ -675,12 +1206,23 @@ vendetta agent restart [OPTIONS] <AGENT>
 
 ```text
 Arguments:
-  <AGENT>  
+  <AGENT>
 ```
 
 ```text
 Options:
-      --force            
+      --force
+      --socket <SOCKET>
+          Connect to a specific tmux socket
+      --client <CLIENT>
+          Originating tmux client (set by the popup binding)
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+```text
+Prints the `restart_agent` answer as JSON:
+{conversation_key, id, reason, rejected, resending, restarted, target}
 ```
 
 ### `vendetta agent delete`
@@ -693,7 +1235,22 @@ vendetta agent delete [OPTIONS] <AGENT>
 
 ```text
 Arguments:
-  <AGENT>  
+  <AGENT>
+```
+
+```text
+Options:
+      --socket <SOCKET>
+          Connect to a specific tmux socket
+      --client <CLIENT>
+          Originating tmux client (set by the popup binding)
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+```text
+Prints the `delete_agent` answer as JSON:
+{agent, deleted, reason, rejected, topics}
 ```
 
 ### `vendetta agent info`
@@ -706,7 +1263,22 @@ vendetta agent info [OPTIONS] <AGENT>
 
 ```text
 Arguments:
-  <AGENT>  
+  <AGENT>
+```
+
+```text
+Options:
+      --socket <SOCKET>
+          Connect to a specific tmux socket
+      --client <CLIENT>
+          Originating tmux client (set by the popup binding)
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+```text
+Prints the `agent_info` answer as JSON:
+{as_of_ms, context: {used, window}, conversation_key, credits: {balance, unlimited}, id, limits: [{as_of_ms, name, resets_at_ms, scope, used_percent, window_minutes}], model: {detail, effort, id, name, provider, provider_name}, plan, provider, session: {cache_read, cache_write, cost_usd, input, output, reasoning, responses}, supported}
 ```
 
 ### `vendetta agent options`
@@ -715,6 +1287,21 @@ What `create` takes: each provider's suggested models and efforts, and what a ma
 
 ```text
 vendetta agent options [OPTIONS]
+```
+
+```text
+Options:
+      --socket <SOCKET>
+          Connect to a specific tmux socket
+      --client <CLIENT>
+          Originating tmux client (set by the popup binding)
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+```text
+Prints the `launch_options` answer as JSON:
+{default_provider, ephemeral_after_ms, master_start, places, project_teams: {NAME: {NAME: {effort, model}}}, providers: [{models: [{id, name}], provider, team: {effort, model}}], terminal, window}
 ```
 
 ### `vendetta agent commands`
@@ -727,7 +1314,22 @@ vendetta agent commands [OPTIONS] <AGENT>
 
 ```text
 Arguments:
-  <AGENT>  
+  <AGENT>
+```
+
+```text
+Options:
+      --socket <SOCKET>
+          Connect to a specific tmux socket
+      --client <CLIENT>
+          Originating tmux client (set by the popup binding)
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+```text
+Prints the `agent_commands` answer as JSON:
+{commands: [{description, hint, name, source}], conversation_key, id, live, provider}
 ```
 
 ### `vendetta agent bind-profile`
@@ -740,14 +1342,28 @@ vendetta agent bind-profile [OPTIONS] --profile <PROFILE> --launch-token <LAUNCH
 
 ```text
 Arguments:
-  <AGENT>  
+  <AGENT>
 ```
 
 ```text
 Options:
-      --profile <PROFILE>            The session profile, as JSON
-      --launch-token <LAUNCH_TOKEN>  The launch_token `create` returned
-      --server-key <SERVER_KEY>      The server_key `create` returned
+      --profile <PROFILE>
+          The session profile, as JSON
+      --socket <SOCKET>
+          Connect to a specific tmux socket
+      --client <CLIENT>
+          Originating tmux client (set by the popup binding)
+      --launch-token <LAUNCH_TOKEN>
+          The launch_token `create` returned
+      --server-key <SERVER_KEY>
+          The server_key `create` returned
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+```text
+Prints the `bind_session_profile` answer as JSON:
+{bound, id}
 ```
 
 ## `vendetta service`

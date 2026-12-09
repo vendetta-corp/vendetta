@@ -1,5 +1,5 @@
 import { describe, expect, it, test } from "vitest";
-import { choiceOffered, choiceSummary, defaultProject, parseChoiceChange, idleWords, choiceArgs, defaultLabel, keepChoice, launchKey, launchNote, launchPlace, launchProjects, launchWhere, CHATS_PROJECT, resumeNote, modelProblem, parseHarnesses, parseLaunchOptions, parseTeamChoices, providerChoices, rankProjects, sameChoice, shortPath, modelName, suggests, teamArg, teamChoice, teamChoiceArgs, withHarnesses } from "./launch";
+import { choiceOffered, choiceSummary, defaultProject, parseChoiceChange, idleWords, choiceArgs, defaultLabel, keepChoice, launchKey, launchNote, launchPlace, launchProjects, launchWhere, CHATS_PROJECT, resumeNote, modelProblem, parseHarnesses, parseLaunchOptions, parseTeamChoices, projectTeam, providerChoices, rankProjects, sameChoice, sandboxProvider, shortPath, modelName, suggests, teamArg, teamChoice, teamChoiceArgs, withHarnesses } from "./launch";
 
 const harness = (id: string, efforts: string[], capabilities: string[] = []) => ({ id, name: id, capabilities: ["launch", ...capabilities], efforts, launchable: true, running: true });
 const harnesses = [
@@ -106,6 +106,19 @@ describe("launch options", () => {
 });
 
 describe("a manager's team model and effort", () => {
+  it("shows a project's workflows' team settings where they differ, else every project's", () => {
+    const parsed = parseLaunchOptions({
+      default_provider: "claude",
+      providers: [{ provider: "claude", models: [], team: { model: "sonnet" } }],
+      project_teams: { shop: { claude: { effort: "high" } }, bad: "x" },
+    });
+    const claude = parsed.providers[0];
+    expect(projectTeam(parsed, claude, "shop")).toEqual({ effort: "high" });
+    expect(projectTeam(parsed, claude, "web")).toEqual({ model: "sonnet" });
+    expect(projectTeam(parsed, claude, undefined)).toEqual({ model: "sonnet" });
+    expect(parsed.project_teams).toEqual({ shop: { claude: { effort: "high" } } });
+  });
+
   it("sends a new manager's team choice for its provider with only the parts set, or none", () => {
     expect(teamArg("claude", { model: " opus ", effort: "" })).toEqual({ claude: { model: "opus" } });
     expect(teamArg("codex", { model: "", effort: "high" })).toEqual({ codex: { effort: "high" } });
@@ -269,5 +282,19 @@ describe("a running agent's model and effort", () => {
     expect(choiceSummary(now!)).toBe("Now on sonnet, low effort");
     expect(choiceSummary({ model: "claude-opus-5-5", queued: false, saved: true }, { provider: "claude", models: [{ id: "claude-opus-5-5", name: "Opus 5.5" }], efforts: [], team: {} })).toBe("Now on Opus 5.5");
     expect(choiceSummary({ effort: "max", queued: true, saved: false })).toBe("Switches to max effort when this turn ends");
+  });
+});
+
+describe("a sandbox launch's harness", () => {
+  const harness = (id: string, sandboxes: boolean) => ({ id, name: id, capabilities: sandboxes ? ["launch", "sandboxes"] : ["launch"], efforts: [], launchable: true, running: true });
+  const listed = [harness("codex", false), harness("omp", true), harness("claude", true)];
+
+  it("takes the chosen one, else the default, else Claude whatever the order, else the first sandboxes run", () => {
+    expect(sandboxProvider(listed, "omp", "claude")).toBe("omp");
+    expect(sandboxProvider(listed, "codex", "omp")).toBe("omp");
+    expect(sandboxProvider(listed, "codex", "codex")).toBe("claude");
+    expect(sandboxProvider(listed, "", undefined)).toBe("claude");
+    expect(sandboxProvider([harness("omp", true)], "codex", "codex")).toBe("omp");
+    expect(sandboxProvider([harness("codex", false)], "codex", "codex")).toBeUndefined();
   });
 });

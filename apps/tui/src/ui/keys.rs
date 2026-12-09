@@ -94,9 +94,10 @@ fn handle(
                         .contains(Position::new(mouse.column, mouse.row)) =>
                 {
                     app.focus = Focus::History;
-                    app.select_position(
-                        app.history_offset + (mouse.row - app.history_area.y) as usize,
-                    );
+                    if let Some(row) = app.history_row_at((mouse.row - app.history_area.y) as usize)
+                    {
+                        app.select_position(row);
+                    }
                 }
                 MouseEventKind::Down(event::MouseButton::Left)
                     if app
@@ -1041,6 +1042,24 @@ impl App {
         }
     }
 
+    /// The line of the History panel the Muted line takes, when it is in view:
+    /// between the last unmuted row and the first muted one.
+    pub(super) fn history_muted_line(&self) -> Option<usize> {
+        self.history_muted_from
+            .filter(|from| *from > self.history_offset)
+            .map(|from| from - self.history_offset)
+            .filter(|line| *line < self.history_height)
+    }
+
+    /// The History row at a line of the panel; none on the Muted line.
+    pub(super) fn history_row_at(&self, line: usize) -> Option<usize> {
+        match self.history_muted_line() {
+            Some(muted) if line == muted => None,
+            Some(muted) if line > muted => Some(self.history_offset + line - 1),
+            _ => Some(self.history_offset + line),
+        }
+    }
+
     pub(super) fn keep_visible(&mut self) {
         let height = self.history_height.max(1);
         if self.history_selected < self.history_offset {
@@ -1049,9 +1068,20 @@ impl App {
         if self.history_selected >= self.history_offset + height {
             self.history_offset = self.history_selected.saturating_sub(height - 1);
         }
-        self.history_offset = self
-            .history_offset
-            .min(self.history_rows.len().saturating_sub(height));
+        // The Muted line takes a line, so the last row can need one more.
+        let last = self.history_rows.len().saturating_sub(height);
+        let extra = self.history_muted_from.is_some_and(|from| from > last);
+        self.history_offset = self.history_offset.min(last + usize::from(extra));
+        while self.history_selected > self.history_offset
+            && self.history_selected - self.history_offset
+                + usize::from(
+                    self.history_muted_line()
+                        .is_some_and(|line| self.history_selected >= self.history_offset + line),
+                )
+                >= height
+        {
+            self.history_offset += 1;
+        }
         if !self.projects_view() {
             self.offset = scrolled(self.offset, self.height, self.rows.len(), self.selected);
             return;
@@ -1578,7 +1608,8 @@ impl App {
         match self.team_choice_manager() {
             Ok(manager) => {
                 self.team_dialog = Some(
-                    crate::launch_ui::TeamDialog::new(manager.key, manager.name).load(terminals),
+                    crate::launch_ui::TeamDialog::new(manager.key, manager.name, manager.project)
+                        .load(terminals),
                 );
             }
             Err(error) => self.error = error,

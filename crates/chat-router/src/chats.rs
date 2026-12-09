@@ -73,6 +73,8 @@ pub(super) struct Flags {
     pub(crate) stale_build: Option<vendetta_protocol::StaleBuild>,
     /// It is the Master's.
     pub(crate) master: bool,
+    /// Its managers' conversations, oldest first.
+    pub(crate) managers: Vec<String>,
 }
 
 /// A chat flag the owner sets from a chat: `/mute` and `/unmute`, or
@@ -249,6 +251,7 @@ impl Router {
                     stopping_ms: agent.stopping_ms,
                     stale_build: agent.stale_build.clone(),
                     master: self.is_master(agent),
+                    managers: agent.managers.clone(),
                 },
             );
             let muted = standing(&self.chats.made, key, listed.muted, now, &mut settled_mutes);
@@ -278,6 +281,7 @@ impl Router {
                 stopping_ms: listed.stopping_ms,
                 stale_build: listed.stale_build,
                 master: listed.master,
+                managers: listed.managers,
             });
         }
         self.person_notes.set_shared(

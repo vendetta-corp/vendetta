@@ -95,7 +95,9 @@ pub fn opened() {
     let _ = std::thread::Builder::new()
         .name("plugin-index".into())
         .spawn(|| {
-            let read = super::index::load(&super::index::location()).map_err(|e| format!("{e:#}"));
+            let read = super::index::load(&super::index::location())
+                .map(|listing| listing.plugins)
+                .map_err(|e| format!("{e:#}"));
             *INDEX.lock().unwrap() = Some((Instant::now(), read));
             *LOADING.lock().unwrap() = false;
         });

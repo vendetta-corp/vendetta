@@ -48,9 +48,9 @@
     "transcripts"
    ],
    "efforts": [],
-   "id": "gemini",
+   "id": "agy",
    "launchable": false,
-   "name": "Gemini",
+   "name": "Antigravity",
    "running": true
   }
  ],
@@ -208,8 +208,8 @@
    "provider": "opencode"
   },
   {
-   "name": "Gemini",
-   "provider": "gemini"
+   "name": "Antigravity",
+   "provider": "agy"
   },
   {
    "name": "Agent",
@@ -578,7 +578,7 @@
     "codex",
     "omp",
     "opencode",
-    "gemini"
+    "agy"
    ],
    "target": "session"
   }

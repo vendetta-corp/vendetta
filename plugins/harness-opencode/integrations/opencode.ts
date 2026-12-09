@@ -57,11 +57,12 @@ function workflowReader(argv = ["vendetta", "workflow", "mine", "--json"], every
   let pending: Promise<string> | null = null;
   const fetch = () => new Promise<string>((resolve) => {
     execFile(argv[0], argv.slice(1), { timeout: 3000, maxBuffer: 1 << 20 }, (error, stdout) => {
-      read = Date.now();
       try {
         const answer = error ? undefined : JSON.parse(String(stdout));
         if (typeof answer?.text === "string") text = answer.text;
       } catch { /* the last text stands */ }
+      // None applying is read again next turn, as a new manager's is.
+      read = text ? Date.now() : -Infinity;
       resolve(text);
     });
   });

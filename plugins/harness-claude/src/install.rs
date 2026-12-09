@@ -63,7 +63,11 @@ const FILES: &[(&str, &str)] = &[
 
 /// The skills beside the Mod's that a project sandbox lists too, at this binary's version:
 /// on the host `install.sh` links them from the shared skills folder.
-const SANDBOX_SKILLS: [(&str, &str); 2] = [
+const SANDBOX_SKILLS: [(&str, &str); 3] = [
+    (
+        "vendetta-teams",
+        include_str!("../../../integrations/skills/vendetta-teams/SKILL.md"),
+    ),
     (
         "vendetta-pages",
         include_str!("../../../integrations/skills/vendetta-pages/SKILL.md"),

@@ -15,6 +15,8 @@ use vendetta_scheduler::Record;
 const ENDED_WINDOW_MS: i64 = 24 * 60 * 60 * 1000;
 const ENDED_LIMIT: usize = 10;
 const SCHEDULE_LIMIT: usize = 6;
+/// A ready member's detail once idle past `[teams] idle_after`.
+const IDLE_MEMBER: &str = "Idle member, nothing to do";
 
 /// The overview from `list_agents`, `list_history`, the schedule snapshot,
 /// and the hub's tasks, each as their callers return them. The Master's
@@ -187,10 +189,16 @@ pub(super) fn agent(entry: &Value) -> OverviewAgent {
         .as_str()
         .filter(|detail| native.is_empty() || !detail.starts_with(&native))
         .unwrap_or_default();
+    // A member long idle with nothing to do, which its manager may have forgotten.
+    let detail = match entry["idle_member_ms"].as_i64() {
+        Some(_) if detail.is_empty() => IDLE_MEMBER.to_owned(),
+        Some(_) => format!("{IDLE_MEMBER} · {detail}"),
+        None => detail.to_owned(),
+    };
     OverviewAgent {
         project: shown_project(entry).unwrap_or_default().to_owned(),
         state: state.into(),
-        detail: detail.to_owned(),
+        detail,
         pane: text(entry, "pane"),
         ..shared(entry)
     }

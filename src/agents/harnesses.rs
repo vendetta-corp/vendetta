@@ -25,8 +25,6 @@ pub(super) struct Harness {
     /// Models offered when creating an agent, when configured; else what the
     /// provider's own picker offers. Any other may be typed.
     models: Option<Vec<String>>,
-    /// What agents a manager creates run with, unless its create names one.
-    team: Choice,
     /// Start without approval prompts: a sandbox's agents, unless its
     /// config names the arguments or environment itself.
     unattended: bool,
@@ -34,21 +32,32 @@ pub(super) struct Harness {
 
 pub(crate) use vendetta_protocol::rpc::launch::Choice;
 
-#[derive(Default, Deserialize)]
+#[derive(Default, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
-struct Overrides {
+pub(crate) struct Overrides {
+    /// The argv that starts the harness, in place of its own.
     command: Option<Vec<String>>,
+    /// Launch arguments, after the harness's own (docs/agents.md, "Launch arguments").
     args: Option<Vec<String>>,
+    /// Environment for the launched process only.
     env: Option<BTreeMap<String, String>>,
+    /// Models the pickers offer; any other may be typed.
     models: Option<Vec<String>>,
-    team: Option<Choice>,
+    /// Gone: team defaults are a workflow's `[team]`; refused, naming that.
+    #[schemars(skip)]
+    team: Option<toml::Value>,
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Default, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
-struct Configuration {
+pub(crate) struct Configuration {
+    /// The harness preselected for new agents; the first that launches without.
     default: Option<String>,
+    /// Prompt an agent whose turn ended on its usage limit to continue a minute after
+    /// the limit resets, once, if it still waits there.
     resume_after_limit: bool,
+    /// Restart an agent idle for 10 minutes on an older build of its harness on the
+    /// one installed now, resuming its conversation.
     restart_stale_when_idle: bool,
     /// `[harnesses.PROVIDER]`, one per launchable provider.
     #[serde(flatten)]
@@ -170,8 +179,11 @@ impl<'de> Deserialize<'de> for Settings {
                 }
                 harness.models = Some(models);
             }
-            if let Some(team) = overrides.team {
-                harness.team = team;
+            if overrides.team.is_some() {
+                return Err(D::Error::custom(format!(
+                    "harnesses.{provider}.team moved: set it as [workflows.default.team] \
+                     {provider} = {{ model = \"…\", effort = \"…\" }}"
+                )));
             }
             settings.harnesses.insert(provider, harness);
         }
@@ -198,12 +210,6 @@ pub(crate) fn validate(settings: &Settings, plugins: &[String]) -> Result<()> {
                 "unknown harness {provider}: harnesses take default and one of {}",
                 launchable_ids()
             ),
-        }
-    }
-    for (provider, harness) in &settings.harnesses {
-        if registry::get(provider.as_str()).is_some() {
-            check(provider, &harness.team)
-                .map_err(|error| anyhow::anyhow!("harnesses.{provider}.team: {error}"))?;
         }
     }
     Ok(())
@@ -262,7 +268,6 @@ impl Settings {
             args: Vec::new(),
             environment: Vec::new(),
             models: None,
-            team: Choice::default(),
             unattended: self.sandbox,
         }
     }
@@ -568,6 +573,17 @@ pub(crate) fn name_arguments(provider: &str, name: &str) -> Result<Vec<String>> 
         .arguments)
 }
 
+/// The arguments that give `provider`'s new process the owner's workflows `text`.
+pub(crate) fn instructions_arguments(provider: &str, text: &str) -> Result<Vec<String>> {
+    Ok(harness_link::held(provider)?
+        .get()
+        .launch(&LaunchRequest {
+            instructions: Some(text.into()),
+            ..LaunchRequest::default()
+        })?
+        .arguments)
+}
+
 /// `choice` as a harness takes it.
 pub(crate) fn wire(choice: &Choice) -> vendetta_harness::wire::Choice {
     vendetta_harness::wire::Choice {
@@ -578,31 +594,25 @@ pub(crate) fn wire(choice: &Choice) -> vendetta_harness::wire::Choice {
 
 /// What an agent its manager creates in `project` runs with, each part on
 /// its own: what the create names, else the manager's team's for the
-/// provider, else the workflows' that apply there, else
-/// `[harnesses.PROVIDER] team`'s.
+/// provider, else the workflows' that apply there (every project's alone
+/// with no project).
 pub(crate) fn team_choice(
     provider: &str,
     chosen: Choice,
     manager: Option<&Choice>,
     project: Option<&str>,
 ) -> Choice {
-    let team = settings()
-        .harness(provider)
-        .map(|harness| harness.team.clone())
-        .unwrap_or_default();
     let manager = manager.cloned().unwrap_or_default();
-    let (model, effort) = project
-        .map(|project| {
-            let settings = crate::workflows::resolve::team_settings(project);
-            (
-                settings.models.get(provider).map(|o| o.value.clone()),
-                settings.efforts.get(provider).map(|o| o.value.clone()),
-            )
-        })
-        .unwrap_or_default();
+    let settings = crate::workflows::resolve::team_settings(project.unwrap_or_default());
     Choice {
-        model: chosen.model.or(manager.model).or(model).or(team.model),
-        effort: chosen.effort.or(manager.effort).or(effort).or(team.effort),
+        model: chosen
+            .model
+            .or(manager.model)
+            .or_else(|| settings.models.get(provider).map(|o| o.value.clone())),
+        effort: chosen
+            .effort
+            .or(manager.effort)
+            .or_else(|| settings.efforts.get(provider).map(|o| o.value.clone())),
     }
 }
 
@@ -630,6 +640,13 @@ fn launchable_ids() -> String {
 pub(crate) fn options() -> Result<vendetta_protocol::rpc::agents::LaunchChoices> {
     use vendetta_protocol::rpc::agents::{LaunchChoices, LaunchProvider, TeamChoice};
     let settings = settings();
+    let choice =
+        |settings: &vendetta_protocol::rpc::workflows::Settings, provider: &str| TeamChoice {
+            model: settings.models.get(provider).map(|o| o.value.clone()),
+            effort: settings.efforts.get(provider).map(|o| o.value.clone()),
+        };
+    // What every project's workflows set; `project_teams` where one's differ.
+    let team = crate::workflows::resolve::team_settings("");
     let providers: Vec<_> = registry::launchable()
         .filter_map(|registered| {
             let provider = registered.plugin.id();
@@ -640,14 +657,26 @@ pub(crate) fn options() -> Result<vendetta_protocol::rpc::agents::LaunchChoices>
             Some(LaunchProvider {
                 provider: provider.to_string(),
                 models: harness.offered(provider),
-                team: TeamChoice {
-                    model: harness.team.model.clone(),
-                    effort: harness.team.effort.clone(),
-                },
+                team: choice(&team, provider),
             })
         })
         .collect();
+    let project_teams = crate::workflows::resolve::scoped_projects()
+        .into_iter()
+        .filter_map(|project| {
+            let there = crate::workflows::resolve::team_settings(&project);
+            let differ: BTreeMap<String, TeamChoice> = providers
+                .iter()
+                .filter_map(|listed| {
+                    let choice = choice(&there, &listed.provider);
+                    (choice != listed.team).then(|| (listed.provider.clone(), choice))
+                })
+                .collect();
+            (!differ.is_empty()).then_some((project, differ))
+        })
+        .collect();
     Ok(LaunchChoices {
+        project_teams,
         default_provider: settings.default_provider()?.as_str().to_owned(),
         ephemeral_after_ms: crate::agents::auto_delete::ephemeral_after_ms(),
         providers,
@@ -724,31 +753,23 @@ mod tests {
     }
 
     #[test]
-    fn team_choices_and_models_are_configured_per_provider() {
-        let settings: Settings = toml::from_str(
-            "[fixture]\nmodels = [\"anthropic/opus\"]\n\
-             team = { model = \"anthropic/claude-opus-5-5\", effort = \"low\" }",
-        )
-        .unwrap();
+    fn models_are_configured_per_provider_and_team_defaults_are_workflows() {
+        let settings: Settings =
+            toml::from_str("[fixture]\nmodels = [\"anthropic/opus\"]").unwrap();
         assert_eq!(
             settings.harness("fixture").unwrap().models.as_deref(),
             Some(&["anthropic/opus".to_owned()][..])
         );
-        assert_eq!(
-            settings.harness("fixture").unwrap().team.effort.as_deref(),
-            Some("low")
-        );
-        assert_eq!(
-            settings.harness("fixture").unwrap().team.model.as_deref(),
-            Some("anthropic/claude-opus-5-5")
-        );
         assert_eq!(Settings::default().harness("fixture").unwrap().models, None);
-        for bad in [
-            "[fixture]\nmodels = [\"-x\"]",
-            "[fixture]\nteam = { size = 3 }",
-        ] {
-            assert!(toml::from_str::<Settings>(bad).is_err(), "{bad}");
-        }
+        assert!(toml::from_str::<Settings>("[fixture]\nmodels = [\"-x\"]").is_err());
+        let moved = toml::from_str::<Settings>("[fixture]\nteam = { effort = \"low\" }")
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(
+            moved.contains("[workflows.default.team] fixture"),
+            "{moved}"
+        );
     }
 
     #[test]
@@ -820,7 +841,7 @@ mod tests {
 
     #[test]
     fn unsupported_provider_fails_instead_of_getting_an_empty_policy() {
-        assert!(Settings::default().policy("gemini").is_err());
+        assert!(Settings::default().policy("agy").is_err());
     }
 
     #[test]

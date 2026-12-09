@@ -20,7 +20,7 @@ final class KeepTests: XCTestCase {
     func entry(_ fields: [String: JSON] = [:]) -> WireHistoryEntry {
         var entry: [String: JSON] = [
             "id": "h1", "title": "coach", "provider": "claude", "project": "peak-coach", "state": "exited",
-            "updated_ms": 0, "topic": "t1", "conversation_key": "k1", "kept": false, "ephemeral": false,
+            "updated_ms": 0, "topic": "t1", "conversation_key": "k1", "kept": false, "muted": false, "ephemeral": false,
         ]
         for (key, value) in fields { entry[key] = value }
         return try! JSON.object(entry).decode(WireHistoryEntry.self)

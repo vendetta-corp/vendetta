@@ -38,6 +38,12 @@ These are the owner's rules.
   answers, and asks first as its `ask` or `confirm_off` says. An ask whose first choice
   is destructive opens with nothing selected, so Enter alone does nothing, and closes when
   its node changes.
+- An ask's `multiline` field shows its first six lines and counts the rest. Enter on it
+  opens `$VISUAL` or `$EDITOR` (else `vi`) on its text, as Alt+Shift+E does a message
+  (`chat/editor.rs`: a 0600 file in the runtime folder, removed once read): an editor
+  suits text of many lines better than a box in a modal. Tab and the arrows move on, Ctrl+U
+  clears it; text over 16,384 characters, or an editor that fails, leaves it as it was.
+  An ask with a field kind the chooser does not know offers no choice.
 
 ## Validation
 

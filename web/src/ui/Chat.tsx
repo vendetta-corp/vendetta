@@ -1,5 +1,5 @@
 // One conversation: its messages, the bars beneath them, and the composer.
-import { ArrowDown, ArrowUpRight, ArrowLeftRight, AudioLines, Bell, BellOff, Bookmark, BookmarkOff, Flame, Infinity as Lasting, ChevronDown, UnfoldVertical, Gauge, Hand, ImageIcon, Images, MessageSquareText, MoreHorizontal, PanelRightClose, PanelRightOpen, Pencil, Play, RefreshCw, RotateCw, Search, Server, Share, Share2, Square, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, Users, X } from "lucide-react";
+import { ArrowDown, ArrowUpRight, ArrowLeftRight, AudioLines, Bell, BellOff, Bookmark, BookmarkOff, Flame, Infinity as Lasting, ChevronDown, UnfoldVertical, Gauge, Hand, ImageIcon, Images, MessageSquareText, MoreHorizontal, PanelRightClose, PanelRightOpen, Pencil, Play, RefreshCw, RotateCw, Search, Server, Share, Share2, Square, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, UserPlus, Users, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as chat from "../kit/chatState";
 import { displayName, unread } from "../kit/chatState";
@@ -25,6 +25,7 @@ import { PageViewer } from "./Pages";
 import { PinnedStrip } from "./Pins";
 import { SubagentStrip } from "./Subagents";
 import { chatTarget, deleteConfirmation, renameConfirmation, restartAgent, restartItem, restartable, stopConfirmation, stopItem, useStopControl, useUpdateLabel } from "./chatActions";
+import { NewChat } from "./NewChat";
 import { TeamChoicesDialog } from "./TeamChoices";
 import { UsageDialog } from "./Usage";
 import { StartCard, StartStatus, useStartView } from "./Start";
@@ -238,6 +239,8 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
   const [picture, setPicture] = useState(false);
   const [usage, setUsage] = useState(false);
   const [teamChoices, setTeamChoices] = useState(false);
+  /** A new agent in this manager's team, its screen open. */
+  const [addingToTeam, setAddingToTeam] = useState(false);
   const [finding, setFinding] = useState<string | null>(null);
   const [match, setMatch] = useState(0);
   const [confirm, setConfirm] = useState<Confirmation>();
@@ -549,6 +552,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
           ...(shared ? [] : [{ label: "Change picture…", icon: <ImageIcon size={15} />, onSelect: () => setPicture(true) }]),
           // What the agents a manager starts run on.
           ...(info?.manager && !info.master && !shared ? [{ label: "Team model & effort…", icon: <SlidersHorizontal size={15} />, onSelect: () => setTeamChoices(true) }] : []),
+          ...(info?.manager && !info.master && !shared && !simple ? [{ label: "New agent in team…", icon: <UserPlus size={15} />, onSelect: () => setAddingToTeam(true) }] : []),
           {
             label: info?.muted ? "Unmute" : "Mute",
             icon: info?.muted ? <Bell size={15} /> : <BellOff size={15} />,
@@ -949,6 +953,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
       {picture && topic && <ChatPictureDialog topic={topic} onClose={closePicture} />}
       {usage && topic && <UsageDialog topic={topic} onClose={closeUsage} />}
       {teamChoices && topic && <TeamChoicesDialog topic={topic} onClose={closeTeamChoices} />}
+      {addingToTeam && topic && <NewChat project={project} inTeam={topic} onClose={() => setAddingToTeam(false)} />}
       {pinned && <PageViewer page={{ id: pinned.blob, fileName: `${pinned.page}.html` }} topic={topic} title={pinned.title} onClose={() => setPinned(undefined)} />}
       {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
       {sharing && topic && project && <ShareProject project={project} onClose={() => setSharing(false)} />}

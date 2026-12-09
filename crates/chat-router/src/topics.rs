@@ -621,7 +621,7 @@ impl Router {
             let destination = self
                 .transport
                 .unrecorded()
-                .create(&self.state.topics[index].name, group.as_deref())
+                .create_for(&self.state.topics[index].name, group.as_deref(), agent)
                 .map_err(|_| {
                     anyhow::anyhow!("Topic creation outcome is uncertain; it will not be replayed")
                 })?;

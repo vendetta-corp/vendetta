@@ -24,7 +24,7 @@ Pick **Search in chat** from the chat's menu. In the web client in Advanced ther
 
 ## Search across chats
 
-Use the search field above the chat list. In the web client with a keyboard, the field, <kbd>/</kbd>, and :kbd[Ctrl+K] open one search over the chat list; what you type carries over. With nothing typed, it lists the chats and projects you opened last first. On History, in the Projects layout, while selecting agents, and on a phone, the field filters the list in place.
+Use the search field above the chat list. It opens one search over the chats: in the web client with a keyboard, the field, <kbd>/</kbd>, and :kbd[Ctrl+K]; in the iPhone app, the field, and :kbd[Cmd+K] on a hardware keyboard. What you type carries over. With nothing typed, it lists the chats and projects you opened last first. On History, in the Projects layout, and while selecting agents, the field filters the list in place, as it does on a phone in the web client.
 
 | Scope | Finds |
 | --- | --- |
@@ -34,8 +34,9 @@ Use the search field above the chat list. In the web client with a keyboard, the
 
 - Message search needs two characters and runs when you pause typing.
 - Exited conversations that match by title or project show under **Exited**.
+- Muted agents rank after the rest, in chats, messages, and exited conversations alike.
 - A result opens its chat. It opens at the chat's end, so use search in the chat to reach the message.
-- In the web client, <kbd>↑</kbd> and <kbd>↓</kbd> choose, <kbd>Enter</kbd> opens, and <kbd>Esc</kbd> closes. An exited conversation asks before it resumes.
+- With a keyboard, <kbd>↑</kbd> and <kbd>↓</kbd> choose, <kbd>Enter</kbd> opens, and <kbd>Esc</kbd> closes. An exited conversation asks before it resumes.
 
 Search runs on the device, over the messages that device holds. Nothing is sent to the host to search, and a device that has loaded less of a chat finds less.
 
@@ -100,10 +101,10 @@ With **Show shortcut hints** on in Settings → Shortcuts, each screen and row s
 | :kbd[Ctrl+Enter] | Add to the queue |
 | <kbd>Esc</kbd> | Leave the message box |
 | :kbd[Ctrl+B], <kbd>I</kbd>, <kbd>E</kbd> | Bold, italic, code |
-| :kbd[Ctrl+K] | Link the selected text. With nothing selected, it jumps to a chat. |
+| :kbd[Ctrl+K] | Link the selected text. With nothing selected, it opens the search. |
 | :kbd[Ctrl+Shift+X] | Strikethrough |
 
-These are fixed. In the full-screen editor <kbd>Enter</kbd> is a new line and :kbd[Ctrl+Enter] sends.
+These are fixed. The iPhone app's message box takes :kbd[Cmd+B], <kbd>I</kbd>, <kbd>E</kbd>, :kbd[Cmd+K], and :kbd[Cmd+Shift+X] the same way on a hardware keyboard. In the full-screen editor <kbd>Enter</kbd> is a new line and :kbd[Ctrl+Enter] sends.
 
 ### On the overview
 

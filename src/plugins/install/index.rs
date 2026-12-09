@@ -1,6 +1,6 @@
 //! The public plugin index: `plugins.json` on vendetta.sh, kept in
-//! `website/site/public/plugins.json`, listing published plugins with their
-//! source and tags. `VENDETTA_PLUGIN_INDEX` names another, an https URL or a
+//! `website/site/public/plugins.json`, listing published plugins and
+//! workflows with their source and tags. `VENDETTA_PLUGIN_INDEX` names another, an https URL or a
 //! file, as tests do.
 
 use anyhow::{Context, Result, ensure};
@@ -26,6 +26,15 @@ pub struct Entry {
 #[derive(Deserialize)]
 struct Index {
     plugins: Vec<Entry>,
+    #[serde(default)]
+    workflows: Vec<Entry>,
+}
+
+/// What the index lists, each entry well formed.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Listing {
+    pub plugins: Vec<Entry>,
+    pub workflows: Vec<Entry>,
 }
 
 /// The index this install reads.
@@ -37,33 +46,33 @@ pub fn location() -> String {
 }
 
 /// The index's entries, checked, each well formed or left out.
-pub fn parse(bytes: &[u8]) -> Result<Vec<Entry>> {
+pub fn parse(bytes: &[u8]) -> Result<Listing> {
     let index: Index = serde_json::from_slice(bytes).context("The plugin index")?;
     ensure!(
-        index.plugins.len() <= MAX_ENTRIES,
+        index.plugins.len() + index.workflows.len() <= MAX_ENTRIES,
         "The plugin index lists over {MAX_ENTRIES}"
     );
     let line = |text: &str, max: usize| {
         !text.trim().is_empty() && text.len() <= max && !text.chars().any(char::is_control)
     };
-    Ok(index
-        .plugins
-        .into_iter()
-        .filter(|entry| {
-            vendetta_plugins::valid_name(&entry.name)
-                && line(&entry.description, 300)
-                && super::source::Source::parse(&entry.source, None).is_ok()
-                && entry.tags.len() <= 16
-                && entry
-                    .tags
-                    .iter()
-                    .all(|tag| vendetta_plugins::valid_name(tag))
-        })
-        .collect())
+    let valid = |entry: &Entry| {
+        vendetta_plugins::valid_name(&entry.name)
+            && line(&entry.description, 300)
+            && super::source::Source::parse(&entry.source, None).is_ok()
+            && entry.tags.len() <= 16
+            && entry
+                .tags
+                .iter()
+                .all(|tag| vendetta_plugins::valid_name(tag))
+    };
+    Ok(Listing {
+        plugins: index.plugins.into_iter().filter(valid).collect(),
+        workflows: index.workflows.into_iter().filter(valid).collect(),
+    })
 }
 
 /// Reads the index at `location`: an https URL, or a file.
-pub fn load(location: &str) -> Result<Vec<Entry>> {
+pub fn load(location: &str) -> Result<Listing> {
     let bytes = if location.starts_with("https://") {
         let output = std::process::Command::new("curl")
             .args([
@@ -134,8 +143,14 @@ mod tests {
             {"name": "notes", "description": "Your notes", "source": "me/notes", "tags": ["notes"]},
             {"name": "Bad", "description": "x", "source": "me/bad"},
             {"name": "pager", "description": "Pages you", "source": "git.example.com/me/pager", "tags": ["alerts"]}
+        ], "workflows": [
+            {"name": "careful", "description": "Reviewed changes", "source": "me/workflows/careful"},
+            {"name": "Bad", "description": "x", "source": "me/bad"}
         ]}"#;
-        let entries = parse(index).unwrap();
+        let listing = parse(index).unwrap();
+        assert_eq!(listing.workflows.len(), 1);
+        assert_eq!(listing.workflows[0].source, "me/workflows/careful");
+        let entries = listing.plugins;
         assert_eq!(
             entries.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(),
             ["notes", "pager"]
@@ -153,10 +168,16 @@ mod tests {
         );
         let text = std::fs::read(path).unwrap();
         let raw: serde_json::Value = serde_json::from_slice(&text).unwrap();
+        let listing = parse(&text).unwrap();
         assert_eq!(
-            parse(&text).unwrap().len(),
+            listing.plugins.len(),
             raw["plugins"].as_array().unwrap().len(),
-            "every entry is well formed"
+            "every plugin is well formed"
+        );
+        assert_eq!(
+            listing.workflows.len(),
+            raw["workflows"].as_array().map_or(0, Vec::len),
+            "every workflow is well formed"
         );
     }
 }

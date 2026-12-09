@@ -52,7 +52,7 @@ export const historyEntries = (): J[] => {
   ];
   return [...live, ...ended.filter((e) => !live.some((l) => l.conversation_key === e.conversation_key))]
     .filter((e) => !deletedHistory.has(e.conversation_key))
-    .map((e) => ({ ...e, kept: kept.has(e.conversation_key), ephemeral: ephemeral.has(e.conversation_key), ...deletesAt(e.conversation_key, e.state, e.project, e.topic ? stoppedMs[e.topic] : e.updated_ms), ...sandboxOf(e.topic) }));
+    .map((e) => ({ ...e, muted: e.muted === true || topics[e.topic]?.muted === true, kept: kept.has(e.conversation_key), ephemeral: ephemeral.has(e.conversation_key), ...deletesAt(e.conversation_key, e.state, e.project, e.topic ? stoppedMs[e.topic] : e.updated_ms), ...sandboxOf(e.topic) }));
 };
 
 /** What `agent_info` reads from each fixture agent's own records, as of `at`. */
@@ -667,6 +667,9 @@ export function handleAgents(ws: any, frame: J) {
       if (!team) return fail("A chosen chat has no agent conversation");
       const refused = teamRefusal(undefined, team);
       if (refused) return fail(refused);
+      // As the server: `in_team` names a manager's chat, whose team it joins, muted, from its start.
+      const lead = args.in_team === undefined ? undefined : topics[args.in_team];
+      if (args.in_team !== undefined && (!lead || lead.master)) return fail("A chosen chat has no agent conversation");
       // A record by its id, on its default place or the one named; Chats is its own record.
       const record = args.project_id === undefined ? undefined : recordById(args.project_id);
       if (args.project_id !== undefined && !record) return fail("project_unknown: no project has that id");
@@ -689,7 +692,8 @@ export function handleAgents(ws: any, frame: J) {
       if (args.ephemeral === true) ephemeral.add(keyOf(topicId));
       // As the server: the chat is made and Create replies with it at once; the agent starts after, its start on the chat.
       const title = managing ? `New ${args.provider ? `${args.provider} ` : ""}manager` : `New ${args.provider ?? "agent"}`;
-      topics[topicId] = { id: topicId, title, state: "starting", group: g.id, master: false, read: "0", created_ms: Date.now(), ...(managing ? { manager: true } : {}) };
+      topics[topicId] = { id: topicId, title, state: "starting", group: g.id, master: false, read: "0", created_ms: Date.now(), ...(managing ? { manager: true } : {}), ...(lead ? { managers: [lead.id], muted: true } : {}) };
+      if (lead && !lead.manager) join(lead, []);
       if (sharedGroup) sharing.adopt(topicId, sharedGroup.id);
       if (managing && args.team) teamChoices[topicId] = structuredClone(args.team);
       if (managing) join(topics[topicId], team.filter((m) => topics[m.id]));

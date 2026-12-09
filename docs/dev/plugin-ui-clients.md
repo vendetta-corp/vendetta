@@ -47,7 +47,7 @@ after three such pictures a session the card keeps its icon. A grid or section w
 is a title with a chevron, opened on this device (a document keeps such a section one block). A
 `page_preview` alone is the app on a rounded frame; a `media` stack (`UiMediaStack`) puts it
 260 points wide beside the rest from 600 points of room, else centred above it. An `ask` with
-`fields` is a sheet (`UiAskSheet`) of text fields and switches (`kind: "toggle"`, sent as
+`fields` is a sheet (`UiAskSheet`) of text fields, `TextEditor`s (`kind: "multiline"`), and switches (`kind: "toggle"`, sent as
 `"true"`/`"false"`), its choices, and Cancel; without fields it is a confirmation dialog, and
 a row action's `ask` is asked before it runs. `{copy}` sets `UIPasteboard` and toasts
 "Copied"; `new_agent.draft` fills New agent's first message; `forward` opens `ForwardSheet`, the
@@ -88,7 +88,7 @@ in the tree, history, and project counts (`Shown` in `apps/tui/src/ui.rs`). A pa
 beneath it (a row with an `icon` leads with its title, others with their first part),
 a `collapsed` section as its title that Enter or Space opens, and an `ask`'s `fields` as
 text inputs in its dialog, a `toggle` field as a switch Space flips (the keys that move
-between fields pass over it), sent as `context.fields` (a switch's `"true"` or `"false"`); it skips `page_preview`, a row's
+between fields pass over it), a `multiline` one as its first six lines that Enter opens in the owner's editor, sent as `context.fields` (a switch's `"true"` or `"false"`); it skips `page_preview`, a row's
 `media`, and icons, and a `media` stack is its other children in a column. `page_view`
 opens the page's web link (the worker's `app_address`, else its file in the pages folder)
 with the system's opener when there is a display, the line saying so or giving the link;

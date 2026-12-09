@@ -2009,10 +2009,34 @@ struct UiAskSheet: View {
                             }
                             .tint(Color.app)
                             .accessibilityIdentifier("ui-ask-field-\(field.id)")
+                        } else if field.multiline {
+                            // Text over lines: Return adds one; it scrolls within its box, so the choices stay below.
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(field.label).font(Quiet.Fonts.meta).foregroundStyle(Quiet.muted)
+                                TextEditor(text: Binding(get: { typed[field.id] ?? field.text }, set: { typed[field.id] = UiAsk.cut($0, to: field.max) }))
+                                    .font(Quiet.Fonts.rowSecondary)
+                                    .foregroundStyle(Quiet.ink)
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                                    .scrollContentBackground(.hidden)
+                                    .focused($focused, equals: field.id)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .frame(minHeight: 140, maxHeight: 260)
+                                    .background(Quiet.paper2, in: RoundedRectangle(cornerRadius: Quiet.Metrics.insetRadius, style: .continuous))
+                                    .overlay(alignment: .topLeading) {
+                                        if (typed[field.id] ?? field.text).isEmpty, let placeholder = field.placeholder {
+                                            Text(placeholder).font(Quiet.Fonts.rowSecondary).foregroundStyle(Quiet.muted)
+                                                .padding(.horizontal, 13).padding(.vertical, 12).allowsHitTesting(false)
+                                        }
+                                    }
+                                    .accessibilityLabel(field.label)
+                                    .accessibilityIdentifier("ui-ask-field-\(field.id)")
+                            }
                         } else {
                             VStack(alignment: .leading, spacing: 6) {
                                 Text(field.label).font(Quiet.Fonts.meta).foregroundStyle(Quiet.muted)
-                                TextField(field.placeholder ?? "", text: Binding(get: { typed[field.id] ?? "" }, set: { typed[field.id] = $0 }))
+                                TextField(field.placeholder ?? "", text: Binding(get: { typed[field.id] ?? field.text }, set: { typed[field.id] = $0 }))
                                     .textInputAutocapitalization(.never)
                                     .autocorrectionDisabled()
                                     .focused($focused, equals: field.id)

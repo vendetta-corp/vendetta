@@ -332,6 +332,45 @@ final class AppModel {
     /// What the owner is looking at, in the active layout.
     var current: Route? { wide ? selection : path.last }
 
+    /// The search over the chats is open: from the list's search field, or Cmd+K.
+    var searchOpen = false
+    /// What it opens with, once: the text typed in the list's search field.
+    @ObservationIgnored var searchQuery = ""
+
+    func openSearch(_ query: String = "") {
+        searchQuery = query
+        searchOpen = true
+    }
+
+    /// When this device last showed each chat and project, by its search visit key.
+    private(set) var visits: [String: Int64] = AppModel.readVisits()
+    static let visitsKey = "searchVisits"
+
+    /// The visit key of the screen shown now: a chat's or a project's.
+    var currentVisit: String? { Self.visit(current) }
+
+    static func visit(_ route: Route?) -> String? {
+        switch route {
+        case .topic(let id?): Switcher.chatVisit(id)
+        case .project(let name): Switcher.projectVisit(name)
+        default: nil
+        }
+    }
+
+    /// Notes the screen shown now as visited, for the search's order.
+    func noteVisit(_ route: Route?, at: Date = .now) {
+        guard let key = Self.visit(route) else { return }
+        visits = Switcher.withVisit(visits, key, at: Int64(at.timeIntervalSince1970 * 1000))
+        if let data = try? JSONEncoder().encode(visits) {
+            UserDefaults.standard.set(String(decoding: data, as: UTF8.self), forKey: Self.visitsKey)
+        }
+    }
+
+    static func readVisits() -> [String: Int64] {
+        guard let text = UserDefaults.standard.string(forKey: visitsKey) else { return [:] }
+        return (try? JSONDecoder().decode([String: Int64].self, from: Data(text.utf8))) ?? [:]
+    }
+
     /// A chat is on screen, which shows voice mode within its own layout.
     var showingChat: Bool {
         if case .topic = current { return true }

@@ -10,6 +10,8 @@ export interface SwitcherEntry {
   /** When it was last active, in milliseconds; a project's newest chat's. */
   activity: number;
   exited?: boolean;
+  /** Muted by the owner or its manager: it ranks after the unmuted. */
+  muted?: boolean;
   isProject?: boolean;
   /** When this device last showed it, in milliseconds; none if never. */
   visited?: number;
@@ -19,7 +21,7 @@ export interface SwitcherEntry {
 
 /** The entries' indexes as the dialog lists them for `query`, at most `limit`. */
 export function rankSwitcher(entries: readonly SwitcherEntry[], query: string, limit: number): number[] {
-  const flags = Uint8Array.from(entries, (e) => (e.exited ? 1 : 0) | (e.isProject ? 2 : 0) | (e.current ? 4 : 0));
+  const flags = Uint8Array.from(entries, (e) => (e.exited ? 1 : 0) | (e.isProject ? 2 : 0) | (e.current ? 4 : 0) | (e.muted ? 8 : 0));
   return [
     ...kit.switcherRank(
       entries.map((e) => e.title),

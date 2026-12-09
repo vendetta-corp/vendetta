@@ -352,6 +352,7 @@ fn every_call_answers_over_the_socket_as_in_process() {
         }),
         unattended: true,
         name: Some("Fix it".into()),
+        instructions: Some("Review first.\n".into()),
     };
     let target = ResumeTarget {
         session_id: "s1".into(),

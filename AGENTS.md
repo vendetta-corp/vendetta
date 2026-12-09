@@ -12,7 +12,7 @@ messaging is explicitly configured.
 - `src/`: the `vendetta` binary: worker, scheduler, and CLI, a module per area. Each file starts with a `//!` line saying what it holds.
 - `apps/tui`: the chooser, binary `vendetta-tui`, run as `vendetta tui`: a client of the worker's and terminals' sockets, as the apps are.
 - `crates/`: `protocol` (wire types, client; `docs/protocol.md` is its contract, updated with any method or event change), `harness` (what the worker calls on a harness, the socket a harness plugin serves it on, and `Plugin`, the SDK each harness implements), `terminal`, `tmux`, `schedule` (schedules and their timing), `ui-common`, `hyprland-ui`, `dictation`, `transcription`, `voice`, `media`, `credentials`, `forge` (issues and PRs across forges), `secrets`, `secret-exec` (what `secret exec` and `save --from` run, output redacted), `http` (the strict client for writes), `chat-router`, `link` (a link's channels and pipes).
-- `plugins/`: one binary each, supervised by the worker: `app`, `telegram`, `discord`, `terminal-{tmux,kitty}`, `hud`, `hud-kitty`, `dictation`, `dictation-hyprland`, `dictation-macos` (Swift), `shortcuts`, `speech`, `{claude,git}-proxy`, `tools`, `tailscale`, `github`, `ntfy`, `personal-hub`, `webhooks`, `dashboard`, `apps`, `proton-pass`, `forges`, `harness-{gemini,opencode,codex,omp,claude}` (`-claude` also the Mod's helper). `docs/plugins.md` says how to write one.
+- `plugins/`: one binary each, supervised by the worker: `app`, `telegram`, `discord`, `terminal-{tmux,kitty}`, `hud`, `hud-kitty`, `dictation`, `dictation-hyprland`, `dictation-macos` (Swift), `shortcuts`, `speech`, `{claude,git}-proxy`, `tools`, `tailscale`, `github`, `ntfy`, `personal-hub`, `webhooks`, `dashboard`, `apps`, `proton-pass`, `forges`, `harness-{agy,opencode,codex,omp,claude}` (`-claude` also the Mod's helper). `docs/plugins.md` says how to write one.
 - `integrations/`: the `vendetta` skills (`skills/`), the Master's launchers and prompts, and units. What runs inside a harness is in its plugin's `integrations/`: the Claude Mod, omp's extension, OpenCode's plugin.
 - `web/` and `ios/`: the apps, clients of the app plugin's transport. `website/`: vendetta.sh and docs.vendetta.sh.
 - `docs/`: user docs; `docs/dev/`: area rules for `src/`. `tests/`: integration tests, and `map.toml`, which checks each change needs.
@@ -37,11 +37,11 @@ Each area's file holds its rules, file notes, and tests: read it before editing 
 | `plugins/git-proxy`, `src/git_proxy.rs`, `crates/git-proxy` | `plugins/git-proxy/AGENTS.md` |
 | `plugins/tailscale`, `src/plugins/tailnet.rs` | `plugins/tailscale/AGENTS.md` |
 | `plugins/proton-pass` | `plugins/proton-pass/AGENTS.md` |
-| `plugins/{harness-{gemini,opencode,codex,omp},scopes}` | that plugin's `AGENTS.md` |
+| `plugins/{harness-{agy,opencode,codex,omp},scopes}` | that plugin's `AGENTS.md` |
 | the chooser: `apps/tui`, `src/chooser/` | `docs/dev/chooser.md`, `docs/dev/chooser-start.md` |
 | the chooser's secret requests and Settings tab: `apps/tui/src/secrets_ui.rs`, `apps/tui/src/plugin_page/controls.rs` | `docs/dev/chooser.md` and `docs/dev/chooser-secrets.md` |
 | agents: `src/agents/`, `src/control/methods*`, `src/projects/`, schedules (`crates/scheduler`, `src/scheduling*`), webhooks | `docs/dev/agents.md` |
-| teams, mutes, the manager relay: `src/agents/{teams,mutes,relay}.rs`, `integrations/manager-prompt.md` | `docs/dev/teams.md` and `docs/dev/agents.md` |
+| teams, mutes, the manager relay: `src/agents/{teams,mutes,relay}.rs`, `workflows/default/` | `docs/dev/teams.md` and `docs/dev/agents.md` |
 | people, sharing, sandboxes, providers: `src/people/`, `plugins/github` | `docs/dev/people.md` |
 | worker: `src/worker/`, `src/control/server*`, `crates/secrets`, `crates/plugins`, `src/plugins*` (supervision, commands, services), `crates/protocol`, `crates/ui-common`, alerts, ntfy, Personal Hub | `docs/dev/worker.md` |
 | plugin UI: slots, plugin pages, `plugins/dashboard`, `crates/plugins/src/ui.rs`, the apps' renderers | `docs/dev/plugin-ui.md`; the iOS and chooser renderers also `docs/dev/plugin-ui-clients.md`; `plugins/dashboard` also `docs/dev/plugin-ui-dashboard.md`; providers, `src/people/connections.rs`, the Claude proxy's picker also `docs/dev/plugin-ui-providers.md`; settings pages also `docs/dev/plugin-ui-settings.md`, and `crates/secrets/src/page.rs` `docs/dev/plugin-ui-secrets.md` |
@@ -114,7 +114,7 @@ credentials out of the repo. Never repurpose `HOME` or `CODEX_HOME` in tests.
 ## Changes and commits
 
 Keep changes focused; keep unrelated user edits. Update `docs/`, the `website/` pages, the README where
-it says the same thing, and the example config when public behavior or defaults change. Update the `vendetta`,
-`vendetta-pages`, and `vendetta-alerts` skills when what agents send the owner, or how, changes. No compatibility shims or migrations unless requested.
+it says the same thing, and the example config when public behavior or defaults change. Update the
+`vendetta*` skills (`integrations/skills/`) when what agents send the owner, or how, changes. No compatibility shims or migrations unless requested.
 `git worktree remove` a merged branch's worktree.
 New rules go in the area's file, never here; a new area gets its own file and a row.

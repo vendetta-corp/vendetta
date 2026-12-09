@@ -157,6 +157,43 @@ test("lists history and resumes an exited conversation", async ({ page }) => {
   await expect(page.locator(".message").last()).toContainText("three training sessions");
 });
 
+test("History lists muted agents below the rest, and search ranks them after the unmuted", async ({ page }) => {
+  await open(page);
+  await page.getByRole("radio", { name: "History" }).click();
+  const list = page.locator(".sidebar__list .list");
+  await expect(list.locator(".list__label", { hasText: "Muted" })).toBeVisible();
+  // Each row after the Muted label is muted, every one before it not: the labels and rows in order.
+  const sections = async () =>
+    list.locator(":scope > .list__label, :scope > .row--history").evaluateAll((els) =>
+      els.map((el) => (el.classList.contains("list__label") ? `# ${el.textContent}` : (el.querySelector(".row__title")?.textContent ?? ""))),
+    );
+  await expect.poll(async () => (await sections()).includes("Endpoint examples")).toBe(true);
+  const shown = await sections();
+  const at = shown.indexOf("# Muted");
+  expect(shown.slice(at + 1)).toEqual(expect.arrayContaining(["Resumed audit", "Changelog sweep", "API reference lead", "Endpoint examples", "Invoice API", "Ledger tests"]));
+  expect(shown.slice(0, at)).toEqual(expect.arrayContaining(["Web client parity", "Docs lead", "Personal coach"]));
+  expect(shown.slice(0, at)).not.toContain("Changelog sweep");
+  // The Live and Exited labels stay above it, in today's order.
+  expect(shown.indexOf("# Live")).toBeLessThan(shown.indexOf("# Exited"));
+  expect(shown.indexOf("# Exited")).toBeLessThan(at);
+  // A filter keeps the split.
+  await page.getByRole("searchbox", { name: "Search history" }).fill("lead");
+  await expect.poll(async () => (await sections()).filter((t) => !t.startsWith("# ")).every((t) => / lead$/i.test(t))).toBe(true);
+  const filtered = await sections();
+  expect(filtered.indexOf("API reference lead")).toBeGreaterThan(filtered.indexOf("# Muted"));
+  expect(filtered.indexOf("Docs lead")).toBeLessThan(filtered.indexOf("# Muted"));
+  // The search popup: a muted name after the unmuted ones holding the same text.
+  await page.getByRole("radio", { name: "Chats" }).click();
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type("lead");
+  const titles = page.getByRole("dialog", { name: "Search" }).getByRole("option").locator(".switcher__title");
+  await expect(titles.first()).toBeVisible();
+  const ranked = await titles.allTextContents();
+  const leads = ranked.filter((t) => / lead$/i.test(t));
+  expect(leads.at(-1)).toBe("API reference lead");
+  expect(leads).toEqual(expect.arrayContaining(["Docs lead", "Billing lead"]));
+});
+
 test("starts a new agent in a project without agents, its chat open and its row there at once", async ({ page }) => {
   await open(page);
   await page.locator(".sidebar__head").getByRole("button", { name: "New agent" }).click();

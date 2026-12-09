@@ -1,7 +1,8 @@
 # Configuration
 
 All settings live in `~/.config/vendetta/config.toml`. A missing key takes its default, and
-an unknown key is an error. [config.example.toml](../config.example.toml) shows every key
+an unknown key is an error. [Configuration keys](configuration-keys.md) lists every key with its
+default, generated from the code. [config.example.toml](../config.example.toml) shows every key
 with a comment. `--config PATH`, before any subcommand, reads another file;
 `XDG_CONFIG_HOME` and `XDG_STATE_HOME` move the config and state folders.
 
@@ -34,6 +35,8 @@ vendetta config reload   # apply it now and print what changed
 | `[schedules] keep_finished` | Completed one-time schedules kept, 0 to 1000 | `20` | [Schedules](scheduling.md) |
 | `[auto_delete]` | Delete stopped conversations after a while: `enabled`, `after`, `projects`, `skip_projects`, `ephemeral_after` | off, `"72h"`, ephemeral `"30m"` | [Auto-delete](agents.md#auto-delete) |
 | `[teams] remind_after` | Remind a manager, once, of a member's finished turn, question, or error it has not acted on: `"15m"`, `"1h"`, `"30s"`; `"off"` or `"0"` never | `"15m"` | [Managers](master.md#managers) |
+| `[teams] hold_background` | Hold a member's turn that ended with background work still running until its next event replaces it, or this long, before its managers hear of it; `"off"` tells them at once | `"30m"` | [Managers](master.md#what-reaches-you) |
+| `[teams] idle_after` | List members idle with nothing to do this long to their managers, once per idle stretch, and mark them on the Overview; `"off"` never | `"2h"` | [Managers](master.md#what-reaches-you) |
 | `[harnesses]` | How this host launches each harness | | [below](#harnesses) |
 | `[launch]` | `terminal`: where launches with no place to follow go (`tmux` or `kitty`). `window`: the argv that opens a terminal window for agents outside tmux and Kitty, `{cwd}` replaced | `"tmux"`, none | [Terminals](terminals.md) |
 | `[plugins.NAME]` | Turn a plugin on and set it | | [Plugins](plugins.md) |
@@ -62,7 +65,7 @@ hosts may run the same harness through different programs.
 | `[harnesses.ID] command` | The program, then leading arguments | the ID on `PATH` |
 | `[harnesses.ID] args`, `env` | Launch arguments and environment | none |
 | `[harnesses.ID] models` | Models the pickers offer | the harness's own list |
-| `[harnesses.ID] team` | `{model, effort}` for agents a manager starts | none |
+| `[workflows.default.team] ID` | `{model, effort}` for agents a manager starts ([Workflows](workflows.md)) | none |
 
 ```toml
 [harnesses]
@@ -70,7 +73,9 @@ default = "claude"
 
 [harnesses.claude]
 command = ["claude"]
-team = { model = "opus", effort = "medium" }
+
+[workflows.default.team]
+claude = { model = "opus", effort = "medium" }   # what a manager's agents run on
 ```
 
 What `args` and `env` do to approvals: [Launch arguments](agents.md#launch-arguments).

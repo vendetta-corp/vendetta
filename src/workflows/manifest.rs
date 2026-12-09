@@ -9,8 +9,8 @@ use std::path::Path;
 use vendetta_protocol::rpc::workflows::{Manager, NamedRole, Param, Part, Role, Team};
 
 pub const FILE: &str = "vendetta-workflow.toml";
-/// The format this build reads.
-pub const FORMAT: u32 = 1;
+/// The newest format this build reads. 2 adds `[agents]` and `[schedules]`.
+pub const FORMAT: u32 = 2;
 /// The most one file may hold, the manifest included.
 pub const MAX_FILE: u64 = 16 * 1024;
 /// The most a workflow's files hold together.
@@ -40,6 +40,13 @@ pub struct Manifest {
     /// Values its text reads as `{{NAME}}`; the owner may set each.
     #[serde(default)]
     pub params: BTreeMap<String, Param>,
+    /// Agents it starts in each trusted project it applies in, as a project
+    /// file's `[agents]`, each also taking `role`: format 2.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub agents: crate::projects::file::Tables,
+    /// Schedules it keeps there, as a project file's: format 2.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub schedules: crate::projects::file::Tables,
 }
 
 /// The most named roles and params a workflow has.
@@ -147,7 +154,7 @@ impl Manifest {
     pub fn check(&self) -> Result<()> {
         ensure!(
             self.vendetta_workflow >= 1,
-            "vendetta_workflow: the format, 1"
+            "vendetta_workflow: the format, 1 or 2"
         );
         ensure!(
             self.vendetta_workflow <= FORMAT,
@@ -193,7 +200,57 @@ impl Manifest {
             check_team(&role.team).map_err(|error| anyhow::anyhow!("roles.{name}: {error:#}"))?;
         }
         check_params("params", &self.params)?;
+        if !self.agents.is_empty() || !self.schedules.is_empty() {
+            ensure!(
+                self.vendetta_workflow >= 2,
+                "[agents] and [schedules] need vendetta_workflow = 2"
+            );
+            let roles: Vec<&str> = self.roles.keys().map(String::as_str).collect();
+            crate::projects::file::check_declared(&self.agents, &self.schedules, &roles)?;
+        }
         Ok(())
+    }
+
+    /// One line for each agent and schedule it declares, for a review.
+    pub fn declared(&self) -> Vec<String> {
+        let text = |table: &toml::Table, key: &str| {
+            table
+                .get(key)
+                .and_then(toml::Value::as_str)
+                .map(str::to_owned)
+        };
+        let mut lines = Vec::new();
+        for (id, agent) in &self.agents {
+            let mut line = format!("agent {id}");
+            if let Some(role) = text(agent, "role") {
+                line.push_str(&format!(", role {role}"));
+            }
+            if let Some(provider) = text(agent, "provider") {
+                line.push_str(&format!(", on {provider}"));
+            }
+            if agent
+                .get("manager")
+                .is_some_and(|m| m.as_bool() == Some(true))
+            {
+                line.push_str(", a manager");
+            } else if let Some(of) = text(agent, "manager") {
+                line.push_str(&format!(", in {of}'s team"));
+            }
+            lines.push(line);
+        }
+        for (id, schedule) in &self.schedules {
+            let when = match (text(schedule, "cron"), text(schedule, "at")) {
+                (Some(cron), _) => format!("cron {cron}"),
+                (None, Some(at)) => format!("at {at}"),
+                (None, None) => "when triggered".to_owned(),
+            };
+            let mut line = format!("schedule {id}, {when}");
+            if let Some(agent) = text(schedule, "agent") {
+                line.push_str(&format!(", to agent {agent}"));
+            }
+            lines.push(line);
+        }
+        lines
     }
 
     /// Every file it names, by path, each once.
@@ -521,6 +578,48 @@ mod tests {
             &[("manager.md", "m"), ("reviewer.md", "r")],
         );
         assert!(load(dir.path()).is_err());
+    }
+
+    #[test]
+    fn format_2_declares_agents_and_schedules_that_format_1_refuses() {
+        let manifest = "vendetta_workflow = 2\nname = \"run\"\n\
+            [roles.reviewer]\nbase = \"member\"\n\
+            [agents.general]\nprovider = \"fixture\"\nmanager = true\n\
+            [agents.critic]\nrole = \"reviewer\"\nmanager = \"general\"\n\
+            [schedules.review]\nagent = \"general\"\nprompt = \"Review it.\"\n\
+            [schedules.nightly]\ncron = \"0 3 * * *\"\nprompt = \"Tidy up.\"\n";
+        let workflow = load(folder(manifest, &[]).path()).unwrap();
+        assert_eq!(workflow.manifest.agents.len(), 2);
+        assert_eq!(
+            workflow.manifest.declared(),
+            [
+                "agent critic, role reviewer, in general's team",
+                "agent general, on fixture, a manager",
+                "schedule nightly, cron 0 3 * * *",
+                "schedule review, when triggered, to agent general",
+            ]
+        );
+        for (manifest, why) in [
+            (
+                manifest.replace("vendetta_workflow = 2", "vendetta_workflow = 1"),
+                "need vendetta_workflow = 2",
+            ),
+            (
+                manifest.replace("vendetta_workflow = 2", "vendetta_workflow = 3"),
+                "update Vendetta",
+            ),
+            (
+                manifest.replace("role = \"reviewer\"", "role = \"judge\""),
+                "not one of the workflow's [roles]",
+            ),
+            (
+                manifest.replace("agent = \"general\"", "agent = \"nobody\""),
+                "not one of the workflow's agents",
+            ),
+        ] {
+            let error = format!("{:#}", load(folder(&manifest, &[]).path()).unwrap_err());
+            assert!(error.contains(why), "{why}: {error}");
+        }
     }
 
     #[test]

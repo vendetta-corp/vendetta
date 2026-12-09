@@ -330,10 +330,10 @@ final class PlannerTests: XCTestCase {
     func testHistoryAndProjectsKeepTheServersOrder() {
         let entries = HistoryEntry.list([
             "entries": [
-                ["id": "h3", "title": "Codex", "provider": "codex", "project": "mux", "state": "running", "updated_ms": 1000, "conversation_key": "", "kept": false, "ephemeral": false],
+                ["id": "h3", "title": "Codex", "provider": "codex", "project": "mux", "state": "running", "updated_ms": 1000, "conversation_key": "", "kept": false, "muted": false, "ephemeral": false],
                 [
                     "id": "h1", "title": "Personal coach", "provider": "claude", "project": "coach", "state": "exited", "updated_ms": 3000,
-                    "topic": "t9", "conversation_key": "vendetta:conversation:v1/6:claude/3:abc", "kept": false, "ephemeral": false,
+                    "topic": "t9", "conversation_key": "vendetta:conversation:v1/6:claude/3:abc", "kept": false, "muted": false, "ephemeral": false,
                 ],
             ]
         ])
@@ -350,9 +350,9 @@ final class PlannerTests: XCTestCase {
         let entries = HistoryEntry.list([
             "entries": [
                 ["id": "h1", "title": "Coach", "provider": "claude", "project": "coach", "state": "exited", "updated_ms": 1,
-                 "conversation_key": "k", "kept": false, "ephemeral": false],
+                 "conversation_key": "k", "kept": false, "muted": false, "ephemeral": false],
                 ["id": "h2", "title": "Docs", "provider": "claude", "project": "coach", "state": "exited", "updated_ms": 1,
-                 "topic": "t-docs", "conversation_key": "", "kept": false, "ephemeral": false],
+                 "topic": "t-docs", "conversation_key": "", "kept": false, "muted": false, "ephemeral": false],
             ]
         ])
         let coach = AgentDeletion(entry: entries[0])

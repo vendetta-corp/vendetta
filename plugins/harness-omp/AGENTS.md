@@ -4,7 +4,7 @@ Rules for `plugins/harness-omp`.
 
 ## Files
 
-- `src/lib.rs`: omp as a harness: its declaration (launched, transcripts, native questions, images, and reports, session profiles, live model changes, `/new` and `/queue`, its services excluded from its agents, its pane title rule), its logo (`logo/`), resume by session file, launch and profile flags, live model commands, and `install`, which writes the extension and its interactive helper into `~/.omp/agent/extensions`. `src/main.rs` is `run`.
+- `src/lib.rs`: omp as a harness: its declaration (launched, transcripts, native questions, images, and reports, session profiles, live model changes, `/new` and `/queue`, its services excluded from its agents, its pane title rule), its logo (`logo/`), resume by session file, launch and profile flags, live model commands, and `install`, which writes the extension and its interactive helper into `~/.omp/agent/extensions`. `src/main.rs` is `run`, and `talk`, `src/talk.rs`: a voice call's model process, one omp in RPC mode (`--mode rpc`, no session, tools, extensions, skills or rules) per call; a new turn aborts the answer and starts once omp reports its `prompt_result` (`tests/omp_talk.py`).
 - `src/blocker.rs`: what covers omp's editor (a selector or view), read off its screen as its text.
 - `src/records.rs`, `src/usage.rs`, `src/commands.rs`: its transcript records (finals, blobs and images, rewrites it recovers from with `recover_offset`; what a record says of turns, tool calls, and progress is `crates/omp-records`, which the worker's fixture harness reads too), its usage, and its slash commands.
 - `integrations/omp.ts`: the extension omp loads. It imports the interactive helper `install` writes beside it, `./.vendetta/interactive.ts`: the harness SDK's `install::interactive_helper`, shared with OpenCode; its `processIdentity` reads the boot and process starts from `/proc`, or where there is none (macOS) from `vendetta process-identity`, the worker's own reading. The bun tests resolve that import to the SDK's copy (`tests/interactive-helper.ts`); live tests load the extension laid out as installed (`tests/fixtures/omp_extension.py`).
@@ -56,7 +56,31 @@ These rules are the owner's: change them only when asked, and add new ones here,
   in token mode too; a sandbox with its own login (`VENDETTA_CLAUDE_PROXY=own`) gives none.
   The image build runs omp through the stand-in socket (`proxy_check.rs` `check_omp`).
 - Native questions need omp 18.1.14+, and permission dialogs a release with
-  `tool_approval_requested`. Only the owner makes approval decisions.
+  `tool_approval_requested`. Only the owner makes approval decisions. The owner answers
+  the root session's permission dialog from an app (`answer_agent_approval`): the extension
+  wraps its UI's `approve`, offers a prompt only while it is the root's one open approval
+  and its `Allow tool:` line and reason are that approval's, with the call's input from
+  `tool_call`, and closes omp's dialog as the answer (`once` or `deny`). Any other stays
+  the terminal's.
+- omp's plan review (plan mode's next step) is a native question, `plan`: its title and
+  plan (first 48 KiB), an option per choice it offers but Refine, whose feedback is the
+  owner's own words; answered through `resolvePlanReview`, and gone once omp closes it.
+  Prompts wait while it is open.
+- A refused login (401, expired or revoked token, `/login`; never a usage limit) at a turn's
+  end is `auth_failed` while omp sits idle, until its next turn starts.
+- A deploy that rewrites the extension: `inspect` reports `replaced` (its file's digest
+  differs from the one loaded, and the editor is empty), and the worker
+  (`src/agents/restarts.rs`) restarts the agent once idle a minute with no question open,
+  once per process (`tests/omp_reload.py`). omp cannot restart itself: the worker refuses
+  input from inside an agent's own terminal, and extensions get no restart call.
+- A model or effort change goes natively (`choice`: `ctx.models.resolve`, `setModel`,
+  `setThinkingLevel`), even mid-turn and outside tmux; refused while a question or approval is open.
+- A name given at launch is `--vendetta-name=NAME`, one token, which the extension registers
+  and gives the new root session with `setSessionName` once, unless it has a name.
+- The model picker offers what the last root session started could run (`ctx.models.list()`,
+  written to `omp-models.json` in the state directory, 512 at most); the plugin reads it.
+- omp starts with `--plugin-dir` on the worker's shared tools plugin when it exists
+  (`src/worker/proxies.rs` `launch_arguments`): the shared skills and MCP servers, taken at start.
 
 ## Validation
 

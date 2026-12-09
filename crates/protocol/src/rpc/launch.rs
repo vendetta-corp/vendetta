@@ -109,12 +109,17 @@ pub struct CreateAgent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// The provider's model; its default when absent, or for an agent a
-    /// manager creates, `[harnesses.PROVIDER] team`'s.
+    /// manager creates, its workflows' team setting.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     /// The provider's effort, as `model`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
+    /// The manager whose team the new agent joins, muted, from its start: no
+    /// listing shows it without that manager. Default: the calling agent,
+    /// which becomes a manager if it was not one; none for the owner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub managed_by: Option<String>,
     /// Start a manager, briefed with its team and `task` once it takes input.
     #[serde(default, skip_serializing_if = "off")]
     pub manager: bool,
@@ -127,6 +132,11 @@ pub struct CreateAgent {
     /// What the new manager's agents run with, by provider.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub team: BTreeMap<String, Choice>,
+    /// A named role a workflow applying in its project declares
+    /// (`[roles.NAME]`): the agent reads its text after its base role's, and
+    /// starts on its harness, model, and effort unless the create names them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
     /// A first prompt for a new agent (not a manager, whose is `task`): sent
     /// once it takes input, through `send_message`'s guards, never replayed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -236,12 +246,14 @@ pub struct Managed {
     /// once it takes input while its process runs.
     #[serde(default, skip_serializing_if = "off")]
     pub brief_held: bool,
-    /// Started on another worker for a manager here: whether it joined the
-    /// manager's team.
+    /// Started for a manager: whether it joined the manager's team.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub team: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub team_error: Option<String>,
+    /// Why its named role was not saved, when it was not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role_error: Option<String>,
     /// Started in a project sandbox: `target` and `pane` are the host's
     /// attach pane, and this the sandbox's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]

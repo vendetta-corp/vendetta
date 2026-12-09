@@ -491,6 +491,11 @@ pub(crate) fn republish() -> Result<bool> {
         contributions.push(contribution);
         pages.push(page);
     }
+    // Workflows: installed, waiting for the owner, what applies, the index's.
+    if let Some((contribution, page)) = crate::workflows::page::published() {
+        contributions.push(contribution);
+        pages.push(page);
+    }
     // The MCP gateway's pages, while the tools plugin has reported.
     let tools = crate::tools::page::contributions();
     let on_demand = if tools.is_empty() {

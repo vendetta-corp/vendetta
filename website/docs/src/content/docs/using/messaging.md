@@ -1,7 +1,7 @@
 ---
 title: "Telegram and Discord"
 description: "Messaging gives each conversation its own Telegram topic or Discord channel."
-lastUpdated: 2026-12-06
+lastUpdated: 2026-12-09
 lead: false
 ---
 
@@ -139,8 +139,8 @@ Other slash commands go to the provider literally. Claude's built-ins that open 
   A message the agent accepted but will never read, as when Claude drops it after
   Escape in its terminal, turns 👎 with a "Not delivered" notice (Discord gives
   the notice alone); send it again to retry. Nothing is resent for you.
-- **Replies** from omp, Codex, and Claude come from their transcripts, formatted.
-  OpenCode and Gemini send labelled terminal snapshots instead.
+- **Replies** from omp, Codex, Claude, and Antigravity come from their transcripts,
+  formatted. OpenCode sends labelled terminal snapshots instead.
 - **While it works**, one message is edited as the agent goes; the apps label it
   Activity. It holds commentary and quoted reasoning:
 
@@ -160,7 +160,7 @@ Other slash commands go to the provider literally. Claude's built-ins that open 
   it is the newest message. These messages notify no one
   ([Progress](https://docs.vendetta.sh/using/progress/)).
 
-- **Questions** from omp, Claude, and OpenCode appear as buttons, with multi-select,
+- **Questions** from omp, Claude, OpenCode, and Antigravity appear as buttons, with multi-select,
   custom answers, and cancel. For a custom answer, reply to the question, or
   choose **Other / custom**: the app puts your message box in reply to the card,
   Telegram opens a reply, and Discord posts a prompt to reply to. A message sent
@@ -168,7 +168,9 @@ Other slash commands go to the provider literally. Claude's built-ins that open 
   and Discord, and goes once the question is answered or cancelled. A receipt confirms
   what was accepted. Answering locally removes the buttons.
 - **Approvals** are never offered in Telegram or Discord: answer a permission dialog in
-  the terminal, or a Claude Code one in the [apps](/using/apps/#questions-and-approvals).
+  the terminal, or a Claude Code or omp one in the [apps](/using/apps/#questions-and-approvals).
+  Antigravity's permission prompt, read off its tmux pane, comes to every chat as a
+  card with its own options, as below.
 - **Claude's own prompts** in its terminal, such as its offer to switch models after a
   flagged message, its usage-credit consent, or an MCP server's request, come to every
   chat as a question card when Claude runs in a tmux pane: pick an
@@ -176,7 +178,7 @@ Other slash commands go to the provider literally. Claude's built-ins that open 
   for. A form's checkbox is ticked when you press Accept. Vendetta types your answer into Claude's terminal and checks the dialog closed;
   if it stayed open, the chat says so and you answer it there. Messages you send
   meanwhile wait.
-- **Something open in Claude's or Codex's terminal** when your message arrives: a view
+- **Something open in Claude's, Codex's, or Antigravity's terminal** when your message arrives: a view
   that only shows in Claude (`/mcp`, settings, `/memory`, `/hooks`, `/help`) is closed
   with Esc and your message sent, with one line saying so. A picker or dialog with
   numbered options becomes a card with those options and Cancel (Esc). Anything else
@@ -301,4 +303,4 @@ retry.
 
 `worker.log` records each message's handling as `messaging_delivery` lines with IDs
 and fixed categories, never content; a `rejected` line's `reason` says why, such as
-`question_open` or `worker_not_running`. Bot chats are not end-to-end encrypted.
+`question_open` or `worker_not_running`. [Delivery log](/running/delivery-log/) lists every code. Bot chats are not end-to-end encrypted.

@@ -13,7 +13,7 @@
 use crate::control::methods::Control;
 use crate::coordinator::link::Link;
 use crate::people::remote::{SECTIONS, extend, restore_id, sort_overview, text};
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use std::{
     os::unix::net::UnixStream,
@@ -756,8 +756,9 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
     };
     // The owner's, or a manager's for its team: the agent joins it, muted,
     // as one the manager starts on its own worker does.
-    let manager = control.team_creator();
-    if manager.is_none() {
+    let caller = control.creator();
+    let manager = control.create_manager(args)?;
+    if control.team_creator().is_none() {
         // Else the owner's, or the worker's own (a project file's declared agent).
         control.require_owner_or_worker("create_agent")?;
     }
@@ -783,23 +784,27 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
         forwarded["effort"] = json!(choice.effort);
     }
     forwarded["place"] = json!(rest);
-    let mut result = ask(
+    // That worker puts it in the team as it starts it, so no listing there
+    // shows it without its manager: the coordinator holds the one copy.
+    if let Some(manager) = &manager {
+        let me = crate::worker::coordinator::worker_id()
+            .context("This worker has no id with the coordinator yet")?;
+        forwarded["managed_by"] = json!(crate::worker::shared::up(&me, manager));
+    }
+    let result = ask(
         link,
         "fleet_create",
         json!({"worker": worker, "params": forwarded}),
         CALL_TIME,
     )?;
-    if let (Some(manager), Some(key)) = (manager, result["process_key"].as_str()) {
+    if let (Some(manager), Some(key)) = (&manager, result["process_key"].as_str())
+        && result["team"] == true
+    {
+        // This worker's copy has it before the caller hears of it.
         let key = [key.to_owned()];
-        let joined = crate::agents::teams::update(|teams| teams.assign(&manager, &key));
-        let muted = joined.is_ok()
-            && crate::agents::mutes::update(|mutes| crate::agents::mutes::set(mutes, &key, true))
-                .is_ok();
-        result["team"] = json!(joined.is_ok());
-        result["muted"] = json!(muted);
-        if let Err(error) = joined {
-            result["team_error"] = json!(format!("{error:#}"));
-        }
+        let _ = crate::agents::teams::update(|teams| teams.assign(manager, &key));
+        let _ = crate::agents::mutes::update(|mutes| crate::agents::mutes::set(mutes, &key, true));
+        control.tell_new_member(manager, &key[0], caller.as_deref());
     }
     Ok(Some(result))
 }

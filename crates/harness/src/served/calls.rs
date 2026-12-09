@@ -37,6 +37,13 @@ pub(super) fn launch(kit: &Kit, launch: &LaunchRequest) -> Result<Arguments> {
         );
         arguments.extend(kit.name_arguments(name));
     }
+    if let Some(text) = &launch.instructions {
+        ensure!(
+            kit.capabilities.launch_instructions,
+            "{kit} takes no instructions at launch"
+        );
+        arguments.extend(kit.instructions_arguments(text));
+    }
     let choice = &launch.choice;
     arguments.extend(
         choice
@@ -354,7 +361,7 @@ mod tests {
 
     impl Plugin for Observed {
         fn id(&self) -> &'static str {
-            "gemini"
+            "agy"
         }
         fn declaration(&self) -> Declaration {
             serde_json::from_value(json!({
@@ -408,8 +415,18 @@ mod tests {
                     profile: Some(profile),
                     unattended: true,
                     name: Some("Gym refund".into()),
+                    instructions: None,
                 })
                 .unwrap();
+            // One that takes no workflows at launch refuses them.
+            assert!(
+                harness
+                    .launch(&LaunchRequest {
+                        instructions: Some("Review first.".into()),
+                        ..LaunchRequest::default()
+                    })
+                    .is_err()
+            );
             assert_eq!(
                 launched.arguments,
                 [
@@ -511,7 +528,7 @@ mod tests {
                 effort: None,
             };
             assert!(error(harness.live_commands(&choice)).contains("cannot change"));
-            let profile: Profile = serde_json::from_value(json!({"provider": "gemini"})).unwrap();
+            let profile: Profile = serde_json::from_value(json!({"provider": "agy"})).unwrap();
             assert!(error(harness.check_profile(&profile)).contains("no session profiles"));
             assert!(harness.models(&[]).unwrap().is_empty());
         });
