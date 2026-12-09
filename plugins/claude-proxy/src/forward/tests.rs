@@ -303,6 +303,38 @@ fn the_policy_is_fetched_once_and_then_answered_at_once() {
     // The upstream is gone: the kept answer is served.
     let mut again = connection(directory.path(), HEAD_IDLE, HEAD_DEADLINE);
     again.upstream = Upstream::parse(&format!("http://127.0.0.1:{port}")).unwrap();
-    again.policy = policy;
+    again.policy = policy.clone();
     assert_eq!(ask(again), kept);
+    // The login has lapsed: the kept answer is still served, so Claude
+    // loads its policy and its Mod is heard.
+    let lapsed = connection(directory.path(), HEAD_IDLE, HEAD_DEADLINE);
+    std::fs::write(
+        directory.path().join(".credentials.json"),
+        r#"{"claudeAiOauth":{"accessToken":"T","expiresAt":1}}"#,
+    )
+    .unwrap();
+    let mut lapsed = lapsed;
+    lapsed.policy = policy;
+    assert_eq!(ask(lapsed), kept);
+}
+
+#[test]
+fn without_a_kept_policy_a_lapsed_login_is_refused() {
+    let directory = tempfile::tempdir().unwrap();
+    let context = connection(directory.path(), HEAD_IDLE, HEAD_DEADLINE);
+    std::fs::write(
+        directory.path().join(".credentials.json"),
+        r#"{"claudeAiOauth":{"accessToken":"T","expiresAt":1}}"#,
+    )
+    .unwrap();
+    let (mut client, server) = std::os::unix::net::UnixStream::pair().unwrap();
+    let served = std::thread::spawn(move || serve(server, &context));
+    client
+        .write_all(b"GET /api/claude_code/policy_limits HTTP/1.1\r\n\r\n")
+        .unwrap();
+    client.shutdown(std::net::Shutdown::Write).unwrap();
+    let mut answer = String::new();
+    client.read_to_string(&mut answer).unwrap();
+    served.join().unwrap().unwrap();
+    assert!(answer.starts_with("HTTP/1.1 401"), "{answer}");
 }
