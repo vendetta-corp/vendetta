@@ -339,6 +339,36 @@ pub fn serve(client: std::os::unix::net::UnixStream, context: &Connection) -> Re
             log(413, 0);
             return Ok(());
         }
+        // A kept policy is served whatever the login's state: Claude asks for it
+        // once at each start and, refused, refuses its plugins' fetches for the
+        // whole session, so a lapsed login would leave the agent unknown, its
+        // Mod unheard, after the login is back.
+        if request.method == "GET" && path == policy::PATH && request_framing == Framing::None {
+            let answer = match context.policy.kept() {
+                Kept::Fresh(answer) => Some(answer),
+                Kept::Stale(answer) => {
+                    if let Some(token) = context.login.for_request() {
+                        context.policy.refresh(
+                            context.upstream.clone(),
+                            request.headers.clone(),
+                            request.target.clone(),
+                            token.access.clone(),
+                        );
+                    }
+                    Some(answer)
+                }
+                Kept::None => None,
+            };
+            if let Some(answer) = answer {
+                context
+                    .stats
+                    .last_used_ms
+                    .store(crate::token::now_ms(), Ordering::Relaxed);
+                answer.send(reader.get_mut())?;
+                log(answer.status, answer.body.len() as u64);
+                continue;
+            }
+        }
         let Some(token) = context.login.for_request() else {
             discard(request_framing, &mut reader)?;
             respond(
@@ -352,44 +382,29 @@ pub fn serve(client: std::os::unix::net::UnixStream, context: &Connection) -> Re
             continue;
         };
         if request.method == "GET" && path == policy::PATH && request_framing == Framing::None {
-            let kept = context.policy.kept();
-            let answer = match kept {
-                Kept::Fresh(answer) => answer,
-                Kept::Stale(answer) => {
-                    context.policy.refresh(
-                        context.upstream.clone(),
-                        request.headers.clone(),
-                        request.target.clone(),
-                        token.access.clone(),
-                    );
+            context.stats.requests.fetch_add(1, Ordering::Relaxed);
+            let answer = match policy::fetch(
+                &context.upstream,
+                &request.headers,
+                &request.target,
+                &token.access,
+            ) {
+                Ok(answer) => {
+                    let answer = Arc::new(answer);
+                    context.policy.keep(&answer);
                     answer
                 }
-                Kept::None => {
-                    context.stats.requests.fetch_add(1, Ordering::Relaxed);
-                    match policy::fetch(
-                        &context.upstream,
-                        &request.headers,
-                        &request.target,
-                        &token.access,
-                    ) {
-                        Ok(answer) => {
-                            let answer = Arc::new(answer);
-                            context.policy.keep(&answer);
-                            answer
-                        }
-                        Err(error) => {
-                            eprintln!("vendetta-claude-proxy: {} upstream: {error:#}", context.id);
-                            respond(
-                                reader.get_mut(),
-                                502,
-                                "Bad Gateway",
-                                "api_error",
-                                "Vendetta's Claude proxy could not reach the API",
-                            )?;
-                            log(502, 0);
-                            continue;
-                        }
-                    }
+                Err(error) => {
+                    eprintln!("vendetta-claude-proxy: {} upstream: {error:#}", context.id);
+                    respond(
+                        reader.get_mut(),
+                        502,
+                        "Bad Gateway",
+                        "api_error",
+                        "Vendetta's Claude proxy could not reach the API",
+                    )?;
+                    log(502, 0);
+                    continue;
                 }
             };
             drop(token);

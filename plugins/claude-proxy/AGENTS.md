@@ -64,6 +64,9 @@ These rules are the owner's: change them only when asked, and add new ones here,
   Claude refuses its plugins' fetches, so the Mod's posts to its helper fail and the agent
   reads unknown. A kept 200 is served at once, as is for 10 minutes, then served and
   refreshed behind it on one thread, for up to a day; with none the request goes upstream.
+  A kept answer is served even while the login has lapsed: Claude asks once at its start and,
+  refused, refuses its plugins' fetches for the whole session, so the agent would stay
+  unknown, refusing the owner's messages, after the login is back.
   Only its content type and body are kept, never a header of the request or another of the
   answer's.
 - The Codex login (owner, #298) follows the host's Claude login source: only while `host`
