@@ -797,3 +797,27 @@ fn a_sandbox_agent_its_sandbox_mutes_alerts_as_muted_on_the_host() {
     assert!(due.iter().all(|alert| !alert.muted), "{:?}", kinds(due));
     assert!(!transitions.listed[&sandboxed].muted);
 }
+
+#[test]
+fn another_workers_agent_listed_here_is_told_by_its_own_worker_only() {
+    let start = Instant::now();
+    let mut transitions = Transitions::default();
+    let boot = vendetta_ui_common::process::boot_id();
+    let wrap = |inner: &str| vendetta_protocol::worker_key("00112233aabbccdd", inner).unwrap();
+    let process = wrap(&vendetta_protocol::process_key(boot, "fixture", 1, "1"));
+    let theirs = wrap(&vendetta_protocol::conversation_key(
+        boot, "fixture", 1, "1", "s",
+    ));
+    let listed = |state: &str| {
+        let mut agents = listing(&[("a", state, false, ""), ("b", state, false, "")]);
+        agents[0]["process_key"] = serde_json::json!(process);
+        agents[0]["conversation_key"] = serde_json::json!(theirs);
+        agents
+    };
+    transitions.observe(&listed("running"), start);
+    transitions.observe(&listed("idle"), start);
+    assert_eq!(
+        kinds(transitions.due(start + HOLD)),
+        [("b".to_owned(), Activity::Completed as u8)]
+    );
+}
