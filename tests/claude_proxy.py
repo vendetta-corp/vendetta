@@ -5,7 +5,8 @@ An owned worker on an owned tmux server supervises the real
 `vendetta-claude-proxy`, whose config names a synthetic credentials file, a
 stand-in `claude` that rewrites it as a refresh would, and a loopback stand-in
 upstream, with no git proxy. A fixture sandbox project is its one target.
-Checks: the socket and `claude_login`, with no git of any kind; the local hello, a refused path that never reaches
+Checks: the socket and `claude_login`, with no git of any kind; `codex.sock`
+only while the project's own Codex share is on, never with Claude; the local hello, a refused path that never reaches
 the upstream, and the token swap with the OAuth beta; real Claude in its
 socket mode with the Mod on the owned tmux server, in a network namespace of
 its own, taking a prompt and showing the limits the upstream's headers carry;
@@ -210,6 +211,10 @@ python3 -c 'import json,os,time; p=os.environ["CLAUDE_CONFIG_DIR"]+"/.credential
 credentials = "{creds}"
 claude = "{stand_in}"
 upstream = "http://127.0.0.1:{upstream.server_address[1]}"
+codex_auth = "{root / 'no-codex-login.json'}"
+codex = "/bin/false"
+agy_auth = "{root / 'no-agy-login'}"
+agy = "/bin/false"
 '''
         sandbox = f'''
 [sandboxes]
@@ -248,6 +253,23 @@ prefix = "vendetta-test-proxy-"
             assert offered['claude'] is True and offered['git'] is False, offered
             print('PASS the proxy makes its target\'s socket and reports it in claude_login, '
                   'with no git proxy, and people may take Claude alone')
+
+            # Codex and Google are grants of their own (#341): none with Claude,
+            # each socket only while its entry is on.
+            assert not (target / 'codex.sock').exists() and not (target / 'agy.sock').exists()
+            def share(*flags):
+                subprocess.run([str(BINARY), 'share', 'project:fixture', *flags], env=env, check=True,
+                               capture_output=True, timeout=30)
+            share('--codex')
+            wait(lambda: (target / 'codex.sock').exists(), 'No codex.sock after sharing Codex', timeout=30)
+            assert not (target / 'agy.sock').exists() and socket.exists()
+            wait(lambda: control.call('claude_login')['source'].get('codex') is not None,
+                 'claude_login reports no Codex login once a target gets it', timeout=30)
+            share('--codex', '--off')
+            wait(lambda: not (target / 'codex.sock').exists(), 'codex.sock stayed after --off', timeout=30)
+            wait(lambda: control.call('claude_login')['source'].get('codex') is None,
+                 'claude_login still reports a Codex login no target gets', timeout=30)
+            print('PASS Codex and Google reach a sandbox only by their own share, apart from Claude')
 
             assert call(socket, 'HEAD', '/api/hello')[0] == 200
             assert call(socket, 'GET', '/api/oauth/profile')[0] == 403

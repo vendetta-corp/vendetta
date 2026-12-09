@@ -1,7 +1,7 @@
 // One Sharing list, as a person, Everyone, and each project show it: Claude,
-// Git, Voice as switches, then Skills, MCP servers, and Passwords, each
+// Codex, Antigravity, Git, Voice as switches, then Skills, MCP servers, and Passwords, each
 // opening a picker to search and tick (docs/dev/plans/sharing.md).
-import { Check, ChevronRight, ChevronsUpDown, GitBranch, KeyRound, Mic, Plug, ScrollText, Search, Sparkles } from "lucide-react";
+import { Check, ChevronRight, ChevronsUpDown, GitBranch, KeyRound, Mic, Orbit, Plug, ScrollText, Search, Sparkles, SquareTerminal } from "lucide-react";
 import { useEffect, useState } from "react";
 import { type Item, type Login, type LoginSource, type Overview, type PickerKind, type SourceEntry, type Target, basicItem, loginChoice, loginDefaultTitle, loginShown, loginTitle, ofKind, toolsPage } from "../kit/people";
 import { store, useApp } from "../model/store";
@@ -10,11 +10,13 @@ import { finePointer } from "./viewport";
 
 export const BASIC = {
   claude: { label: "Claude", icon: <Sparkles size={16} aria-hidden /> },
+  codex: { label: "Codex", icon: <SquareTerminal size={16} aria-hidden /> },
+  agy: { label: "Antigravity", icon: <Orbit size={16} aria-hidden /> },
   git: { label: "Git", icon: <GitBranch size={16} aria-hidden /> },
   voice: { label: "Voice", icon: <Mic size={16} aria-hidden /> },
 } as const;
 export type Basic = keyof typeof BASIC;
-const BASIC_SUB: Record<Basic, string> = { claude: "Your login, through you", git: "Your git login", voice: "Transcription and reading aloud" };
+const BASIC_SUB: Record<Basic, string> = { claude: "Your login, through you", codex: "Your ChatGPT login, through you", agy: "Your Google login, through you", git: "Your git login", voice: "Transcription and reading aloud" };
 
 export const PICKER: Record<PickerKind, { title: string; icon: React.ReactNode; noun: string }> = {
   skill: { title: "Skills", icon: <ScrollText size={16} aria-hidden />, noun: "skills" },
@@ -24,6 +26,8 @@ export const PICKER: Record<PickerKind, { title: string; icon: React.ReactNode; 
 
 export function KindIcon({ kind, size = 12 }: { kind: Item["kind"]; size?: number }) {
   if (kind === "claude") return <Sparkles size={size} aria-hidden />;
+  if (kind === "codex") return <SquareTerminal size={size} aria-hidden />;
+  if (kind === "agy") return <Orbit size={size} aria-hidden />;
   if (kind === "git") return <GitBranch size={size} aria-hidden />;
   if (kind === "voice") return <Mic size={size} aria-hidden />;
   if (kind === "skill") return <ScrollText size={size} aria-hidden />;
@@ -78,7 +82,7 @@ export function SharingList({
   const available = useApp((s) => s.overview?.available);
   // A list that always has Claude (my own project's) shows it first, with only its source.
   const always = items.some((i) => i.kind === "claude" && i.always);
-  const shownBasics = (always && !basics.includes("claude") ? ["claude" as const, ...basics] : basics).filter((b) => available?.[b] !== false);
+  const shownBasics = (always && !basics.includes("claude") ? ["claude" as const, ...basics] : basics).filter((b) => available?.[b === "codex" || b === "agy" ? "claude" : b] !== false);
   // Skills and servers come from the Claude proxy's report; no proxy, no rows.
   const pickers = (["skill", "mcp", "pass"] as const).filter((k) => (k === "pass" ? available?.passwords : available?.skills) !== false);
   // With the worker's MCP gateway, MCP tools are picked one by one on its page for this target.
@@ -108,12 +112,14 @@ export function SharingList({
 }
 
 /**
- * Claude, Git, or Voice: on or off here, or on from elsewhere. Claude, while
+ * Claude, Codex, Antigravity, Git, or Voice: on or off here, or on from elsewhere. Claude, while
  * there is a choice, also says where its login comes from; where it is always
  * on (my own agents and projects), only that.
  */
 export function BasicRow({ kind, target, items, owner, disabled }: { kind: Basic; target: Target; items: Item[]; owner?: string; disabled?: boolean }) {
-  const item = basicItem(items, kind);
+  const found = basicItem(items, kind);
+  // With its source menu beside it, the row does not say the source again.
+  const item = found && loginChoice(found) ? { ...found, detail: undefined } : found;
   const busy = useApp((s) => s.sharingBusy.has(`set:${target}:${kind}`));
   const b = BASIC[kind];
   const inherited = !!item && !item.here && !item.always;

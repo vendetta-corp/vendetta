@@ -1,7 +1,7 @@
 ---
 title: "People"
 description: "A person is a Vendetta of their own on this host: their own worker, Master, schedules, address, and paired devices, running under your account."
-lastUpdated: 2026-12-06
+lastUpdated: 2026-12-09
 lead: false
 ---
 
@@ -73,8 +73,8 @@ command that failed finishes it; `list` shows an unfinished one as setting up, w
 - Their Chats: a sandbox project, `chats`, that holds their Master and every agent they
   start without a project, each in a folder of its own. Their apps show it as Chats, with
   the Master as its own row. It is never shared and does not count against their projects.
-- Claude, Git, and Voice on their Sharing list. Skills, MCP servers, and passwords are off
-  until you turn them on.
+- Claude, Git, and Voice on their Sharing list. Codex, Antigravity, skills, MCP servers,
+  and passwords are off until you turn them on.
 
 Then `people connect ana` (Connect a device, in the apps) gives their address, a pairing
 code, a QR, and an invite to send them. Their phone needs tailnet access to this
@@ -113,6 +113,8 @@ project shared with someone keeps its own list: Ana working in your `vendetta` g
 | Item | On | Gives |
 |---|---|---|
 | Claude | Everyone, a person, a person's project | Your Claude login, through your [Claude proxy](/running/sandboxes/#your-claude-login). Your own projects always have it. Joined to a coordinator, each can take this worker's login or the coordinator's ([where each login comes from](/running/coordinator/#where-each-claude-login-comes-from)). |
+| Codex | anywhere but your own agents | Your Codex (ChatGPT) login, from the same place as the target's Claude login, through the [proxy](/running/coordinator/#where-each-claude-login-comes-from). Separate from Claude: sharing Claude doesn't give it. Your own agents always have it. |
+| Antigravity | anywhere but your own agents | Your Antigravity (Google) login, the same way. |
 | Git | Everyone, a person, a person's project | Your git login for your [git hosts](#git). Your own projects always have it. |
 | Voice | Everyone, a person | [Transcription and reading aloud](/using/voice/#for-people) for their apps, through your worker. |
 | Skills | anywhere | Your skills, one by one. |
@@ -121,7 +123,7 @@ project shared with someone keeps its own list: Ana working in your `vendetta` g
 
 ```sh
 vendetta share TARGET                     # its list, with where each item comes from
-vendetta share TARGET --claude --git --voice --skill NAME --mcp NAME --tool SERVER/TOOL \
+vendetta share TARGET --claude --codex --agy --git --voice --skill NAME --mcp NAME --tool SERVER/TOOL \
                       --vault pass://Team --item "pass://Team/GitHub PAT" [--off]
 vendetta share TARGET --claude-login own|coordinator|default   # whose Claude login it takes
 ```
@@ -138,7 +140,8 @@ it returns once the tools plugin serves the change (up to 30 s), so an agent sta
   (`vendetta sandbox login NAME`, or its terminal in the app). A consumer Claude
   subscription is for one person: serving another person's Claude from yours is account
   sharing under Anthropic's terms.
-- **Git**, **Voice**, skills, and passwords apply at once.
+- **Codex**, **Antigravity**, **Git**, **Voice**, skills, and passwords apply at once.
+  A sandbox gets Codex's and Antigravity's sockets; the sandbox image runs neither CLI yet.
 - **MCP tools**: the row opens a picker of every tool, grouped by worker and server, with
   search and an All switch per server ([MCP gateway](/running/plugins/#skills-and-mcp-tools-you-share)).
   They reach running chats at once. A chat that gets its first shared tool, or
