@@ -239,7 +239,6 @@ impl Config {
                 PLUGINS.join(", ")
             );
         }
-        webhook_secrets(&plugins)?;
         ensure!(
             coordinator.listen.ip().is_loopback(),
             "[coordinator] listen must be a loopback address; TLS comes from `tailscale serve` or a reverse proxy"
@@ -461,26 +460,6 @@ pub fn digest(value: &str) -> String {
 /// The most a coordinator's state file holds.
 pub const MAX_STATE: u64 = 64 * 1024 * 1024;
 
-/// The coordinator's hooks read their secrets on its host, from an
-/// environment variable or a command: a password manager's reference is
-/// read through a worker's own config, which names no hook of the
-/// coordinator's.
-fn webhook_secrets(plugins: &toml::Table) -> Result<()> {
-    let hooks = plugins
-        .get("webhooks")
-        .and_then(|webhooks| webhooks.get("hooks"))
-        .and_then(toml::Value::as_table);
-    for (name, hook) in hooks.into_iter().flatten() {
-        ensure!(
-            hook.get("secret")
-                .and_then(|secret| secret.get("secret"))
-                .is_none(),
-            "[plugins.webhooks.hooks.{name}] secret: a coordinator's hook reads its secret from `env` or `command`, not `secret`"
-        );
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -517,6 +496,11 @@ mod tests {
             "[plugins.webhooks.hooks.pr]\nschedule = \"s\"\nsecret = { env = \"PR_SECRET\" }\n",
         )
         .unwrap();
+        // A password manager's reference: read through the relay worker (#346).
+        Config::parse(
+            "[plugins.webhooks.hooks.pr]\nschedule = \"s\"\nsecret = { secret = \"pass://V/I\" }\n",
+        )
+        .unwrap();
         for bad in [
             "[master]\nenabled = true\n",
             "[plugins.telegram]\nenabled = true\n",
@@ -525,7 +509,6 @@ mod tests {
             "[coordinator]\nupdates = \"never\"\n",
             "[coordinator]\nother = 1\n",
             "[coordinator]\npublic_url = \"ftp://x\"\n",
-            "[plugins.webhooks.hooks.pr]\nschedule = \"s\"\nsecret = { secret = \"pass://V/I\" }\n",
         ] {
             assert!(Config::parse(bad).is_err(), "{bad}");
         }
