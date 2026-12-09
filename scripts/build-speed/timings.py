@@ -13,9 +13,10 @@ for u in sorted(U,key=lambda u:-u['duration'])[:int(sys.argv[2]) if len(sys.argv
     print(f"  {u['duration']:7.1f}s start {u['start']:6.1f} {'rmeta %.1f'%rm if rm else '':12s} {u['name']} {u['target'].strip()} {u.get('mode','')}")
 # critical path: walk back from last-finishing unit; predecessor = unit whose unlock list includes it, finishing latest
 pred={}
+byi={u['i']:k for k,u in enumerate(U)}
 for i,u in enumerate(U):
-    for j in u.get('unlocked_units',[])+u.get('unlocked_rmeta_units',[]):
-        pred.setdefault(j,[]).append(i)
+    for j in u.get('unblocked_units',[])+u.get('unblocked_rmeta_units',[]):
+        pred.setdefault(byi[j],[]).append(i)
 end=max(range(len(U)),key=lambda i:U[i]['start']+U[i]['duration'])
 path=[end]
 while path[-1] in pred:

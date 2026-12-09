@@ -14,7 +14,7 @@ waitload() { while awk '{exit !($1>=16)}' /proc/loadavg; do sleep 20; done; }
 $cmd >/dev/null 2>&1  # warm
 n=0
 for f in "$@"; do
-  for rep in 1 2; do
+  for rep in $(seq ${REPS:-2}); do
     n=$((n+1))
     printf '\n#[allow(dead_code)]\nfn bs_probe_%s_%s() -> u32 { %s }\n' "$prof" "$n" "$RANDOM" >> "$f"
     waitload
