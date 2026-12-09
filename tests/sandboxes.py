@@ -217,10 +217,14 @@ def proxy_pid(worker):
 
 
 def fresh_proxy(worker, client, name):
-    """Restarts the owned worker's Claude proxy, so the policy answer it keeps
-    in memory (#252) is gone and the next start's policy request goes upstream."""
+    """Restarts the owned worker's Claude proxy, its kept policy answer (#252)
+    removed, so the next start's policy request goes upstream."""
     stopped = proxy_pid(worker)
     assert stopped, 'no Claude proxy under the owned worker'
+    environ = dict(line.split('=', 1) for line in
+                   Path(f'/proc/{stopped}/environ').read_text().split('\0') if '=' in line)
+    saved = Path(environ['XDG_STATE_HOME']) / 'vendetta' / 'claude-proxy-policy.json'
+    saved.unlink(missing_ok=True)
     os.kill(stopped, signal.SIGTERM)
     wait(lambda: proxy_pid(worker) not in (None, stopped), 'the Claude proxy to restart', timeout=60)
 

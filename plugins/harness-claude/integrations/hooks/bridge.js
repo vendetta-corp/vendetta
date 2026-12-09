@@ -888,7 +888,7 @@ export class NativeBridge {
     this.notedPolicyAt = now;
     let child;
     try {
-      child = api.process.spawn({ argv: [executable, 'bridge-note'], input: JSON.stringify({ v: 1, session_id: this.session }) + '\n' });
+      child = api.process.spawn({ argv: [executable, 'bridge-note'], cwd: '/', input: JSON.stringify({ v: 1, session_id: this.session }) + '\n' });
       for await (const _ of child) { /* Its output says nothing the Mod needs. */ }
     } catch { /* Unknown stays unknown. */ }
     finally {
@@ -1027,7 +1027,9 @@ export class NativeBridge {
   }
   spawn(api) {
     const bootstrapSession = this.session;
-    const child = api.process.spawn({ argv: [executable, 'bridge'], input: JSON.stringify({ v: 1, session_id: this.session, cwd: this.cwd }) + '\n' });
+    // Started from /, never the session's folder: a session outlives its
+    // folder being deleted, and a child cannot start in a deleted one.
+    const child = api.process.spawn({ argv: [executable, 'bridge'], cwd: '/', input: JSON.stringify({ v: 1, session_id: this.session, cwd: this.cwd }) + '\n' });
     this.child = child;
     void (async () => {
       let line = '';

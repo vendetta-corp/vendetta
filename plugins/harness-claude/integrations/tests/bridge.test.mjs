@@ -2595,3 +2595,14 @@ test('a post Claude refuses until its organization policy loads tells the helper
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(notes.length, 2);
 });
+
+test('the helper starts from /, so a session whose folder was deleted still gets one', { timeout: 2000 }, async () => {
+  const { bridge, $ } = fixture();
+  const started = [];
+  $.process = { spawn: async function* (request) { started.push(request); } };
+  bridge.spawn($);
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(started.length, 1);
+  assert.equal(started[0].cwd, '/');
+  assert.equal(JSON.parse(started[0].input).cwd, '/project');
+});

@@ -311,10 +311,14 @@ pub(crate) fn carry_out(confirmed: &Deletion, terminals: &Terminals, chooser: u3
 /// `processes`: their teams, mutes, notes, grants, keeps, and declarations.
 pub(crate) fn forget(gone: &[String], processes: &[String]) {
     // A deleted conversation leaves its team; a deleted manager's members are free.
-    let _ = crate::agents::teams::update(|teams| {
+    let changed = crate::agents::teams::update(|teams| {
+        let before = teams.clone();
         teams.forget(|key| gone.iter().any(|deleted| deleted == key));
-        Ok(())
+        Ok(crate::worker::shared::Shared::dropped(&before, teams))
     });
+    for dropped in changed.unwrap_or_default() {
+        eprintln!("Teams: {dropped}: its conversation was deleted");
+    }
     let _ = crate::agents::mutes::update(|mutes| {
         crate::agents::mutes::forget(mutes, |key| gone.iter().any(|deleted| deleted == key));
         Ok(())

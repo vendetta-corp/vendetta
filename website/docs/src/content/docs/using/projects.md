@@ -1,7 +1,7 @@
 ---
 title: "Projects"
 description: "A project is a repository."
-lastUpdated: 2026-12-06
+lastUpdated: 2026-12-09
 lead: false
 ---
 
@@ -77,8 +77,9 @@ project, and why. From the command line, `vendetta agent create --place NAME`;
 - **No checkout:** Vendetta clones `origin` first. On this host it goes into
   `[sandboxes] checkouts`/NAME. For its own sandbox, Vendetta makes the project's sandbox,
   named after it, from `origin`, with git through your
-  [git login](/running/sandboxes/#your-git-login). The apps follow the clone as a job, and the agent
-  starts once it is done.
+  [git login](/running/sandboxes/#your-git-login). The apps, the chooser, and `vendetta agent create`
+  follow the clone as a job, and the agent starts once it is done; Esc closes the
+  chooser's dialog meanwhile, and the clone and the start go on.
 - **Refused**, before anything starts:
   - the project has no remote
   - its remote does not answer from there

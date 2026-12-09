@@ -18,9 +18,11 @@ fn named_in(harnesses: &[&'static Harness], name: &str) -> Option<&'static Harne
 }
 
 /// A process named `name` is identified by its command line: a runtime
-/// running a harness's script, or a harness whose services share its name.
+/// running a harness's script, a harness whose services share its name, or
+/// an executable named by its version, which goes by the name it was started as.
 pub(crate) fn needs_command_line(name: &str) -> bool {
     Runtime::of(name).is_some()
+        || detect::versioned(name)
         || named(name).is_some_and(|harness| harness.declaration.detect.services.is_some())
 }
 
@@ -34,6 +36,7 @@ pub(super) fn harness_in(
     name: &str,
     command_line: &[u8],
 ) -> Option<&'static Harness> {
+    let name = detect::started_as(name, command_line);
     if let Some(harness) = named_in(harnesses, name) {
         return (!is_service(harness, command_line)).then_some(harness);
     }
@@ -233,7 +236,7 @@ mod tests {
     }
 
     #[test]
-    fn only_runtimes_and_harnesses_with_services_need_a_command_line() {
+    fn only_runtimes_versions_and_harnesses_with_services_need_a_command_line() {
         for name in [
             "node",
             "nodejs",
@@ -242,11 +245,27 @@ mod tests {
             "python",
             "python3.13",
             "fixture",
+            "2.1.335",
         ] {
             assert!(needs_command_line(name), "{name}");
         }
         for name in ["claude", "codex", "bash", "pythonw", ""] {
             assert!(!needs_command_line(name), "{name}");
         }
+    }
+
+    #[test]
+    fn a_versioned_executable_is_its_harness_by_the_name_it_was_started_as() {
+        // As Claude's native install: `~/.local/bin/claude` -> `versions/2.1.335`.
+        assert_eq!(
+            id("2.1.335", b"/home/me/.local/bin/fixture\0--continue\0"),
+            Some("fixture")
+        );
+        assert_eq!(
+            id("2.1.335", b"/home/me/.local/bin/fixture\0browser-relay\0"),
+            None
+        );
+        assert_eq!(id("2.1.335", b"/home/me/.local/bin/other\0"), None);
+        assert_eq!(id("2.1.335", b""), None);
     }
 }

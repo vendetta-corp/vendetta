@@ -422,15 +422,32 @@ fn launch_pane(receipt: &crate::terminals::terminal::LaunchReceipt) -> (String, 
     (location.server.clone(), pane)
 }
 
-/// Each conversation as a manager's brief lists it, from `list_agents` and
-/// `list_history` results; `unknown` when neither has it.
-fn known(keys: &[String], live: &Value, history: &Value) -> Vec<crate::agents::teams::Listed> {
-    let known: Vec<&Value> = live["agents"]
+/// Every live agent and history entry in `list_agents` and `list_history` results.
+fn listings<'a>(live: &'a Value, history: &'a Value) -> Vec<&'a Value> {
+    live["agents"]
         .as_array()
         .into_iter()
         .flatten()
         .chain(history["entries"].as_array().into_iter().flatten())
-        .collect();
+        .collect()
+}
+
+/// The first of `keys` neither the live agents nor the history has. One they
+/// have whose state reads `unknown` (its process restarted, its status not
+/// yet heard) is known by its conversation all the same.
+fn unlisted<'a>(keys: &'a [String], live: &Value, history: &Value) -> Option<&'a String> {
+    let listed = listings(live, history);
+    keys.iter().find(|key| {
+        !listed
+            .iter()
+            .any(|value| value["conversation_key"] == key.as_str())
+    })
+}
+
+/// Each conversation as a manager's brief lists it, from `list_agents` and
+/// `list_history` results; `unknown` when neither has it.
+fn known(keys: &[String], live: &Value, history: &Value) -> Vec<crate::agents::teams::Listed> {
+    let known = listings(live, history);
     keys.iter()
         .map(|key| {
             let found = known
@@ -1153,11 +1170,10 @@ impl Control {
     fn listed(&mut self, keys: &[String]) -> Result<Vec<crate::agents::teams::Listed>> {
         let live = self.listed_with_fleet("list_agents", json!({}))?;
         let history = self.listed_with_fleet("list_history", json!({"limit": 2000}))?;
-        let listed = known(keys, &live, &history);
-        if let Some(unknown) = listed.iter().find(|listed| listed.state == "unknown") {
-            bail!("Unknown agent conversation {}", unknown.key);
+        if let Some(unknown) = unlisted(keys, &live, &history) {
+            bail!("Unknown agent conversation {unknown}");
         }
-        Ok(listed)
+        Ok(known(keys, &live, &history))
     }
 
     /// Each conversation as a manager's brief lists it; `unknown` when

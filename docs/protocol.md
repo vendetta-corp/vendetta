@@ -2293,7 +2293,10 @@ worker's, each store's whole copy sent to every link as `{"shared": {store, vers
 value}}` (`teams` or `mutes`) at its welcome and on every change. A worker keeps the copy,
 its own keys unwrapped, and reads it as its own. A change is the whole new copy and the
 version it was made from, `shared_set {store, base, value}`: `{version}`, or, when another
-came first, `{conflict: true, version, value}`, the newer copy to make it again on. A
+came first, `{conflict: true, version, value}`, the newer copy to make it again on; a
+change that drops a team managed on another worker, or that team's members on other
+workers, is answered `{refused, version, value}` and not taken. A worker makes each change
+from the copy it last heard, never its saved file. A
 worker's first link adds what it held alone with `shared_merge {store, value}`. While the
 coordinator is down, a change is refused `coordinator_unreachable`. A team update for a
 manager on another worker goes there as `team_update {manager, text, update, name,

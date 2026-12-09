@@ -15,6 +15,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 
 import coordinator as coordinated
 import owned_worker
@@ -165,6 +166,21 @@ def main():
         places = {place['place'] for place in project(a)['places']}
         assert {'host', 'b'} <= places, project(a)
         print('PASS one record has a checkout on each worker, each naming the other\'s by its name')
+
+        # Settled, the two workers' syncs change nothing: the coordinator's records stay as they
+        # are and tell neither worker of a change, which would make it sync again, endlessly.
+        records = temp / 'coordinator/s/vendetta-coordinator/projects.json'
+        seen = {}
+
+        def settled():
+            stamp = records.stat().st_mtime_ns
+            steady = seen.get('stamp') == stamp and time.monotonic() - seen['since'] >= 2
+            if seen.get('stamp') != stamp:
+                seen.update(stamp=stamp, since=time.monotonic())
+            return steady
+        waiting.wait(settled, 'The coordinator\'s project records keep changing: the workers\' syncs '
+                     'swap them and each tells the other of a change', 30)
+        print('PASS two workers with checkouts of one record settle: their syncs change nothing')
 
         # A launch from A on place b starts on B, in B's checkout.
         before = len(agents(b))

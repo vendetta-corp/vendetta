@@ -54,12 +54,28 @@ impl<T: Shared> One<T> {
         vendetta_protocol::write_private(&self.path, &serde_json::to_vec(saved)?)
     }
 
-    fn set(&self, base: u64, value: T) -> Result<Value> {
+    /// `value` from worker `by` (`name` in the log), made from version `base`.
+    fn set(&self, base: u64, value: T, by: &str, name: &str) -> Result<Value> {
         let mut saved = self.saved.lock().unwrap();
         if base != saved.version {
             return Ok(json!({"conflict": true, "version": saved.version, "value": saved.value}));
         }
         if value != saved.value {
+            if let Some(refused) = saved.value.refused(&value, by) {
+                eprintln!(
+                    "Coordinator: refused {name}'s change to the {}: {refused}",
+                    self.what()
+                );
+                return Ok(
+                    json!({"refused": refused, "version": saved.version, "value": saved.value}),
+                );
+            }
+            for dropped in saved.value.dropped(&value) {
+                eprintln!(
+                    "Coordinator: {name}'s change to the {} {dropped}",
+                    self.what()
+                );
+            }
             let next = Saved {
                 version: saved.version + 1,
                 value,
@@ -68,6 +84,14 @@ impl<T: Shared> One<T> {
             *saved = next;
         }
         Ok(json!({"version": saved.version}))
+    }
+
+    /// The store's name, as its file has it.
+    fn what(&self) -> String {
+        self.path
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().into_owned())
+            .unwrap_or_default()
     }
 
     fn merge(&self, value: T) -> Result<Value> {
@@ -117,8 +141,8 @@ impl Stores {
         (name, version, value)
     }
 
-    /// `shared_set` and `shared_merge` from a worker's link.
-    pub fn serve(&self, method: &str, params: &Value) -> Result<Value> {
+    /// `shared_set` and `shared_merge` from worker `by`'s link, `name` in the log.
+    pub fn serve(&self, by: &str, name: &str, method: &str, params: &Value) -> Result<Value> {
         let store = params["store"].as_str().unwrap_or_default();
         match (method, store) {
             ("shared_set", _) => {
@@ -126,8 +150,8 @@ impl Stores {
                     .as_u64()
                     .context("shared_set names its base")?;
                 match store {
-                    TEAMS => self.teams.set(base, parse(params)?),
-                    MUTES => self.mutes.set(base, parse(params)?),
+                    TEAMS => self.teams.set(base, parse(params)?, by, name),
+                    MUTES => self.mutes.set(base, parse(params)?, by, name),
                     _ => bail!("No store {store}"),
                 }
             }
@@ -142,6 +166,62 @@ impl Stores {
 mod tests {
     use super::*;
 
+    const A: &str = "00112233aabbccdd";
+    const B: &str = "ffeeddccbbaa9988";
+
+    fn key(worker: &str, session: &str) -> String {
+        vendetta_protocol::worker_key(
+            worker,
+            &vendetta_protocol::conversation_key("boot", "claude", 7, "11", session),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_worker_never_drops_a_team_managed_on_another() {
+        let dir = tempfile::tempdir().unwrap();
+        let stores = Stores::open(dir.path()).unwrap();
+        let set = |by: &str, base: u64, teams: &Teams| {
+            stores
+                .serve(
+                    by,
+                    by,
+                    "shared_set",
+                    &json!({"store": "teams", "base": base, "value": teams}),
+                )
+                .unwrap()
+        };
+        let (lead, ours, theirs) = (key(A, "lead"), key(A, "ours"), key(B, "theirs"));
+        let mut teams = Teams::default();
+        teams
+            .assign(&lead, &[ours.clone(), theirs.clone()])
+            .unwrap();
+        assert_eq!(set(A, 0, &teams), json!({"version": 1}));
+        // B's stale copy, which lacks A's team, is refused and changes nothing.
+        let mut stale = Teams::default();
+        stale
+            .assign(&key(B, "other"), std::slice::from_ref(&theirs))
+            .unwrap();
+        let refused = set(B, 1, &stale);
+        assert!(
+            refused["refused"]
+                .as_str()
+                .unwrap()
+                .contains("managed on another worker"),
+            "{refused}"
+        );
+        assert_eq!(refused["version"], 1);
+        // Nor may B take A's member out of A's team.
+        let mut fewer = teams.clone();
+        fewer.forget(|member| member == ours);
+        assert!(set(B, 1, &fewer)["refused"].is_string());
+        // B takes its own member out, and A its team whole.
+        let mut left = teams.clone();
+        left.forget(|member| member == theirs);
+        assert_eq!(set(B, 1, &left), json!({"version": 2}));
+        assert_eq!(set(A, 2, &Teams::default()), json!({"version": 3}));
+    }
+
     #[test]
     fn a_change_from_an_older_copy_gets_the_newer_and_versions_rise() {
         let dir = tempfile::tempdir().unwrap();
@@ -149,6 +229,8 @@ mod tests {
         let set = |base: u64, keys: &[&str]| {
             stores
                 .serve(
+                    A,
+                    "a",
                     "shared_set",
                     &json!({"store": "mutes", "base": base, "value": keys}),
                 )
@@ -161,7 +243,12 @@ mod tests {
         );
         assert_eq!(set(1, &["a", "b"]), json!({"version": 2}));
         let merged = stores
-            .serve("shared_merge", &json!({"store": "mutes", "value": ["c"]}))
+            .serve(
+                A,
+                "a",
+                "shared_merge",
+                &json!({"store": "mutes", "value": ["c"]}),
+            )
             .unwrap();
         assert_eq!(merged, json!({"version": 3}));
         assert_eq!(stores.whole(1), ("mutes", 3, json!(["a", "b", "c"])));
@@ -170,7 +257,12 @@ mod tests {
         assert_eq!(again.versions(), [0, 3]);
         assert!(
             stores
-                .serve("shared_set", &json!({"store": "x", "base": 0, "value": []}))
+                .serve(
+                    A,
+                    "a",
+                    "shared_set",
+                    &json!({"store": "x", "base": 0, "value": []})
+                )
                 .is_err()
         );
     }
