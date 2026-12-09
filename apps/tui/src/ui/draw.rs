@@ -1913,7 +1913,7 @@ impl App {
                     share_line(sandbox, &self.icons),
                     self.icons.get(Icon::Sandbox),
                     self.place_of(agent.pid)
-                        .map_or_else(|| sandbox.place(), |(_, full)| full),
+                        .map_or_else(|| sandbox.place(), |(_, full)| format!("on {full}")),
                 )))
                 .style(Style::default().fg(BLUE)),
                 pieces[0],
