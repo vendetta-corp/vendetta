@@ -9,7 +9,7 @@
 use crate::agents::prompts::Held;
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::PathBuf,
     time::{Duration, Instant},
 };
@@ -151,20 +151,32 @@ pub(crate) fn start(
                 let Some(control) = control.as_mut() else {
                     continue;
                 };
-                let Ok(listing) = control.read(|control| control.call("list_agents", json!({})))
-                else {
+                let now_ms = chrono::Utc::now().timestamp_millis();
+                // The listing and each bridge asked find the agents on one scan,
+                // not one each: a restart then resolves its agent afresh.
+                let Ok((listing, replaced)) = control.read(|control| {
+                    let listing = control.call("list_agents", json!({}))?;
+                    // Asked of its bridge only while a restart could follow.
+                    let replaced: HashSet<String> = listing["agents"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter(|agent| {
+                            replaced_due(agent, now_ms)
+                                && crate::control::methods::listed_quiet(agent)
+                        })
+                        .filter_map(|agent| agent["id"].as_str())
+                        .filter(|id| control.integration_replaced(id))
+                        .map(str::to_owned)
+                        .collect();
+                    anyhow::Ok((listing, replaced))
+                }) else {
                     continue;
                 };
                 let stale_when_idle = crate::agents::harnesses::restart_stale_when_idle();
-                let now_ms = chrono::Utc::now().timestamp_millis();
                 for agent in listing["agents"].as_array().into_iter().flatten() {
-                    // Asked of its bridge only while a restart could follow.
                     let mut agent = agent.clone();
-                    if replaced_due(&agent, now_ms)
-                        && crate::control::methods::listed_quiet(&agent)
-                        && let Some(id) = agent["id"].as_str().map(str::to_owned)
-                        && control.integration_replaced(&id)
-                    {
+                    if agent["id"].as_str().is_some_and(|id| replaced.contains(id)) {
                         agent["integration_replaced"] = json!(true);
                     }
                     let agent = &agent;
