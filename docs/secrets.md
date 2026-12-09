@@ -162,6 +162,8 @@ vendetta secret request "pass://Agents/GitHub PAT" --reason "publish v1.2"   # a
 vendetta secret exec --env GH_TOKEN="pass://Agents/GitHub PAT" -- gh release create v1.2
 vendetta secret exec --stdin pass://Agents/npm/token -- npm login --auth-type=legacy
 vendetta secret exec --file KUBECONFIG=pass://Agents/k8s/config -- kubectl get pods
+vendetta secret exec --github-app GH_TOKEN="pass://Agents/Reviewer app" --app-id 123456 \
+  --repo me/shop -- gh pr review 7 --approve
 vendetta secret save --vault Agents --title "CI token" --from -- ./mint-token.sh
 vendetta secret ask --label "GitHub 2FA code" --reason "sign in to publish" --env CODE -- ./publish.sh
 vendetta secret confirm                  # after changing [secrets] or a reference
@@ -169,7 +171,9 @@ vendetta secret confirm                  # after changing [secrets] or a referen
 
 `exec` hands the value to the command in an environment variable, on stdin, or in a
 private file removed when it ends, and replaces it with `[secret]` in what the command
-prints. While you have not decided, `exec` and `request` exit 75 with the request;
+prints. `--github-app` takes a [GitHub App's](https://docs.github.com/en/apps) private key
+(PEM) and hands the command only an installation token for `--repo`, valid an hour,
+minted with it; `--github-api https://HOST/api/v3` for GitHub Enterprise. While you have not decided, `exec` and `request` exit 75 with the request;
 `request --request ID` picks up the decision later. `save` puts a new token in your vault
 without the agent seeing it. `ask` hands what you type over as `exec` does (`--env NAME`,
 `--stdin`, `--file NAME`), with the same waiting and `--request ID`.

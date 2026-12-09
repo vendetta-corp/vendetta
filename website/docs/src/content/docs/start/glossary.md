@@ -164,6 +164,9 @@ you what matters.
 
 **Brief.** A manager's or declared agent's first prompt: what it is for and who is in its team.
 
+**Workflow.** Instructions for your agents by role, and team settings, kept in a Git repository
+and installed with `vendetta workflow install`. See [Workflows](/using/workflows/).
+
 ## Work for later
 
 **Schedule.** A prompt sent on a cron time, once at a set time, or on demand. Each run starts a new

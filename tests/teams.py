@@ -131,6 +131,7 @@ def main():
         config_home = temp / 'config'
         (config_home / 'vendetta').mkdir(parents=True)
         (config_home / 'vendetta/config.toml').write_text(
+            '[harnesses]\ndefault = "omp"\n\n'
             '[workflows.default.team]\nomp = { effort = "high" }\n\n' + owned_worker.master_start())
         bin_dir = temp / 'bin'
         bin_dir.mkdir()
@@ -476,6 +477,9 @@ def main():
 
             # A manager changes its own team's model and effort; the owner, any manager's.
             assert run_as_manager('team-defaults', '--provider', 'omp') == {
+                'manager': lead, 'provider': 'omp', 'model': 'team-model', 'effort': None}
+            # Without --provider, [harnesses] default's, as the worker reads it (#340).
+            assert run_as_manager('team-defaults') == {
                 'manager': lead, 'provider': 'omp', 'model': 'team-model', 'effort': None}
             assert run_as_manager('team-defaults', '--provider', 'omp', '--effort', 'low') == {
                 'manager': lead, 'choices': {'omp': {'model': 'team-model', 'effort': 'low'}}}

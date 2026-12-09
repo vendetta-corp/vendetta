@@ -370,7 +370,7 @@ enabled = false
         """Anything the worker might launch finds a harmless stand-in first: a
         resumed demo conversation is its fixture again, anything else waits."""
         specs = self.root / 'specs'
-        for name in ('claude', 'codex', 'omp', 'opencode', 'gemini'):
+        for name in ('claude', 'codex', 'omp', 'opencode', 'agy'):
             path = self.bin / name
             path.write_text(f"""#!{sys.executable}
 import json, os, sys, time

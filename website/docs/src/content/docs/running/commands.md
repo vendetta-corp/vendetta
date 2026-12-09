@@ -2627,13 +2627,17 @@ Arguments:
 
 ```text
 Options:
-      --env <NAME=REF>   NAME=REF: the variable NAME holds the value. Repeatable
-      --stdin <REF>      REF: the command reads the value on its stdin, then end of file
-      --file <NAME=REF>  NAME=REF: the value in a private 0600 file, removed when the command ends; NAME holds its path. Repeatable
-      --reason <REASON>  Why, shown to the owner (at most 200 characters)
-      --wait <SECONDS>   Seconds to wait for the owner's decision (90 by default, at most 600)
-      --request <ID>     Pick up the decision on a request an earlier run printed
-      --any-vault        Your own terminal only: read a vault agents do not see
+      --env <NAME=REF>         NAME=REF: the variable NAME holds the value. Repeatable
+      --stdin <REF>            REF: the command reads the value on its stdin, then end of file
+      --file <NAME=REF>        NAME=REF: the value in a private 0600 file, removed when the command ends; NAME holds its path. Repeatable
+      --github-app <NAME=REF>  NAME=REF: a GitHub App's private key (PEM) at REF mints an installation token for --repo, valid an hour, which NAME holds; the key reaches no command
+      --app-id <ID>            With --github-app: the App's ID, from its settings page
+      --repo <OWNER/REPO>      With --github-app: the repository the token is for, which the App is installed on
+      --github-api <URL>       With --github-app: the API, for GitHub Enterprise (https://HOST/api/v3)
+      --reason <REASON>        Why, shown to the owner (at most 200 characters)
+      --wait <SECONDS>         Seconds to wait for the owner's decision (90 by default, at most 600)
+      --request <ID>           Pick up the decision on a request an earlier run printed
+      --any-vault              Your own terminal only: read a vault agents do not see
 ```
 
 ### `vendetta secret request`

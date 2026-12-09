@@ -1,0 +1,17 @@
+vendetta_workflow = 1
+name = "solo-review"
+version = "0.1.0"
+description = "One agent does the work; before it reports, a fresh reviewer with none of its context checks the change."
+tags = ["review", "solo"]
+
+[instructions]
+all = "all.md"
+
+[params]
+review_rounds = 3      # reviews of one change before the agent reports what is left
+checks = ""            # what proves a change, e.g. "make test"; empty: the repository's own
+
+[roles.reviewer]
+description = "Reviews one change on its own, with none of the author's context."
+base = "member"
+instructions = "reviewer.md"

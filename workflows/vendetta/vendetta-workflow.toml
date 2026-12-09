@@ -1,0 +1,54 @@
+vendetta_workflow = 2
+name = "vendetta"
+version = "0.1.0"
+description = "A general manager, a manager per issue, and every pull request reviewed by an independent bot until clean."
+tags = ["github", "review"]
+
+[instructions]
+all = "all.md"
+member = "member.md"
+
+[params]
+repo = "vendetta-corp/vendetta"          # OWNER/REPO on GitHub
+main_branch = "main"
+review_rounds = 10                        # reviews of one pull request before its manager decides
+checks = "python3 tests/run.py --changed main --run"   # what proves a change, before review
+github_token = "pass://Agents/GitHub token"            # the owner's token: push, open, merge
+reviewer_key = "pass://Agents/Vendetta reviewer key"   # the reviewer App's private key
+reviewer_app_id = ""                      # the reviewer App's ID
+reviewer_login = "vendetta-reviewer[bot]" # who the reviews come from
+deploy_agent = "Deploy"                   # the title of the agent that merges and deploys; "" for none
+
+[roles.general-manager]
+description = "Leads the project: starts a manager per issue, routes reviews, merges what is ready."
+base = "manager"
+instructions = "general-manager.md"
+
+[roles.issue-manager]
+description = "Runs one issue to a reviewed pull request."
+base = "manager"
+instructions = "issue-manager.md"
+
+[roles.reviewer]
+description = "Reviews one pull request on its own, as the reviewer bot."
+base = "member"
+instructions = "reviewer.md"
+claude = { effort = "high" }
+
+[team]
+harness = "claude"
+claude = { model = "opus", effort = "medium" }
+
+[manager]
+sub_managers = true
+
+[agents.general]
+name = "General manager"
+manager = true
+role = "general-manager"
+brief = "You are this project's general manager under the vendetta workflow. Read your instructions, look at the open pull requests and your team, and wait for the owner's work."
+
+[schedules.pull-request]
+agent = "general"
+quiet = true
+prompt = "GitHub sent a pull request event, below. Route it as your instructions say."

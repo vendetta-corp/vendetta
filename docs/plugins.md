@@ -325,6 +325,8 @@ ElevenLabs calls it. The plugin publishes it with Funnel on port 8443
 (`tailscale funnel --bg --https=8443 --set-path /voice http://127.0.0.1:8749/voice`)
 while the asking plugin runs, and removes it when it stops. Funnel publishes the whole
 port, so it never publishes a path while port 8443 serves anything it didn't add.
+With `coordinator` set and `webhooks` in `public`, it publishes the coordinator's own
+[webhooks](webhooks.md#on-a-coordinator) at `/hooks` the same way.
 Funnel needs the `funnel` node attribute; until the tailnet policy has it, the target
 says so, with the snippet to add:
 
@@ -567,6 +569,10 @@ or to the journal under a service manager.
 
 Plugins run on your host as you, unsandboxed, with your permissions. Enable only programs you
 trust. To install one someone published, see [Installing one](#installing-one).
+
+A plugin runs as long as the worker does, so what it does on a timer adds up. Writing one:
+[Performance](plugin-authoring.md#performance) says how to keep it cheap; the
+Resources page lists the busiest processes.
 
 ## Installing one
 

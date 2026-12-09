@@ -469,6 +469,72 @@ export function offeredModels(models: Array<{ provider?: unknown; id?: unknown; 
   return offered;
 }
 
+// The plan's limits as omp's usage reports read them (#326), for every provider
+// omp reads usage of: the session's account's report, its windows as Vendetta's
+// limits, and, on a usage limit, when the window it spent resets.
+type Report = { provider: string; fetchedAt?: number; limits?: any[]; metadata?: Record<string, unknown> };
+type Account = { active?: boolean; accountId?: string; email?: string; orgId?: string };
+export type PlanLimit = { name: string; scope?: string; used_percent: number; window_minutes?: number; resets_at_ms?: number };
+export type PlanLimits = { as_of_ms: number; plan?: string; limits: PlanLimit[] };
+
+/** The report of `provider` the session's account has: the one report, else the
+ * one naming the account the session uses; none when that cannot be told. */
+export function accountReport(reports: readonly Report[] | null | undefined, provider: string, accounts: readonly Account[] = []): Report | undefined {
+  const own = (reports ?? []).filter(report => report?.provider === provider && Array.isArray(report.limits));
+  if (own.length <= 1) return own[0];
+  const active = accounts.find(account => account.active);
+  if (!active) return;
+  const named = (report: Report) => {
+    const meta = report.metadata ?? {};
+    const scoped = report.limits?.find(limit => typeof limit?.scope?.accountId === "string")?.scope?.accountId;
+    return (!!active.accountId && (meta.accountId === active.accountId || scoped === active.accountId))
+      || (!!active.email && typeof meta.email === "string" && meta.email.toLowerCase() === active.email.toLowerCase());
+  };
+  const matched = own.filter(named);
+  return matched.length === 1 ? matched[0] : undefined;
+}
+
+const label = (text: unknown, max = 64) => typeof text === "string" && text.trim() && !/\p{Cc}/u.test(text)
+  ? [...text.trim()].slice(0, max).join("") : undefined;
+
+/** A report's windows as Vendetta's limits: 16 at most, each with a used
+ * fraction, those already reset left out. */
+export function planLimits(report: Report, now = Date.now()): PlanLimits {
+  const limits: PlanLimit[] = [];
+  for (const limit of report.limits ?? []) {
+    if (limits.length >= 16) break;
+    const used = limit?.amount?.usedFraction ?? (typeof limit?.amount?.remainingFraction === "number" ? 1 - limit.amount.remainingFraction : undefined);
+    if (typeof used !== "number" || !Number.isFinite(used) || used < 0 || used > 10) continue;
+    const resets = limit.window?.resetsAt;
+    if (typeof resets === "number" && resets <= now) continue;
+    const duration = limit.window?.durationMs;
+    const name = label(limit.label) ?? label(limit.window?.label);
+    if (!name) continue;
+    const scope = label(limit.scope?.modelId) ?? label(limit.scope?.tier);
+    limits.push({
+      name, ...(scope ? { scope } : {}),
+      used_percent: Math.round(used * 1000) / 10,
+      ...(typeof duration === "number" && duration >= 60000 && Number.isFinite(duration) ? { window_minutes: Math.round(duration / 60000) } : {}),
+      ...(typeof resets === "number" && Number.isFinite(resets) ? { resets_at_ms: Math.round(resets) } : {}),
+    });
+  }
+  const plan = label(report.metadata?.planType ?? report.metadata?.plan, 32);
+  return { as_of_ms: typeof report.fetchedAt === "number" ? report.fetchedAt : now, ...(plan ? { plan } : {}), limits };
+}
+
+/** When the window a usage limit spent resets: the latest of the exhausted
+ * windows still to reset, since each holds the account back until then. */
+export function limitResets(report: Report | undefined, now = Date.now()): number | undefined {
+  let latest: number | undefined;
+  for (const limit of report?.limits ?? []) {
+    const resets = limit?.window?.resetsAt;
+    const used = limit?.amount?.usedFraction;
+    const spent = limit?.status === "exhausted" || (typeof used === "number" && used >= 1);
+    if (spent && typeof resets === "number" && Number.isFinite(resets) && resets > now) latest = Math.max(latest ?? 0, resets);
+  }
+  return latest === undefined ? undefined : Math.round(latest);
+}
+
 /** A name Vendetta passes at launch: one line, 1 to 80 characters, trimmed. */
 export function launchName(name: string): boolean {
   return name.length > 0 && name.trim() === name && [...name].length <= 80 && !/\p{Cc}/u.test(name);
@@ -491,6 +557,8 @@ export default function vendetta(pi: ExtensionAPI) {
   let detail = "Ready for a prompt";
   // The last turn ended on its login refused, until another starts.
   let refused = false;
+  // While its last turn ended on a usage limit: when that limit resets.
+  let resets: number | undefined;
   let historyLast = "";
   const questions = new Set<string>();
   const approvals = new Set<string>();
@@ -960,6 +1028,7 @@ export default function vendetta(pi: ExtensionAPI) {
       const signal = { provider: "omp", pid: process.pid, process_start,
       session_id: session, state, activity, question_pending: asking, detail: message, updated_ms: Date.now(),
       ...(work.length ? { background: work } : {}),
+      ...(state === "limited" && resets ? { limit_resets_ms: resets } : {}),
       // omp reads its stored login again for each request: signing in again
       // needs no new process, so the login never reads renewed.
       ...(refused && !active && (state === "input" || state === "idle") ? { auth_failed: { login_renewed: false } } : {}) };
@@ -987,12 +1056,14 @@ export default function vendetta(pi: ExtensionAPI) {
     active = !ctx.isIdle();
     phase = "started";
     refused = false;
+    resets = undefined;
     detail = active ? "Working" : "Ready for a prompt";
     questions.clear(); approvals.clear(); publish();
     registerAsk();
     startBridge();
     try { const open = ctx.getPendingPlanReview?.(); if (open) openReview(open, ctx); } catch { /* The terminal answers it. */ }
     offerModels(ctx);
+    void readLimits(ctx);
   }
   // A deploy rewrote this file since omp loaded it, and nothing is typed: the
   // worker restarts the session once idle, so the new one loads.
@@ -1000,6 +1071,32 @@ export default function vendetta(pi: ExtensionAPI) {
     let typed: unknown;
     try { typed = context?.hasUI === true ? context.ui?.getEditorText?.() : undefined; } catch { typed = undefined; }
     return integrationReplaced(selfPath, loadedDigest, typed);
+  }
+  // The plan's limits of the session's account, from omp's usage reports
+  // (cached by omp; `fresh` asks again), written for the apps to
+  // `omp-limits.json` by provider; returns that report.
+  async function readLimits(ctx: ExtensionContext, provider = ctx.model?.provider, fresh = false): Promise<Report | undefined> {
+    try {
+      if (!provider) return;
+      const storage = ctx.modelRegistry?.authStorage;
+      if (!storage?.usage?.reports) return;
+      if (fresh) await storage.usage.invalidate?.(provider);
+      const reports = await storage.usage.reports();
+      let accounts: Account[] = [];
+      try { accounts = storage.oauth?.accounts?.(provider, ctx.sessionManager.getSessionId()) ?? []; } catch { /* One report or none. */ }
+      const report = accountReport(reports as Report[] | null, provider, accounts);
+      if (!report) return;
+      const path = join(dir, "omp-limits.json");
+      let known: Record<string, PlanLimits> = {};
+      try { const read = JSON.parse(readFileSync(path, "utf8")); if (read && typeof read === "object" && !Array.isArray(read)) known = read; } catch { /* None yet. */ }
+      known[provider] = planLimits(report);
+      const kept = Object.fromEntries(Object.entries(known).slice(-16));
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      const staged = join(dir, `.omp-limits-${process.pid}.tmp`);
+      writeFileSync(staged, JSON.stringify(kept), { mode: 0o600 });
+      renameSync(staged, path);
+      return report;
+    } catch { /* The apps keep the last reading. */ }
   }
   // What Vendetta's model picker offers for omp: this session's models.
   function offerModels(ctx: ExtensionContext) {
@@ -1053,7 +1150,7 @@ export default function vendetta(pi: ExtensionAPI) {
   });
   pi.on("agent_start", (_event, ctx) => {
     if (!root(ctx)) return;
-    refused = false;
+    refused = false; resets = undefined;
     active = true; phase = "working"; detail = "Working"; publish();
   });
   pi.on("agent_end", (event, ctx) => {
@@ -1077,6 +1174,14 @@ export default function vendetta(pi: ExtensionAPI) {
       : refused ? "Login refused · sign in again with /login"
       : phase === "error" ? "Agent error · needs attention" : "Turn complete · ready for you";
     publish();
+    // A usage limit asks for the account's usage again, for when it resets.
+    const limited = phase === "limited";
+    const provider = (last as { provider?: string } | undefined)?.provider ?? ctx.model?.provider;
+    void readLimits(ctx, provider, limited).then(report => {
+      if (!limited || phase !== "limited" || active) return;
+      resets = limitResets(report);
+      if (resets) publish();
+    });
   });
   // A vendetta.toml the agent just wrote is checked as the worker will check
   // it: an error goes back with the tool's result; a file that checks adds nothing.

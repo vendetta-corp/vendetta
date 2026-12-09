@@ -89,7 +89,7 @@ more at once than the sockets hold.
 ## Files
 
 - `src/coordinator/mod.rs`: the `vendetta coordinator` commands, `coordinator.toml`
-  (`[coordinator]` and `[plugins.app|ntfy|claude-proxy|git-proxy]` only), its state and socket paths,
+  (`[coordinator]` and `[plugins.app|ntfy|claude-proxy|git-proxy|tools|webhooks]` only), its state and socket paths,
   and the link's own lines (`Own`: hello, join, leave, welcome, joined, left, refused,
   ping, pong, connect, proxy_folders, and the rest) on `crates/link`'s envelope.
 - `src/coordinator/setup.rs`: `coordinator setup`: a minimal `coordinator.toml`, never

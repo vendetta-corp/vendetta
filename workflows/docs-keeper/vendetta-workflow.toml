@@ -1,0 +1,29 @@
+vendetta_workflow = 2
+name = "docs-keeper"
+version = "0.1.0"
+description = "Every agent updates the docs its change makes wrong, and a weekly pass finds the drift that slipped through."
+tags = ["docs"]
+
+[instructions]
+all = "all.md"
+
+[params]
+docs = "README.md docs/"   # where the project's docs live
+main_branch = "main"
+
+[roles.docs-keeper]
+description = "Checks the docs against the code and fixes what drifted."
+base = "agent"
+instructions = "docs-keeper.md"
+
+[agents.keeper]
+name = "Docs keeper"
+role = "docs-keeper"
+idle_stop = true
+brief = "You keep this project's docs true to its code. Read your instructions, and wait for your weekly prompt."
+
+[schedules.weekly]
+cron = "0 8 * * 1"
+agent = "keeper"
+quiet = true
+prompt = "Weekly pass: check the docs against what changed on the main branch since your last pass."

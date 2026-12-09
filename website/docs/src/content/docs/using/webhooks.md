@@ -47,6 +47,7 @@ secret = { env = "DEPLOY_HOOK_SECRET" }   # or { command = [...] }, or { secret 
 auth = "github"     # "bearer" (the default), "github", or "hmac"
 body = true         # pass the request body on to the agent
 per_minute = 6      # runs it accepts a minute, 1 to 60
+events = ["pull_request.opened", "pull_request.synchronize"]   # optional: see below
 ```
 
 A hook's name is 1 to 64 lowercase letters, digits, `-`, or `_`. The secret comes from an
@@ -59,6 +60,11 @@ restart. Saving the config starts the plugin:
 ```sh
 vendetta notify status   # plugins: webhooks=running
 ```
+
+`events` keeps a forge's other events from running it: each entry is `EVENT` or
+`EVENT.ACTION`, the event from `X-GitHub-Event` (Forgejo's and Gitea's headers too) and
+the action from the body's `action`. A proven request for another event is answered
+`202` with `{"skipped": true}`, runs nothing, and counts toward no rate.
 
 ### Call it
 
@@ -103,7 +109,7 @@ curl -X POST http://127.0.0.1:8787/hooks/deploy \
 
 | Answer | Why |
 |---|---|
-| `202` | Queued; `{"run", "hook"}` |
+| `202` | Queued; `{"run", "hook"}`, or `{"skipped": true}` for an event `events` leaves out |
 | `400` | Malformed, or sent too slowly (10 seconds) |
 | `401` | The secret or signature does not match |
 | `404` | No such hook; hooks are only at `/hooks/NAME` |
@@ -112,6 +118,43 @@ curl -X POST http://127.0.0.1:8787/hooks/deploy \
 | `413` | The body is over 64 KiB |
 | `429` | Over the hook's `per_minute`, over 60 failed proofs a minute, or 16 runs already waiting; `Retry-After` says when |
 | `503` | The hook's secret cannot be read (tried again at most once a minute), or 16 requests are already open |
+
+## On a coordinator
+
+With a [coordinator](/running/coordinator/), its `coordinator.toml` takes `[plugins.webhooks]`
+too, so one address serves hooks for every worker. The coordinator runs the plugin, which
+proves each request and keeps its rate as above, then runs the hook's schedule on the
+worker that runs that schedule: the one it is placed on, the one with the project's file
+for a workflow's, or the Master's. That worker's history has the run. Like the coordinator's app, it starts once a
+first worker links.
+
+```toml
+# ~/.config/vendetta/coordinator.toml
+[plugins.webhooks]
+listen = "127.0.0.1:8788"
+
+[plugins.webhooks.hooks.github-pr]
+schedule = "workflow:vendetta/pull-request@shop"
+secret = { command = ["cat", "/home/me/.config/vendetta/hooks/github-pr"] }
+auth = "github"
+body = true
+```
+
+A coordinator's hook reads its secret from an environment variable of the coordinator or
+a command on its host; a password manager reference (`{ secret = … }`) is refused there.
+A worker's own hooks keep working, and a schedule another worker runs goes there too.
+
+To publish the coordinator's hooks on the internet, name `webhooks` in the
+[Tailscale plugin's](/running/plugins/#public-paths) `public` on the worker beside it, with its
+`coordinator` set: it publishes `/hooks` with Funnel at
+`https://NODE.TAILNET.ts.net:8443/hooks/NAME`.
+
+```toml
+# ~/.config/vendetta/config.toml, on the coordinator's host
+[plugins.tailscale]
+coordinator = "vendetta-coordinator"
+public = ["webhooks"]
+```
 
 ## Reaching it from outside
 

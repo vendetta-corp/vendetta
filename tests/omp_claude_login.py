@@ -229,6 +229,9 @@ upstream = "http://127.0.0.1:{upstream.server_address[1]}"
             assert request['x-api-key'] is None, request
             assert 'oauth-2025-04-20' in (request['beta'] or ''), request
         assert not any(OWN_TOKEN in json.dumps(request) for request in proxy.seen), proxy.seen
+        # The extension reads the login's usage for the plan's limits (#326).
+        read_by_agent = len([request for request in proxy.seen if request['path'].startswith('/api/oauth')])
+        assert read_by_agent >= 1, proxy.seen
         print("PASS omp on the host takes the coordinator's login through the worker's claude.sock, "
               'its own never sent')
 
@@ -240,8 +243,10 @@ upstream = "http://127.0.0.1:{upstream.server_address[1]}"
         assert [[limit['amount']['usedFraction'] for limit in report['limits']]
                 for report in reports if report['provider'] == 'anthropic'] == [[0.42, 0.17]], result
         oauth = [request for request in proxy.seen if request['path'].startswith('/api/oauth')]
-        assert len(oauth) == 1 and oauth[0] == {**oauth[0], 'method': 'GET', 'path': '/api/oauth/usage',
-                                                'authorization': f'Bearer {CLAUDE_TOKEN}'}, oauth
+        # One read for the usage poll, whatever accounts omp stores.
+        assert len(oauth) == read_by_agent + 1, oauth
+        assert all(request == {**request, 'method': 'GET', 'path': '/api/oauth/usage',
+                               'authorization': f'Bearer {CLAUDE_TOKEN}'} for request in oauth), oauth
         own = [OWN_TOKEN, *(entry['credential'][key] for entry in STORED for key in ('access', 'refresh'))]
         assert not any(token in json.dumps(request) for request in proxy.seen for token in own), proxy.seen
         assert stored_login('export') == login_before, "omp rewrote its stored login"

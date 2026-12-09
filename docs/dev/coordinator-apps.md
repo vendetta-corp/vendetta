@@ -17,7 +17,11 @@ These rules are the owner's (2026-11-28): change them only when asked.
   An empty `workers` never clears the list an app knows: the coordinator's app keeps the
   last it read, and the kit keeps a named list, since a just-restarted coordinator may name
   none and then not answer.
-- The coordinator's app and ntfy are the shipped plugins, relayed, never reimplemented.
+- The coordinator's app, ntfy, and webhooks are the shipped plugins, relayed, never
+  reimplemented. Its webhooks' `trigger_schedule` runs each schedule on its target
+  (`control/methods/schedules.rs` `runs_elsewhere`, `fleet_schedule`), as any worker's
+  does; a hook's secret is `env` or `command`, since `secret_config` reads the relay
+  worker's own config.
 - One push for each alert: while a worker is linked, the coordinator's plugins push
   for the whole fleet and the worker's own push nothing.
 
@@ -114,3 +118,4 @@ served there as that worker's plugin `coordinator-NAME`, which sees the fleet th
 ## Validation
 
 `python3 tests/coordinator_apps.py` (the coordinator's own app, a device, and a stand-in push service).
+`python3 tests/coordinator_webhooks.py` (the coordinator's webhooks running a schedule on its worker, and a worker's own).

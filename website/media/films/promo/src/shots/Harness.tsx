@@ -144,7 +144,7 @@ const PHRASES: { text: string; card: number; line: 0 | 1; tall: number; mark?: s
   { text: "Codex,", card: 1, line: 0, tall: 0, mark: "codex" },
   { text: "omp,", card: 2, line: 0, tall: 1, mark: "omp" },
   { text: "OpenCode", card: 3, line: 0, tall: 1, mark: "opencode" },
-  { text: "and Gemini CLI,", card: 4, line: 1, tall: 2, mark: "gemini" },
+  { text: "and Antigravity CLI,", card: 4, line: 1, tall: 2, mark: "agy" },
   { text: "side by side", card: 7, line: 1, tall: 3 },
 ];
 if (PHRASES.map((p) => p.text).join(" ") !== TEXT.harness.text) throw new Error("harness caption differs from TEXT.harness");

@@ -21,7 +21,9 @@ Rules for `plugins/harness-agy`: the Antigravity CLI (`agy`).
   options (a question, a permission prompt) as a choice, any other as its text.
 - `src/usage.rs`, `src/cached.rs`, `src/commands.rs`: tokens from model responses, the quota
   from `agy usage --json` and models from `agy models` (each run in the background, at most
-  every 5 and 10 minutes, 20 s each), and the built-ins a message may run.
+  every 5 and 10 minutes, 20 s each), and the built-ins a message may run. While agy's token
+  file holds the worker's login bridge key, `cached.rs` runs them on the bridge like agy's
+  agents (`src/worker/login_bridge.rs`, `plugins/claude-proxy/AGENTS.md`).
 
 ## Behavior to preserve
 

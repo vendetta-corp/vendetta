@@ -1,0 +1,1 @@
+A change to what users see (a command, a flag, a default, a setting, an output, an error) updates the docs that describe it, in {{docs}}, in the same change. Search them for the old name or value before you report the change done, and say which pages you updated, or that none mention it.
