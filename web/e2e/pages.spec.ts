@@ -69,7 +69,12 @@ test("a page sends only within five seconds of a click on it, and never on its o
   await frame.getByRole("button", { name: "Old handler" }).click();
   await expect(page.locator(".message--owner", { hasText: "Old handler after a click" })).toBeVisible();
   await answered("Old handler after a click");
-  await frame.getByRole("button", { name: "Send later" }).click();
+  // The card is turns above the end by now: a click that scrolls it into view can land
+  // as the chat settles, so it is taken once the page says it heard it.
+  await expect(async () => {
+    await frame.getByRole("button", { name: "Send later" }).click();
+    await expect(frame.locator("#out")).toHaveText("waiting", { timeout: 1000 });
+  }).toPass({ timeout: 15_000 });
   await expect(frame.locator("#out")).toHaveText("later: vendetta.send works only within 5 seconds of a tap or key press on the page", { timeout: 9000 });
   // Nothing it tried without the owner reached the chat.
   for (const text of ["Sent on load", "Old handler on load", "Sent too late"]) await expect(page.locator(".message", { hasText: text })).toHaveCount(0);
