@@ -202,15 +202,19 @@ pub(crate) fn current(provider: &str) -> Logins {
         .unwrap_or_else(|| defaults(provider))
 }
 
-/// The [`MARKER`] assignment for `logins`; none for a harness that uses none.
+/// The [`MARKER`] assignment for `logins`; none where all are its own, as a
+/// launch without Vendetta's logins runs (see [`of_process`]).
 pub(crate) fn marker(logins: &Logins) -> Option<String> {
-    (!logins.is_empty()).then(|| {
-        let parts: Vec<_> = logins
-            .iter()
-            .map(|(provider, source)| format!("{}={}", provider.name(), source_name(*source)))
-            .collect();
-        format!("{MARKER}={}", parts.join(","))
-    })
+    logins
+        .values()
+        .any(|source| *source == Login::Coordinator)
+        .then(|| {
+            let parts: Vec<_> = logins
+                .iter()
+                .map(|(provider, source)| format!("{}={}", provider.name(), source_name(*source)))
+                .collect();
+            format!("{MARKER}={}", parts.join(","))
+        })
 }
 
 fn source_name(source: Login) -> &'static str {
@@ -231,8 +235,9 @@ pub(crate) fn read_marker(value: &str) -> Logins {
         .collect()
 }
 
-/// The logins process `pid` was started with, from its environment.
-pub(crate) fn of_process(pid: u32) -> Logins {
+/// The logins process `pid` of harness `provider` was started with, from its
+/// environment: with no marker, its own.
+pub(crate) fn of_process(provider: &str, pid: u32) -> Logins {
     let Ok(environ) = std::fs::read(format!("/proc/{pid}/environ")) else {
         return Logins::new();
     };
@@ -241,7 +246,12 @@ pub(crate) fn of_process(pid: u32) -> Logins {
         .split(|byte| *byte == 0)
         .find_map(|entry| std::str::from_utf8(entry).ok()?.strip_prefix(&prefix))
         .map(read_marker)
-        .unwrap_or_default()
+        .unwrap_or_else(|| {
+            uses(provider)
+                .into_iter()
+                .map(|login| (login, Login::Own))
+                .collect()
+        })
 }
 
 #[cfg(test)]
@@ -280,6 +290,8 @@ mod tests {
             logins
         );
         assert_eq!(marker(&Logins::new()), None);
+        let own = Logins::from([(LoginProvider::Codex, Login::Own)]);
+        assert_eq!(marker(&own), None);
     }
 
     #[test]

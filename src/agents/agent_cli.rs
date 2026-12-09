@@ -402,9 +402,9 @@ pub(crate) enum Command {
         /// each provider's (default: as --model).
         #[arg(long)]
         effort: Option<String>,
-        /// Where it takes one provider's login: PROVIDER=own|coordinator,
-        /// such as codex=coordinator; repeat for more. `vendetta agent
-        /// options` lists each harness's (default: its `[harnesses.ID] logins`).
+        /// Where it takes one login its harness uses: PROVIDER=own|coordinator;
+        /// repeat for more. `vendetta agent options` lists each harness's
+        /// (default: its `[harnesses.ID] logins`).
         #[arg(long = "login", value_name = "PROVIDER=SOURCE", value_parser = login_argument, conflicts_with = "person")]
         logins: Vec<Value>,
         /// An immutable session profile, as JSON, for a harness that takes

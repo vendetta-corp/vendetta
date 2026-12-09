@@ -439,6 +439,7 @@ impl ResumeGuard {
     }
 }
 
+#[allow(clippy::too_many_arguments)] // a resume's guard and kept logins beside the launch
 fn remember_launch<H: Terminal + ?Sized>(
     host: &H,
     provider: &str,
