@@ -220,6 +220,16 @@ codex_upstream = "http://127.0.0.1:{chatgpt.server_address[1]}"
         assert joined.returncode == 0, joined
         waiting.wait(lambda: (proxies / 'codex.sock').exists() and (proxies / 'claude.sock').exists(),
                      'the worker serves no codex.sock', 30)
+
+        def whoami():
+            with contextlib.suppress(OSError), socket_module.socket(socket_module.AF_UNIX) as probe:
+                probe.settimeout(10)
+                probe.connect(str(proxies / 'codex.sock'))
+                probe.sendall(b'GET /authapi/v1/user-auth-credential/whoami HTTP/1.1\r\nHost: x\r\n'
+                              b'Connection: close\r\n\r\n')
+                return probe.recv(64).split(b'\r\n', 1)[0]
+        # Joined, the worker serves its sockets before the coordinator serves its logins.
+        waiting.wait(lambda: whoami() == b'HTTP/1.1 200 OK', lambda: f'Codex\'s whoami: {whoami()}', 30)
         print('PASS the worker serves codex.sock beside claude.sock for its host on the coordinator\'s login')
 
         def launch():
