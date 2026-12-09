@@ -374,23 +374,7 @@ pub fn manifest_key(key: &str) -> bool {
     RESERVED.contains(&key) && key != "enabled"
 }
 
-/// An argv as one would type it.
-pub fn shell_words(argv: &[String]) -> String {
-    argv.iter()
-        .map(|arg| {
-            if !arg.is_empty()
-                && arg
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"-_./=:@+,".contains(&b))
-            {
-                arg.clone()
-            } else {
-                format!("'{}'", arg.replace('\'', r"'\''"))
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-}
+pub use crate::base::install::shell_words;
 
 /// Fails unless `sha256` is `bytes`'s.
 pub fn check_digest(bytes: &[u8], sha256: &str) -> Result<()> {

@@ -9,6 +9,7 @@ pub(crate) mod file_wake;
 pub(crate) mod files;
 pub(crate) mod harnesses;
 pub(crate) mod identity;
+pub(crate) mod install;
 pub(crate) mod link;
 pub(crate) mod peer;
 pub(crate) mod places;
