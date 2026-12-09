@@ -182,7 +182,7 @@ extension AppModelTests {
     func testASecretRequestIsACardAnsweredInPlace() async throws {
         let model = await secretsModel()
         let cards = (model.state.messages["t-approval"] ?? []).filter { $0.secret != nil }
-        XCTAssertEqual(cards.map { $0.secret?.decision?.state }, [.expired, .denied, .allowed, nil, nil, nil, nil])
+        XCTAssertEqual(cards.map { $0.secret?.decision?.state }, [.expired, .denied, .allowed, nil, nil, nil, nil, nil])
         let open = try XCTUnwrap(cards.first { $0.secret?.request == "r-gh" })
         let card = try XCTUnwrap(open.secret)
         XCTAssertEqual(card.command, "gh release create v2.4.0 --notes-file CHANGELOG.md")
