@@ -3185,9 +3185,17 @@ struct CheckoutLineText: View {
     var place: AgentPlace? = nil
 
     var body: some View {
-        HStack(spacing: 4) {
-            if let place { PlaceMark(place: place, separated: true) }
-            folders
+        // Without a place the line is the folders alone: a stack around them costs every row a
+        // layout pass more.
+        Group {
+            if let place {
+                HStack(spacing: 4) {
+                    PlaceMark(place: place, separated: true)
+                    folders
+                }
+            } else {
+                folders
+            }
         }
         .font(Quiet.Fonts.meta)
         .foregroundStyle(Quiet.faint)

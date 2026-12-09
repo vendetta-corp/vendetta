@@ -1021,7 +1021,9 @@ final class AppModel {
     /// Where a chat's agent runs: its worker, named as the coordinator names it, and its
     /// sandbox; nil off a coordinator for a host's own agent (#381).
     func place(of topic: Topic) -> AgentPlace? {
-        AgentPlace(worker: worker(of: topic).map { Self.displayName($0, names: knownWorkerNames) }, sandbox: topic.sandbox?.name)
+        // Off a fleet only the chat names its worker: no endpoint lookup for each row's draw.
+        let worker = topic.worker ?? (onWorkers ? worker(of: topic) : nil)
+        return AgentPlace(worker: worker.map { Self.displayName($0, names: knownWorkerNames) }, sandbox: topic.sandbox?.name)
     }
 
     /// A worker's name as a person reads it: never its id, which a server names a worker

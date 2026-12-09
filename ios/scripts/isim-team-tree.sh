@@ -19,10 +19,12 @@ says() { grep -q "text=.*$2" "$out/$1.txt"; }
 overview=vendetta://page/dashboard/overview
 store=agent:conv-t-store
 checkout=team:conv-t-store:conv-t-checkout
+# A tap on Top level lands only once the Overview has finished pushing in, which takes
+# isim up to 18 s.
 run all "wait 8; openurl $overview; wait 12; tapid lane-tab-working; wait 3; dump views $out/all.txt; shot $out/all.png; quit"
-run top "wait 8; openurl $overview; wait 12; tapid filter-level-top; wait 3; tapid lane-tab-working; wait 3; dump views $out/top.txt; shot $out/top.png; quit"
+run top "wait 8; openurl $overview; wait 18; tapid filter-level-top; wait 3; tapid lane-tab-working; wait 3; dump views $out/top.txt; shot $out/top.png; quit"
 # Narrowed to shop in the Filter sheet, Storefront lead's tree opened two levels.
-run tree "wait 8; openurl $overview; wait 12; tapid filter-level-top; wait 3; tapid ui-filter; wait 3; tapid filter-shop; wait 2; taptext Done; wait 3; tapid lane-tab-working; wait 3; tapid tree-$store; wait 3; tapid tree-$checkout; wait 3; dump views $out/tree.txt; shot $out/tree.png; quit"
+run tree "wait 8; openurl $overview; wait 18; tapid filter-level-top; wait 3; tapid ui-filter; wait 3; tapid filter-shop; wait 2; taptext Done; wait 3; tapid lane-tab-working; wait 3; tapid tree-$store; wait 3; tapid tree-$checkout; wait 3; dump views $out/tree.txt; shot $out/tree.png; quit"
 run list "wait 8; dump views $out/list.txt; shot $out/list.png; quit"
 run limited-list "wait 8; openurl vendetta://project/shop; wait 6; drag 200 700 200 250 1; wait 2; dump views $out/limited-list.txt; shot $out/limited-list.png; quit"
 run limited-chat "wait 8; openurl vendetta://topic/t-tax; wait 6; dump views $out/limited-chat.txt; shot $out/limited-chat.png; quit"
