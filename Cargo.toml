@@ -116,9 +116,10 @@ lto = "thin"
 
 # What the integration tests run (tests/fixtures/build.py): release code, without the link-time
 # optimisation and stripping that only shipped binaries need, so a change rebuilds quickly.
+# `lto = "off"`, not `false`: `false` still runs ThinLTO across a crate's codegen units.
 [profile.itest]
 inherits = "release"
-lto = false
+lto = "off"
 strip = false
 incremental = true
 codegen-units = 256
