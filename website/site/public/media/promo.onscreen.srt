@@ -24,7 +24,7 @@ It doesn't depend on one harness
 
 7
 00:00:20,999 --> 00:00:27,691
-Claude Code, Codex, omp, OpenCode, Gemini CLI and Aider, side by side
+Claude Code, Codex, omp, OpenCode and Antigravity CLI, side by side
 
 8
 00:00:27,691 --> 00:00:28,984

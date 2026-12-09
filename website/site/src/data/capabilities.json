@@ -99,11 +99,11 @@
      "clients": {
       "ios": {
        "level": "full",
-       "how": "Search field above the chat list: Titles, Messages, All scopes; runs on the device"
+       "how": "Search field above the chat list, or Cmd+K: one search over Titles, Messages, All, and exited conversations; runs on the device"
       },
       "web": {
        "level": "full",
-       "how": "`/` to the search field (Titles, Messages, All); Ctrl+K (Cmd+K) jumps by name"
+       "how": "`/`, Ctrl+K (Cmd+K), or the list's search box: one search over Titles, Messages, All, and exited conversations"
       },
       "tui": {
        "level": "full",
@@ -155,7 +155,7 @@
     },
     {
      "name": "Activity history",
-     "summary": "Exited conversations and recent events, newest first, kept seven days.",
+     "summary": "Exited conversations and recent events, newest first, kept seven days; muted agents listed last, under Muted.",
      "clients": {
       "ios": {
        "level": "full",
@@ -2014,11 +2014,11 @@
      "clients": {
       "ios": {
        "level": "full",
-       "how": "Choose chats, then New Manager; or the Manager chip in New Agent"
+       "how": "Choose chats, then New Manager; the Manager chip in New Agent; New Agent in Team in a manager's menu"
       },
       "web": {
        "level": "full",
-       "how": "Select agents (X), then New Manager"
+       "how": "Select agents (X), then New Manager; New Agent in Team in a manager's menu"
       },
       "tui": {
        "level": "full",
@@ -2034,7 +2034,7 @@
       },
       "cli": {
        "level": "full",
-       "how": "`agent create --manager --project P --member KEY --task T`"
+       "how": "`agent create --manager --project P --member KEY --task T`; `--in-team KEY` starts one in a team"
       }
      }
     },
@@ -2064,7 +2064,7 @@
       },
       "cli": {
        "level": "full",
-       "how": "`agent team-defaults`; `[harnesses.PROVIDER] team`"
+       "how": "`agent team-defaults`; `[workflows.default.team]`"
       }
      }
     },
@@ -2155,6 +2155,36 @@
       "cli": {
        "level": "full",
        "how": "`agent notify` flags a reply"
+      }
+     }
+    },
+    {
+     "name": "Workflows",
+     "summary": "Instructions by role and team settings from a Git repository, for every agent they apply to.",
+     "clients": {
+      "ios": {
+       "level": "full",
+       "how": "Settings → Workflows: review, install, update, remove, your own text by role"
+      },
+      "web": {
+       "level": "full",
+       "how": "Settings → Workflows: review, install, update, remove, your own text by role"
+      },
+      "tui": {
+       "level": "full",
+       "how": "Settings → Workflows plugin page"
+      },
+      "chat": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "desktop": {
+       "level": "no",
+       "how": "Not offered here."
+      },
+      "cli": {
+       "level": "full",
+       "how": "`vendetta workflow review/install/list/show`; `workflows = [...]` in a project file"
       }
      }
     }
