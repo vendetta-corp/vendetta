@@ -1181,6 +1181,16 @@ mod tests {
     }
 
     #[test]
+    fn joining_with_no_config_keeps_the_installed_defaults() {
+        // As `join` writes it where there is no config: a terminal to start agents in.
+        let joined = with_table(DEFAULT_CONFIG, "https://c.example");
+        let config =
+            crate::config::Config::parse(&joined, std::path::Path::new("/c/config.toml")).unwrap();
+        assert!(config.plugins.contains_key("terminal-tmux"), "{joined}");
+        assert!(joined.ends_with("[coordinator]\nurl = \"https://c.example\"\n"));
+    }
+
+    #[test]
     fn the_app_endpoint_is_its_public_url_as_a_websocket() {
         use crate::coordinator::app_endpoint as endpoint_of;
         assert_eq!(

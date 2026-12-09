@@ -51,7 +51,10 @@ These rules are the owner's: change them only when asked, and add new ones here.
   project's `default_place` first, every place with its os, tags, and checkout, clone,
   or refusal. A place launches by `project_id`, `place`, and the folder's `subdir` within its
   checkout here; `host` with a folder outside every checkout here launches by folder as
-  before. A folder launch by a sandbox project's name would start in its sandbox.
+  before, unless it has no checkout here and the folder, not typed, is not here (another
+  worker's checkout): then by `project_id`, cloning first. A launch that clones follows the
+  job (`create_after_clone`, `crates/protocol/src/rpc/projects.rs`); Esc closes the dialog
+  meanwhile, and the launch goes on, opening nothing. A folder launch by a sandbox project's name would start in its sandbox.
   On `host`, a folder the owner did not type that is outside its checkout here (a sandbox's
   pane's) gives way to that checkout. A
   refused place never reaches the confirmation.
@@ -73,4 +76,4 @@ sessions outside every repository: a session in this checkout would join its rec
 (`VENDETTA_TEST_CHOOSER_READ_MS` holds it back), the agent opened from selected, Ctrl+K's
 entries and order, and jumping to an agent and to a project. The kit's ranking has unit
 tests in `crates/kit/src/switcher.rs`. Records and checkouts: `headers_are_records_*`
-(`ui/tests.rs`); the Place field: `the_place_defaults_*`, and the Folder: `a_worktree_folder_*` (`launch_ui/tests.rs`).
+(`ui/tests.rs`); the Place field: `the_place_defaults_*`, `here_with_no_checkout_*`, `a_launch_waiting_for_its_clone_*`, and the Folder: `a_worktree_folder_*` (`launch_ui/tests.rs`).
