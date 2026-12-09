@@ -749,6 +749,47 @@ fn the_place_defaults_to_the_projects_and_says_what_each_offers() {
 }
 
 #[test]
+fn here_with_no_checkout_it_clones_by_the_projects_id() {
+    // Another worker's checkout is the folder the chooser opened with.
+    let projects: Vec<ListedProject> = serde_json::from_value(serde_json::json!([
+        {"id": "git:https://git.example.dev/u/repo", "name": "repo",
+         "checkouts": [{"place": "arch", "path": "/home/u/repo"}],
+         "places": [
+            {"place": "host", "os": "macos", "clonable": true},
+            {"place": "arch", "os": "linux", "checkout": "/home/u/repo"}]}
+    ]))
+    .unwrap();
+    let mut dialog =
+        Dialog::new("repo".into(), "/nonexistent-u/repo".into(), vec![]).with_projects(projects);
+    assert_eq!(
+        dialog.arguments().unwrap(),
+        serde_json::json!({"provider": "claude", "project_id": "git:https://git.example.dev/u/repo",
+            "place": "host"})
+    );
+    let text = rendered(|frame| dialog.draw(frame, &Keys::default()));
+    assert!(
+        text.contains("host · macOS · clones it there · default")
+            && text.contains("a new clone on host")
+            && !text.contains("/nonexistent-u"),
+        "{text}"
+    );
+    // A folder the owner types is theirs: it starts there, by folder.
+    dialog.field = dialog
+        .inputs()
+        .iter()
+        .position(|input| *input == Input::Folder)
+        .unwrap();
+    dialog.paste("x");
+    assert!(
+        dialog
+            .arguments()
+            .unwrap_err()
+            .to_string()
+            .contains("/nonexistent-u/repox is not an existing folder")
+    );
+}
+
+#[test]
 fn a_dialog_opened_before_the_harnesses_takes_the_default_once_they_arrive() {
     let mut dialog = Dialog::new("project".into(), "/tmp".into(), vec![]);
     // As when the worker had listed no harness yet.

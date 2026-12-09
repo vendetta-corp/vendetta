@@ -268,15 +268,43 @@ pub fn table() -> HashMap<u32, (u32, String)> {
         .collect()
 }
 
-/// The program's name, as the kernel keeps it from its executable.
+/// The program's name, as the kernel keeps it from its executable. Another
+/// user's process (launchd, `login`) has no full info for this one: its short
+/// info gives its parent and name, so an ancestry walk passes through it.
 pub fn info(pid: u32) -> Option<(u32, String)> {
-    let info = bsd(pid)?;
-    let mut name = text(&info.pbi_name);
-    if name.is_empty() {
-        name = text(&info.pbi_comm);
-    }
+    let (parent, name) = match bsd(pid) {
+        Some(info) => {
+            let mut name = text(&info.pbi_name);
+            if name.is_empty() {
+                name = text(&info.pbi_comm);
+            }
+            (info.pbi_ppid, name)
+        }
+        None => {
+            let info = short(pid)?;
+            (info.pbsi_ppid, text(&info.pbsi_comm))
+        }
+    };
     let name = String::from_utf8_lossy(&name);
-    Some((info.pbi_ppid, name.split_whitespace().next()?.to_owned()))
+    Some((parent, name.split_whitespace().next()?.to_owned()))
+}
+
+/// `PROC_PIDT_SHORTBSDINFO`, which the kernel gives for any user's process.
+fn short(pid: u32) -> Option<libc::proc_bsdshortinfo> {
+    // SAFETY: an all-zero proc_bsdshortinfo is valid, and the kernel writes
+    // at most `size` bytes into it.
+    let mut info: libc::proc_bsdshortinfo = unsafe { mem::zeroed() };
+    let size = mem::size_of::<libc::proc_bsdshortinfo>() as c_int;
+    let written = unsafe {
+        libc::proc_pidinfo(
+            pid as c_int,
+            libc::PROC_PIDT_SHORTBSDINFO,
+            0,
+            (&mut info as *mut libc::proc_bsdshortinfo).cast(),
+            size,
+        )
+    };
+    (written == size).then_some(info)
 }
 
 pub fn owner(pid: u32) -> Option<u32> {
@@ -623,5 +651,18 @@ mod tests {
         let (command_line, environment) = parse_arguments(&buffer).unwrap();
         assert_eq!(command_line, b"sleep\x0030\0");
         assert_eq!(environment, b"HOME=/Users/a\0PATH=/bin\0");
+    }
+
+    #[test]
+    fn this_process_ancestry_reaches_launchd() {
+        // launchd and other root processes give no full info to a user.
+        let mut pid = std::process::id();
+        for _ in 0..128 {
+            if pid == 0 {
+                return;
+            }
+            pid = info(pid).unwrap_or_else(|| panic!("no info for {pid}")).0;
+        }
+        panic!("no root above this process");
     }
 }

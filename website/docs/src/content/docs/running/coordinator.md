@@ -95,7 +95,8 @@ its id and token in `enrollment.json` there, and adds this to its config:
 url = "https://coordinator.example.ts.net"
 ```
 
-The running worker links within a few seconds; no restart is needed.
+A worker with no config yet gets the default one `install.sh` writes, with that table
+added. The running worker links within a few seconds; no restart is needed.
 
 ## Pair the apps with it
 
