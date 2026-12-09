@@ -1,7 +1,7 @@
 ---
 title: "Coordinator"
 description: "A coordinator links your workers: one per host, each running its own agents."
-lastUpdated: 2026-12-09
+lastUpdated: 2026-12-08
 lead: false
 ---
 
