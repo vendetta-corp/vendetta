@@ -5,7 +5,7 @@ pages](plugin-ui-settings.md) and pickers the worker publishes as plugin `vendet
 (`src/tools/page.rs`) and answers itself, the owner's alone: a caller the owner check refuses
 (an agent) gets `owner_only` for the page and its actions, before anything of it is looked up.
 They are built from what the tools plugin reported (names, states, tool names, other workers'
-catalogs), never a definition or a token, every second while the plugin runs (`connections.rs`'s
+catalogs), never a definition or a token, every second while the plugin runs (`src/worker/own_ui.rs`'s
 `republish`).
 
 ## Contributions and pages

@@ -1,7 +1,9 @@
 //! The areas above agents, as agents asks them ([`crate::agents::above`]).
 
 use anyhow::Result;
+use serde_json::Value;
 use std::collections::BTreeSet;
+use vendetta_protocol::rpc::projects::ProjectRecord;
 use vendetta_protocol::rpc::workflows::Settings;
 
 struct Areas;
@@ -92,7 +94,55 @@ impl crate::agents::above::Above for Areas {
     }
 }
 
-/// Lets agents ask the areas above it: once, at startup.
+impl crate::people::above::Above for Areas {
+    fn is_declared(&self, conversation: &str, process: &str) -> bool {
+        crate::projects::file::is_declared(conversation, process)
+    }
+
+    fn forget_declared(&self, keys: &[String]) -> Result<()> {
+        crate::projects::file::forget_conversations(keys)
+    }
+
+    fn claim_owner_resume(
+        &self,
+        keys: &[&str],
+    ) -> Result<Option<crate::people::above::ResumeClaim>> {
+        crate::projects::file::claim_owner_resume(keys)
+    }
+
+    fn settle_owner_resume(
+        &self,
+        claim: &crate::people::above::ResumeClaim,
+        failed: Option<String>,
+    ) -> Result<()> {
+        crate::projects::file::settle_owner_resume(claim, failed)
+    }
+
+    fn mark_declared(&self, entries: &mut [Value]) {
+        crate::projects::file::mark(entries);
+    }
+
+    fn merge_place(
+        &self,
+        place: &str,
+        reported: &[ProjectRecord],
+        repo: Option<&str>,
+    ) -> Result<()> {
+        crate::projects::registry::merge_place(place, reported, repo)
+    }
+
+    fn serve_workflows(
+        &self,
+        link: &crate::people::sandboxes::link::Link,
+        payload: &Value,
+    ) -> Option<Result<Value>> {
+        crate::workflows::host::is_ask(payload)
+            .then(|| crate::workflows::host::serve(link, payload))
+    }
+}
+
+/// Lets agents and people ask the areas above them: once, at startup.
 pub(crate) fn install() {
     crate::agents::above::install(&Areas);
+    crate::people::above::install(&Areas);
 }

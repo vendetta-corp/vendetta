@@ -12,13 +12,10 @@ use std::{
     sync::{OnceLock, atomic::AtomicBool},
     time::Duration,
 };
-use vendetta_protocol::{
-    Event,
-    secrets::{
-        AgentRef, DESCRIBE, DescribeArgs, Described, ErrorCode, Item, MAX_VALUE, ProviderStatus,
-        REVEAL, RevealArgs, Revealed, SAVE, SEARCH, STATUS, SaveArgs, Saved, SearchArgs,
-        SearchResult, SecretRef, SecretValue,
-    },
+use vendetta_protocol::secrets::{
+    AgentRef, DESCRIBE, DescribeArgs, Described, ErrorCode, Item, MAX_VALUE, ProviderStatus,
+    REVEAL, RevealArgs, Revealed, SAVE, SEARCH, STATUS, SaveArgs, Saved, SearchArgs, SearchResult,
+    SecretRef, SecretValue,
 };
 use vendetta_secrets::{Asker, Given, Providers, Secrets, coded, policy};
 
@@ -79,20 +76,13 @@ pub(crate) fn start(alert: vendetta_secrets::Alert, tmux_socket: PathBuf) -> Res
     )
 }
 
-/// Keeps the Secrets settings page current, published through the worker's own UI.
+/// Keeps the Secrets settings page current: `changed` publishes the
+/// worker's own UI again.
 pub(crate) fn start_page(
     chats: impl Fn() -> Vec<String> + Send + 'static,
-    publish: Box<dyn Fn(&Event) + Send + Sync>,
+    changed: impl Fn() + Send + 'static,
 ) {
-    vendetta_secrets::page::start(worker(), chats, move || {
-        match crate::people::connections::republish() {
-            Ok(true) => publish(&Event::Ui {
-                plugin: vendetta_plugins::ui::WORKER.to_owned(),
-            }),
-            Ok(false) => {}
-            Err(error) => eprintln!("The worker's own UI: {error:#}"),
-        }
-    });
+    vendetta_secrets::page::start(worker(), chats, changed);
 }
 
 fn from_admin<R: serde::de::DeserializeOwned>(

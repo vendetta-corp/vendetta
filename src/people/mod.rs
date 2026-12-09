@@ -2,6 +2,7 @@
 //! Vendetta under the admin's account, the admin's instances, shares between
 //! people, container sandboxes, and what the admin gives people.
 
+pub(crate) mod above;
 pub(crate) mod admin;
 pub(crate) mod connections;
 pub(crate) mod handle;

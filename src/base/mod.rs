@@ -11,6 +11,7 @@ pub(crate) mod identity;
 pub(crate) mod link;
 pub(crate) mod peer;
 pub(crate) mod places;
+pub(crate) mod project_identity;
 pub(crate) mod proxies;
 pub(crate) mod settings;
 pub(crate) mod source;

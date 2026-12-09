@@ -59,7 +59,7 @@ pub fn own_id(sandbox: &super::Sandbox) -> Option<String> {
         .clone
         .canonicalize()
         .unwrap_or(sandbox.clone.clone());
-    Some(crate::projects::identity::local(
+    Some(crate::base::project_identity::local(
         &clone.join(".git"),
         &sandbox.name,
     ))
@@ -178,7 +178,7 @@ pub fn place_entry(own: &Own, entry: &mut Value) {
     {
         Some(id) => {
             // Shown by its record's name, once the host files it.
-            if let Some(name) = crate::projects::registry::name_of(&id) {
+            if let Some(name) = crate::agents::above::above().project_name(&id) {
                 map.insert("project".into(), Value::String(name.clone()));
                 map.insert("project_name".into(), Value::String(name));
             }
@@ -222,6 +222,7 @@ mod tests {
 
     #[test]
     fn a_sandboxes_clone_is_its_own_project_whatever_its_origin_says() {
+        crate::worker::above::install();
         let listed = json!({"projects": [
             {"id": "git:h.dev/o/lab", "name": "lab-repo", "checkouts": [{"place": "host", "path": "/s/m/lab"}]},
             {"id": "local:host:cd", "name": "other", "checkouts": [{"place": "host", "path": "/s/m/x"}]}]});
@@ -290,6 +291,7 @@ mod tests {
 
     #[test]
     fn an_entry_carries_its_project_and_checkout_on_this_sandbox() {
+        crate::worker::above::install();
         let mut entry = json!({"project_id": "local:host:ab",
                                "checkout": {"place": "host", "path": "/s/m/r"}});
         place_entry(&lab(None), &mut entry);

@@ -1885,7 +1885,7 @@ fn origin_url(sandbox: &Sandbox) -> Option<String> {
     }
     // The target's gitconfig may not be written yet: the hosts the admin's
     // git proxy serves say the same.
-    let host = crate::projects::identity::normalize(&url)?
+    let host = crate::base::project_identity::normalize(&url)?
         .split_once('/')
         .map(|(host, _)| host.to_owned())?;
     let served = vendetta_protocol::socket_path()

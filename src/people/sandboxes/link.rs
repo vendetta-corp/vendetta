@@ -591,7 +591,7 @@ impl Link {
             let repo = (!self.sandbox.attached)
                 .then(|| self.sandbox.repo.canonicalize().ok())
                 .flatten();
-            if let Err(error) = crate::projects::registry::merge_place(
+            if let Err(error) = crate::people::above::above().merge_place(
                 &self.sandbox.name,
                 &records,
                 repo.as_deref().and_then(std::path::Path::to_str),
@@ -1289,8 +1289,8 @@ fn serve_host_call(link: &Link, links: &Links, call: u64) {
         if super::secrets::is_secret(&payload) {
             return super::secrets::serve(&link.sandbox.name, &payload, &AtomicBool::new(false));
         }
-        if crate::workflows::host::is_ask(&payload) {
-            return crate::workflows::host::serve(link, &payload);
+        if let Some(answer) = crate::people::above::above().serve_workflows(link, &payload) {
+            return answer;
         }
         let caller = host_caller(&link.sandbox, &payload["caller"])?;
         let params = json!({"plugin": payload["plugin"], "action": payload["action"], "args": payload["args"]});

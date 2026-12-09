@@ -90,13 +90,13 @@ note = "The link envelope's framing, windows and backpressure, and both ends ope
 
 [[test]]
 run = "cargo nextest run -p vendetta --bin vendetta sandboxes::link sandboxes::sockets && cargo nextest run -p vendetta-tools mcp_bridge"
-paths = ["src/people/sandboxes/link.rs", "src/people/sandboxes/report.rs", "src/people/sandboxes/sockets.rs", "crates/link/src/writer.rs", "plugins/tools/src/mcp_bridge.rs"]
+paths = ["src/people/sandboxes/link.rs", "src/people/sandboxes/report.rs", "src/people/sandboxes/sockets.rs", "crates/link/src/writer.rs", "plugins/tools/src/mcp_bridge.rs", "src/people/above.rs", "src/worker/above.rs"]
 within = "tests/rust-tests"
 note = "An old-wire reporter (stand-in: link protocol 2, or pipes in the host's range) against the host: refused at once with protocol mismatch naming sandbox update-all, its reporter ended, no relink before BACKOFF_MOST; a hello alone never resets the backoff; a bridge whose server ends every connection at once reconnects a handful of times, not thousands."
 
 [[test]]
 run = "cargo nextest run -p vendetta-protocol -p vendetta-app-wire schema && cargo nextest run -p vendetta --bin vendetta schema_tests && cargo nextest run -p vendetta-app schema_tests"
-paths = ["docs/protocol.md", "docs/app-protocol.md", "docs/schema/**", "src/control/server.rs", "src/control/methods/**", "src/people/peers/route.rs", "src/people/sandboxes/route.rs", "src/worker/fleet.rs", "src/people/admin/mod.rs", "src/people/sharing/mod.rs", "plugins/app/src/app_server/handle.rs", "src/base/peer.rs", "src/people/handle.rs"]
+paths = ["docs/protocol.md", "docs/app-protocol.md", "docs/schema/**", "src/control/server.rs", "src/control/methods/**", "src/people/peers/route.rs", "src/people/sandboxes/route.rs", "src/worker/fleet.rs", "src/people/admin/mod.rs", "src/people/sharing/mod.rs", "plugins/app/src/app_server/handle.rs", "src/base/peer.rs", "src/people/handle.rs", "src/people/above.rs", "src/worker/above.rs"]
 within = "tests/rust-tests"
 note = "The control socket's and app protocol's schemas: every method the worker serves listed, none it doesn't, each named in its page, docs/schema/*.json current (`UPDATE_SCHEMA=1 cargo test -p vendetta-protocol -p vendetta-app-wire schema` rewrites them)."
 
@@ -298,7 +298,7 @@ note = "One owned coordinator and owned workers: invite, join, link, another wor
 
 [[test]]
 run = "python3 tests/coordinator_sandboxes.py"
-paths = ["src/worker/fleet.rs", "src/coordinator/route.rs", "src/people/sandboxes/route.rs", "src/people/remote.rs", "tests/coordinator_sandboxes.py", "src/people/handle.rs"]
+paths = ["src/worker/fleet.rs", "src/coordinator/route.rs", "src/people/sandboxes/route.rs", "src/people/remote.rs", "tests/coordinator_sandboxes.py", "src/people/handle.rs", "src/people/above.rs", "src/worker/above.rs"]
 before = ["itest", "sandbox"]
 needs = "Docker"
 exclusive = "container-runtime"
@@ -405,7 +405,7 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/app_fast_create.py"
-paths = ["src/control/methods/launch.rs", "src/control/methods.rs", "src/people/sandboxes/route.rs", "crates/protocol/src/rpc/launch.rs", "crates/chat-router/src/topics.rs", "crates/chat-router/src/transport.rs", "plugins/app/src/app/starting.rs", "plugins/app/src/app/topics.rs", "plugins/app/src/app_server/starting.rs", "plugins/app/src/app_server/handle.rs", "tests/app_fast_create.py", "src/agents/handle.rs", "src/people/handle.rs", "src/projects/handle.rs", "src/control/methods/handles.rs"]
+paths = ["src/control/methods/launch.rs", "src/control/methods.rs", "src/people/sandboxes/route.rs", "crates/protocol/src/rpc/launch.rs", "crates/chat-router/src/topics.rs", "crates/chat-router/src/transport.rs", "plugins/app/src/app/starting.rs", "plugins/app/src/app/topics.rs", "plugins/app/src/app_server/starting.rs", "plugins/app/src/app_server/handle.rs", "tests/app_fast_create.py", "src/agents/handle.rs", "src/people/handle.rs", "src/projects/handle.rs", "src/control/methods/handles.rs", "src/people/above.rs", "src/worker/above.rs"]
 before = ["itest"]
 
 [[test]]
@@ -426,12 +426,12 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/projects.py"
-paths = ["src/projects/registry.rs", "src/projects/identity.rs", "src/projects/placing.rs", "src/people/admin/jobs.rs", "src/control/methods/projects.rs", "crates/protocol/src/rpc/projects.rs", "src/control/methods/agents.rs", "src/control/methods/launch.rs", "src/agents/overview.rs", "src/scheduling/dispatch.rs", "crates/schedule/**", "tests/projects.py", "src/projects/handle.rs"]
+paths = ["src/projects/registry.rs", "src/base/project_identity.rs", "src/projects/placing.rs", "src/people/admin/jobs.rs", "src/control/methods/projects.rs", "crates/protocol/src/rpc/projects.rs", "src/control/methods/agents.rs", "src/control/methods/launch.rs", "src/agents/overview.rs", "src/scheduling/dispatch.rs", "crates/schedule/**", "tests/projects.py", "src/projects/handle.rs"]
 before = ["itest"]
 
 [[test]]
 run = "python3 tests/projects_bench.py --max-ms 15"
-paths = ["src/control/methods/projects.rs", "src/projects/registry.rs", "src/projects/placing.rs", "src/projects/identity.rs", "tests/projects_bench.py"]
+paths = ["src/control/methods/projects.rs", "src/projects/registry.rs", "src/projects/placing.rs", "src/base/project_identity.rs", "tests/projects_bench.py"]
 before = ["itest"]
 exclusive = true  # timing
 note = "list_projects on 60 repositories, 30 open in terminal sessions: its median under 15 ms (was 33 ms when it scanned and asked the host for sessions on every call). --records FILE starts from a copy of a saved projects.json; --load N adds busy processes."
@@ -448,7 +448,7 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/team_create.py"
-paths = ["src/agents/joining.rs", "src/agents/teams.rs", "src/agents/mutes.rs", "src/control/methods/launch.rs", "src/people/sandboxes/route.rs", "src/worker/fleet.rs", "tests/team_create.py", "src/people/handle.rs"]
+paths = ["src/agents/joining.rs", "src/agents/teams.rs", "src/agents/mutes.rs", "src/control/methods/launch.rs", "src/people/sandboxes/route.rs", "src/worker/fleet.rs", "tests/team_create.py", "src/people/handle.rs", "src/people/above.rs", "src/worker/above.rs"]
 before = ["itest"]
 
 [[test]]
@@ -1209,7 +1209,7 @@ note = "Its Core tests also run on Linux; the AppKit app builds only on a Mac."
 
 [[test]]
 run = "python3 tests/sharing.py"
-paths = ["src/people/peers/**", "src/people/sharing/**", "src/people/connections.rs", "src/people/remote.rs", "src/claude_proxy.rs", "src/git_proxy.rs", "plugins/git-proxy/**", "src/base/settings/claude.rs"]
+paths = ["src/people/peers/**", "src/people/sharing/**", "src/people/connections.rs", "src/people/remote.rs", "src/claude_proxy.rs", "src/git_proxy.rs", "plugins/git-proxy/**", "src/base/settings/claude.rs", "src/worker/own_ui.rs"]
 before = ["itest", "sandbox"]
 needs = "Docker or Podman"
 
@@ -1259,7 +1259,7 @@ note = "A sandbox agent's type_secret through the tools gateway: the browser's s
 
 [[test]]
 run = "python3 tests/secrets_people.py"
-paths = ["src/people/secrets/**", "src/people/peers/serve.rs", "src/people/shared_services.rs", "src/people/sharing/**", "src/secrets/mod.rs", "crates/secrets/src/lib.rs", "crates/secrets/src/sight.rs", "crates/secrets/src/policy.rs", "tests/secrets_people.py", "src/base/peer.rs", "src/people/handle.rs"]
+paths = ["src/people/secrets/**", "src/people/peers/serve.rs", "src/people/shared_services.rs", "src/people/sharing/**", "src/secrets/mod.rs", "crates/secrets/src/lib.rs", "crates/secrets/src/sight.rs", "crates/secrets/src/policy.rs", "tests/secrets_people.py", "src/base/peer.rs", "src/people/handle.rs", "src/worker/own_ui.rs"]
 before = ["itest"]
 note = "Passwords the admin shares with people, with the stand-in password manager: the admin's link methods, its audit, and a person's worker using the admin's provider."
 
@@ -1294,7 +1294,7 @@ needs = "Docker or Podman"
 
 [[test]]
 run = "python3 tests/remote_services.py"
-paths = ["src/people/remote_services.rs", "src/people/sandboxes/link.rs", "src/people/sandboxes/report.rs", "crates/plugins/src/services.rs", "crates/protocol/src/services.rs", "tests/remote_services.py"]
+paths = ["src/people/remote_services.rs", "src/people/sandboxes/link.rs", "src/people/sandboxes/report.rs", "crates/plugins/src/services.rs", "crates/protocol/src/services.rs", "tests/remote_services.py", "src/people/above.rs", "src/worker/above.rs"]
 before = ["itest", "sandbox"]
 needs = "Docker or Podman"
 note = "service_call at a sandbox: remote methods only, as host, uncertain on a link drop, never resent."
@@ -1327,7 +1327,7 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/sandboxes_attach.py"
-paths = ["src/people/sandboxes/**", "crates/link/**", "crates/provision/**", "plugins/provision-docker/**", "plugins/provision-ssh/**", "src/people/remote.rs", "src/people/sharing/methods.rs", "src/claude_proxy.rs", "src/people/connections.rs", "tests/sandboxes_attach.py", "src/base/settings/claude.rs", "src/base/settings/sandboxes.rs"]
+paths = ["src/people/sandboxes/**", "crates/link/**", "crates/provision/**", "plugins/provision-docker/**", "plugins/provision-ssh/**", "src/people/remote.rs", "src/people/sharing/methods.rs", "src/claude_proxy.rs", "src/people/connections.rs", "tests/sandboxes_attach.py", "src/base/settings/claude.rs", "src/base/settings/sandboxes.rs", "src/worker/own_ui.rs"]
 before = ["itest", "sandbox"]
 needs = "Docker (or Podman with --runtime podman) and sshd for the owned box"
 exclusive = "container-runtime"  # it builds and removes a sandbox image
@@ -1360,7 +1360,7 @@ needs = "Docker or Podman"
 
 [[test]]
 run = "python3 tests/providers.py"
-paths = ["src/people/connections.rs", "crates/plugins/src/calls.rs"]
+paths = ["src/people/connections.rs", "crates/plugins/src/calls.rs", "src/worker/own_ui.rs"]
 before = ["itest"]
 
 [[test]]
@@ -1408,7 +1408,7 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/tools_pages.py"
-paths = ["src/tools/page.rs", "src/tools/mod.rs", "src/control/server.rs", "src/people/connections.rs", "crates/plugins/src/ui.rs", "plugins/tools/**", "tests/tools_pages.py", "src/base/peer.rs"]
+paths = ["src/tools/page.rs", "src/tools/mod.rs", "src/control/server.rs", "src/people/connections.rs", "crates/plugins/src/ui.rs", "plugins/tools/**", "tests/tools_pages.py", "src/base/peer.rs", "src/worker/own_ui.rs"]
 before = ["itest"]
 
 [[test]]
@@ -1437,7 +1437,7 @@ before = ["itest", "harness-echo"]
 [[test]]
 run = "python3 tests/plugin_install.py"
 note = "vendetta plugin install from a local repository's subfolder, the worker running it, an update and Remove from Settings' Plugins page."
-paths = ["src/plugins/install/**", "src/control/server.rs", "src/control/methods.rs", "src/people/connections.rs", "examples/plugins/**", "docs/plugin-authoring.md", "tests/plugin_install.py", "docs/dev/plugin-install.md", "src/base/source.rs", "src/agents/handle.rs", "src/people/handle.rs", "src/projects/handle.rs", "src/control/methods/handles.rs", "src/base/peer.rs"]
+paths = ["src/plugins/install/**", "src/control/server.rs", "src/control/methods.rs", "src/people/connections.rs", "examples/plugins/**", "docs/plugin-authoring.md", "tests/plugin_install.py", "docs/dev/plugin-install.md", "src/base/source.rs", "src/agents/handle.rs", "src/people/handle.rs", "src/projects/handle.rs", "src/control/methods/handles.rs", "src/base/peer.rs", "src/worker/own_ui.rs"]
 before = ["itest"]
 
 [[test]]
@@ -1684,7 +1684,7 @@ paths = ["tests/fixtures/resources-*.json", "ios/scripts/resources-fixture.py", 
 
 [[test]]
 run = "python3 tests/removed_worktree.py"
-paths = ["src/projects/registry.rs", "src/projects/identity.rs", "crates/protocol/src/agent.rs", "crates/chat-router/src/regroup.rs", "crates/chat-router/src/topics.rs", "src/control/methods/agents.rs", "tests/removed_worktree.py"]
+paths = ["src/projects/registry.rs", "src/base/project_identity.rs", "crates/protocol/src/agent.rs", "crates/chat-router/src/regroup.rs", "crates/chat-router/src/topics.rs", "src/control/methods/agents.rs", "tests/removed_worktree.py"]
 before = ["itest"]
 note = "The real app plugin on an owned worker: an agent whose worktree is removed, inside a repository holding its repository, stays in its project in list_agents, list_history, list_projects, and its chat's group; a chat filed in another project's group moves back and the group made for it goes."
 
@@ -1781,7 +1781,7 @@ note = "omp stand-ins that stay starting, on an owned worker and tmux server: cr
 
 [[test]]
 run = "python3 tests/sandbox_omp.py"
-paths = ["plugins/harness-omp/src/lib.rs", "plugins/harness-omp/integrations/omp.ts", "src/worker/proxies.rs", "src/base/proxies.rs", "src/people/sandboxes/proxy_check.rs", "src/people/sandboxes/cli.rs", "src/people/sandboxes/link.rs", "src/people/sandboxes/route.rs", "integrations/sandbox/**", "tests/fixtures/sandbox_build.py", "tests/sandbox_omp.py", "src/people/handle.rs"]
+paths = ["plugins/harness-omp/src/lib.rs", "plugins/harness-omp/integrations/omp.ts", "src/worker/proxies.rs", "src/base/proxies.rs", "src/people/sandboxes/proxy_check.rs", "src/people/sandboxes/cli.rs", "src/people/sandboxes/link.rs", "src/people/sandboxes/route.rs", "integrations/sandbox/**", "tests/fixtures/sandbox_build.py", "tests/sandbox_omp.py", "src/people/handle.rs", "src/people/above.rs", "src/worker/above.rs"]
 before = ["itest", "sandbox"]
 needs = "Docker or Podman, and omp"
 dirs = "real"  # rootless Podman

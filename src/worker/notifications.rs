@@ -514,7 +514,7 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
             crate::secrets::worker()
                 .install_owner_agents(std::sync::Arc::new(crate::control::delegated::Card));
             // What the admin gives this person, on their Connections.
-            crate::people::connections::start(server.publisher());
+            crate::worker::own_ui::start(server.publisher());
             crate::base::serving();
             // The sharing store, whoever wrote it: `sharing` when it changed.
             crate::people::sharing::watch(server.publisher());
@@ -591,7 +591,11 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
         // The Secrets settings page; a sandbox's agents use their host's.
         if std::env::var_os(crate::people::sandboxes::INSIDE_ENV).is_none() {
             let supervision = supervision.clone();
-            crate::secrets::start_page(move || supervision.chat_approvers(), server.publisher());
+            let publish = server.publisher();
+            crate::secrets::start_page(
+                move || supervision.chat_approvers(),
+                move || crate::worker::own_ui::republished(&publish),
+            );
         }
     }
     let directory = history::directory();
