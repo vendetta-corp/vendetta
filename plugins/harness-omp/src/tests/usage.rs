@@ -86,7 +86,8 @@ vendetta_harness::both_ways! {
             (16, 26, 400, 5, Some(4), 3)
         );
         assert!((session.cost_usd.unwrap() - 0.76).abs() < 1e-9);
-        assert!(info.limits.is_empty() && info.plan.is_none());
+        // Its plan and limits come from the extension's reading of omp's usage
+        // reports, never the transcript (`usage::tests`).
 
         // OMP's own context count wins; a model change is the model from then on.
         append(

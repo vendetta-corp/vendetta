@@ -135,8 +135,8 @@ restart_stale_when_idle = true   # restart one on an older build once idle for 1
 ## Usage limits
 
 An agent whose turn ended on its provider's usage limit reads *limited*, with when the
-limit resets where its harness knows (Claude's and Codex's plan windows; omp's errors
-name none), and turns idle once that time has passed. You get one alert when it happens.
+limit resets where its harness knows (Claude's and Codex's plan windows; omp's from its
+usage reports, for the providers omp reads usage of), and turns idle once that time has passed. You get one alert when it happens.
 
 ```toml
 [harnesses]

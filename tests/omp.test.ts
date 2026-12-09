@@ -6,7 +6,7 @@ import { createConnection } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import type { AskToolInput, ExtensionAPI, ExtensionContext, ToolDefinition } from "@oh-my-pi/pi-coding-agent";
 import { createInteractiveBridge, kernel, type Identity, type Question, type Request } from "../crates/harness/integrations/interactive";
-import extension, { integrationReplaced, launchName, offeredModels, sourceDigest, claudeModelsPath, claudeOrigin, claudePlaceholder, claudeUsageAccount, claudeUsagePath, sharedClaudeLogin, workflowReader } from "../plugins/harness-omp/integrations/omp";
+import extension, { accountReport, limitResets, planLimits, integrationReplaced, launchName, offeredModels, sourceDigest, claudeModelsPath, claudeOrigin, claudePlaceholder, claudeUsageAccount, claudeUsagePath, sharedClaudeLogin, workflowReader } from "../plugins/harness-omp/integrations/omp";
 import { createServer } from "node:net";
 
 test.each([true, false])("omp tracks root lifecycle without child interference (hasUI=%s)", async (hasUI) => {
@@ -117,6 +117,82 @@ test.each([true, false])("omp tracks root lifecycle without child interference (
     else process.env.XDG_STATE_HOME = previous;
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// The plan's limits come from omp's usage reports (#326): the session's
+// account's, written for the apps, and a usage limit's reset on the record.
+test("omp writes its account's plan limits and a usage limit's reset", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "vendetta-omp-limits-"));
+  const previous = process.env.XDG_STATE_HOME;
+  process.env.XDG_STATE_HOME = dir;
+  const now = Date.now();
+  const window = (id: string, durationMs: number, resetsAt: number) => ({ id, label: id, durationMs, resetsAt });
+  const report = (account: string, used: number, status = "ok") => ({ provider: "openai-codex", fetchedAt: now,
+    metadata: { accountId: account, planType: "pro", email: "PRIVATE@EXAMPLE.COM" },
+    limits: [
+      { id: "five", label: "5 hours", scope: { provider: "openai-codex", accountId: account },
+        window: window("5h", 5 * 3600000, now + 3600000), amount: { usedFraction: used, unit: "percent" }, status },
+      { id: "week", label: "Weekly", scope: { provider: "openai-codex", accountId: account, modelId: "gpt-6" },
+        window: window("7d", 7 * 86400000, now + 86400000), amount: { usedFraction: 0.25, unit: "percent" } },
+      { id: "gone", label: "Old", scope: { provider: "openai-codex" },
+        window: window("1h", 3600000, now - 1000), amount: { usedFraction: 1, unit: "percent" }, status: "exhausted" },
+    ] });
+  let reports = [report("a", 0.4), report("b", 0.9)];
+  let invalidated: string[] = [];
+  const handlers = new Map<string, Function>();
+  const api = { on: (event: string, handler: Function) => handlers.set(event, handler) };
+  const ctx = { hasUI: false, cwd: dir, isIdle: () => true, model: { provider: "openai-codex" },
+    sessionManager: { getSessionId: () => "root", getSessionFile: () => join(dir, "root.jsonl") },
+    modelRegistry: { authStorage: {
+      usage: { reports: async () => reports, invalidate: async (provider: string) => { invalidated.push(provider); } },
+      oauth: { accounts: () => [{ accountId: "a", active: false }, { accountId: "b", active: true }] },
+    } } };
+  const emit = async (name: string, event = {}) => handlers.get(name)!(event, ctx);
+  const limitsFile = join(dir, "vendetta", "omp-limits.json");
+  const state = () => JSON.parse(readFileSync(join(dir, "vendetta", `omp-${process.pid}.json`), "utf8"));
+  const settle = async (check: () => boolean) => { for (let i = 0; i < 100 && !check(); i++) await delay(10); };
+  try {
+    extension(api as unknown as Parameters<typeof extension>[0]);
+    await emit("session_start");
+    await settle(() => existsSync(limitsFile));
+    const written = JSON.parse(readFileSync(limitsFile, "utf8"));
+    expect(written["openai-codex"]).toEqual({ as_of_ms: now, plan: "pro", limits: [
+      { name: "5 hours", used_percent: 90, window_minutes: 300, resets_at_ms: now + 3600000 },
+      { name: "Weekly", scope: "gpt-6", used_percent: 25, window_minutes: 10080, resets_at_ms: now + 86400000 },
+    ] });
+    expect(readFileSync(limitsFile, "utf8")).not.toContain("PRIVATE");
+    expect(invalidated).toEqual([]);
+    // A spent limit asks again and puts the spent window's reset on the record.
+    reports = [report("a", 0.4), report("b", 1, "exhausted")];
+    await emit("agent_start");
+    await emit("agent_end", { messages: [{ role: "assistant", provider: "openai-codex", stopReason: "error",
+      errorMessage: "The usage limit has been reached (code=usage_limit_reached)" }] });
+    await settle(() => state().limit_resets_ms !== undefined);
+    expect(state()).toMatchObject({ state: "limited", limit_resets_ms: now + 3600000 });
+    expect(invalidated).toEqual(["openai-codex"]);
+    await emit("agent_start");
+    expect(state().limit_resets_ms).toBeUndefined();
+  } finally {
+    await emit("session_shutdown");
+    if (previous === undefined) delete process.env.XDG_STATE_HOME; else process.env.XDG_STATE_HOME = previous;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("omp reads only the session's account's report, and no reset without a spent window", () => {
+  const now = 1_000_000;
+  const one = { provider: "anthropic", limits: [{ label: "x", window: { label: "5h", resetsAt: now + 5 }, amount: { usedFraction: 1 }, status: "exhausted" }] };
+  expect(accountReport([one], "anthropic")).toBe(one);
+  expect(accountReport([one], "openai-codex")).toBeUndefined();
+  const two = [{ ...one, metadata: { email: "A@x" } }, { ...one, metadata: { email: "b@x" } }];
+  expect(accountReport(two, "anthropic")).toBeUndefined();
+  expect(accountReport(two, "anthropic", [{ email: "a@X", active: true }])).toBe(two[0]);
+  expect(limitResets(one, now)).toBe(now + 5);
+  expect(limitResets({ provider: "anthropic", limits: [{ window: { resetsAt: now + 5 }, amount: { usedFraction: 0.5 } }] }, now)).toBeUndefined();
+  expect(limitResets(undefined, now)).toBeUndefined();
+  const many = { provider: "p", limits: Array.from({ length: 40 }, (_, i) => ({ label: `l${i}`, amount: { usedFraction: 0.1 } })) };
+  expect(planLimits(many, now).limits.length).toBe(16);
+  expect(planLimits({ provider: "p", limits: [{ label: "bad\u0007", amount: { usedFraction: 0.1 } }, { label: "nan", amount: { usedFraction: NaN } }] }, now).limits).toEqual([]);
 });
 
 // Where there is no /proc, as on macOS, the worker's `vendetta process-identity` says.
