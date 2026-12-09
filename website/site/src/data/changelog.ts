@@ -9,6 +9,48 @@ export interface Release {
 }
 export const releases: Release[] = [
   {
+    date: "2026-12-09",
+    title: "Antigravity CLI, and workflows",
+    summary: "Antigravity CLI replaces Gemini CLI, and workflows give your agents instructions by role from a Git repository.",
+    changes: [
+      "Antigravity CLI (<code>agy</code>) replaces Gemini CLI. <code>vendetta install agy</code> adds its hooks; its agents start, resume, take prompts, and show their permission prompt as a card in tmux.",
+      "A workflow is a folder in a Git repository with instructions for the Master, managers, members, and plain agents, and team settings. <code>vendetta workflow install OWNER/REPO/FOLDER</code> or Settings → Workflows reviews and installs one. Team defaults moved to <code>[workflows.default.team]</code>.",
+      "The <code>vendetta</code> workflow runs a GitHub project's issues as pull requests, each reviewed by a fresh agent posting as a GitHub App until it approves.",
+      "A webhook can list the forge events it runs for (<code>events</code>); others are skipped. A schedule with <code>quiet = true</code> alerts you only when its agent flags the reply.",
+      "<b>New Agent in Team</b> in a manager's chat menu, or <code>vendetta agent create --in-team KEY</code>, starts an agent in that team, muted, beneath its manager from the start.",
+      "History lists muted agents below the rest, under <b>Muted</b>, and every search ranks them last.",
+      "The iPhone app has the web client's search: one search over chats, messages, and exited conversations, from the list's field or <code>Cmd+K</code>.",
+      "omp's plan limits show in the apps, and an omp agent at its usage limit says when it resets.",
+      "A sandbox update that waited for CI's image runs again once the image is published.",
+      "The iPhone chat list and pickers no longer redraw for every streamed token.",
+      "A new <code>vendetta-teams</code> skill tells agents how to run and join teams; the command and configuration references are generated from the code.",
+    ],
+  },
+  {
+    date: "2026-12-08",
+    title: "omp on the shared Claude login",
+    summary: "omp agents use the coordinator's Claude login and sandboxes run omp, and a chat can be resumed at any age.",
+    changes: [
+      "On a host joined to a coordinator, omp's Anthropic models use the coordinator's Claude login through the worker, as Claude Code does, with that login's model list and usage meter. On this worker's own login, omp keeps its own <code>/login</code>.",
+      "Sandboxes run omp as well as Claude Code, on the same shared login. A sandbox launch that names no harness takes Claude when the default is one sandboxes don't run.",
+      "A conversation stays resumable at any age while its transcript exists.",
+      "The web client's search box opens one search popup that also finds messages and exited conversations.",
+      "Reading back in a busy chat keeps your place, and an open photo stays open; only a message sent from this device scrolls to the end.",
+    ],
+  },
+  {
+    date: "2026-12-06",
+    title: "Releases, plugin groups, and the plugins page",
+    summary: "Vendetta installs from a signed release with one command, plugins install and uninstall in groups, and vendetta.sh lists every plugin.",
+    changes: [
+      "<code>curl -fsSL https://vendetta.sh/install.sh | bash</code> installs the latest release on Linux or a Mac, asks which plugins you want, and starts the worker. Linux releases carry the HUD and Hyprland dictation.",
+      "<code>vendetta plugin install</code> adds one of Vendetta's own plugins or a group of them, such as <code>sandboxes</code>, and <code>vendetta plugin remove</code> takes one away.",
+      "<a href=\"/plugins\">vendetta.sh/plugins</a> lists every plugin with what it needs and how to turn it on.",
+      "Enter on an agent in the chooser opens its chat; as a picker (<code>vendetta tui --picker</code>, as the terminal's key runs it) it goes to the agent's pane. <code>[tui] enter</code> and <code>picker_enter</code> choose.",
+      "A project's agents are listed beneath it whatever checkout or worktree each runs in, with its folder and branch on the row.",
+    ],
+  },
+  {
     date: "2026-12-05",
     title: "Voice calls",
     summary: "Voice mode on the admin's devices starts a spoken call about one agent's work, heard and spoken through ElevenLabs.",

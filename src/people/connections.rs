@@ -481,7 +481,7 @@ pub(crate) fn republish() -> Result<bool> {
         contributions.push(contribution);
         pages.push(page);
     }
-    // Claude Login: where each target's login comes from.
+    // Logins: where each target's logins come from.
     if let Some((contribution, page)) = crate::claude_login::published() {
         contributions.push(contribution);
         pages.push(page);

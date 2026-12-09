@@ -275,7 +275,7 @@ so a sandbox's Claude starts without waiting on it. Everything else is refused.
 - `vendetta claude-proxy status` shows the login's expiry and each sandbox's state, last
   use, requests, tokens, and whose login it takes (this worker's or, joined, the
   [coordinator's](/running/coordinator/#where-each-claude-login-comes-from)). The apps show the
-  same in Settings, Claude Login.
+  same in Settings, Logins.
 - omp in a sandbox takes the same login through the same socket: the sandbox's worker starts
   it with `VENDETTA_ANTHROPIC_UNIX_SOCKET` naming the socket and `ANTHROPIC_BASE_URL`
   `http://claude.vendetta.invalid`, which Vendetta's omp extension sends to it. omp's own
