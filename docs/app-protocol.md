@@ -697,7 +697,8 @@ The message's `buttons` are the choices, then Deny. A save's vault is picked on 
 device: the picker shows `save.vaults` with `save.vault` first chosen, and a choice's
 `press` carries `vault`, the ID the owner saw picked; a choice's press on a save without
 one of `save.vaults` is refused. An ask's card has a masked field (secure text entry, no
-autofill suggestions or history, cleared once sent or settled): Send is enabled once it
+saved-password autofill or history, iOS's one-time-code suggestion from Messages
+allowed, cleared once sent or settled): Send is enabled once it
 holds something, and its `press` carries `value`, the text as typed; a choice's press on
 an ask without `value`, or `value` on any other press, is refused. The value goes to the
 worker's `secret_decide` and nowhere else: never into a message, `text`, a log, or the
