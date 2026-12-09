@@ -20,6 +20,8 @@ pub(super) const METHODS: &[Method] = &[
     ("workflow_set", workflow_set),
     ("workflow_effective", workflow_effective),
     ("agent_instructions", agent_instructions),
+    ("owner_agents", owner_agents),
+    ("owner_agents_confirm", owner_agents_confirm),
 ];
 
 fn config_path() -> std::path::PathBuf {
@@ -188,26 +190,26 @@ fn refresh(name: &str, path: &std::path::Path) {
 }
 
 fn workflow_install(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
-    control.require_owner_decision(name)?;
+    control.require_owner_or_delegated(name)?;
     let args: WorkflowInstall = serde_json::from_value(arguments)?;
     Ok(serde_json::to_value(install(&args)?)?)
 }
 
 fn workflow_update(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
-    control.require_owner_decision(name)?;
+    control.require_owner_or_delegated(name)?;
     let args: WorkflowUpdate = serde_json::from_value(arguments)?;
     Ok(serde_json::to_value(update(&args.name, &args.commit)?)?)
 }
 
 fn workflow_remove(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
-    control.require_owner_decision(name)?;
+    control.require_owner_or_delegated(name)?;
     let args: WorkflowRemove = serde_json::from_value(arguments)?;
     remove(&args.name)?;
     Ok(serde_json::to_value(Done {})?)
 }
 
 fn workflow_set(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
-    control.require_owner_decision(name)?;
+    control.require_owner_or_delegated(name)?;
     let args: WorkflowSet = serde_json::from_value(arguments)?;
     Ok(serde_json::to_value(set(args)?)?)
 }
@@ -427,4 +429,20 @@ pub(crate) fn with_preamble(control: &mut Control, id: &str, text: &str) -> Stri
         Some(head) => format!("{head}\n\n---\n\n{text}"),
         None => text.to_owned(),
     }
+}
+
+/// What agents may call in the owner's place (`[owner] agents_may`).
+fn owner_agents(_control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    let _: vendetta_protocol::rpc::owner::OwnerAgents = serde_json::from_value(arguments)?;
+    Ok(serde_json::to_value(crate::control::delegated::current()?)?)
+}
+
+/// The owner confirms `[owner] agents_may`: never an agent, whatever it says.
+fn owner_agents_confirm(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
+    control.require_owner_decision(name)?;
+    let args: vendetta_protocol::rpc::owner::OwnerAgentsConfirm =
+        serde_json::from_value(arguments)?;
+    Ok(serde_json::to_value(crate::control::delegated::confirm(
+        &args.agents_may,
+    )?)?)
 }
