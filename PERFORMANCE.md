@@ -13,11 +13,13 @@ a cheap check.
 
 - The Claude helper rewrote each agent's status record on every 250 ms poll of the Mod, though
   only `heartbeat_ms` moved. Each rewrite woke the worker's `control-events` thread, which
-  reread the status folder. Now an unchanged record is rewritten at most every 5 s
+  reread the status folder. Now an unchanged record is rewritten every 2 s
   (`plugins/harness-claude/src/bridge.rs`, `BEAT`); a real change still writes at once.
-  Live: 240 → 12 rewrites per record per minute. Bench (`--claude-records 12`):
-  `control-events` 2.11 → 1.57% of a core idle, 4.06 → 2.29% with 5 agents running; the
-  worker tree 12.6 → 8.3% with 5 running.
+  Bench at a 5 s beat (`--claude-records 12`): `control-events` 2.11 → 1.57% of a core idle,
+  4.06 → 2.29% with 5 agents running; the worker tree 12.6 → 8.3% with 5 running.
+- Keep a beat well inside the reader's freshness window. A 5 s beat against the worker's 5 s
+  window let each record go stale for a moment before every rewrite: live, a running chat's
+  topic flipped stale and back three times per 10 s, each flip a ~750 B frame to every device.
 - The tmux host listed every pane each 500 ms. It now pipes new panes from tmux's
   `after-new-session`, `after-new-window` and `after-split-window` hooks, with a 30 s backstop:
   `list-panes` 0.79 → 0.19 per second idle.
