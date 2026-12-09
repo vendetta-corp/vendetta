@@ -11,7 +11,7 @@ import { MOCK, open, test } from "./helpers";
 const SHOTS = process.env.SECRETS_SHOTS;
 
 /** A card in chat t4 (idle, so nothing moves it), live; `state` adds one that already ended so. Its request's id. */
-async function card(kind: "read" | "save" | "many" | "sneaky" | "ask" | "confirm", state?: string): Promise<string> {
+async function card(kind: "read" | "save" | "many" | "sneaky" | "ask" | "confirm" | "owner", state?: string): Promise<string> {
   const response = await fetch(`${MOCK}/secret?kind=${kind}&topic=t4${state ? `&state=${state}` : ""}`);
   expect(response.ok).toBe(true);
   return response.text();
@@ -166,6 +166,23 @@ test.describe("secret request cards", () => {
     await expect(c.getByTestId("secret-changes")).toContainText("Reads pass://Vendetta/Telegram bot");
     await expect(answers(page)).toHaveText(["Confirm", "Deny"]);
     if (SHOTS) await c.screenshot({ path: `${SHOTS}/card-confirm-open.png` });
+    await c.getByRole("button", { name: "Confirm" }).click();
+    expect(sent).toEqual([`s:${request}:scope:once`]);
+    await expect(settled(page)).toHaveAccessibleName(/^Confirmed/);
+  });
+
+  test("agents_may: what each name lets agents do, what is new, Confirm beside Deny", async ({ page }) => {
+    const sent = presses(page);
+    await open(page, "#/topic/t4");
+    const request = await card("owner");
+    const c = live(page);
+    await expect(c.getByText("Needs confirming")).toBeVisible();
+    await expect(c.getByTestId("secret-title")).toHaveText("“Deploy bot” asks you to confirm what agents may do in your place");
+    await expect(c.getByTestId("secret-changes")).toContainText("trust_project (new)");
+    await expect(c.getByTestId("secret-changes")).toContainText("lets it start agents and schedules");
+    await expect(c.getByTestId("secret-changes")).toContainText("agents never approve permission prompts");
+    await expect(answers(page)).toHaveText(["Confirm", "Deny"]);
+    if (SHOTS) await c.screenshot({ path: `${SHOTS}/card-owner-open.png` });
     await c.getByRole("button", { name: "Confirm" }).click();
     expect(sent).toEqual([`s:${request}:scope:once`]);
     await expect(settled(page)).toHaveAccessibleName(/^Confirmed/);

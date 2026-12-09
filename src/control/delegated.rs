@@ -20,6 +20,33 @@ pub(crate) const DELEGABLE: &[&str] = &[
     "approve_project_item",
 ];
 
+/// What `name` lets agents do in the owner's place, in one plain line.
+pub(crate) fn does(name: &str) -> &'static str {
+    match name {
+        "workflow_install" => {
+            "agents can install a workflow, whose instructions then reach your agents and teams"
+        }
+        "workflow_update" => {
+            "agents can move an installed workflow to a newer commit of its source"
+        }
+        "workflow_remove" => "agents can remove an installed workflow",
+        "workflow_set" => {
+            "agents can change a workflow's settings: where it applies, its added text, team and parameters"
+        }
+        "trust_project" => {
+            "agents can trust a project's vendetta.toml, which lets it start agents and schedules"
+        }
+        "approve_project_item" => {
+            "agents can approve an agent, schedule, or workflow a trusted vendetta.toml added or changed"
+        }
+        _ => "not a name agents_may takes",
+    }
+}
+
+/// What agents never do in the owner's place, whatever `agents_may` says.
+pub(crate) const NEVER: &str = "approve permission prompts, secret requests and grants, change \
+     the secrets policy or vault settings, or confirm this list";
+
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
@@ -101,6 +128,49 @@ pub(crate) fn confirm(shown: &[String]) -> Result<OwnerAgentsState> {
     Ok(state(configured.clone(), configured))
 }
 
+/// What the confirmation card shows of `state`: its hash, a line per name
+/// (marked new when it waits), and what stays the owner's; `None` when
+/// nothing waits.
+fn waiting(state: &OwnerAgentsState) -> Option<(String, Vec<(String, String)>)> {
+    if state.pending.is_empty() {
+        return None;
+    }
+    let mut lines: Vec<(String, String)> = state
+        .configured
+        .iter()
+        .map(|name| {
+            let title = if state.pending.contains(name) {
+                format!("{name} (new)")
+            } else {
+                name.clone()
+            };
+            (title, does(name).to_owned())
+        })
+        .collect();
+    lines.push(("Never".to_owned(), format!("agents never {NEVER}")));
+    Some((state.configured.join(","), lines))
+}
+
+/// `[owner] agents_may` for the confirmation card in an agent's chat
+/// (`secret_confirm` with subject `owner_agents`): the owner's decision there
+/// reaches it only through the secrets crate's owner check.
+pub(crate) struct Card;
+
+impl vendetta_secrets::OwnerAgents for Card {
+    fn waiting(&self) -> Result<Option<(String, Vec<(String, String)>)>> {
+        Ok(waiting(&current()?))
+    }
+
+    fn confirm(&self, hash: &str) -> Result<()> {
+        let shown: Vec<String> = hash
+            .split(',')
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+            .collect();
+        confirm(&shown).map(drop)
+    }
+}
+
 /// Whether agents may call `name` now: configured and confirmed both.
 pub(crate) fn allows(name: &str) -> bool {
     DELEGABLE.contains(&name)
@@ -127,6 +197,26 @@ mod tests {
         ] {
             assert!(validate(&settings(bad)).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn the_card_says_what_each_name_lets_agents_do_and_what_is_new() {
+        let names = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+        for name in DELEGABLE {
+            assert!(does(name).starts_with("agents can "), "{name}");
+        }
+        let none = state(names(&["trust_project"]), names(&["trust_project"]));
+        assert!(waiting(&none).is_none());
+        let (hash, lines) = waiting(&state(
+            names(&["workflow_install", "trust_project"]),
+            names(&["workflow_install"]),
+        ))
+        .unwrap();
+        assert_eq!(hash, "workflow_install,trust_project");
+        assert_eq!(lines[0].0, "workflow_install");
+        assert_eq!(lines[1].0, "trust_project (new)");
+        assert!(lines[1].1.contains("vendetta.toml"));
+        assert_eq!(lines[2].0, "Never");
     }
 
     #[test]

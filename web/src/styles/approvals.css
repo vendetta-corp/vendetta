@@ -333,7 +333,7 @@
   font: 400 var(--q-meta) / 1.4 var(--font-body);
   color: var(--q-faint);
 }
-/* What confirming config's secrets applies, a line each. */
+/* What a confirmation applies, a line each. */
 .secret-card__changes {
   display: grid;
   gap: 4px;

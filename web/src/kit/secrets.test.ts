@@ -71,7 +71,7 @@ describe("secret cards, in the iOS app's words", () => {
 
   it("words an ask and a confirmation", () => {
     const ask: Wire.SecretCard = { ...read, access: "ask", items: [], ask: { label: "GitHub\u202E 2FA code", origin: "https://github.com" }, choices: [{ scope: "once", label: "Send", data: "s" }] };
-    const confirm: Wire.SecretCard = { ...read, access: "confirm", items: [], confirm: { changes: [{ title: "pass://Builds", detail: "Agents see this vault" }] } };
+    const confirm: Wire.SecretCard = { ...read, access: "confirm", items: [], confirm: { title: "config's secrets", changes: [{ title: "pass://Builds", detail: "Agents see this vault" }] } };
     expect(secretVerb(ask)).toBe("asks you for");
     expect(secretWhat(ask)).toBe("“GitHub 2FA code”");
     expect(secretProvider(ask)).toBe("A value from you");

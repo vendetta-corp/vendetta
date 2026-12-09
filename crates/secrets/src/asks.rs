@@ -7,7 +7,8 @@
 
 use super::*;
 use vendetta_protocol::secrets::{
-    AskTarget, ConfigChange, ConfirmTarget, MAX_LABEL, MAX_VALUE, SecretRequestAnswer,
+    AskTarget, ConfigChange, ConfirmSubject, ConfirmTarget, MAX_LABEL, MAX_VALUE,
+    SecretRequestAnswer,
 };
 
 /// What an ask asks: `secret_ask`, or `secret_fill` with a label.
@@ -61,6 +62,7 @@ impl Secrets {
             .filter(|reason| !reason.is_empty());
         let command = (!command.is_empty()).then(|| cut(&command.join(" "), MAX_COMMAND));
         let label = ask.as_ref().map(|ask| ask.label.clone());
+        let confirming = confirm.as_ref().map(|confirm| confirm.title.clone());
         let request = SecretRequest {
             id: new_id("r-"),
             access,
@@ -96,9 +98,10 @@ impl Secrets {
         };
         self.requests.add(open.clone());
         self.changed(&[Changed::Requests, Changed::Audit]);
-        let what = match &label {
-            Some(label) => format!("asks you for “{}”: answer in its chat", cut(label, 80)),
-            None => "asks you to confirm config's secrets: answer in its chat".to_owned(),
+        let what = match (&label, &confirming) {
+            (Some(label), _) => format!("asks you for “{}”: answer in its chat", cut(label, 80)),
+            (None, Some(title)) => format!("asks you to confirm {title}: answer in its chat"),
+            (None, None) => "asks you to confirm: answer in its chat".to_owned(),
         };
         self.alert(agent.title.as_deref().unwrap_or("An agent"), &what);
         Ok(open)
@@ -176,10 +179,38 @@ impl Secrets {
         value.ok_or_else(|| error(ErrorCode::Expired, "its value was used already"))
     }
 
-    /// `secret_confirm`: a card confirming config's secrets as they wait now.
+    /// What waits for `subject`'s confirmation now: its hash and lines.
+    fn confirm_waiting(
+        &self,
+        subject: ConfirmSubject,
+    ) -> Result<Option<(String, Vec<ConfigChange>)>> {
+        let lines = |lines: Vec<(String, String)>| {
+            lines
+                .into_iter()
+                .map(|(title, detail)| ConfigChange { title, detail })
+                .collect()
+        };
+        Ok(match subject {
+            ConfirmSubject::Secrets => {
+                let view = self.policy_view()?;
+                view.config_pending.map(|pending| {
+                    let changes = lines(page::confirm_changes(&view.config, &pending));
+                    (pending.hash, changes)
+                })
+            }
+            ConfirmSubject::OwnerAgents => self
+                .owner_agents()?
+                .waiting()?
+                .map(|(hash, changes)| (hash, lines(changes))),
+        })
+    }
+
+    /// `secret_confirm`: a card confirming config's secrets, or `[owner]
+    /// agents_may`, as they wait now.
     pub(crate) fn confirm_request(
         &self,
         agent: &AgentRef,
+        subject: ConfirmSubject,
         wait_ms: Option<u64>,
         request: Option<&str>,
         stop: &AtomicBool,
@@ -194,8 +225,7 @@ impl Secrets {
                 open
             }
             None => {
-                let view = self.policy_view()?;
-                let Some(pending) = view.config_pending else {
+                let Some((hash, changes)) = self.confirm_waiting(subject)? else {
                     return Ok(SecretRequestAnswer {
                         state: RequestState::Granted,
                         request: None,
@@ -205,31 +235,25 @@ impl Secrets {
                 // One card per waiting config and agent: asking again waits on it.
                 let mine = self.requests.undecided().into_iter().find(|open| {
                     requester_is(&open.request.requester, agent)
-                        && open
-                            .request
-                            .confirm
-                            .as_ref()
-                            .is_some_and(|confirm| confirm.hash == pending.hash)
+                        && open.request.confirm.as_ref().is_some_and(|confirm| {
+                            confirm.subject == subject && confirm.hash == hash
+                        })
                 });
                 match mine {
                     Some(open) => open,
-                    None => {
-                        let changes = page::confirm_changes(&view.config, &pending)
-                            .into_iter()
-                            .map(|(title, detail)| ConfigChange { title, detail })
-                            .collect();
-                        self.open_typed(
-                            agent,
-                            Access::Confirm,
-                            None,
-                            Some(ConfirmTarget {
-                                hash: pending.hash,
-                                changes,
-                            }),
-                            None,
-                            &[],
-                        )?
-                    }
+                    None => self.open_typed(
+                        agent,
+                        Access::Confirm,
+                        None,
+                        Some(ConfirmTarget {
+                            subject,
+                            title: subject.title().to_owned(),
+                            hash,
+                            changes,
+                        }),
+                        None,
+                        &[],
+                    )?,
                 }
             }
         };
@@ -310,17 +334,24 @@ impl Secrets {
             }
             _ => {
                 ensure!(args.value.is_none(), "value is an ask's");
-                let hash = open
+                let confirm = open
                     .request
                     .confirm
                     .as_ref()
-                    .map(|confirm| confirm.hash.clone())
                     .ok_or_else(|| anyhow::anyhow!("A confirmation names its config"))?;
-                let waiting = self
-                    .policy_view()?
-                    .config_pending
-                    .map(|pending| pending.hash);
-                match waiting.map_or(Ok(()), |_| self.confirm(who, &hash)) {
+                let hash = confirm.hash.clone();
+                let subject = confirm.subject;
+                // Nothing waiting any more holds as confirmed; another wait ends the card.
+                let confirmed = self
+                    .confirm_waiting(subject)
+                    .and_then(|waiting| match waiting {
+                        None => Ok(()),
+                        Some(_) => match subject {
+                            ConfirmSubject::Secrets => self.confirm(who, &hash),
+                            ConfirmSubject::OwnerAgents => self.owner_agents()?.confirm(&hash),
+                        },
+                    });
+                match confirmed {
                     Ok(()) => {}
                     Err(failed) => {
                         // What the card showed is not what waits now: it ends.
@@ -344,14 +375,18 @@ impl Secrets {
         Ok(None)
     }
 
-    /// Ends each open confirmation whose config no longer waits as it shows.
-    pub(crate) fn end_stale_confirmations(&self, waiting: Option<&str>) {
+    /// Ends each open confirmation of `subject` whose config no longer waits
+    /// as it shows.
+    pub(crate) fn end_stale_confirmations(&self, subject: ConfirmSubject, waiting: Option<&str>) {
         let now = now_ms();
         let mut ended = false;
         for open in self.requests.undecided() {
             let Some(confirm) = &open.request.confirm else {
                 continue;
             };
+            if confirm.subject != subject {
+                continue;
+            }
             if Some(confirm.hash.as_str()) == waiting {
                 continue;
             }
@@ -395,4 +430,24 @@ pub(crate) fn visible(who: &Who, requests: Vec<SecretRequest>) -> Vec<SecretRequ
         .into_iter()
         .filter(|request| !typed(request.access))
         .collect()
+}
+
+impl Secrets {
+    /// Ends `[owner] agents_may` cards that no longer show what waits; reads
+    /// the config only while one is open.
+    pub(crate) fn check_owner_agents(&self) {
+        let open = self.requests.undecided().into_iter().any(|open| {
+            open.request
+                .confirm
+                .as_ref()
+                .is_some_and(|confirm| confirm.subject == ConfirmSubject::OwnerAgents)
+        });
+        if !open {
+            return;
+        }
+        if let Ok(waiting) = self.confirm_waiting(ConfirmSubject::OwnerAgents) {
+            let hash = waiting.map(|(hash, _)| hash);
+            self.end_stale_confirmations(ConfirmSubject::OwnerAgents, hash.as_deref());
+        }
+    }
 }

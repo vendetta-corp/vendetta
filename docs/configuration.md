@@ -68,13 +68,17 @@ It may name `workflow_install`, `workflow_update`, `workflow_remove`, `workflow_
 Approvals stay yours whatever it says: permission prompts, secret requests and grants, the
 secrets policy, vault settings.
 
-A name applies only once you confirm it, at your terminal or in the Vendetta app, so an
-agent that edits the file grants itself nothing. Removing a name applies at once.
+A name applies only once you confirm it, at your terminal or on the card in an agent's chat
+in the Vendetta app or the chooser, so an agent that edits the file grants itself nothing.
+Removing a name applies at once.
 
 ```sh
-vendetta owner status    # configured, confirmed, in force, waiting for you
-vendetta owner confirm   # confirm agents_may as it stands
+vendetta owner status    # what each name lets agents do, what is in force, what waits for you
+vendetta owner confirm   # review agents_may as it stands, and confirm it
 ```
+
+An agent that changed it at your request runs `vendetta owner confirm` too: that puts the
+card in its chat, with a line per name saying what it lets agents do, the new ones marked.
 
 Each call an agent makes this way is a line in the worker's log and a note in that agent's
 chat. The config file is yours: agents run as you and can write it, which is why nothing in

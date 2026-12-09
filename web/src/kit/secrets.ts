@@ -29,10 +29,10 @@ export function agentName(name: string): string {
 /** How long a yes lasts, as the folded line says it. */
 export const scopeWords = (scope: Wire.SecretScope) => SCOPES[scope];
 
-/** What the card names: an ask's label, config's secrets, a save's new item, a read's one item, or how many. */
+/** What the card names: an ask's label, what a confirmation confirms, a save's new item, a read's one item, or how many. */
 export function secretWhat(card: Wire.SecretCard): string {
   if (card.ask) return `“${agentText(card.ask.label).trim()}”`;
-  if (card.access === "confirm") return "config's secrets";
+  if (card.confirm) return card.confirm.title;
   if (card.save) return agentText(card.save.title);
   const titles = (card.items ?? []).map((i) => i.title);
   if (titles.length && new Set(titles).size === 1) return titles[0];

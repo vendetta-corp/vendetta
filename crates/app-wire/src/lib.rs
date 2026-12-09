@@ -487,7 +487,8 @@ pub struct Approval {
 }
 
 /// What a secret request asks for: to read items, to save a new one, a
-/// value the owner types, or to confirm config's secrets.
+/// value the owner types, or to confirm config's secrets or what agents may
+/// do in the owner's place.
 #[typeshare]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -531,11 +532,14 @@ pub struct SecretChange {
     pub detail: String,
 }
 
-/// What confirming config's secrets applies.
+/// What a confirmation applies: config's secrets, or what agents may do in
+/// the owner's place.
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SecretConfirm {
+    /// What the card names after "asks you to confirm", in the server's words.
+    pub title: String,
     pub changes: Vec<SecretChange>,
 }
 

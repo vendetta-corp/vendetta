@@ -3935,7 +3935,7 @@ fn app_secret_asks_take_the_typed_value_with_their_choice_alone() {
     confirm["access"] = json!("confirm");
     confirm["items"] = json!([]);
     confirm["scopes"] = json!(["once"]);
-    confirm["confirm"] = json!({"hash": "h", "changes": [
+    confirm["confirm"] = json!({"title": "config's secrets", "hash": "h", "changes": [
         {"title": "pass://Builds", "detail": "Agents see this vault"}]});
     harness.lock().secret_requests = vec![ask, confirm];
     inbox.push(secrets_changed());

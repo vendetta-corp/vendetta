@@ -94,7 +94,7 @@ final class SecretWordsTests: XCTestCase {
         let confirm = try card(
             """
             {"request": "r5", "access": "confirm", "expires_ms": 1, "requester": {"name": "Release"},
-             "confirm": {"changes": [{"title": "Proton Pass: see Agents", "detail": "Agents may ask for its items"}]},
+             "confirm": {"title": "config's secrets", "changes": [{"title": "Proton Pass: see Agents", "detail": "Agents may ask for its items"}]},
              "choices": [{"scope": "once", "label": "Confirm", "data": "k:r5:once"}], "deny": "k:r5:deny"}
             """)
         XCTAssertEqual(SecretWords.verb(confirm), "asks you to confirm")
@@ -103,6 +103,18 @@ final class SecretWordsTests: XCTestCase {
         XCTAssertEqual(confirm.confirm?.changes.map(\.title), ["Proton Pass: see Agents"])
         XCTAssertTrue(SecretCardView.ready(confirm, typed: ""))
         XCTAssertEqual(SecretWords.outcome(WireSecretDecision(state: .allowed, scope: .once, vault: nil), access: .confirm), "Confirmed")
+    }
+
+    /// agents_may's confirmation names what it confirms in the server's words.
+    func testAConfirmationOfAgentsMayNamesIt() throws {
+        let confirm = try card(
+            """
+            {"request": "r6", "access": "confirm", "expires_ms": 1, "requester": {"name": "Release"},
+             "confirm": {"title": "what agents may do in your place", "changes": [{"title": "trust_project (new)", "detail": "agents can trust a project's vendetta.toml"}]},
+             "choices": [{"scope": "once", "label": "Confirm", "data": "k:r6:once"}], "deny": "k:r6:deny"}
+            """)
+        XCTAssertEqual(SecretWords.what(confirm), "what agents may do in your place")
+        XCTAssertEqual(confirm.confirm?.changes.map(\.title), ["trust_project (new)"])
     }
 
     /// An agent's title, reason, or item can't hide characters or reorder the
