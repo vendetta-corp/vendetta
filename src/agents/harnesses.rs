@@ -841,7 +841,7 @@ mod tests {
 
     #[test]
     fn unsupported_provider_fails_instead_of_getting_an_empty_policy() {
-        assert!(Settings::default().policy("gemini").is_err());
+        assert!(Settings::default().policy("agy").is_err());
     }
 
     #[test]

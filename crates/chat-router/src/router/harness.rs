@@ -81,7 +81,7 @@ fn fixture_harnesses_json() -> Value {
             &["launch", "native_images", "native_interaction"],
             true
         ),
-        harness("gemini", "Gemini", &[], false),
+        harness("agy", "Antigravity", &[], false),
     ])
 }
 

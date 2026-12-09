@@ -273,6 +273,10 @@ impl Harness for Served {
         Ok(self.kit.blocker(screen))
     }
 
+    fn screen_idle(&self, screen: &str) -> Result<Option<String>> {
+        Ok(self.kit.screen_idle(screen))
+    }
+
     fn launch(&self, launch: &LaunchRequest) -> Result<Arguments> {
         calls::launch(&self.kit, launch)
     }

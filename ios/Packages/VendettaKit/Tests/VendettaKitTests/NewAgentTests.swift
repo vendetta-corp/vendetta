@@ -90,7 +90,7 @@ final class NewAgentTests: XCTestCase {
             ["id": "claude", "name": "Claude", "capabilities": ["launch", "transcripts", "sandboxes"], "efforts": [], "launchable": true, "running": true],
             ["id": "codex", "name": "Codex", "capabilities": ["launch", "transcripts"], "efforts": [], "launchable": true, "running": true],
             ["id": "opencode", "name": "OpenCode", "capabilities": ["launch"], "efforts": [], "launchable": true, "running": true],
-            ["id": "gemini", "name": "Gemini", "capabilities": ["transcripts", "sandboxes"], "efforts": [], "launchable": false, "running": true],
+            ["id": "agy", "name": "Antigravity", "capabilities": ["transcripts", "sandboxes"], "efforts": [], "launchable": false, "running": true],
         ])
         KnownHarnesses.current = list
         defer { KnownHarnesses.current = [] }
@@ -104,7 +104,7 @@ final class NewAgentTests: XCTestCase {
         XCTAssertEqual(list.inSandboxes.map(\.id), ["claude"])
         XCTAssertEqual(ScheduleTarget.new.providers, ["claude", "codex", "opencode"])
         XCTAssertEqual(ScheduleTarget.reuse.providers, ["claude", "codex"])
-        XCTAssertEqual(ScheduleTarget.session.providers, ["claude", "codex", "opencode", "gemini"])
+        XCTAssertEqual(ScheduleTarget.session.providers, ["claude", "codex", "opencode", "agy"])
     }
 
     /// A sandbox launch takes the chosen harness, else the default, else Claude,

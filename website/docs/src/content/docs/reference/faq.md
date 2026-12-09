@@ -7,7 +7,7 @@ description: Short answers to what people ask before and after installing Vendet
 
 No. Agents in any terminal are listed and can be messaged, stopped, and scheduled, and Claude Code, omp, and OpenCode take prompts natively.
 
-tmux adds pane navigation, live terminal previews, and :term[managed agents]{id=managed-agent}. Codex and Gemini CLI need tmux or Kitty for remote prompts. See [Without a terminal](/using/chooser/#without-a-terminal).
+tmux adds pane navigation, live terminal previews, and :term[managed agents]{id=managed-agent}. Codex and Antigravity CLI need tmux or Kitty for remote prompts. See [Without a terminal](/using/chooser/#without-a-terminal).
 
 ## What leaves my host?
 
@@ -27,7 +27,7 @@ The web client and the iPhone app connect to your own host. The app port listens
 
 ## Which agents does it work with?
 
-Claude Code 2.1.326 or newer, Codex, omp, OpenCode, and Gemini CLI. What each one gets differs: questions arrive as buttons from Claude Code, omp, and OpenCode, and Gemini CLI is listed but not started by Vendetta. [Providers](/running/requirements/#providers) has the table.
+Claude Code 2.1.326 or newer, Codex, omp, OpenCode, and Antigravity CLI. What each one gets differs: questions arrive as buttons from Claude Code, omp, OpenCode, and Antigravity CLI, and Codex and Antigravity CLI take prompts through a terminal. [Providers](/running/requirements/#providers) has the table.
 
 Vendetta brings no agent of its own. You bring the providers and their logins.
 
@@ -91,7 +91,7 @@ No. The Master is optional, and nothing else depends on it.
 
 ## An agent shows as unknown. Why?
 
-Its integration isn't loaded. Run `vendetta install ID` (`claude`, `codex`, `omp`, `opencode`, or `gemini`), then restart the agent or trust its hooks. See [Troubleshooting](/running/troubleshooting/#an-agent-shows-as-unknown).
+Its integration isn't loaded. Run `vendetta install ID` (`claude`, `codex`, `omp`, `opencode`, or `agy`), then restart the agent or trust its hooks. See [Troubleshooting](/running/troubleshooting/#an-agent-shows-as-unknown).
 
 ## What does Vendetta store about my conversations?
 

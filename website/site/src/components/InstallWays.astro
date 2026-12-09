@@ -24,7 +24,7 @@ const { steps } = Astro.props;
     <Path steps={steps} compact />
   </div>
   <div class="way" id="way-agent" role="tabpanel" aria-labelledby="way-agent-tab" hidden>
-    <p class="agent-lede">Paste this into Claude Code, Codex, omp, OpenCode, or Gemini CLI. It installs Vendetta, then sets up your config from the docs, asking you before each change. It never asks for a token in the chat.</p>
+    <p class="agent-lede">Paste this into Claude Code, Codex, omp, OpenCode, or Antigravity CLI. It installs Vendetta, then sets up your config from the docs, asking you before each change. It never asks for a token in the chat.</p>
     <Code code={AGENT_INSTALL_PROMPT} class="prompt-code" />
     <p class="agent-after">Afterwards, restart the agent so it loads Vendetta.</p>
   </div>

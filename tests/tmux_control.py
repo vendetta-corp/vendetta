@@ -30,7 +30,7 @@ BOOT = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
 
 
 BINARY = build.BIN / 'vendetta'
-PROVIDERS = ('codex', 'omp', 'claude', 'opencode', 'gemini')
+PROVIDERS = ('codex', 'omp', 'claude', 'opencode', 'agy')
 # Host launches keep each provider's own approvals: no YOLO flag or permission env.
 DEFAULT_ARGS = {'codex': [], 'omp': [], 'claude': [], 'opencode': []}
 YOLO = {'--dangerously-bypass-approvals-and-sandbox', '--approval-mode=yolo', '--dangerously-skip-permissions'}
@@ -467,7 +467,7 @@ while True:
                                          session_id=f'fixture-{provider}', state='idle', detail='Fixture ready',
                                          updated_ms=int(time.time() * 1000))
                 set_state(provider, 'idle')
-            tmux('select-window', '-t', panes['gemini'])
+            tmux('select-window', '-t', panes['agy'])
 
             def controlling_terminal():
                 os.setsid()
@@ -534,13 +534,13 @@ while True:
                 }, rejected
             finally:
                 other_rpc.close()
-            records['gemini']['session_id'] = ''
-            set_state('gemini', 'idle')
+            records['agy']['session_id'] = ''
+            set_state('agy', 'idle')
             no_session = wait_for(
                 lambda: next(
                     (
                         agent for agent in call('list_agents')['agents']
-                        if agent['provider'] == 'gemini' and agent['pid'] == records['gemini']['pid']
+                        if agent['provider'] == 'agy' and agent['pid'] == records['agy']['pid']
                         and agent['session_id'] == ''
                     ),
                     None,
@@ -548,17 +548,17 @@ while True:
                 'empty-session fixture was not rediscovered',
             )
             assert no_session['conversation_key'] == no_session['process_key'], no_session
-            assert no_session['process_key'] == by_provider['gemini']['process_key'], no_session
-            records['gemini']['session_id'] = 'fixture-gemini'
-            set_state('gemini', 'idle')
+            assert no_session['process_key'] == by_provider['agy']['process_key'], no_session
+            records['agy']['session_id'] = 'fixture-agy'
+            set_state('agy', 'idle')
             restored_session = wait_for(
                 lambda: next((agent for agent in call('list_agents')['agents']
-                              if agent['provider'] == 'gemini'
-                              and agent['session_id'] == 'fixture-gemini'), None),
+                              if agent['provider'] == 'agy'
+                              and agent['session_id'] == 'fixture-agy'), None),
                 'known-session fixture was not rediscovered',
             )
             assert restored_session['process_key'] == no_session['process_key'], restored_session
-            assert restored_session['conversation_key'] == by_provider['gemini']['conversation_key'], restored_session
+            assert restored_session['conversation_key'] == by_provider['agy']['conversation_key'], restored_session
             assert focus() == original_focus
             print('PASS stable conversation/process keys, all-provider list/read, connection-local handles, bounded reads')
 
@@ -739,7 +739,7 @@ while True:
                 call('create_agent', {'provider': provider, 'cwd': str(workdir), 'project': project,
                                       'new_session_name': project}, error=True)
                 assert len(launches()) == count + 1, 'removed placement field launched another process'
-            for invalid in ({'provider': 'gemini', 'cwd': str(workdir), 'project': 'invalid'},
+            for invalid in ({'provider': 'absent', 'cwd': str(workdir), 'project': 'invalid'},
                             {'provider': 'codex', 'cwd': 'relative', 'project': 'invalid'},
                             {'provider': 'codex', 'cwd': str(workdir), 'project': 'invalid\nname'}):
                 call('create_agent', invalid, error=True)

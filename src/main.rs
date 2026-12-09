@@ -786,7 +786,7 @@ mod cli_tests {
             .split(|c: char| !c.is_ascii_alphanumeric())
             .map(str::to_lowercase)
             .collect();
-        for name in ["codex", "claude", "omp", "opencode", "gemini"] {
+        for name in ["codex", "claude", "omp", "opencode", "agy"] {
             assert!(!words.iter().any(|word| word == name), "{name} in:\n{help}");
         }
     }

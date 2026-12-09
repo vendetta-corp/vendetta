@@ -82,7 +82,7 @@ Not worth backing up:
 - **Conversations.** Each provider keeps its own transcripts in its own folder. Vendetta reads them in place. Back those up with the provider's files.
 - **Messages in the apps.** The apps read conversations from the providers' transcripts; each device keeps its own copy. Pins, chat pictures, and media agents sent persist in the state folder.
 - **Pending alerts and timers, and plans.** They live in the worker's memory and go when it restarts.
-- **Provider integrations.** The hooks, the extension, and the Mod live in each provider's folder. `install.sh` or `vendetta install ID` (`claude`, `codex`, `omp`, `opencode`, `gemini`) puts them back.
+- **Provider integrations.** The hooks, the extension, and the Mod live in each provider's folder. `install.sh` or `vendetta install ID` (`claude`, `codex`, `omp`, `opencode`, `agy`) puts them back.
 - **Sandboxes' volumes.** Docker or Podman keeps each sandbox's Claude config, Vendetta state, and installed tools.
 - **VMs.** Sandboxes and hosts in a VM keep their disks in `~/.local/share/vendetta/vms` (`[vms] dir`).
 - **Service units.** `~/.config/systemd/user/vendetta-*.service` on Linux, `~/Library/LaunchAgents/dev.vendetta.*.plist` on macOS.

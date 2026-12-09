@@ -1,19 +1,22 @@
 [package]
-name = "vendetta-harness-gemini"
+name = "vendetta-harness-agy"
 version = "0.1.0"
 edition = "2024"
-description = "Gemini CLI as a Vendetta harness, observed through its hooks"
+description = "Antigravity CLI (agy) as a Vendetta harness: its hooks, transcripts, and dialogs"
 license = "AGPL-3.0-only"
 
 [[bin]]
-name = "vendetta-harness-gemini"
+name = "vendetta-harness-agy"
 path = "src/main.rs"
 
 [dependencies]
+anyhow.workspace = true
+chrono.workspace = true
 serde_json.workspace = true
 vendetta-protocol = { path = "../../crates/protocol" }
 vendetta-harness = { path = "../../crates/harness" }
 
 [dev-dependencies]
+tempfile.workspace = true
 vendetta-protocol = { path = "../../crates/protocol", features = ["isolated-dirs"] }
 vendetta-harness = { path = "../../crates/harness", features = ["conformance"] }

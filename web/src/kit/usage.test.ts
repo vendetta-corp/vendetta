@@ -4,7 +4,7 @@ import { contextLine, dollars, fill, limitLabel, modelProvider, parseAgentInfo, 
 
 const harness = (id: string, name: string) => ({ id, name, capabilities: [], efforts: [], launchable: true, running: true });
 
-beforeEach(() => setKnownHarnesses([harness("claude", "Claude"), harness("codex", "Codex"), harness("omp", "OMP"), harness("opencode", "OpenCode"), harness("gemini", "Gemini")]));
+beforeEach(() => setKnownHarnesses([harness("claude", "Claude"), harness("codex", "Codex"), harness("omp", "OMP"), harness("opencode", "OpenCode"), harness("agy", "Antigravity")]));
 
 const minute = 60_000;
 
@@ -80,7 +80,7 @@ describe("usage formatting", () => {
     expect(providerName("codex")).toBe("Codex");
     expect(providerName("omp")).toBe("OMP");
     expect(providerName("opencode")).toBe("OpenCode");
-    expect(providerName("gemini")).toBe("Gemini");
+    expect(providerName("agy")).toBe("Antigravity");
     // An id no harness has shows as itself.
     expect(providerName("acme")).toBe("acme");
     expect(limitLabel({ name: "Weekly", scope: "Opus", usedPercent: 61 })).toBe("Weekly · Opus");

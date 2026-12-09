@@ -3249,7 +3249,7 @@ fn provider_view_cycle_filters_tree_and_history_consistently() {
     });
     let base = panes().remove(0);
     // The shipped harnesses, then one the worker does not list, recorded only.
-    let providers = ["codex", "omp", "claude", "opencode", "gemini", "newcode"];
+    let providers = ["codex", "omp", "claude", "opencode", "agy", "newcode"];
     for (index, provider) in providers.into_iter().enumerate() {
         let mut pane = base.clone();
         pane.id = format!("%{index}");
@@ -3312,7 +3312,7 @@ fn provider_view_cycle_filters_tree_and_history_consistently() {
         ("omp", &[1], &[1]),
         ("claude", &[2], &[2]),
         ("opencode", &[3], &[3]),
-        ("gemini", &[4], &[4]),
+        ("agy", &[4], &[4]),
     ] {
         let config: Config = toml::from_str(&format!("view = '{view}'")).unwrap();
         assert_eq!(app.agent_filter, config.view);
