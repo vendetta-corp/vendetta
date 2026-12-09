@@ -371,12 +371,12 @@
   display: none;
 }
 /* Names in the marks cut short before the title does. */
-.row__marks > :is(.sandbox-mark, .worker-mark, .shared-mark) {
+.row__marks > :is(.sandbox-mark, .worker-mark, .place-mark, .shared-mark) {
   flex: 0 1 auto;
   min-width: 14px;
   overflow: hidden;
 }
-.row__marks :is(.sandbox-mark__name, .worker-mark__name, .shared-mark__by) {
+.row__marks :is(.sandbox-mark__name, .worker-mark__name, .place-mark__name, .shared-mark__by) {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -394,7 +394,7 @@
   .row__marks {
     flex: none;
   }
-  .row__marks :is(.sandbox-mark__name, .worker-mark__name, .shared-mark__by) {
+  .row__marks :is(.sandbox-mark__name, .worker-mark__name, .place-mark__name, .shared-mark__by) {
     display: none;
   }
 }
@@ -482,7 +482,8 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.worker-mark {
+.worker-mark,
+.place-mark {
   display: inline-flex;
   flex: none;
   align-items: center;
@@ -491,10 +492,12 @@
   font: 400 var(--text-2xs) / 1 var(--font-body);
   white-space: nowrap;
 }
-.worker-mark svg {
+.worker-mark svg,
+.place-mark svg {
   flex: none;
 }
-.worker-mark__name {
+.worker-mark__name,
+.place-mark__name {
   max-width: 16ch;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -587,6 +590,15 @@
 .row__where-branch {
   flex: none;
   white-space: pre;
+}
+/* Where it runs leads the line whole, as quiet as the folder. */
+.row__where .place-mark {
+  flex: none;
+  font: inherit;
+  color: inherit;
+}
+.row__where .place-mark__name {
+  max-width: none;
 }
 /* What a row needing the owner waits on, when the client has it: the question, or the call to approve. */
 .row__ask {

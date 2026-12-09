@@ -3,7 +3,7 @@
 import { AudioLines, Eye, ListOrdered, OctagonX, RefreshCw, RotateCw, SquareTerminal, StopCircle, Users } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { displayName } from "../kit/chatState";
-import { sandboxDown, stateLabel, unreachableWorker } from "../kit/models";
+import { sandboxDown, stateLabel, topicPlace, unreachableWorker } from "../kit/models";
 import { StartStatus } from "./Start";
 import { queuedShown } from "../kit/mentions";
 import { formatMoment } from "../kit/time";
@@ -99,6 +99,8 @@ export function Inspector({ topic }: { topic?: string }) {
   const restarting = useApp((s) => !!topic && s.restarting.has(topic));
   // Another worker's while the app is direct: its last state is no longer known.
   const away = useApp((s) => !!unreachableWorker(info, s.endpoints, s.savedWorker(info)));
+  const savedOn = useApp((s) => s.savedWorker(info));
+  const place = info ? topicPlace(info, savedOn) : undefined;
   const [queueOpen, setQueueOpen] = useState(false);
   const [confirm, setConfirm] = useState<Confirmation>();
   const gallery = useMemo(() => chatMedia(list ?? [], topic), [list, topic]);
@@ -158,6 +160,11 @@ export function Inspector({ topic }: { topic?: string }) {
             {!info.start && <DeletesIn deletesMs={info.deletesMs} />}
           </span>
         </RuledRow>
+        {place && (
+          <RuledRow label="Runs on">
+            <span data-testid="inspector-place">{place.full}</span>
+          </RuledRow>
+        )}
         {latest && (
           <RuledRow label="Last message" mono>
             {formatMoment(new Date(latest.ts))}

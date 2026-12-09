@@ -2,7 +2,7 @@
 import { BellOff, Bookmark, Flame, Check as CheckIcon, Container, Cpu, Crown, FileCog, Folder, Loader2, Palette, RefreshCw, Server, Users } from "lucide-react";
 import { type ReactNode, type RefObject, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { AgentSandbox, AgentState, Avatar as ChatAvatar, SandboxState } from "../kit/models";
+import type { AgentPlace, AgentSandbox, AgentState, Avatar as ChatAvatar, SandboxState } from "../kit/models";
 import { stateLabel } from "../kit/models";
 import { belowButton } from "../kit/press";
 import { reasonText } from "../kit/projectFiles";
@@ -395,6 +395,17 @@ export function WorkerMark({ names, unreachable, className }: { names: string[];
       <Server size={12} aria-hidden />
       <span className="worker-mark__name">{list}</span>
       {unreachable && <span className="sandbox-mark__state">unreachable</span>}
+    </span>
+  );
+}
+
+/** Where an agent runs (#381), quietly: a rack and its worker's name, or a box and its sandbox's (`arch`, `arch/home`). */
+export function PlaceMark({ place, className }: { place: AgentPlace; className?: string }) {
+  const Icon = place.sandbox ? Container : Server;
+  return (
+    <span className={cx("place-mark", className)} title={`Runs on ${place.full}`} aria-label={`On ${place.full}`} role="img" data-place={place.short}>
+      <Icon size={12} aria-hidden />
+      <span className="place-mark__name">{place.short}</span>
     </span>
   );
 }

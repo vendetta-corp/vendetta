@@ -4,7 +4,7 @@ import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore } 
 import * as chat from "../kit/chatState";
 import type { SearchHit } from "../kit/chatState";
 import { ACTIONS, type BindingId, FIXED, type Group, MAC, type NavEntry, type NavId, type Overrides, clash, conflicts, fromEvent, hint, label, match, refusal, resolve, rowIndex, rowKey, warning } from "../kit/keymap";
-import { stateLabel, type Topic } from "../kit/models";
+import { stateLabel, topicPlace, type Topic } from "../kit/models";
 import { chatNextWaiting } from "../kit/rust";
 import { groupTitle } from "../kit/sharing";
 import { type HistoryEntry, arrange, historyMatches, shownEntry, unmutedFirst } from "../kit/support";
@@ -512,7 +512,9 @@ function Switcher({ onClose, onConfirm }: { onClose: () => void; onConfirm: (c: 
       const visit = c.kind === "chat" ? chatVisit(c.topic.id) : projectVisit(c.title);
       const current = c.kind === "chat" ? !!shownTopic && c.topic.id === shownTopic : c.title === shownProject;
       const muted = c.kind === "chat" && !!c.topic.muted;
-      return { title: c.title, project: c.project, activity: c.activity, exited: c.exited, muted, isProject: c.kind === "project", visited: visits[visit], current };
+      // A chat is found by where it runs too (#381).
+      const place = c.kind === "chat" ? topicPlace(c.topic)?.full : undefined;
+      return { title: c.title, project: c.project, place, activity: c.activity, exited: c.exited, muted, isProject: c.kind === "project", visited: visits[visit], current };
     });
     return rankSwitcher(entries, query, 60).map((i) => all[i]);
   }, [all, query, visits, route, titles]);

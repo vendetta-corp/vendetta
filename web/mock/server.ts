@@ -16,7 +16,7 @@ import { handlePush, pushFrames, pushRoute } from "./push";
 import { mediaResult, resetMedia, serveMedia } from "./media";
 import { deaf, hear, linkRequest, refused, resetLink, silent } from "./link";
 import { lostRequest, repeated, resetLedger, tellLost } from "./ledger";
-import { VM, coordinatorDown, fleetFields, fleetRequest, renumbered, resetFleet, workerOf } from "./fleet";
+import { VM, WORKER, coordinatorDown, fleetFields, fleetRequest, renumbered, resetFleet, workerOf } from "./fleet";
 import { type J, newId, sockets } from "./base";
 import { emit, epoch, later, log, out, restartLog, seq, setState, setSubagents, setTools, snapshot, windowing } from "./engine";
 import { resetStarts, setScript } from "./start";
@@ -233,7 +233,9 @@ Bun.serve({
     }
     if (url.pathname === "/on-workers") {
       // A coordinator's: acme-art.shop's Checkout copy runs on worker vm, in vm's own
-      // acme-art.shop, a second project of that name; the next snapshot says so.
+      // acme-art.shop, a second project of that name, and every other chat on desk, as a
+      // fleet's endpoint names its own; the next snapshot says so.
+      for (const topic of Object.values(topics)) topic.worker ??= { ...WORKER };
       topics.t4.worker = { ...VM };
       groups.push({ id: "g-shop-vm", name: "acme-art.shop" });
       topics.t4.group = "g-shop-vm";
