@@ -8,7 +8,8 @@
 # project says it applies at its restart; an outdated person offers Update; Passwords finds single
 # items; adding a person ends on their Connect card; sharing a project offers moving a host
 # project into a sandbox first; People shows your own agents' Claude source, and Coordinator
-# picked for Ana sticks when her screen opens again. Two batches of six or seven isim processes,
+# picked for Ana sticks when her screen opens again; Codex and Antigravity are switches of their
+# own, off for Ana though she has Claude. Two batches of six or seven isim processes,
 # each capped at 6 GB. With SHOTS set, the cases' screenshots are copied there.
 #
 # Usage: [S=<folder of an isim build, target/ios-linux>] [SHOTS=<dir>] ios/scripts/isim-people.sh [--build]
@@ -66,6 +67,7 @@ run passwords "wait 8; openurl vendetta://people/ana; wait 20; $up; tapid share-
 run add "wait 8; openurl vendetta://people; wait 20; tapid people-add; wait 12; type Eva; wait 1; tapid add-person-add; wait 4; dump views $out/add-progress.txt; shot $out/add-progress.png; wait 40; dump views $out/add.txt; shot $out/add.png; quit"
 run share "wait 8; openurl vendetta://people/boris; wait 20; tapid person-share-project; wait 12; dump views $out/share.txt; shot $out/share.png; tapid share-project-xdealer; wait 12; dump views $out/share-done.txt; shot $out/share-done.png; quit"
 run claude "wait 8; openurl vendetta://people/ana; wait 20; $up; tapid share-claude; wait 12; tapid share-claude; wait 12; dump views $out/claude.txt; shot $out/claude.png; openurl vendetta://people/cleo; wait 20; dump views $out/cleo.txt; shot $out/cleo.png; quit"
+run codex "wait 8; openurl vendetta://people/ana; wait 20; $up; dump views $out/codex-before.txt; shot $out/codex-before.png; tapid share-codex; wait 12; dump views $out/codex.txt; shot $out/codex.png; quit"
 cases_done
 
 check says list "You"
@@ -103,6 +105,8 @@ check has mine project-unshare-ana
 check says mine "gateway"
 check has mine share-claude-login
 check says mine "Default · Coordinator"
+check has mine share-codex
+check has mine share-agy
 
 check says theirs "From Ana"
 check says theirs "humanizer"
@@ -128,6 +132,11 @@ check says share "move it into a sandbox first"
 check says share-done "Yours · Boris can open it"
 
 check says claude "Applies when pinebox restarts"
+
+check has codex-before share-codex
+check has codex-before share-agy
+check says codex-before "Your ChatGPT login, through you"
+check says codex "Your ChatGPT login, from this worker"
 check has cleo person-update
 check says cleo "Offline"
 
