@@ -226,10 +226,12 @@ refused.
 | `previous_agent {viewport?}` | The most recently focused live agent other than the one `viewport` shows, else the first other in the HUD's order: `{location}`, `null` when no other runs. `vendetta last-agent` shows it. |
 | `open_project {entry}` | The owner's: a project header's session for a `list_history` entry: `{location}`, the existing session named for its project, else a new shell session in the directory it recorded. It never resumes a conversation. |
 
-`list_history {limit?, conversation_key?}` lists the newest conversations of the last
-seven days; with `conversation_key`, only that conversation, found in every record of
-any age, so one that newer agents pushed out of a listing, or older than the week, can
-still be resumed; past the week, only while its transcript exists.
+`list_history {limit?, conversation_key?, conversation_keys?}` lists the newest
+conversations of the last seven days; with `conversation_key`, only that conversation,
+found in every record of any age, so one that newer agents pushed out of a listing, or
+older than the week, can still be resumed; past the week, only while its transcript
+exists. `conversation_keys` (at most 256) does the same for several in one read: one it
+leaves out can't resume.
 
 `rename_agent {id | conversation_key, name}` keeps an owner's name for a live or
 recorded conversation in the state directory's `names.json`; `list_agents`,
