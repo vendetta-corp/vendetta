@@ -3,5 +3,4 @@
 
 pub(crate) mod desktop;
 pub(crate) mod screen;
-pub(crate) mod shortcut;
 pub(crate) mod terminal;

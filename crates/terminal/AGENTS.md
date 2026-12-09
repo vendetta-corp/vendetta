@@ -1,6 +1,6 @@
 # Terminals and keys
 
-Rules for terminals (`crates/terminal`, `src/terminals/terminal.rs`, `crates/tmux`, `plugins/terminal-tmux`, `plugins/terminal-kitty`), global keys (`plugins/shortcuts`, `src/terminals/shortcut.rs`), and tmux tab labels.
+Rules for terminals (`crates/terminal`, `src/terminals/terminal.rs`, `crates/tmux`, `plugins/terminal-tmux`, `plugins/terminal-kitty`), global keys (`plugins/shortcuts`, `src/chooser/shortcut.rs`), and tmux tab labels.
 
 ## Files
 
@@ -12,7 +12,7 @@ Rules for terminals (`crates/terminal`, `src/terminals/terminal.rs`, `crates/tmu
 - `plugins/terminal-kitty`: the `vendetta-terminal-kitty` plugin, Kitty as a terminal over its remote control: `tree.rs` maps Kitty windows to panes, `discover.rs` finds running Kitties, `labels.rs` titles tabs, `shortcuts.rs` keeps `[plugins.terminal-kitty.keys]` included from kitty.conf and reloaded, and `kitten.py` runs inside Kitty to route the global keys, open the chooser's panel, and type guarded input.
 - `docs/terminals.md`: the tmux, Kitty, and combined setups. `docs/terminal-protocol.md`: the terminal wire protocol, which changes with `rpc.rs`.
 - `crates/tmux`: the `vendetta-tmux` crate, the tmux terminal: the pane tree and server identity, navigation, capture, popups, input pinned to a pane's exact process (`input.rs`), and native agent panes in each project's Agents window (`managed.rs`). It knows nothing about agents.
-- `plugins/shortcuts`: the `vendetta-shortcuts` plugin: desktop-wide keys on Hyprland. The worker and plugins offer actions by name (`set_actions`; the worker's own `vendetta:` actions come from `src/terminals/shortcut.rs`), and `[plugins.shortcuts.keys]` gives them keys, bound in Hyprland's Lua with a keepalive (`hyprland.rs`), or served on macOS to the Vendetta app (`macos.rs`; the app's `Shortcuts.swift`, protocol in its Core's `ShortcutsProtocol.swift`), which holds them as global hotkeys and says which was pressed and the app in front. It also serves the `desktop` service, `focus_window` and `focused_window`, which the core's `src/terminals/desktop.rs` calls and `src/control/methods/desktop.rs` (`focus_agent`, `focus_window`, `window_viewports`) builds on, so no other process moves desktop focus. `src/terminals/shortcut.rs` is also `vendetta shortcut`, what a pressed key does where the owner is, or in one terminal with `--terminal`.
+- `plugins/shortcuts`: the `vendetta-shortcuts` plugin: desktop-wide keys on Hyprland. The worker and plugins offer actions by name (`set_actions`; the worker's own `vendetta:` actions come from `src/chooser/shortcut.rs`), and `[plugins.shortcuts.keys]` gives them keys, bound in Hyprland's Lua with a keepalive (`hyprland.rs`), or served on macOS to the Vendetta app (`macos.rs`; the app's `Shortcuts.swift`, protocol in its Core's `ShortcutsProtocol.swift`), which holds them as global hotkeys and says which was pressed and the app in front. It also serves the `desktop` service, `focus_window` and `focused_window`, which the core's `src/terminals/desktop.rs` calls and `src/control/methods/desktop.rs` (`focus_agent`, `focus_window`, `window_viewports`) builds on, so no other process moves desktop focus. `src/chooser/shortcut.rs` is also `vendetta shortcut`, what a pressed key does where the owner is, or in one terminal with `--terminal`.
 
 ## Behavior to preserve
 

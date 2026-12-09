@@ -11,7 +11,6 @@ pub mod enroll;
 pub mod leases;
 pub(crate) use crate::base::link;
 pub mod master;
-pub mod places;
 pub mod plugins;
 pub mod projects;
 pub mod proxies;

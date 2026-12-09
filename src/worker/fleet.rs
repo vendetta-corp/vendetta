@@ -10,7 +10,7 @@
 //! This worker checks its caller's rights before forwarding, as for its
 //! sandboxes' agents; the other worker runs the call as its owner's.
 
-use crate::base::link::{Link, ask, link};
+use crate::base::link::{Link, SCHEDULE_TIME, ask, link};
 use crate::control::methods::Control;
 use crate::people::remote::{SECTIONS, extend, restore_id, sort_overview, text};
 use anyhow::{Context, Result};
@@ -66,8 +66,6 @@ pub type Handles = crate::people::remote::Handles<Target>;
 
 const LISTING_TIME: Duration = Duration::from_secs(20);
 const CALL_TIME: Duration = Duration::from_secs(660);
-/// A schedule change or claim: the coordinator answers from its own state.
-const SCHEDULE_TIME: Duration = Duration::from_secs(15);
 
 /// Calls by handle that may name another worker's agent or entry.
 const BY_ID: &[&str] = &[
@@ -686,7 +684,7 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
     };
     // Another worker's place goes there; this worker's own, and its
     // sandboxes', stay here (`coordinator/places.rs`).
-    let workers = crate::coordinator::places::worker_names(
+    let workers = crate::base::places::worker_names(
         crate::projects::registry::fleet_places()
             .iter()
             .map(|place| place.place.as_str()),
@@ -694,7 +692,7 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
     // This worker's own name, or `NAME/SANDBOX`: its host or that sandbox,
     // as it names them itself.
     let me = crate::projects::registry::me();
-    if let (head, there) = crate::coordinator::places::split(&place)
+    if let (head, there) = crate::base::places::split(&place)
         && !me.is_empty()
         && head == me
     {
@@ -702,18 +700,16 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
         own["place"] = json!(there);
         return control.call_inner("create_agent", own).map(Some);
     }
-    let (worker, rest) = match crate::coordinator::places::parse(&place, |name| {
-        workers.contains(name)
-    }) {
-        crate::coordinator::places::Place::Worker { worker, place } => (worker, place),
-        crate::coordinator::places::Place::Own(own)
+    let (worker, rest) = match crate::base::places::parse(&place, |name| workers.contains(name)) {
+        crate::base::places::Place::Worker { worker, place } => (worker, place),
+        crate::base::places::Place::Own(own)
             if own == vendetta_protocol::rpc::projects::HOST
                 || crate::people::sandboxes::link::links()
                     .is_some_and(|links| links.get(own).is_some()) =>
         {
             return Ok(None);
         }
-        crate::coordinator::places::Place::Own(other) => crate::coordinator::places::split(other),
+        crate::base::places::Place::Own(other) => crate::base::places::split(other),
     };
     // The owner's, or a manager's for its team: the agent joins it, muted,
     // as one the manager starts on its own worker does.
@@ -845,18 +841,6 @@ pub fn master_call(method: &str, params: Value) -> Result<Value> {
         json!({"method": method, "params": params}),
         CALL_TIME,
     )
-}
-
-/// A call on the coordinator's schedules (`schedules_commit`,
-/// `schedules_claim`): refused `coordinator_unreachable` while it is down.
-pub fn schedules(method: &str, params: Value) -> Result<Value> {
-    let link = link().ok_or_else(|| {
-        anyhow::anyhow!(
-            "{}: the coordinator keeps the schedules, and it cannot be reached",
-            vendetta_protocol::rpc::coordinator::COORDINATOR_UNREACHABLE
-        )
-    })?;
-    ask(&link, method, params, SCHEDULE_TIME)
 }
 
 /// The coordinator's word on whether this worker holds `job` at `epoch`;

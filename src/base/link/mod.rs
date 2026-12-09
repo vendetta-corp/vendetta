@@ -761,6 +761,21 @@ pub(crate) fn ask(
     link.lease()?.call(method, params, timeout)
 }
 
+/// A schedule change or claim: the coordinator answers from its own state.
+pub(crate) const SCHEDULE_TIME: Duration = Duration::from_secs(15);
+
+/// A call on the coordinator's schedules (`schedules_commit`,
+/// `schedules_claim`): refused `coordinator_unreachable` while it is down.
+pub(crate) fn schedules(method: &str, params: Value) -> Result<Value> {
+    let link = link().ok_or_else(|| {
+        anyhow::anyhow!(
+            "{}: the coordinator keeps the schedules, and it cannot be reached",
+            vendetta_protocol::rpc::coordinator::COORDINATOR_UNREACHABLE
+        )
+    })?;
+    ask(&link, method, params, SCHEDULE_TIME)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

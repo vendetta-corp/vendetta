@@ -289,7 +289,7 @@ pub fn current_targets() -> Result<Vec<Target>> {
     if host_login == Login::Coordinator || crate::base::proxies::joined() {
         let dir = crate::base::proxies::dir();
         targets.push(Target {
-            id: crate::coordinator::proxies::HOST.into(),
+            id: crate::base::proxies::HOST.into(),
             kind: "worker",
             instance: None,
             sandbox: None,
@@ -547,12 +547,12 @@ pub fn status_answer() -> ClaudeStatus {
     if coordinator_state != CoordinatorProxy::Off
         && !listed
             .iter()
-            .any(|target| target.id == crate::coordinator::proxies::HOST)
+            .any(|target| target.id == crate::base::proxies::HOST)
         && !crate::people::person::is_person()
     {
         targets.push(ClaudeTargetLogin {
             state: ClaudeTargetState {
-                id: crate::coordinator::proxies::HOST.into(),
+                id: crate::base::proxies::HOST.into(),
                 kind: "worker".into(),
                 state: "ready".into(),
                 ..std::default::Default::default()

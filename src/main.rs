@@ -118,7 +118,7 @@ enum Action {
     AgentsLayout,
     /// A desktop-wide shortcut, run where the owner is; the shortcuts plugin binds these.
     Shortcut {
-        action: terminals::shortcut::Action,
+        action: chooser::shortcut::Action,
         /// The key that ran it, which a terminal passes on unchanged.
         #[arg(long)]
         key: String,
@@ -711,7 +711,7 @@ fn main() -> Result<()> {
             key,
             window,
             terminal,
-        }) => terminals::shortcut::command(
+        }) => chooser::shortcut::command(
             &terminals,
             cli.config.as_deref(),
             action,

@@ -167,7 +167,7 @@ impl vendetta_scheduler::Agents for Worker {
 /// through the worker's `schedule_sync`.
 fn coordinated(method: &str, params: Value) -> Result<Value> {
     if crate::base::in_worker() {
-        return crate::worker::fleet::schedules(method, params);
+        return crate::base::link::schedules(method, params);
     }
     let client = vendetta_protocol::Client::connect(&vendetta_protocol::socket_path()?, "schedule")
         .map_err(|error| {

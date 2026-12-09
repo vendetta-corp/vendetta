@@ -11,45 +11,11 @@ use vendetta_harness::wire::LaunchRequest;
 
 use crate::agents::harness::registry;
 use crate::agents::harness_link;
+use crate::base::settings::harnesses::launchable_ids;
 pub(crate) use crate::base::settings::harnesses::{Harness, Settings};
 use vendetta_harness::valid_model;
 
 pub(crate) use vendetta_protocol::rpc::launch::Choice;
-
-/// `settings`' harnesses checked against what the worker knows: each it
-/// names launches, or is the id of an enabled harness plugin `plugins`
-/// (each named `harness-ID`) whose declaration has not arrived yet. A
-/// manager's team choice is checked once its harness is known.
-pub(crate) fn validate(settings: &Settings, plugins: &[String]) -> Result<()> {
-    for provider in settings.named() {
-        match registry::get(provider.as_str()) {
-            Some(harness) => anyhow::ensure!(
-                harness.capabilities.launchable,
-                "harnesses: {provider} is not launched by Vendetta; harnesses take default and one of {}",
-                launchable_ids()
-            ),
-            None => anyhow::ensure!(
-                plugins
-                    .iter()
-                    .any(|plugin| plugin.strip_prefix("harness-") == Some(provider.as_str())),
-                "unknown harness {provider}: harnesses take default and one of {}",
-                launchable_ids()
-            ),
-        }
-    }
-    // A login of a provider the harness does not use, once it is known.
-    for (provider, harness) in &settings.harnesses {
-        if let Some(known) = registry::get(provider.as_str()) {
-            crate::agents::logins::check_uses(
-                provider.as_str(),
-                &known.declaration.logins,
-                &harness.logins,
-            )
-            .map_err(|error| anyhow::anyhow!("harnesses.{provider}.logins: {error}"))?;
-        }
-    }
-    Ok(())
-}
 
 /// How long the models a harness's picker offers are kept.
 const MODELS_KEPT: Duration = Duration::from_secs(60);
@@ -463,14 +429,6 @@ pub(crate) fn launchable(name: Option<&str>) -> Result<vendetta_protocol::Provid
         .ok_or_else(|| anyhow::anyhow!("provider must be one of {}", launchable_ids()))
 }
 
-/// The launchable harnesses' ids, as a list for the owner.
-fn launchable_ids() -> String {
-    registry::launchable()
-        .map(|harness| harness.id().as_str())
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
 /// What a creating client offers: the default provider, and each launchable
 /// provider's suggested models and what its manager's agents use.
 pub(crate) fn options() -> Result<vendetta_protocol::rpc::agents::LaunchChoices> {
@@ -753,7 +711,9 @@ mod tests {
             );
         }
         // The fixture harness uses no login: naming one is refused once it is known.
-        let error = validate(&settings, &[]).unwrap_err().to_string();
+        let error = crate::base::settings::harnesses::validate(&settings, &[])
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("harnesses.fixture.logins"), "{error}");
     }
 

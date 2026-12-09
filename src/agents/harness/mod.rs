@@ -4,12 +4,12 @@
 
 pub(crate) mod commands;
 pub(crate) mod detect;
-#[cfg(test)]
-pub(crate) mod fixture;
 pub(crate) mod info;
 pub(crate) mod sessions;
 
-pub(crate) mod registry;
+pub(crate) use crate::base::harnesses as registry;
+#[cfg(test)]
+mod registry_tests;
 
 pub(crate) use registry::capabilities;
 

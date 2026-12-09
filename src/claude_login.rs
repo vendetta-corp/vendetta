@@ -261,7 +261,7 @@ fn title(target: &Value, names: &BTreeMap<String, String>) -> String {
     let sandbox = target["sandbox"]
         .as_str()
         .filter(|sandbox| !sandbox.is_empty());
-    if target["id"] == crate::coordinator::proxies::HOST {
+    if target["id"] == crate::base::proxies::HOST {
         return "Your agents here".to_owned();
     }
     match (person, sandbox) {

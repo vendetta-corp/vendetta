@@ -4,6 +4,8 @@
 use std::{path::PathBuf, sync::Mutex};
 use vendetta_protocol::rpc::coordinator::Proxies;
 
+/// A worker's own target for its host's agents: the folder it serves them in.
+pub const HOST: &str = "host";
 pub(crate) const FILE: &str = "proxies.json";
 pub const CLAUDE_SOCKET: &str = "claude.sock";
 /// The Codex login's, beside it on every target that takes Claude's (#298).

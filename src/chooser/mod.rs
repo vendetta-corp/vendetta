@@ -4,3 +4,4 @@
 pub(crate) mod choosers;
 pub(crate) mod navigation;
 pub(crate) mod open;
+pub(crate) mod shortcut;

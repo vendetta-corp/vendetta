@@ -75,7 +75,7 @@ pub fn current_targets() -> Result<Vec<Target>> {
     if crate::base::proxies::git() {
         let dir = crate::base::proxies::dir();
         targets.push(Target {
-            id: crate::coordinator::proxies::HOST.into(),
+            id: crate::base::proxies::HOST.into(),
             kind: "worker",
             instance: None,
             sandbox: None,

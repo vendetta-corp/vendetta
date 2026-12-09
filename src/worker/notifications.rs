@@ -492,7 +492,7 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
         .is_some();
     let control = match Server::start(config.tmux_socket(), supervision.clone()) {
         Ok(server) => {
-            server.offer_actions(crate::terminals::shortcut::actions(config_path.as_deref())?);
+            server.offer_actions(crate::chooser::shortcut::actions(config_path.as_deref())?);
             // Project sandboxes: linked here, listed and reached through this socket.
             if std::env::var_os(crate::people::sandboxes::INSIDE_ENV).is_none() {
                 crate::people::sandboxes::link::start(config_path.clone(), server.publisher());
