@@ -96,6 +96,10 @@ pub struct Source {
     /// The declared agent it prompts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
+    /// The turn a run starts in that agent alerts nobody unless it flags its reply
+    /// (`vendetta agent notify`), as a team update's turn.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quiet: bool,
 }
 
 /// The conversation a reusing schedule's runs go to.

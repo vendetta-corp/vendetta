@@ -85,6 +85,7 @@ brief = "Start a manager for each issue. Merge what the reviewer approves."
 
 [schedules.review]        # no cron or at: only a trigger runs it
 agent = "general"
+quiet = true              # its turns alert nobody unless the agent flags its reply
 prompt = "A pull request changed: have a reviewer check it, then tell me."
 ```
 

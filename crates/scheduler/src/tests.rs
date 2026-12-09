@@ -261,6 +261,7 @@ fn file_schedule(id: &str, cron: Option<&str>, at: Option<&str>, prompt: &str) -
             folder: "/srv/shop".into(),
             id: id.into(),
             agent: None,
+            quiet: false,
         }),
         plugin: None,
         placement: None,
