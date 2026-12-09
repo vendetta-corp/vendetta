@@ -56,6 +56,10 @@ const NOT_IMAGE: &[&str] = &[
     "container",
     "USER",
     "LOGNAME",
+    // The agent's ids, build arguments a build may pass on to RUN; bash, Fedora's
+    // sh, holds UID read-only, so a login shell or tmux evaluating it fails.
+    "UID",
+    "GID",
 ];
 
 fn write(path: &str, contents: &str, mode: u32) -> Result<()> {
@@ -98,11 +102,6 @@ fn guest() -> Result<()> {
     enable(SYSTEMD, "vendetta-seed.service", "sysinit.target")?;
     enable(SYSTEMD, "vendetta-guest.service", "multi-user.target")?;
     enable(SYSTEMD, "vendetta-sandbox.service", "multi-user.target")?;
-    write(
-        "/etc/systemd/network/20-vendetta.network",
-        guest_file!("network.network"),
-        0o644,
-    )?;
     write(
         "/etc/modules-load.d/vendetta.conf",
         guest_file!("modules-load.conf"),

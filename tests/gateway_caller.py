@@ -247,7 +247,7 @@ listen = "{relay_socket}"
     owned_worker.sandbox_projects(env, {name: repo})
     cli = [str(BINARY), '--config', str(config), 'sandbox']
     tag = None
-    base = 'docker.io/library/debian:trixie-slim'
+    base = 'quay.io/fedora/fedora-bootc:45'
     had_base = run([runtime, 'image', 'inspect', base], check=False).returncode == 0
     want = hashlib.sha256(fake.value(GITHUB).encode()).hexdigest()
     record = scratch / 'browser-calls.jsonl'

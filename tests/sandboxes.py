@@ -586,7 +586,7 @@ listen = "{relay_socket}"
     cli = [str(BINARY), '--config', str(config), 'sandbox']
     tag = None
     # The image's base, removed again if this run is what pulled it.
-    base = 'docker.io/library/debian:trixie-slim'
+    base = 'quay.io/fedora/fedora-bootc:45'
     had_base = run([runtime, 'image', 'inspect', base], check=False).returncode == 0
     try:
         run(['git', 'init', '-q', '-b', 'main', str(repo)])
@@ -1657,7 +1657,7 @@ listen = "{relay_socket}"
     names = [f'vendetta.{person}.{sandbox}' for person in (ana, bo)
              for sandbox in ('chats', 'demo', 'demo-aside')]
     tag = None
-    base = 'docker.io/library/debian:trixie-slim'
+    base = 'quay.io/fedora/fedora-bootc:45'
     had_base = run([runtime, 'image', 'inspect', base], check=False).returncode == 0
     stack = contextlib.ExitStack()
     try:

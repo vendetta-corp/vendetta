@@ -1421,7 +1421,7 @@ pub fn build(context: &Sandboxes, claude: Option<&str>) -> Result<()> {
         Ok(()) => return Ok(()),
         Err(error) => error,
     };
-    // A host with a newer glibc than the image's Debian builds binaries the image cannot run.
+    // A host with a newer glibc than the image's Fedora builds binaries the image cannot run.
     if !format!("{error:#}").contains(DOES_NOT_RUN) {
         return Err(error);
     }

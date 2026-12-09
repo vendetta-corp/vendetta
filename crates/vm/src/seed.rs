@@ -80,6 +80,7 @@ pub fn write(path: &Path, seed: &Seed) -> Result<()> {
             uid: 0,
             gid: 0,
             contents: Some(&json),
+            link: None,
         }],
     )?;
     let partial = path.with_extension("partial");

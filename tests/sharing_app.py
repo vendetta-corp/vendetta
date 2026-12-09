@@ -120,7 +120,7 @@ public_url = "wss://georgi.example.invalid:{ports['georgi']}/v1"
     owned_worker.sandbox_projects(envs['georgi'], {name: repo})
     cli = [str(BINARY), '--config', str(configs['georgi']), 'sandbox']
     tag = None
-    base = 'docker.io/library/debian:trixie-slim'
+    base = 'quay.io/fedora/fedora-bootc:45'
     had_base = run([runtime, 'image', 'inspect', base], check=False).returncode == 0
     workers = contextlib.ExitStack()
     try:

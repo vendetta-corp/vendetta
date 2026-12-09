@@ -14,7 +14,7 @@ use vendetta_vm::{layout::Layout, seed::Seed};
 /// The record's file in the VM's folder.
 pub const RECORD: &str = "microvm.json";
 /// The kernel command line of the guest boot contract (docs/dev/plans/vms.md).
-pub const CMDLINE: &str = "root=/dev/vda rw console=ttyS0 quiet";
+pub const CMDLINE: &str = "root=/dev/vda rw console=ttyS0 quiet selinux=0";
 /// The guest's vsock CID: hybrid vsock is private to each VM.
 pub const CID: u32 = 3;
 /// The home disk's virtio serial on a host.

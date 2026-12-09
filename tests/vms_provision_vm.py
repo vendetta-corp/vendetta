@@ -101,7 +101,7 @@ def preflight():
 
 
 def vm_binaries():
-    """vendetta-guest and vendetta-provision-podman, built on the image's Debian as the
+    """vendetta-guest and vendetta-provision-podman, built in the Dockerfile's Rust stage as the
     sandbox's binaries are (tests/fixtures/sandbox_build.py)."""
     target = sandbox_build.TARGET
     cargo_home = target / 'cargo-home'

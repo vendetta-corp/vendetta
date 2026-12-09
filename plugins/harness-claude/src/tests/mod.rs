@@ -114,3 +114,13 @@ fn trust_marks_only_the_root_and_keeps_everything_else() {
     fs::create_dir(config.with_extension("json.lock")).unwrap();
     assert!(trust(&config, Path::new("/c")).is_err());
 }
+
+#[test]
+fn trust_is_keyed_on_the_real_path() {
+    let directory = tempfile::tempdir().unwrap();
+    let real = directory.path().join("var/home/agent");
+    fs::create_dir_all(&real).unwrap();
+    std::os::unix::fs::symlink("var/home", directory.path().join("home")).unwrap();
+    let real = fs::canonicalize(&real).unwrap();
+    assert_eq!(trust_root(&directory.path().join("home/agent")), real);
+}

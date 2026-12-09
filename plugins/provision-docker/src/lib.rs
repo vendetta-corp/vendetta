@@ -34,6 +34,12 @@ impl Kind {
     }
 }
 
+/// Whether this is a host the host image made (`vendetta-guest install host`):
+/// a VM's or a machine's, whose sandboxes mount nothing of it.
+fn image_host() -> bool {
+    std::fs::read_to_string("/etc/vendetta-guest/kind").is_ok_and(|kind| kind.trim() == "host")
+}
+
 pub struct Oci {
     pub kind: Kind,
 }
@@ -519,11 +525,12 @@ impl Runtime {
     }
 
     fn user_namespace(&self, arguments: &mut Vec<String>) {
-        // The owner is uid 1000 inside, so binds' files stay theirs. A host's
-        // sandboxes bind nothing, and keep-id has rootless Podman copy and
-        // re-own the whole image for each new one (seconds here, minutes on
-        // a small host), so they run in Podman's own mapping.
-        if self.kind == Kind::Podman && self.ssh.is_none() {
+        // The owner is uid 1000 inside, so binds' files stay theirs. An SSH
+        // host's or a VM or machine host's sandboxes bind nothing, and keep-id
+        // has rootless Podman copy and re-own the whole image for each new one
+        // (seconds here, minutes on a small host), so they run in Podman's own
+        // mapping.
+        if self.kind == Kind::Podman && self.ssh.is_none() && !image_host() {
             arguments.push("--userns=keep-id:uid=1000,gid=1000".into());
         }
     }

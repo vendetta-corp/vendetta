@@ -102,7 +102,7 @@ fn a_domain_boots_its_base_with_the_os_disk_first_and_disks_by_serial() {
     assert!(at("dev='vdb'") < at("<serial>seed</serial>"));
     assert!(at("<serial>seed</serial>") < at("/vms/volumes/v-claude.img"));
     assert!(at("dev='vdc'") < at(&format!("<serial>{}</serial>", volume::serial("v-claude"))));
-    at("<cmdline>root=/dev/vda rw console=ttyS0 quiet</cmdline>");
+    at("<cmdline>root=/dev/vda rw console=ttyS0 quiet selinux=0</cmdline>");
     at("<backend type='passt'/>");
     at("<cid auto='yes'/>");
     at("freePageReporting='on'");

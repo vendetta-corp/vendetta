@@ -114,8 +114,8 @@ def end_session(session):
 
 
 def install(folder):
-    """An install as install.sh lays it out, with the VM images' binaries built on the
-    image's Debian (tests/vms_image.py): its `vendetta`."""
+    """An install as install.sh lays it out, with the VM images' binaries built in
+    the Dockerfile's Rust stage (tests/vms_image.py): its `vendetta`."""
     return vms_image.install_folder(folder, vms_image.guest_binaries()) / 'vendetta'
 
 

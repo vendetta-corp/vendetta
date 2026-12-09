@@ -30,7 +30,8 @@ COPY --from=build /src/target/release/vendetta /src/target/release/vendetta-term
 
 FROM binaries-${BINARIES} AS binaries
 
-FROM debian:trixie-slim AS sandbox
+# Fedora bootc: one base for the sandbox, the VM images, and the machine image.
+FROM quay.io/fedora/fedora-bootc:45 AS sandbox
 ARG UID=1000
 ARG GID=1000
 ARG CLAUDE_VERSION=2.1.337
@@ -44,20 +45,25 @@ ARG CLAUDE_PROXY=socket
 ARG CLAUDE_PROXY_SOCKET=/run/vendetta-link/claude/claude.sock
 ARG CLAUDE_PROXY_BASE=http://localhost
 ARG CLAUDE_PROXY_PLACEHOLDER=ssh-placeholder
-# No sudo, no setuid helpers: agents run with bypassPermissions and must not get root.
-# From xvfb on: what `playwright install-deps chromium` installs on Debian 13
-# (Playwright 1.64.1), so agents' own Chromium runs; browsers stay in ~/.local/share.
-RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates curl git tmux procps less python3 \
-      xz-utils unzip fonts-noto-core fonts-dejavu-core \
-      xvfb fonts-noto-color-emoji fonts-unifont libfontconfig1 libfreetype6 xfonts-scalable \
-      fonts-liberation fonts-ipafont-gothic fonts-wqy-zenhei fonts-tlwg-loma-otf fonts-freefont-ttf \
-      libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 libcairo2 libcups2t64 \
-      libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 libnspr4 libnss3 libpango-1.0-0 libx11-6 \
-      libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2 \
- && rm -rf /var/lib/apt/lists/* \
- && find / -xdev -perm /6000 -type f -exec chmod ug-s {} + \
- && groupadd -g $GID agent && useradd -m -u $UID -g $GID -s /bin/bash agent
+# /home is a folder of the container's, not bootc's link to var/home: Vendetta refuses
+# private paths through a link. The host stage moves it back.
+# No root for agents: they run with bypassPermissions. Every setuid and setgid bit and
+# file capability goes (sudo, su, pkexec, newuidmap), and agent gets no subordinate IDs.
+# From xvfb on: what Playwright's `install-deps chromium` installs (its Debian list, in
+# Fedora's names), so agents' own Chromium runs; browsers stay in ~/.local/share.
+RUN dnf -y install --setopt=install_weak_deps=False ca-certificates curl git tmux procps-ng less python3 \
+      xz unzip google-noto-sans-fonts google-noto-serif-fonts dejavu-sans-fonts dejavu-sans-mono-fonts \
+      xorg-x11-server-Xvfb google-noto-color-emoji-fonts unifont-fonts fontconfig freetype \
+      xorg-x11-fonts-Type1 liberation-fonts ipa-gothic-fonts wqy-zenhei-fonts thai-scalable-loma-fonts \
+      gnu-free-sans-fonts gnu-free-serif-fonts gnu-free-mono-fonts \
+      alsa-lib at-spi2-atk atk at-spi2-core cairo cups-libs dbus-libs libdrm mesa-libgbm glib2 nspr nss \
+      pango libX11 libxcb libXcomposite libXdamage libXext libXfixes libxkbcommon libXrandr \
+ && dnf clean all && rm -rf /var/cache/* /var/log/dnf5.log* \
+ && find / -xdev -path /sysroot -prune -o -perm /6000 -type f -exec chmod ug-s {} + \
+ && getcap -r /usr 2>/dev/null | cut -d' ' -f1 | xargs -r -n1 setcap -r \
+ && rm /home && mkdir -m 0755 /home \
+ && groupadd -g $GID agent && useradd -m -d /home/agent -u $UID -g $GID -s /bin/bash agent \
+ && sed -i '/^agent:/d' /etc/subuid /etc/subgid
 # Claude Code, installed as the agent, then copied where only root can change it.
 USER agent
 RUN curl -fsSL https://claude.ai/install.sh | bash -s "$CLAUDE_VERSION" \
@@ -66,8 +72,8 @@ USER root
 RUN install -o root -g root -m 0755 /tmp/claude /usr/local/bin/claude && rm /tmp/claude \
  && rm -rf /home/agent/.local/bin /home/agent/.local/share/claude
 # omp, root's as Claude is.
-RUN arch="$(dpkg --print-architecture)" \
- && case "$arch" in amd64) asset=x64 sum="$OMP_SHA256_AMD64" ;; arm64) asset=arm64 sum="$OMP_SHA256_ARM64" ;; \
+RUN arch="$(uname -m)" \
+ && case "$arch" in x86_64) asset=x64 sum="$OMP_SHA256_AMD64" ;; aarch64) asset=arm64 sum="$OMP_SHA256_ARM64" ;; \
       *) echo "no omp for $arch" >&2; exit 1 ;; esac \
  && curl -fsSL -o /tmp/omp "https://github.com/can1357/oh-my-pi/releases/download/v$OMP_VERSION/omp-linux-$asset" \
  && echo "$sum  /tmp/omp" | sha256sum -c - \
@@ -119,8 +125,8 @@ LABEL vendetta.claude-proxy=$CLAUDE_PROXY \
       org.opencontainers.image.source=https://github.com/vendetta-corp/vendetta
 CMD ["/usr/local/bin/vendetta-entrypoint"]
 
-# A VM's image: the sandbox with a kernel, systemd, and the guest agent
-# (integrations/sandbox/guest). The VMMs boot its kernel and initrd directly.
+# A VM's image: the sandbox booting the base's kernel and systemd, with the guest agent
+# (integrations/sandbox/guest). The VMMs boot its kernel and initramfs directly.
 FROM scratch AS guest-binaries-context
 COPY vendetta-guest /
 
@@ -132,19 +138,19 @@ FROM guest-binaries-${BINARIES} AS guest-binaries
 FROM sandbox AS guest
 USER root
 WORKDIR /
-RUN apt-get update \
- && apt-get install -y --no-install-recommends linux-image-cloud-amd64 systemd-sysv udev dbus \
-      systemd-resolved e2fsprogs kmod iproute2 \
- && rm -rf /var/lib/apt/lists/* \
- && find / -xdev -perm /6000 -type f -exec chmod ug-s {} + \
- && systemctl enable systemd-networkd.service systemd-resolved.service \
- && systemctl mask systemd-networkd-wait-online.service
+# The base has the kernel, systemd, udev, NetworkManager (DHCP from passt), and resolved.
+# A sandbox VM is reached through the guest agent alone. bootc's own units run only on
+# an ostree boot: a direct-boot VM has no bootloader or deployment to update.
+RUN systemctl disable sshd.service \
+ && for unit in bootloader-update.service bootc-fetch-apply-updates.service rpm-ostree-countme.service; do \
+      mkdir -p "/etc/systemd/system/$unit.d" \
+      && printf '[Unit]\nConditionPathExists=/run/ostree-booted\n' > "/etc/systemd/system/$unit.d/ostree.conf"; \
+    done
 COPY --from=guest-binaries --chown=root:root --chmod=0755 /vendetta-guest /usr/local/sbin/
 RUN /usr/local/sbin/vendetta-guest install guest
 
 # A host VM: the guest with rootless Podman, its worker and scheduler as agent's
-# units, and a first boot that joins the coordinator. agent's subordinate IDs are
-# useradd's: a second line for the same range makes newuidmap refuse every container.
+# units, and a first boot that joins the coordinator.
 FROM scratch AS host-binaries-context
 COPY vendetta-provision-podman /
 
@@ -154,12 +160,14 @@ COPY --from=build /src/target/release/vendetta-provision-podman /
 FROM host-binaries-${BINARIES} AS host-binaries
 
 FROM guest AS host
-RUN apt-get update \
- && apt-get install -y --no-install-recommends podman uidmap passt crun fuse-overlayfs \
-      dbus-user-session catatonit \
- && rm -rf /var/lib/apt/lists/* \
- && find / -xdev -perm /6000 -type f ! -name newuidmap ! -name newgidmap -exec chmod ug-s {} + \
- && grep -qx 'agent:100000:65536' /etc/subuid && grep -qx 'agent:100000:65536' /etc/subgid
+# Podman, crun, passt, and fuse-overlayfs are the base's. Rootless Podman needs agent's
+# subordinate IDs and newuidmap's capabilities, which the sandbox stage took away.
+# A bootc system keeps homes in /var: agent's is /var/home/agent itself (as Fedora Atomic's
+# users' are), so no path of the worker goes through the /home link.
+RUN mkdir -p /var/home && mv /home/agent /var/home/agent && rmdir /home && ln -s var/home /home \
+ && usermod -d /var/home/agent agent \
+ && usermod --add-subuids 100000-165535 --add-subgids 100000-165535 agent \
+ && setcap cap_setuid=ep /usr/bin/newuidmap && setcap cap_setgid=ep /usr/bin/newgidmap
 COPY --from=host-binaries --chown=root:root --chmod=0755 /vendetta-provision-podman /usr/local/bin/
 RUN /usr/local/sbin/vendetta-guest install host
 

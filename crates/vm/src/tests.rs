@@ -43,6 +43,7 @@ fn world() -> World {
         uid,
         gid,
         contents: Some(contents),
+        link: None,
     };
     let folder = |path, mode, uid, gid| Entry {
         path,
@@ -50,14 +51,48 @@ fn world() -> World {
         uid,
         gid,
         contents: None,
+        link: None,
     };
     tar::write(
         &mut archive,
         &[
-            folder("boot", 0o755, 0, 0),
-            file("boot/vmlinuz-6.1.0-test", 0o644, 0, 0, b"KERNEL-OLD"),
-            file("boot/vmlinuz-6.12.0-test", 0o644, 0, 0, b"KERNEL"),
-            file("boot/initrd.img-6.12.0-test", 0o644, 0, 0, b"INITRD"),
+            folder("usr", 0o755, 0, 0),
+            folder("usr/lib", 0o755, 0, 0),
+            folder("usr/lib/modules", 0o755, 0, 0),
+            folder("usr/lib/modules/6.9.0-test", 0o755, 0, 0),
+            file(
+                "usr/lib/modules/6.9.0-test/vmlinuz",
+                0o644,
+                0,
+                0,
+                b"KERNEL-OLD",
+            ),
+            file(
+                "usr/lib/modules/6.9.0-test/initramfs.img",
+                0o644,
+                0,
+                0,
+                b"INITRD-OLD",
+            ),
+            // bootc's: the kernel's files hard links to its ostree repository's.
+            folder("sysroot", 0o755, 0, 0),
+            file("sysroot/obj-initrd", 0o644, 0, 0, b"INITRD"),
+            folder("usr/lib/modules/6.12.0-test", 0o755, 0, 0),
+            file(
+                "usr/lib/modules/6.12.0-test/vmlinuz",
+                0o644,
+                0,
+                0,
+                b"KERNEL",
+            ),
+            Entry {
+                path: "usr/lib/modules/6.12.0-test/initramfs.img",
+                mode: 0o644,
+                uid: 0,
+                gid: 0,
+                contents: Some(b""),
+                link: Some("sysroot/obj-initrd"),
+            },
             folder("home", 0o755, 0, 0),
             folder("home/agent", 0o700, 1000, 1000),
             file("home/agent/notes", 0o640, 1000, 1000, b"mine"),

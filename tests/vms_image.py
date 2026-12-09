@@ -32,7 +32,7 @@ from fixtures import build, sandbox_build  # noqa: E402
 
 ROOT = build.ROOT
 BOOT_S = int(os.environ.get('VENDETTA_TEST_VMS_BOOT_MS', '90000')) / 1000
-CMDLINE = 'root=/dev/vda rw console=ttyS0 quiet'
+CMDLINE = 'root=/dev/vda rw console=ttyS0 quiet selinux=0'
 CACHE = Path.home() / '.cache/vendetta-tests'
 HOST_CONFIG = '# seeded by vms_image.py\n'
 
@@ -55,7 +55,7 @@ def skip_reason():
 
 
 def guest_binaries():
-    """vendetta-guest and the host's vendetta-provision-podman, built on the image's Debian
+    """vendetta-guest and the host's vendetta-provision-podman, built in the Dockerfile's Rust stage
     as the sandbox's binaries are."""
     target = sandbox_build.TARGET
     cargo_home = target / 'cargo-home'
@@ -238,12 +238,15 @@ def check_guest(world, address, token, name):
 
 
 def check_host(world, address, token, name):
-    """The host image: its home disk at /home (filled from the image), the worker's state
+    """The host image: its home disk at /home, bootc's link to /var/home (filled from the
+    image), agent's home /var/home/agent, the worker's state
     on it, the seeded config, no sandbox, and agent's worker running with no login."""
     def run(*command, user=None):
         prefix = ['--user', user] if user else []
         return world.call('exec', address, token, *prefix, '--', *command).stdout.strip()
-    assert '/home' == run('findmnt', '-no', 'TARGET', '/home'), 'no home disk'
+    assert '/var/home' == run('findmnt', '-no', 'TARGET', '/var/home'), 'no home disk'
+    assert run('readlink', '/home') == 'var/home'
+    assert run('sh', '-c', 'echo ~', user='agent') == '/var/home/agent'
     assert run('stat', '-c', '%U', '/home/agent') == 'agent'
     assert run('readlink', '/var/lib/vendetta') == '/home/.vendetta'
     run('test', '-d', '/home/.vendetta')

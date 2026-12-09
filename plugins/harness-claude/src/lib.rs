@@ -468,8 +468,11 @@ impl Plugin for Claude {
     }
 }
 
-/// The folder Claude keys workspace trust on: the git root, else the folder.
+/// The folder Claude keys workspace trust on: the git root, else the folder,
+/// as its real path (Claude's cwd), which a symlink such as Fedora's
+/// `/home` -> `var/home` changes.
 fn trust_root(cwd: &Path) -> PathBuf {
+    let cwd = &fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
     std::process::Command::new("git")
         .arg("-C")
         .arg(cwd)
