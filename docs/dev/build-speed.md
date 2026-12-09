@@ -119,7 +119,7 @@ Phases in order; each is independent and committable. Wins are per change unless
 
 Layers, bottom up, chosen by which direction has fewer references
 (`scripts/build-speed/items.py 1`): base (config, listing, config_keys) < agents (agents,
-terminals, hosts, ~26k lines) < people (people, proxies, git_proxy, claude_proxy, claude_login,
+terminals, ~26k lines) < people (people, hosts, proxies, git_proxy, claude_proxy, claude_login,
 secrets, ~33k) < projects (projects, workflows, scheduling, ~14k) < coordinator (coordinator,
 update, ~10k) < the binary (control, worker, chooser, plugins, tools, main, ~25k). Upward
 references to remove: base 27 items, agents 73, people 66, projects 35, coordinator 27.
@@ -142,15 +142,16 @@ edge gone), then cut crates. The bottom layer is `src/base/` (`core` clashes wit
    `listed_quiet`/`stale_long_enough`/`Listing`/`SharedScan` to `agents::handle`.
    A unit test that opens a handle calls `install_handles` first; such tests stay in the
    binary when their area is cut, or get a stand-in opener.
-5. Downward calls that go up today, each behind a small trait in the lower layer that the upper
-   one registers at startup, or moved to the caller: agents → people (6: `refuse_host`,
-   `refuse_clone`, `entry_sandbox`, `peers::notes::forget`), agents → projects/workflows (13:
-   `file::{pause, unpause, store}`, `registry::name_of`, `launch::*`, `assigned::*`), hosts →
-   people (9), people → projects (14), people → plugins (12: tailnet state, installed records)
-   and tools (8: shared pages), workflows → plugins::install (9: move the install index/fetch into
-   base or a `plugin-install` crate), coordinator → worker (17: `app_devices`, `relay`,
-   `fleet::passed_on`; move `app_devices` down), people → `worker::proxies` (launch
-   environments), update → `worker::coordinator::{fetch, report, upload}`.
+5. Done: the layers are base < agents (agents, terminals) < people (people, hosts, proxies,
+   git_proxy, claude_proxy, claude_login, secrets) < projects (projects, workflows, scheduling)
+   < coordinator (coordinator, update) < the binary. What a layer asks of the ones above is a
+   trait it names and the binary registers from `main` (`worker::above`): `agents::above`,
+   `people::above`, `update::above`. Moved down: the harness registry and its fixture
+   (`base::harnesses`), places, app devices, project identity, the install index and fetch
+   (`base::install`), coordinator.toml (`base::settings::coordinator_file`); `tools::shared`
+   → `people::sharing::reported`, `plugins::tailnet` → `people::tailnet`; the worker's own UI
+   loop to `worker::own_ui`; `vendetta coordinator join|leave` run from `main`. A unit test
+   that reaches a registered trait calls `worker::above::install` first.
 6. Cut crates bottom up, one per commit: `vendetta-base`, `-agents`, `-people`, `-projects`,
    `-coordinator`. Each is a `git mv` into `crates/NAME/src`, a manifest, `crate::` →
    `vendetta_NAME::` in its users, and `pub(crate)` → `pub` where crossed. Tests move with
