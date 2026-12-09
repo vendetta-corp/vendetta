@@ -20,6 +20,7 @@ pub(crate) mod held;
 pub(crate) mod hooks;
 pub(crate) mod idle_members;
 pub(crate) mod interactive;
+pub(crate) mod joining;
 pub(crate) mod kept;
 pub(crate) mod launch;
 pub(crate) mod lifecycle;

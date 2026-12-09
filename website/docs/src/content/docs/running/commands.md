@@ -703,6 +703,8 @@ Options:
           An immutable session profile, as JSON, for a harness that takes one
       --manager
           Start a manager: it is briefed with its team and --task once it takes input, which create waits for (up to 30 s). Run by a manager, it starts a sub-manager in the caller's team, muted
+      --in-team <MANAGER>
+          The manager whose team the new agent joins, muted, from its start (default: the calling agent's). With --manager, a sub-manager in that team
       --member <MEMBERS>
           An agent for the new manager's team; repeat for more
       --task <TASK>

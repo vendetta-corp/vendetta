@@ -1,7 +1,7 @@
 ---
 title: "Master, managers, and teams"
 description: "vendetta agent lets an agent, or you, control the others: list and read them, send prompts, answer their questions, and launch, resume, interrupt, or stop them."
-lastUpdated: 2026-12-08
+lastUpdated: 2026-12-09
 lead: false
 ---
 
@@ -126,6 +126,7 @@ request, or without one from your first prompt to it, unless you named it.
 
 ```sh
 vendetta agent create --manager --project web --member KEY --task "Ship the release"
+vendetta agent create --project web --in-team KEY  # a new agent in KEY's team from its start
 vendetta agent team KEY                     # a manager's team; no KEY: your own
 vendetta agent assign MANAGER KEY...        # add a manager to agents; it is told
 vendetta agent release KEY... [--manager M] # out of M's team, or of every team
@@ -138,6 +139,8 @@ vendetta agent adopt KEY...                 # a manager takes agents into its ow
   names. The Master neither manages nor joins a team.
 - Teams nest to any depth, never in a cycle. Agents a manager creates join its team,
   muted, and so does a sub-manager it creates with `--manager`, which reports to it.
+  Each is in its team from its start, on any place: no client shows it without its
+  manager first. `--in-team KEY` starts one in another manager's team, which is told.
 - Releasing a sub-manager takes it out of its managers' teams and it keeps its own;
   releasing a manager in no team dissolves its team. A manager that joins or leaves a
   team is told where its replies go.

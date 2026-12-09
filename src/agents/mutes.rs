@@ -40,9 +40,10 @@ pub(crate) fn stamp() -> Option<(SystemTime, u64)> {
     MUTES.stamp()
 }
 
-/// Every muted key, reread only when the file changes. Unreadable is none.
+/// Every muted key, reread only when the file changes, with the agents
+/// starting muted in a team (`joining`). Unreadable is none.
 pub(crate) fn current() -> Arc<Mutes> {
-    MUTES.current()
+    crate::agents::joining::mutes(MUTES.current())
 }
 
 /// Changes the saved mutes under their lock; saves only what `change`

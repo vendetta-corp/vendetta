@@ -209,6 +209,7 @@ fn the_masters_chat_is_marked_by_the_workers_flag_never_its_name() {
         stale_build: None,
         background: None,
         turn_started_ms: None,
+        managers: Vec::new(),
     };
     crate::Transport::set_chats(
         &mut app,

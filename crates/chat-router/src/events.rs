@@ -274,6 +274,8 @@ impl Router {
                     turn_started_ms: None,
                     stopping_ms: None,
                     stale_build: None,
+                    // The teams' listing places exited ones.
+                    managers: Vec::new(),
                 };
                 (key.clone(), flags)
             })
