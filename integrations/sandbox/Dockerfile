@@ -45,6 +45,8 @@ ARG CLAUDE_PROXY=socket
 ARG CLAUDE_PROXY_SOCKET=/run/vendetta-link/claude/claude.sock
 ARG CLAUDE_PROXY_BASE=http://localhost
 ARG CLAUDE_PROXY_PLACEHOLDER=ssh-placeholder
+# /home is a folder of the container's, not bootc's link to var/home: Vendetta refuses
+# private paths through a link. The host stage moves it back.
 # No root for agents: they run with bypassPermissions. Every setuid and setgid bit and
 # file capability goes (sudo, su, pkexec, newuidmap), and agent gets no subordinate IDs.
 # From xvfb on: what Playwright's `install-deps chromium` installs (its Debian list, in
@@ -59,6 +61,7 @@ RUN dnf -y install --setopt=install_weak_deps=False ca-certificates curl git tmu
  && dnf clean all && rm -rf /var/cache/* /var/log/dnf5.log* \
  && find / -xdev -path /sysroot -prune -o -perm /6000 -type f -exec chmod ug-s {} + \
  && getcap -r /usr 2>/dev/null | cut -d' ' -f1 | xargs -r -n1 setcap -r \
+ && rm /home && mkdir -m 0755 /home \
  && groupadd -g $GID agent && useradd -m -u $UID -g $GID -s /bin/bash agent \
  && sed -i '/^agent:/d' /etc/subuid /etc/subgid
 # Claude Code, installed as the agent, then copied where only root can change it.
@@ -154,7 +157,11 @@ FROM host-binaries-${BINARIES} AS host-binaries
 FROM guest AS host
 # Podman, crun, passt, and fuse-overlayfs are the base's. Rootless Podman needs agent's
 # subordinate IDs and newuidmap's capabilities, which the sandbox stage took away.
-RUN usermod --add-subuids 100000-165535 --add-subgids 100000-165535 agent \
+# A bootc system keeps homes in /var: agent's is /var/home/agent itself (as Fedora Atomic's
+# users' are), so no path of the worker goes through the /home link.
+RUN mkdir -p /var/home && mv /home/agent /var/home/agent && rmdir /home && ln -s var/home /home \
+ && usermod -d /var/home/agent agent \
+ && usermod --add-subuids 100000-165535 --add-subgids 100000-165535 agent \
  && setcap cap_setuid=ep /usr/bin/newuidmap && setcap cap_setgid=ep /usr/bin/newgidmap
 COPY --from=host-binaries --chown=root:root --chmod=0755 /vendetta-provision-podman /usr/local/bin/
 RUN /usr/local/sbin/vendetta-guest install host
