@@ -1486,7 +1486,7 @@ note = "Visibility, requests, grants and scopes, YOLO, revoke, audit. PENDING fa
 
 [[test]]
 run = "python3 tests/coordinator_secrets.py"
-paths = ["src/coordinator/plugins.rs", "src/coordinator/serve.rs", "src/coordinator/proxies.rs", "src/worker/relay.rs", "crates/secrets/src/policy.rs", "crates/secrets/src/lib.rs", "crates/secrets/src/asks.rs", "plugins/ntfy/**", "tests/coordinator_secrets.py", "tests/secrets_world.py"]
+paths = ["src/coordinator/plugins.rs", "src/coordinator/serve.rs", "src/coordinator/proxies.rs", "src/worker/relay.rs", "crates/secrets/src/policy.rs", "crates/secrets/src/lib.rs", "crates/secrets/src/asks.rs", "plugins/ntfy/**", "plugins/webhooks/**", "tests/coordinator_secrets.py", "tests/secrets_world.py"]
 before = ["itest"]
 note = "coordinator.toml's { secret } references: confirmed on the relay worker, on an agent's card, then read by the coordinator's ntfy."
 
