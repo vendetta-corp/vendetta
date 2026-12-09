@@ -199,7 +199,9 @@ mod tests {
         assert_eq!(set(A, 0, &teams), json!({"version": 1}));
         // B's stale copy, which lacks A's team, is refused and changes nothing.
         let mut stale = Teams::default();
-        stale.assign(&key(B, "other"), &[theirs.clone()]).unwrap();
+        stale
+            .assign(&key(B, "other"), std::slice::from_ref(&theirs))
+            .unwrap();
         let refused = set(B, 1, &stale);
         assert!(
             refused["refused"]
