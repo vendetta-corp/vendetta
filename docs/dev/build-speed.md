@@ -124,7 +124,21 @@ partition 0.6, monomorphization 0.6, saving the dep graph 0.5, ThinLTO 0.3, link
 
 ### Worktree seeding (#347)
 
-PENDING
+A warm itest target copied into a new worktree with `cp -a --reflink=always` (8.9 GB, 12 s on
+btrfs): dependencies stay fresh, all 78 units of our crates rebuild, because the checkout gave
+every source a newer mtime. Their CPU was 455 s against 388 s cold: rustc's incremental caches
+hold absolute paths, so the copied ones are read and thrown away. Seeding as is gains nothing
+over sccache.
+
+Open: whether `-Zremap-cwd-prefix=.` (same flag in every checkout, so the copied caches would
+match) lets them be reused. The first try was fresh only because the seed was built after the
+new checkout's files were written; it needs a rerun with the sources touched. If that works,
+the mtime problem is the rest: `-Zchecksum-freshness` (unstable cargo) judges sources by
+content, not mtime.
+
+Also: any `RUSTC_BOOTSTRAP` change dirties proc-macro2, anyhow and thiserror and everything above
+them (their build scripts watch it); a profile override by env does the same through sccache
+misses.
 
 ### Not worth it
 
