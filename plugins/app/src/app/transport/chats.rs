@@ -250,6 +250,7 @@ impl App {
                     stale_build: chat.stale_build.clone(),
                     master: chat.master,
                     managers: chat.managers.clone(),
+                    ended: chat.ended.clone(),
                 })
             })
             .collect::<Vec<BoundChat>>();

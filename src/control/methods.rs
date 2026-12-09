@@ -2539,7 +2539,8 @@ impl Control {
                 // keeps it once stopped: only its place in teams and the rest
                 // of Vendetta's own state remain.
                 let (_, panes) = self.snapshot()?;
-                let recorded = history::refresh_conversation(&panes, &self.unplaced, conversation);
+                let recorded =
+                    history::refresh_conversations(&panes, &self.unplaced, &[conversation]);
                 if recorded.is_empty() {
                     // Its history entry is gone, aged out or deleted, but
                     // chats are still bound to it: they go as an exited

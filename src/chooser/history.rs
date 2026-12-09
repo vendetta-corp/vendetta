@@ -1024,26 +1024,26 @@ pub(crate) fn refresh(panes: &[Pane], unplaced: &[Discovered], limit: usize) -> 
     named(refresh_from(&dir, panes, unplaced, limit, now))
 }
 
-/// One conversation's entries as `refresh` lists them, from every journal of
+/// These conversations' entries as `refresh` lists them, from every journal of
 /// any age rather than the newest week a listing reads: a quiet conversation
 /// stays resumable after newer agents push it out of a listing, or after the
 /// week, while its transcript is kept. An exited one past the week whose
 /// transcript is gone is left out: nothing can resume it.
-pub(crate) fn refresh_conversation(
+pub(crate) fn refresh_conversations(
     panes: &[Pane],
     unplaced: &[Discovered],
-    key: &str,
+    keys: &[&str],
 ) -> Vec<Entry> {
     let dir = directory();
     let now = chrono::Utc::now().timestamp_millis();
-    named(conversation_from(&dir, panes, unplaced, key, now))
+    named(conversation_from(&dir, panes, unplaced, keys, now))
 }
 
 fn conversation_from(
     dir: &Path,
     panes: &[Pane],
     unplaced: &[Discovered],
-    key: &str,
+    keys: &[&str],
     now: i64,
 ) -> Vec<Entry> {
     let mut entries = refresh_journals(
@@ -1058,7 +1058,7 @@ fn conversation_from(
     // Inside the week a record resumes as the history lists it; past it, only
     // while its transcript is kept.
     entries.retain(|entry| {
-        crate::agents::lifecycle::conversation(entry) == key
+        keys.contains(&crate::agents::lifecycle::conversation(entry).as_str())
             && !(entry.exited && entry.updated_ms < now - MAX_AGE_MS && entry.transcript_gone())
     });
     entries

@@ -194,6 +194,10 @@ pub struct Topic {
     /// history" with Retry), or is read again. Live state, never saved.
     #[serde(default)]
     pub history: Option<wire::TopicHistory>,
+    /// Its exited conversation can't continue: why, shown with Delete in
+    /// place of the composer. Live state, never saved.
+    #[serde(default)]
+    pub ended: Option<String>,
     /// While it is exited and not kept, or ephemeral and idle.
     pub deletes_ms: Option<i64>,
     pub sandbox: Option<wire::AgentSandbox>,
@@ -264,6 +268,7 @@ impl Topic {
             stopping_ms: topic.stopping_ms,
             stale_build: topic.stale_build.clone(),
             history: topic.history,
+            ended: topic.ended.filter(|_| state == AgentState::Exited),
             deletes_ms: topic
                 .deletes_ms
                 .filter(|_| topic.ephemeral || (state == AgentState::Exited && !topic.kept)),

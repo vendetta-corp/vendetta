@@ -21,6 +21,12 @@ use vendetta_protocol::reference::{self, Reference};
 const MUTE_SETTLE: Duration = Duration::from_secs(15);
 /// The newest final replies remembered per chat, for links to them.
 const MAX_REPLY_RECEIPTS: usize = 64;
+/// How long whether an unlisted exited conversation can continue stands
+/// before it is read again: a transcript removed meanwhile is rare, and a
+/// send finds it at once.
+const ENDED_RECHECK: Duration = Duration::from_secs(10 * 60);
+/// The most conversations one read asks about.
+const MAX_ENDED_READ: usize = 256;
 
 #[derive(Default)]
 pub(super) struct Chats {
@@ -30,6 +36,9 @@ pub(super) struct Chats {
     made: HashMap<String, (bool, Instant)>,
     /// Keeps made here, by conversation, until listings agree.
     kept: HashMap<String, (bool, Instant)>,
+    /// Exited conversations no listing names: why each can't continue
+    /// (`None`: it can), and when that was read.
+    pub(super) ended: HashMap<String, (Option<&'static str>, Instant)>,
 }
 
 /// What a listing says of a conversation's chat.
@@ -204,6 +213,7 @@ impl Router {
         } else {
             HashMap::new()
         };
+        let ended = self.ended_chats(agents, &exited);
         let now = Instant::now();
         let (mut settled_mutes, mut settled_keeps) = (Vec::new(), Vec::new());
         let mut chats = Vec::new();
@@ -282,6 +292,7 @@ impl Router {
                 stale_build: listed.stale_build,
                 master: listed.master,
                 managers: listed.managers,
+                ended: ended.get(key).map(|why| (*why).to_owned()),
             });
         }
         self.person_notes.set_shared(
@@ -303,6 +314,77 @@ impl Router {
         if self.chats.told.as_ref() != Some(&chats) && self.commit_or_skip() {
             self.transport.unrecorded().set_chats(&chats);
             self.chats.told = Some(chats);
+        }
+    }
+
+    /// Why each bound exited chat this worker's listings leave out can't
+    /// continue, by conversation: those its history no longer resumes, read
+    /// together, each again after [`ENDED_RECHECK`]. Another worker's,
+    /// person's, or sandbox's is theirs to say; a failed read changes nothing.
+    fn ended_chats(
+        &mut self,
+        agents: &[Agent],
+        listed: &HashMap<String, Flags>,
+    ) -> HashMap<String, &'static str> {
+        let unlisted: HashMap<String, String> = self
+            .state
+            .topics
+            .iter()
+            .filter(|topic| bound(topic) && listing(agents, topic).is_none())
+            .map(|topic| (topic.conversation_key.clone(), topic.process_key.clone()))
+            .filter(|(key, _)| {
+                !listed.contains_key(key)
+                    && vendetta_protocol::worker_identity(key).is_none()
+                    && vendetta_protocol::sandbox_identity(key).is_none()
+                    && vendetta_protocol::peer_identity(key).is_none()
+            })
+            .collect();
+        self.chats.ended.retain(|key, _| unlisted.contains_key(key));
+        let now = Instant::now();
+        let due: Vec<&String> = unlisted
+            .keys()
+            .filter(|key| {
+                self.chats
+                    .ended
+                    .get(*key)
+                    .is_none_or(|(_, at)| now.duration_since(*at) >= ENDED_RECHECK)
+            })
+            .take(MAX_ENDED_READ)
+            .collect();
+        if !due.is_empty()
+            && let Ok(history) = self.call(
+                "list_history",
+                json!({"conversation_keys": due, "limit": 2000}),
+            )
+            && let Some(entries) = history["entries"].as_array()
+        {
+            let resumes: std::collections::HashSet<&str> = entries
+                .iter()
+                .filter_map(|entry| entry["conversation_key"].as_str())
+                .collect();
+            for key in due {
+                let why =
+                    (!resumes.contains(key.as_str())).then(|| self.ended_sentence(&unlisted[key]));
+                self.chats.ended.insert(key.clone(), (why, now));
+            }
+        }
+        self.chats
+            .ended
+            .iter()
+            .filter_map(|(key, (why, _))| Some((key.clone(), (*why)?)))
+            .collect()
+    }
+
+    /// Why a conversation its history no longer resumes can't continue, said
+    /// plainly: what the person can do from here.
+    pub(super) fn ended_sentence(&self, process_key: &str) -> &'static str {
+        match self.control.process_gone(process_key) {
+            (true, true) => {
+                "This conversation's project was removed; delete it or start a new chat"
+            }
+            _ => {
+                "This conversation can't continue: its saved conversation is gone. Delete it or start a new chat"
+            }
         }
     }
 
