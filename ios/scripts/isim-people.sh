@@ -50,7 +50,7 @@ login_steps() {
   until_has "menu-Coordinator"
   look login-menu; to "shot $out/login-menu.png"
   to "tapid menu-Coordinator"
-  until_says "Your login, from the coordinator"
+  until_says "Coordinator"
   look login-picked; to "shot $out/login-picked.png"
   to "openurl vendetta://people/cleo"
   until_has person-update
@@ -142,12 +142,14 @@ check says cleo "Offline"
 
 check says login-list "Your agents here"
 check says login-list "Agents this worker starts on its own host"
-check says login-before "Your login, from this worker"
+check says login-before "This worker"
+check not says login-before "Your login, from this worker"
 check grep -qF "id=menu-Default (Coordinator)" "$out/login-menu.txt"
 check has login-menu "menu-This worker"
-check says login-picked "Your login, from the coordinator"
-check says login-again "Your login, from the coordinator"
-check not says login-again "Your login, from this worker"
+check says login-picked "Coordinator"
+check not says login-picked "This worker"
+check says login-again "Coordinator"
+check not says login-again "This worker"
 
 if [ -n "${SHOTS:-}" ]; then
   mkdir -p "$SHOTS"

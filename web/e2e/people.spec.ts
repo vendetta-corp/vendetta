@@ -251,7 +251,9 @@ test("Claude's login source: pick Coordinator for Ana and it sticks; own agents 
   await menu.click();
   await items.filter({ hasText: /^Coordinator$/ }).click();
   await expect(menu).toHaveText("Coordinator");
-  await expect(claude).toContainText("Your login, from the coordinator");
+  // The menu says where the login comes from; the row does not say it again.
+  await expect(claude).not.toContainText("from the coordinator");
+  await expect(claude).toContainText("Your login, through you");
   expect(sent.filter((f) => f.type === "sharing" && f.action === "login").map((f) => f.args)).toEqual([{ to: "person:ana", login: "coordinator" }]);
   await page.reload();
   await online(page);
@@ -260,7 +262,7 @@ test("Claude's login source: pick Coordinator for Ana and it sticks; own agents 
   // Her project has Claude from her: dimmed, no switch to turn, the menu its own.
   await page.goto("/#/people/ana/pinebox");
   const pinebox = page.getByRole("article", { name: "pinebox sharing" });
-  await expect(pinebox.getByTestId("share-claude")).toContainText("From Ana · Your login, from the coordinator");
+  await expect(pinebox.getByTestId("share-claude")).toContainText("From Ana · Your login, through you");
   await expect(pinebox.getByRole("switch", { name: "Claude" })).toBeDisabled();
   await expect(pinebox.getByTestId("share-claude-login")).toHaveText("Default · Coordinator");
 

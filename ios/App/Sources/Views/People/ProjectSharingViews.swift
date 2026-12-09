@@ -50,7 +50,9 @@ struct ShareSwitchRow: View {
     var body: some View {
         let item = row.items(items).first
         let from = item?.from(owner: owner)
-        let subtitle = [from, item?.stateLine ?? item?.detail ?? Self.subtitle(row)].compactMap { $0 }.joined(separator: " · ")
+        // With its source menu beside it, the row does not say the source again.
+        let detail = item?.loginChoice == nil ? item?.detail : nil
+        let subtitle = [from, item?.stateLine ?? detail ?? Self.subtitle(row)].compactMap { $0 }.joined(separator: " · ")
         if let item, item.isAlways {
             HStack(spacing: 8) {
                 ShareRowLabel(row: row, subtitle: subtitle)
