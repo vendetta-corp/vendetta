@@ -31,7 +31,8 @@ These rules are the owner's: change them only when asked, and add new ones here,
   this account (`SO_PEERCRED`), connections limited per target and per person, and forwards only the allow
   list (`/v1/messages`, `count_tokens`, `/v1/models`, `policy_limits`, and, for omp's usage
   meter (owner, #310), `GET /api/oauth/usage`, read-only). Only Claude
-  refreshes the login (`claude auth status`, once per expiry). One exception, the owner's in #39 ("the coordinator leases refresh to one
+  refreshes the login (`claude auth status`), once a minute while it is due, never just
+  once per expiry: Claude may keep a token minutes from expiry, and the login would lapse. One exception, the owner's in #39 ("the coordinator leases refresh to one
   sandbox, which pushes the new sealed token back; the others pick it up"): only once the
   owner has synced the `claude` credential (`vendetta secret sync add claude`, off by
   default; without it nothing here changes), the access token and expiry leave the plugin
