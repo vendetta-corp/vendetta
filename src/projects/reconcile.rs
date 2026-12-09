@@ -2,8 +2,9 @@
 //! roots of the projects it knows, keeps a trusted file's schedules in step
 //! with it, and keeps its declared agents running: started the first time,
 //! resumed whenever they exit, paced, and failed after a crash loop.
+use crate::agents::handle::Open;
+use crate::projects::handle::Handle;
 use crate::{
-    control::methods::Control,
     projects::file::{self, Checked, Declared, FileStatus, agent_status, schedule_status},
     terminals::terminal::Terminal,
 };
@@ -21,7 +22,7 @@ use std::{
 pub(crate) type Alerter = Arc<dyn Fn(&str, &str) + Send + Sync>;
 
 /// Starts watching the worker's agent listings; dropping the receiver ends it.
-pub(crate) type Watcher = Arc<dyn Fn() -> Receiver<crate::control::server::Listing> + Send + Sync>;
+pub(crate) type Watcher = Arc<dyn Fn() -> Receiver<crate::agents::handle::Listing> + Send + Sync>;
 
 /// How often candidate roots are found again and untrusted files read.
 const COLD: Duration = Duration::from_secs(60);
@@ -159,7 +160,7 @@ pub(crate) fn start(tmux_socket: PathBuf, watcher: Watcher, alert: Alerter) -> s
             let mut reconciler = Reconciler::new(tmux_socket, alert);
             // Agent listings keep the worker scanning: only while a trusted
             // file declares an agent.
-            let mut listings: Option<Receiver<crate::control::server::Listing>> = None;
+            let mut listings: Option<Receiver<crate::agents::handle::Listing>> = None;
             loop {
                 heartbeat.beat();
                 if reconciler.declares() {
@@ -253,10 +254,10 @@ const SANDBOX_GONE: Duration = Duration::from_secs(5);
 struct Reconciler {
     socket: PathBuf,
     alert: Alerter,
-    control: Option<(Control, Arc<crate::terminals::terminal::Terminals>)>,
+    control: Option<(Box<dyn Handle>, Arc<crate::terminals::terminal::Terminals>)>,
     /// The worker's own calls that reach sandboxes: their agents are
     /// started, resumed, and placed in teams there.
-    routed: Option<Control>,
+    routed: Option<Box<dyn Handle>>,
     /// The sandboxes as this pass sees them.
     view: crate::people::sandboxes::project_file::View,
     /// With a coordinator: the other workers' places, and their agents
@@ -267,7 +268,7 @@ struct Reconciler {
     told: HashMap<String, (Vec<String>, Instant)>,
     /// Declared agents told to the owner as waiting for a sandbox, until placed.
     waiting: HashSet<(String, String)>,
-    live: Option<crate::control::server::Listing>,
+    live: Option<crate::agents::handle::Listing>,
     roots: BTreeSet<String>,
     /// The project each root is known as, for a file that names none.
     known_as: HashMap<String, String>,
@@ -323,22 +324,36 @@ impl Reconciler {
         }
     }
 
-    fn control(&mut self) -> Result<&mut (Control, Arc<crate::terminals::terminal::Terminals>)> {
+    fn control(&mut self) -> Result<(&mut dyn Handle, Arc<crate::terminals::terminal::Terminals>)> {
         if self.control.is_none() {
             let host = crate::terminals::terminal::open(Some(self.socket.clone()))?;
-            self.control = Some((Control::new(host.clone()).local_only(), host));
+            let control = crate::projects::handle::open(
+                host.clone(),
+                Open {
+                    local_only: true,
+                    ..Default::default()
+                },
+            );
+            self.control = Some((control, host));
         }
-        Ok(self.control.as_mut().expect("just opened"))
+        let (control, host) = self.control.as_mut().expect("just opened");
+        Ok((&mut **control, host.clone()))
     }
 
     /// A control whose calls about sandbox agents go to their sandbox, as
     /// the worker's own: no owner, no agent.
-    fn routed(&mut self) -> Result<&mut Control> {
+    fn routed(&mut self) -> Result<&mut dyn Handle> {
         if self.routed.is_none() {
-            let host = self.control()?.1.clone();
-            self.routed = Some(Control::new(host).without_peers());
+            let host = self.control()?.1;
+            self.routed = Some(crate::projects::handle::open(
+                host,
+                Open {
+                    without_peers: true,
+                    ..Default::default()
+                },
+            ));
         }
-        Ok(self.routed.as_mut().expect("just made"))
+        Ok(self.routed.as_deref_mut().expect("just made"))
     }
 
     /// Whether a trusted folder has an agent to keep running.
@@ -1034,7 +1049,7 @@ impl Reconciler {
         for (declared, agent, timeout, manager) in candidates {
             let key = (declared.folder.clone(), declared.id.clone());
             // Idle as `close_idle_agent` judges it, a stale Mod's last known state too.
-            let quiet = crate::control::methods::listed_quiet(&agent);
+            let quiet = crate::agents::handle::listed_quiet(&agent);
             // A manager stays while its team works: their updates go to it.
             let team_busy = manager
                 && declared.key().is_some_and(|manager| {
@@ -1095,7 +1110,7 @@ impl Reconciler {
                 }
             };
             if now.duration_since(since) < Duration::from_secs(timeout)
-                || !crate::control::methods::stale_long_enough(
+                || !crate::agents::handle::stale_long_enough(
                     &agent,
                     Duration::from_secs(timeout).as_millis() as i64,
                     chrono::Utc::now().timestamp_millis(),
@@ -1445,7 +1460,7 @@ impl Reconciler {
     ) -> std::result::Result<Started, Failed> {
         let (control, host) = self.control().map_err(Failed::Certain)?;
         let receipt = crate::agents::launch::declared(
-            &**host,
+            &*host,
             &spec.provider,
             &declared.cwd,
             project,
@@ -1779,13 +1794,16 @@ impl Reconciler {
                 let control = if in_sandbox {
                     self.routed()?
                 } else {
-                    &mut self.control()?.0
+                    self.control()?.0
                 };
                 for manager in dropped {
-                    let _ = control.request(&vendetta_protocol::rpc::teams::ReleaseAgents {
-                        agents: vec![key.clone()],
-                        manager: Some(manager),
-                    });
+                    let _ = crate::agents::handle::request(
+                        control,
+                        &vendetta_protocol::rpc::teams::ReleaseAgents {
+                            agents: vec![key.clone()],
+                            manager: Some(manager),
+                        },
+                    );
                 }
             }
             if let Some(manager) = manager_key
@@ -1801,7 +1819,7 @@ impl Reconciler {
                 let control = if in_sandbox {
                     self.routed()?
                 } else {
-                    &mut self.control()?.0
+                    self.control()?.0
                 };
                 let note = place_in_team(control, &manager, &key)
                     .err()
@@ -2494,7 +2512,7 @@ fn create_args(
     args
 }
 
-fn listed(control: &mut Control) -> Vec<Value> {
+fn listed(control: &mut dyn Handle) -> Vec<Value> {
     control
         .call("list_agents", json!({}))
         .ok()
@@ -2506,7 +2524,7 @@ fn listed(control: &mut Control) -> Vec<Value> {
 /// conversation and takes input. At most [`STARTUP`], beating `heartbeat`
 /// each round, and no longer once the process it saw has exited.
 fn await_agent(
-    control: &mut Control,
+    control: &mut dyn Handle,
     receipt: &Value,
     provider: &str,
     ready: bool,
@@ -2536,7 +2554,7 @@ fn await_agent(
 /// process is on this host, so one seen and gone has exited; a sandbox's
 /// is only known by its listing.
 fn await_listed(
-    control: &mut Control,
+    control: &mut dyn Handle,
     matches: &dyn Fn(&Value) -> bool,
     ready: bool,
     here: bool,
@@ -2594,17 +2612,23 @@ fn await_listed(
 
 /// The one seam to teams: puts `member` in `manager`'s team and mutes it, as
 /// an agent a manager starts; a sub-manager joins as any member does.
-pub(super) fn place_in_team(control: &mut Control, manager: &str, member: &str) -> Result<()> {
+pub(super) fn place_in_team(control: &mut dyn Handle, manager: &str, member: &str) -> Result<()> {
     use vendetta_protocol::rpc::teams::{AssignAgents, MuteAgents};
-    let assigned = control.request(&AssignAgents {
-        manager: Some(manager.to_owned()),
-        members: vec![member.to_owned()],
-    })?;
+    let assigned = crate::agents::handle::request(
+        control,
+        &AssignAgents {
+            manager: Some(manager.to_owned()),
+            members: vec![member.to_owned()],
+        },
+    )?;
     if !assigned.members.is_empty() {
-        control.request(&MuteAgents {
-            agents: vec![member.to_owned()],
-            muted: true,
-        })?;
+        crate::agents::handle::request(
+            control,
+            &MuteAgents {
+                agents: vec![member.to_owned()],
+                muted: true,
+            },
+        )?;
     }
     Ok(())
 }

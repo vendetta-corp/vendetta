@@ -603,7 +603,7 @@ fn send_once(control: &mut Control, _name: &str, arguments: Value) -> Result<Val
     // An agent quitting a declared agent would only have it resumed,
     // and five quits read as a crash loop: only the owner stops one.
     // From every source but the owner's own clients, schedules included.
-    if quit_command(&args.text)
+    if quits(&args.text)
         && !control.is_owner()
         && let Ok((conversation, process)) = control.identity_keys(&args.id)
         && crate::projects::file::is_declared(&conversation, &process)

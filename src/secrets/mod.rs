@@ -54,7 +54,15 @@ pub(crate) fn start(alert: vendetta_secrets::Alert, tmux_socket: PathBuf) -> Res
                 if control.is_none() {
                     control = crate::terminals::terminal::open(Some(tmux_socket.clone()))
                         .ok()
-                        .map(|host| crate::control::methods::Control::new(host).without_peers());
+                        .map(|host| {
+                            crate::agents::handle::open(
+                                host,
+                                crate::agents::handle::Open {
+                                    without_peers: true,
+                                    ..Default::default()
+                                },
+                            )
+                        });
                 }
                 if let Some(control) = control.as_mut()
                     && let Err(error) = control.send_as_worker(&key, &text, "Vendetta secrets")

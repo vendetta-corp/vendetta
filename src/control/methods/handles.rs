@@ -1,0 +1,244 @@
+//! The control as each area's handle (`agents::handle`, `people::handle`,
+//! `projects::handle`), and how areas open one.
+
+use super::Control;
+use crate::agents::handle::{self as agents, Open};
+use crate::people::handle as people;
+use crate::projects::handle as projects;
+use crate::terminals::terminal::{Pane, Terminals};
+use anyhow::Result;
+use serde_json::Value;
+use std::{collections::HashMap, sync::Arc};
+use vendetta_protocol::rpc::agents::{ClosedIdle, Restarted};
+
+impl Control {
+    /// A control on `terminals` with `open`'s limits.
+    pub(crate) fn opened(terminals: Arc<Terminals>, open: Open) -> Self {
+        let mut control = Control::new(terminals);
+        if open.local_only {
+            control = control.local_only();
+        }
+        if open.without_peers {
+            control = control.without_peers();
+        }
+        if open.sandboxes_only {
+            control = control.sandboxes_only();
+        }
+        if open.for_relay {
+            control = control.for_relay();
+        }
+        if let Some(owner) = open.owner {
+            control = control.owner(owner);
+        }
+        if let Some(prompts) = open.prompts {
+            control = control.prompts(prompts);
+        }
+        if let Some(scans) = open.scans {
+            control = control.sharing_scans(scans);
+        }
+        control
+    }
+}
+
+/// Lets every area open handles: once, before any opens one.
+pub(crate) fn install_handles() {
+    agents::install(Box::new(|terminals, open| {
+        Box::new(Control::opened(terminals, open))
+    }));
+    people::install(Box::new(|terminals, open| {
+        Box::new(Control::opened(terminals, open))
+    }));
+    projects::install(Box::new(|terminals, open| {
+        Box::new(Control::opened(terminals, open))
+    }));
+}
+
+impl agents::Handle for Control {
+    fn call(&mut self, name: &str, arguments: Value) -> Result<Value> {
+        Control::call(self, name, arguments)
+    }
+
+    fn read(&mut self, read: &mut dyn FnMut(&mut dyn agents::Handle)) {
+        Control::read(self, |control| read(control));
+    }
+
+    fn terminals(&self) -> &Terminals {
+        Control::terminals(self)
+    }
+
+    fn auto_delete_view(
+        &mut self,
+    ) -> Result<(
+        Vec<crate::agents::history::Entry>,
+        Option<&'static str>,
+        String,
+    )> {
+        Control::auto_delete_view(self)
+    }
+
+    fn integration_replaced(&mut self, id: &str) -> bool {
+        Control::integration_replaced(self, id)
+    }
+
+    fn restart(&mut self, id: &str, force: bool, failed_since: Option<i64>) -> Result<Restarted> {
+        Control::restart(self, id, force, failed_since)
+    }
+
+    fn send_as(
+        &mut self,
+        id: &str,
+        text: &str,
+        origin: crate::agents::prompts::Origin,
+    ) -> Result<Value> {
+        Control::send_as(self, id, text, origin)
+    }
+
+    fn send_as_worker(&mut self, id: &str, text: &str, name: &str) -> Result<Value> {
+        Control::send_as_worker(self, id, text, name)
+    }
+
+    fn stop_and_delete(
+        &mut self,
+        conversation: &str,
+        running: &[Value],
+        settled: bool,
+    ) -> Result<std::result::Result<usize, &'static str>> {
+        Control::stop_and_delete(self, conversation, running, settled)
+    }
+
+    fn tell_master(&mut self, text: &str, name: &str) -> Option<String> {
+        Control::tell_master(self, text, name)
+    }
+
+    fn tell_team_update(&mut self, manager: &str, text: &str) -> Option<String> {
+        Control::tell_team_update(self, manager, text)
+    }
+}
+
+impl people::Handle for Control {
+    fn call_local(&mut self, name: &str, arguments: Value) -> Result<Value> {
+        Control::call_local(self, name, arguments)
+    }
+
+    fn one_moment(&mut self, read: &mut dyn FnMut(&mut dyn people::Handle)) {
+        Control::one_moment(self, |control| read(control));
+    }
+
+    fn agent_caller(&mut self) -> bool {
+        Control::agent_caller(self)
+    }
+
+    fn supervised_caller(&self) -> bool {
+        Control::supervised_caller(self)
+    }
+
+    fn worker_caller(&self) -> bool {
+        Control::worker_caller(self)
+    }
+
+    fn carry_out_deletion(&self, plan: &crate::agents::deletion::Deletion) -> Result<()> {
+        Control::carry_out_deletion(self, plan)
+    }
+
+    fn create_manager(&mut self, args: &Value) -> Result<Option<String>> {
+        Control::create_manager(self, args)
+    }
+
+    fn creator(&mut self) -> Option<String> {
+        Control::creator(self)
+    }
+
+    fn team_creator(&mut self) -> Option<String> {
+        Control::team_creator(self)
+    }
+
+    fn tell_new_member(&mut self, manager: &str, key: &str, caller: Option<&str>) {
+        Control::tell_new_member(self, manager, key, caller);
+    }
+
+    fn forget_scan(&mut self) {
+        Control::forget_scan(self);
+    }
+
+    fn host_panes(&mut self) -> Result<Vec<Pane>> {
+        Control::host_panes(self)
+    }
+
+    fn scanned_processes(&self) -> Option<Arc<HashMap<u32, (u32, String)>>> {
+        Control::scanned_processes(self)
+    }
+
+    fn is_sandboxes_only(&self) -> bool {
+        Control::is_sandboxes_only(self)
+    }
+
+    fn origin_for_sandbox(&mut self, claimed: Option<Value>) -> Result<Value> {
+        Control::origin_for_sandbox(self, claimed)
+    }
+
+    fn speak_for(&mut self, person: Option<crate::agents::prompts::Origin>) {
+        Control::speak_for(self, person);
+    }
+
+    fn peer_handle(&mut self, target: crate::people::peers::route::Target) -> String {
+        Control::peer_handle(self, target)
+    }
+
+    fn peer_handles(&self) -> &crate::people::peers::route::Handles {
+        Control::peer_handles(self)
+    }
+
+    fn sandbox_handle(&mut self, target: crate::people::sandboxes::route::Target) -> String {
+        Control::sandbox_handle(self, target)
+    }
+
+    fn sandbox_handles(&self) -> &crate::people::sandboxes::route::Handles {
+        Control::sandbox_handles(self)
+    }
+
+    fn place_attach(&self, cwd: &str, project: &str, command: &[&str]) -> Result<()> {
+        Control::place_attach(self, cwd, project, command)
+    }
+
+    fn read_by_manager_routed(
+        &mut self,
+        member: &mut dyn FnMut(&[Value]) -> Option<String>,
+        anchors: Vec<String>,
+    ) {
+        Control::read_by_manager_routed(self, member, anchors);
+    }
+
+    fn require_not_agent(&self, name: &str) -> Result<()> {
+        Control::require_not_agent(self, name)
+    }
+
+    fn require_owner(&self, name: &str) -> Result<()> {
+        Control::require_owner(self, name)
+    }
+
+    fn require_owner_or_worker(&self, name: &str) -> Result<()> {
+        Control::require_owner_or_worker(self, name)
+    }
+
+    fn server_key(&self) -> Result<String> {
+        Control::server_key(self)
+    }
+}
+
+impl projects::Handle for Control {
+    fn close_idle_declared(&mut self, id: &str, activity_key: &str) -> Result<ClosedIdle> {
+        Control::close_idle_declared(self, id, activity_key)
+    }
+
+    fn create_for(&mut self, manager: &str, arguments: Value) -> Result<Value> {
+        Control::create_for(self, manager, arguments)
+    }
+
+    fn schedule_agents(&mut self) -> Result<Value> {
+        Control::schedule_agents(self)
+    }
+
+    fn schedule_agents_launching(&mut self, launched: Option<(&str, &str)>) -> Result<Value> {
+        Control::schedule_agents_launching(self, launched)
+    }
+}

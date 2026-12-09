@@ -468,7 +468,7 @@ pub(crate) fn plan(
     let keys = |entry: &crate::agents::history::Entry| {
         (
             crate::agents::lifecycle::conversation(entry),
-            crate::control::methods::process_key(
+            vendetta_protocol::process_key(
                 &entry.boot,
                 &entry.provider,
                 entry.pid,
@@ -547,7 +547,7 @@ pub(crate) fn plan(
 /// stopped once idle. With `ephemeral_only`, only ephemeral ones. Returns
 /// the conversation keys it deleted.
 pub(super) fn pass(
-    control: &mut crate::control::methods::Control,
+    control: &mut dyn crate::agents::handle::Handle,
     heartbeat: &vendetta_protocol::Heartbeat,
     limit: usize,
     ephemeral_only: bool,
@@ -621,7 +621,7 @@ pub(super) fn pass(
             .filter(|entry| entry.exited)
             .find(|entry| {
                 let conversation = crate::agents::lifecycle::conversation(entry);
-                let process = crate::control::methods::process_key(
+                let process = vendetta_protocol::process_key(
                     &entry.boot,
                     &entry.provider,
                     entry.pid,
@@ -664,7 +664,7 @@ pub(crate) fn start(tmux_socket: PathBuf) -> std::io::Result<()> {
         .spawn(move || {
             let heartbeat =
                 vendetta_protocol::Heartbeat::new("Auto-delete", Duration::from_secs(120));
-            let mut control: Option<crate::control::methods::Control> = None;
+            let mut control: Option<Box<dyn crate::agents::handle::Handle>> = None;
             let first = vendetta_protocol::timer("AUTO_DELETE_FIRST", FIRST_PASS);
             let every = vendetta_protocol::timer("AUTO_DELETE_CHECK", CHECK);
             let mut next = Instant::now() + first;
@@ -694,9 +694,17 @@ pub(crate) fn start(tmux_socket: PathBuf) -> std::io::Result<()> {
                 if control.is_none() {
                     control = crate::terminals::terminal::open(Some(tmux_socket.clone()))
                         .ok()
-                        .map(|host| crate::control::methods::Control::new(host).local_only());
+                        .map(|host| {
+                            crate::agents::handle::open(
+                                host,
+                                crate::agents::handle::Open {
+                                    local_only: true,
+                                    ..Default::default()
+                                },
+                            )
+                        });
                 }
-                let Some(control) = control.as_mut() else {
+                let Some(control) = control.as_deref_mut() else {
                     continue;
                 };
                 let (limit, ephemeral_only) = if enabled {

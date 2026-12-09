@@ -6,7 +6,7 @@
 
 pub mod jobs;
 
-use crate::control::methods::Control;
+use crate::people::handle::Handle;
 use crate::people::sandboxes::container::{CREATE_STEPS, Placement, REMOVE_STEPS, Source};
 use anyhow::{Context, Result, bail, ensure};
 use jobs::Kind;
@@ -80,8 +80,8 @@ pub(crate) fn is_admin() -> bool {
     }
 }
 
-/// The owner (`crate::control::owner`) and supervised plugins.
-fn require_owner(control: &mut Control, name: &str) -> Result<()> {
+/// The owner (`crate::agents::owner`) and supervised plugins.
+fn require_owner(control: &mut dyn Handle, name: &str) -> Result<()> {
     control.require_owner_or_worker(name)
 }
 
@@ -118,7 +118,7 @@ fn sandbox_name(name: &str) -> Result<&str> {
 }
 
 /// Routes one call, or `None` for the rest of the worker.
-pub(crate) fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<Value>> {
+pub(crate) fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Option<Value>> {
     if !METHODS.contains(&name) {
         return Ok(None);
     }
@@ -668,7 +668,7 @@ fn create_job_for(
     Ok(job)
 }
 
-fn project_remove(control: &mut Control, plan: &str) -> Result<Value> {
+fn project_remove(control: &mut dyn Handle, plan: &str) -> Result<Value> {
     let (name, delete_folder) = crate::people::sandboxes::container::parse_plan(plan)?;
     // The conversations the owner confirmed: the plan lists them, so it
     // still being the same plan means they are the same ones.
@@ -792,7 +792,7 @@ fn linked(
 /// The admin's call carried out in `instance`'s Vendetta, by its worker,
 /// whose answer is this one's.
 fn remote(
-    control: &mut Control,
+    control: &mut dyn Handle,
     name: &str,
     instance: &str,
     args: &impl serde::Serialize,

@@ -81,7 +81,7 @@ impl Waiting {
 /// `scans`: the worker's, whose newest listing a check reuses.
 pub(crate) fn start(
     tmux_socket: PathBuf,
-    scans: Option<crate::control::methods::SharedScan>,
+    scans: Option<crate::agents::handle::SharedScan>,
 ) -> std::io::Result<()> {
     std::thread::Builder::new()
         .name("limit-resume".into())
@@ -91,7 +91,7 @@ pub(crate) fn start(
             let every = vendetta_protocol::timer("LIMIT_RESUME_CHECK", CHECK);
             let grace = vendetta_protocol::timer("LIMIT_RESUME_GRACE", GRACE);
             let grace_ms = i64::try_from(grace.as_millis()).unwrap_or(i64::MAX);
-            let mut control: Option<crate::control::methods::Control> = None;
+            let mut control: Option<Box<dyn crate::agents::handle::Handle>> = None;
             let mut waiting = Waiting::default();
             let mut next = Instant::now();
             loop {
@@ -109,19 +109,22 @@ pub(crate) fn start(
                     control = crate::terminals::terminal::open(Some(tmux_socket.clone()))
                         .ok()
                         .map(|host| {
-                            let control = crate::control::methods::Control::new(host).local_only();
-                            match scans.clone() {
-                                Some(scans) => control.sharing_scans(scans),
-                                None => control,
-                            }
+                            crate::agents::handle::open(
+                                host,
+                                crate::agents::handle::Open {
+                                    local_only: true,
+                                    scans: scans.clone(),
+                                    ..Default::default()
+                                },
+                            )
                         });
                 }
-                let Some(control) = control.as_mut() else {
+                let Some(control) = control.as_deref_mut() else {
                     continue;
                 };
-                let Ok(listing) =
-                    control.read(|control| control.call("list_agents", serde_json::json!({})))
-                else {
+                let Ok(listing) = crate::agents::handle::read(control, |control| {
+                    control.call("list_agents", serde_json::json!({}))
+                }) else {
                     continue;
                 };
                 let agents = listing["agents"].as_array().cloned().unwrap_or_default();

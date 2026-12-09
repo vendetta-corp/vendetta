@@ -7,6 +7,7 @@ pub(crate) mod enrollment;
 pub(crate) mod file_wake;
 pub(crate) mod identity;
 pub(crate) mod link;
+pub(crate) mod peer;
 pub(crate) mod proxies;
 pub(crate) mod settings;
 pub(crate) mod source;

@@ -355,7 +355,7 @@ fn control_connection(
         return super::proxies::serve(stream, &plugin, coordinator);
     }
     let connection = Connection::new(&stream)?;
-    let gate = crate::control::owner::Gate::new(peer);
+    let gate = crate::agents::owner::Gate::new(peer);
     let mut reader = BufReader::new(stream);
     while let Some(frame) = vendetta_protocol::read_frame(&mut reader)? {
         let Frame::Request { id, method, params } = frame else {
@@ -480,7 +480,7 @@ fn linked_sandboxes(
 }
 
 /// The owner, on a coordinator: a caller no agent runs (docs/dev/coordinator.md).
-fn owner(gate: &crate::control::owner::Gate, method: &str) -> Result<()> {
+fn owner(gate: &crate::agents::owner::Gate, method: &str) -> Result<()> {
     gate.not_agent()
         .map_err(|refusal| anyhow::anyhow!("{method} is the owner's: {refusal}"))
 }

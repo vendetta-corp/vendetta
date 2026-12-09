@@ -321,7 +321,7 @@ fn run(tmux_socket: &Path) {
     let heartbeat = vendetta_protocol::Heartbeat::new("Command feed", Duration::from_secs(120));
     let short = vendetta_protocol::timer("COMMAND_URGENT", URGENT);
     let long = vendetta_protocol::timer("COMMAND_BATCH", BATCH);
-    let mut control: Option<crate::control::methods::Control> = None;
+    let mut control: Option<Box<dyn crate::agents::handle::Handle>> = None;
     loop {
         heartbeat.beat();
         let due = {
@@ -343,9 +343,17 @@ fn run(tmux_socket: &Path) {
         if control.is_none() {
             control = crate::terminals::terminal::open(Some(tmux_socket.to_path_buf()))
                 .ok()
-                .map(|host| crate::control::methods::Control::new(host).local_only());
+                .map(|host| {
+                    crate::agents::handle::open(
+                        host,
+                        crate::agents::handle::Open {
+                            local_only: true,
+                            ..Default::default()
+                        },
+                    )
+                });
         }
-        let refused = match control.as_mut() {
+        let refused = match control.as_deref_mut() {
             Some(control) => control.tell_master(&prompt(&due), NAME),
             None => Some("No terminal".into()),
         };

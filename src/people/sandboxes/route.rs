@@ -7,7 +7,7 @@
 //! untrusted: every key is wrapped with the link's own sandbox name.
 
 use super::link::{Lease, Link, Links};
-use crate::control::methods::Control;
+use crate::people::handle::Handle;
 use crate::people::remote::{Bounds, Wrapping, text};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -84,7 +84,7 @@ fn timeout(method: &str, args: &Value) -> Duration {
 }
 
 /// Routes one call, or `None` for the host to answer alone.
-pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<Value>> {
+pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Option<Value>> {
     let Some(links) = super::link::links() else {
         return Ok(None);
     };
@@ -221,7 +221,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
     routed.map(Some)
 }
 
-fn needs_sandbox(control: &Control, args: &Value) -> bool {
+fn needs_sandbox(control: &dyn Handle, args: &Value) -> bool {
     id_target(control, args).ok().flatten().is_some()
         || args["agents"].as_array().is_some_and(|keys| {
             keys.iter()
@@ -229,7 +229,7 @@ fn needs_sandbox(control: &Control, args: &Value) -> bool {
         })
 }
 
-fn id_target(control: &Control, args: &Value) -> Result<Option<Target>> {
+fn id_target(control: &dyn Handle, args: &Value) -> Result<Option<Target>> {
     let Some(id) = args["id"].as_str() else {
         return Ok(None);
     };
@@ -272,7 +272,7 @@ fn forward_raw(links: &Links, target: &Target, method: &str, mut args: Value) ->
 }
 
 fn by_id(
-    control: &mut Control,
+    control: &mut dyn Handle,
     links: &Arc<Links>,
     method: &str,
     args: &Value,
@@ -344,7 +344,7 @@ fn by_id(
 /// A sandbox member's replies its host manager read, noted as the host's own
 /// reads are, so the relay does not tell it of them again (#261). Only while
 /// some agent of that sandbox is muted: no other read can be a member's.
-fn note_read(control: &mut Control, target: &Target, method: &str, result: &Value) {
+fn note_read(control: &mut dyn Handle, target: &Target, method: &str, result: &Value) {
     let anchors = read_anchors(method, result);
     let muted = crate::agents::mutes::current()
         .iter()
@@ -352,7 +352,7 @@ fn note_read(control: &mut Control, target: &Target, method: &str, result: &Valu
     if anchors.is_empty() || !muted {
         return;
     }
-    control.read_by_manager_routed(|agents| read_member(target, agents), anchors);
+    control.read_by_manager_routed(&mut |agents| read_member(target, agents), anchors);
 }
 
 /// The final replies' anchors a routed read returned: as the host computes
@@ -414,7 +414,7 @@ fn target_keys(links: &Links, target: &Target) -> Vec<String> {
 /// the owner stops, quits, or resumes one, idle closing and renaming never
 /// do, and an owner's stop pauses it. `Some` answers the call here.
 fn declared_guard(
-    control: &mut Control,
+    control: &mut dyn Handle,
     links: &Arc<Links>,
     method: &str,
     target: &Target,
@@ -470,7 +470,7 @@ fn declared_guard(
             }
             result.map(Some)
         }
-        "send_message" if !owner && crate::control::methods::quits(text(args, "text")) => {
+        "send_message" if !owner && crate::agents::handle::quits(text(args, "text")) => {
             use vendetta_protocol::rpc::conversation::{SendRefusal, Sent};
             Ok(Some(serde_json::to_value(Sent {
                 reason: Some(SendRefusal::Other(KEPT.into())),
@@ -573,7 +573,7 @@ fn command_escaped(prompt: &str) -> String {
 /// calls about it are the host's. Otherwise agents of the host are refused
 /// the calls that change a sandbox's teams or mutes.
 fn keys_call(
-    control: &mut Control,
+    control: &mut dyn Handle,
     links: &Arc<Links>,
     method: &str,
     args: &Value,
@@ -591,7 +591,7 @@ fn keys_call(
 /// [`keys_call`]'s forwarding: `led`, a host manager deleting its own member,
 /// may change what an agent otherwise may not.
 fn forward_keys(
-    control: &mut Control,
+    control: &mut dyn Handle,
     links: &Arc<Links>,
     method: &str,
     args: &Value,
@@ -683,7 +683,7 @@ fn host_team_call_in(teams: &crate::agents::teams::Teams, method: &str, args: &V
 /// member, unless another manager leads it too, as on the host; once
 /// deleted, it leaves the host's teams and mutes.
 fn delete_member(
-    control: &mut Control,
+    control: &mut dyn Handle,
     links: &Arc<Links>,
     args: &Value,
     fields: &[&str],
@@ -721,7 +721,7 @@ fn delete_member(
 
 /// A sandbox's prompt, `NAME:<id>` as `prompts` lists it, withdrawn in its
 /// sandbox; the owner's alone, as at home.
-fn cancel_prompt(control: &mut Control, links: &Links, args: &Value) -> Result<Option<Value>> {
+fn cancel_prompt(control: &mut dyn Handle, links: &Links, args: &Value) -> Result<Option<Value>> {
     let Some((name, id)) = args["prompt"]
         .as_str()
         .and_then(|prompt| prompt.split_once(':'))
@@ -901,7 +901,7 @@ pub(super) fn sandbox_tags(settings: &super::Settings, sandbox: &super::Sandbox)
 /// The host panes attached to a sandbox's tmux, each with its attach tag:
 /// panes whose process is the runtime's attach for that container.
 fn attach_panes(
-    control: &mut Control,
+    control: &mut dyn Handle,
     link: &Link,
 ) -> Vec<(crate::terminals::terminal::Pane, String)> {
     let container = link.sandbox.container.as_bytes();
@@ -958,7 +958,7 @@ fn after<'a>(argument: &'a [u8], marker: &[u8]) -> Option<&'a [u8]> {
         .map(|at| &argument[at + marker.len()..])
 }
 
-fn attach_pane(control: &mut Control, link: &Link) -> Option<crate::terminals::terminal::Pane> {
+fn attach_pane(control: &mut dyn Handle, link: &Link) -> Option<crate::terminals::terminal::Pane> {
     // A person's link sees no host pane, so it never scans the terminals for one.
     if control.is_sandboxes_only() {
         return None;
@@ -970,7 +970,7 @@ fn attach_pane(control: &mut Control, link: &Link) -> Option<crate::terminals::t
 }
 
 /// Detaches the sandbox's tmux clients no host pane shows any more.
-fn reap(control: &mut Control, link: &Link) {
+fn reap(control: &mut dyn Handle, link: &Link) {
     // An attached sandbox's tmux clients are its host's too: theirs to reap.
     // Ours end with their SSH connection.
     if link.sandbox.attached {
@@ -985,7 +985,7 @@ fn reap(control: &mut Control, link: &Link) {
 
 /// Makes sure the host project's Agents window has an attach pane.
 fn ensure_attach(
-    control: &mut Control,
+    control: &mut dyn Handle,
     links: &Links,
     link: &Link,
 ) -> Result<(crate::terminals::terminal::Pane, bool)> {
@@ -1033,7 +1033,7 @@ fn ensure_attach(
 }
 
 fn focus(
-    control: &mut Control,
+    control: &mut dyn Handle,
     links: &Arc<Links>,
     args: wire::FocusSandboxAgent,
 ) -> Result<Value> {
@@ -1087,7 +1087,7 @@ fn focus(
 
 /// A sandbox agent's entry as the host lists it.
 fn agent_entry(
-    control: &mut Control,
+    control: &mut dyn Handle,
     link: &Link,
     state: SandboxState,
     host_pane: Option<&str>,
@@ -1152,7 +1152,7 @@ fn marks(chats: bool, on: bool, clone: &std::path::Path, cwd: &str, entry: &mut 
     map.insert("project".into(), json!(vendetta_protocol::CHATS));
     if on && is_master_folder(clone, cwd) {
         map.insert("master".into(), json!(true));
-        map.insert("title".into(), json!(crate::control::methods::MASTER));
+        map.insert("title".into(), json!(crate::agents::handle::MASTER));
     }
 }
 
@@ -1163,12 +1163,12 @@ fn is_master_folder(clone: &std::path::Path, cwd: &str) -> bool {
             .eq(super::master_folder(clone).components())
 }
 
-fn list_agents(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<Value> {
+fn list_agents(control: &mut dyn Handle, links: &Arc<Links>, args: &Value) -> Result<Value> {
     // The attach panes are the listing's own scan's.
-    control.one_moment(|control| sandbox_agents(control, links, args))
+    crate::people::handle::one_moment(control, |control| sandbox_agents(control, links, args))
 }
 
-fn sandbox_agents(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<Value> {
+fn sandbox_agents(control: &mut dyn Handle, links: &Arc<Links>, args: &Value) -> Result<Value> {
     let mut listing = control.call("list_agents", args.clone())?;
     let mut added = Vec::new();
     for link in links.all() {
@@ -1402,7 +1402,7 @@ fn write_cache(path: &std::path::Path, value: &Value) -> Result<()> {
 pub use vendetta_protocol::history::SANDBOX_SERVER as ENTRY_SERVER;
 
 fn history_entry(
-    control: &mut Control,
+    control: &mut dyn Handle,
     link: &Link,
     state: SandboxState,
     mut entry: Value,
@@ -1433,7 +1433,7 @@ fn history_entry(
     Some(entry)
 }
 
-fn list_history(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<Value> {
+fn list_history(control: &mut dyn Handle, links: &Arc<Links>, args: &Value) -> Result<Value> {
     let mut listing = control.call("list_history", args.clone())?;
     let limit = args["limit"].as_u64().unwrap_or(256).clamp(1, 2000) as usize;
     let mut added = Vec::new();
@@ -1450,7 +1450,7 @@ fn list_history(control: &mut Control, links: &Arc<Links>, args: &Value) -> Resu
     Ok(listing)
 }
 
-fn teams(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<Value> {
+fn teams(control: &mut dyn Handle, links: &Arc<Links>, args: &Value) -> Result<Value> {
     let mut listing = control.call("teams", args.clone())?;
     for link in links.all() {
         if link.known().state != Some(SandboxState::Running) {
@@ -1518,11 +1518,11 @@ pub fn sandbox_prompts() -> Vec<vendetta_protocol::rpc::plugins::PromptState> {
     all
 }
 
-fn overview(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<Value> {
-    control.one_moment(|control| sandbox_overview(control, links, args))
+fn overview(control: &mut dyn Handle, links: &Arc<Links>, args: &Value) -> Result<Value> {
+    crate::people::handle::one_moment(control, |control| sandbox_overview(control, links, args))
 }
 
-fn sandbox_overview(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<Value> {
+fn sandbox_overview(control: &mut dyn Handle, links: &Arc<Links>, args: &Value) -> Result<Value> {
     let mut board = control.call("overview", args.clone())?;
     for link in links.all() {
         if link.known().state != Some(SandboxState::Running) {
@@ -1639,7 +1639,7 @@ fn chats_cwd(clone: &std::path::Path, cwd: &str, name: Option<&str>) -> Result<S
     crate::agents::chats::new_folder_in(&super::chats_folder(clone), name)
 }
 
-fn create(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<Option<Value>> {
+fn create(control: &mut dyn Handle, links: &Arc<Links>, args: &Value) -> Result<Option<Value>> {
     let args = &chats_target(args, crate::people::person::is_person());
     let Some(link) = sandbox_project(links, args) else {
         ensure!(
@@ -1810,7 +1810,7 @@ fn join_host_team(manager: &str, key: &str, receipt: &mut Value) {
 
 /// A person's `start_master`: their Master, in its folder in their Chats
 /// sandbox, with `[master.start]`'s harness.
-fn start_master(control: &mut Control, links: &Arc<Links>) -> Result<wire::MasterStarted> {
+fn start_master(control: &mut dyn Handle, links: &Arc<Links>) -> Result<wire::MasterStarted> {
     let start = crate::agents::master_start::start()?;
     ensure!(
         start.command.is_empty() && start.arguments.is_empty(),
@@ -1821,7 +1821,7 @@ fn start_master(control: &mut Control, links: &Arc<Links>) -> Result<wire::Maste
     let args = json!({
         "project": super::CHATS_SANDBOX,
         "cwd": folder,
-        "name": crate::control::methods::MASTER,
+        "name": crate::agents::handle::MASTER,
         "provider": start.harness,
     });
     let mut receipt =
@@ -1833,7 +1833,7 @@ fn start_master(control: &mut Control, links: &Arc<Links>) -> Result<wire::Maste
 /// A launch receipt from a sandbox, made to navigate on the host: `target`,
 /// `server_key`, and `pane` name the host's attach pane (empty without
 /// one), and `sandbox` keeps the sandbox's own target and pane.
-fn host_receipt(control: &mut Control, links: &Links, link: &Link, receipt: &mut Value) {
+fn host_receipt(control: &mut dyn Handle, links: &Links, link: &Link, receipt: &mut Value) {
     let target = text(receipt, "target").to_owned();
     let pane = target
         .rsplit_once('.')
@@ -1890,7 +1890,7 @@ fn refuse_master_off(links: &Arc<Links>, target: &Target) -> Result<()> {
 }
 
 fn resume(
-    control: &mut Control,
+    control: &mut dyn Handle,
     links: &Arc<Links>,
     target: &Target,
     args: &Value,
@@ -1930,7 +1930,11 @@ fn resume(
 
 /// A sandbox conversation's deletion plan: the sandbox's own, and the host's
 /// topics and chats bound to its wrapped keys.
-fn plan_deletion(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<Option<Value>> {
+fn plan_deletion(
+    control: &mut dyn Handle,
+    links: &Arc<Links>,
+    args: &Value,
+) -> Result<Option<Value>> {
     let Some(target) = id_target(control, args)? else {
         return Ok(None);
     };
@@ -1980,7 +1984,7 @@ pub fn entry_sandbox(entry: &crate::agents::history::Entry) -> Option<&str> {
 }
 
 fn delete_history(
-    control: &mut Control,
+    control: &mut dyn Handle,
     links: &Arc<Links>,
     args: &Value,
 ) -> Result<Option<Value>> {
@@ -2096,7 +2100,7 @@ mod tests {
         let master = listed(true, true, "/s/sandboxes/chats/chats/master/");
         assert_eq!(master["project"], vendetta_protocol::CHATS);
         assert_eq!(master["master"], true);
-        assert_eq!(master["title"], crate::control::methods::MASTER);
+        assert_eq!(master["title"], crate::agents::handle::MASTER);
         // Every other agent there is a chat.
         let chat = listed(true, true, "/s/sandboxes/chats/chats/chats/2026-11-25-k3f9");
         assert_eq!(chat["project"], vendetta_protocol::CHATS);

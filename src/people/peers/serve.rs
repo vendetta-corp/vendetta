@@ -12,7 +12,7 @@ use super::{
     identity::{Directory, Person},
     shares::{Share, Shares},
 };
-use crate::control::methods::Control;
+use crate::people::handle::Handle;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -409,15 +409,18 @@ fn connection(peers: &Arc<Peers>, stream: UnixStream, socket: &str) -> Result<()
         })?),
     )?;
     let context = &peers.context;
-    let control = Control::new(crate::terminals::terminal::open(Some(
-        context.tmux_socket.clone(),
-    ))?)
-    .owner(crate::control::owner::Owner::Always)
-    .without_peers()
-    // Shares are sandbox projects: nothing of this host's own is theirs.
-    .sandboxes_only()
-    .prompts(context.prompts.clone())
-    .sharing_scans(context.scans.clone());
+    let control = crate::people::handle::open(
+        crate::terminals::terminal::open(Some(context.tmux_socket.clone()))?,
+        crate::agents::handle::Open {
+            owner: Some(crate::agents::owner::Owner::Always),
+            without_peers: true,
+            // Shares are sandbox projects: nothing of this host's own is theirs.
+            sandboxes_only: true,
+            prompts: Some(context.prompts.clone()),
+            scans: Some(context.scans.clone()),
+            ..Default::default()
+        },
+    );
     let mut session = Session {
         peers: peers.clone(),
         person,
@@ -466,7 +469,7 @@ struct Shown {
 struct Session {
     peers: Arc<Peers>,
     person: Person,
-    control: Control,
+    control: Box<dyn Handle>,
     /// Every handle a listing gave this connection, with its keys.
     allowed: HashMap<String, Shown>,
     /// Final references this connection was given, which `read_final` takes.
@@ -672,7 +675,7 @@ impl Session {
                     "admin_only: only the admin shares its services"
                 );
                 let (person, watched) = (&self.person, &self.watched);
-                crate::control::server::while_connected(watched, &AtomicBool::new(false), |stop| {
+                crate::base::peer::while_connected(watched, &AtomicBool::new(false), |stop| {
                     crate::people::shared_services::serve(person, method, params, stop)
                 })
                 .expect("a method for people's services")
@@ -683,17 +686,13 @@ impl Session {
                     self.person.admin && !self.directory().me.admin,
                     "admin_only: only the admin calls a person's services"
                 );
-                crate::control::server::while_connected(
-                    &self.watched,
-                    &AtomicBool::new(false),
-                    |stop| {
-                        crate::people::remote_services::serve(
-                            vendetta_protocol::Remote::Admin,
-                            params,
-                            stop,
-                        )
-                    },
-                )
+                crate::base::peer::while_connected(&self.watched, &AtomicBool::new(false), |stop| {
+                    crate::people::remote_services::serve(
+                        vendetta_protocol::Remote::Admin,
+                        params,
+                        stop,
+                    )
+                })
             }
             // A person's agents on vaults the admin shares with them.
             method if crate::people::secrets::METHODS.contains(&method) => {
@@ -702,7 +701,7 @@ impl Session {
                     "admin_only: only the admin shares its vaults"
                 );
                 let (person, watched) = (&self.person, &self.watched);
-                crate::control::server::while_connected(watched, &AtomicBool::new(false), |stop| {
+                crate::base::peer::while_connected(watched, &AtomicBool::new(false), |stop| {
                     crate::people::secrets::admin::serve(person, method, params, stop)
                 })
                 .expect("a method for people's secrets")
@@ -735,7 +734,9 @@ impl Session {
         } else {
             json!({})
         };
-        let listed = self.control.read(|control| control.call(method, params))?;
+        let listed = crate::agents::handle::read(&mut *self.control, |control| {
+            control.call(method, params)
+        })?;
         let shares = self.shares();
         let mut entries = Vec::new();
         let mut process_keys = HashSet::new();
@@ -771,9 +772,9 @@ impl Session {
     }
 
     fn overview(&mut self) -> Result<Value> {
-        let overview = self
-            .control
-            .read(|control| control.call("overview", json!({})))?;
+        let overview = crate::agents::handle::read(&mut *self.control, |control| {
+            control.call("overview", json!({}))
+        })?;
         let shares = self.shares();
         let person = &self.person.name;
         let mut result = json!({"as_of_ms": overview["as_of_ms"]});
@@ -790,9 +791,9 @@ impl Session {
     }
 
     fn teams(&mut self) -> Result<Value> {
-        let teams = self
-            .control
-            .read(|control| control.call("teams", json!({})))?;
+        let teams = crate::agents::handle::read(&mut *self.control, |control| {
+            control.call("teams", json!({}))
+        })?;
         Ok(shared_teams(&self.shares(), &self.person.name, &teams))
     }
 
@@ -876,7 +877,9 @@ impl Session {
         } else {
             ("list_agents", "agents", json!({}))
         };
-        let listed = self.control.read(|control| control.call(method, params))?;
+        let listed = crate::agents::handle::read(&mut *self.control, |control| {
+            control.call(method, params)
+        })?;
         let current = listed[list]
             .as_array()
             .into_iter()
@@ -945,7 +948,7 @@ impl Session {
         if matches!(method, "send_message" | "send_image") {
             let text = params["text"].as_str().unwrap_or_default();
             ensure!(
-                !crate::control::methods::quits(text),
+                !crate::agents::handle::quits(text),
                 "sharer_only: only the person who shares it stops an agent"
             );
             ensure!(

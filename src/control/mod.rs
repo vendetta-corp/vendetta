@@ -5,6 +5,5 @@
 pub(crate) mod delegated;
 pub(crate) mod delegated_cli;
 pub(crate) mod methods;
-pub(crate) mod owner;
 pub(crate) mod requests;
 pub(crate) mod server;

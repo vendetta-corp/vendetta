@@ -36,7 +36,7 @@ pub(crate) fn key(provider: &str, pid: u32, session_id: &str) -> String {
     } else {
         String::new()
     };
-    crate::control::methods::conversation_key(
+    vendetta_protocol::conversation_key(
         vendetta_ui_common::process::boot_id(),
         provider,
         pid,

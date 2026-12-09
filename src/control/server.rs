@@ -2,6 +2,7 @@
 //! change events. Each connection owns a `Control`, so handles and guards
 //! behave exactly as they do for an in-process caller.
 
+use crate::base::peer::while_connected;
 use crate::{
     control::methods::Control,
     terminals::terminal::{Terminal, Terminals},
@@ -73,8 +74,7 @@ struct Subscriber {
     overflowed: Arc<AtomicBool>,
 }
 
-/// Every changed agent listing, for in-process observers such as alerts.
-pub(crate) type Listing = Arc<Vec<Value>>;
+pub(crate) use crate::agents::handle::Listing;
 
 #[derive(Default)]
 struct Hub {
@@ -889,9 +889,9 @@ fn serve_connection(
         }
     })
     .owner(if reporter || coordinator {
-        crate::control::owner::Owner::Always
+        crate::agents::owner::Owner::Always
     } else {
-        crate::control::owner::Owner::Gate(Arc::new(crate::control::owner::Gate::new(peer.pid)))
+        crate::agents::owner::Owner::Gate(Arc::new(crate::agents::owner::Gate::new(peer.pid)))
     })
     .peer(peer.pid)
     .sandbox_link(reporter)
@@ -2704,43 +2704,6 @@ fn dictation_state(hub: &Mutex<Hub>, params: Value) -> Result<Value> {
             age_ms: u64::try_from(at.elapsed().as_millis()).unwrap_or(u64::MAX),
         },
         None => rpc_plugins::DictationState::default(),
-    })
-}
-
-/// Run `work` with a stop that also fires once the peer hangs up, so a long
-/// call ends with its caller instead of running on for no one.
-pub(crate) fn while_connected<T>(
-    peer: &UnixStream,
-    stop: &AtomicBool,
-    work: impl FnOnce(&AtomicBool) -> T,
-) -> T {
-    use std::os::fd::AsRawFd;
-    let ended = AtomicBool::new(false);
-    let done = AtomicBool::new(false);
-    thread::scope(|scope| {
-        let watcher = scope.spawn(|| {
-            let mut byte = 0u8;
-            while !done.load(Ordering::Acquire) {
-                // Peeking leaves any next request unread; zero is the peer's end.
-                let read = unsafe {
-                    libc::recv(
-                        peer.as_raw_fd(),
-                        (&raw mut byte).cast(),
-                        1,
-                        libc::MSG_PEEK | libc::MSG_DONTWAIT,
-                    )
-                };
-                if read == 0 || stop.load(Ordering::Acquire) {
-                    ended.store(true, Ordering::Release);
-                    return;
-                }
-                thread::sleep(Duration::from_millis(50));
-            }
-        });
-        let result = work(&ended);
-        done.store(true, Ordering::Release);
-        let _ = watcher.join();
-        result
     })
 }
 

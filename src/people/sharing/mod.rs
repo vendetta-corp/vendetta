@@ -15,7 +15,7 @@ pub(crate) use resolve::{Resolved, Source, gets, resolve};
 #[allow(unused_imports)]
 pub(crate) use store::{Entry, Login, Store, To, What};
 
-use crate::control::methods::Control;
+use crate::people::handle::Handle;
 use anyhow::Result;
 use serde_json::Value;
 
@@ -133,7 +133,7 @@ pub(crate) fn watch(publish: Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync
 }
 
 /// Routes one call, or `None` for the rest of the worker.
-pub(crate) fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<Value>> {
+pub(crate) fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Option<Value>> {
     if !METHODS.contains(&name) {
         return Ok(None);
     }

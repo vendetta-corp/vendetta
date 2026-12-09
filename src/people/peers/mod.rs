@@ -31,7 +31,7 @@ pub(crate) struct Context {
     pub(crate) subscribe: Subscribe,
     pub(crate) publish: Publish,
     pub(crate) prompts: Arc<Mutex<crate::agents::prompts::Prompts>>,
-    pub(crate) scans: crate::control::methods::SharedScan,
+    pub(crate) scans: crate::agents::handle::SharedScan,
 }
 
 /// The worker's people: its directory, and its links to the others.

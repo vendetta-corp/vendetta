@@ -13,7 +13,7 @@ use super::{
     serve,
     shares::{self, Share},
 };
-use crate::control::methods::Control;
+use crate::people::handle::Handle;
 use crate::people::remote::{Bounds, Wrapping, text};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -73,7 +73,7 @@ fn names_peer(args: &Value, fields: &[&str]) -> bool {
 }
 
 /// Routes one call, or `None` for the rest of the worker to answer.
-pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<Value>> {
+pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Option<Value>> {
     match name {
         "people" => {
             let wire::People {} = serde_json::from_value(args.clone())?;
@@ -161,7 +161,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
 /// Notes between the people of a shared chat: this worker's own chats here,
 /// others' at their sharer's worker. Only a supervised plugin (messaging) asks:
 /// agents never see these notes.
-fn person_notes(control: &mut Control, method: &str, args: &Value) -> Result<Value> {
+fn person_notes(control: &mut dyn Handle, method: &str, args: &Value) -> Result<Value> {
     ensure!(
         control.supervised_caller(),
         "{method} is for Vendetta's apps, not agents"
@@ -271,7 +271,7 @@ fn check_shared(peers: &Peers, person: &str, keys: &[&str], method: &str) -> Res
 }
 
 /// What of this person's sent a prompt, as the sharer's worker shows it.
-fn via(control: &mut Control, args: &Value) -> Result<Value> {
+fn via(control: &mut dyn Handle, args: &Value) -> Result<Value> {
     let claimed = args
         .get("origin")
         .filter(|origin| !origin.is_null())
@@ -289,7 +289,7 @@ fn via(control: &mut Control, args: &Value) -> Result<Value> {
 }
 
 fn forward(
-    control: &mut Control,
+    control: &mut dyn Handle,
     peers: &Peers,
     target: &Target,
     method: &str,
@@ -324,7 +324,7 @@ fn forward(
     Ok(result)
 }
 
-fn create(control: &mut Control, peers: &Peers, args: &Value) -> Result<Value> {
+fn create(control: &mut dyn Handle, peers: &Peers, args: &Value) -> Result<Value> {
     let person = text(args, "person");
     let project = text(args, "project");
     let link = link_of(peers, person)?;
@@ -355,7 +355,7 @@ fn create(control: &mut Control, peers: &Peers, args: &Value) -> Result<Value> {
 
 /// A received agent or conversation, as this worker lists it.
 fn peer_entry(
-    control: &mut Control,
+    control: &mut dyn Handle,
     person: &str,
     by: &str,
     state: State,
@@ -446,7 +446,7 @@ fn annotate_given(entries: &mut [Value]) {
 }
 
 fn listing(
-    control: &mut Control,
+    control: &mut dyn Handle,
     name: &str,
     args: &Value,
     list: &str,
@@ -466,7 +466,7 @@ fn listing(
 
 /// What other people share with this person, as listings show it: live
 /// agents, or with `history` their conversations.
-pub(crate) fn shared_entries(control: &mut Control, history: bool) -> Vec<Value> {
+pub(crate) fn shared_entries(control: &mut dyn Handle, history: bool) -> Vec<Value> {
     let Some(peers) = super::peers() else {
         return Vec::new();
     };
@@ -494,7 +494,7 @@ pub(crate) fn shared_entries(control: &mut Control, history: bool) -> Vec<Value>
 
 /// This person's teams, then the teams of what others share with them, keys
 /// wrapped as their listings' are.
-fn teams(control: &mut Control, args: &Value) -> Result<Value> {
+fn teams(control: &mut dyn Handle, args: &Value) -> Result<Value> {
     let mut listing = control.call_local("teams", args.clone())?;
     if let Some(peers) = super::peers() {
         for link in peers.links.all() {
@@ -544,7 +544,7 @@ fn merge_teams(listing: &mut Value, person: &str, theirs: &Value) {
     }
 }
 
-fn overview(control: &mut Control, args: &Value) -> Result<Value> {
+fn overview(control: &mut dyn Handle, args: &Value) -> Result<Value> {
     let mut board = control.call_local("overview", args.clone())?;
     for section in crate::people::remote::SECTIONS {
         if let Some(entries) = board[section].as_array_mut() {
@@ -582,7 +582,7 @@ fn overview(control: &mut Control, args: &Value) -> Result<Value> {
 
 /// Mutes of shared agents are this person's own: they silence only this
 /// person's alerts.
-fn mute(control: &mut Control, args: &Value) -> Result<Value> {
+fn mute(control: &mut dyn Handle, args: &Value) -> Result<Value> {
     let keys: Vec<String> = args["agents"]
         .as_array()
         .context("mute_agents takes agents")?

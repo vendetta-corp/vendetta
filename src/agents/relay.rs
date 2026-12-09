@@ -324,7 +324,7 @@ fn run<T>(
     giveback: &mpsc::Sender<T>,
 ) {
     let heartbeat = vendetta_protocol::Heartbeat::new("Manager relay", Duration::from_secs(120));
-    let mut control: Option<crate::control::methods::Control> = None;
+    let mut control: Option<Box<dyn crate::agents::handle::Handle>> = None;
     let mut batches: Vec<Batch> = Vec::new();
     let mut pending: HashMap<u64, Pending<T>> = HashMap::new();
     let mut next: u64 = 0;
@@ -493,7 +493,7 @@ impl<T> Event<T> {
 /// in a notice it did not take, do not.
 fn deliver(
     tmux_socket: &std::path::Path,
-    control: &mut Option<crate::control::methods::Control>,
+    control: &mut Option<Box<dyn crate::agents::handle::Handle>>,
     batch: Batch,
 ) -> Vec<u64> {
     let teams = crate::agents::teams::current();
@@ -524,9 +524,14 @@ fn deliver(
         *control = crate::terminals::terminal::open(Some(tmux_socket.to_path_buf()))
             .ok()
             .map(|host| {
-                crate::control::methods::Control::new(host)
-                    .for_relay()
-                    .local_only()
+                crate::agents::handle::open(
+                    host,
+                    crate::agents::handle::Open {
+                        local_only: true,
+                        for_relay: true,
+                        ..Default::default()
+                    },
+                )
             });
     }
     // A muted sub-manager's flagged reply reaches the managers above it.
@@ -537,7 +542,7 @@ fn deliver(
         .map(|told| with_change(told.event.copy()))
         .collect();
     let now_ms = chrono::Utc::now().timestamp_millis();
-    let refused = match control.as_mut() {
+    let refused = match control.as_deref_mut() {
         Some(control) => {
             let waiting = waiting(&batch.manager, &idle(control), &shown);
             control.tell_team_update(&batch.manager, &notice(&shown, &waiting, above, now_ms))
@@ -561,7 +566,7 @@ fn deliver(
 /// acted on since: those still in its team.
 fn remind(
     tmux_socket: &std::path::Path,
-    control: &mut Option<crate::control::methods::Control>,
+    control: &mut Option<Box<dyn crate::agents::handle::Handle>>,
     manager: &str,
     events: Vec<Event<()>>,
 ) {
@@ -582,14 +587,19 @@ fn remind(
         *control = crate::terminals::terminal::open(Some(tmux_socket.to_path_buf()))
             .ok()
             .map(|host| {
-                crate::control::methods::Control::new(host)
-                    .for_relay()
-                    .local_only()
+                crate::agents::handle::open(
+                    host,
+                    crate::agents::handle::Open {
+                        local_only: true,
+                        for_relay: true,
+                        ..Default::default()
+                    },
+                )
             });
     }
     let above =
         !teams.managers_of(manager).is_empty() && crate::agents::mutes::current().contains(manager);
-    let refused = match control.as_mut() {
+    let refused = match control.as_deref_mut() {
         Some(control) => control.tell_team_update(
             manager,
             &reminder(&events, above, chrono::Utc::now().timestamp_millis()),
@@ -608,18 +618,23 @@ fn remind(
 /// nothing to do past `[teams] idle_after`: a listing first, which follows them.
 fn tell_idle(
     tmux_socket: &std::path::Path,
-    control: &mut Option<crate::control::methods::Control>,
+    control: &mut Option<Box<dyn crate::agents::handle::Handle>>,
 ) {
     if control.is_none() {
         *control = crate::terminals::terminal::open(Some(tmux_socket.to_path_buf()))
             .ok()
             .map(|host| {
-                crate::control::methods::Control::new(host)
-                    .for_relay()
-                    .local_only()
+                crate::agents::handle::open(
+                    host,
+                    crate::agents::handle::Open {
+                        local_only: true,
+                        for_relay: true,
+                        ..Default::default()
+                    },
+                )
             });
     }
-    let Some(control) = control.as_mut() else {
+    let Some(control) = control.as_deref_mut() else {
         return;
     };
     if control.call("list_agents", serde_json::json!({})).is_err() {
@@ -701,7 +716,7 @@ pub(super) fn reminder<T>(events: &[Event<T>], above: bool, now_ms: i64) -> Stri
 }
 
 /// The conversations listed idle, for the members still waiting.
-fn idle(control: &mut crate::control::methods::Control) -> HashSet<String> {
+fn idle(control: &mut dyn crate::agents::handle::Handle) -> HashSet<String> {
     let Ok(listing) = control.call("list_agents", serde_json::json!({})) else {
         return HashSet::new();
     };
