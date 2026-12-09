@@ -501,12 +501,14 @@ final class VendettaUITests: XCTestCase {
         for _ in 0..<15 where !app.buttons["topic-master"].isHittable { list.swipeDown(velocity: .fast) }
     }
 
-    /// The paired mock with a long chat of tall replies, `t-long` (`MUX_LONG_CHAT`), its newest "Status 59".
+    /// The paired mock with a long chat of tall replies, `t-long` (`MUX_LONG_CHAT`), its newest "Status 59",
+    /// and the chat's frame probe (`MUX_FRAME_PROBE`).
     func launchLongChat(shape: String = "") -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-UITestScenario", "paired"]
         app.launchEnvironment["MUX_LONG_CHAT"] = "60"
         app.launchEnvironment["MUX_LONG_SHAPE"] = shape
+        app.launchEnvironment["MUX_FRAME_PROBE"] = "1"
         app.launch()
         launched = app
         return app
