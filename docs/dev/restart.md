@@ -11,11 +11,14 @@ failure; their text and the newest read prompt's stay in memory only. The worker
 restarts on its own (`src/agents/restarts.rs`) only an agent whose turn ended on a
 refused login renewed since it started, once per 30 minutes, sending again only the
 prompt it read within ten minutes before; and, with `[harnesses]
-restart_stale_when_idle`, one idle ten minutes on an older build, once per build. Each
+restart_stale_when_idle`, one idle ten minutes on an older build, once per build; and
+one whose native bridge (no Mod) reports `replaced`, its integration rewritten by a deploy
+with nothing typed, once idle a minute with no question open, once per process (owner,
+2026-12-08, #327); its bridge is asked only then. Each
 is noted in its chat and told to its managers. `src/agents/builds.rs` judges builds
 from executables alone.
 
 ## Validation
 
 Restart changes also run `python3 tests/claude_restart.py` (real Claude on synthetic
-loopback model traffic, owned worker).
+loopback model traffic, owned worker), and for `replaced`, `python3 tests/omp_reload.py`.

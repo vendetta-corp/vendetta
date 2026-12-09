@@ -6,6 +6,8 @@ mod chooser;
 mod claude_login;
 mod claude_proxy;
 mod config;
+#[cfg(test)]
+mod config_keys;
 mod control;
 mod coordinator;
 mod git_proxy;
@@ -442,6 +444,12 @@ fn main() -> Result<()> {
         .and_then(vendetta_plugins::commands::Commands::help)
     {
         command = command.after_help(help);
+    }
+    // `vendetta agent … --help` ends with the JSON each command prints.
+    if words.first().is_some_and(|word| word == "agent")
+        && std::env::args().any(|argument| argument == "--help" || argument == "help")
+    {
+        command = command.mut_subcommand("agent", agents::agent_cli::with_outputs);
     }
     let cli = match Cli::from_arg_matches(&command.clone().get_matches()) {
         Ok(cli) => cli,

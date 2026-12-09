@@ -615,6 +615,9 @@ pub(crate) struct Screen {
     /// The plugins' `nav` entries, before the chooser's own tabs.
     plugin_navs: Vec<Nav>,
     asking: Option<Asking>,
+    /// Enter on an ask's multiline field: the chooser steps aside for the
+    /// owner's editor on its text (`take_edit`, `edited`).
+    edit_wanted: bool,
     /// The open secrets requests, each asking agent's oldest on its card.
     secrets: Vec<SecretRequest>,
     asks: HashMap<String, crate::secrets_ui::Ask>,
@@ -723,6 +726,7 @@ impl Screen {
             settings: Vec::new(),
             plugin_navs: Vec::new(),
             asking: None,
+            edit_wanted: false,
             secrets: Vec::new(),
             asks: HashMap::new(),
             vaults: HashMap::new(),
@@ -1429,6 +1433,52 @@ impl Screen {
 
     // MARK: Keys
 
+    /// The text of the multiline field Enter asked to edit, once.
+    pub(crate) fn take_edit(&mut self) -> Option<String> {
+        if !std::mem::take(&mut self.edit_wanted) {
+            return None;
+        }
+        let asking = self.asking.as_ref()?;
+        let field = asking.ask.fields.get(asking.typing?)?;
+        field.multiline.then(|| field.value.clone())
+    }
+
+    /// What came back from the owner's editor for the field being typed
+    /// into: its new text, line ends made `\n`; one over the field's bound,
+    /// or an editor that failed, leaves it as it was and says so.
+    pub(crate) fn edited(&mut self, edited: anyhow::Result<Option<String>>) {
+        let Some(asking) = self.asking.as_mut() else {
+            return;
+        };
+        let Some(field) = asking.typing.and_then(|at| asking.ask.fields.get_mut(at)) else {
+            return;
+        };
+        match edited {
+            Ok(Some(text)) => {
+                let text = text.replace("\r\n", "\n").replace('\r', "\n");
+                if vendetta_kit::ui::field_text(&text, true) {
+                    field.value = text;
+                } else {
+                    self.status = Some((
+                        format!(
+                            "{} takes at most {} characters, one per line or tab; it is as it was.",
+                            field.label,
+                            vendetta_kit::ui::MULTILINE_MAX
+                        ),
+                        true,
+                    ));
+                }
+            }
+            Ok(None) => {
+                self.status = Some((
+                    "The editor quit with an error; the field is as it was.".into(),
+                    true,
+                ));
+            }
+            Err(error) => self.status = Some((format!("{error:#}"), true)),
+        }
+    }
+
     pub(crate) fn paste(&mut self, pasted: &str) {
         if let Some(prompt) = self.prompt.as_mut().filter(|p| p.sending.is_none()) {
             prompt.text.push_str(&dialog::pasted_line(pasted));
@@ -1863,8 +1913,21 @@ impl Screen {
         if let Some(at) = asking.typing {
             let plain = crate::keys::plain(&key);
             let toggle = asking.ask.fields[at].toggle;
+            let multiline = asking.ask.fields[at].multiline;
             match key.code {
                 KeyCode::Esc => self.asking = None,
+                // A multiline field is written in the owner's editor.
+                KeyCode::Enter if multiline => self.edit_wanted = true,
+                KeyCode::Char('u')
+                    if multiline && key.modifiers.contains(KeyModifiers::CONTROL) =>
+                {
+                    asking.ask.fields[at].value.clear();
+                }
+                _ if multiline
+                    && !matches!(
+                        key.code,
+                        KeyCode::Tab | KeyCode::Down | KeyCode::BackTab | KeyCode::Up
+                    ) => {}
                 KeyCode::Enter | KeyCode::Tab | KeyCode::Down => {
                     asking.typing = (at + 1 < fields).then_some(at + 1);
                     if asking.typing.is_none() && asking.selected.is_none() && count > 0 {

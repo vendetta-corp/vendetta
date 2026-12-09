@@ -218,9 +218,9 @@ with notifications muted.
 **Push.** A notification that reaches a device while its app is closed: through Apple's
 service on an iPhone, and through Web Push in a browser.
 
-**Skill.** Instructions an agent loads for one kind of task. Vendetta installs three,
-`vendetta`, `vendetta-pages`, and `vendetta-alerts`, which tell agents what reaches
-you and how to send it.
+**Skill.** Instructions an agent loads for one kind of task. Vendetta installs four,
+`vendetta`, `vendetta-teams`, `vendetta-pages`, and `vendetta-alerts`, which tell agents
+what reaches you, how to send it, and how to work in a team.
 
 ## Voice and messages
 

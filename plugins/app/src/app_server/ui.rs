@@ -247,8 +247,12 @@ fn unnamed(node: &mut Value) {
 }
 
 /// What a device typed into an `ask`'s fields: up to 4 `{ID: text}`, each a
-/// lowercase word and one line of at most 2,000 characters.
-fn typed_fields(fields: Option<&BTreeMap<String, String>>) -> Result<Option<Value>> {
+/// lowercase word and one line of at most 2,000 characters, or, for a field
+/// the ask declares `multiline`, at most 16,384 with its newlines.
+fn typed_fields(
+    fields: Option<&BTreeMap<String, String>>,
+    multiline: &HashSet<String>,
+) -> Result<Option<Value>> {
     let Some(fields) = fields else {
         return Ok(None);
     };
@@ -260,12 +264,52 @@ fn typed_fields(fields: Option<&BTreeMap<String, String>>) -> Result<Option<Valu
                 && id.chars().all(|c| c.is_ascii_lowercase() || c == '_'),
             "context.fields: ids are lowercase words"
         );
-        ensure!(
-            text.chars().count() <= 2000 && !text.chars().any(char::is_control),
-            "context.fields.{id}: at most 2000 characters, one line"
-        );
+        if multiline.contains(id) {
+            ensure!(
+                vendetta_kit::ui::field_text(text, true),
+                "context.fields.{id}: at most 16384 characters"
+            );
+        } else {
+            ensure!(
+                vendetta_kit::ui::field_text(text, false),
+                "context.fields.{id}: at most 2000 characters, one line"
+            );
+        }
     }
     Ok(Some(json!(fields)))
+}
+
+/// The ids of the `multiline` fields of the ask a device answers: the node's,
+/// or its action `item`'s, as messaging holds it (a page open here, else a
+/// contribution); none for a node it does not hold.
+fn multiline_asked(
+    ui: &Ui,
+    plugin: &str,
+    page: Option<&str>,
+    node: &str,
+    item: Option<u64>,
+) -> HashSet<String> {
+    let found = match page {
+        Some(page) => ui
+            .pages
+            .get(&(plugin.to_owned(), page.to_owned()))
+            .and_then(|held| held.nodes.get(node))
+            .and_then(|text| serde_json::from_str::<Value>(text).ok()),
+        None => ui.frame["contributions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|c| c["plugin"] == plugin && c["id"] == node)
+            .cloned(),
+    };
+    let Some(found) = found else {
+        return HashSet::new();
+    };
+    let picked = match item.and_then(|item| usize::try_from(item).ok()) {
+        Some(item) => &found["actions"][item],
+        None => &found,
+    };
+    vendetta_kit::ui::multiline_fields(&picked["ask"])
 }
 
 fn page_frame(
@@ -526,7 +570,15 @@ pub(crate) fn action(shared: &Arc<Shared>, connection: u64, frame: wire::UiActio
             typed.insert(field.into(), json!(text));
         }
     }
-    if let Some(fields) = typed_fields(context.fields.as_ref())? {
+    let multiline = context
+        .fields
+        .as_ref()
+        .map(|_| {
+            let ui = shared.ui.lock().unwrap_or_else(|p| p.into_inner());
+            multiline_asked(&ui, &plugin, page.as_deref(), &node, item)
+        })
+        .unwrap_or_default();
+    if let Some(fields) = typed_fields(context.fields.as_ref(), &multiline)? {
         typed.insert("fields".into(), fields);
     }
     spawn_reply(shared, connection, move |shared| {
@@ -847,7 +899,7 @@ mod tests {
         let typed = |value: Value| {
             serde_json::from_value::<Option<BTreeMap<String, String>>>(value)
                 .map_err(anyhow::Error::from)
-                .and_then(|fields| typed_fields(fields.as_ref()))
+                .and_then(|fields| typed_fields(fields.as_ref(), &HashSet::new()))
         };
         assert_eq!(typed(Value::Null).unwrap(), None);
         let fields = json!({"name": "ana", "url": "https://ana.example/apps/index.json"});
@@ -859,6 +911,44 @@ mod tests {
             json!({"a": 1}),
             json!({"a": "", "b": "", "c": "", "d": "", "e": ""}),
             json!({"a": "x".repeat(2001)}),
+        ] {
+            assert!(typed(bad.clone()).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_field_the_ask_declares_multiline_takes_lines() {
+        let ask = json!({"text": "Edit", "choices": [{"label": "Save", "on": {"action": "save"}}],
+            "fields": [{"id": "notes", "label": "Notes", "kind": "multiline"},
+                {"id": "name", "label": "Name"}]});
+        let page: Page = serde_json::from_value(json!({"rev": 1, "root": "b", "nodes": {
+            "b": {"kind": "button", "label": "Edit", "ask": ask},
+            "r": {"kind": "toggle_row", "title": "R", "value": false,
+                "actions": [{"label": "Edit", "on": {"action": "save"}, "ask": ask}]}}}))
+        .unwrap();
+        let mut ui = Ui::default();
+        ui.pages
+            .insert(("p".into(), "notes".into()), Held::of(&page));
+        let declared =
+            |node: &str, item: Option<u64>| multiline_asked(&ui, "p", Some("notes"), node, item);
+        let notes = HashSet::from(["notes".to_owned()]);
+        assert_eq!(declared("b", None), notes);
+        assert_eq!(declared("r", Some(0)), notes);
+        assert!(declared("r", None).is_empty());
+        assert!(declared("gone", None).is_empty());
+        assert!(multiline_asked(&ui, "p", Some("other"), "b", None).is_empty());
+
+        let typed = |value: Value| {
+            let fields: BTreeMap<String, String> = serde_json::from_value(value).unwrap();
+            typed_fields(Some(&fields), &notes)
+        };
+        let long = "line\n".repeat(3000);
+        assert!(typed(json!({"notes": long, "name": "ana"})).is_ok());
+        assert!(typed(json!({"notes": "a\tb"})).is_ok());
+        for bad in [
+            json!({"name": "a\nb"}),
+            json!({"notes": "x".repeat(16_385)}),
+            json!({"notes": "a\rb"}),
         ] {
             assert!(typed(bad.clone()).is_err(), "{bad}");
         }

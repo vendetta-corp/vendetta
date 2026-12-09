@@ -419,7 +419,7 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/team_relay.py"
-paths = ["src/agents/mutes.rs", "src/agents/relay.rs", "src/agents/teams.rs"]
+paths = ["src/agents/mutes.rs", "src/agents/relay.rs", "src/agents/teams.rs", "src/agents/idle_members.rs", "tests/team_relay.py"]
 before = ["itest"]
 
 [[test]]
@@ -821,7 +821,7 @@ note = "One isim process per case under MemoryMax=6G; SHOTS=DIR keeps the screen
 
 [[test]]
 run = "ios/scripts/isim-secrets.sh --build"
-paths = ["ios/App/Sources/Views/SecretCardView.swift", "ios/App/Sources/Views/SettingsView.swift", "ios/App/Sources/Views/PluginPageViews.swift", "ios/App/Sources/Model/MockSecrets.swift", "ios/scripts/isim-secrets.sh", "ios/scripts/isim-scenario.sh", "ios/scripts/isim-build.sh"]
+paths = ["ios/App/Sources/Views/SecretCardView.swift", "ios/App/Sources/Views/SettingsView.swift", "ios/App/Sources/Views/PluginPageViews.swift", "ios/App/Sources/Model/MockSecrets.swift", "ios/App/Sources/Model/MockPluginUI.swift", "ios/scripts/isim-secrets.sh", "ios/scripts/isim-scenario.sh", "ios/scripts/isim-build.sh"]
 needs = "isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md)"
 note = "One isim process under MemoryMax=6G; SHOTS=DIR keeps the screenshots."
 
@@ -1708,3 +1708,34 @@ paths = ["plugins/harness-agy/**", "crates/harness/src/served/**", "crates/harne
 before = ["itest"]
 needs = "agy"
 note = "The real agy (signed in; skipped when absent) under an owned worker with Vendetta's plugin in its own workspace: listed idle from its hooks with the owner note given, a turn's reply read, its question and a permission prompt answered from the dialog, a broken vendetta:// link sent back once, an interrupt read idle off its transcript."
+
+[[test]]
+run = "python3 tests/omp_approval.py"
+paths = ["plugins/harness-omp/integrations/omp.ts", "crates/harness/integrations/interactive.ts", "src/agents/interactive.rs", "src/control/methods/conversation.rs", "tests/omp_approval.py"]
+before = ["itest"]
+needs = "omp"
+note = "Real omp asking before every tool: its root's one open permission dialog is offered to the apps with the call's command, allowed through answer_agent_approval it runs once, denied it never runs, and omp's dialog closes either way."
+
+[[test]]
+run = "python3 tests/omp_talk.py"
+paths = ["plugins/harness-omp/src/talk.rs", "plugins/harness-omp/src/main.rs", "tests/omp_talk.py"]
+before = ["itest"]
+needs = "omp"
+note = "A voice call's model process on real omp in RPC mode: turns stream and end, a new turn ends the one answered, history carries, closing input ends omp."
+
+[[test]]
+run = "python3 tests/omp_reload.py"
+paths = ["src/agents/restarts.rs", "src/control/methods/restart.rs", "src/agents/interactive.rs", "plugins/harness-omp/integrations/omp.ts", "crates/harness/integrations/interactive.ts", "tests/omp_reload.py"]
+before = ["itest"]
+needs = "omp"
+note = "Real omp whose extension a deploy rewrites: never restarted mid-turn; once idle the worker restarts it onto the new extension, resuming its conversation, once."
+
+[[test]]
+run = "python3 tests/references.py"
+paths = ["integrations/skills/**", "tests/references.py", "docs/configuration-keys.md", "docs/delivery-log.md", "docs/schema/**", "website/docs/src/content/docs/running/commands.md", "crates/chat-router/src/delivery_diagnostics.rs", "crates/chat-router/src/album.rs", "crates/protocol/src/messages.rs"]
+note = "Fails when a generated reference or a skill's generated block is stale, or a skill names a command, flag, config key, or field that no longer exists: run python3 tests/references.py --write after regenerating commands.md."
+
+[[test]]
+run = "cargo test --locked -p vendetta --bin vendetta config_reference_is_current"
+paths = ["src/config.rs", "src/config_keys.rs", "src/**/*.rs", "crates/protocol/src/**/*.rs", "crates/vm/src/settings.rs", "docs/configuration-keys.md"]
+note = "Fails when docs/configuration-keys.md differs from the config types: UPDATE_SCHEMA=1 cargo test -p vendetta config_reference."
