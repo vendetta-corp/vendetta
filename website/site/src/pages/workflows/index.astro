@@ -1,0 +1,168 @@
+---
+import Base from "../../layouts/Base.astro";
+import Code from "../../components/Code.astro";
+import Arrow from "../../components/Arrow.astro";
+import { docs, SOURCE_URL } from "../../lib/site";
+import { published, sourceOf, workflows } from "../../lib/workflows";
+
+const builtIn = workflows.filter((w) => w.builtIn);
+const shipped = workflows.filter((w) => !w.builtIn).sort((a, b) => a.title.localeCompare(b.title));
+const starts = (w: (typeof workflows)[number]) =>
+  w.agents.length > 0 ? `Starts ${w.agents.map((a) => a.name).join(", ")}` : w.roles.length > 0 ? `Adds ${w.roles.map((r) => r.name).join(", ")}` : "Instructions only";
+---
+<Base title="Workflows: Vendetta" description="Workflows tell your agents how to work: by role, with team settings, and agents and schedules of their own. Install one with a command.">
+  <section class="page-head">
+    <div class="col">
+      <h1 class="rise">Workflows</h1>
+      <p class="lead rise" style="--i:1">
+        A workflow is a folder of instructions your agents read by role, with team settings and, if it needs them, agents and schedules of its own. You read the whole of it before it installs, and it stays pinned to that commit until you update it.
+      </p>
+    </div>
+  </section>
+
+  <section class="kind col wide" id="shipped">
+    <h2>From Vendetta</h2>
+    <ul class="cards">
+      {[...builtIn, ...shipped].map((w) => (
+        <li>
+          <a class="card" href={`/workflows/${w.slug}`}>
+            <span class="shot">
+              <span class="mark mono" aria-hidden="true">
+                {w.builtIn ? <span class="dim"># in every install</span> : <><span class="dim">$</span> vendetta workflow install {sourceOf(w.name)}<span class="cur" /></>}
+              </span>
+            </span>
+            <span class="text">
+              <span class="name">{w.title}</span>
+              <span class="summary">{w.description}</span>
+              <span class="meta mono">{w.builtIn ? "Always installed" : starts(w)} · v{w.version}</span>
+            </span>
+          </a>
+        </li>
+      ))}
+    </ul>
+  </section>
+
+  <section class="kind col" id="from-other-people">
+    <h2>From other people</h2>
+    <p>
+      Workflows people publish in their own Git repositories. Their text reaches your agents as your own instructions, so <code>install</code> prints all of it and asks before it installs.
+    </p>
+    {published.length === 0 && (
+      <p class="none">None are listed yet. Install one straight from its repository with <code>vendetta workflow install OWNER/REPO/FOLDER</code>.</p>
+    )}
+    {published.map((w) => (
+      <div class="published">
+        <h3>{w.name}</h3>
+        <p>{w.description}</p>
+        {w.tags.length > 0 && <p class="mono muted">{w.tags.join(" · ")}</p>}
+        <Code lang="sh" code={`vendetta workflow install ${w.source}`} />
+      </div>
+    ))}
+    <h3>Publish yours</h3>
+    <p>
+      Start one with <code>vendetta workflow new FOLDER NAME</code>, check it with <code>vendetta workflow check FOLDER</code>, and open a pull request adding it to the <code>workflows</code> list in <a class="link" href={`${SOURCE_URL}/blob/main/website/site/public/plugins.json`}><code>website/site/public/plugins.json</code></a>.
+    </p>
+    <p><a class="more" href={docs("using/workflows")}>Read the guide<Arrow /></a></p>
+  </section>
+</Base>
+
+<style>
+  .kind {
+    margin-top: var(--s-section);
+    scroll-margin-top: calc(var(--s-nav) + 16px);
+  }
+  .kind h2 {
+    font-size: var(--s-h2);
+    margin: 0 0 20px;
+  }
+  .cards {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    gap: var(--s-gap);
+  }
+  .card {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    border: 1px solid var(--color-rule);
+    border-radius: var(--radius-card, 12px);
+    overflow: hidden;
+    color: inherit;
+    text-decoration: none;
+    background: var(--color-paper);
+    transition: border-color 150ms ease-out, transform 150ms ease-out;
+  }
+  .card:hover {
+    border-color: var(--color-rule-2);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .card:hover {
+      transform: translateY(-2px);
+    }
+  }
+  .shot {
+    display: block;
+    aspect-ratio: 16 / 7;
+    background: var(--color-paper-2);
+    border-bottom: 1px solid var(--color-rule);
+    overflow: hidden;
+    position: relative;
+  }
+  .mark {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    padding: 0 22px;
+    background: var(--s-film-screen);
+    color: oklch(92% 0.004 264);
+    font-size: 0.75rem;
+    overflow-wrap: anywhere;
+  }
+  .mark .dim {
+    color: var(--s-film-muted);
+    margin-right: 8px;
+  }
+  .mark .cur {
+    display: inline-block;
+    width: 0.55em;
+    height: 1.1em;
+    margin-left: 4px;
+    background: var(--s-cursor);
+    vertical-align: -0.2em;
+  }
+  .text {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 16px 18px 18px;
+    flex: 1;
+  }
+  .name {
+    font-weight: 500;
+    font-size: var(--s-h3);
+  }
+  .summary {
+    color: var(--color-ink-2);
+    font-size: var(--s-ui);
+    flex: 1;
+  }
+  .meta {
+    margin-top: 6px;
+    color: var(--color-muted);
+    font-size: 0.75rem;
+  }
+  #from-other-people h3 {
+    margin-top: 32px;
+  }
+  #from-other-people p {
+    margin-top: 12px;
+    color: var(--color-ink-2);
+  }
+  .published {
+    margin-top: 24px;
+  }
+</style>

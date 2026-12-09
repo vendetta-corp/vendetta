@@ -1,7 +1,7 @@
 ---
 title: "Coordinator"
 description: "A coordinator links your workers: one per host, each running its own agents."
-lastUpdated: 2026-12-08
+lastUpdated: 2026-12-09
 lead: false
 ---
 
@@ -446,8 +446,9 @@ hosts, put TLS in front of it, with the Tailscale plugin's `coordinator` target
 Workers then join with the `https://` URL.
 
 `coordinator.toml` takes `[coordinator]`, `[plugins.app]`, `[plugins.ntfy]`,
-`[plugins.claude-proxy]`, `[plugins.git-proxy]`, and `[plugins.tools]`; any other section
-is refused.
+`[plugins.claude-proxy]`, `[plugins.git-proxy]`, `[plugins.tools]`, and
+`[plugins.webhooks]` ([Webhooks](/using/webhooks/#on-a-coordinator)); any other section is
+refused.
 
 | Key | Default | |
 |---|---|---|
