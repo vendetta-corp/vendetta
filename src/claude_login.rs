@@ -1,8 +1,9 @@
-//! Settings' Claude Login page (docs/dev/plugin-ui-settings.md), which the
+//! Settings' Logins page (docs/dev/plugin-ui-settings.md), which the
 //! worker publishes as plugin `vendetta` from its `claude_login` status:
-//! where targets get their Claude login by default (`[claude] login`), this
-//! worker's own login and the coordinator's, and one row per target with
-//! where its login comes from, its state, and its use. Never a token.
+//! where targets get their logins by default (`[claude] login`), this
+//! worker's own Claude and Codex logins and the coordinator's, and one row
+//! per target with where its logins come from, its state, and its use.
+//! Never a token.
 
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -11,7 +12,7 @@ pub const PAGE: &str = "claude-login";
 
 /// The Settings row that opens the page, for the admin's advanced mode.
 pub fn contribution() -> Value {
-    json!({"id": PAGE, "slot": "settings", "label": "Claude Login",
+    json!({"id": PAGE, "slot": "settings", "label": "Logins",
         "icon": {"symbol": "key"}, "modes": ["advanced"], "on": {"page": PAGE}})
 }
 
@@ -45,14 +46,14 @@ fn display_names() -> BTreeMap<String, String> {
         .unwrap_or_default()
 }
 
-/// A login's row: present, expiry, refresh.
-fn login_row(source: &Value, title: &str, missing: &str) -> Value {
+/// A login's row: present, expiry, refresh; `again` says how to sign in again.
+fn login_row(source: &Value, title: &str, missing: &str, again: &str) -> Value {
     let present = source["present"].as_bool();
     let refresh = source["refresh"].as_str();
     let (status, tone) = match (present, refresh) {
         (Some(false), _) => (missing, "alarm"),
         (None, _) => ("Unknown", "muted"),
-        (Some(true), Some("failed")) => ("Refresh failed: run /login in Claude there", "alarm"),
+        (Some(true), Some("failed")) => (again, "alarm"),
         (Some(true), Some("running")) => ("Refreshing", "muted"),
         (Some(true), _) => ("Logged in", "ok"),
     };
@@ -67,8 +68,15 @@ fn login_row(source: &Value, title: &str, missing: &str) -> Value {
             spans.push(json!({"time": refreshed, "style": "age"}));
         }
     }
-    json!({"kind": "toggle_row", "title": title, "status": status, "tone": tone, "spans": spans})
+    let mut row = json!({"kind": "toggle_row", "title": title, "status": status, "tone": tone, "spans": spans});
+    if let Some(plan) = source["plan"].as_str().filter(|_| present == Some(true)) {
+        row["detail"] = json!(format!("{plan} plan"));
+    }
+    row
 }
+
+const CLAUDE_AGAIN: &str = "Refresh failed: run /login in Claude there";
+const CODEX_AGAIN: &str = "Refresh failed: run codex login there";
 
 /// The default's words: what `[claude] login` says, and what it gives now.
 fn default_words(status: &Value) -> (String, String) {
@@ -106,7 +114,7 @@ pub fn page(status: &Value, names: &BTreeMap<String, String>) -> Value {
     };
     nodes.insert(
         "header".into(),
-        json!({"kind": "header", "title": "Claude Login", "subtitle": header}),
+        json!({"kind": "header", "title": "Logins", "subtitle": header}),
     );
     nodes.insert(
         "default".into(),
@@ -119,17 +127,32 @@ pub fn page(status: &Value, names: &BTreeMap<String, String>) -> Value {
             "own".into(),
             login_row(
                 own,
-                "This worker's login",
+                "This worker's Claude login",
                 "Not logged in. Run /login in Claude here.",
+                CLAUDE_AGAIN,
             ),
         );
         logins.push("own".into());
+        // Codex's login goes wherever Claude's goes (#298).
+        if own.get("codex").is_some() {
+            nodes.insert(
+                "own_codex".into(),
+                login_row(
+                    &own["codex"],
+                    "This worker's Codex login",
+                    "Not logged in. Run codex login here.",
+                    CODEX_AGAIN,
+                ),
+            );
+            logins.push("own_codex".into());
+        }
     }
     let coordinator_row = match coordinator {
         "serving" => login_row(
             &status["sources"]["coordinator"],
-            "Coordinator's login",
+            "Coordinator's Claude login",
             "Not logged in on the coordinator",
+            CLAUDE_AGAIN,
         ),
         "unreachable" => json!({"kind": "toggle_row", "title": "Coordinator's login",
             "status": "Unreachable", "tone": "alarm",
@@ -142,10 +165,23 @@ pub fn page(status: &Value, names: &BTreeMap<String, String>) -> Value {
         nodes.insert("coordinator".into(), coordinator_row);
         logins.push("coordinator".into());
     }
+    let coordinator_codex = &status["sources"]["coordinator"]["codex"];
+    if coordinator == "serving" && !coordinator_codex.is_null() {
+        nodes.insert(
+            "coordinator_codex".into(),
+            login_row(
+                coordinator_codex,
+                "Coordinator's Codex login",
+                "Not logged in on the coordinator",
+                CODEX_AGAIN,
+            ),
+        );
+        logins.push("coordinator_codex".into());
+    }
     nodes.insert(
         "note".into(),
         json!({"kind": "text", "style": "caption",
-            "text": "Sandboxes and people use a login through a proxy; its tokens stay on the host that holds it."}),
+            "text": "Sandboxes and people use a login through a proxy; its tokens stay on the host that holds it. A target's Codex login comes from where its Claude login does."}),
     );
     logins.push("note".into());
     nodes.insert(
@@ -204,7 +240,7 @@ pub fn page(status: &Value, names: &BTreeMap<String, String>) -> Value {
         "root".into(),
         json!({"kind": "stack", "axis": "column", "children": ["header", "login", "targets"]}),
     );
-    json!({"page": PAGE, "version": 1, "title": "Claude Login", "root": "root", "nodes": nodes})
+    json!({"page": PAGE, "version": 1, "title": "Logins", "root": "root", "nodes": nodes})
 }
 
 /// A target's name: "groceries", "Ana", or "Ana · garden".
@@ -295,7 +331,8 @@ mod tests {
             "sources": {
                 "own": {"present": true, "expires_ms": 1_800_000_000_000_i64,
                     "refreshed_ms": 1_799_990_000_000_i64, "refresh": "ok"},
-                "coordinator": {"present": true, "expires_ms": 1_800_000_000_000_i64},
+                "coordinator": {"present": true, "expires_ms": 1_800_000_000_000_i64,
+                    "codex": {"present": true, "expires_ms": 1_800_000_000_000_i64, "plan": "pro"}},
             },
             "targets": [
                 {"id": "sandbox:m1", "kind": "sandbox", "instance": null, "sandbox": "groceries",
@@ -316,7 +353,21 @@ mod tests {
             "Automatic: the coordinator"
         );
         assert_eq!(node(&page, "own")["status"], "Logged in");
-        assert_eq!(node(&page, "coordinator")["title"], "Coordinator's login");
+        assert_eq!(
+            node(&page, "coordinator")["title"],
+            "Coordinator's Claude login"
+        );
+        // The Codex login beside it (#298); this worker's reports none.
+        let codex = node(&page, "coordinator_codex");
+        assert_eq!(
+            (&codex["title"], &codex["status"], &codex["detail"]),
+            (
+                &json!("Coordinator's Codex login"),
+                &json!("Logged in"),
+                &json!("pro plan")
+            )
+        );
+        assert!(node(&page, "own_codex").is_null());
         let first = node(&page, "target:0");
         assert_eq!(first["title"], "groceries");
         assert_eq!(

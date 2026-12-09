@@ -471,6 +471,26 @@ pub struct ClaudeSource {
     /// The login synced through the coordinator: `off`, `holder`, or `follower`.
     #[serde(default)]
     pub synced: Option<String>,
+    /// The Codex login the same proxy serves to the same targets (#298).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex: Option<CodexSource>,
+}
+
+/// A proxy's Codex (ChatGPT) login, as it reports it. Never a token.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CodexSource {
+    #[serde(default)]
+    pub present: bool,
+    #[serde(default)]
+    pub expires_ms: Option<u64>,
+    #[serde(default)]
+    pub refreshed_ms: Option<u64>,
+    #[serde(default)]
+    pub refresh: Option<String>,
+    /// The ChatGPT plan, as the login's token names it.
+    #[serde(default)]
+    pub plan: Option<String>,
 }
 
 /// A target's state and use, as its proxy reports it.

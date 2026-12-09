@@ -2,6 +2,7 @@
 //! (`forward`) and the admin's Claude login (`token`). Its sockets and HTTP
 //! relay are `vendetta-git-proxy`'s; skills and MCP servers are the tools
 //! plugin's.
+pub mod codex;
 pub mod forward;
 pub mod policy;
 pub mod token;
