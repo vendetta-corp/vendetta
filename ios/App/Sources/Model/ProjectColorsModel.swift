@@ -100,7 +100,7 @@ extension AppModel {
         return HistoryEntry(
             wire: WireHistoryEntry(
                 id: agent.id, title: agent.title, provider: agent.provider, project: agent.project, state: agent.state,
-                updated_ms: agent.updated_ms, topic: agent.topic, conversation_key: agent.conversation_key, kept: kept,
+                updated_ms: agent.updated_ms, topic: agent.topic, conversation_key: agent.conversation_key, muted: chat?.muted ?? false, kept: kept,
                 ephemeral: chat?.ephemeral ?? agent.ephemeral, deletes_ms: kept ? nil : chat?.deletesMs ?? agent.deletes_ms,
                 sandbox: chat?.sandbox ?? agent.sandbox, declared: agent.declared, shared: agent.shared))
     }

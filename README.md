@@ -23,7 +23,7 @@
 
 [![One conversation on three screens: an agent's question in the terminal, on an iPhone, and in the browser](docs/images/readme/one-conversation.jpg)](https://vendetta.sh)
 
-Vendetta finds the Claude Code, Codex, omp, OpenCode, and Gemini CLI sessions on your
+Vendetta finds the Claude Code, Codex, omp, OpenCode, and Antigravity CLI sessions on your
 computer, in tmux or a plain terminal, and gives each one a chat in the iPhone app, the
 web client, Telegram, or Discord. Answer a question, approve a command, or start new work
 from wherever you are. At your desk, `vendetta tui` shows which agents are working and
@@ -67,7 +67,7 @@ Each feature, with screenshots: [vendetta.sh](https://vendetta.sh/#features).
   <tr><td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/agents/codex-dark.svg"><img alt="" src="docs/images/readme/agents/codex-light.svg" width="28" height="28"></picture></td><td>Codex</td><td>Hooks</td></tr>
   <tr><td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/agents/omp-dark.svg"><img alt="" src="docs/images/readme/agents/omp-light.svg" width="28" height="28"></picture></td><td>omp</td><td>Its extension</td></tr>
   <tr><td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/agents/opencode-dark.svg"><img alt="" src="docs/images/readme/agents/opencode-light.svg" width="28" height="28"></picture></td><td>OpenCode</td><td>Its plugin</td></tr>
-  <tr><td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/agents/gemini-dark.svg"><img alt="" src="docs/images/readme/agents/gemini-light.svg" width="28" height="28"></picture></td><td>Gemini CLI</td><td>Hooks</td></tr>
+  <tr><td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/agents/agy-dark.svg"><img alt="" src="docs/images/readme/agents/agy-light.svg" width="28" height="28"></picture></td><td>Antigravity CLI</td><td>Hooks</td></tr>
   <tr><td><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/agents/own-dark.svg"><img alt="" src="docs/images/readme/agents/own-light.svg" width="28" height="28"></picture></td><td>Your agent</td><td><a href="https://docs.vendetta.sh/building/plugin-reference/#writing-a-harness">A plugin you write</a></td></tr>
 </table>
 
@@ -93,7 +93,7 @@ already running. Add a plugin later with `vendetta plugin install NAME`. To buil
 source instead, clone this repository and run `bash install.sh`
 ([what it needs](https://docs.vendetta.sh/start/install/#from-source)).
 
-**Agent:** paste this into Claude Code, Codex, omp, OpenCode, or Gemini CLI. It installs
+**Agent:** paste this into Claude Code, Codex, omp, OpenCode, or Antigravity CLI. It installs
 Vendetta, then sets up your config from the docs, asking you before each change, and never
 asks for a token in the chat. Restart the agent afterwards so it loads Vendetta.
 
@@ -101,7 +101,7 @@ asks for a token in the chat. Restart the agent afterwards so it loads Vendetta.
 Install Vendetta on this computer and set it up for me. Vendetta lets me watch and answer my coding agents from my phone. Docs: https://docs.vendetta.sh
 
 Before installing:
-- Check this is Linux on x86_64 or arm64, or macOS on Apple silicon, and that Claude Code, Codex, omp, OpenCode, or Gemini CLI is installed. Tell me if not.
+- Check this is Linux on x86_64 or arm64, or macOS on Apple silicon, and that Claude Code, Codex, omp, OpenCode, or Antigravity CLI is installed. Tell me if not.
 - Show me the plugins (https://docs.vendetta.sh/running/plugins/) and ask which I want. The usual ones are app, telegram, tui, overview, speech, and dictation, plus tmux and kitty when I use them.
 
 Install:
@@ -126,7 +126,7 @@ on TestFlight: [vendetta.sh/install](https://vendetta.sh/install).
 ## How it works
 
 ```text
-  Claude Code   Codex   omp   OpenCode   Gemini
+  Claude Code   Codex   omp   OpenCode   Antigravity
        │          found through /proc, reporting through
        │          their own hooks, extensions, and Mods
        ▼

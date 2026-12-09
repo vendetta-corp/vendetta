@@ -1262,6 +1262,22 @@ fn an_ask_s_fields_go_with_the_call_as_typed() {
     )
     .unwrap();
     assert_eq!(plain.context(), None);
+    // A field of a kind the chooser does not know: no fields and no choice, so nothing is sent.
+    let unknown = Ask::of(
+        &json!({"text": "Pick a day", "choices": [{"label": "Save", "on": {"action": "save"}}],
+            "fields": [{"id": "name", "label": "Name"}, {"id": "day", "label": "Day", "kind": "date"}]}),
+        "x",
+    )
+    .unwrap();
+    assert!(unknown.unknown && unknown.fields.is_empty() && unknown.choices.is_empty());
+    let multiline = Ask::of(
+        &json!({"text": "x", "choices": [], "fields": [{"id": "skip", "label": "Skip",
+            "kind": "multiline", "value": "a\nb"}]}),
+        "x",
+    )
+    .unwrap();
+    assert!(multiline.fields[0].multiline && !multiline.unknown);
+    assert_eq!(multiline.context().unwrap()["fields"]["skip"], "a\nb");
 }
 
 #[test]

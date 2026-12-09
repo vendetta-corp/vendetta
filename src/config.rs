@@ -23,21 +23,31 @@ impl<T> Live<T> {
     }
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub icons: Icons,
-    /// The TUI's settings, which `vendetta tui` reads.
+    /// The TUI's settings, which `vendetta tui` reads (docs/chooser.md, "Settings").
+    #[schemars(with = "serde_json::Map<String, serde_json::Value>")]
     pub tui: toml::Table,
+    /// Desktop and phone alerts: what they show (docs/notifications.md).
     pub notifications: crate::worker::notifications::Settings,
     pub master: vendetta_protocol::Master,
+    /// Each plugin's table, `enabled` and its own keys (docs/plugins.md).
+    #[schemars(
+        with = "std::collections::BTreeMap<String, serde_json::Map<String, serde_json::Value>>"
+    )]
     pub plugins: std::collections::BTreeMap<String, vendetta_plugins::Plugin>,
+    /// Schedules the scheduler runs (docs/scheduling.md).
     pub schedules: Schedules,
     /// Deleting stopped conversations from Vendetta after a while.
     pub auto_delete: crate::agents::auto_delete::Settings,
     /// Following up the team updates the worker sends managers.
     pub teams: crate::agents::relay::Settings,
+    /// How this host launches each harness (`[harnesses.NAME]`).
+    #[schemars(with = "crate::agents::harnesses::Configuration")]
     pub(crate) harnesses: crate::agents::harnesses::Settings,
+    /// Where launches go: the terminal, and the window for agents outside one.
     pub(crate) launch: crate::agents::terminal::Settings,
     /// Sandbox projects: projects whose agents run in their sandbox.
     pub sandboxes: crate::people::sandboxes::Settings,
@@ -68,7 +78,7 @@ pub struct Config {
     pub workflows: std::collections::BTreeMap<String, crate::workflows::Configured>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Updates {
     /// The Ed25519 keys (base64) whose releases this worker installs, beside
@@ -76,14 +86,14 @@ pub struct Updates {
     pub release_keys: Vec<String>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Worker {
     /// What a project's agents select this worker by, beside its OS.
     pub tags: Vec<String>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Instances {
     /// What other people see this person called; the login name when absent.
@@ -92,7 +102,7 @@ pub struct Instances {
 
 pub use vendetta_protocol::Icons;
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Schedules {
     /// Completed one-time schedules kept for browsing; older ones are removed.
@@ -296,14 +306,14 @@ mod tests {
 
     #[test]
     fn a_harness_a_plugin_serves_is_configured_before_it_declares_itself() {
-        // Gemini's plugin is on without a table; its harness never launches,
-        // which only its declaration says.
-        parse("[harnesses.gemini]\nargs = []").unwrap();
-        parse("[harnesses]\ndefault = \"gemini\"").unwrap();
+        // Antigravity's plugin is on without a table; what its harness can do
+        // only its declaration says.
+        parse("[harnesses.agy]\nargs = []").unwrap();
+        parse("[harnesses]\ndefault = \"agy\"").unwrap();
         // Turned off, its id names nothing.
-        let off = "[plugins.harness-gemini]\nenabled = false\n";
-        assert!(parse(&format!("{off}[harnesses.gemini]\nargs = []")).is_err());
-        assert!(parse(&format!("{off}[harnesses]\ndefault = \"gemini\"")).is_err());
+        let off = "[plugins.harness-agy]\nenabled = false\n";
+        assert!(parse(&format!("{off}[harnesses.agy]\nargs = []")).is_err());
+        assert!(parse(&format!("{off}[harnesses]\ndefault = \"agy\"")).is_err());
     }
 
     #[test]

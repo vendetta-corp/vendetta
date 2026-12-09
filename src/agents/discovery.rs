@@ -499,10 +499,7 @@ impl Monitor {
                 .map(|prefix| {
                     vendetta_protocol::process::open_files(pid)
                         .into_iter()
-                        .filter(|path| {
-                            path.file_name()
-                                .is_some_and(|name| name.to_string_lossy().starts_with(prefix))
-                        })
+                        .filter(|path| open_transcript(path, prefix))
                         .collect()
                 })
                 .unwrap_or_default();
@@ -540,6 +537,9 @@ impl Monitor {
                     }
                 });
                 source = &harness.declaration.status_source;
+            } else if harness.capabilities.idle_until_recorded {
+                signal.state = State::Idle;
+                signal.detail = "Ready for a prompt".into();
             }
             let now = chrono::Utc::now().timestamp_millis();
             let signal = limit_shown(signal, now);
@@ -620,6 +620,23 @@ mod live;
 mod turns;
 
 pub(crate) use live::rewatch;
+
+/// Whether open file `path` is a live transcript named by `prefix`: the
+/// start of its name, or with a `/`, of its folder's name and its own
+/// (`conversations/`: any file in a folder `conversations`).
+fn open_transcript(path: &Path, prefix: &str) -> bool {
+    let name = |path: &Path| {
+        path.file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+    };
+    match prefix.split_once('/') {
+        Some((folder, start)) => {
+            path.parent().and_then(name).as_deref() == Some(folder)
+                && name(path).is_some_and(|name| name.starts_with(start))
+        }
+        None => name(path).is_some_and(|name| name.starts_with(prefix)),
+    }
+}
 
 #[cfg(test)]
 mod tests;

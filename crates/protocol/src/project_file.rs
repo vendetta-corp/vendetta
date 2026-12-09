@@ -42,7 +42,11 @@ pub struct FileStatus {
     pub hash: String,
     pub agents: Vec<AgentStatus>,
     pub schedules: Vec<ScheduleStatus>,
-    /// Agents and schedules added to a trusted file that wait for the
+    /// The owner's installed workflows it names (`workflows`), in its order:
+    /// they apply to its project once approved, as its agents do.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workflows: Vec<String>,
+    /// Agents, schedules, and workflows added to a trusted file that wait for the
     /// owner's approval.
     pub pending: Vec<Pending>,
 }
@@ -50,7 +54,8 @@ pub struct FileStatus {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Pending {
-    /// `agent` or `schedule`.
+    /// `agent`, `schedule`, or `workflow` (a name the file added to its
+    /// `workflows`, with no detail).
     #[serde(deserialize_with = "item_kind")]
     pub kind: Known,
     pub id: String,
@@ -76,6 +81,15 @@ impl Pending {
             id: schedule.id.clone(),
             agent: None,
             schedule: Some(schedule),
+        }
+    }
+
+    pub fn workflow(name: String) -> Self {
+        Self {
+            kind: "workflow",
+            id: name,
+            agent: None,
+            schedule: None,
         }
     }
 }
@@ -186,7 +200,7 @@ fn agent_state<'de, D: serde::Deserializer<'de>>(
 fn item_kind<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> std::result::Result<&'static str, D::Error> {
-    one_of(deserializer, &["agent", "schedule"])
+    one_of(deserializer, &["agent", "schedule", "workflow"])
 }
 
 /// A `project_files` reply.

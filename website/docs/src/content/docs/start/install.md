@@ -1,7 +1,7 @@
 ---
 title: "Install"
 description: "Vendetta runs on Linux (x8664 and arm64) and on macOS 13 or newer (Apple silicon)."
-lastUpdated: 2026-12-06
+lastUpdated: 2026-12-09
 lead: false
 ---
 
@@ -86,14 +86,14 @@ at the commit Vendetta was built from.
 - puts their binaries into `~/.local/bin`, with `vt` as a short name for `vendetta`;
   `vendetta-hud` only on macOS and on Linux with GTK layer shell, and
   `vendetta-dictation-hyprland` only on the latter;
-- creates `~/.config/vendetta/config.toml`, `master-prompt.md`, and `manager-prompt.md`
+- creates `~/.config/vendetta/config.toml` and `master-prompt.md`
   when they are absent;
 - installs each provider's integration, keeping your settings and backing up any provider
   file it replaces; a provider that is missing or too old is skipped with a note;
 - builds the web client with the app plugin, when Bun and `wasm-bindgen` are installed
   (otherwise it says what to install at the end), and installs the official
   [apps](/using/marketplace/);
-- installs the `vendetta`, `vendetta-pages`, and `vendetta-alerts` agent skills into
+- installs the `vendetta`, `vendetta-teams`, `vendetta-pages`, and `vendetta-alerts` agent skills into
   `~/.agents/skills`, linked from `~/.claude/skills` and `~/.codex/skills` when those exist;
 - runs the scheduler at login: a systemd user service on Linux, a launchd agent on macOS,
   where launchd runs the worker too;
@@ -122,10 +122,10 @@ unknown and it takes no remote input. Codex falls back to its rollout files.
 | Provider | Install | Then |
 | --- | --- | --- |
 | Codex | `vendetta install codex` | Trust the hooks under `/hooks` in Codex. |
-| omp | `vendetta install omp` | Restart omp and resume; `/reload` does not reload extensions. |
+| omp | `vendetta install omp` | Restart omp and resume; `/reload` does not reload extensions. After an update the worker restarts idle omp sessions itself. |
 | Claude Code 2.1.326+ | `vendetta install claude` | Restart Claude and resume; an idle session also reloads it by itself. |
 | OpenCode | `vendetta install opencode` | Restart OpenCode. |
-| Gemini CLI | `vendetta install gemini` | Restart Gemini and review `/hooks`. Settings must be strict JSON. |
+| Antigravity CLI | `vendetta install agy` | Restart agy. |
 
 - **Claude Code** gets a Mod in `$CLAUDE_CONFIG_DIR/skills/vendetta` (default
   `~/.claude/skills/vendetta`). It keeps Claude's own UI; what it adds is in
@@ -136,8 +136,13 @@ unknown and it takes no remote input. Codex falls back to its rollout files.
   servers included.
 - **OpenCode** questions need its v2 SDK APIs. With `opencode attach` the plugin runs in
   the server, so that pane is process-only.
-- **Gemini** has no cancel or error hook: an interrupted Gemini keeps its last state
-  until its next event.
+- **Antigravity CLI** gets a Vendetta plugin in `~/.gemini/config/plugins/vendetta/`: its
+  `hooks.json`, and links to the skills and MCP tools you share with this worker's own
+  agents. It reads the Vendetta skills where `install.sh` puts them, `~/.agents/skills`. Its transcripts are
+  read from `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript_full.jsonl`.
+  Its questions and permission prompts are answered from the apps. agy runs only Google
+  models, on its own login. Agents Vendetta launches have their folder added to agy's
+  `trustedWorkspaces`.
 
 `vendetta uninstall NAME` takes one out again: its hooks, extension, or Mod. The
 provider's other hooks and settings stay.
@@ -148,11 +153,13 @@ Rerun the install command, or from source `install.sh` after a `git pull`. It re
 scheduler, and on macOS the worker. Then:
 
 - on Linux, restart the worker;
-- restart omp and OpenCode agents to load their new integrations; Claude Code reloads
-  its Mod by itself, an idle session at once and a working one when its turn ends;
+- restart OpenCode agents to load their new integrations; Claude Code reloads its Mod by
+  itself, an idle session at once and a working one when its turn ends; the worker
+  restarts each omp agent idle for a minute with nothing typed, resuming its
+  conversation, and never one mid-turn or with a question or approval open;
 - approve Codex's rewritten hooks under `/hooks`.
 
-Gemini's hooks use the new binary on their next event. To update other hosts from this
+agy's hooks use the new binary on their next event. To update other hosts from this
 one, see [Upgrade](https://docs.vendetta.sh/running/upgrade/).
 
 ## Uninstalling

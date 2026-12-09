@@ -6,6 +6,8 @@ mod chooser;
 mod claude_login;
 mod claude_proxy;
 mod config;
+#[cfg(test)]
+mod config_keys;
 mod control;
 mod coordinator;
 mod git_proxy;
@@ -443,6 +445,12 @@ fn main() -> Result<()> {
     {
         command = command.after_help(help);
     }
+    // `vendetta agent … --help` ends with the JSON each command prints.
+    if words.first().is_some_and(|word| word == "agent")
+        && std::env::args().any(|argument| argument == "--help" || argument == "help")
+    {
+        command = command.mut_subcommand("agent", agents::agent_cli::with_outputs);
+    }
     let cli = match Cli::from_arg_matches(&command.clone().get_matches()) {
         Ok(cli) => cli,
         Err(error) => error.exit(),
@@ -778,7 +786,7 @@ mod cli_tests {
             .split(|c: char| !c.is_ascii_alphanumeric())
             .map(str::to_lowercase)
             .collect();
-        for name in ["codex", "claude", "omp", "opencode", "gemini"] {
+        for name in ["codex", "claude", "omp", "opencode", "agy"] {
             assert!(!words.iter().any(|word| word == name), "{name} in:\n{help}");
         }
     }

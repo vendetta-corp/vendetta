@@ -5,7 +5,7 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct VmSettings {
     /// The VM folder; `~` is the home folder.
@@ -16,18 +16,23 @@ pub struct VmSettings {
     pub min_free: String,
     /// The container runtime that builds and pulls the images.
     pub images: String,
+    /// Each VM's CPUs.
     pub cpus: u32,
+    /// Each VM's memory, as `2g`.
     pub memory: String,
     /// Each VM's OS disk's most, thin.
     pub disk: String,
+    /// The libvirt connection VMs run under.
     pub libvirt: String,
     /// Programs a micro VM runs, when not found on `PATH`: their paths, `~`
     /// the home folder.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cloud_hypervisor: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    /// `ch-remote`, when not found on `PATH`.
     pub ch_remote: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    /// `passt`, when not found on `PATH`.
     pub passt: Option<String>,
 }
 

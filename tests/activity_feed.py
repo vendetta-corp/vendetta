@@ -73,7 +73,6 @@ def main():
         hooks.chmod(0o700)
         config_home = temp / 'config'
         (config_home / 'vendetta').mkdir(parents=True)
-        (config_home / 'vendetta/manager-prompt.md').write_text('OWNED MANAGER INSTRUCTIONS\n')
         sessions = temp / 'omp/sessions/work'
         sessions.mkdir(parents=True)
         bin_dir = temp / 'bin'

@@ -44,6 +44,10 @@ pub(crate) struct LaunchRecord {
     /// Its agent exited before the router bound it: the chat reads exited.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub exited: bool,
+    /// The conversation of the manager whose team it joins: the chat shows
+    /// under that manager's, muted, until bound.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub managed_by: Option<String>,
 }
 
 /// A start's first message as the worker takes it, kept in memory only.

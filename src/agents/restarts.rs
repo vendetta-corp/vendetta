@@ -1,7 +1,9 @@
 //! Restarts the worker makes on its own, on a watched thread: an agent whose
 //! turn ended on its login refused while the login its harness keeps was
-//! renewed since it started, once, its failed prompt sent again; with
-//! `[harnesses] restart_stale_when_idle`, an agent long idle on an older build.
+//! renewed since it started, once, its failed prompt sent again; an agent
+//! whose bridge says a deploy replaced its integration, once idle a minute,
+//! so it loads the new one; with `[harnesses] restart_stale_when_idle`, an
+//! agent long idle on an older build.
 //! And what every restart sends again once its agent takes input.
 
 use crate::agents::prompts::Held;
@@ -20,6 +22,10 @@ const BACKOFF: Duration = Duration::from_secs(30 * 60);
 const FAILED_WITHIN: Duration = Duration::from_secs(10 * 60);
 /// How long an agent on an older build stays idle before it is restarted.
 const STALE_IDLE: Duration = Duration::from_secs(10 * 60);
+/// How long an agent whose integration was replaced stays idle before it is
+/// restarted, so one just finished or being read is not;
+/// `VENDETTA_TEST_REPLACED_IDLE_MS` in a test.
+const REPLACED_IDLE: Duration = Duration::from_secs(60);
 /// How long a restarted agent has to take input for what it is sent again.
 const READY: Duration = Duration::from_secs(120);
 
@@ -31,6 +37,9 @@ struct Seen {
     recovered: HashMap<String, (i64, bool)>,
     /// The build each was restarted onto while idle: never twice for one.
     refreshed: HashMap<String, String>,
+    /// The process each was restarted from for a replaced integration: never
+    /// twice for one.
+    replaced: HashMap<String, u64>,
 }
 
 /// What to do with one listed agent.
@@ -42,6 +51,8 @@ enum Due {
     TooSoon,
     /// Restart it onto the newer build it is offered.
     Refresh { installed: String },
+    /// Restart it, so it loads the integration a deploy replaced.
+    Reload,
 }
 
 impl Seen {
@@ -68,6 +79,14 @@ impl Seen {
                 }
             };
         }
+        if agent["integration_replaced"] == true {
+            let pid = agent["pid"].as_u64()?;
+            if self.replaced.get(key) == Some(&pid) || !replaced_due(agent, now_ms) {
+                return None;
+            }
+            self.replaced.insert(key.to_owned(), pid);
+            return Some(Due::Reload);
+        }
         let stale = agent.get("stale_build").filter(|_| stale_when_idle)?;
         let idle_for = i64::try_from(STALE_IDLE.as_millis()).unwrap_or(i64::MAX);
         if agent["state"] != "idle"
@@ -82,6 +101,18 @@ impl Seen {
         self.refreshed.insert(key.to_owned(), installed.clone());
         Some(Due::Refresh { installed })
     }
+}
+
+/// Idle or waiting for input, with no question open, for `REPLACED_IDLE`:
+/// when a replaced integration may be restarted, and asked about.
+fn replaced_due(agent: &Value, now_ms: i64) -> bool {
+    let idle_for = crate::worker::timer("REPLACED_IDLE", REPLACED_IDLE);
+    let idle_for = i64::try_from(idle_for.as_millis()).unwrap_or(i64::MAX);
+    matches!(agent["state"].as_str(), Some("idle" | "input"))
+        && agent["question_pending"] != true
+        && agent["updated_ms"]
+            .as_i64()
+            .is_some_and(|updated| now_ms.saturating_sub(updated) >= idle_for)
 }
 
 /// Reads listings every `CHECK` and restarts each agent due.
@@ -127,6 +158,16 @@ pub(crate) fn start(
                 let stale_when_idle = crate::agents::harnesses::restart_stale_when_idle();
                 let now_ms = chrono::Utc::now().timestamp_millis();
                 for agent in listing["agents"].as_array().into_iter().flatten() {
+                    // Asked of its bridge only while a restart could follow.
+                    let mut agent = agent.clone();
+                    if replaced_due(&agent, now_ms)
+                        && crate::control::methods::listed_quiet(&agent)
+                        && let Some(id) = agent["id"].as_str().map(str::to_owned)
+                        && control.integration_replaced(&id)
+                    {
+                        agent["integration_replaced"] = json!(true);
+                    }
+                    let agent = &agent;
                     let Some(due) = seen.due(agent, now_ms, stale_when_idle) else {
                         continue;
                     };
@@ -184,6 +225,26 @@ fn act(control: &mut crate::control::methods::Control, agent: &Value, due: Due) 
             Ok(_) => return,
             Err(error) => {
                 eprintln!("Agent restarts: {id} not refreshed: {error:#}");
+                return;
+            }
+        },
+        Due::Reload => match control.restart(id, false, None) {
+            Ok(receipt) if receipt.restarted => {
+                let provider = agent["provider_name"]
+                    .as_str()
+                    .or_else(|| agent["provider"].as_str())
+                    .unwrap_or("its harness");
+                format!("Restarted while idle to load Vendetta's updated {provider} integration.")
+            }
+            Ok(receipt) => {
+                eprintln!(
+                    "Agent restarts: {id} not reloaded: {}",
+                    receipt.reason.as_deref().unwrap_or("refused")
+                );
+                return;
+            }
+            Err(error) => {
+                eprintln!("Agent restarts: {id} not reloaded: {error:#}");
                 return;
             }
         },
@@ -340,6 +401,26 @@ mod tests {
         assert_eq!(seen.due(&stale, idle_for * 2, true), None);
         stale["stale_build"]["installed"] = json!("2.1.335");
         assert!(seen.due(&stale, idle_for * 2, true).is_some());
+    }
+
+    #[test]
+    fn a_replaced_integration_restarts_once_per_process_only_long_idle() {
+        let mut seen = Seen::default();
+        let idle_for = i64::try_from(REPLACED_IDLE.as_millis()).unwrap();
+        let mut replaced = agent("a", "idle", 0);
+        replaced["integration_replaced"] = json!(true);
+        assert_eq!(seen.due(&replaced, idle_for - 1, false), None);
+        assert_eq!(seen.due(&replaced, idle_for, false), Some(Due::Reload));
+        // Refused or not yet gone: the same process is never asked again.
+        assert_eq!(seen.due(&replaced, idle_for * 2, false), None);
+        replaced["pid"] = json!(8);
+        assert_eq!(seen.due(&replaced, idle_for * 2, false), Some(Due::Reload));
+        for (state, question) in [("running", false), ("approval", false), ("input", true)] {
+            let mut busy = agent(state, state, 0);
+            busy["integration_replaced"] = json!(true);
+            busy["question_pending"] = json!(question);
+            assert_eq!(seen.due(&busy, idle_for * 2, false), None, "{state}");
+        }
     }
 
     #[test]

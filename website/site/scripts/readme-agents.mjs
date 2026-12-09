@@ -45,7 +45,7 @@ const agents = [
   { id: "codex", name: "Codex" },
   { id: "omp", name: "omp", tint: "#9362f4" },
   { id: "opencode", name: "OpenCode" },
-  { id: "gemini", name: "Gemini CLI", tint: "#9177c7" },
+  { id: "agy", name: "Antigravity CLI", tint: "#89b4fa" },
   { id: "own", name: "Your agent" },
 ];
 
@@ -65,7 +65,7 @@ function mark(a, t, x, y) {
   const stroke = `fill="none" stroke="${t.ink}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"`;
   const glyph = {
     claude: `<path ${at(20)} fill="${marks.claude.color}" d="${marks.claude.path}"/>`,
-    gemini: `<path ${at(20)} fill="url(#gemini)" d="${marks.gemini.path}"/>`,
+    agy: `<path ${at(20)} ${stroke} d="${marks.agy.path}"/>`,
     omp: `<path ${at(20, 64)} fill="url(#omp)" d="${marks.omp.path}"/>`,
     opencode: `<path ${at(16)} fill="${t.ink}" fill-rule="evenodd" d="${marks.opencode.path}"/>`,
     codex: `<path ${at(20)} ${stroke} d="M4.5 6.5 10 12l-5.5 5.5M12.5 18h7"/>`,
@@ -77,7 +77,7 @@ function mark(a, t, x, y) {
 // One tile, 36 square, on the page's own background.
 function svg(a, name) {
   const t = themes[name];
-  const defs = { gemini: gradient("gemini", marks.gemini.gradient), omp: gradient("omp", marks.omp.gradient) }[a.id] ?? "";
+  const defs = { omp: gradient("omp", marks.omp.gradient) }[a.id] ?? "";
   return `<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" role="img" aria-label="${a.name}">
 ${defs ? `<defs>${defs}</defs>\n` : ""}${mark(a, t, 0, 0)}
 </svg>

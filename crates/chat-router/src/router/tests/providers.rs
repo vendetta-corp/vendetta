@@ -5,7 +5,7 @@ use super::*;
 #[test]
 fn every_provider_routes_to_its_exact_topic_and_survives_restart() {
     let (directory, harness, mut router) = fixture("idle");
-    let providers = ["omp", "codex", "claude", "opencode", "gemini"];
+    let providers = ["omp", "codex", "claude", "opencode", "agy"];
     harness.lock().agents = providers
         .iter()
         .map(|provider| {
@@ -14,7 +14,7 @@ fn every_provider_routes_to_its_exact_topic_and_survives_restart() {
             value["id"] = json!(format!("{provider}-handle"));
             value["process_key"] = json!(format!("{provider}-process"));
             value["conversation_key"] = json!(format!("{provider}-conversation"));
-            if *provider == "gemini" {
+            if *provider == "agy" {
                 value["session_id"] = json!("");
                 value["conversation_key"] = value["process_key"].clone();
             }
@@ -85,7 +85,7 @@ fn codex_uses_completed_replies_not_terminal_snapshots() {
 
 #[test]
 fn terminal_providers_deliver_observed_completion_once_without_startup_replay() {
-    for provider in ["opencode", "gemini"] {
+    for provider in ["opencode", "agy"] {
         let (directory, harness, mut router) = fixture("unknown");
         harness.lock().agents[0]["provider"] = json!(provider);
         router.tick().unwrap();
@@ -170,14 +170,14 @@ fn running_text_is_submitted_once_without_interrupting() {
 fn terminal_snapshot_races_and_unknown_states_do_not_authorize_input() {
     for state in ["approval", "unknown"] {
         let (_directory, harness, mut router) = fixture(state);
-        harness.lock().agents[0]["provider"] = json!("gemini");
+        harness.lock().agents[0]["provider"] = json!("agy");
         router.tick().unwrap();
         update(&mut router, &harness, 1, "must not send", false);
         router.tick().unwrap();
         assert!(mutations(&harness).is_empty());
     }
     let (_directory, harness, mut router) = fixture("running");
-    harness.lock().agents[0]["provider"] = json!("gemini");
+    harness.lock().agents[0]["provider"] = json!("agy");
     router.tick().unwrap();
     harness.lock().agents[0]["state"] = json!("idle");
     let mut changed = harness.lock().agents.clone();

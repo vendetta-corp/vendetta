@@ -4100,6 +4100,7 @@ dependencies = [
  "regex",
  "resvg",
  "ring",
+ "schemars",
  "serde",
  "serde_json",
  "sha2",
@@ -4437,6 +4438,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "vendetta-harness-agy"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "serde_json",
+ "tempfile",
+ "vendetta-harness",
+ "vendetta-protocol",
+]
+
+[[package]]
 name = "vendetta-harness-claude"
 version = "0.1.0"
 dependencies = [
@@ -4461,15 +4474,6 @@ dependencies = [
  "chrono",
  "serde_json",
  "tempfile",
- "vendetta-harness",
- "vendetta-protocol",
-]
-
-[[package]]
-name = "vendetta-harness-gemini"
-version = "0.1.0"
-dependencies = [
- "serde_json",
  "vendetta-harness",
  "vendetta-protocol",
 ]
@@ -5054,6 +5058,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "libc",
+ "schemars",
  "serde",
  "serde_json",
  "tempfile",

@@ -735,13 +735,13 @@ uninstall() (
     fi
     # Each provider's hooks, extension, or Mod; the provider's own settings stay.
     local id
-    for id in claude codex omp opencode gemini; do
+    for id in claude codex omp opencode agy; do
         [[ -x "$bin/vendetta-harness-$id" ]] || continue
         "$bin/vendetta-harness-$id" uninstall || printf 'Could not remove the %s integration: vendetta-harness-%s uninstall\n' "$id" "$id" >&2
     done
     # The skills, and the links to them in each agent's skills folder.
     local skill link
-    for skill in vendetta vendetta-pages vendetta-alerts; do
+    for skill in vendetta vendetta-teams vendetta-pages vendetta-alerts; do
         for link in "$HOME/.claude/skills/$skill" "$HOME/.codex/skills/$skill"; do
             if [[ -L "$link" && "$(readlink -- "$link")" == "$HOME/.agents/skills/$skill" ]]; then
                 rm -f -- "$link"
@@ -901,6 +901,7 @@ main() {
         install_url_handler "$bin/vendetta"
     fi
     install_skill integrations/skills/vendetta
+    install_skill integrations/skills/vendetta-teams
     install_skill integrations/skills/vendetta-pages
     install_skill integrations/skills/vendetta-alerts
     if [[ " ${data[*]-} " == *" web "* ]]; then
@@ -911,17 +912,14 @@ main() {
     if [ ! -e "$config_path" ]; then
         install -m 644 config.example.toml "$config_path"
     fi
-    local prompt
-    for prompt in master-prompt.md manager-prompt.md; do
-        prompt_path="${XDG_CONFIG_HOME:-$HOME/.config}/vendetta/$prompt"
-        if [ ! -e "$prompt_path" ]; then
-            install -m 644 "integrations/$prompt" "$prompt_path"
-        fi
-    done
+    prompt_path="${XDG_CONFIG_HOME:-$HOME/.config}/vendetta/master-prompt.md"
+    if [ ! -e "$prompt_path" ]; then
+        install -m 644 integrations/master-prompt.md "$prompt_path"
+    fi
     # Providers are optional: one that is missing or too old must not stop the rest.
     local integration output
     while read -r integration; do
-        # shellcheck disable=SC2086 # "install gemini" is a command and its argument.
+        # shellcheck disable=SC2086 # "install agy" is a command and its argument.
         if output="$("$bin/vendetta" $integration 2>&1)"; then
             [[ -z "$output" ]] || printf '%s\n' "$output"
         else
@@ -958,7 +956,7 @@ main() {
 
 # The vendetta commands that install each provider's integration, one per line.
 integrations() {
-    printf '%s\n' "install codex" "install omp" "install opencode" "install gemini"
+    printf '%s\n' "install codex" "install omp" "install opencode" "install agy"
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then

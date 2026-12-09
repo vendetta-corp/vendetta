@@ -419,20 +419,25 @@ export interface UiAsk {
   choices: UiChoice[];
   /** Fields above the choices; a choice sends what was typed, or a switch's "true" or "false", as `context.fields`. */
   fields?: UiField[];
+  /** A field of a kind this client does not know: the ask shows its words and Cancel alone. */
+  unknown?: true;
 }
 
 export interface UiField {
   id: string;
   label: string;
   placeholder?: string;
-  /** `toggle`: a switch, off unless `value`, sent as "true" or "false"; else one line of text. */
-  kind?: "toggle";
+  /** `toggle`: a switch, off unless `value`, sent as "true" or "false"; `multiline`: text with its newlines; else one line of text. */
+  kind?: "toggle" | "multiline";
   value?: boolean;
+  /** The text a field starts with. */
+  text?: string;
 }
 
-/** The most an `ask` has, and the longest text a field sends. */
+/** The most an `ask` has, and the longest text a field sends, or a `multiline` one. */
 export const ASK_FIELDS = 4;
 export const FIELD_MAX = 2000;
+export const MULTILINE_MAX = 16384;
 
 /** An `ask` this client can show; nothing without text or a choice. A choice whose `on` this client cannot follow is left out. */
 export function askOf(value: unknown): UiAsk | undefined {
@@ -446,19 +451,24 @@ export function askOf(value: unknown): UiAsk | undefined {
     return [{ index, label: choice.label, ...(typeof choice.style === "string" ? { style: choice.style } : {}), ...(on ? { on } : {}) }];
   });
   if (!choices.length) return undefined;
-  const fields = (Array.isArray(ask.fields) ? ask.fields : []).flatMap((f): UiField[] => {
-    const field = obj(f);
+  const given = (Array.isArray(ask.fields) ? ask.fields : []).map(obj);
+  // A kind this client cannot draw would send the wrong text: no choice runs.
+  const unknown = given.some((field) => field.kind !== undefined && field.kind !== null && field.kind !== "toggle" && field.kind !== "multiline");
+  const fields = given.flatMap((field): UiField[] => {
     if (typeof field.id !== "string" || !/^[a-z][a-z0-9_-]{0,63}$/.test(field.id) || typeof field.label !== "string" || !field.label) return [];
     if (field.kind === "toggle") return [{ id: field.id, label: field.label, kind: "toggle", value: field.value === true }];
-    return [{ id: field.id, label: field.label, ...(typeof field.placeholder === "string" && field.placeholder ? { placeholder: field.placeholder } : {}) }];
+    const multiline = field.kind === "multiline";
+    const text = typeof field.value === "string" ? field.value.slice(0, multiline ? MULTILINE_MAX : FIELD_MAX) : "";
+    return [{ id: field.id, label: field.label, ...(multiline ? { kind: "multiline" as const } : {}), ...(typeof field.placeholder === "string" && field.placeholder ? { placeholder: field.placeholder } : {}), ...(text ? { text } : {}) }];
   }).slice(0, ASK_FIELDS);
   return {
-    ...(fields.length ? { fields } : {}),
+    ...(fields.length && !unknown ? { fields } : {}),
+    ...(unknown ? { unknown: true as const } : {}),
     ...(typeof ask.title === "string" && ask.title ? { title: ask.title } : {}),
     text: ask.text,
     ...(typeof ask.note === "string" && ask.note ? { note: ask.note } : {}),
     cancel: typeof ask.cancel === "string" && ask.cancel ? ask.cancel : "Cancel",
-    choices,
+    choices: unknown ? [] : choices,
   };
 }
 

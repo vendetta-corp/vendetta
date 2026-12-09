@@ -1,7 +1,7 @@
 ---
 title: "iOS and web apps"
 description: "The iPhone app and the web client show the Master and each project's agents as chats: live state, replies as they stream, questions and approvals as cards, voice notes, photos, videos, audio…"
-lastUpdated: 2026-12-06
+lastUpdated: 2026-12-09
 lead: false
 ---
 
@@ -74,7 +74,7 @@ bubble says what the agent did with it:
   whenever the chat takes a prompt. Nothing is resent for you.
 - **Cancelled**: you took it back.
 
-Messages to OpenCode and Gemini agents, photos, and slash commands show only how they
+Messages to OpenCode agents, photos, and slash commands show only how they
 arrived. A mark the worker forgets in a restart goes away; it never turns into Read.
 
 **Queue** (Ctrl+Enter on a keyboard) holds up to 50 messages for after the turn;
@@ -107,10 +107,10 @@ A question shows as a card with its options, the recommended one marked; a quest
 several parts walks through them and ends on **Submit**. For your own answer, choose
 **Other / custom**: the message box replies to the card.
 
-A Claude Code agent's permission dialog shows as a card naming the call: the command or
-edit, the file, and why Claude asks, with **Allow once** and **Deny**. Allowed, the call
-runs once; denied, it is refused. Other providers' approvals, and a Claude subagent's,
-wait in the terminal. A card that can no longer be answered loses its buttons and says
+A Claude Code or omp agent's permission dialog shows as a card naming the call: the
+command or edit, the file, and why it asks, with **Allow once** and **Deny**. Allowed, the
+call runs once; denied, it is refused. Other providers' approvals, a Claude subagent's, and
+omp's while it has more than one open, wait in the terminal. A card that can no longer be answered loses its buttons and says
 why: the agent exited, the dialog closed or changed in the terminal, or Vendetta can no
 longer reach the session.
 
@@ -122,7 +122,9 @@ or the project you came from), its place ([places](/using/projects/#starting-an-
 the flame that makes the chat [ephemeral](/using/agents/#ephemeral-chats). The chips beside
 Send pick Agent or Manager, the provider, the model, and the effort. **To Master** sends
 the text to the Master's chat instead. Choosing chats and then **New Manager** opens the
-manager's sheet with them as its team.
+manager's sheet with them as its team. **New Agent in Team** in a manager's chat menu opens
+it in the manager's project: the agent, or a manager under it, starts in that team, muted,
+and shows beneath the manager from the start.
 
 The new chat opens at once with your message waiting. Until the agent takes input, a bar
 says where it is: starting, waiting for the agent, a prompt to answer in its terminal, or

@@ -50,7 +50,7 @@ bin vendetta-diff
 bin vendetta-apps
 bin vendetta-proton-pass
 bin vendetta-forges
-bin vendetta-harness-gemini
+bin vendetta-harness-agy
 bin vendetta-harness-opencode
 bin vendetta-harness-omp
 bin vendetta-hud optional

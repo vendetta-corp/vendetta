@@ -48,7 +48,7 @@ Then follow [Install](/start/install/).
 | Worker, scheduler, chooser, app endpoint | Yes | Yes |
 | tmux as the terminal | Yes | Yes, with tmux from Homebrew |
 | Worker and scheduler from login | Scheduler by `install.sh`; the worker with a unit you enable | Both by `install.sh`, through launchd |
-| Claude Code, Codex, Gemini CLI state | Yes | Yes |
+| Claude Code, Codex, Antigravity CLI state | Yes | Yes |
 | omp and OpenCode state | Yes | No. Their integrations read `/proc`, so those agents report no state. |
 | Desktop HUD | Hyprland | Drawn by the Vendetta app |
 | Kitty HUD | Hyprland | No |
@@ -64,13 +64,13 @@ Then follow [Install](/start/install/).
 | Codex | | Hooks, or its rollout files | From its transcript | No | Yes |
 | omp | 18.1.14 or newer for questions | Extension | From its transcript | Yes | Yes |
 | OpenCode | v2 SDK APIs for questions | Plugin | Terminal snapshot | Yes | Yes |
-| Gemini CLI | | Hooks | Terminal snapshot | No | Listed when you start it |
+| Antigravity CLI | | Hooks and its transcript | From its transcript | Yes, in tmux | Yes |
 
 Notes by platform and setup:
 
 - **macOS:** omp and OpenCode agents are found but report no state.
-- **Without tmux or Kitty:** Claude Code, omp, and OpenCode still take prompts, questions, and interrupts through their own integrations. Prompts to Codex and Gemini CLI are typed into a terminal, so they need a terminal.
-- **Approvals from the apps:** Claude Code's permission dialog shows as a card with Allow once and Deny. Other providers' approvals, and a Claude subagent's, are answered at the terminal.
+- **Without tmux or Kitty:** Claude Code, omp, and OpenCode still take prompts, questions, and interrupts through their own integrations. Prompts to Codex and Antigravity CLI are typed into a terminal, so they need a terminal.
+- **Approvals from the apps:** Claude Code's and omp's permission dialogs show as a card with Allow once and Deny; Antigravity CLI's permission prompt shows as a card with its own options, in tmux. Other providers' approvals, a Claude subagent's, and omp's while it has more than one open, are answered at the terminal.
 - **:term[Sandboxes]{id=sandbox}** run Claude Code and omp only, and have no Master.
 - **OpenCode with `opencode attach`:** the plugin runs in the server, so that pane shows as a process only.
 

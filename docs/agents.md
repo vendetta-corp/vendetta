@@ -9,8 +9,8 @@ apps, and the Master all use the same launcher, unless you ask for a
 - **`n`** in the chooser opens a form seeded with the selected project and folder, and
   the `[harnesses] default` provider: an omp or Claude profile, a model and effort
   (←/→ cycles the provider's suggestions, or type any), and the
-  [place](projects.md#starting-an-agent) it runs. Codex, omp, Claude Code, and OpenCode
-  can be launched; Gemini is listed when you start it yourself.
+  [place](projects.md#starting-an-agent) it runs. Codex, omp, Claude Code, OpenCode,
+  and Antigravity can be launched.
 - **`N`** creates an ordinary tmux session (a name and an existing folder) without an
   agent.
 - **Enter** on an agent selects and zooms its pane; scrollback and copy-mode work as
@@ -54,7 +54,6 @@ args = []
 # command = ["claude1"]         # the program this host runs; unset: claude on PATH
 # models = ["opus", "sonnet"]   # offered at creation; any other may be typed
 # env = { NAME = "value" }      # only for the launched process
-# team = { model = "sonnet", effort = "high" }   # a manager's agents (master.md#managers)
 ```
 
 To have a provider's host agents run without asking (YOLO), give it its flag. Tools are
@@ -78,7 +77,8 @@ env = { OPENCODE_PERMISSION = '"allow"' }
   `max`; OpenCode takes none.
 - `models` replaces the models offered at creation and in a chat's model switch. Unset,
   Claude offers its current models as its `/model` picker lists them for your account,
-  Codex what its `/model` lists, and omp and OpenCode none. Any model may be typed.
+  Codex what its `/model` lists, omp the models its last session started could run, and
+  OpenCode none. Any model may be typed.
 - `command` is the program this host runs for the harness, then any arguments that lead
   every launch. A name is found on `PATH`. Launches, schedules, project agents, team
   members, and the Master use it. A harness whose program is missing is not offered.

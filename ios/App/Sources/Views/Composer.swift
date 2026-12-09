@@ -1259,6 +1259,7 @@ struct ComposerModes: View {
 /// pasteboard is read only in the paste the person chose, so iOS asks no more
 /// than it does for any paste. `text` is the Markdown the field says.
 struct ComposerField: UIViewRepresentable {
+    @Environment(AppModel.self) private var model
     @Binding var text: String
     @Binding var focused: Bool
     var placeholder: String
@@ -1294,6 +1295,8 @@ struct ComposerField: UIViewRepresentable {
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         view.setContentHuggingPriority(fills ? .defaultLow : .defaultHigh, for: .vertical)
         view.pasted = { context.coordinator.parent.pasted($0) }
+        // Cmd+K with nothing selected opens the search, as on the web; a full-screen editor keeps it for links.
+        if !fills { view.search = { context.coordinator.parent.model.openSearch() } }
         view.chipNames = chips
         view.setMarkdown(text)
         view.markPhotoReferences()
@@ -1415,6 +1418,8 @@ struct ComposerField: UIViewRepresentable {
 /// reads and writes its styled text as Markdown.
 final class PastingTextView: UITextView {
     var pasted: ((PastedItems) -> Void)?
+    /// Opens the search, which Cmd+K does with nothing selected.
+    var search: (() -> Void)?
     /// A style switched at the caret, for what is typed there next: UIKit types with the
     /// style of the text before the caret, not `typingAttributes`, so this view inserts it.
     var switchedStyle: [NSAttributedString.Key: Any]?
@@ -1486,7 +1491,10 @@ final class PastingTextView: UITextView {
             UIKeyCommand(title: "Bold", action: #selector(formatBold), input: "b", modifierFlags: .command),
             UIKeyCommand(title: "Italic", action: #selector(formatItalic), input: "i", modifierFlags: .command),
             UIKeyCommand(title: "Code", action: #selector(formatCode), input: "e", modifierFlags: .command),
-            UIKeyCommand(title: "Link", action: #selector(formatLink), input: "k", modifierFlags: .command),
+            // Cmd+K links the selected text; with nothing selected it opens the search, as on the web.
+            search != nil && selectedRange.length == 0
+                ? UIKeyCommand(title: "Search", action: #selector(openSearch), input: "k", modifierFlags: .command)
+                : UIKeyCommand(title: "Link", action: #selector(formatLink), input: "k", modifierFlags: .command),
             UIKeyCommand(title: "Strikethrough", action: #selector(formatStrike), input: "x", modifierFlags: [.command, .shift]),
         ]
     }
@@ -1495,6 +1503,10 @@ final class PastingTextView: UITextView {
     @objc private func formatItalic() { apply(.italic) }
     @objc private func formatCode() { apply(.code) }
     @objc private func formatLink() { apply(.link) }
+    @objc private func openSearch() {
+        resignFirstResponder()
+        search?()
+    }
     @objc private func formatStrike() { apply(.strike) }
 
     func updatePlaceholder() {

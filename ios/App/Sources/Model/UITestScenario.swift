@@ -616,7 +616,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
          "efforts": ["low", "medium", "high", "xhigh", "max"], "launchable": true, "running": true],
         ["id": "opencode", "name": "OpenCode", "logo": logo("opencode", dark: true), "capabilities": ["launch", "native_images", "native_interaction"],
          "efforts": [], "launchable": true, "running": true],
-        ["id": "gemini", "name": "Gemini", "logo": logo("gemini", dark: false), "capabilities": [], "efforts": [], "launchable": false, "running": true],
+        ["id": "agy", "name": "Antigravity", "capabilities": [], "efforts": [], "launchable": false, "running": true],
     ]
     /// A harness's logo blobs, as the server names them by content.
     static func logo(_ id: String, dark: Bool) -> JSON {
@@ -1860,6 +1860,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             let ran = [args["model"].string, args["effort"].string].compactMap { $0 }
             let named = ran.isEmpty ? "New agent" : "New agent (\(ran.joined(separator: ", ")))"
             if !manager && !members.isEmpty { return refuse("Only a manager starts with a team") }
+            if let lead = args["in_team"].string, Self.teams[lead] == nil { return refuse("A chosen chat has no agent conversation") }
             // A received shared project's group, for a Collaborator of its share.
             let group = args["group"].string ?? groups[project] ?? Self.newGroups[project] ?? "g-\(project)"
             let shared = args["group"].string != nil
@@ -1877,6 +1878,11 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 Self.teams[id] = []
                 for member in members { Self.link(id, member) }
                 if case .object(let choices) = args["team"] { Self.teamChoices[id] = choices }
+            }
+            // In a manager's team from its first frame, muted, as the worker places it.
+            if let lead = args["in_team"].string {
+                Self.link(lead, id)
+                Self.muted.insert(id)
             }
             // As the server: the chat and its first message, then the answer, then the start.
             beginStart(id, manager: manager, args: args)
@@ -2117,8 +2123,6 @@ enum MockLogos {
             "iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAAABmJLR0QA/wD/AP+gvaeTAAABcElEQVR4nO3bsWnFMBRAUSmKPYYNqTKP67RJVvAqSZ110hgMrjXEb4RQCBnAv4mvMffUD15x4TVCMdxhGIa3GOPHPbP601p7zzl/hh0PewP6XwaAGQBmAJgBYAaAGQBmAJgBYAaAGQBmAJgBYAaAGQBmAJgBYAaAPQI7t9baSzihGONXCOH56gFuOefvcELjON6O3ukJghkAZgCYAWAGgBkAZgCYAWAGgBkAZgCYAWAGgBkAZgCYAWAGgB3+ItZ1Xb8sy+7vQcI0TX0p5doBUkq/O1/DCaWUtqMDeIJgBoAZAGYAmAFgBoAZAGYAmAFgBoAZAGYAmAFgBoAZAGYAmAFgBoAZAGYAmAFgBoAZAGYAmAFgBoAZAGYAmAFgBoAZAGYAmAFgBoAZAGYA2OGf9Gqt/bquWzihWmt/+QCllKd5no9ee1qeIJgBYAaAGQBmAJgBYAaAGQBmAJgBYAaAGQBmAJgBYAaAGQBmAJgBAusHx14sqpgoCLAAAAAASUVORK5CYII=",
         "opencode-dark":
             "iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAAABmJLR0QA/wD/AP+gvaeTAAABbUlEQVR4nO3bsWnEMBxG8X+M7Np4hGucXbxC2iRLeJGkvnXSewqV1xiZcE1aXxM9cbxfLfgMD9QYvcQDcs4fEfH1yFn9+Zym6TtOdGcH9L8MADMAzAAwA8AMADMAzAAwA8AMADMAzAAwA8AMADMAzAAwA8AMAEvA5tZ13Vs06DiOa0S8PnuA2ziOP9GgnPOt9qZXEMwAMAPADAAzAMwAMAPADAAzAMwAMAPADAAzAMwAMAPADAAzAKz6H7F934dlWU5fDxLu39b3/XMHKKXcN9+jQaWUrXYAryCYAWAGgBkAZgCYAWAGgBkAZgCYAWAGgBkAZgCYAWAGgBkAZgCYAWAGgBkAZgCYAWAGgBkAZgCYAWAGgBkAZgCYAWAGgBkAZgCYAWAGgBkAVv2RXkppmOd5iwallIbqm9UHU7qs61p7tlleQTADwAwAMwDMADADwAwAMwDMADADwAwAMwDMADADwAwAMwDMADADBOsXwQEiSI7hR/UAAAAASUVORK5CYII=",
-        "gemini":
-            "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",
     ]
 }
 #endif

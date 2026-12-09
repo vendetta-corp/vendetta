@@ -248,6 +248,9 @@ pub(crate) struct State {
     /// Each chat's place in a team, as the core's teams last read: whether
     /// it manages one, and its manager's chat. Never persisted.
     teams: HashMap<String, Placement>,
+    /// Each bound chat's managers' conversations as the worker lists its
+    /// agent: its place until `teams` has it. Never persisted.
+    listed_managers: HashMap<String, Vec<String>>,
     /// Each bound chat by its conversation's reference hash, as the router
     /// last reported them. Never persisted.
     chats: HashMap<String, String>,
@@ -381,6 +384,8 @@ pub(crate) struct BoundChat {
     pub stale_build: Option<vendetta_protocol::StaleBuild>,
     /// The worker marks its agent the Master.
     pub master: bool,
+    /// Its managers' conversations, oldest first, as the worker lists them.
+    pub managers: Vec<String>,
 }
 
 /// A chat's place in a team.
@@ -467,6 +472,7 @@ impl Hub {
                 shown_home: Vec::new(),
                 glance_cache: RefCell::default(),
                 teams: HashMap::new(),
+                listed_managers: HashMap::new(),
                 chats: HashMap::new(),
                 conversations: HashMap::new(),
                 starts: HashMap::new(),

@@ -18,7 +18,7 @@ group core always The worker, the agent harnesses, and the plugins everything us
 bin vendetta-harness-codex
 bin vendetta-harness-claude
 bin vendetta
-bin vendetta-harness-gemini
+bin vendetta-harness-agy
 bin vendetta-harness-opencode
 bin vendetta-harness-omp
 bin vendetta-desktop-alerts

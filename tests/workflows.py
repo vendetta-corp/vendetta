@@ -88,7 +88,8 @@ def main():
             env[variable] = str(directory)
         config = Path(env['XDG_CONFIG_HOME']) / 'vendetta/config.toml'
         config.parent.mkdir()
-        config.write_text("# the owner's\n[master]\n")
+        # Vendetta's own default workflow is off, so only the installed ones stack.
+        config.write_text("# the owner's\n[master]\n\n[workflows.default]\nenabled = false\n")
         data = Path(env['XDG_DATA_HOME']) / 'vendetta/workflows'
 
         repo = root / 'repo'
@@ -104,6 +105,19 @@ def main():
         git(repo, 'commit', '-q', '-m', 'first')
         first = git(repo, 'rev-parse', 'HEAD').strip()
         source = f'{repo}//workflows/careful'
+        # The index the Settings page reads: one workflow from the same repository.
+        plain = repo / 'workflows/plain'
+        plain.mkdir()
+        (plain / 'vendetta-workflow.toml').write_text(
+            'vendetta_workflow = 1\nname = "plain"\nversion = "0.1.0"\n\n[instructions]\nagent = "agent.md"\n')
+        (plain / 'agent.md').write_text('Say what you changed.\n')
+        git(repo, 'add', '.')
+        git(repo, 'commit', '-q', '-m', 'plain')
+        first = git(repo, 'rev-parse', 'HEAD').strip()
+        index = root / 'index.json'
+        index.write_text(json.dumps({'plugins': [], 'workflows': [
+            {'name': 'plain', 'description': 'Plain rules', 'source': f'{repo}//workflows/plain'}]}))
+        env['VENDETTA_PLUGIN_INDEX'] = str(index)
 
         def vendetta(*args, check=True, stdin=subprocess.DEVNULL):
             ran = subprocess.run([str(BINARY), '--config', str(config), *args], env=env,
@@ -147,12 +161,15 @@ def main():
             careful = table('careful')
             assert careful == {'source': source}, careful
             assert config.read_text().startswith("# the owner's\n[master]\n"), config.read_text()
+            assert '[workflows.default]\nenabled = false' in config.read_text(), config.read_text()
             record = json.loads((data / 'careful/install.json').read_text())
             assert record['commit'] == first, record
             assert (data / 'careful' / first[:12] / 'reviewer.md').read_text() == 'Approve or list fixes.\n'
 
             listed = json.loads(vendetta('workflow', 'list', '--json').stdout)
-            assert [(e['name'], e['enabled'], e['commit']) for e in listed] == [('careful', True, first)], listed
+            default = listed[0]
+            assert default['name'] == 'default' and default['builtin'] and not default['enabled'], default
+            assert [(e['name'], e['enabled'], e['commit']) for e in listed[1:]] == [('careful', True, first)], listed
 
             # Applied: params filled in, the role's text, the team's settings.
             effective = control.call('workflow_effective', {'project': 'shop', 'roles': ['manager']})
@@ -241,10 +258,87 @@ def main():
             member = control.call('workflow_effective', {'project': 'x', 'roles': ['member']})['text']
             assert 'then the risk' in member, member
 
+            # Settings → Workflows: the same, from the apps.
+            def page():
+                return control.call('ui_page', {'plugin': 'vendetta', 'page': 'workflows'})
+
+            def nodes():
+                try:
+                    return page()['nodes']
+                except AssertionError:
+                    return {}
+
+            def press(node, item=None, choice=None, fields=None):
+                params = {'plugin': 'vendetta', 'page': 'workflows', 'node': node}
+                if item is not None:
+                    params['item'] = item
+                if choice is not None:
+                    params['choice'] = choice
+                if fields is not None:
+                    params['context'] = {'fields': fields}
+                return control.call('ui_call', params, timeout=180)
+
+            shown = wait_for(lambda: 'index:plain' in nodes() and nodes(), 'the Workflows page and its index')
+            row = shown['installed:careful']
+            assert row['value'] is True and 'manager, member' in row['detail'], row
+            assert shown['installed:careful:manager:text:0']['text'].startswith('Merge after at most'), shown
+            assert shown['index:plain']['actions'][0]['label'] == 'Review', shown['index:plain']
+            # The owner's text for a part, many lines, from its edit.
+            press('installed:careful:member', item=0, choice=0, fields={'text': 'Line one.\nLine two.'})
+            assert table('careful')['add']['member'] == 'Line one.\nLine two.', table('careful')
+            member = control.call('workflow_effective', {'project': 'x', 'roles': ['member']})['text']
+            assert 'Line one.\nLine two.' in member, member
+            # Scope and order from its fields.
+            press('installed:careful', item=0, choice=0,
+                  fields={'projects': 'shop, web', 'skip': '', 'roles': 'manager', 'order': '2'})
+            careful = table('careful')
+            assert careful['projects'] == ['shop', 'web'] and careful['roles'] == ['manager'], careful
+            assert careful['order'] == 2, careful
+            # Off and on.
+            press('installed:careful')
+            assert table('careful')['enabled'] is False
+            press('installed:careful')
+            assert 'enabled' not in table('careful')
+            # Review from the index: the whole text shown, then installed at that commit, to a project.
+            press('index:plain', item=0)
+
+            def waiting():
+                return next((key for key, node in nodes().items()
+                             if key.startswith('job:') and node.get('status') == 'Waiting for you'), None)
+            job = wait_for(waiting, 'the review to confirm', timeout=120)
+            shown = nodes()
+            assert any(node.get('text') == 'Say what you changed.\n'
+                       for key, node in shown.items() if key.startswith(job + ':file:')), shown
+            press(job, item=0, choice=0, fields={'projects': 'shop'})
+            assert table('plain')['projects'] == ['shop'], table('plain')
+            assert 'Say what you changed.' in control.call(
+                'workflow_effective', {'project': 'shop', 'roles': ['agent']})['text']
+            # An update from the page: its changes, then the new commit.
+            (plain / 'agent.md').write_text('Say what you changed and why.\n')
+            git(repo, 'commit', '-q', '-am', 'plain two')
+            third = git(repo, 'rev-parse', 'HEAD').strip()
+            shown = wait_for(lambda: 'installed:plain' in nodes() and nodes(), 'plain installed on the page')
+            press('installed:plain', item=1)
+            job = wait_for(waiting, 'the update to confirm', timeout=120)
+            changes = ''.join(node.get('text', '') for key, node in nodes().items()
+                              if key.startswith(job + ':change:'))
+            assert '+Say what you changed and why.' in changes, changes
+            press(job, item=0, choice=0)
+            assert json.loads((data / 'plain/install.json').read_text())['commit'] == third
+            assert table('plain')['projects'] == ['shop'], 'an update keeps the scope'
+            # Not the owner: refused.
+            frame = owned_worker.call_without_terminal(
+                env, 'ui_call', {'plugin': 'vendetta', 'page': 'workflows', 'node': 'installed:plain'})
+            assert 'owner' in json.dumps(frame.get('error')), frame
+            # Remove, from the page.
+            press('installed:plain', item=2, choice=0)
+            assert table('plain') is None and not (data / 'plain').exists()
+            print('PASS the Workflows page: the owner\'s text, scope, on and off, review, install, update, remove')
+
             # Remove: files and table.
             vendetta('workflow', 'remove', 'careful', '--yes')
             assert table('careful') is None and not (data / 'careful').exists()
-            assert [e['name'] for e in control.call('workflows')['workflows']] == ['shop-rules']
+            assert [e['name'] for e in control.call('workflows')['workflows']] == ['default', 'shop-rules']
             vendetta('workflow', 'remove', 'shop-rules', '--yes')
             assert local.exists(), 'a live folder is the owner\'s: it stays'
 

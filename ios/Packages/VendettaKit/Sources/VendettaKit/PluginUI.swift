@@ -458,9 +458,9 @@ public struct UiAsk: Equatable, Sendable {
         public var destructive: Bool { style == "destructive" || style == "danger" }
     }
 
-    /// A one-line text field above the choices, or (`kind: "toggle"`) a switch;
-    /// what was typed, and each switch's `"true"` or `"false"`, goes back as
-    /// `context.fields {id: text}`.
+    /// A one-line text field above the choices, (`kind: "multiline"`) text
+    /// with its newlines, or (`kind: "toggle"`) a switch; what was typed, and
+    /// each switch's `"true"` or `"false"`, goes back as `context.fields {id: text}`.
     public struct Field: Equatable, Sendable, Identifiable {
         public var id: String
         public var label: String
@@ -469,11 +469,20 @@ public struct UiAsk: Equatable, Sendable {
         public var toggle: Bool = false
         /// A switch's starting position.
         public var value: Bool = false
+        /// Text over several lines rather than one.
+        public var multiline: Bool = false
+        /// The text a field starts with.
+        public var text: String = ""
+
+        /// The most this field takes.
+        public var max: Int { multiline ? UiAsk.multilineMax : UiAsk.fieldMax }
     }
 
-    /// The most fields an ask has, and the most a field takes, as messaging bounds them.
+    /// The most fields an ask has, and the most a field takes, or a multiline
+    /// one, as messaging bounds them (in Unicode scalars).
     public static let maxFields = 4
     public static let fieldMax = 2000
+    public static let multilineMax = 16384
 
     public var title: String
     public var text: String
@@ -481,9 +490,14 @@ public struct UiAsk: Equatable, Sendable {
     public var cancel: String
     public var choices: [Choice]
     public var fields: [Field]
+    /// A field of a kind this app does not know: the ask shows its words and
+    /// Cancel alone, so no choice sends what it could not show.
+    public var unknown = false
 
     /// What the dialog says beneath its title: the text, then the note.
-    public var message: String { [text, note ?? ""].filter { !$0.isEmpty }.joined(separator: "\n\n") }
+    public var message: String {
+        [text, note ?? "", unknown ? "Update the app to answer this." : ""].filter { !$0.isEmpty }.joined(separator: "\n\n")
+    }
 
     /// A node's or action's `ask`; nil without one. A choice whose `on` this
     /// app cannot follow is left out.
@@ -493,27 +507,41 @@ public struct UiAsk: Equatable, Sendable {
         text = json["text"].string ?? ""
         note = json["note"].string.flatMap { $0.isEmpty ? nil : $0 }
         cancel = json["cancel"].string.flatMap { $0.isEmpty ? nil : $0 } ?? "Cancel"
-        fields = (json["fields"].array ?? []).compactMap { field -> Field? in
+        let given = json["fields"].array ?? []
+        unknown = given.contains { field in
+            guard let kind = field["kind"].string else { return !field["kind"].isNull }
+            return kind != "toggle" && kind != "multiline"
+        }
+        fields = unknown ? [] : given.compactMap { field -> Field? in
             guard let id = field["id"].string, !id.isEmpty, id.count <= 32,
                 id.allSatisfy({ $0.isASCII && ($0.isLowercase || $0 == "_") }),
                 let label = field["label"].string, !label.isEmpty
             else { return nil }
+            let multiline = field["kind"] == "multiline"
+            let max = multiline ? Self.multilineMax : Self.fieldMax
             return Field(
                 id: id, label: label, placeholder: field["placeholder"].string.flatMap { $0.isEmpty ? nil : $0 },
-                toggle: field["kind"] == "toggle", value: field["value"] == true)
+                toggle: field["kind"] == "toggle", value: field["value"] == true, multiline: multiline,
+                text: Self.cut(field["value"].string ?? "", to: max))
         }.prefix(Self.maxFields).map { $0 }
-        choices = (json["choices"].array ?? []).enumerated().compactMap { index, choice in
+        choices = unknown ? [] : (json["choices"].array ?? []).enumerated().compactMap { index, choice in
             guard let label = choice["label"].string else { return nil }
             let on = UiOn(choice["on"])
             if on == nil, !choice["on"].isNull { return nil }
             return Choice(index: index, label: label, style: choice["style"].string, on: on)
         }
     }
+
+    /// `text` cut to `max` Unicode scalars, as messaging counts.
+    public static func cut(_ text: String, to max: Int) -> String {
+        text.unicodeScalars.count <= max ? text : String(String.UnicodeScalarView(text.unicodeScalars.prefix(max)))
+    }
 }
 
 extension UiAsk {
-    /// What a choice sends of the fields: each one's text, trimmed, cut to the
-    /// bound, one line; nil for an ask without fields.
+    /// What a choice sends of the fields: each one's text (else what it
+    /// started with), trimmed to one line, or a multiline one's as typed with
+    /// its newlines, cut to its bound; nil for an ask without fields.
     public func context(_ typed: [String: String], switches: [String: Bool] = [:]) -> [String: JSON]? {
         guard !fields.isEmpty else { return nil }
         var sent: [String: JSON] = [:]
@@ -522,9 +550,11 @@ extension UiAsk {
                 sent[field.id] = .string((switches[field.id] ?? field.value) ? "true" : "false")
                 continue
             }
-            let text = (typed[field.id] ?? "").components(separatedBy: .newlines).joined(separator: " ")
-                .trimmingCharacters(in: .whitespaces)
-            sent[field.id] = .string(String(text.prefix(Self.fieldMax)))
+            let given = typed[field.id] ?? field.text
+            let text = field.multiline
+                ? given.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+                : given.components(separatedBy: .newlines).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+            sent[field.id] = .string(Self.cut(text, to: field.max))
         }
         return ["fields": .object(sent)]
     }

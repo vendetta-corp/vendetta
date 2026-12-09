@@ -44,18 +44,7 @@ impl State {
             // the chat that was its is an ordinary chat.
             master: self.has_master && self.masters.contains(&topic.id),
             manager: self.teams.get(&topic.id).is_some_and(|place| place.manager),
-            managers: self
-                .teams
-                .get(&topic.id)
-                .map(|place| {
-                    place
-                        .managers
-                        .iter()
-                        .filter(|manager| self.persisted.topics.contains_key(*manager))
-                        .cloned()
-                        .collect()
-                })
-                .unwrap_or_default(),
+            managers: self.topic_managers(topic),
             read: topic.read.to_string(),
             created_ms: topic.created_ms,
             avatar: topic.avatar.clone(),
@@ -70,7 +59,8 @@ impl State {
                 self.subagents.get(&topic.id).cloned().unwrap_or_default()
             },
             pins: self.pins(topic),
-            muted: self.muted.contains(&topic.id),
+            // A new agent joining a team is muted from its start.
+            muted: self.muted.contains(&topic.id) || self.joining(topic).is_some(),
             kept: self.kept.contains(&topic.id),
             ephemeral: self.ephemeral.contains(&topic.id),
             reload_pending: self.reloading.contains(&topic.id),
@@ -122,6 +112,66 @@ impl State {
             fleet_key: self
                 .fleet_key(&topic.id)
                 .or_else(|| topic.fleet_key.clone()),
+        }
+    }
+
+    /// A chat's managers' chats, oldest first: the core's teams, else, for a
+    /// chat they do not place yet, its agent's listing, else, for a new
+    /// agent's chat not bound yet, the manager whose team it joins. A new
+    /// member shows under its manager from its first `topic` event.
+    fn topic_managers(&self, topic: &TopicMeta) -> Vec<String> {
+        let shown = |manager: &String| self.persisted.topics.contains_key(manager);
+        if let Some(place) = self.teams.get(&topic.id)
+            && !place.managers.is_empty()
+        {
+            return place
+                .managers
+                .iter()
+                .filter(|m| shown(m))
+                .cloned()
+                .collect();
+        }
+        let keys: Vec<&str> = match self.listed_managers.get(&topic.id) {
+            Some(listed) => listed.iter().map(String::as_str).collect(),
+            None => self.joining(topic).into_iter().collect(),
+        };
+        let mut managers: Vec<String> = Vec::new();
+        for key in keys {
+            let hash = vendetta_protocol::reference::conversation_hash(key);
+            if let Some(manager) = self.chats.get(&hash)
+                && *manager != topic.id
+                && shown(manager)
+                && !managers.contains(manager)
+            {
+                managers.push(manager.clone());
+            }
+        }
+        managers
+    }
+
+    /// The conversation of the manager whose team a new agent's chat joins,
+    /// while the router has not bound it.
+    fn joining<'a>(&self, topic: &'a TopicMeta) -> Option<&'a str> {
+        if self.conversation_keys.contains_key(&topic.id) {
+            return None;
+        }
+        topic
+            .launch
+            .as_ref()
+            .and_then(|launch| launch.managed_by.as_deref())
+            .or_else(|| topic.start.as_ref()?.choices["managed_by"].as_str())
+            .filter(|key| !key.is_empty())
+    }
+
+    /// A chat the router opens for `agent`: its listed managers and muted
+    /// flag until the router reports it bound.
+    pub(crate) fn listed_for(&mut self, topic: &str, agent: &crate::router::Agent) {
+        if !agent.managers.is_empty() {
+            self.listed_managers
+                .insert(topic.to_owned(), agent.managers.clone());
+        }
+        if agent.muted {
+            self.muted.insert(topic.to_owned());
         }
     }
 
@@ -392,6 +442,7 @@ impl State {
         let mut conversation_keys = HashMap::new();
         let mut masters = HashSet::new();
         let mut locals = HashSet::new();
+        let mut listed_managers = HashMap::new();
         let groups_before = self.wire_groups();
         for chat in chats {
             let hash = vendetta_protocol::reference::conversation_hash(&chat.conversation_key);
@@ -421,6 +472,9 @@ impl State {
             }
             if chat.master {
                 masters.insert(chat.topic.clone());
+            }
+            if !chat.managers.is_empty() {
+                listed_managers.insert(chat.topic.clone(), chat.managers);
             }
             if chat.local {
                 locals.insert(chat.topic.clone());
@@ -477,6 +531,14 @@ impl State {
             .collect();
         self.masters = masters;
         self.locals = locals;
+        changed.extend(
+            self.listed_managers
+                .keys()
+                .chain(listed_managers.keys())
+                .filter(|topic| self.listed_managers.get(*topic) != listed_managers.get(*topic))
+                .cloned(),
+        );
+        self.listed_managers = listed_managers;
         changed.extend(
             self.deletes
                 .keys()

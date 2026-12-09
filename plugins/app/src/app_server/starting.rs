@@ -119,6 +119,7 @@ pub(super) fn create(shared: &Arc<Shared>, device: &str, args: &Value) -> Result
     let launch = LaunchRecord {
         provider,
         project: project.clone(),
+        managed_by: managed_by(&arguments),
         ..LaunchRecord::default()
     };
     let topic = {
@@ -142,6 +143,14 @@ pub(super) fn create(shared: &Arc<Shared>, device: &str, args: &Value) -> Result
         manager.then_some(args["task"].clone()),
     );
     Ok(json!(wire::CreatedAgent { topic }))
+}
+
+/// The conversation of the manager whose team a new agent joins.
+fn managed_by(arguments: &Value) -> Option<String> {
+    arguments["managed_by"]
+        .as_str()
+        .filter(|key| !key.is_empty())
+        .map(str::to_owned)
 }
 
 /// The project the new chat opens in, as the router keys its group, and its
@@ -362,6 +371,7 @@ fn run_start(
             .filter(|project| !project.is_empty())
             .unwrap_or(vendetta_protocol::CHATS)
             .to_owned(),
+        managed_by: managed_by(&record.choices),
         ..LaunchRecord::default()
     });
     transcribe(shared, topic)?;

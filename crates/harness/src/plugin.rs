@@ -74,6 +74,11 @@ pub struct Capabilities {
     /// Its extension or Mod puts the owner's workflows in each root
     /// session's system prompt.
     pub system_instructions: bool,
+    pub launch_instructions: bool,
+    /// Its permission prompts show only on its screen.
+    pub screen_prompts: bool,
+    /// Until its first status record, its process reads idle.
+    pub idle_until_recorded: bool,
 }
 
 /// The arguments and environment that start an agent without approval prompts.
@@ -115,6 +120,9 @@ impl Capabilities {
             talks: has(Capability::Talks),
             master: has(Capability::Master),
             system_instructions: has(Capability::SystemInstructions),
+            launch_instructions: has(Capability::LaunchInstructions),
+            screen_prompts: has(Capability::ScreenPrompts),
+            idle_until_recorded: has(Capability::IdleUntilRecorded),
         }
     }
 }
@@ -206,6 +214,10 @@ pub trait Plugin: Send + Sync {
 
     /// The arguments that give a new conversation display name `name`, for a
     /// harness that declares `names_at_launch`.
+    fn instructions_arguments(&self, _text: &str) -> Vec<String> {
+        Vec::new()
+    }
+
     fn name_arguments(&self, _name: &str) -> Vec<String> {
         Vec::new()
     }
@@ -236,6 +248,14 @@ pub trait Plugin: Send + Sync {
     /// What holds the terminal instead of the prompt, read off `screen`
     /// (plain text); `None` when the prompt shows or it cannot tell.
     fn blocker(&self, _screen: &str) -> Option<crate::native::Blocker> {
+        None
+    }
+
+    /// Why `screen` (plain text) shows the agent waiting at its prompt with
+    /// nothing running, for a harness that declares `screen_prompts`: the
+    /// worker reads a quiet running agent's screen, and this makes it idle.
+    /// `None` when it shows anything else or it cannot tell.
+    fn screen_idle(&self, _screen: &str) -> Option<String> {
         None
     }
 
@@ -272,6 +292,19 @@ pub trait Plugin: Send + Sync {
 
     /// What hook `event`, with its input `value`, says; nothing to ignore it.
     fn hook_status(&self, _event: &str, _value: &Value) -> Option<HookStatus> {
+        None
+    }
+
+    /// The transcript an open file of its agent stands for, where its live
+    /// transcript is not what it holds open (`open_transcript_prefix` names
+    /// that file): none for an open file that stands for none.
+    fn open_transcript(&self, open: &Path) -> Option<PathBuf> {
+        Some(open.to_owned())
+    }
+
+    /// The conversation a transcript is, by its path, for a harness whose
+    /// transcripts do not name theirs.
+    fn transcript_session(&self, _transcript: &Path) -> Option<String> {
         None
     }
 
@@ -404,6 +437,12 @@ pub trait Plugin: Send + Sync {
 
     /// The text the owner typed, from a user-input record.
     fn user_text(&self, _value: &Value) -> Option<String> {
+        None
+    }
+
+    /// The owner's prompt a record holds, for a harness that wraps it in
+    /// text of its own; others are read from `reminder_content`.
+    fn history_text(&self, _value: &Value) -> Option<String> {
         None
     }
 
@@ -568,15 +607,15 @@ mod tests {
 
     impl Plugin for Observed {
         fn id(&self) -> &'static str {
-            "gemini"
+            "agy"
         }
         fn declaration(&self) -> Declaration {
             Declaration {
-                id: vendetta_protocol::ProviderId::new("gemini").unwrap(),
-                name: "Gemini".into(),
+                id: vendetta_protocol::ProviderId::new("agy").unwrap(),
+                name: "Antigravity".into(),
                 icon: vendetta_protocol::HarnessIcon {
-                    glyph: "G".into(),
-                    fallback: "Gemini".into(),
+                    glyph: "A".into(),
+                    fallback: "Antigravity".into(),
                     color: "#000000".into(),
                     large_glyph: false,
                     logo: None,
@@ -594,7 +633,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "gemini must declare how its agents are told apart")]
+    #[should_panic(expected = "agy must declare how its agents are told apart")]
     fn conformance_refuses_a_harness_that_names_no_agent() {
         conformance::run(&Observed, &conformance::Fixtures::default());
     }

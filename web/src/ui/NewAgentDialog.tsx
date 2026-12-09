@@ -258,7 +258,7 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
             onChange={setTeamPick}
             onModelEnter={toProject}
             names={{ model: "Team model", effort: "Team effort" }}
-            defaults={teamDefaults(choices)}
+            defaults={teamDefaults(choices, options, target?.name)}
           />
         )}
         {managing && (

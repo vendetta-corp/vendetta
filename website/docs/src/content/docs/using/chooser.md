@@ -64,7 +64,7 @@ Beside the status:
 | `nf-fa-share_alt` | ⇉ | Yours, shared with people; the preview names them |
 
 Tabs and panes also show a provider badge: Codex a purple OpenAI, omp a teal pi, Claude
-Code a peach sun, OpenCode a white code, Gemini a blue star. Titles come from the
+Code a peach sun, OpenCode a white code, Antigravity a blue rocket. Titles come from the
 terminal title, so they stay live and searchable. `?` shows the legend.
 
 ### Managers
@@ -217,8 +217,8 @@ row per member. `[tui.preview] show = "chat"` shows the chat first.
 
 ## Activity history
 
-History lists every live agent, running first, then exited conversations, newest first;
-**g** focuses it. The order stays fixed while the chooser is open. A Claude whose Mod
+History lists every live agent, running first, then exited conversations, newest first,
+and the muted agents below a **Muted** line, in the same order; **g** focuses it. The order stays fixed while the chooser is open. A Claude whose Mod
 stopped reporting reads unknown, with how long ("status stale for 3h").
 
 - **Enter on an exited conversation** restores it in a fresh pane of its project's Agents
@@ -243,7 +243,7 @@ in. It still finds agents in any other terminal and lists them under their proje
 - **Enter** raises the agent's terminal window on Hyprland; the preview shows its details.
 - Messaging, `vendetta agent`, questions, images, prompts to and interrupting Claude Code,
   omp, and OpenCode, Claude's slash commands, and stopping work as in tmux.
-- Prompts to Codex and Gemini, other providers' slash commands, and interrupting them type
+- Prompts to Codex and Antigravity, other providers' slash commands, and interrupting them type
   into the terminal, so they need tmux or Kitty.
 - An agent inside a tmux server other than Vendetta's stays unlisted.
 

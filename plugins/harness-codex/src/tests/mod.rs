@@ -122,3 +122,16 @@ fn a_rewrite_runs_exec_ephemeral_without_the_users_config() {
     assert_eq!(command.argv.last().map(String::as_str), Some("-"));
     assert_eq!(command.stdin.as_deref(), Some("Rewrite this"));
 }
+
+#[test]
+fn workflows_go_in_as_developer_instructions_one_toml_string() {
+    use vendetta_harness::Plugin;
+    let text = "Review first.\n\"Quoted\" and a \\ backslash.";
+    let arguments = Codex.instructions_arguments(text);
+    assert_eq!(arguments[0], "-c");
+    let (key, value) = arguments[1].split_once('=').unwrap();
+    assert_eq!(key, "developer_instructions");
+    // A TOML basic string is JSON's: it reads back whole.
+    assert_eq!(serde_json::from_str::<String>(value).unwrap(), text);
+    assert!(!value.contains('\n'), "one argument line: {value}");
+}

@@ -1,7 +1,7 @@
 Install Vendetta on this computer and set it up for me. Vendetta lets me watch and answer my coding agents from my phone. Docs: https://docs.vendetta.sh
 
 Before installing:
-- Check this is Linux on x86_64 or arm64, or macOS on Apple silicon, and that Claude Code, Codex, omp, OpenCode, or Gemini CLI is installed. Tell me if not.
+- Check this is Linux on x86_64 or arm64, or macOS on Apple silicon, and that Claude Code, Codex, omp, OpenCode, or Antigravity CLI is installed. Tell me if not.
 - Show me the plugins (https://docs.vendetta.sh/running/plugins/) and ask which I want. The usual ones are app, telegram, tui, overview, speech, and dictation, plus tmux and kitty when I use them.
 
 Install:

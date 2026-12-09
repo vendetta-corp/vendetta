@@ -1,7 +1,7 @@
 ---
 title: "Sandboxes"
 description: "A project can run its agents in a sandbox: one container per project, on a private clone of the project, never your checkout."
-lastUpdated: 2026-12-08
+lastUpdated: 2026-12-09
 lead: false
 ---
 
@@ -315,7 +315,7 @@ Git LFS included.
 
 ## Skills and MCP servers
 
-Each start writes the `vendetta`, `vendetta-pages`, and `vendetta-alerts` skills at the
+Each start writes the `vendetta`, `vendetta-teams`, `vendetta-pages`, and `vendetta-alerts` skills at the
 sandbox's Vendetta version into its `~/.claude/skills`, so a recreate onto a new image brings
 them up to date. A skill of one of those names that an agent wrote itself stays.
 
@@ -418,8 +418,7 @@ Claude proxy socket: never another's, a worker's socket, or your files.
   finished turns, questions, and errors reach it. A manager inside a sandbox leads only
   members in that sandbox.
 - No Master, no session profiles, and only providers the image has (Claude and omp). A new
-  agent with none named takes your default harness when it is one of those, else the first
-  the sandbox has.
+  agent with none named takes your default harness when it is one of those, else Claude.
 - A [project file](/running/project-file/#sandbox-projects) in the clone runs its agents and
   teams in the sandbox, trusted from the host.
 - No terminal placement: sandbox agents always run in the sandbox's tmux.

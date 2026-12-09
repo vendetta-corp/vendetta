@@ -431,7 +431,8 @@ pub(super) fn chat_conversations(
         .collect()
 }
 
-/// A new agent, or a new manager with the chats it is to manage.
+/// A new agent, or a new manager with the chats it is to manage; `in_team`,
+/// a manager's chat, puts either in that manager's team from its start.
 pub(super) fn create_args(shared: &Shared, args: &Value) -> Result<Value> {
     let mut arguments = match args {
         Value::Null => json!({}),
@@ -443,6 +444,14 @@ pub(super) fn create_args(shared: &Shared, args: &Value) -> Result<Value> {
         .and_then(|args| args.remove("members"))
     {
         arguments["members"] = json!(chat_conversations(shared, &members, "chats")?);
+    }
+    if let Some(team) = arguments
+        .as_object_mut()
+        .and_then(|args| args.remove("in_team"))
+        .filter(|team| !team.is_null())
+    {
+        let manager = chat_conversations(shared, &json!([team]), "manager")?;
+        arguments["managed_by"] = json!(manager[0]);
     }
     // A project group: a received shared project starts the agent at its
     // sharer's, which checks the share's role.

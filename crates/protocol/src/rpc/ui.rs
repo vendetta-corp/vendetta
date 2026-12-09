@@ -1141,7 +1141,9 @@ pub struct HostTake {
 request!(HostTake = "host_take" => HostCall);
 
 /// A call a sandbox holds for its host: a plugin command (`plugin`,
-/// `action`) or an agent's secret call (`secret`).
+/// `action`), an agent's secret call (`secret`), or its worker's ask for
+/// the workflows that apply (`workflows`: `instructions` with `args.key`,
+/// or `team`).
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct HostCall {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1151,6 +1153,8 @@ pub struct HostCall {
     /// The `secret_*` method.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub secret: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflows: Option<String>,
     /// The command's or the method's arguments, as the caller gave them.
     #[serde(default)]
     pub args: Value,

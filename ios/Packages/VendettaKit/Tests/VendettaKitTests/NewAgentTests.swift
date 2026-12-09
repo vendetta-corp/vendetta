@@ -90,7 +90,7 @@ final class NewAgentTests: XCTestCase {
             ["id": "claude", "name": "Claude", "capabilities": ["launch", "transcripts", "sandboxes"], "efforts": [], "launchable": true, "running": true],
             ["id": "codex", "name": "Codex", "capabilities": ["launch", "transcripts"], "efforts": [], "launchable": true, "running": true],
             ["id": "opencode", "name": "OpenCode", "capabilities": ["launch"], "efforts": [], "launchable": true, "running": true],
-            ["id": "gemini", "name": "Gemini", "capabilities": ["transcripts", "sandboxes"], "efforts": [], "launchable": false, "running": true],
+            ["id": "agy", "name": "Antigravity", "capabilities": ["transcripts", "sandboxes"], "efforts": [], "launchable": false, "running": true],
         ])
         KnownHarnesses.current = list
         defer { KnownHarnesses.current = [] }
@@ -104,7 +104,26 @@ final class NewAgentTests: XCTestCase {
         XCTAssertEqual(list.inSandboxes.map(\.id), ["claude"])
         XCTAssertEqual(ScheduleTarget.new.providers, ["claude", "codex", "opencode"])
         XCTAssertEqual(ScheduleTarget.reuse.providers, ["claude", "codex"])
-        XCTAssertEqual(ScheduleTarget.session.providers, ["claude", "codex", "opencode", "gemini"])
+        XCTAssertEqual(ScheduleTarget.session.providers, ["claude", "codex", "opencode", "agy"])
+    }
+
+    /// A sandbox launch takes the chosen harness, else the default, else Claude,
+    /// whatever order the list has, else the first sandboxes run.
+    func testASandboxLaunchFallsBackToClaudeWhateverTheOrder() {
+        let list = harnesses([
+            ["id": "codex", "name": "Codex", "capabilities": ["launch"], "efforts": [], "launchable": true, "running": true],
+            ["id": "omp", "name": "OMP", "capabilities": ["launch", "sandboxes"], "efforts": [], "launchable": true, "running": true],
+            ["id": "claude", "name": "Claude", "capabilities": ["launch", "sandboxes"], "efforts": [], "launchable": true, "running": true],
+        ])
+        XCTAssertEqual(list.sandboxProvider("omp", default: "claude"), "omp")
+        XCTAssertEqual(list.sandboxProvider("codex", default: "omp"), "omp")
+        XCTAssertEqual(list.sandboxProvider("codex", default: "codex"), "claude")
+        XCTAssertEqual(list.sandboxProvider("", default: nil), "claude")
+        let ompOnly = harnesses([
+            ["id": "omp", "name": "OMP", "capabilities": ["launch", "sandboxes"], "efforts": [], "launchable": true, "running": true],
+        ])
+        XCTAssertEqual(ompOnly.sandboxProvider("codex", default: "codex"), "omp")
+        XCTAssertNil(harnesses([]).sandboxProvider("claude", default: "claude"))
     }
 
     /// Changing provider keeps only the choices the new one takes.
@@ -437,6 +456,19 @@ final class NewAgentTests: XCTestCase {
         XCTAssertEqual(offered, [.chats, own, ProjectSession(name: "qa-hello", cwd: "", group: "g7", sharedBy: "Test")])
         // An own project and a shared one of the same name are each their own row.
         XCTAssertEqual(offered.map(\.id), [Kit.constants.chats, "qa-hello", "g7"])
+    }
+
+    func testAManagersTeamDefaultsAreItsProjectsWorkflows() throws {
+        let json = try JSON.parse(#"""
+            {"default_provider": "claude", "ephemeral_after_ms": 0,
+             "providers": [{"provider": "claude", "models": [], "team": {"model": "sonnet"}}],
+             "project_teams": {"shop": {"claude": {"effort": "high"}}}}
+            """#)
+        let options = try XCTUnwrap(LaunchOptions(json))
+        let claude = try XCTUnwrap(options.choices(for: "claude"))
+        XCTAssertEqual(options.team(claude, in: "shop"), WireLaunchChoice(model: nil, effort: "high"))
+        XCTAssertEqual(options.team(claude, in: "web"), WireLaunchChoice(model: "sonnet", effort: nil))
+        XCTAssertEqual(options.team(claude, in: nil), WireLaunchChoice(model: "sonnet", effort: nil))
     }
 
     func testARunningAgentsModelChangesWhereItsProviderTakesIt() {

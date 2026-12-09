@@ -352,8 +352,9 @@ def teams(agents, client, seen, env, root, hooks, entry, chat):
 
 
 def team_actions(agents, client, seen, entry, chat, lead):
-    conversation = next(item['conversation_key'] for item in agents('history')['value']['entries']
-                        if f'app-delete-{lead}' in item['conversation_key'])
+    conversation = wait_for(lambda: next((item['conversation_key'] for item in agents('history')['value']['entries']
+                                          if f'app-delete-{lead}' in item['conversation_key']), None),
+                            'the lead fixture was not in history')
     manager = wait_for(lambda: (entry(conversation) or {}).get('topic'), 'the lead fixture got no app chat')
 
     def placed(since, topic, **fields):
@@ -744,13 +745,13 @@ def harnesses(client, first, env):
     finally:
         worker.close()
     assert list(by_id) == ids, (list(by_id), ids)
-    assert {'claude', 'codex', 'opencode', 'gemini'} <= set(by_id), list(by_id)
+    assert {'claude', 'codex', 'opencode', 'agy'} <= set(by_id), list(by_id)
     claude = by_id['claude']
     assert claude['name'] == 'Claude' and claude['launchable'] and claude['running'], claude
     assert claude['efforts'][-1] == 'max' and by_id['opencode']['efforts'] == [], listed
     assert 'changes_model_live' in claude['capabilities'], claude
     assert 'changes_model_live' not in by_id['codex']['capabilities'], by_id['codex']
-    assert not by_id['gemini']['launchable'], by_id['gemini']
+    assert by_id['agy']['launchable'] and 'screen_prompts' in by_id['agy']['capabilities'], by_id['agy']
     logo = by_id['codex']['logo']
     for blob, mime, lead in ((logo['png'], 'image/png', b'\x89PNG'), (logo['svg_dark'], 'image/svg+xml', b'<svg')):
         client.send({'type': 'fetch', 'blob': blob, 'request': blob})

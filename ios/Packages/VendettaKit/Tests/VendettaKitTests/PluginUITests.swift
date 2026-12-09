@@ -88,10 +88,10 @@ final class PluginUITests: XCTestCase {
                        "lane:a": {"kind": "lane", "count": "visible", "children": ["agent:1", "agent:2"]},
                        "agent:1": {"kind": "agent", "facets": {"project": ["web"]}, "search": ["Checkout form"],
                          "agent": {"id": "1", "title": "Checkout", "provider": "codex", "project": "web", "state": "running",
-                           "detail": "", "updated_ms": 0, "conversation_key": "c1", "kept": false, "ephemeral": false}},
+                           "detail": "", "updated_ms": 0, "conversation_key": "c1", "kept": false, "muted": false, "ephemeral": false}},
                        "agent:2": {"kind": "agent", "facets": {"project": ["api"]}, "search": ["Orders"],
                          "agent": {"id": "2", "title": "Orders", "provider": "codex", "project": "api", "state": "idle",
-                           "detail": "", "updated_ms": 0, "conversation_key": "c2", "kept": false, "ephemeral": false}},
+                           "detail": "", "updated_ms": 0, "conversation_key": "c2", "kept": false, "muted": false, "ephemeral": false}},
                        "later": {"kind": "chart", "required": true}
                      }}
                     """)))
@@ -117,7 +117,7 @@ final class PluginUITests: XCTestCase {
             {"type": "ui_patch", "rev": 4, "title": "Agents", "set": {
               "agent:2": null,
               "agent:1": {"kind": "agent", "agent": {"id": "1", "title": "Checkout v2", "provider": "codex", "project": "web",
-                "state": "idle", "detail": "", "updated_ms": 0, "conversation_key": "c1", "kept": false, "ephemeral": false}}
+                "state": "idle", "detail": "", "updated_ms": 0, "conversation_key": "c1", "kept": false, "muted": false, "ephemeral": false}}
             }}
             """)
         let next = page.applying(patch)
@@ -257,6 +257,35 @@ final class PluginUITests: XCTestCase {
         XCTAssertEqual(long.context(["a": String(repeating: "x", count: 3000)])?["fields"]?["a"].string?.count, UiAsk.fieldMax)
         let many = try XCTUnwrap(UiAsk(["fields": .array(["a", "b", "c", "d", "e", "f"].map { ["id": .string($0), "label": "F"] }), "choices": []]))
         XCTAssertEqual(many.fields.map(\.id), ["a", "b", "c", "d"], "at most four fields, as messaging takes")
+    }
+
+    func testAnAsksMultilineFieldStartsWithItsValueAndKeepsItsLines() throws {
+        let ask = try XCTUnwrap(UiAsk([
+            "text": "What to skip",
+            "fields": [
+                ["id": "name", "label": "Name", "value": "nightly"],
+                ["id": "skip", "label": "Skipped", "kind": "multiline", "value": "node_modules\ntarget"],
+            ],
+            "choices": [["label": "Save", "on": ["action": "skip"]]],
+        ]))
+        XCTAssertEqual(ask.fields.map(\.multiline), [false, true])
+        XCTAssertEqual(ask.fields.map(\.text), ["nightly", "node_modules\ntarget"])
+        XCTAssertEqual(ask.context([:]), ["fields": ["name": "nightly", "skip": "node_modules\ntarget"]], "untouched, a field sends what it started with")
+        XCTAssertEqual(ask.context(["skip": "a\r\nb\n\n"]), ["fields": ["name": "nightly", "skip": "a\nb\n\n"]])
+        let long = String(repeating: "é\n", count: UiAsk.multilineMax)
+        XCTAssertEqual(ask.context(["skip": long])?["fields"]?["skip"].string?.unicodeScalars.count, UiAsk.multilineMax)
+    }
+
+    func testAnAskWithAFieldOfAnUnknownKindOffersOnlyCancel() throws {
+        let ask = try XCTUnwrap(UiAsk([
+            "text": "Pick a day",
+            "fields": [["id": "name", "label": "Name"], ["id": "day", "label": "Day", "kind": "date"]],
+            "choices": [["label": "Save", "on": ["action": "save"]]],
+        ]))
+        XCTAssertTrue(ask.unknown)
+        XCTAssertTrue(ask.choices.isEmpty)
+        XCTAssertTrue(ask.fields.isEmpty)
+        XCTAssertTrue(ask.message.hasSuffix("Update the app to answer this."))
     }
 
     func testAnAsksToggleFieldGoesBackAsTrueOrFalse() throws {

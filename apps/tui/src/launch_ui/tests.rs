@@ -347,7 +347,7 @@ fn press_team(dialog: &mut TeamDialog, code: KeyCode) -> bool {
 
 #[test]
 fn a_managers_team_dialog_shows_and_saves_each_providers_choice() {
-    let mut dialog = TeamDialog::new("k-1".into(), "Lead".into());
+    let mut dialog = TeamDialog::new("k-1".into(), "Lead".into(), "shop".into());
     // The configured default provider first.
     assert_eq!(dialog.provider(), crate::launch_options::default_provider());
     assert_eq!(dialog.provider(), "claude");

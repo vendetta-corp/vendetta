@@ -1,7 +1,7 @@
 ---
 title: "Webhooks"
 description: "A webhook runs one of your schedules when a service calls its URL: a deploy that finished, a pull request, a form."
-lastUpdated: 2026-12-06
+lastUpdated: 2026-12-09
 lead: false
 ---
 
@@ -31,7 +31,9 @@ vendetta schedule add --id deploy-review --on-demand --reuse --provider claude \
 ```
 
 `--reuse` sends every run to the same agent; `--new` starts one each time. A hook can run
-a cron schedule too, as **Run now** does.
+a cron schedule too, as **Run now** does, or a [workflow's](/using/workflows/#agents-and-schedules)
+schedule as `workflow:NAME/ID`, in each trusted project that has it, or
+`workflow:NAME/ID@PROJECT`.
 
 ### Give it a hook
 

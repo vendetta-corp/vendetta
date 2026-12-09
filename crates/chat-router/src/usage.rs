@@ -205,10 +205,10 @@ mod tests {
             usage_text(&info, "Claude", NOW),
             "Model: not recorded\nContext: not recorded\nThis session: not recorded"
         );
-        let unsupported = json!({"provider": "gemini", "supported": false});
+        let unsupported = json!({"provider": "agy", "supported": false});
         assert_eq!(
-            usage_text(&unsupported, "Gemini", NOW),
-            "Vendetta can't read usage for Gemini agents yet."
+            usage_text(&unsupported, "Antigravity", NOW),
+            "Vendetta can't read usage for Antigravity agents yet."
         );
     }
 }
