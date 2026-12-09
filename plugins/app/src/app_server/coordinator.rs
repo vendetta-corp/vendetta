@@ -158,6 +158,12 @@ pub(super) fn watch_coordinator(shared: Arc<Shared>) -> Result<()> {
                     // Its chats' `fleet_key`s name this worker by its id; a
                     // status not read keeps the one known.
                     if let Some(status) = status {
+                        // Its own chats name it once the coordinator has said
+                        // its name, as the coordinator's app names them.
+                        let named = status.worker_id.clone().zip(status.worker_name.clone());
+                        state.set_self_worker(
+                            named.map(|(id, name)| wire::TopicWorker { id, name }),
+                        );
                         state.set_worker_id(status.worker_id);
                     }
                     if let Some(fleet) = fleet {

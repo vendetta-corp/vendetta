@@ -614,6 +614,9 @@ struct ListTopic {
     /// It holds unread messages the badge counts: listed even exited.
     #[serde(default)]
     unread: bool,
+    /// Where it runs (`placeFull`), which the filter matches too.
+    #[serde(default)]
+    place: String,
 }
 
 #[derive(serde::Deserialize)]
@@ -686,6 +689,7 @@ fn list_topics(topics: &[ListTopic]) -> Vec<crate::tree::TreeTopic<'_>> {
             declared: t.declared,
             start: t.start,
             unread: t.unread,
+            place: &t.place,
         })
         .collect()
 }
@@ -777,6 +781,7 @@ pub fn tree_matching(rows: Vec<u32>, titles: Vec<String>, query: &str) -> Vec<u3
             declared: false,
             start: false,
             unread: false,
+            place: "",
         })
         .collect();
     crate::tree::matching(&rows_read(&rows), &topics, query)
@@ -806,6 +811,7 @@ pub fn tree_live_and_ended(rows: Vec<u32>, alive: Vec<u8>) -> String {
             declared: false,
             start: false,
             unread: false,
+            place: "",
         })
         .collect();
     let (live, ended) = crate::tree::live_and_ended(&rows_read(&rows), &topics, &[]);
@@ -835,6 +841,7 @@ pub fn tree_simple(
             declared: false,
             start: false,
             unread: false,
+            place: "",
         })
         .collect();
     let chats = crate::tree::simple_chats(&rows_read(&rows), &topics);
@@ -914,6 +921,7 @@ pub fn tree_arrange(json: &str) -> String {
             declared: false,
             start: false,
             unread: false,
+            place: "",
         })
         .collect();
     let tree = crate::tree::KitTree {
@@ -986,11 +994,13 @@ pub fn photo_edit_arrow_head(
 /// The jump dialog's order, as `switcher::rank` gives it: `projects[i]` is
 /// entry i's project, empty for none; `flags[i]` bit 0 marks it exited, bit 1
 /// a project, bit 2 the one shown now, bit 3 muted; `visited[i]` when this device last
-/// showed it, negative for never.
+/// showed it, negative for never; `places[i]` where it runs, empty for unnamed.
 #[wasm_bindgen(js_name = switcherRank)]
+#[allow(clippy::too_many_arguments)]
 pub fn switcher_rank(
     titles: Vec<String>,
     projects: Vec<String>,
+    places: Vec<String>,
     activity: Vec<f64>,
     visited: Vec<f64>,
     flags: Vec<u8>,
@@ -1008,6 +1018,7 @@ pub fn switcher_rank(
                     .get(i)
                     .map(String::as_str)
                     .filter(|p| !p.is_empty()),
+                place: places.get(i).map(String::as_str).filter(|p| !p.is_empty()),
                 activity: activity.get(i).copied().unwrap_or_default() as i64,
                 exited: flag & 1 != 0,
                 is_project: flag & 2 != 0,

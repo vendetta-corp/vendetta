@@ -102,6 +102,9 @@ pub struct SwitcherChoice {
     pub visited: Option<i64>,
     /// It is the one shown now.
     pub current: bool,
+    /// Where a chat runs (`place_full`); empty when unnamed.
+    #[uniffi(default = "")]
+    pub place: String,
 }
 
 /// The search popup's order for `query`, at most `limit`: indexes into `choices`.
@@ -112,6 +115,7 @@ pub fn switcher_rank(choices: Vec<SwitcherChoice>, query: String, limit: u32) ->
         .map(|c| crate::switcher::Choice {
             title: &c.title,
             project: Some(c.project.as_str()).filter(|p| !p.is_empty()),
+            place: Some(c.place.as_str()).filter(|p| !p.is_empty()),
             activity: c.activity,
             exited: c.exited,
             muted: c.muted,
@@ -748,6 +752,9 @@ pub struct KitTreeTopic {
     /// It holds unread messages the badge counts: listed even exited.
     #[uniffi(default = false)]
     pub unread: bool,
+    /// Where it runs (`place_full`), which the filter matches too.
+    #[uniffi(default = None)]
+    pub place: Option<String>,
 }
 
 /// A project group's ID and the title its section shows.
@@ -771,6 +778,7 @@ fn tree_topics(topics: &[KitTreeTopic]) -> Vec<crate::tree::TreeTopic<'_>> {
             declared: t.declared,
             start: t.start,
             unread: t.unread,
+            place: t.place.as_deref().unwrap_or_default(),
         })
         .collect()
 }
@@ -857,6 +865,7 @@ pub fn tree_arrange(
             declared: false,
             start: false,
             unread: false,
+            place: "",
         })
         .collect();
     crate::tree::arrange(&tree, &topics, &strs(&projects), &strs(&chats))
@@ -876,6 +885,7 @@ fn titled(titles: &[String]) -> Vec<crate::tree::TreeTopic<'_>> {
             declared: false,
             start: false,
             unread: false,
+            place: "",
         })
         .collect()
 }
@@ -913,6 +923,7 @@ pub fn tree_live_and_ended(rows: Vec<KitTreeRow>, alive: Vec<bool>) -> KitLiveAn
             declared: false,
             start: false,
             unread: false,
+            place: "",
         })
         .collect();
     let (live, ended) = crate::tree::live_and_ended(&rows, &topics, &[]);
@@ -949,6 +960,7 @@ pub fn tree_simple(
             declared: false,
             start: false,
             unread: false,
+            place: "",
         })
         .collect();
     let chats = crate::tree::simple_chats(&rows, &topics);
