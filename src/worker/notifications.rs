@@ -1298,6 +1298,14 @@ impl Transitions {
             if !crate::agents::harness::capabilities(provider).launchable {
                 continue;
             }
+            // Another worker's agent, listed with a coordinator: its own worker
+            // alerts the owner and tells its managers. Told here too, a manager
+            // heard each of its turns twice, the second under a key no `ack` settled.
+            if vendetta_protocol::worker_identity(process).is_some()
+                || vendetta_protocol::worker_identity(key).is_some()
+            {
+                continue;
+            }
             // Running only for background work its ended turn left: its own state,
             // whose start is the turn's end.
             let jobs = agent["background"]["jobs"].as_u64();

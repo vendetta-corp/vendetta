@@ -712,6 +712,9 @@ def main():
             # A refusal exits 1, printing why.
             refused = run_as_manager('ack', key['manager'], code=1)
             assert refused['rejected'] is True, refused
+            # A key no listing has, as a reminder may name, reaches the worker to judge.
+            unknown = run_as_manager('ack', 'vendetta:conversation:v1/7:fixture/7:unknown', code=1)
+            assert unknown['rejected'] is True and 'not a member' in unknown['reason'], unknown
             before = typed(manager_pane)
             teams_config('remind_after = "off"', 'hold_background = "off"', 'idle_after = "2s"')
             idle_line = 'These members have been idle with nothing to do.'

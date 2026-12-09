@@ -227,7 +227,13 @@ def main():
                               lambda: 'The manager on A heard nothing:\n'
                               + (temp / 'b.log').read_text(errors='replace')[-2000:], 60)
         assert 'finished its turn' in update, update
-        print('PASS the member\'s finished turn on B reaches the manager on A as a team update')
+        # A, which lists B's agents too, tells of none of them: B's own relay did, once.
+        settled = time.monotonic() + 4 * 1.5
+        waiting.wait(lambda: time.monotonic() > settled, 'The relay window did not pass', 30)
+        told = typed()[len(before):]
+        assert told.count('MEMBER ON B DONE') == 1, f'The manager heard the turn more than once:\n{told}'
+        assert f'vendetta:worker:v1/{len(b["id"])}:{b["id"]}/' not in told, told
+        print('PASS the member\'s finished turn on B reaches the manager on A as a team update, once')
 
         # A mute made on B shows on A.
         changed(b, 'mute_agents', {'agents': [f'vendetta:worker:v1/{len(a["id"])}:{a["id"]}/{len(lead_key)}:{lead_key}'],
