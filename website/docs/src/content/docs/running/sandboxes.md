@@ -401,7 +401,7 @@ What differs from a container sandbox:
 |---|---|---|
 | For | your own sandboxes | yours, and [people](/running/people/)'s, which run only in Podman |
 | Files in the clone | yours (the image's user is your uid) | yours (`--userns=keep-id`) |
-| On an SSH host | its Docker | its rootless Podman, in its own user mapping: nothing is mounted, so no re-owned copy of the image per sandbox |
+| On an SSH host, a VM host, or a machine | its Docker | its rootless Podman, in its own user mapping: nothing is mounted, so no re-owned copy of the image per sandbox |
 | Who controls sandboxes | the `docker` group, which is root-equivalent | you alone |
 | After a crash | restarted | restarted |
 | After a reboot | restarted by dockerd, unless you stopped it | restarted only with linger and `systemctl --user enable podman-restart.service`, stopped ones too |
