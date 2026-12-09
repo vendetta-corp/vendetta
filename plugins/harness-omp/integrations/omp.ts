@@ -324,9 +324,10 @@ const routesKey = Symbol.for("vendetta.omp.routes");
 export function socketFetch(original: typeof fetch, routes: Map<string, string>): typeof fetch {
   const routed = ((input: string | URL | Request, init?: RequestInit) => {
     const href = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-    for (const [origin, socket] of routes) {
-      if (!href.startsWith(`${origin}/`)) continue;
-      const url = `http://localhost${href.slice(origin.length)}`;
+    for (const [prefix, socket] of routes) {
+      if (!href.startsWith(`${prefix}/`)) continue;
+      const { pathname, search } = new URL(href);
+      const url = `http://localhost${pathname}${search}`;
       const request = input instanceof Request ? new Request(url, input) : url;
       return original(request, { ...init, unix: socket } as RequestInit);
     }
@@ -339,15 +340,15 @@ export function claudeFetch(original: typeof fetch, socket: string): typeof fetc
   return socketFetch(original, new Map([[claudeOrigin, socket]]));
 }
 
-// `origin`'s requests through `socket`, by one wrapper of `target`'s fetch
-// however often the extension loads.
-function route(target: { fetch: typeof fetch }, origin: string, socket: string): typeof fetch {
+// The requests under each of `prefixes` through `socket`, by one wrapper of
+// `target`'s fetch however often the extension loads.
+function route(target: { fetch: typeof fetch }, socket: string, ...prefixes: string[]): typeof fetch {
   const holder = target as typeof target & { [routesKey]?: Map<string, string> };
   if (!holder[routesKey]) {
     holder[routesKey] = new Map();
     target.fetch = socketFetch(target.fetch, holder[routesKey]);
   }
-  holder[routesKey].set(origin, socket);
+  for (const prefix of prefixes) holder[routesKey].set(prefix, socket);
   return ((input: string | URL | Request, init?: RequestInit) => target.fetch(input, init)) as typeof fetch;
 }
 
@@ -448,7 +449,7 @@ export function claudeModels(routed: typeof fetch, catalog = builtinCatalog) {
 export function sharedClaudeLogin(pi: Pick<ExtensionAPI, "registerProvider">, env = process.env, target: { fetch: typeof fetch } = globalThis, builtin = builtinClaudeUsage, catalog = builtinCatalog) {
   const socket = env[claudeSocketVariable];
   if (!socket) return;
-  const routed = route(target, claudeOrigin, socket);
+  const routed = route(target, socket, claudeOrigin);
   pi.registerProvider("anthropic", {
     apiKey: claudePlaceholder, usage: claudeUsage(routed, builtin), fetchDynamicModels: claudeModels(routed, catalog),
   });
@@ -459,7 +460,9 @@ export function sharedClaudeLogin(pi: Pick<ExtensionAPI, "registerProvider">, en
 // (`PI_CODEX_WEBSOCKET=0`, src/worker/proxies.rs `omp_codex_environment`), the
 // proxy speaking plain HTTP. omp's `openai-codex` provider goes to `codexBase`,
 // which resolves nowhere, with a placeholder the proxy drops for the login and
-// its account. omp's own Codex login stays stored and unused.
+// its account. Its bundled models name the canonical base, which they keep
+// until its discovery answers: their Codex calls there take the socket too.
+// omp's own Codex login stays stored and unused.
 export const codexSocketVariable = "VENDETTA_CODEX_UNIX_SOCKET";
 export const codexOrigin = "http://codex.vendetta.invalid";
 export const codexBase = `${codexOrigin}/backend-api`;
@@ -469,9 +472,12 @@ export const codexModelsPath = "/backend-api/codex/models";
 export const codexUsageAccount = "vendetta-shared-codex-login";
 // Where omp's Codex usage reader asks: the canonical origin, whatever the base.
 const codexCanonical = "https://chatgpt.com";
+// Where its bundled Codex models' calls go.
+export const codexCanonicalCalls = `${codexCanonical}/backend-api/codex`;
 const builtinCodexUsage = async (): Promise<Usage | undefined> =>
   (await import("@oh-my-pi/pi-ai") as { openaiCodexUsageProvider?: Usage }).openaiCodexUsageProvider;
 type CodexCatalog = {
+  getBundledModels(provider: "openai-codex"): readonly any[];
   openaiCodexModelManagerOptions(config: { resolveAccounts?: () => Promise<readonly { accessToken: string; accountId?: string }[] | null>; baseUrl?: string; fetch?: typeof fetch }): { fetchDynamicModels?: () => Promise<readonly any[] | null> };
 };
 const builtinCodexCatalog = async (): Promise<CodexCatalog> => await import("@oh-my-pi/pi-catalog") as unknown as CodexCatalog;
@@ -516,7 +522,8 @@ export function codexUsage(routed: typeof fetch, builtin = builtinCodexUsage): U
   };
 }
 
-// The models the shared login's account lists, by omp's own Codex discovery.
+// The models the shared login's account lists, by omp's own Codex discovery,
+// and omp's bundled ones it does not, on the socket's base.
 export function codexModels(routed: typeof fetch, catalog = builtinCodexCatalog) {
   return async () => {
     const own = await catalog();
@@ -526,14 +533,16 @@ export function codexModels(routed: typeof fetch, catalog = builtinCodexCatalog)
       fetch: codexOnly(routed, codexModelsPath),
     }).fetchDynamicModels?.();
     if (!listed) throw new Error("the shared Codex login's model list is unavailable");
-    return listed.map(model => ({ ...model, baseUrl: codexBase }));
+    const ids = new Set(listed.map(model => model.id));
+    const bundled = own.getBundledModels("openai-codex").filter(model => !ids.has(model.id));
+    return [...listed, ...bundled].map(model => ({ ...model, baseUrl: codexBase }));
   };
 }
 
 export function sharedCodexLogin(pi: Pick<ExtensionAPI, "registerProvider">, env = process.env, target: { fetch: typeof fetch } = globalThis, builtin = builtinCodexUsage, catalog = builtinCodexCatalog) {
   const socket = env[codexSocketVariable];
   if (!socket) return;
-  const routed = route(target, codexOrigin, socket);
+  const routed = route(target, socket, codexOrigin, codexCanonicalCalls);
   pi.registerProvider("openai-codex", {
     baseUrl: codexBase, apiKey: codexPlaceholder, usage: codexUsage(routed, builtin), fetchDynamicModels: codexModels(routed, catalog),
   });

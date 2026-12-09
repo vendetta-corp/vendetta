@@ -1378,6 +1378,9 @@ test("omp's Codex models take the shared Codex login only through the socket the
       },
     });
     const catalog = async () => ({
+      getBundledModels: (provider: string) => provider === "openai-codex"
+        ? [{ id: "gpt-new", baseUrl: "https://chatgpt.com/backend-api" }, { id: "gpt-bundled", baseUrl: "https://chatgpt.com/backend-api" }]
+        : [],
       openaiCodexModelManagerOptions: (config: any) => ({
         async fetchDynamicModels() {
           const [account] = await config.resolveAccounts();
@@ -1394,17 +1397,24 @@ test("omp's Codex models take the shared Codex login only through the socket the
     expect(name).toBe("openai-codex");
     expect(config.baseUrl).toBe(codexBase);
     expect(config.apiKey).toBe(codexPlaceholder);
-    // A model call at the proxy's origin reaches the socket; anything else goes as before.
+    // A model call at the proxy's origin reaches the socket, as does a bundled
+    // model's at the canonical base; anything else goes as before.
     const reply = await target.fetch(`${codexBase}/codex/responses`, { method: "POST", body: "{}" });
     expect(reply.status).toBe(200);
     expect(heads[0]).toStartWith("POST /backend-api/codex/responses HTTP/1.1");
-    await target.fetch("https://chatgpt.com/backend-api/codex/responses");
-    expect(routed).toEqual(["https://chatgpt.com/backend-api/codex/responses"]);
+    const bundledCall = await target.fetch("https://chatgpt.com/backend-api/codex/responses?x=1", { method: "POST", body: "{}" });
+    expect(bundledCall.status).toBe(200);
+    expect(heads[1]).toStartWith("POST /backend-api/codex/responses?x=1 HTTP/1.1");
+    heads.splice(1, 1);
+    await target.fetch("https://chatgpt.com/backend-api/codexes");
+    await target.fetch("https://chatgpt.com/backend-api/accounts");
+    expect(routed).toEqual(["https://chatgpt.com/backend-api/codexes", "https://chatgpt.com/backend-api/accounts"]);
 
-    // The models the shared login's account lists, at the proxy's origin.
+    // The models the shared login's account lists, and omp's bundled ones it
+    // does not, at the proxy's origin.
     const models = await config.fetchDynamicModels();
     expect(asked[0]).toEqual({ account: { accessToken: codexPlaceholder }, baseUrl: codexBase });
-    expect(models).toEqual([{ id: "gpt-new", baseUrl: codexBase, refused: 403 }]);
+    expect(models).toEqual([{ id: "gpt-new", baseUrl: codexBase, refused: 403 }, { id: "gpt-bundled", baseUrl: codexBase }]);
     expect(heads[1]).toStartWith(`GET ${codexModelsPath}?client_version=1 HTTP/1.1`);
 
     // The usage meter: omp's reader asks the canonical origin; only
@@ -1418,7 +1428,7 @@ test("omp's Codex models take the shared Codex login only through the socket the
     expect(heads).toHaveLength(3);
     expect(heads[2]).toStartWith(`GET ${codexUsagePath} HTTP/1.1`);
     expect(heads[2]).not.toContain("own");
-    expect(routed).toHaveLength(1);
+    expect(routed).toHaveLength(2);
     expect(codexOrigin).toBe("http://codex.vendetta.invalid");
   } finally {
     server.close();
