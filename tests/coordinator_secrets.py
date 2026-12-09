@@ -3,15 +3,17 @@
 owned worker with the stand-in password manager (tests/stand_in_secrets.py).
 
 `coordinator.toml`'s `[plugins.ntfy]` names its token as a reference and posts to a
-loopback stand-in ntfy server. Checks: the worker the coordinator's ntfy is relayed to
+loopback stand-in ntfy server; its `[plugins.webhooks]` hook names its secret as one. Checks: the worker the coordinator's ntfy is relayed to
 lists the reference as `coordinator-ntfy`'s, waiting for the owner; nothing is read
 before; an agent's `vendetta secret confirm` shows it on a card in its chat, which the
-owner confirms there; the coordinator's ntfy then pushes with the value; the worker's
+owner confirms there; the coordinator's ntfy then pushes with the value, and its hook
+takes a request signed with its secret and refuses another; the worker's
 own plugins read none of it; the read is audited as `coordinator-ntfy`'s; and nothing
 in either's state or logs holds the value.
 
 Usage: tests/coordinator_secrets.py
 """
+import http.client
 import json
 import subprocess
 import sys
@@ -25,7 +27,19 @@ from fixtures import waiting  # noqa: E402
 import stand_in_secrets as fake  # noqa: E402
 
 NTFY_REF = 'test://Personal/ntfy'
+HOOK_REF = 'test://Personal/Bank'
 PENDING_EXIT = 75
+
+
+def post(port, token):
+    connection = http.client.HTTPConnection('127.0.0.1', port, timeout=15)
+    try:
+        connection.request('POST', '/hooks/deploy', body=b'{}', headers={'Authorization': f'Bearer {token}'})
+        return connection.getresponse().status
+    except OSError:
+        return None
+    finally:
+        connection.close()
 
 
 def main():
@@ -38,13 +52,15 @@ def main():
         agent = world.agent('c1', 'alpha')
         root = world.root / 'coordinator'
         env = {**world.env, 'XDG_STATE_HOME': str(root / 'state'), 'XDG_CONFIG_HOME': str(root / 'config'),
-               'VENDETTA_NTFY_ALLOW_LOCAL_HTTP': '1'}
+               'VENDETTA_NTFY_ALLOW_LOCAL_HTTP': '1', 'VENDETTA_TEST_WEBHOOKS_REREAD_MS': '200'}
         (root / 'config/vendetta').mkdir(parents=True)
-        port = waiting.free_port()
+        port, hooks_port = waiting.free_port(), waiting.free_port()
         (root / 'config/vendetta/coordinator.toml').write_text(
             f'[coordinator]\nlisten = "127.0.0.1:{port}"\n'
             f'[plugins.ntfy]\nurl = "http://127.0.0.1:{ntfy.port}/owned-topic"\n'
-            f'token = {{ secret = "{NTFY_REF}" }}\n')
+            f'token = {{ secret = "{NTFY_REF}" }}\n'
+            f'[plugins.webhooks]\nlisten = "127.0.0.1:{hooks_port}"\n'
+            f'[plugins.webhooks.hooks.deploy]\nschedule = "deploy"\nsecret = {{ secret = "{HOOK_REF}" }}\n')
         log = open(world.root / 'coordinator.log', 'ab')
         coordinator = subprocess.Popen([str(BINARY), 'coordinator', 'run'], env=env, stdout=log, stderr=log,
                                        stdin=subprocess.DEVNULL)
@@ -63,9 +79,12 @@ def main():
                     for ref in pending.get('references', [])}
 
         def waits():
-            found = wait(lambda: ('coordinator-ntfy', ('token',), NTFY_REF, True) in named() and named(),
-                         lambda: f'the coordinator\'s reference never reached the worker: {named()}', timeout=60)
-            assert all(plugin == 'coordinator-ntfy' for plugin, *_ in found), found
+            wanted = {('coordinator-ntfy', ('token',), NTFY_REF, True),
+                      ('coordinator-webhooks', ('hooks', 'deploy', 'secret'), HOOK_REF, True)}
+            found = wait(lambda: wanted <= named() and named(),
+                         lambda: f'the coordinator\'s references never reached the worker: {named()}', timeout=60)
+            assert all(plugin.startswith('coordinator-') for plugin, *_ in found), found
+            assert post(hooks_port, fake.value(HOOK_REF)) == 503, 'the hook took a secret not confirmed yet'
             assert not fake.calls(world.vault, 'reveal'), 'a value was read before confirmation'
         world.check("the coordinator's reference waits for the owner on the worker its ntfy is relayed to", waits)
 
@@ -76,6 +95,7 @@ def main():
             assert asked['access'] == 'confirm', asked
             titles = [change['title'] for change in asked['confirm']['changes']]
             assert 'coordinator-ntfy · token' in titles, titles
+            assert 'coordinator-webhooks · hooks.deploy.secret' in titles, titles
             world.owner('secret_decide', {'request': asked['id'], 'allow': True})
             assert not world.owner('secret_policy').get('config_pending'), 'confirming left it pending'
             result = agent.cli('confirm', '--request', asked['id'])
@@ -88,10 +108,17 @@ def main():
             wait(lambda: sha('Bearer ' + fake.value(NTFY_REF)) in ntfy.authorizations(),
                  lambda: f'the coordinator\'s ntfy never pushed with the token: {ntfy.authorizations()}',
                  timeout=60)
-            entry = next(entry for entry in world.audit() if entry['action'] == 'reveal' and entry['outcome'] == 'ok')
-            assert entry['actor'].get('kind') == 'plugin' and entry['actor'].get('name') == 'coordinator-ntfy', entry
+            [entry, *_] = [entry for entry in world.audit() if entry['action'] == 'reveal' and entry['outcome'] == 'ok'
+                           and entry['actor'].get('name') == 'coordinator-ntfy']
+            assert entry['actor'].get('kind') == 'plugin' and entry['actor'].get('path') == ['token'], entry
             assert entry['granted'] == {'by': 'config'}, entry
         world.check("the coordinator's ntfy then pushes with the value, audited as coordinator-ntfy's", pushes)
+
+        def hook():
+            wait(lambda: post(hooks_port, fake.value(HOOK_REF)) == 202,
+                 'the coordinator\'s hook never took a request signed with its secret', timeout=60)
+            assert post(hooks_port, 'a-wrong-secret-of-length') == 401
+        world.check("the coordinator's hook takes a request with its confirmed secret and refuses another", hook)
 
         def nothing_kept():
             assert world.leaks({}) == [], world.leaks({})
