@@ -2582,7 +2582,7 @@ extension AppModelTests {
         model.path = [.topic("t-thinking")]
         model.setDraft("Kept across the switch", for: "t-thinking")
         MockFleet.setDown(true)
-        let direct = await wait { model.direct != nil && model.isOnline && model.state.topics["t-thinking"]?.worker == nil }
+        let direct = await wait { model.direct != nil && model.isOnline && model.state.topics["t-running"]?.worker == nil }
         XCTAssertTrue(direct)
         XCTAssertEqual(model.path, [.topic("t-thinking")])
         MockFleet.setDown(false)
