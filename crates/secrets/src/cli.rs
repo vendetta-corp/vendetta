@@ -7,8 +7,8 @@ use std::io::{BufRead, IsTerminal, Write};
 use vendetta_protocol::{
     Client,
     secrets::{
-        self as wire, Actor, AuditAnswer, GrantedBy, GrantsAnswer, PolicyView, Scope,
-        SecretRequest, SecretSearchAnswer, StatusAnswer, Subject,
+        self as wire, Actor, AuditAnswer, ConfirmSubject, GrantedBy, GrantsAnswer, PolicyView,
+        Scope, SecretRequest, SecretSearchAnswer, StatusAnswer, Subject,
     },
 };
 
@@ -428,6 +428,17 @@ pub fn command(command: Command) -> Result<()> {
     Ok(())
 }
 
+/// An agent asks the owner to confirm `subject` on a card in its chat: exits
+/// 75 with the request while they have not answered.
+pub fn confirm_as_agent(
+    subject: ConfirmSubject,
+    wait: Option<u64>,
+    request: Option<String>,
+    json: bool,
+) -> Result<()> {
+    super::ask_cli::confirm_as_agent(subject, wait, request, json)
+}
+
 fn confirm(
     client: &Client,
     hash: Option<String>,
@@ -439,7 +450,7 @@ fn confirm(
         // An agent: the owner confirms on a card in its chat.
         Err(error) if format!("{error:#}").contains("owner_only") && hash.is_none() => {
             drop(error);
-            return super::ask_cli::confirm_as_agent(wait, request, json);
+            return super::ask_cli::confirm_as_agent(ConfirmSubject::Secrets, wait, request, json);
         }
         answer => answer?,
     };
@@ -611,8 +622,8 @@ fn request_text(request: &SecretRequest) -> String {
     }
     if let Some(confirm) = &request.confirm {
         let mut out = format!(
-            "{}  {who} asks you to confirm config's secrets:\n",
-            request.id
+            "{}  {who} asks you to confirm {}:\n",
+            request.id, confirm.title
         );
         for change in &confirm.changes {
             out.push_str(&format!("    {}: {}\n", change.title, change.detail));

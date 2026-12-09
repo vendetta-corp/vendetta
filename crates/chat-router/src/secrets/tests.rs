@@ -147,6 +147,8 @@ fn an_ask_and_a_confirmation_say_what_the_owner_types_or_confirms() {
     confirm.items.clear();
     confirm.scopes = vec![Scope::Once];
     confirm.confirm = Some(contract::ConfirmTarget {
+        subject: contract::ConfirmSubject::Secrets,
+        title: "config's secrets".into(),
         hash: "h".into(),
         changes: vec![contract::ConfigChange {
             title: "pass://Builds".into(),

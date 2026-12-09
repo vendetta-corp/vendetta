@@ -7,8 +7,8 @@
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use vendetta_protocol::secrets::{
-    Access, Actor, DEFAULT_PROJECT_MINUTES, DecideArgs, Scope, SecretRequest, SecretValue,
-    VaultName,
+    Access, Actor, ConfirmSubject, DEFAULT_PROJECT_MINUTES, DecideArgs, Scope, SecretRequest,
+    SecretValue, VaultName,
 };
 
 /// The open requests `secret_requests` lists, oldest first.
@@ -124,8 +124,8 @@ fn what(request: &SecretRequest, picked: Option<&String>) -> String {
     if let Some(ask) = &request.ask {
         return format!("“{}”", ask.label);
     }
-    if request.access == Access::Confirm {
-        return "config's secrets".into();
+    if let Some(confirm) = &request.confirm {
+        return confirm.title.clone();
     }
     match (&request.access, &request.save) {
         (Access::Save, Some(save)) => format!(
@@ -211,10 +211,22 @@ fn ask(request: &SecretRequest, picked: Option<&String>) -> Ask {
                 None => "you type it · its command alone gets it".to_owned(),
             },
         ),
-        _ if request.access == Access::Confirm => (
-            "Asks you to confirm config's secrets".to_owned(),
-            "config.toml · what it lets agents and plugins read".to_owned(),
-        ),
+        _ if request.access == Access::Confirm => {
+            let confirm = request.confirm.as_ref();
+            (
+                format!(
+                    "Asks you to confirm {}",
+                    confirm.map_or("config's secrets", |confirm| confirm.title.as_str())
+                ),
+                match confirm.map(|confirm| confirm.subject) {
+                    Some(ConfirmSubject::OwnerAgents) => {
+                        "config.toml · [owner] agents_may: what agents do in your place"
+                    }
+                    _ => "config.toml · what it lets agents and plugins read",
+                }
+                .to_owned(),
+            )
+        }
         Some(save) if request.access == Access::Save => (
             format!("Asks to save {}", save.title),
             format!(
@@ -322,7 +334,7 @@ pub(crate) fn decide_with(
     call("secret_decide", params).map_err(|error| refused(&error))?;
     match (request.access, allow) {
         (Access::Ask, true) => return Ok(format!("Sent {what}.")),
-        (Access::Confirm, true) => return Ok("Confirmed config's secrets.".into()),
+        (Access::Confirm, true) => return Ok(format!("Confirmed {what}.")),
         _ => {}
     }
     let project = match &request.requester {

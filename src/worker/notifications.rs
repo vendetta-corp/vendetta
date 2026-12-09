@@ -534,6 +534,9 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
                     server.fleet_hooks(),
                 );
             }
+            // [owner] agents_may, confirmed on a card in an agent's chat.
+            crate::secrets::worker()
+                .install_owner_agents(std::sync::Arc::new(crate::control::delegated::Card));
             // What the admin gives this person, on their Connections.
             crate::people::connections::start(server.publisher());
             crate::worker::serving();

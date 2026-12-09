@@ -4,7 +4,7 @@
 # on; a grant's Revoke asks first. Deploy's chat shows an open read with its reason and
 # command, whose Always asks first, an open save whose vault chips pick Work, the settled cards, one opened,
 # an ask with its masked field (isim's keyboard covers it once typing: the dump shows what it holds),
-# an ask settled as sent, and a confirmation's changes. That Send carries the value is VendettaTests'
+# an ask settled as sent, a confirmation's changes, and agents_may's confirmation with what each name does. That Send carries the value is VendettaTests'
 # (testAnAsksSendCarriesTheValueAndAConfirmationsDenyNone).
 # Another plugin's settings page (MUX_BACKUPS) asks with a multi-line field (its button found by its words,
 # as isim names a page's first control for the page): lines typed into it,
@@ -23,7 +23,7 @@ export ISIM_MEMORY_MAX=${ISIM_MEMORY_MAX:-6G}
 . "$(dirname "$0")/isim-scenario.sh"
 scenario secrets "${1:-}"
 
-# A case's MUX_SECRETS is 1 for every card, or settled, read, save, ask, sent, confirm; its dumps land in $out/NAME*.txt.
+# A case's MUX_SECRETS is 1 for every card, or settled, read, save, ask, sent, confirm, owner; its dumps land in $out/NAME*.txt.
 has() { grep -q "id=$2\b" "$out/$1.txt"; }
 says() { grep -q "text=.*$2" "$out/$1.txt"; }
 
@@ -39,6 +39,7 @@ want backups && run backups "wait 8; openurl vendetta://page/backup/backups; wai
 want ask && run ask "wait 8; openurl $chat; wait 10; dump views $out/ask.txt; shot $out/ask.png; tap 200 604; wait 2; type 246810; wait 2; dump views $out/ask-typed.txt; shot $out/ask-typed.png; quit" MUX_SECRETS=ask
 want sent && run sent "wait 8; openurl $chat; wait 10; dump views $out/sent.txt; shot $out/sent.png; taptext Sent; wait 6; dump views $out/sent-open.txt; shot $out/sent-open.png; quit" MUX_SECRETS=sent
 want confirm && run confirm "wait 8; openurl $chat; wait 10; dump views $out/confirm.txt; shot $out/confirm.png; quit" MUX_SECRETS=confirm
+want owner && run owner "wait 8; openurl $chat; wait 10; dump views $out/owner.txt; shot $out/owner.png; quit" MUX_SECRETS=owner
 [ -n "${CASES:-}" ] && { cases_done; exit 0; }
 run settings "wait 8; openurl vendetta://people; wait 30; dump views $out/settings.txt; shot $out/settings.png; tapid settings-ui-vendetta-secrets; wait 15; dump views $out/page.txt; shot $out/page.png; quit" MUX_SECRETS=1
 run actions "wait 8; openurl $page; wait 12; tapid toggle-secrets-yolo; wait 2; dump views $out/yolo-ask.txt; shot $out/yolo-ask.png; taptext Turn on YOLO; wait 8; dump views $out/yolo-on.txt; tapid toggle-secrets-grant:g-release-action-0; wait 2; dump views $out/revoke-ask.txt; shot $out/revoke-ask.png; quit" MUX_SECRETS=1
@@ -96,6 +97,10 @@ check says confirm "asks you to confirm"
 check says confirm "Proton Pass: see Agents"
 check says confirm "Allow shop to read GitHub PAT"
 check says confirm "Confirm"
+check says owner "what agents may do in your place"
+check says owner "trust_project (new)"
+check says owner "lets it start agents and schedules"
+check says owner "agents never approve"
 
 check says settled "Expired"
 check says settled "Denied"

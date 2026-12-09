@@ -1714,7 +1714,13 @@ fn an_agent_asks_the_owner_to_confirm_config_on_its_card() {
     // Nothing waits: granted, no card.
     let none = setup
         .secrets
-        .confirm_request(&agent("c1"), Some(0), None, &stop())
+        .confirm_request(
+            &agent("c1"),
+            ConfirmSubject::Secrets,
+            Some(0),
+            None,
+            &stop(),
+        )
         .unwrap();
     assert_eq!((none.state, none.request), (RequestState::Granted, None));
     *setup.config.lock().unwrap() = CONFIG.replace(
@@ -1723,14 +1729,26 @@ fn an_agent_asks_the_owner_to_confirm_config_on_its_card() {
     );
     let asked = setup
         .secrets
-        .confirm_request(&agent("c1"), Some(0), None, &stop())
+        .confirm_request(
+            &agent("c1"),
+            ConfirmSubject::Secrets,
+            Some(0),
+            None,
+            &stop(),
+        )
         .unwrap();
     assert_eq!(asked.state, RequestState::Pending);
     let id = asked.request.unwrap();
     // Asking again waits on the same card.
     let twice = setup
         .secrets
-        .confirm_request(&agent("c1"), Some(0), None, &stop())
+        .confirm_request(
+            &agent("c1"),
+            ConfirmSubject::Secrets,
+            Some(0),
+            None,
+            &stop(),
+        )
         .unwrap();
     assert_eq!(twice.request.as_deref(), Some(id.as_str()));
     let card = setup.secrets.requests(&Who::Owner)[0].clone();
@@ -1768,7 +1786,13 @@ fn an_agent_asks_the_owner_to_confirm_config_on_its_card() {
     );
     let done = setup
         .secrets
-        .confirm_request(&agent("c1"), Some(0), Some(&id), &stop())
+        .confirm_request(
+            &agent("c1"),
+            ConfirmSubject::Secrets,
+            Some(0),
+            Some(&id),
+            &stop(),
+        )
         .unwrap();
     assert_eq!(done.state, RequestState::Granted);
 }
@@ -1780,7 +1804,13 @@ fn a_confirmation_ends_when_config_changes_or_is_confirmed_elsewhere() {
     *setup.config.lock().unwrap() = wider("\"test://Agents\", \"test://Builds\"]");
     let first = setup
         .secrets
-        .confirm_request(&agent("c1"), Some(0), None, &stop())
+        .confirm_request(
+            &agent("c1"),
+            ConfirmSubject::Secrets,
+            Some(0),
+            None,
+            &stop(),
+        )
         .unwrap()
         .request
         .unwrap();
@@ -1789,12 +1819,24 @@ fn a_confirmation_ends_when_config_changes_or_is_confirmed_elsewhere() {
     setup.secrets.check_pending();
     let ended = setup
         .secrets
-        .confirm_request(&agent("c1"), Some(0), Some(&first), &stop())
+        .confirm_request(
+            &agent("c1"),
+            ConfirmSubject::Secrets,
+            Some(0),
+            Some(&first),
+            &stop(),
+        )
         .unwrap();
     assert_eq!(ended.state, RequestState::Expired);
     let second = setup
         .secrets
-        .confirm_request(&agent("c1"), Some(0), None, &stop())
+        .confirm_request(
+            &agent("c1"),
+            ConfirmSubject::Secrets,
+            Some(0),
+            None,
+            &stop(),
+        )
         .unwrap()
         .request
         .unwrap();
@@ -1810,9 +1852,97 @@ fn a_confirmation_ends_when_config_changes_or_is_confirmed_elsewhere() {
     setup.secrets.check_pending();
     let held = setup
         .secrets
-        .confirm_request(&agent("c1"), Some(0), Some(&second), &stop())
+        .confirm_request(
+            &agent("c1"),
+            ConfirmSubject::Secrets,
+            Some(0),
+            Some(&second),
+            &stop(),
+        )
         .unwrap();
     assert_eq!(held.state, RequestState::Granted);
+}
+
+/// `[owner] agents_may` as a test worker keeps it: configured and confirmed.
+#[derive(Default)]
+struct FakeOwnerAgents {
+    configured: Mutex<Vec<String>>,
+    confirmed: Mutex<Vec<String>>,
+}
+
+impl OwnerAgents for FakeOwnerAgents {
+    fn waiting(&self) -> Result<Option<Waiting>> {
+        let configured = self.configured.lock().unwrap().clone();
+        let confirmed = self.confirmed.lock().unwrap().clone();
+        if configured.iter().all(|name| confirmed.contains(name)) {
+            return Ok(None);
+        }
+        let lines = configured
+            .iter()
+            .map(|name| (name.clone(), format!("agents can {name}")))
+            .collect();
+        Ok(Some((configured.join(","), lines)))
+    }
+
+    fn confirm(&self, hash: &str) -> Result<()> {
+        let configured = self.configured.lock().unwrap().clone();
+        ensure!(hash == configured.join(","), "changed since it was shown");
+        *self.confirmed.lock().unwrap() = configured;
+        Ok(())
+    }
+}
+
+#[test]
+fn an_agent_asks_the_owner_to_confirm_agents_may_on_its_card() {
+    let setup = setup();
+    let fake = Arc::new(FakeOwnerAgents::default());
+    setup.secrets.install_owner_agents(fake.clone());
+    let ask = |request: Option<&str>| {
+        setup
+            .secrets
+            .confirm_request(
+                &agent("c1"),
+                ConfirmSubject::OwnerAgents,
+                Some(0),
+                request,
+                &stop(),
+            )
+            .unwrap()
+    };
+    assert_eq!(ask(None).request, None);
+    *fake.configured.lock().unwrap() = vec!["trust_project".into()];
+    let id = ask(None).request.unwrap();
+    let card = setup.secrets.requests(&Who::Owner)[0].clone();
+    let confirm = card.confirm.unwrap();
+    assert_eq!(confirm.subject, ConfirmSubject::OwnerAgents);
+    assert_eq!(confirm.title, "what agents may do in your place");
+    assert_eq!(confirm.changes[0].detail, "agents can trust_project");
+    // Neither a chat that only relays nor a denial confirms it.
+    assert!(answer(&setup, &TELEGRAM(), &id, None).is_err());
+    let decide = |allow: bool| DecideArgs {
+        request: id.clone(),
+        allow,
+        scope: None,
+        minutes: None,
+        vault: None,
+        value: None,
+    };
+    setup.secrets.decide(&APP(), &decide(true)).unwrap();
+    assert_eq!(
+        *fake.confirmed.lock().unwrap(),
+        vec!["trust_project".to_owned()]
+    );
+    assert_eq!(ask(Some(&id)).state, RequestState::Granted);
+    // A list changed after the card was shown ends it unconfirmed.
+    *fake.configured.lock().unwrap() = vec!["trust_project".into(), "workflow_set".into()];
+    let second = ask(None).request.unwrap();
+    *fake.configured.lock().unwrap() = vec!["workflow_install".into()];
+    setup.secrets.check_pending();
+    assert_eq!(ask(Some(&second)).state, RequestState::Expired);
+    assert_eq!(
+        *fake.confirmed.lock().unwrap(),
+        vec!["trust_project".to_owned()]
+    );
 }
 
 #[test]
@@ -1857,7 +1987,13 @@ fn a_coordinators_references_wait_for_confirmation_on_the_card_and_then_read() {
     // An agent's `secret confirm` shows it on its card.
     let asked = setup
         .secrets
-        .confirm_request(&agent("c1"), Some(0), None, &stop())
+        .confirm_request(
+            &agent("c1"),
+            ConfirmSubject::Secrets,
+            Some(0),
+            None,
+            &stop(),
+        )
         .unwrap();
     let id = asked.request.unwrap();
     let card = setup.secrets.requests(&Who::Owner)[0].clone();

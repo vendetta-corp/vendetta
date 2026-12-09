@@ -584,12 +584,15 @@ pub struct SecretAskAnswer {
     pub value: SecretValue,
 }
 
-/// `secret_confirm {wait_ms?, request?}`: an agent asks the owner to confirm
-/// config's secrets as they wait now; answered as `secret_request` is,
+/// `secret_confirm {subject?, wait_ms?, request?}`: an agent asks the owner to
+/// confirm config's secrets, or `[owner] agents_may`, as they wait now; answered as `secret_request` is,
 /// `granted` with no `request` when nothing waits.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SecretConfirmArgs {
+    /// What to confirm: config's secrets unless it says otherwise.
+    #[serde(default, skip_serializing_if = "ConfirmSubject::is_secrets")]
+    pub subject: ConfirmSubject,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -694,11 +697,42 @@ pub struct AskTarget {
     pub origin: Option<String>,
 }
 
-/// Config's secrets waiting as `hash` names them, each change a line, in the
-/// worker's words: what the Settings page's "Waiting for you" lists.
+/// What a confirmation card confirms.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ConfirmSubject {
+    /// Config's `[secrets]`, its `{ secret }` references, and new providers.
+    #[default]
+    Secrets,
+    /// `[owner] agents_may`: what agents may do in the owner's place.
+    OwnerAgents,
+}
+
+impl ConfirmSubject {
+    pub fn is_secrets(&self) -> bool {
+        *self == Self::Secrets
+    }
+
+    /// What the card names, after "asks you to confirm".
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Secrets => "config's secrets",
+            Self::OwnerAgents => "what agents may do in your place",
+        }
+    }
+}
+
+/// What waits as `hash` names it, each change a line, in the worker's words:
+/// for config's secrets, what the Settings page's "Waiting for you" lists.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ConfirmTarget {
+    #[serde(default, skip_serializing_if = "ConfirmSubject::is_secrets")]
+    pub subject: ConfirmSubject,
+    /// What the card names: `subject`'s title.
+    pub title: String,
     pub hash: String,
     pub changes: Vec<ConfigChange>,
 }

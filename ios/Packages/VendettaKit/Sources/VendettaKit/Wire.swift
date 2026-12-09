@@ -401,11 +401,15 @@ public struct WireSecretChange: Codable, Equatable, Sendable {
 	}
 }
 
-/// What confirming config's secrets applies.
+/// What a confirmation applies: config's secrets, or what agents may do in
+/// the owner's place.
 public struct WireSecretConfirm: Codable, Equatable, Sendable {
+	/// What the card names after "asks you to confirm", in the server's words.
+	public let title: String
 	public let changes: [WireSecretChange]
 
-	public init(changes: [WireSecretChange]) {
+	public init(title: String, changes: [WireSecretChange]) {
+		self.title = title
 		self.changes = changes
 	}
 }
@@ -536,7 +540,8 @@ public struct WireSecretDecision: Codable, Equatable, Sendable {
 }
 
 /// What a secret request asks for: to read items, to save a new one, a
-/// value the owner types, or to confirm config's secrets.
+/// value the owner types, or to confirm config's secrets or what agents may
+/// do in the owner's place.
 public enum WireSecretAccess: String, Codable, Equatable, Sendable {
 	case read
 	case save

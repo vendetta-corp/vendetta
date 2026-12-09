@@ -426,9 +426,17 @@ extension MockSocket {
         ]),
         MockSecretRequest(id: "r-conf", number: 98, minutes: 8.5, card: [
             "access": "confirm",
-            "confirm": ["changes": [
+            "confirm": ["title": "config's secrets", "changes": [
                 ["title": "Proton Pass: see Agents", "detail": "Agents of every project may ask for its items"],
                 ["title": "Allow shop to read GitHub PAT", "detail": "Agents of shop read it without asking"],
+            ]],
+        ]),
+        MockSecretRequest(id: "r-owner", number: 99, minutes: 9, card: [
+            "access": "confirm",
+            "confirm": ["title": "what agents may do in your place", "changes": [
+                ["title": "workflow_install", "detail": "agents can install a workflow, whose instructions then reach your agents and teams"],
+                ["title": "trust_project (new)", "detail": "agents can trust a project's vendetta.toml, which lets it start agents and schedules"],
+                ["title": "Never", "detail": "agents never approve permission prompts, secret requests and grants, change the secrets policy or vault settings, or confirm this list"],
             ]],
         ]),
     ]
@@ -468,7 +476,7 @@ extension MockSocket {
         let text =
             switch access {
             case "ask": "Agent “Deploy” (omp, shop) asks you for “\(item.card["ask"]?["label"].string ?? "")”"
-            case "confirm": "Agent “Deploy” (omp, shop) asks you to confirm config's secrets"
+            case "confirm": "Agent “Deploy” (omp, shop) asks you to confirm \(item.card["confirm"]?["title"].string ?? "")"
             case "save": "Agent “Deploy” (omp, shop) asks to save a secret\n\(title)"
             default: "Agent “Deploy” (omp, shop) asks for a secret\n\(title)"
             }
@@ -486,7 +494,8 @@ extension MockSocket {
     }
 
     /// The cards in Deploy's chat: every one, or with MUX_SECRETS `settled`,
-    /// `read`, `save`, `ask`, `sent` (the ask, sent), or `confirm` only those,
+    /// `read`, `save`, `ask`, `sent` (the ask, sent), `confirm`, or `owner`
+    /// (agents_may's confirmation) only those,
     /// so each shows at the chat's end.
     static func secretMessages(base: Double) -> [JSON] {
         guard MockSecrets.on else { return [] }
@@ -500,6 +509,7 @@ extension MockSocket {
             case "save": item.id == "r-cf"
             case "ask", "sent": item.id == "r-otp"
             case "confirm": item.id == "r-conf"
+            case "owner": item.id == "r-owner"
             default: true
             }
         }

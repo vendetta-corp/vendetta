@@ -404,9 +404,28 @@ function cardOf(kind: string, request: string): { secret: J; text: string } {
           access: "confirm",
           requester: { name: "Deploy bot", provider: "claude", project: "vendetta" },
           confirm: {
+            title: "config's secrets",
             changes: [
               { title: "pass://Vendetta", detail: "Agents see this vault" },
               { title: "telegram · token", detail: "Reads pass://Vendetta/Telegram bot" },
+            ],
+          },
+          choices: [{ scope: "once", label: "Confirm", data: `s:${request}:scope:once` }],
+        },
+      };
+    case "owner":
+      return {
+        text: "Deploy bot asks you to confirm what agents may do in your place",
+        secret: {
+          ...base,
+          access: "confirm",
+          requester: { name: "Deploy bot", provider: "claude", project: "vendetta" },
+          confirm: {
+            title: "what agents may do in your place",
+            changes: [
+              { title: "workflow_install", detail: "agents can install a workflow, whose instructions then reach your agents and teams" },
+              { title: "trust_project (new)", detail: "agents can trust a project's vendetta.toml, which lets it start agents and schedules" },
+              { title: "Never", detail: "agents never approve permission prompts, secret requests and grants, change the secrets policy or vault settings, or confirm this list" },
             ],
           },
           choices: [{ scope: "once", label: "Confirm", data: `s:${request}:scope:once` }],

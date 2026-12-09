@@ -189,6 +189,7 @@ pub fn serve_as(
             let args: SecretConfirmArgs = args(params)?;
             serde_json::to_value(secrets.confirm_request(
                 agent,
+                args.subject,
                 args.wait_ms,
                 args.request.as_deref(),
                 stop,

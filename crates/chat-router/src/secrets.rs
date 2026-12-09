@@ -667,7 +667,8 @@ fn card_text(
             }
         }
         (_, Some(confirm), _) => {
-            text.push(" asks you to confirm config's secrets");
+            text.push(" asks you to confirm ");
+            text.push(&shown(&confirm.title, MAX_NAME));
             for change in &confirm.changes {
                 text.push("\n");
                 text.push(&shown(&change.title, MAX_NAME));
@@ -824,6 +825,7 @@ fn wire_card(
             origin: ask.origin.as_deref().map(|origin| shown(origin, MAX_NAME)),
         }),
         confirm: request.confirm.as_ref().map(|confirm| wire::SecretConfirm {
+            title: shown(&confirm.title, MAX_NAME),
             changes: confirm
                 .changes
                 .iter()

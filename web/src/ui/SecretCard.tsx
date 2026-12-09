@@ -198,7 +198,7 @@ function SaveTo({ save, open, picked, busy, onPick }: { save: Wire.SecretSave; o
   );
 }
 
-/** What confirming config's secrets applies, a line each, in the server's words. */
+/** What confirming applies, a line each, in the server's words. */
 function Changes({ confirm }: { confirm: Wire.SecretConfirm }) {
   return (
     <ul className="secret-card__changes" data-testid="secret-changes">

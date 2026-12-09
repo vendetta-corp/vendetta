@@ -147,8 +147,14 @@ fn an_ask_is_typed_then_sent_and_a_confirmation_lists_its_changes() {
             "scopes": ["once"]},
         {"id": "r5", "access": "confirm", "at_ms": 2000, "expires_ms": 602_000,
             "requester": {"kind": "agent", "conversation_key": "c:two", "title": "Second worker"},
-            "confirm": {"hash": "h", "changes": [
+            "confirm": {"title": "config's secrets", "hash": "h", "changes": [
                 {"title": "pass://Builds", "detail": "Agents see this vault"}]},
+            "scopes": ["once"]},
+        {"id": "r6", "access": "confirm", "at_ms": 3000, "expires_ms": 603_000,
+            "requester": {"kind": "agent", "conversation_key": "c:three", "title": "Third worker"},
+            "confirm": {"subject": "owner_agents", "title": "what agents may do in your place",
+                "hash": "trust_project", "changes": [
+                {"title": "trust_project (new)", "detail": "agents can trust a project's vendetta.toml"}]},
             "scopes": ["once"]},
     ]}))
     .unwrap();
@@ -161,6 +167,21 @@ fn an_ask_is_typed_then_sent_and_a_confirmation_lists_its_changes() {
     assert_eq!(two.headline, "Asks you to confirm config's secrets");
     assert_eq!(two.details, ["pass://Builds: Agents see this vault"]);
     assert_eq!(two.answers, ["Confirm", "Deny"]);
+    let three = &asks["c:three"];
+    assert_eq!(
+        three.headline,
+        "Asks you to confirm what agents may do in your place"
+    );
+    assert!(
+        three.place.contains("[owner] agents_may"),
+        "{}",
+        three.place
+    );
+    assert_eq!(
+        three.details,
+        ["trust_project (new): agents can trust a project's vendetta.toml"]
+    );
+    assert_eq!(three.answers, ["Confirm", "Deny"]);
 
     let (call, log) = recorder(Ok(json!({})));
     // Typing opens first; nothing is sent without a value.

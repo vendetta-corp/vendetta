@@ -682,7 +682,8 @@ topic state and a notice.
 When an agent asks for a password manager's secret (`vendetta secret request`, `exec`, or
 `save`), for a value only the owner has (`vendetta secret ask`, or a browser tool's
 `type_secret` with an ask), or to confirm config's secrets (`vendetta secret confirm`; see
-[Secrets](/building/protocol/#secrets)), its chat gets a card: a message with
+[Secrets](/building/protocol/#secrets)) or what agents may do in the owner's place (`vendetta owner
+confirm`), its chat gets a card: a message with
 `secret` and buttons. One from an agent with no chat here goes to the root chat. It
 pushes as an approval does, in a muted chat too; the push says only who asks and for
 what ("Agent “Release” asks for GitHub PAT", "Agent “Release” asks to save
@@ -701,8 +702,11 @@ its own words, never the reason or command. `secret`:
   owner may pick instead, the agent's first.
 - `ask`, an ask's: `{label, origin?}`, `label` what the owner is asked to type, the
   agent's words; `origin` the page a browser tool types it into.
-- `confirm`, a confirmation's: `{changes: [{title, detail}]}`, everything confirming
-  applies, in the server's words, as Settings → Secrets lists it under "Waiting for you".
+- `confirm`, a confirmation's: `{title, changes: [{title, detail}]}`, `title` what it
+  confirms after "asks you to confirm" ("config's secrets", "what agents may do in your
+  place"), and `changes` everything confirming applies, in the server's words: config's
+  secrets as Settings → Secrets lists them under "Waiting for you"; `[owner] agents_may` a
+  line per name saying what it lets agents do, new ones marked, and what agents never do.
 - `reason` and `command`: the agent's words and the command it will run, cut to 200
   characters, only while the card is open. Clients show them as plain text, marked as
   the agent's.

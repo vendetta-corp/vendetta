@@ -257,7 +257,7 @@ prompt = "Review last week's work."
   nothing. Commit it and push it there, or ask the owner to merge it.
 - Nothing runs until the owner trusts the project in the Vendetta app or the
   chooser; only they can, unless their `[owner] agents_may` lets agents
-  (`vendetta owner status`; never edit that setting yourself). Tell them to open the project and trust its
+  (`vendetta owner status`; edit that setting only when the owner asks). Tell them to open the project and trust its
   `vendetta.toml` there. An id added later waits for their approval too.
 - `vendetta project status` shows each file, its project, and whether it waits
   for trust or has an error.
@@ -273,5 +273,7 @@ prompt = "Review last week's work."
 A call refused `owner_only:` is the owner's: tell them what to run, or where in the
 apps. They may let agents make some in their place (installing, updating, and removing
 workflows, trusting projects) with `[owner] agents_may`; `vendetta owner status` shows
-what agents may do now. Never edit that setting yourself. Each call you make this way
-shows in your chat, so say in your reply why you made it.
+what agents may do now. Edit that setting only when the owner asks, then run
+`vendetta owner confirm`: it puts a card in your chat where they confirm it; exit 75
+means they have not answered yet. Each call you make this way shows in your chat, so say
+in your reply why you made it.

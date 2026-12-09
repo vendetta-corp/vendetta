@@ -3649,7 +3649,7 @@ vendetta owner [OPTIONS] <COMMAND>
 
 ### `vendetta owner status`
 
-[owner] agents\_may: as configured, confirmed, in force, and waiting for you
+[owner] agents\_may: what each name lets agents do, what is in force, and what waits for you
 
 ```text
 vendetta owner status [OPTIONS]
@@ -3662,10 +3662,18 @@ Options:
 
 ### `vendetta owner confirm`
 
-Confirm [owner] agents\_may as it stands: agents may then call those in your place
+Review and confirm [owner] agents\_may as it stands. From an agent, asks the owner on a card in its chat; exits 75 with the request while they have not answered
 
 ```text
 vendetta owner confirm [OPTIONS]
+```
+
+```text
+Options:
+      --yes              Confirm without asking, after reviewing `vendetta owner status`
+      --wait <SECONDS>   An agent's: seconds to wait for the owner (90 by default, at most 600)
+      --request <ID>     An agent's: pick up the answer to a request an earlier run printed
+      --json             
 ```
 
 ## `vendetta app`

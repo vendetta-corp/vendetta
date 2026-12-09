@@ -10,8 +10,8 @@ use std::{
     io::{self, IsTerminal},
 };
 use vendetta_protocol::secrets::{
-    self as wire, MAX_LABEL, RequestState, SecretAskAnswer, SecretAskArgs, SecretConfirmArgs,
-    SecretRequestAnswer,
+    self as wire, ConfirmSubject, MAX_LABEL, RequestState, SecretAskAnswer, SecretAskArgs,
+    SecretConfirmArgs, SecretRequestAnswer,
 };
 use vendetta_secret_exec::{
     Error as RunError, Exec, Secret, exit_with, read_hidden, read_secret, valid_name,
@@ -135,6 +135,7 @@ pub(crate) fn ask(args: AskArgs) -> Result<()> {
 /// An agent's `vendetta secret confirm`: a card in its chat; exits 75 with the request
 /// while the owner has not answered, 1 when they did not confirm.
 pub(crate) fn confirm_as_agent(
+    subject: ConfirmSubject,
     wait: Option<u64>,
     request: Option<String>,
     json: bool,
@@ -142,6 +143,7 @@ pub(crate) fn confirm_as_agent(
     let client = worker()?;
     let wait = wait_ms(wait);
     let params = serde_json::to_value(SecretConfirmArgs {
+        subject,
         wait_ms: wait,
         request,
     })?;
@@ -151,6 +153,10 @@ pub(crate) fn confirm_as_agent(
     if json {
         println!("{}", serde_json::to_string_pretty(&asked)?);
     }
+    let (what, again) = match subject {
+        ConfirmSubject::Secrets => ("config's secrets", "vendetta secret confirm"),
+        ConfirmSubject::OwnerAgents => ("[owner] agents_may", "vendetta owner confirm"),
+    };
     match (asked.state, &asked.request) {
         (RequestState::Granted, None) => {
             if !json {
@@ -160,21 +166,19 @@ pub(crate) fn confirm_as_agent(
         }
         (RequestState::Granted, Some(_)) => {
             if !json {
-                println!("The owner confirmed config's secrets.");
+                println!("The owner confirmed {what}.");
             }
             Ok(())
         }
         (RequestState::Pending, Some(id)) => {
             eprintln!(
-                "Waiting for the owner to confirm config's secrets on the card in your chat \
-                 (request {id}). Run `vendetta secret confirm --request {id}` to pick up the answer."
+                "Waiting for the owner to confirm {what} on the card in your chat \
+                 (request {id}). Run `{again} --request {id}` to pick up the answer."
             );
             std::process::exit(PENDING_EXIT);
         }
-        (RequestState::Denied, _) => bail!("The owner did not confirm config's secrets"),
-        _ => bail!(
-            "The request ended unanswered, or config changed since; run `vendetta secret confirm` again"
-        ),
+        (RequestState::Denied, _) => bail!("The owner did not confirm {what}"),
+        _ => bail!("The request ended unanswered, or config changed since; run `{again}` again"),
     }
 }
 

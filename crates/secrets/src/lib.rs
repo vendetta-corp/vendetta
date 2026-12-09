@@ -32,13 +32,13 @@ use vendetta_protocol::{
     Event,
     secrets::{
         Access, Actor, AgentRef, AllowEntry, AuditAction, AuditEntry, AuditItem, Changed,
-        ConfigReference, DEFAULT_FIELD, DEFAULT_PROJECT_MINUTES, DEFAULT_WAIT_MS, DecideArgs,
-        Described, ErrorCode, Found, Grant, GrantItem, GrantedBy, Item, MAX_PROJECT_MINUTES,
-        MAX_REASON, MAX_REFERENCES, MAX_SEARCH, MAX_WAIT_MS, Policy, PolicyView, ProviderClaim,
-        ProviderState, ProviderStatus, ProviderSummary, REQUEST_LIFETIME_MS, RequestState,
-        RequestedItem, RevealArgs, RevealedValue, SaveArgs, SaveTarget, Scope, SearchArgs,
-        SearchResult, SecretRef, SecretRequest, SecretValue, StatusAnswer, Subject, UrlsArgs,
-        VaultName,
+        ConfigReference, ConfirmSubject, DEFAULT_FIELD, DEFAULT_PROJECT_MINUTES, DEFAULT_WAIT_MS,
+        DecideArgs, Described, ErrorCode, Found, Grant, GrantItem, GrantedBy, Item,
+        MAX_PROJECT_MINUTES, MAX_REASON, MAX_REFERENCES, MAX_SEARCH, MAX_WAIT_MS, Policy,
+        PolicyView, ProviderClaim, ProviderState, ProviderStatus, ProviderSummary,
+        REQUEST_LIFETIME_MS, RequestState, RequestedItem, RevealArgs, RevealedValue, SaveArgs,
+        SaveTarget, Scope, SearchArgs, SearchResult, SecretRef, SecretRequest, SecretValue,
+        StatusAnswer, Subject, UrlsArgs, VaultName,
     },
 };
 
@@ -172,6 +172,7 @@ pub struct Secrets {
     deciding: Mutex<()>,
     /// The credentials synced through this worker's coordinator, for the page.
     synced: Mutex<Option<Arc<dyn Synced>>>,
+    owner_agents: Mutex<Option<Arc<dyn OwnerAgents>>>,
 }
 
 /// A synced credential as the page shows it (docs/dev/plugin-ui-secrets.md, `synced`).
@@ -193,6 +194,20 @@ pub trait Synced: Send + Sync {
     fn list(&self) -> Option<Vec<SyncedRow>>;
     /// The owner gives worker `worker` (an id) credential `name`.
     fn approve(&self, name: &str, worker: &str) -> Result<()>;
+}
+
+/// What waits for a confirmation: its hash, and the card's lines as
+/// `(title, detail)`.
+pub type Waiting = (String, Vec<(String, String)>);
+
+/// What the worker gives the card confirming `[owner] agents_may`
+/// (`secret_confirm` with subject `owner_agents`).
+pub trait OwnerAgents: Send + Sync {
+    /// What waits for the owner: its hash and the card's lines, `None` when
+    /// nothing does.
+    fn waiting(&self) -> Result<Option<Waiting>>;
+    /// The owner confirms what `hash` names, refused when something else waits now.
+    fn confirm(&self, hash: &str) -> Result<()>;
 }
 
 pub(crate) use vendetta_protocol::now_ms;
@@ -300,6 +315,7 @@ impl Secrets {
             notify: Mutex::new(None),
             deciding: Mutex::new(()),
             synced: Mutex::new(None),
+            owner_agents: Mutex::new(None),
         }
     }
 
@@ -307,6 +323,17 @@ impl Secrets {
     /// The worker's synced credentials, for the page.
     pub fn install_synced(&self, synced: Arc<dyn Synced>) {
         *self.synced.lock().unwrap() = Some(synced);
+    }
+
+    /// The worker's `[owner] agents_may`, for its confirmation card.
+    pub fn install_owner_agents(&self, owner_agents: Arc<dyn OwnerAgents>) {
+        *self.owner_agents.lock().unwrap() = Some(owner_agents);
+    }
+
+    pub(crate) fn owner_agents(&self) -> Result<Arc<dyn OwnerAgents>> {
+        self.owner_agents.lock().unwrap().clone().ok_or_else(|| {
+            anyhow::anyhow!("This worker confirms [owner] agents_may at its terminal")
+        })
     }
 
     pub(crate) fn synced(&self) -> Option<Arc<dyn Synced>> {
@@ -539,7 +566,8 @@ impl Secrets {
             .config_pending
             .as_ref()
             .map(|pending| pending.hash.clone());
-        self.end_stale_confirmations(hash.as_deref());
+        self.end_stale_confirmations(ConfirmSubject::Secrets, hash.as_deref());
+        self.check_owner_agents();
         let mut alerted = self.alerted.lock().unwrap();
         if *alerted == hash {
             return;
@@ -1981,11 +2009,15 @@ impl Secrets {
         if open.waiting > 0 {
             return;
         }
-        if open.request.access == Access::Confirm {
+        if let Some(confirm) = &open.request.confirm {
+            let what = match confirm.subject {
+                ConfirmSubject::Secrets => "config's secrets",
+                ConfirmSubject::OwnerAgents => "[owner] agents_may",
+            };
             let text = if allowed {
-                format!("Vendetta: the owner confirmed config's secrets (request {id}).")
+                format!("Vendetta: the owner confirmed {what} (request {id}).")
             } else {
-                format!("Vendetta: the owner did not confirm config's secrets (request {id}).")
+                format!("Vendetta: the owner did not confirm {what} (request {id}).")
             };
             if let Some(notify) = self.notify.lock().unwrap().as_ref() {
                 notify(&agent.conversation_key, &text);

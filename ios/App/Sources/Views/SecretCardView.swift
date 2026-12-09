@@ -45,10 +45,10 @@ enum SecretWords {
     }
 
     /// What the card names: an ask's label quoted as the agent's words,
-    /// config's secrets, a save's new item, a read's one item, or how many.
+    /// what a confirmation confirms, a save's new item, a read's one item, or how many.
     static func what(_ card: WireSecretCard) -> String {
         if let ask = card.ask { return "“" + isolated(ask.label) + "”" }
-        if card.access == .confirm { return "config's secrets" }
+        if let confirm = card.confirm { return plain(confirm.title) }
         if let save = card.save { return isolated(save.title) }
         let titles = (card.items ?? []).map(\.title)
         if let first = titles.first, Set(titles).count == 1 { return isolated(first) }

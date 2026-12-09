@@ -232,8 +232,13 @@ export interface SecretChange {
 	detail: string;
 }
 
-/** What confirming config's secrets applies. */
+/**
+ * What a confirmation applies: config's secrets, or what agents may do in
+ * the owner's place.
+ */
 export interface SecretConfirm {
+	/** What the card names after "asks you to confirm", in the server's words. */
+	title: string;
 	changes: SecretChange[];
 }
 
@@ -305,7 +310,8 @@ export interface SecretDecision {
 
 /**
  * What a secret request asks for: to read items, to save a new one, a
- * value the owner types, or to confirm config's secrets.
+ * value the owner types, or to confirm config's secrets or what agents may
+ * do in the owner's place.
  */
 export type SecretAccess = "read" | "save" | "ask" | "confirm";
 
