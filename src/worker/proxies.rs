@@ -249,15 +249,25 @@ pub fn agy_login_environment(bridge: &crate::worker::login_bridge::Bridge) -> Ve
 /// from the image's variables, omp from these, the sandbox's own `claude.sock`
 /// that its link serves (`/run/vendetta-link/claude`), in token mode as well.
 /// A sandbox with a login of its own (`VENDETTA_CLAUDE_PROXY=own`) gives omp
-/// none: omp keeps its own. Codex and agy take the admin's logins through
+/// none: omp keeps its own, as it does its Codex login unless the project is
+/// granted the admin's. Codex and agy take the admin's logins through
 /// the sandbox's own loopback bridge while its project is granted them, its
 /// link serving `codex.sock` or `agy.sock` (#342, #350); else their own.
 fn sandbox_login_environment(provider: &str, proxy: &str) -> Vec<String> {
     match provider {
-        "omp" if proxy != "own" => claude_login_environment(
-            provider,
-            &Path::new(crate::claude_proxy::LINK).join(CLAUDE_SOCKET),
-        ),
+        "omp" => {
+            let link = Path::new(crate::claude_proxy::LINK);
+            let mut environment = if proxy == "own" {
+                Vec::new()
+            } else {
+                claude_login_environment(provider, &link.join(CLAUDE_SOCKET))
+            };
+            // Its Codex models on the admin's Codex login while granted (#370).
+            if granted(&link.join(CODEX_SOCKET)) {
+                environment.extend(omp_codex_environment(&link.join(CODEX_SOCKET)));
+            }
+            environment
+        }
         "codex" => sandbox_bridge(provider)
             .map(|bridge| codex_login_environment(&bridge))
             .unwrap_or_default(),
@@ -287,6 +297,18 @@ fn sandbox_bridge(provider: &str) -> Option<crate::worker::login_bridge::Bridge>
     granted(&Path::new(crate::claude_proxy::LINK).join(socket))
         .then(crate::worker::login_bridge::ensure)
         .flatten()
+}
+
+/// In a sandbox, whether its project is granted the admin's `login`: Codex's
+/// or Google's while its link serves that socket.
+pub(crate) fn sandbox_granted(login: vendetta_protocol::LoginProvider) -> bool {
+    use vendetta_protocol::LoginProvider;
+    let socket = match login {
+        LoginProvider::Codex => CODEX_SOCKET,
+        LoginProvider::Google => AGY_SOCKET,
+        LoginProvider::Claude => return false,
+    };
+    granted(&Path::new(crate::claude_proxy::LINK).join(socket))
 }
 
 /// Whether `socket` is a socket: the link serves it only while granted.

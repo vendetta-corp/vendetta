@@ -23,15 +23,18 @@ pub(crate) fn uses(provider: &str) -> Vec<LoginProvider> {
 }
 
 /// Where a sandbox's agents take each login: Claude's as its proxy says,
-/// the rest their own.
+/// Codex's and Google's the admin's while its project is granted them.
 fn in_sandbox(provider: LoginProvider) -> Login {
-    match provider {
-        LoginProvider::Claude
-            if std::env::var("VENDETTA_CLAUDE_PROXY").unwrap_or_default() != "own" =>
-        {
-            Login::Coordinator
+    let granted = match provider {
+        LoginProvider::Claude => {
+            std::env::var("VENDETTA_CLAUDE_PROXY").unwrap_or_default() != "own"
         }
-        _ => Login::Own,
+        _ => crate::worker::proxies::sandbox_granted(provider),
+    };
+    if granted {
+        Login::Coordinator
+    } else {
+        Login::Own
     }
 }
 

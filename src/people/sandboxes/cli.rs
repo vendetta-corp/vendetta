@@ -967,6 +967,8 @@ impl Target {
             "vendetta-apps",
             "vendetta-harness-claude",
             "vendetta-harness-omp",
+            "vendetta-harness-codex",
+            "vendetta-harness-agy",
         ];
         const GUEST: &[&str] = &[
             "vendetta-terminal-tmux",
@@ -974,6 +976,8 @@ impl Target {
             "vendetta-apps",
             "vendetta-harness-claude",
             "vendetta-harness-omp",
+            "vendetta-harness-codex",
+            "vendetta-harness-agy",
             "vendetta-guest",
         ];
         const HOST: &[&str] = &[
@@ -982,6 +986,8 @@ impl Target {
             "vendetta-apps",
             "vendetta-harness-claude",
             "vendetta-harness-omp",
+            "vendetta-harness-codex",
+            "vendetta-harness-agy",
             "vendetta-guest",
             "vendetta-provision-podman",
         ];
@@ -1667,10 +1673,13 @@ fn checks(context: &Sandboxes, tag: &str, claude: Option<&str>) -> Result<()> {
         let omp = socket_mode
             .is_ok()
             .then(|| stand.check_omp(&context.runtime, tag, &scratch));
-        (socket_mode, omp)
+        let codex = socket_mode
+            .is_ok()
+            .then(|| stand.check_codex(&context.runtime, tag, &scratch));
+        (socket_mode, omp, codex)
     });
     let _ = std::fs::remove_dir_all(&scratch);
-    let (checked, omp) = match checked {
+    let (checked, omp, codex) = match checked {
         Ok(checked) => checked,
         Err(error) => return Err(error.context("The Claude proxy check could not run")),
     };
@@ -1694,6 +1703,12 @@ fn checks(context: &Sandboxes, tag: &str, claude: Option<&str>) -> Result<()> {
         bail!("omp in the image does not reach Vendetta's Claude proxy: {error:#}");
     }
     println!("Checked omp on the Claude proxy");
+    // Codex, on the base URLs a sandbox's login bridge gives it (#342).
+    if let Some(Err(error)) = codex {
+        reject(context, tag);
+        bail!("Codex in the image does not take Vendetta's login bridge: {error:#}");
+    }
+    println!("Checked Codex on the login bridge");
     Ok(())
 }
 
@@ -2758,6 +2773,8 @@ mod tests {
             "vendetta-apps",
             "vendetta-harness-claude",
             "vendetta-harness-omp",
+            "vendetta-harness-codex",
+            "vendetta-harness-agy",
         ];
         for name in std::iter::once("vendetta").chain(sandbox_binaries) {
             std::fs::write(install.path().join(name), name).unwrap();
@@ -2782,6 +2799,8 @@ mod tests {
                 "vendetta-apps",
                 "vendetta-harness-claude",
                 "vendetta-harness-omp",
+                "vendetta-harness-codex",
+                "vendetta-harness-agy",
             ]
         );
         // A VM image without the agent installed says what to do.
@@ -2991,6 +3010,8 @@ mod tests {
             "vendetta-apps",
             "vendetta-harness-claude",
             "vendetta-harness-omp",
+            "vendetta-harness-codex",
+            "vendetta-harness-agy",
         ] {
             assert!(
                 packages.iter().any(|p| p == package),
@@ -3049,7 +3070,7 @@ mod tests {
         // Vendetta's and Claude's programs are root's, and nothing the agent
         // owns is on PATH.
         assert!(DOCKERFILE.contains(
-            "--chown=root:root --chmod=0755 /vendetta /vendetta-terminal-tmux /vendetta-diff /vendetta-apps /vendetta-harness-claude /vendetta-harness-omp /usr/local/bin/"
+            "--chown=root:root --chmod=0755 /vendetta /vendetta-terminal-tmux /vendetta-diff /vendetta-apps /vendetta-harness-claude /vendetta-harness-omp /vendetta-harness-codex /vendetta-harness-agy /usr/local/bin/"
         ));
         assert!(
             DOCKERFILE

@@ -2,7 +2,8 @@
 # - `vendetta sandbox image build --local` copies this install's vendetta and
 #   vendetta-terminal-tmux, vendetta-diff and vendetta-apps (whose `vendetta diff` and
 #   `vendetta apps` ask the host), vendetta-harness-claude (the Claude Mod's
-#   helper), and vendetta-harness-omp (omp's harness and extension) into the build
+#   helper), vendetta-harness-omp (omp's harness and extension), and vendetta-harness-codex
+#   and vendetta-harness-agy (Codex's and agy's harnesses) into the build
 #   context (BINARIES=context).
 # - CI (.github/workflows/sandbox-image.yml) builds them from the commit
 #   (BINARIES=source, REVISION=<commit>, SOURCES=<sources.sh's hash>) and
@@ -15,18 +16,18 @@
 ARG BINARIES=context
 
 FROM scratch AS binaries-context
-COPY vendetta vendetta-terminal-tmux vendetta-diff vendetta-apps vendetta-harness-claude vendetta-harness-omp /
+COPY vendetta vendetta-terminal-tmux vendetta-diff vendetta-apps vendetta-harness-claude vendetta-harness-omp vendetta-harness-codex vendetta-harness-agy /
 
 FROM docker.io/library/rust:1.99.1-slim-trixie AS build
 ARG REVISION=
 WORKDIR /src
 COPY . .
 RUN test -n "$REVISION" \
- && VENDETTA_REVISION="$REVISION" cargo build --release --locked -p vendetta -p vendetta-terminal-tmux -p vendetta-diff -p vendetta-apps -p vendetta-harness-claude -p vendetta-harness-omp \
+ && VENDETTA_REVISION="$REVISION" cargo build --release --locked -p vendetta -p vendetta-terminal-tmux -p vendetta-diff -p vendetta-apps -p vendetta-harness-claude -p vendetta-harness-omp -p vendetta-harness-codex -p vendetta-harness-agy \
       -p vendetta-vm -p vendetta-provision-podman
 
 FROM scratch AS binaries-source
-COPY --from=build /src/target/release/vendetta /src/target/release/vendetta-terminal-tmux /src/target/release/vendetta-diff /src/target/release/vendetta-apps /src/target/release/vendetta-harness-claude /src/target/release/vendetta-harness-omp /
+COPY --from=build /src/target/release/vendetta /src/target/release/vendetta-terminal-tmux /src/target/release/vendetta-diff /src/target/release/vendetta-apps /src/target/release/vendetta-harness-claude /src/target/release/vendetta-harness-omp /src/target/release/vendetta-harness-codex /src/target/release/vendetta-harness-agy /
 
 FROM binaries-${BINARIES} AS binaries
 
@@ -39,6 +40,13 @@ ARG CLAUDE_VERSION=2.1.337
 ARG OMP_VERSION=18.12.6
 ARG OMP_SHA256_AMD64=85d9daf3a05fc76e8cd425ae1904eb576af8d21cc85fcf4690742626e07ccfa4
 ARG OMP_SHA256_ARM64=eee8e586274cef2e725c218b2b28b48ca9965d46dd58f60998cb347eca4ad0cf
+# Codex and agy (Antigravity), likewise (#342, #350).
+ARG CODEX_VERSION=0.153.4
+ARG CODEX_SHA256_AMD64=f479424eca092484dc40d87ae28c44f4cc40234a60045d6131e493800d814a30
+ARG CODEX_SHA256_ARM64=5cda6182bd94c3a30f2eb63a495489ebf7f691fddb14d70f48c6c1a5071b6cde
+ARG AGY_VERSION=1.5.27
+ARG AGY_SHA256_AMD64=7265b9b1ce68fce4e5b29e12bcfbb2c67a04c675d5b1f7698ed6d693e93422d2
+ARG AGY_SHA256_ARM64=bd48b7c4d813475221540ed0dc6e1b7bdc5403f7a7542dab0a7f420bd44ae54d
 # How Claude reaches the admin's Claude proxy (docs/sandboxes.md): socket mode,
 # or a dummy token on a forwarder inside the sandbox.
 ARG CLAUDE_PROXY=socket
@@ -78,12 +86,26 @@ RUN arch="$(uname -m)" \
  && curl -fsSL -o /tmp/omp "https://github.com/can1357/oh-my-pi/releases/download/v$OMP_VERSION/omp-linux-$asset" \
  && echo "$sum  /tmp/omp" | sha256sum -c - \
  && install -o root -g root -m 0755 /tmp/omp /usr/local/bin/omp && rm /tmp/omp
+# Codex and agy, root's too.
+RUN arch=$(uname -m) \
+ && case "$arch" in x86_64) codex=x86_64 codex_sum="$CODEX_SHA256_AMD64" agy=x64 agy_sum="$AGY_SHA256_AMD64" ;; \
+      aarch64) codex=aarch64 codex_sum="$CODEX_SHA256_ARM64" agy=arm64 agy_sum="$AGY_SHA256_ARM64" ;; \
+      *) echo "no Codex or agy for $arch" >&2; exit 1 ;; esac \
+ && curl -fsSL -o /tmp/codex.tar.gz "https://github.com/openai/codex/releases/download/rust-v$CODEX_VERSION/codex-$codex-unknown-linux-musl.tar.gz" \
+ && echo "$codex_sum  /tmp/codex.tar.gz" | sha256sum -c - \
+ && tar -xzf /tmp/codex.tar.gz -C /tmp \
+ && install -o root -g root -m 0755 "/tmp/codex-$codex-unknown-linux-musl" /usr/local/bin/codex \
+ && curl -fsSL -o /tmp/agy.tar.gz "https://github.com/google-antigravity/antigravity-cli/releases/download/$AGY_VERSION/agy_cli_linux_$agy.tar.gz" \
+ && echo "$agy_sum  /tmp/agy.tar.gz" | sha256sum -c - \
+ && tar -xzf /tmp/agy.tar.gz -C /tmp \
+ && install -o root -g root -m 0755 /tmp/antigravity /usr/local/bin/agy \
+ && rm -f /tmp/codex.tar.gz "/tmp/codex-$codex-unknown-linux-musl" /tmp/agy.tar.gz /tmp/antigravity
 # Git to the admin's git hosts goes through the admin's git proxy, by the
 # gitconfig beside its socket (docs/sandboxes.md); git skips a missing include.
 RUN git config --system include.path /run/vendetta-git/gitconfig \
  && git config --system --add include.path /run/vendetta-providers/gitconfig
 # Vendetta's own programs, root's: an agent cannot replace what the next start runs.
-COPY --from=binaries --chown=root:root --chmod=0755 /vendetta /vendetta-terminal-tmux /vendetta-diff /vendetta-apps /vendetta-harness-claude /vendetta-harness-omp /usr/local/bin/
+COPY --from=binaries --chown=root:root --chmod=0755 /vendetta /vendetta-terminal-tmux /vendetta-diff /vendetta-apps /vendetta-harness-claude /vendetta-harness-omp /vendetta-harness-codex /vendetta-harness-agy /usr/local/bin/
 COPY --chown=root:root --chmod=0755 integrations/sandbox/entrypoint.sh /usr/local/bin/vendetta-entrypoint
 # The admin's proxy sockets, which the host's link serves here (docs/sandboxes.md).
 RUN install -d -o agent -g agent -m 0700 /run/vendetta-link
@@ -91,7 +113,8 @@ USER agent
 WORKDIR /home/agent
 # ~/.local/share is a volume: tools agents install for their own MCP servers
 # (uv, pipx, npm) and Playwright's browsers stay across recreate, as their Claude config does.
-# So do ~/.gitconfig and ~/projects, links into it (the entrypoint makes the folder).
+# So do ~/.gitconfig and ~/projects, links into it (the entrypoint makes the folder);
+# ~/.gemini, agy's folder, and CODEX_HOME are in the state volume.
 ENV PATH=/usr/local/bin:/usr/bin:/bin:/home/agent/.local/share/bin:/home/agent/.local/share/npm/bin \
     LANG=C.UTF-8 \
     npm_config_prefix=/home/agent/.local/share/npm \
@@ -103,10 +126,13 @@ ENV PATH=/usr/local/bin:/usr/bin:/bin:/home/agent/.local/share/bin:/home/agent/.
     CLAUDE_CODE_PLUGIN_DIRS=/run/vendetta-claude/shared/plugin \
     CLAUDE_CONFIG_DIR=/home/agent/.claude \
     PI_CODING_AGENT_DIR=/home/agent/.local/state/omp/agent \
+    CODEX_HOME=/home/agent/.local/state/codex \
     XDG_STATE_HOME=/home/agent/.local/state \
     XDG_RUNTIME_DIR=/tmp/runtime-agent \
     DISABLE_AUTOUPDATER=1
 RUN /usr/local/bin/claude --version && /usr/local/bin/omp --version \
+ && /usr/local/bin/codex --version && /usr/local/bin/agy --version \
+ && ln -s .local/state/gemini /home/agent/.gemini \
  && ln -s .local/share/gitconfig /home/agent/.gitconfig \
  && ln -s .local/share/projects /home/agent/projects
 # Claude's own API traffic goes through the proxy; it holds no login.

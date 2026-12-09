@@ -7,7 +7,7 @@ set -eu
 cd "$(dirname "$0")/../.."
 # macOS has shasum, not sha256sum.
 if command -v sha256sum >/dev/null 2>&1; then sum=sha256sum; else sum="shasum -a 256"; fi
-for path in src crates plugins/terminal-tmux plugins/diff plugins/apps plugins/harness-claude plugins/harness-omp \
+for path in src crates plugins/terminal-tmux plugins/diff plugins/apps plugins/harness-claude plugins/harness-omp plugins/harness-codex plugins/harness-agy \
     integrations fixtures config.example.toml \
     Cargo.toml Cargo.lock .dockerignore; do
     printf '%s %s\n' "$path" "$(git rev-parse "HEAD:$path")"

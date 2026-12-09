@@ -1,7 +1,7 @@
 #!/bin/sh
 # A project sandbox's main process: its tmux, worker, and scheduler. Claude's
-# settings are seeded only where missing; the Mod and omp's extension are
-# refreshed on every start.
+# settings are seeded only where missing; the Mod, omp's extension, and Codex's
+# and agy's hooks are refreshed on every start.
 set -e
 : "${VENDETTA_SANDBOX:?the sandbox name}"
 : "${VENDETTA_PROJECT_DIR:?the clone}"
@@ -35,6 +35,10 @@ PY
 /usr/local/bin/vendetta install claude
 # omp's extension, in its folder in the state volume (PI_CODING_AGENT_DIR).
 /usr/local/bin/vendetta install omp
+# Codex's hooks in CODEX_HOME and agy's plugin in ~/.gemini, both in the state volume.
+mkdir -p "$CODEX_HOME" ~/.local/state/gemini
+/usr/local/bin/vendetta install codex
+/usr/local/bin/vendetta install agy
 # Claude's login is the admin's, through the proxy: a credentials file here
 # would be adopted on a 401, so none stays. A sandbox of an instance with its
 # own account ("own") keeps its /login.
