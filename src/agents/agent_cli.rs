@@ -1027,8 +1027,21 @@ fn run(client: &Client, command: Command) -> Result<Value> {
             managers: conversations(client, &managers)?,
         })?,
         Command::Notify => ("notify_reply", json!({})),
+        // Any key a reminder named: one no listing has, as another worker's
+        // form of a member's key, goes to the worker as it is.
         Command::Ack { agents } => typed(vendetta_protocol::rpc::teams::AcknowledgeMembers {
-            agents: conversations(client, &agents)?,
+            agents: agents
+                .iter()
+                .map(|reference| {
+                    conversation(client, reference).or_else(|error| {
+                        if reference.starts_with("vendetta:") {
+                            Ok(reference.clone())
+                        } else {
+                            Err(error)
+                        }
+                    })
+                })
+                .collect::<Result<_>>()?,
         })?,
         Command::Mute { agents } => typed(MuteAgents {
             agents: conversations(client, &agents)?,

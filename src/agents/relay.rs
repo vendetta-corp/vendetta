@@ -253,6 +253,21 @@ pub(crate) fn acted(manager: Option<&str>, members: &[String]) {
         .retain(|(to, event)| !settled(to, event));
 }
 
+/// Whether a reminder to `manager`, due or waiting, names `key` as its member.
+pub(crate) fn names(manager: &str, key: &str) -> bool {
+    let named = |to: &str, event: &Event<()>| {
+        to == manager && (event.member == key || event.process == key)
+    };
+    reminders(|list| {
+        list.iter()
+            .any(|reminder| named(&reminder.manager, &reminder.event))
+    }) || WAITING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .iter()
+        .any(|(to, event)| named(to, event))
+}
+
 /// What `manager` was told of and has not acted on, oldest first: members
 /// still in its team, idle now (`idle`, by conversation key), but those in
 /// `shown`, whose news the notice carries.
@@ -1681,5 +1696,20 @@ mod tests {
         assert!(!already_read("m1", "b", &anchor, 1_500), "another member");
         read_at("m1", "a", (0..40).map(|n| n.to_string()), 3_000);
         assert!(!already_read("m1", "a", &anchor, 1_500), "bounded");
+    }
+    #[test]
+    fn a_reminder_names_its_member_to_its_manager_alone_until_acted_on() {
+        REMIND_AFTER_MS.store(60_000, Ordering::Relaxed);
+        let left = Event {
+            member: "names-left".into(),
+            process: "names-left-process".into(),
+            ..event(Kind::Finished, "Docs pass", "Done.")
+        };
+        arm("names-lead", &[left], 1_000);
+        assert!(names("names-lead", "names-left"));
+        assert!(names("names-lead", "names-left-process"));
+        assert!(!names("names-other", "names-left"));
+        acted(Some("names-lead"), &["names-left".into()]);
+        assert!(!names("names-lead", "names-left"));
     }
 }

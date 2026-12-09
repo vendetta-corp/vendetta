@@ -1092,8 +1092,16 @@ fn acknowledge_members(control: &mut Control, _name: &str, arguments: Value) -> 
     use vendetta_protocol::rpc::teams::{AcknowledgeMembers, Acknowledged};
     let request: AcknowledgeMembers = serde_json::from_value(arguments)?;
     ensure!(!request.agents.is_empty(), "Name a member to acknowledge");
+    // A key as a reminder named it, and as this worker holds it: one of its own
+    // agents wrapped in its own worker id is that agent.
+    let own = crate::worker::coordinator::worker_id();
+    let mut keys = request.agents.clone();
+    keys.extend(request.agents.iter().filter_map(|key| {
+        let down = crate::worker::shared::down(own.as_deref()?, key);
+        (down != *key).then_some(down)
+    }));
     if control.is_owner() {
-        crate::agents::relay::acted(None, &request.agents);
+        crate::agents::relay::acted(None, &keys);
         return Ok(serde_json::to_value(Acknowledged {
             agents: request.agents,
             ..Acknowledged::default()
@@ -1103,18 +1111,23 @@ fn acknowledge_members(control: &mut Control, _name: &str, arguments: Value) -> 
         .launcher()
         .context("Only a manager or the owner acknowledges members")?;
     let teams = crate::agents::teams::current();
-    if let Some(other) = request
-        .agents
-        .iter()
-        .find(|agent| !teams.manages(&caller, agent))
-    {
+    // A member, or any key a reminder to this manager names, as one left behind
+    // by a member since released.
+    let settles = |agent: &String| {
+        let down = own.as_deref().map_or_else(
+            || agent.clone(),
+            |id| crate::worker::shared::down(id, agent),
+        );
+        teams.manages(&caller, &down) || crate::agents::relay::names(&caller, agent)
+    };
+    if let Some(other) = request.agents.iter().find(|agent| !settles(agent)) {
         return Ok(serde_json::to_value(Acknowledged {
             agents: Vec::new(),
             rejected: true,
             reason: Some(format!("{other} is not a member of your team")),
         })?);
     }
-    crate::agents::relay::acted(Some(&caller), &request.agents);
+    crate::agents::relay::acted(Some(&caller), &keys);
     Ok(serde_json::to_value(Acknowledged {
         agents: request.agents,
         ..Acknowledged::default()
