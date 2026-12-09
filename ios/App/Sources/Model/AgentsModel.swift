@@ -17,14 +17,9 @@ extension AppModel {
         return KnownHarnesses.name(id)
     }
 
-    /// The harness a launch in a sandbox names: the chosen one when
-    /// sandboxes run it, else the default when they do, else the first they
-    /// run; nil when they run none.
+    /// The harness a launch in a sandbox names (`[WireHarness].sandboxProvider`).
     func sandboxProvider(_ chosen: String) -> String? {
-        let ids = harnesses.inSandboxes.map(\.id)
-        if ids.contains(chosen) { return chosen }
-        if let fallback = launchOptions?.defaultProvider, ids.contains(fallback) { return fallback }
-        return ids.first
+        harnesses.sandboxProvider(chosen, default: launchOptions?.defaultProvider)
     }
 
     /// What a sandbox's project says while a harness it does not run is picked.
