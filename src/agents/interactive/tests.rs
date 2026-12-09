@@ -549,7 +549,7 @@ fn distinguishes_absent_socket_from_symlink_or_regular_file() {
     symlink(&real_directory, &fixture.client.directory).unwrap();
     assert!(fixture.client.inspect().is_err());
     let mut unsupported = agent();
-    unsupported.provider = "gemini".parse().unwrap();
+    unsupported.provider = "agy".parse().unwrap();
     assert!(inspect(&unsupported, "invalid").unwrap().is_none());
 }
 

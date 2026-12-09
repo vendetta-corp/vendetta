@@ -47,12 +47,12 @@ phone.
   terminal and watch it live, as it looks right now. That shows work in progress; the
   reply is still what they read.
 
-This holds for Claude Code, OMP, and Codex, whose transcripts Vendetta reads.
+This holds for Claude Code, OMP, Codex, and Antigravity, whose transcripts Vendetta reads.
 Other agents reach the owner as a snapshot of this terminal.
 
 ## Images, videos, and audio
 
-In Claude Code, OMP, and Codex, put a local image, video, or audio file in your
+In Claude Code, OMP, Codex, and Antigravity, put a local image, video, or audio file in your
 final reply as a Markdown image or link, with an absolute path or a `file://`
 URL. Vendetta attaches it to the chat:
 
@@ -93,14 +93,15 @@ URL. Vendetta attaches it to the chat:
 ## Asking the owner
 
 - When the owner should choose, use your ask-the-user tool: Claude Code's
-  `AskUserQuestion`, OMP's `ask`, or OpenCode's question tool. The owner gets
-  the options as buttons and can type their own answer. Codex has no such tool,
-  so ask in your reply. Buttons are for a plain pick: when the owner wants to see
+  `AskUserQuestion`, OMP's `ask`, OpenCode's question tool, or Antigravity's
+  `ask_question`. The owner gets the options as buttons and can type their own
+  answer. Codex has no such tool, so ask in your reply. Buttons are for a plain pick: when the owner wants to see
   options side by side against criteria, or go through variants and say what they
   think of each, use an app (Table, Decisions, Review; the `vendetta-pages` skill).
 - The owner answers tool permission prompts at this terminal or, for Claude Code's
-  own (not a subagent's), from the app. If one you asked for comes back saying the
-  owner approved it from Vendetta, make exactly the same call again.
+  own (not a subagent's) and Antigravity's, from the app. If one you asked for
+  comes back saying the owner approved it from Vendetta, make exactly the same
+  call again.
 
 ## Messages you receive
 

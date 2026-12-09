@@ -57,7 +57,7 @@ Beside the status:
 | `nf-fa-share_alt` | ⇉ | Yours, shared with people; the preview names them |
 
 Tabs and panes also show a provider badge: Codex a purple OpenAI, omp a teal pi, Claude
-Code a peach sun, OpenCode a white code, Gemini a blue star. Titles come from the
+Code a peach sun, OpenCode a white code, Antigravity a blue rocket. Titles come from the
 terminal title, so they stay live and searchable. `?` shows the legend.
 
 ### Managers
@@ -236,7 +236,7 @@ in. It still finds agents in any other terminal and lists them under their proje
 - **Enter** raises the agent's terminal window on Hyprland; the preview shows its details.
 - Messaging, `vendetta agent`, questions, images, prompts to and interrupting Claude Code,
   omp, and OpenCode, Claude's slash commands, and stopping work as in tmux.
-- Prompts to Codex and Gemini, other providers' slash commands, and interrupting them type
+- Prompts to Codex and Antigravity, other providers' slash commands, and interrupting them type
   into the terminal, so they need tmux or Kitty.
 - An agent inside a tmux server other than Vendetta's stays unlisted.
 

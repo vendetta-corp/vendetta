@@ -735,7 +735,7 @@ uninstall() (
     fi
     # Each provider's hooks, extension, or Mod; the provider's own settings stay.
     local id
-    for id in claude codex omp opencode gemini; do
+    for id in claude codex omp opencode agy; do
         [[ -x "$bin/vendetta-harness-$id" ]] || continue
         "$bin/vendetta-harness-$id" uninstall || printf 'Could not remove the %s integration: vendetta-harness-%s uninstall\n' "$id" "$id" >&2
     done
@@ -919,7 +919,7 @@ main() {
     # Providers are optional: one that is missing or too old must not stop the rest.
     local integration output
     while read -r integration; do
-        # shellcheck disable=SC2086 # "install gemini" is a command and its argument.
+        # shellcheck disable=SC2086 # "install agy" is a command and its argument.
         if output="$("$bin/vendetta" $integration 2>&1)"; then
             [[ -z "$output" ]] || printf '%s\n' "$output"
         else
@@ -956,7 +956,7 @@ main() {
 
 # The vendetta commands that install each provider's integration, one per line.
 integrations() {
-    printf '%s\n' "install codex" "install omp" "install opencode" "install gemini"
+    printf '%s\n' "install codex" "install omp" "install opencode" "install agy"
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then

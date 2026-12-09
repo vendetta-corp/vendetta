@@ -958,7 +958,7 @@ mod tests {
     fn a_restart_finds_held_prompts_and_the_newest_read_one_by_text() {
         let mut prompts = Prompts::default();
         let (pid, start) = own();
-        let process = target(pid, &start, "gemini");
+        let process = target(pid, &start, "agy");
         let bridge = |command: &str| {
             Some(Watch::Bridge {
                 command: command.into(),
@@ -1002,7 +1002,7 @@ mod tests {
         prompts.forget_text(&failed.id);
         assert!(prompts.last_read(&process, 0).is_none());
         // Another process's are not its.
-        assert!(prompts.held(&target(pid, "other", "gemini")).is_empty());
+        assert!(prompts.held(&target(pid, "other", "agy")).is_empty());
         // Withdrawn: no longer held.
         assert!(prompts.cancel(&held, 40));
         assert!(prompts.held(&process).is_empty());
@@ -1014,7 +1014,7 @@ mod tests {
         let (pid, start) = own();
         for n in 0..300 {
             prompts.track(
-                target(pid, &start, "gemini"),
+                target(pid, &start, "agy"),
                 Some(Delivery::Waiting),
                 None,
                 Origin::owner(),
@@ -1024,7 +1024,7 @@ mod tests {
         }
         for n in 0..100 {
             prompts.track(
-                target(pid, &start, "gemini"),
+                target(pid, &start, "agy"),
                 Some(Delivery::Read),
                 None,
                 Origin::owner(),
@@ -1150,7 +1150,7 @@ mod tests {
             1,
         );
         let untracked = prompts.track(
-            target(pid, &start, "gemini"),
+            target(pid, &start, "agy"),
             None,
             None,
             Origin {

@@ -125,7 +125,7 @@ unknown and it takes no remote input. Codex falls back to its rollout files.
 | omp | `vendetta install omp` | Restart omp and resume; `/reload` does not reload extensions. After an update the worker restarts idle omp sessions itself. |
 | Claude Code 2.1.326+ | `vendetta install claude` | Restart Claude and resume; an idle session also reloads it by itself. |
 | OpenCode | `vendetta install opencode` | Restart OpenCode. |
-| Gemini CLI | `vendetta install gemini` | Restart Gemini and review `/hooks`. Settings must be strict JSON. |
+| Antigravity CLI | `vendetta install agy` | Restart agy. |
 
 - **Claude Code** gets a Mod in `$CLAUDE_CONFIG_DIR/skills/vendetta` (default
   `~/.claude/skills/vendetta`). It keeps Claude's own UI; what it adds is in
@@ -136,8 +136,13 @@ unknown and it takes no remote input. Codex falls back to its rollout files.
   servers included.
 - **OpenCode** questions need its v2 SDK APIs. With `opencode attach` the plugin runs in
   the server, so that pane is process-only.
-- **Gemini** has no cancel or error hook: an interrupted Gemini keeps its last state
-  until its next event.
+- **Antigravity CLI** gets a Vendetta plugin in `~/.gemini/config/plugins/vendetta/`: its
+  `hooks.json`, and links to the skills and MCP tools you share with this worker's own
+  agents. It reads the Vendetta skills where `install.sh` puts them, `~/.agents/skills`. Its transcripts are
+  read from `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript_full.jsonl`.
+  Its questions and permission prompts are answered from the apps. agy runs only Google
+  models, on its own login. Agents Vendetta launches have their folder added to agy's
+  `trustedWorkspaces`.
 
 `vendetta uninstall NAME` takes one out again: its hooks, extension, or Mod. The
 provider's other hooks and settings stay.
@@ -154,7 +159,7 @@ scheduler, and on macOS the worker. Then:
   conversation, and never one mid-turn or with a question or approval open;
 - approve Codex's rewritten hooks under `/hooks`.
 
-Gemini's hooks use the new binary on their next event. To update other hosts from this
+agy's hooks use the new binary on their next event. To update other hosts from this
 one, see [Upgrade](https://docs.vendetta.sh/running/upgrade/).
 
 ## Uninstalling

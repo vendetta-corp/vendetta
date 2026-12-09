@@ -16,8 +16,8 @@ apps, and the Master all use the same launcher, unless you ask for a
 - **`n`** in the chooser opens a form seeded with the selected project and folder, and
   the `[harnesses] default` provider: an omp or Claude profile, a model and effort
   (←/→ cycles the provider's suggestions, or type any), and the
-  [place](/using/projects/#starting-an-agent) it runs. Codex, omp, Claude Code, and OpenCode
-  can be launched; Gemini is listed when you start it yourself.
+  [place](/using/projects/#starting-an-agent) it runs. Codex, omp, Claude Code, OpenCode,
+  and Antigravity can be launched.
 - **`N`** creates an ordinary tmux session (a name and an existing folder) without an
   agent.
 - **Enter** on an agent selects and zooms its pane; scrollback and copy-mode work as
