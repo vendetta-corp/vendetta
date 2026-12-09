@@ -26,6 +26,8 @@ pub(crate) struct Resolved {
 /// Whether `target` can take `what` at all: a project has no apps (no
 /// Voice), and the admin's own projects and agents always have the admin's
 /// Claude and Git, so neither is listed for them, but for Claude's source.
+/// The admin's own agents always have the Codex and Antigravity logins
+/// too; everyone else only by a grant (#341).
 pub(crate) fn takes(target: &To, what: &What) -> bool {
     match target {
         To::Everyone | To::Person(_) => true,
@@ -205,6 +207,37 @@ mod tests {
                 ("skill:a".into(), vec![Everyone]),
             ]
         );
+    }
+
+    #[test]
+    fn codex_and_google_are_grants_of_their_own() {
+        let store = store(&[
+            ("person:ana", "claude"),
+            ("person:ana", "codex"),
+            ("project:ana/pinebox", "agy"),
+            ("project:vendetta", "codex"),
+            ("person:bo", "claude"),
+        ]);
+        use Source::*;
+        assert_eq!(
+            listed(&store, "project:ana/pinebox"),
+            [
+                ("claude".into(), vec![Person]),
+                ("codex".into(), vec![Person]),
+                ("agy".into(), vec![Project]),
+            ]
+        );
+        // Claude alone gives neither.
+        assert_eq!(
+            listed(&store, "person:bo"),
+            [("claude".into(), vec![Person])]
+        );
+        // The admin's own projects take them by a grant too; their own agents always have them.
+        assert_eq!(
+            listed(&store, "project:vendetta"),
+            [("codex".into(), vec![Project])]
+        );
+        assert!(!takes(&To::Host, &What::Codex) && !takes(&To::Host, &What::Agy));
     }
 
     #[test]

@@ -68,12 +68,14 @@ enum ShareTarget: Hashable, Sendable {
 
 /// The rows of a Sharing list, in its order.
 enum ShareRow: String, CaseIterable, Identifiable, Sendable {
-    case claude, git, voice, skills, mcp, passwords
+    case claude, codex, agy, git, voice, skills, mcp, passwords
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .claude: "Claude"
+        case .codex: "Codex"
+        case .agy: "Antigravity"
         case .git: "Git"
         case .voice: "Voice"
         case .skills: "Skills"
@@ -85,6 +87,8 @@ enum ShareRow: String, CaseIterable, Identifiable, Sendable {
     var symbol: String {
         switch self {
         case .claude: "sparkle"
+        case .codex: "terminal"
+        case .agy: "globe"
         case .git: "arrow.triangle.branch"
         case .voice: "mic"
         case .skills: "doc.text"
@@ -94,12 +98,14 @@ enum ShareRow: String, CaseIterable, Identifiable, Sendable {
     }
 
     /// A switch, not a picker.
-    var isSwitch: Bool { [.claude, .git, .voice].contains(self) }
+    var isSwitch: Bool { [.claude, .codex, .agy, .git, .voice].contains(self) }
 
     /// The item kinds the row holds.
     var kinds: [WireSharingKind] {
         switch self {
         case .claude: [.claude]
+        case .codex: [.codex]
+        case .agy: [.agy]
         case .git: [.git]
         case .voice: [.voice]
         case .skills: [.skill]
@@ -124,7 +130,7 @@ enum ShareRow: String, CaseIterable, Identifiable, Sendable {
     func shown(_ available: WireSharingAvailable?) -> Bool {
         guard let available else { return true }
         switch self {
-        case .claude: return available.claude
+        case .claude, .codex, .agy: return available.claude
         case .git: return available.git
         case .voice: return available.voice
         case .skills, .mcp: return available.skills
@@ -132,13 +138,14 @@ enum ShareRow: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// The rows a target's list has: a project has no Voice; my own project's Claude and Git are mine.
+    /// The rows a target's list has: a project has no Voice; my own project's Claude and Git are mine,
+    /// as are my own agents' Codex and Google logins.
     static func rows(for target: ShareTarget) -> [ShareRow] {
         switch target {
         case .everyone, .person: allCases
         case .host: [.claude]
-        case .project(nil, _): [.skills, .mcp, .passwords]
-        case .project: [.claude, .git, .skills, .mcp, .passwords]
+        case .project(nil, _): [.codex, .agy, .skills, .mcp, .passwords]
+        case .project: [.claude, .codex, .agy, .git, .skills, .mcp, .passwords]
         }
     }
 }

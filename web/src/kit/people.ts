@@ -38,7 +38,7 @@ export type Target = string;
 export const personTarget = (name: string): Target => `person:${name}`;
 export const projectTarget = (project: string, owner?: string): Target => (owner ? `project:${owner}/${project}` : `project:${project}`);
 
-const KINDS: Wire.SharingKind[] = ["claude", "git", "voice", "skill", "mcp", "tool", "vault", "item"];
+const KINDS: Wire.SharingKind[] = ["claude", "codex", "agy", "git", "voice", "skill", "mcp", "tool", "vault", "item"];
 const SOURCES: Wire.SharingSource[] = ["everyone", "person", "project"];
 const ITEM_STATES: Wire.SharingState[] = ["ok", "own", "unavailable", "gone"];
 const STATUSES: Wire.PersonStatus[] = ["online", "offline", "setting_up", "removing"];
@@ -233,7 +233,7 @@ export const loginDefaultTitle = (login: Login): string => `Default (${loginTitl
 export const loginChoice = (item: Item | undefined): Login | undefined => (item?.kind === "claude" && item.login?.choose ? item.login : undefined);
 
 /** The item a basic row shows: Claude from any source (`claude@own`) is Claude's. */
-export const basicItem = (items: Item[], kind: "claude" | "git" | "voice"): Item | undefined => items.find((i) => (kind === "claude" ? i.kind === "claude" : i.what === kind));
+export const basicItem = (items: Item[], kind: "claude" | "codex" | "agy" | "git" | "voice"): Item | undefined => items.find((i) => (kind === "claude" ? i.kind === "claude" : i.what === kind));
 
 // MARK: Words
 

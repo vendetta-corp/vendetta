@@ -1432,6 +1432,10 @@ public struct WireOverviewMe: Codable, Equatable, Sendable {
 
 public enum WireSharingKind: String, Codable, Equatable, Sendable {
 	case claude
+	/// The admin's Codex (ChatGPT) login, from the target's Claude source.
+	case codex
+	/// The admin's Antigravity (Google) login, likewise.
+	case agy
 	case git
 	case voice
 	case skill

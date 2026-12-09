@@ -1356,7 +1356,7 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/claude_proxy.py"
-paths = ["plugins/claude-proxy/**", "src/claude_proxy.rs", "crates/git-proxy/src/http.rs", "crates/git-proxy/src/listen.rs"]
+paths = ["plugins/claude-proxy/**", "src/claude_proxy.rs", "crates/git-proxy/src/http.rs", "crates/git-proxy/src/listen.rs", "src/people/sharing/**", "tests/claude_proxy.py"]
 before = ["itest"]
 needs = "claude"
 
