@@ -4,16 +4,18 @@ Rules for `plugins/claude-proxy` (the admin's Claude login) and `src/claude_prox
 
 ## Files
 
-- `plugins/claude-proxy`: the `vendetta-claude-proxy` plugin, on the admin only: one Unix socket per target (each of the admin's sandboxes and each person's) that the worker names in `src/claude_proxy.rs`; `forward.rs` checks the allow list, swaps in the admin's token, and streams to the API; `policy.rs` keeps the login's `policy_limits` answer; `token.rs` reads the login from Claude's credentials file and runs the admin's `claude auth status` to refresh it. `status.rs` is `vendetta claude-proxy status`, the plugin's command, reading the worker's `claude_login`; it and `vendetta git-proxy status` share `crates/git-proxy`'s `status.rs`. Its sockets (`listen.rs`) and HTTP relay (`http.rs`) are `crates/git-proxy`'s, shared with the git proxy (`plugins/git-proxy/AGENTS.md`), which serves the admin's git login on its own. `src/people/sandboxes/proxy_check.rs` is the image build's check of Claude's socket mode.
+- `plugins/claude-proxy`: the `vendetta-claude-proxy` plugin, on the admin only: one Unix socket per target (each of the admin's sandboxes and each person's) that the worker names in `src/claude_proxy.rs`; `forward.rs` checks the allow list, swaps in the admin's token, and streams to the API; `policy.rs` keeps the login's `policy_limits` answer; `token.rs` reads the login from Claude's credentials file and runs the admin's `claude auth status` to refresh it. `status.rs` is `vendetta claude-proxy status`, the plugin's command, reading the worker's `claude_login`; it and `vendetta git-proxy status` share `crates/git-proxy`'s `status.rs`. Its sockets (`listen.rs`) and HTTP relay (`http.rs`) are `crates/git-proxy`'s, shared with the git proxy (`plugins/git-proxy/AGENTS.md`), which serves the admin's git login on its own. `src/people/sandboxes/proxy_check.rs` is the image build's check of Claude's socket mode. `codex/` serves the admin's Codex login (#298) on each `worker:ID` host target's `codex.sock`: `login.rs` reads `~/.codex/auth.json` and runs `codex app-server` to refresh it, `mod.rs` answers `whoami`, declines the WebSocket, checks the allow list, and swaps the token.
 - `src/claude_proxy.rs`: every target (the admin's sandboxes, people's sandboxes, and the
   host's agents while they take the coordinator's login), with what the resolver gives each
   and where its login comes from (`login`: the entry's source, else `[claude] login`); the
   Claude proxy serves the login to those of its side that get it and makes their folders,
   which a sandbox mounts. It keeps each side's report apart and merges them in
   `claude_login`. The tools plugin takes the same targets (`tools_targets`).
-- `src/claude_login.rs`: Settings' Claude Login page (`claude-login`), which the worker
-  publishes as plugin `vendetta` from `claude_login`: the default, both logins, and each
-  target with its source.
+- `src/claude_login.rs`: Settings' Logins page (`claude-login`), which the worker
+  publishes as plugin `vendetta` from `claude_login`: the default, both sides' Claude and
+  Codex logins, and each target with its source.
+- `src/worker/codex_bridge.rs`: the worker's loopback port for its host's Codex agents,
+  admitting only its kept placeholder key and piping to `coordinator/proxies/codex.sock`.
 
 ## Behavior to preserve
 
@@ -62,6 +64,17 @@ These rules are the owner's: change them only when asked, and add new ones here,
   refreshed behind it on one thread, for up to a day; with none the request goes upstream.
   Only its content type and body are kept, never a header of the request or another of the
   answer's.
+- The Codex login (owner, #298) follows the host's Claude login source: only while `host`
+  takes the coordinator's login does the worker start Codex with its bridge's placeholder
+  (`CODEX_ACCESS_TOKEN`, `at-vendetta-…`, kept 0600 with the port) and `-c` base URLs to
+  it, added at launch and never kept. The bridge binds 127.0.0.1 only and drops any
+  connection whose first request lacks the key. The proxy reads only the access token,
+  account, and plan from Codex's `auth.json`, never writes it (Codex's `app-server`
+  refreshes it, near expiry, only on the coordinator), answers `whoami` itself, declines
+  Codex's WebSocket (426, so it posts over HTTP), and forwards only `POST
+  /backend-api/codex/responses` and `responses/compact`, `GET /backend-api/codex/models`,
+  and `GET /backend-api/wham/usage`, swapping the placeholder for the token and the
+  account header. Sandboxes and people get no Codex login yet (#341, #342).
 - The Claude proxy carries no git: it runs, and each target gets `claude.sock`, without the git
   proxy, and the git proxy without it. It carries no skills or MCP tools either: those are
   each worker's own tools plugin's, which runs whether or not a coordinator runs the login.
@@ -76,6 +89,7 @@ any log; sandbox changes run `tests/sandboxes.py`, whose sandboxes reach a host 
 the proxy, after the image build's check.
 
 Changes to what a coordinator's proxy answers or serves also run
-`python3 tests/coordinator_proxies.py`.
+`python3 tests/coordinator_proxies.py`; Codex login changes run `python3 tests/codex_login.py`,
+real Codex through an owned coordinator on a synthetic login and a stand-in ChatGPT.
 
 `tests/sandboxes.py` checks a sandbox keeps its own login across recreate.
