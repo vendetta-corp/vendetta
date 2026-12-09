@@ -1,7 +1,7 @@
 ---
 title: "Workflows"
 description: "A workflow is a folder in a git repository holding instructions for your agents by role, and settings for teams."
-lastUpdated: 2026-12-09
+lastUpdated: 2026-12-08
 lead: false
 ---
 
