@@ -619,8 +619,9 @@ convert anything else before uploading it, or send it as a document.
 
 A `send` naming an upload that is not `complete`, or of another `kind`, fails. A
 complete upload stays until cancelled, so a failed send is sent again without uploading
-again. Uploads are held per device, privately, at most 4 on a device (starting a fifth
-removes its least recently used) and 1 GiB in all; one untouched for 24 hours is
+again. Uploads are held per device, privately, at most 20 on a device, two messages'
+worth (starting another removes its least recently used), and 2 GiB in all, a device's
+newest nine never removed for room; one untouched for 24 hours is
 removed, and none survive a plugin restart. A connection that drops mid-upload resumes
 with `upload_start`. A send's uploads are at most 1 GiB together.
 

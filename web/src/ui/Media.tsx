@@ -118,7 +118,7 @@ export function ImageGrid({ blobs, gallery, message }: { blobs: Blob[]; gallery:
       {collageRows(images.length).map((row, r) => (
         <div className="images__row" key={r}>
           {row.map((index) => (
-            <Tile key={images[index].id} blob={images[index]} onOpen={open} overlay={index === 8 && hidden > 0 ? `+${hidden + 1}` : undefined} />
+            <Tile key={`${index}-${images[index].id}`} blob={images[index]} onOpen={open} overlay={index === 8 && hidden > 0 ? `+${hidden + 1}` : undefined} />
           ))}
         </div>
       ))}

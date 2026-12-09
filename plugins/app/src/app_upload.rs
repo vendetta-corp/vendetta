@@ -1,6 +1,8 @@
 //! Owner videos and documents uploaded in pieces: a private partial file per device and
 //! upload, resumed at the bytes held, checked once whole, and kept until the
-//! client cancels it, it sits untouched a day, or bounds evict it.
+//! client cancels it, it sits untouched a day, or bounds evict it. A device
+//! holds two messages' worth, so a message's own uploads are never evicted
+//! before its send.
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     collections::HashMap,
@@ -20,8 +22,13 @@ pub(crate) const CHUNK: u32 = 2 * 1024 * 1024;
 pub(crate) const MAX_CHUNK: usize = 4 * 1024 * 1024;
 /// One upload, a video or a document.
 pub(crate) const MAX_UPLOAD: u64 = 256 * 1024 * 1024;
-const MAX_PER_DEVICE: usize = 4;
-const MAX_TOTAL: u64 = 1024 * 1024 * 1024;
+/// Two messages' worth of uploads: the newest message's are never the least
+/// recently used.
+const MAX_PER_DEVICE: usize = 2 * MAX_PER_MESSAGE;
+/// The most attachments a message carries.
+const MAX_PER_MESSAGE: usize = 10;
+/// Two messages' worth of bytes (`MAX_SEND_UPLOAD_BYTES` each).
+const MAX_TOTAL: u64 = 2 * 1024 * 1024 * 1024;
 const IDLE: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// A whole upload, checked: what a send keeps.
@@ -148,13 +155,22 @@ impl Uploads {
             let (_, oldest) = mine.remove(0);
             self.remove(&oldest);
         }
+        // The device's newest, the message it uploads now, stay.
+        let current: Vec<_> = mine
+            .iter()
+            .rev()
+            .take(MAX_PER_MESSAGE - 1)
+            .map(|(_, key)| key.clone())
+            .collect();
         // Room in all: uploads untouched for a minute go, oldest first.
         let mut held: u64 = self.entries.values().map(|e| u64::from(e.size)).sum();
         if held + u64::from(start.size) > MAX_TOTAL {
             let mut idle: Vec<_> = self
                 .entries
                 .iter()
-                .filter(|(_, entry)| entry.touched.elapsed() >= Duration::from_secs(60))
+                .filter(|(other, entry)| {
+                    entry.touched.elapsed() >= Duration::from_secs(60) && !current.contains(other)
+                })
                 .map(|(other, entry)| (entry.touched, other.clone(), entry.size))
                 .collect();
             idle.sort();

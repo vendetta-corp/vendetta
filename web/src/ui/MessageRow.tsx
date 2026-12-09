@@ -434,7 +434,7 @@ export function MessageContent({ message, active, collapsed, onToggle, gallery, 
       {message.kind === "audio" && message.blobs[0] && <AudioFile blob={message.blobs[0]} topic={message.topic} />}
       {message.transcript && <VoiceTranscript text={message.transcript} collapsed={collapsed} onToggle={onToggle} />}
       {message.kind === "document" && message.blobs[0] && !isPage(message.blobs[0]) && <DocumentBubble blob={message.blobs[0]} />}
-      {message.kind === "album" && files.map((b) => <DocumentBubble key={b.id} blob={b} />)}
+      {message.kind === "album" && files.map((b, i) => <DocumentBubble key={`${i}-${b.id}`} blob={b} />)}
       {message.from === "owner" && message.delivery === "sending" && <UploadProgress message={message} />}
       {message.text && (message.kind === "text" ? text() : <p className="plain">{linked(message.text)}</p>)}
       {/* A history copy of a reply carries its photos and videos under its text. */}
