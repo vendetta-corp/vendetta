@@ -146,6 +146,11 @@ listen = "{relay_socket}"
                                           if a['provider'] == provider and a['id'] not in before), None),
                             lambda: f'the sandbox\'s {provider} agent: {sandbox_agents(owner)}', timeout=WAIT_S)
 
+            def ready(agent):
+                wait(lambda: any(a['id'] == agent['id'] and a['state'] in ('idle', 'input')
+                                 for a in sandbox_agents(owner)),
+                     lambda: f'the {agent["provider"]} agent to idle: {sandbox_agents(owner)}', timeout=WAIT_S)
+
             def close(agent):
                 owner.call('close_agent', {'id': agent['id']}, timeout=120)
                 wait(lambda: not any(a['id'] == agent['id'] for a in sandbox_agents(owner)) or None,
@@ -180,6 +185,7 @@ listen = "{relay_socket}"
             print('PASS a granted sandbox\'s Codex starts on its own loopback bridge: its key and base URLs, '
                   'no token')
 
+            ready(agent)
             cursor = owner.call('read_agent_messages', {'id': agent['id']})['cursor']
             sent = owner.call('send_message', {'id': agent['id'], 'text': 'Reply with the fixture text.'})
             assert 'error' not in sent, sent
@@ -205,6 +211,7 @@ listen = "{relay_socket}"
             print('PASS a granted sandbox\'s agy starts with Cloud Code on its bridge and the placeholder in its '
                   'token file in the state volume')
 
+            ready(agent)
             cursor = owner.call('read_agent_messages', {'id': agent['id']})['cursor']
             sent = owner.call('send_message', {'id': agent['id'], 'text': 'Reply with the fixture text.'})
             assert 'error' not in sent, sent
