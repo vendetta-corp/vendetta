@@ -244,12 +244,34 @@ impl Recovered {
 }
 
 pub(crate) fn process_exited(pid: u32, start: &str) -> bool {
+    // A process proven gone stays gone: a later one with its pid starts at
+    // another time. Remembered, the journals and deletion requests of every
+    // exited process, read on each listing, cost no /proc reads.
+    static EXITED: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<(u32, String)>>> =
+        std::sync::LazyLock::new(Default::default);
+    const REMEMBERED: usize = 1 << 16;
+    let exited = || {
+        EXITED
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    };
+    if !start.is_empty() && exited().contains(&(pid, start.to_owned())) {
+        return true;
+    }
     let current = crate::agents::discovery::process_start(pid);
-    if current.is_empty() {
+    let gone = if current.is_empty() {
         !vendetta_protocol::process::alive(pid)
     } else {
         !start.is_empty() && current != start
+    };
+    if gone && !start.is_empty() {
+        let mut exited = exited();
+        if exited.len() >= REMEMBERED {
+            exited.clear();
+        }
+        exited.insert((pid, start.to_owned()));
     }
+    gone
 }
 
 use vendetta_ui_common::process::boot_id;

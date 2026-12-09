@@ -1244,3 +1244,16 @@ fn an_exited_agents_hook_record_is_placed_where_its_hook_ran() {
     assert_eq!(entries[0].project, "journal-project");
     assert_eq!(entries[0].activity(), Activity::Completed);
 }
+
+#[test]
+fn a_process_proven_gone_stays_gone_and_a_running_one_is_never_remembered_gone() {
+    let pid = std::process::id();
+    let start = crate::agents::discovery::process_start(pid);
+    assert!(!start.is_empty());
+    assert!(!process_exited(pid, &start));
+    // Another process that once had this pid.
+    let earlier = format!("{}0", start);
+    assert!(process_exited(pid, &earlier));
+    assert!(process_exited(pid, &earlier));
+    assert!(!process_exited(pid, &start));
+}
