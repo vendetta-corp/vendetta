@@ -196,12 +196,16 @@ pub trait Synced: Send + Sync {
     fn approve(&self, name: &str, worker: &str) -> Result<()>;
 }
 
+/// What waits for a confirmation: its hash, and the card's lines as
+/// `(title, detail)`.
+pub type Waiting = (String, Vec<(String, String)>);
+
 /// What the worker gives the card confirming `[owner] agents_may`
 /// (`secret_confirm` with subject `owner_agents`).
 pub trait OwnerAgents: Send + Sync {
     /// What waits for the owner: its hash and the card's lines, `None` when
     /// nothing does.
-    fn waiting(&self) -> Result<Option<(String, Vec<(String, String)>)>>;
+    fn waiting(&self) -> Result<Option<Waiting>>;
     /// The owner confirms what `hash` names, refused when something else waits now.
     fn confirm(&self, hash: &str) -> Result<()>;
 }

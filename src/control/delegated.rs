@@ -131,7 +131,7 @@ pub(crate) fn confirm(shown: &[String]) -> Result<OwnerAgentsState> {
 /// What the confirmation card shows of `state`: its hash, a line per name
 /// (marked new when it waits), and what stays the owner's; `None` when
 /// nothing waits.
-fn waiting(state: &OwnerAgentsState) -> Option<(String, Vec<(String, String)>)> {
+fn waiting(state: &OwnerAgentsState) -> Option<vendetta_secrets::Waiting> {
     if state.pending.is_empty() {
         return None;
     }
@@ -157,7 +157,7 @@ fn waiting(state: &OwnerAgentsState) -> Option<(String, Vec<(String, String)>)> 
 pub(crate) struct Card;
 
 impl vendetta_secrets::OwnerAgents for Card {
-    fn waiting(&self) -> Result<Option<(String, Vec<(String, String)>)>> {
+    fn waiting(&self) -> Result<Option<vendetta_secrets::Waiting>> {
         Ok(waiting(&current()?))
     }
 

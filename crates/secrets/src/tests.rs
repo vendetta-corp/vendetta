@@ -1871,7 +1871,7 @@ struct FakeOwnerAgents {
 }
 
 impl OwnerAgents for FakeOwnerAgents {
-    fn waiting(&self) -> Result<Option<(String, Vec<(String, String)>)>> {
+    fn waiting(&self) -> Result<Option<Waiting>> {
         let configured = self.configured.lock().unwrap().clone();
         let confirmed = self.confirmed.lock().unwrap().clone();
         if configured.iter().all(|name| confirmed.contains(name)) {
