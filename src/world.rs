@@ -26,9 +26,11 @@ mod project_file_idle;
 pub(crate) mod sandbox;
 mod secrets;
 mod team_create;
+mod team_relay;
 mod teams;
 mod tests;
 pub(crate) mod worker;
+mod worker_agents;
 mod workflow_agents;
 mod workflow_delivery;
 mod workflows;
@@ -506,21 +508,7 @@ impl World {
     /// outside every tmux server, as a person starts one in a terminal.
     pub(crate) fn spawn(&self, cwd: &Path, session: &str) -> Agent {
         // A terminal of its own, as an agent outside tmux has.
-        let (mut master, mut slave) = (0, 0);
-        // SAFETY: openpty writes the two descriptors it opens.
-        let opened = unsafe {
-            libc::openpty(
-                &mut master,
-                &mut slave,
-                std::ptr::null_mut(),
-                std::ptr::null(),
-                std::ptr::null(),
-            )
-        };
-        assert_eq!(opened, 0, "openpty");
-        // SAFETY: both were just opened and are owned here alone.
-        let (master, slave) =
-            unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
+        let (master, slave) = pty();
         let pid = detached(
             &self.dir.path().join("launch-fixture"),
             cwd,
@@ -562,16 +550,10 @@ impl World {
 
     /// As [`Self::status`], for the agent of process `pid`.
     pub(crate) fn status_of(&self, pid: u32, changes: Value) {
-        let path = vendetta_agents::agents::hooks::directory().join(format!("{pid}.json"));
-        let mut record: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        record["updated_ms"] = json!(chrono::Utc::now().timestamp_millis());
-        record
-            .as_object_mut()
-            .unwrap()
-            .extend(changes.as_object().unwrap().clone());
-        let partial = path.with_extension("tmp");
-        std::fs::write(&partial, record.to_string()).unwrap();
-        std::fs::rename(partial, path).unwrap();
+        write_status(
+            &vendetta_agents::agents::hooks::directory().join(format!("{pid}.json")),
+            changes,
+        );
     }
 
     /// `agent` as `list_agents` lists it.
@@ -589,6 +571,38 @@ impl World {
 /// Starts `program` in `cwd` on terminal `slave`, in a session of its own,
 /// orphaned at once as an agent a person started elsewhere is: no ancestor
 /// of this test (a tmux pane it may run in) is its. Its pid.
+/// Merges `changes` into the status record at `path`, as an agent's hooks
+/// would, `updated_ms` now unless it names one.
+fn write_status(path: &Path, changes: Value) {
+    let mut record: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    record["updated_ms"] = json!(chrono::Utc::now().timestamp_millis());
+    record
+        .as_object_mut()
+        .unwrap()
+        .extend(changes.as_object().unwrap().clone());
+    let partial = path.with_extension("tmp");
+    std::fs::write(&partial, record.to_string()).unwrap();
+    std::fs::rename(partial, path).unwrap();
+}
+
+/// A new pseudo-terminal: its master and slave ends.
+fn pty() -> (OwnedFd, OwnedFd) {
+    let (mut master, mut slave) = (0, 0);
+    // SAFETY: openpty writes the two descriptors it opens.
+    let opened = unsafe {
+        libc::openpty(
+            &mut master,
+            &mut slave,
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            std::ptr::null(),
+        )
+    };
+    assert_eq!(opened, 0, "openpty");
+    // SAFETY: both were just opened and are owned here alone.
+    unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) }
+}
+
 fn detached(program: &Path, cwd: &Path, set: &[(&str, &std::ffi::OsStr)], slave: OwnedFd) -> u32 {
     use std::ffi::CString;
     let c = |bytes: &[u8]| CString::new(bytes).unwrap();
@@ -670,6 +684,10 @@ const AGENT_DIR: &str = "VENDETTA_WORLD_DIR";
 const AGENT_NATIVE: &str = "VENDETTA_WORLD_NATIVE";
 /// Where it writes its status record.
 const AGENT_HOOKS: &str = "VENDETTA_WORLD_HOOKS";
+/// The worker's control socket it calls, when the test names one.
+const AGENT_CONTROL: &str = "VENDETTA_WORLD_CONTROL";
+/// Set: it is the owner at a terminal, calling the worker as told, not an agent.
+const AGENT_OWNER: &str = "VENDETTA_WORLD_OWNER";
 /// Its conversation, when not `fixture-PID`.
 const AGENT_SESSION: &str = "VENDETTA_WORLD_SESSION";
 
@@ -767,6 +785,12 @@ pub(crate) fn agent_main() {
         return;
     };
     let pid = std::process::id();
+    // The owner at a terminal of their own: it only calls, never reports.
+    if vendetta_instance::var_os(AGENT_OWNER).is_some() {
+        answer_calls(&dir, pid);
+        std::thread::sleep(std::time::Duration::from_secs(600));
+        std::process::exit(0);
+    }
     let start = vendetta_protocol::process::process_start(pid);
     let log = dir.join(format!("input-{pid}.log"));
     let args = std::fs::read_to_string(dir.join(format!("args-{pid}"))).unwrap_or_default();
@@ -839,6 +863,7 @@ pub(crate) fn agent_main() {
         }
         std::process::exit(1);
     }
+    answer_calls(&dir, pid);
     // It ends after a minute, or the seconds the test's `lifetime` names.
     let lifetime = std::fs::read_to_string(dir.join("lifetime"))
         .ok()
@@ -908,6 +933,39 @@ pub(crate) fn agent_main() {
         }
         let _ = stream.write_all(format!("{response}\n").as_bytes());
     }
+}
+
+/// Answers each `call-PID` file the test writes in `dir`: `{method, params}`
+/// called on the worker's control socket from this process `pid`, as its
+/// own CLI would; the answer in `called-PID`, `{result}` or `{error}`.
+fn answer_calls(dir: &Path, pid: u32) {
+    let (request, answer) = (
+        dir.join(format!("call-{pid}")),
+        dir.join(format!("called-{pid}")),
+    );
+    vendetta_instance::spawn(move || {
+        loop {
+            if let Ok(text) = std::fs::read_to_string(&request) {
+                let _ = std::fs::remove_file(&request);
+                let asked: Value = serde_json::from_str(&text).unwrap();
+                let called = vendetta_instance::var_os(AGENT_CONTROL)
+                    .map(PathBuf::from)
+                    .map_or_else(vendetta_protocol::socket_path, Ok)
+                    .and_then(|socket| vendetta_protocol::Client::connect(&socket, "fixture"))
+                    .and_then(|client| {
+                        client.call(asked["method"].as_str().unwrap(), asked["params"].clone())
+                    });
+                let written = match called {
+                    Ok(result) => json!({"result": result}),
+                    Err(error) => json!({"error": format!("{error:#}")}),
+                };
+                let partial = answer.with_extension("tmp");
+                std::fs::write(&partial, written.to_string()).unwrap();
+                std::fs::rename(partial, &answer).unwrap();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    });
 }
 
 /// Makes `folder`, private to this user.

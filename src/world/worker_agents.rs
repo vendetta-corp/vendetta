@@ -1,0 +1,215 @@
+//! Fixture agents a [`Worker`] finds as its own: started outside tmux with
+//! its instance's home and XDG folders, reporting in its hooks folder,
+//! keeping transcripts where its fixture harness reads them, and calling its
+//! control socket from their own process, as an agent's CLI does.
+
+use super::worker::Worker;
+use super::*;
+
+/// The variables a worker's instance names its folders by.
+const FOLDERS: [&str; 5] = [
+    "HOME",
+    "XDG_STATE_HOME",
+    "XDG_CONFIG_HOME",
+    "XDG_RUNTIME_DIR",
+    "XDG_DATA_HOME",
+];
+
+impl Worker {
+    /// Where its fixture agents note their arguments and log their input.
+    pub(crate) fn agents_dir(&self) -> PathBuf {
+        self.dir.join("agents")
+    }
+
+    /// The script that starts a fixture agent of this worker, or with
+    /// `owner` the owner's helper; both made once.
+    fn launcher(&self, owner: bool) -> PathBuf {
+        let dir = self.agents_dir();
+        let launcher = dir.join(if owner {
+            "launch-owner"
+        } else {
+            "launch-fixture"
+        });
+        if launcher.exists() {
+            return launcher;
+        }
+        let home = dir.join("fixture-home");
+        std::fs::create_dir_all(home.join("sessions/fixture")).unwrap();
+        self.instance.set_var("FIXTURE_AGENT_DIR", home.as_os_str());
+        // Its agents outlast any one test.
+        std::fs::write(dir.join("lifetime"), "600").unwrap();
+        let (native, hooks) = self.run(|| {
+            (
+                vendetta_agents::agents::interactive::directory().unwrap(),
+                vendetta_agents::agents::hooks::directory(),
+            )
+        });
+        private(&native);
+        private(&hooks);
+        let control = self.run(vendetta_protocol::socket_path).unwrap();
+        let quote = |path: &Path| format!("'{}'", path.display());
+        let folders: String = FOLDERS
+            .iter()
+            .map(|name| {
+                let value = self.run(|| vendetta_instance::var_os(name)).unwrap();
+                format!(" {name}={}", quote(Path::new(&value)))
+            })
+            .collect();
+        // The owner's helper runs under a name no harness detects.
+        for (script, name, owner) in [
+            ("launch-fixture", vendetta_layers_testing::fixture::ID, ""),
+            ("launch-owner", "owner", " VENDETTA_WORLD_OWNER=1"),
+        ] {
+            let program = dir.join(name);
+            std::os::unix::fs::symlink(std::env::current_exe().unwrap(), &program).unwrap();
+            let script = dir.join(script);
+            std::fs::write(
+                &script,
+                format!(
+                    "#!/bin/sh\nprintf '%s\\n' \"$@\" > {dir}/args-$$\n\
+                     export{folders}{owner} {CONTROL}={control} {DIR}={dir} {NATIVE}={native} {HOOKS}={hooks}\n\
+                     unset TMUX TMUX_PANE VENDETTA_CONFIG\n\
+                     exec {program} --exact world::tests::fixture_agent --nocapture\n",
+                    dir = quote(&dir),
+                    native = quote(&native),
+                    hooks = quote(&hooks),
+                    program = quote(&program),
+                    control = quote(&control),
+                    CONTROL = AGENT_CONTROL,
+                    DIR = AGENT_DIR,
+                    NATIVE = AGENT_NATIVE,
+                    HOOKS = AGENT_HOOKS,
+                ),
+            )
+            .unwrap();
+            std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+                .unwrap();
+        }
+        launcher
+    }
+
+    /// A fixture agent the owner started outside tmux, in `cwd`, with
+    /// conversation `session`, once it reported to this worker.
+    pub(crate) fn start_agent(&self, cwd: &Path, session: &str) -> Agent {
+        let (master, slave) = pty();
+        let pid = detached(
+            &self.launcher(false),
+            cwd,
+            &[(AGENT_SESSION, std::ffi::OsStr::new(session))],
+            slave,
+        );
+        let (hooks, native) = self.run(|| {
+            (
+                vendetta_agents::agents::hooks::directory(),
+                vendetta_agents::agents::interactive::directory().unwrap(),
+            )
+        });
+        let record = hooks.join(format!("{pid}.json"));
+        wait("the agent reports", || record.exists());
+        let record: Value = serde_json::from_slice(&std::fs::read(&record).unwrap()).unwrap();
+        let start = record["process_start"].as_str().unwrap().to_owned();
+        let socket = native.join(format!(
+            "{}-{pid}-{start}.sock",
+            vendetta_layers_testing::fixture::ID
+        ));
+        wait("the agent's bridge", || socket.exists());
+        Agent {
+            _terminal: Some(master),
+            pid,
+            start,
+            session: record["session_id"].as_str().unwrap().to_owned(),
+            dir: self.agents_dir(),
+        }
+    }
+
+    /// The owner at a terminal of their own, outside tmux, to call this
+    /// worker as [`Self::as_agent`] calls it for an agent.
+    pub(crate) fn owner(&self) -> Agent {
+        let (master, slave) = pty();
+        let cwd = self.agents_dir();
+        let pid = detached(&self.launcher(true), &cwd, &[], slave);
+        Agent {
+            _terminal: Some(master),
+            pid,
+            start: vendetta_protocol::process::process_start(pid),
+            session: String::new(),
+            dir: cwd,
+        }
+    }
+
+    /// Changes `agent`'s status record, as its hooks would.
+    pub(crate) fn status(&self, agent: &Agent, changes: Value) {
+        let hooks = self.run(vendetta_agents::agents::hooks::directory);
+        write_status(&hooks.join(format!("{}.json", agent.pid)), changes);
+    }
+
+    /// Ends `agent`'s turn in its transcript with `text`, its final reply.
+    pub(crate) fn reply(&self, agent: &Agent, text: &str) {
+        let folder = self.agents_dir().join("fixture-home/sessions/fixture");
+        let suffix = format!("_{}.jsonl", agent.session);
+        let path = std::fs::read_dir(&folder)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .find(|path| path.to_str().is_some_and(|path| path.ends_with(&suffix)))
+            .unwrap_or_else(|| folder.join(format!("0{suffix}")));
+        let turn = std::fs::read_to_string(&path).map_or(0, |text| text.lines().count());
+        let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let records = [
+            json!({"type": "message", "id": format!("u{turn}"), "parentId": null,
+                   "timestamp": now, "message": {"role": "user",
+                   "content": [{"type": "text", "text": "Go"}]}}),
+            json!({"type": "message", "id": format!("a{turn}"), "parentId": format!("u{turn}"),
+                   "timestamp": now, "message": {"role": "assistant", "stopReason": "stop",
+                   "content": [{"type": "text", "text": text}]}}),
+        ];
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .unwrap();
+        for record in records {
+            std::io::Write::write_all(&mut file, format!("{record}\n").as_bytes()).unwrap();
+        }
+    }
+
+    /// Calls `method` on this worker's control socket from `agent`'s own
+    /// process, as the agent's `vendetta agent` does; from [`Self::owner`]'s,
+    /// as the owner's.
+    pub(crate) fn as_agent(
+        &self,
+        agent: &Agent,
+        method: &str,
+        params: Value,
+    ) -> anyhow::Result<Value> {
+        let answer = agent.dir.join(format!("called-{}", agent.pid));
+        let _ = std::fs::remove_file(&answer);
+        let request = agent.dir.join(format!("call-{}", agent.pid));
+        let partial = request.with_extension("tmp");
+        std::fs::write(
+            &partial,
+            json!({"method": method, "params": params}).to_string(),
+        )
+        .unwrap();
+        std::fs::rename(partial, request).unwrap();
+        wait(&format!("the agent calls {method}"), || answer.exists());
+        let answered: Value = serde_json::from_slice(&std::fs::read(&answer).unwrap()).unwrap();
+        std::fs::remove_file(answer).unwrap();
+        match answered["error"].as_str() {
+            Some(error) => Err(anyhow::anyhow!("{error}")),
+            None => Ok(answered["result"].clone()),
+        }
+    }
+
+    /// A connection to its control socket subscribed to `topics`.
+    pub(crate) fn subscribed(
+        &self,
+        topics: &[vendetta_protocol::Topic],
+    ) -> vendetta_protocol::Client {
+        let client = self
+            .run(|| vendetta_protocol::Client::connect(&vendetta_protocol::socket_path()?, "world"))
+            .unwrap();
+        self.run(|| client.subscribe(topics)).unwrap();
+        client
+    }
+}
