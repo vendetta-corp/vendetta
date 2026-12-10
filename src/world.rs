@@ -25,6 +25,7 @@ mod project_file;
 mod project_file_idle;
 pub(crate) mod sandbox;
 mod sandbox_recreate;
+mod sandbox_schedules;
 mod secrets;
 mod team_create;
 mod team_relay;

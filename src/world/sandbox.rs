@@ -6,7 +6,8 @@
 //! What a container's mounts would do is done with paths: the clone and
 //! inbox are bound at their own path, so they are the same folders here; the
 //! image's home (`/home/agent`) is the container's own folder, its volumes
-//! linked in where the spec mounts them. The image is nothing: building one
+//! moved in where the spec mounts them while it exists (no symlinks: native
+//! sockets refuse a folder through one). The image is nothing: building one
 //! records its tag, and a throwaway run or exec runs on this host in the
 //! container's folders. What only a runtime has (other mounts, limits,
 //! users, tmux in the image) is not modelled.
@@ -149,7 +150,7 @@ impl Boxes {
             );
             let at = self.inside(&spec.name, Path::new(&volume.path));
             std::fs::create_dir_all(at.parent().unwrap())?;
-            std::os::unix::fs::symlink(self.volume(&volume.volume), &at)?;
+            std::fs::rename(self.volume(&volume.volume), &at)?;
         }
         let mut env: Vec<(String, Option<std::ffi::OsString>)> = spec
             .env
@@ -323,7 +324,12 @@ impl Boxes {
         };
         ensure!(!running || force, "{name} runs: stop it first");
         self.stop(name)?;
-        self.state.lock().unwrap().containers.remove(name);
+        let made = self.state.lock().unwrap().containers.remove(name);
+        // Its volumes go back where they are kept.
+        for volume in made.iter().flat_map(|made| &made.spec.volumes) {
+            let at = self.inside(name, Path::new(&volume.path));
+            std::fs::rename(&at, self.volume(&volume.volume))?;
+        }
         let _ = std::fs::remove_dir_all(self.folder(name));
         Ok(())
     }
@@ -741,6 +747,12 @@ impl Host {
             .filter(|agent| agent["sandbox"]["name"] == name)
             .cloned()
             .collect()
+    }
+
+    /// Sandbox `name`'s home (`/home/agent`), running or not.
+    pub(crate) fn home(&self, name: &str) -> PathBuf {
+        self.boxes
+            .inside(&format!("{PREFIX}{name}"), Path::new(HOME))
     }
 
     /// Sandbox `name`'s worker, as its container runs it.
