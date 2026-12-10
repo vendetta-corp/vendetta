@@ -24,7 +24,7 @@
 # skips them, nightly still runs them. Each names its issue; fix the wait and take it out.
 
 [before]
-itest = "cargo build --profile itest --locked"
+itest = "cargo build --profile itest --locked --features vendetta/test-hooks,vendetta-provision-ssh/test-hooks && cargo build --profile itest --locked -p vendetta-provision-fake"  # test-hooks: the fake provisioner (tests/fixtures/build.py)
 sandbox = "python3 tests/fixtures/sandbox_build.py"  # the image's binaries, built in its base
 hud = "cargo build --profile itest --locked -p vendetta-hud"
 harness-echo = "cargo build --profile itest --locked -p vendetta-harness --example harness-echo"

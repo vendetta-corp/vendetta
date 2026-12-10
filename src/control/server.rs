@@ -301,7 +301,10 @@ impl Server {
         vendetta_agents::agents::harness_plugins::install(&server.path, server.publisher());
         vendetta_projects::projects::registry::install(server.publisher());
         vendetta_people::people::sandboxes::host_calls::install(server.publisher());
-        vendetta_people::people::sandboxes::report::serve_here(server.reporter_connect());
+        #[cfg(test)]
+        {
+            *REPORTER.lock().unwrap() = Some(std::sync::Arc::new(server.reporter_connect()));
+        }
         // `hello` answers with this executable's hash: read it now, off any
         // connection's first call.
         vendetta_instance::Builder::new()
@@ -367,8 +370,9 @@ impl Server {
         }
     }
 
-    /// A sandbox's reporter in this process (only a test runs one here):
-    /// its connections, served as the reporter's.
+    /// A test's sandbox reporter in this process: its connections, served
+    /// as the reporter's.
+    #[cfg(test)]
     fn reporter_connect(&self) -> Box<dyn Fn() -> std::io::Result<UnixStream> + Send + Sync> {
         let (hub, tmux_socket, supervision, stop) = (
             self.hub.clone(),
@@ -3612,3 +3616,18 @@ mod plugin_prompt_tests;
 mod services_tests;
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+vendetta_instance::instance_local! {
+    /// This instance's worker's connections for a test's sandbox reporter.
+    static REPORTER: Mutex<Option<std::sync::Arc<vendetta_people::people::sandboxes::report::Connect>>> =
+        Mutex::new(None);
+}
+
+/// How a test's sandbox reporter in this instance reaches its worker, once
+/// the worker serves.
+#[cfg(test)]
+pub(crate) fn reporter_connect() -> Option<vendetta_people::people::sandboxes::report::Connect> {
+    let connect = REPORTER.lock().unwrap().clone()?;
+    Some(Box::new(move || connect()))
+}

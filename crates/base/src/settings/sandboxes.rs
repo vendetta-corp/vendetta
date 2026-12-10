@@ -358,7 +358,8 @@ pub fn validate(settings: &Settings) -> Result<()> {
         );
         // `fake` is the tests' provisioner (plugins/provision-fake), never shipped.
         ensure!(
-            matches!(settings.runtime.as_str(), "docker" | "podman" | "fake"),
+            matches!(settings.runtime.as_str(), "docker" | "podman")
+                || (cfg!(feature = "test-hooks") && settings.runtime == "fake"),
             "hosts.{name}: runtime must be docker or podman"
         );
         ensure!(

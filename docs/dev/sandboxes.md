@@ -18,7 +18,8 @@ Read with people.md, which points here. File notes for sandboxes (`people::sandb
   namespaces over this host's read-only root, its image the build context's programs and the
   Dockerfile's `sandbox` stage's environment, `exec` a `setns` through a pidfd; it passes on
   every `VENDETTA_TEST_*` variable; people's sandboxes run on it when `VENDETTA_TEST_PEOPLE_RUNTIME=fake`
-  (`provisioner::people`). `tests/sandbox_logic.py` runs on it; image, network,
+  (`provisioner::people`). Only the `test-hooks` features take either, and only the itest build
+  (`tests/fixtures/build.py`) enables them and builds the fake. `tests/sandbox_logic.py` runs on it; image, network,
   ownership, and limits stay with `tests/sandboxes.py` on a real runtime.
 - `people::sandboxes` `Sandbox`: `remote()` is an SSH host (the image lives
   there), `mounts()` whether anything of this host is mounted: false on an SSH host and for a

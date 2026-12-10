@@ -5,6 +5,10 @@ edition = "2024"
 description = "What every area of the vendetta binary builds on: config.toml's settings and checks, this worker's identity, link, proxies and credentials"
 license = "AGPL-3.0-only"
 
+[features]
+# The tests' fake provisioner as a host's runtime: never in a shipped build.
+test-hooks = []
+
 [dependencies]
 vendetta-instance = { path = "../instance" }
 anyhow.workspace = true

@@ -22,6 +22,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(feature = "test-hooks")]
 /// A provisioner a test runs in its own process, found by [`Driver::find`]
 /// before any program: each call is a function call, and the reporter's
 /// command a stream.
@@ -31,13 +32,16 @@ pub trait InProcess: Provisioner + Send + Sync {
 }
 
 /// The in-process provisioners: installed by tests, never removed.
+#[cfg(feature = "test-hooks")]
 static IN_PROCESS: std::sync::Mutex<BTreeMap<String, std::sync::Arc<dyn InProcess>>> =
     std::sync::Mutex::new(BTreeMap::new());
 
 /// What [`Driver::path`] is for an in-process provisioner: no program's.
+#[cfg(feature = "test-hooks")]
 const IN_PROCESS_PREFIX: &str = "in-process:";
 
 /// Makes `provisioner` runtime `name`'s in this process.
+#[cfg(feature = "test-hooks")]
 pub fn install(name: &str, provisioner: std::sync::Arc<dyn InProcess>) {
     IN_PROCESS
         .lock()
@@ -456,6 +460,7 @@ impl Driver {
     /// The provisioner `name`, beside `beside` (the core's own executable's
     /// folder) or on `PATH`.
     pub fn find(name: &str, beside: Option<&Path>, program: Option<PathBuf>) -> Result<Self> {
+        #[cfg(feature = "test-hooks")]
         if IN_PROCESS.lock().unwrap().contains_key(name) {
             return Ok(Self {
                 name: name.to_owned(),
@@ -481,6 +486,7 @@ impl Driver {
     }
 
     /// The in-process provisioner this driver runs, if it is one.
+    #[cfg(feature = "test-hooks")]
     fn in_process(&self) -> Option<std::sync::Arc<dyn InProcess>> {
         let name = self.path.to_str()?.strip_prefix(IN_PROCESS_PREFIX)?;
         IN_PROCESS.lock().unwrap().get(name).cloned()
@@ -488,6 +494,7 @@ impl Driver {
 
     /// An `ExecCommand`'s process as one stream, from an in-process
     /// provisioner; `None` from a program, whose command the caller runs.
+    #[cfg(feature = "test-hooks")]
     pub fn stream(&self, request: Request) -> Option<Result<std::os::unix::net::UnixStream>> {
         Some(self.in_process()?.stream(request))
     }
@@ -512,6 +519,7 @@ impl Driver {
             settings: self.settings.clone(),
             deadline_ms: deadline_ms(deadline),
         };
+        #[cfg(feature = "test-hooks")]
         if let Some(provisioner) = self.in_process() {
             return provisioner.call(call).and_then(|value| {
                 serde_json::from_value(value)
@@ -535,6 +543,7 @@ impl Driver {
             settings: self.settings.clone(),
             deadline_ms: deadline_ms(deadline),
         };
+        #[cfg(feature = "test-hooks")]
         if let Some(provisioner) = self.in_process() {
             return provisioner.host(call).and_then(|value| {
                 serde_json::from_value(value)

@@ -35,9 +35,13 @@ exits on a panic.
 `world::sandbox::Host::start(name, projects, toml)` is a worker whose `[sandboxes] runtime`
 is `world`, an in-process provisioner (`vendetta_provision::install`): a container is a
 `Worker` in the sandbox's environment, its home the container's folder with its volumes
-linked in, and its reporter `report::serve` on a socket pair, served by that worker as its
+moved in, and its reporter `report::serve_with` on a socket pair, served by that worker as its
 reporter's. `create(name)` makes one as `vendetta sandbox create` does; `inside(name)` is its
 worker. The clone and inbox are the same folders on both sides; other mounts, images, limits,
 and tmux in the image are not modelled.
+What only these tests call (`vendetta_provision::install`, `report::serve_with`,
+`cli::install_as`, a coordinator's `serve::stop`) is behind each crate's `test-hooks` feature,
+which only the `vendetta` crate's dev-dependencies enable; the worker's reporter connections
+are `#[cfg(test)]`.
 The worker side's statics are `instance_local!`, so a process's workers share only process
 facts (boot, namespace), install-once code tables, static data, and signal handling.

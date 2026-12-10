@@ -298,17 +298,21 @@ fn stop_on_signals() {
     }
 }
 
+#[cfg(feature = "test-hooks")]
 vendetta_instance::instance_local! {
     /// [`stop`] asked this instance's coordinator to stop.
     static STOPPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 }
 
-/// Has the calling thread's instance's [`serve`] return within [`STOP_CHECK`].
+/// Has the calling thread's instance's [`serve`] return within [`STOP_CHECK`]:
+/// a test's, whose coordinator runs in its own process.
+#[cfg(feature = "test-hooks")]
 pub fn stop() {
     STOPPED.store(true, Ordering::Release);
 }
 
 fn stopping() -> Option<&'static str> {
+    #[cfg(feature = "test-hooks")]
     if STOPPED.load(Ordering::Acquire) {
         return Some("stop");
     }

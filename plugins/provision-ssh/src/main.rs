@@ -2,9 +2,11 @@
 //! Docker or Podman, through the same CLI subset as on this host. The
 //! host is a call's `settings` (`[hosts.NAME]`). A host that runs its
 //! own Vendetta is attached to instead (`attached.rs`); the tests' fake
-//! provisioner's host is driven over SSH as well (`fake.rs`).
+//! provisioner's host is driven over SSH as well (`fake.rs`, feature
+//! `test-hooks`).
 
 mod attached;
+#[cfg(feature = "test-hooks")]
 mod fake;
 
 use anyhow::{Context, Result, bail};
@@ -27,6 +29,7 @@ impl Provisioner for Hosts {
             let deadline = call.deadline();
             return attached::Attached::new(&settings)?.call(call.request, deadline);
         }
+        #[cfg(feature = "test-hooks")]
         if settings.runtime == "fake" {
             return fake::call(&settings, call);
         }

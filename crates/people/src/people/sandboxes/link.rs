@@ -891,6 +891,7 @@ impl Link {
 /// The reporter, through the runtime's Engine API socket when it serves
 /// one (no CLI process per sandbox), else its `exec_command`.
 fn spawn(runtime: &Runtime, container: &str) -> Result<(Arc<Conn>, Reading)> {
+    #[cfg(feature = "test-hooks")]
     if let Some(stream) = runtime.reporter_stream(container) {
         let stream = stream?;
         let (reading, writing) = (stream.try_clone()?, stream.try_clone()?);

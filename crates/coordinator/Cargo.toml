@@ -5,6 +5,11 @@ edition = "2024"
 description = "The coordinator layer of the vendetta binary: the coordinator that links an owner's workers, and updates"
 license = "AGPL-3.0-only"
 
+[features]
+# What a test in another crate runs in its own process (stopping a
+# coordinator it serves): enabled only by dev-dependencies.
+test-hooks = []
+
 [dependencies]
 vendetta-instance = { path = "../instance" }
 anyhow.workspace = true

@@ -1,7 +1,7 @@
 [workspace]
 members = ["apps/*", "crates/*", "plugins/*"]
 exclude = ["plugins/dictation-macos", "third_party/crossterm"]
-default-members = [".", "apps/tui", "plugins/app", "plugins/telegram", "plugins/discord", "plugins/hud-kitty", "plugins/terminal-kitty", "plugins/terminal-tmux", "plugins/shortcuts", "plugins/dictation", "plugins/webhooks", "plugins/ntfy", "plugins/desktop-alerts", "plugins/scopes", "plugins/claude-proxy", "plugins/tools", "plugins/git-proxy", "plugins/tailscale", "plugins/github", "plugins/speech", "plugins/voice-elevenlabs", "plugins/personal-hub", "plugins/dashboard", "plugins/resources", "plugins/diff", "plugins/apps", "plugins/forges", "plugins/proton-pass", "plugins/voice-brain", "plugins/harness-agy", "plugins/harness-opencode", "plugins/harness-codex", "plugins/harness-claude", "plugins/harness-omp", "plugins/provision-docker", "plugins/provision-podman", "plugins/provision-ssh", "plugins/provision-vm", "plugins/provision-microvm", "plugins/provision-fake", "crates/vm"]
+default-members = [".", "apps/tui", "plugins/app", "plugins/telegram", "plugins/discord", "plugins/hud-kitty", "plugins/terminal-kitty", "plugins/terminal-tmux", "plugins/shortcuts", "plugins/dictation", "plugins/webhooks", "plugins/ntfy", "plugins/desktop-alerts", "plugins/scopes", "plugins/claude-proxy", "plugins/tools", "plugins/git-proxy", "plugins/tailscale", "plugins/github", "plugins/speech", "plugins/voice-elevenlabs", "plugins/personal-hub", "plugins/dashboard", "plugins/resources", "plugins/diff", "plugins/apps", "plugins/forges", "plugins/proton-pass", "plugins/voice-brain", "plugins/harness-agy", "plugins/harness-opencode", "plugins/harness-codex", "plugins/harness-claude", "plugins/harness-omp", "plugins/provision-docker", "plugins/provision-podman", "plugins/provision-ssh", "plugins/provision-vm", "plugins/provision-microvm", "crates/vm"]
 
 [workspace.dependencies]
 ab_glyph = "0.2"
@@ -51,6 +51,11 @@ description = "The Vendetta worker, scheduler, and CLI, with live Codex, omp, Cl
 repository = "https://github.com/vendetta-corp/vendetta"
 license = "AGPL-3.0-only"
 
+[features]
+# The integration tests' build (`tests/fixtures/build.py`): sandboxes on the
+# tests' fake provisioner. Never in a shipped build.
+test-hooks = ["vendetta-people/test-hooks"]
+
 [dependencies]
 vendetta-instance = { path = "crates/instance" }
 vendetta-tools = { path = "plugins/tools" }
@@ -87,7 +92,10 @@ toml.workspace = true
 
 [dev-dependencies]
 vendetta-layers-testing = { path = "crates/layers-testing" }
-vendetta-provision = { path = "crates/provision" }
+# World's in-process sandboxes and coordinator (`docs/dev/instances.md`).
+vendetta-provision = { path = "crates/provision", features = ["test-hooks"] }
+vendetta-people = { path = "crates/people", features = ["test-hooks"] }
+vendetta-coordinator = { path = "crates/coordinator", features = ["test-hooks"] }
 tempfile.workspace = true
 
 # Debug builds and tests keep file:line backtraces and no more: full debug info makes every
