@@ -574,7 +574,7 @@ impl World {
 /// Merges `changes` into the status record at `path`, as an agent's hooks
 /// would, `updated_ms` now unless it names one.
 fn write_status(path: &Path, changes: Value) {
-    let mut record: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let mut record: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     record["updated_ms"] = json!(chrono::Utc::now().timestamp_millis());
     record
         .as_object_mut()
