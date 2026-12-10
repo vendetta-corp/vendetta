@@ -482,3 +482,130 @@ fn a_notices_turn_is_quiet_unless_flagged_a_read_reply_is_not_relayed_and_a_refu
     );
     assert!(!team.typed("manager")[before..].contains(NOTICE));
 }
+
+/// `name`'s turn with `text`, flagged with `vendetta agent notify` while it runs.
+fn flagged_turn(team: &Team, name: &str, text: &str) {
+    team.run(name);
+    let flagged = team
+        .worker
+        .as_agent(team.agent(name), "notify_reply", json!({}))
+        .unwrap();
+    assert_eq!(
+        flagged,
+        json!({"conversation_key": team.key[name], "flagged": true})
+    );
+    team.worker.reply(team.agent(name), text);
+    team.set(name, json!({"state": "idle", "detail": "Done"}));
+}
+
+#[test]
+fn a_sub_managers_member_reaches_it_alone_and_its_flagged_turn_the_manager_above() {
+    let team = Team::start("", &["manager", "sub", "deep"]);
+    team.assign("manager", &["sub"]);
+    team.mute(&["deep"]);
+    team.assign("sub", &["deep"]);
+    let key = &team.key;
+    let brief = team.typed("sub");
+    assert!(
+        brief.contains(&format!("team ({})", key["manager"])) && brief.contains("never the owner"),
+        "{brief}"
+    );
+
+    // Deep's turn reaches sub, never the manager above it.
+    let manager_before = team.typed("manager").len();
+    let sub_before = team.typed("sub").len();
+    team.turn("deep", "DEEP_REPLY: the API is fixed.");
+    let notice = team.typed_after("sub", sub_before, "the sub-manager's notice", |text| {
+        text.contains(NOTICE)
+    });
+    assert!(
+        notice.contains("DEEP_REPLY") && notice.contains(&key["deep"]),
+        "{notice}"
+    );
+    assert!(
+        notice.contains("which sends it to your managers"),
+        "{notice}"
+    );
+    // Its quiet turn reaches nobody; after the next notice its flagged one
+    // reaches the manager, alone.
+    wait("sub reads quiet", || team.listed("sub")["quiet"] == true);
+    team.turn("sub", "SUB_QUIET: nothing for the manager.");
+    wait("sub finishes", || team.state("sub") == "idle");
+    let sub_before = team.typed("sub").len();
+    team.turn("deep", "DEEP_REPLY_TWO: tests pass.");
+    team.typed_after("sub", sub_before, "a second sub notice", |text| {
+        text.contains(NOTICE)
+    });
+    flagged_turn(&team, "sub", "SUB_FLAGGED: the API is done.");
+    let upward = team.typed_after(
+        "manager",
+        manager_before,
+        "the flagged sub-manager turn",
+        |text| text.contains("SUB_FLAGGED"),
+    );
+    for text in ["SUB_QUIET", "DEEP_REPLY", key["deep"].as_str()] {
+        assert!(!upward.contains(text), "{text}\n{upward}");
+    }
+    assert!(
+        without_ages(&upward).contains(&format!(
+            "{}) [chat]({}) finished its turn",
+            key["sub"],
+            link(&key["sub"], None)
+        )),
+        "{upward}"
+    );
+    for name in ["sub", "deep"] {
+        assert!(team.alerted(name).is_empty(), "{name}");
+    }
+}
+
+#[test]
+fn a_member_of_two_managers_reaches_each_and_the_owner_only_when_neither_takes_it() {
+    let team = Team::start("", &["manager", "co", "finisher"]);
+    team.assign("manager", &["finisher"]);
+    team.assign("co", &["finisher"]);
+    assert_eq!(
+        team.listed("finisher")["managers"],
+        json!([team.key["manager"], team.key["co"]])
+    );
+    let told = |name: &str, before: usize, text: &str| {
+        team.typed_after(name, before, &format!("{name}'s notice"), |told| {
+            told.contains(text)
+        })
+    };
+    let owner_heard = |text: &str| -> Vec<Value> {
+        team.alerted("finisher")
+            .into_iter()
+            .filter(|alert| alert["text"].as_str().unwrap_or_default().contains(text))
+            .collect()
+    };
+
+    // Each gets its own notice; both took it, so the owner hears nothing.
+    let (manager_before, co_before) = (team.typed("manager").len(), team.typed("co").len());
+    team.turn("finisher", "RELAY_BOTH: shared work done.");
+    for (name, before) in [("manager", manager_before), ("co", co_before)] {
+        let notice = told(name, before, "RELAY_BOTH");
+        assert_eq!(notice.matches(NOTICE).count(), 1, "{name}: {notice}");
+    }
+    assert!(owner_heard("RELAY_BOTH").is_empty());
+
+    // One refusing leaves it with the other; only when both refuse does the owner hear.
+    let ask = |name: &str| {
+        team.set(
+            name,
+            json!({"state": "input", "question_pending": true, "detail": "Busy asking"}),
+        );
+        wait(&format!("{name} asks"), || team.state(name) == "input");
+    };
+    ask("manager");
+    let co_before = team.typed("co").len();
+    team.turn("finisher", "RELAY_ONE_TOOK");
+    told("co", co_before, "RELAY_ONE_TOOK");
+    ask("co");
+    team.turn("finisher", "RELAY_NONE_TOOK");
+    wait("the owner hears what neither took", || {
+        !owner_heard("RELAY_NONE_TOOK").is_empty()
+    });
+    assert_eq!(owner_heard("RELAY_NONE_TOOK").len(), 1);
+    assert!(owner_heard("RELAY_ONE_TOOK").is_empty());
+}
