@@ -100,6 +100,7 @@
 		79DD86C6BFD74F9746A0412E /* LiveActivity in Frameworks */ = {isa = PBXBuildFile; productRef = E9CD048966D518A36184BE89 /* LiveActivity */; };
 		7A61DD30F2B012D4F35EFC8B /* MockSharing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0DE722D99053D114C1200070 /* MockSharing.swift */; };
 		7BEB381008F27282770523F0 /* AudioFileTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE5DC9A825E34ABD0F83406E /* AudioFileTests.swift */; };
+		73DC1222F5BFD8FE4A70144A /* ReplyFileTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C785D00BFD7ACE601E5C81C /* ReplyFileTests.swift */; };
 		7C44F1F75D1F26C749FCC097 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7230008A413277E37967D79F /* SettingsView.swift */; };
 		7D6B259A4730CCCE1579676F /* MockAppPages.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8DF2B09BB853A9F431F27735 /* MockAppPages.swift */; };
 		7F887C5FBF23FE73237C3877 /* Accent.swift in Sources */ = {isa = PBXBuildFile; fileRef = A05B1AE2DA09F4BA88B7EE6C /* Accent.swift */; };
@@ -425,6 +426,7 @@
 		F7F2B4AA66FC3EFF87074907 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		FBC9DD38D2E2341F970F897B /* InspectionModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InspectionModel.swift; sourceTree = "<group>"; };
 		FE5DC9A825E34ABD0F83406E /* AudioFileTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioFileTests.swift; sourceTree = "<group>"; };
+		9C785D00BFD7ACE601E5C81C /* ReplyFileTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReplyFileTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -504,6 +506,7 @@
 				428B753E750425B6200C65C4 /* AppModelTests.swift */,
 				582028EDB7BB86BDF4B311BA /* AppPageViewTests.swift */,
 				FE5DC9A825E34ABD0F83406E /* AudioFileTests.swift */,
+				9C785D00BFD7ACE601E5C81C /* ReplyFileTests.swift */,
 				C810F479CFE3A655FD868F3D /* AudioMarkSendTests.swift */,
 				CFD66FB44918AC21D9F9967B /* CaptionTests.swift */,
 				C4A6B158F91BE578086A7AA3 /* ChatScrollTests.swift */,
@@ -1131,6 +1134,7 @@
 				0722C4525E5D71EA1B8358E6 /* AppModelTests.swift in Sources */,
 				E99227793503ADFD8433444E /* AppPageViewTests.swift in Sources */,
 				7BEB381008F27282770523F0 /* AudioFileTests.swift in Sources */,
+				73DC1222F5BFD8FE4A70144A /* ReplyFileTests.swift in Sources */,
 				F707249C234A740C34B7EBDA /* AudioMarkSendTests.swift in Sources */,
 				183459C57D7E6BC94B6DDE7F /* CaptionTests.swift in Sources */,
 				3972A5871AD212807FFBE4F6 /* ChatScrollTests.swift in Sources */,
