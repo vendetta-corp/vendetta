@@ -44,10 +44,8 @@ from fixtures import sandbox_build  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = sandbox_build.SANDBOX_BIN / 'vendetta'
+# One alert per conversation in this window; the sandboxes' workers get the test's timers too.
 REPEAT = 3
-# The sandbox's worker alerts on its agents' turns (#379) and gets none of the test's timers:
-# one alert per conversation within the product's 20 s.
-SANDBOX_REPEAT = 20
 
 
 # A provider plugin of ana's own: connected, as the admin may see it.
@@ -448,7 +446,7 @@ for path in {paths!r}:
         idle_at = time.time()
         quiet(ana)
         # The turns above ended by now; the sandbox tells the next once its window passed.
-        time.sleep(max(0, idle_at + SANDBOX_REPEAT + 1 - time.time()))
+        time.sleep(max(0, idle_at + REPEAT + 1 - time.time()))
         before = (len(alerts(ana, 'finished')), len(alerts(owner, 'finished')))
         owner.call('send_message', {'id': own[first]['id'], 'text': 'a slow turn'})
         seen_states = []
