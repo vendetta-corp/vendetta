@@ -87,8 +87,9 @@ and its decisions: `docs/dev/plans/workflows.md`; the methods: docs/protocol.md,
 Integration tests here run at Deploy, not in the gate; run one by hand when you change it.
 
 `cargo nextest run -p vendetta workflows team_choice relay plugins::install`,
-`python3 tests/workflows.py` (owned worker, a local repository: review, install, a live
-folder, stacking, settings, the owner's text and params, scope, reload, update, remove),
+`world::workflows` (a local repository: review, install, a live folder, stacking, settings,
+the owner's text and params, scope, update, remove, the Workflows page) in process,
+`python3 tests/workflows.py` (nightly: the same through the CLI, `--yes`, a hand edit's reload),
 `world::workflow_delivery` (roles, the preamble, team limits, a project file's workflows) in process,
 `python3 tests/workflow_delivery.py` (nightly: Codex's launch argument, omp's system channel),
 `world::workflow_agents` (a format-2 workflow's agent and triggered schedule), and
