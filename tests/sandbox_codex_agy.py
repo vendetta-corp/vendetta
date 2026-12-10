@@ -146,21 +146,25 @@ listen = "{relay_socket}"
                                           if a['provider'] == provider and a['id'] not in before), None),
                             lambda: f'the sandbox\'s {provider} agent: {sandbox_agents(owner)}', timeout=WAIT_S)
 
+            def pane(agent):
+                return run([*inside, 'tmux', '-L', 'vendetta', 'capture-pane', '-p', '-t',
+                            agent['sandbox']['pane']], check=False).stdout
+
+            # What the host and the sandbox's worker see of an agent, for a failure.
+            def seen_of(agent):
+                inner = run([*inside, 'sh', '-c', 'echo "clone: $VENDETTA_PROJECT_DIR"; '
+                                                  'cat "$CODEX_HOME/config.toml"; ls "$CODEX_HOME"; '
+                                                  'head -c 1500 "$CODEX_HOME/hooks.json"; echo; '
+                                                  'vendetta agent list | head -c 3000'], check=False).stdout
+                return (f'host: {sandbox_agents(owner)}\nits screen:\n{pane(agent)}\n{inner}\n'
+                        f'upstream: {[r["path"] for r in codex.seen + agy.seen]}')
+
             # Ready once listed idle, or once its prompt shows: Codex reports
             # its session with its first turn.
             def ready(agent, prompt=None):
-                def pane():
-                    return run([*inside, 'tmux', '-L', 'vendetta', 'capture-pane', '-p', '-t',
-                                agent['sandbox']['pane']], check=False).stdout
-
-                def screen():
-                    return pane() + run([*inside, 'sh', '-c', 'echo "clone: $VENDETTA_PROJECT_DIR"; '
-                                                              'cat "$CODEX_HOME/config.toml"'], check=False).stdout
-                wait(lambda: (prompt and prompt in pane()) or any(a['id'] == agent['id'] and a['state'] in ('idle', 'input')
-                                                     for a in sandbox_agents(owner)),
-                     lambda: f'the {agent["provider"]} agent to idle: {sandbox_agents(owner)}\n'
-                             f'its screen:\n{screen()}\nupstream: {[r["path"] for r in codex.seen + agy.seen]}',
-                     timeout=WAIT_S)
+                wait(lambda: (prompt and prompt in pane(agent)) or any(
+                    a['id'] == agent['id'] and a['state'] in ('idle', 'input') for a in sandbox_agents(owner)),
+                     lambda: f'the {agent["provider"]} agent to idle: {seen_of(agent)}', timeout=WAIT_S)
 
             def close(agent):
                 owner.call('close_agent', {'id': agent['id']}, timeout=120)
@@ -198,7 +202,7 @@ listen = "{relay_socket}"
 
             ready(agent, 'Ask Codex')
             sent = owner.call('send_message', {'id': agent['id'], 'text': 'Reply with the fixture text.'})
-            assert 'error' not in sent, sent
+            assert 'error' not in sent and not sent.get('rejected'), f'{sent}\n{seen_of(agent)}'
 
             # Its whole transcript: the session begins with this turn.
             def replied():
@@ -207,10 +211,7 @@ listen = "{relay_socket}"
                 except AssertionError:
                     return None
                 return any(codex.REPLY in m.get('text', '') for m in read['messages']) and read
-            wait(replied, lambda: f'Codex\'s reply; seen: {[r["path"] for r in codex.seen]}; sent: {sent}\n'
-                                  f'its screen:\n' + run([*inside, 'tmux', '-L', 'vendetta', 'capture-pane', '-p',
-                                                          '-t', agent['sandbox']['pane']], check=False).stdout,
-                 timeout=WAIT_S)
+            wait(replied, lambda: f'Codex\'s reply: {seen_of(agent)}', timeout=WAIT_S)
             turns = [r for r in codex.seen if r['path'] == '/backend-api/codex/responses']
             assert turns and all(r['authorization'] == f'Bearer {codex.CODEX_TOKEN}' for r in turns), codex.seen
             assert not any(key in json.dumps(r) for r in codex.seen), codex.seen
@@ -231,7 +232,7 @@ listen = "{relay_socket}"
             ready(agent)
             cursor = owner.call('read_agent_messages', {'id': agent['id']})['cursor']
             sent = owner.call('send_message', {'id': agent['id'], 'text': 'Reply with the fixture text.'})
-            assert 'error' not in sent, sent
+            assert 'error' not in sent and not sent.get('rejected'), f'{sent}\n{seen_of(agent)}'
 
             def answered():
                 read = owner.call('read_agent_messages', {'id': agent['id'], 'cursor': cursor})
