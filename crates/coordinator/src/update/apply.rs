@@ -24,7 +24,7 @@ const MODES: u32 = 0o777;
 
 /// What the last apply or rollback did.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-pub struct Outcome {
+pub(super) struct Outcome {
     pub revision: String,
     /// `applied`, `rolled_back`, or `rollback_failed`.
     pub state: String,
@@ -90,7 +90,7 @@ pub(super) fn apply(config: Option<PathBuf>, release: &Path) -> Result<()> {
 }
 
 /// What the last apply or rollback in this install did.
-pub fn last(layout: &layout::Layout) -> Option<Outcome> {
+pub(super) fn last(layout: &layout::Layout) -> Option<Outcome> {
     serde_json::from_slice(&std::fs::read(layout.releases.join(LAST)).ok()?).ok()
 }
 

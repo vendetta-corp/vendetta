@@ -130,7 +130,11 @@ impl Teams {
 
     /// Whether an agent beneath `manager`, at any depth, is in `working`.
     /// Each key is visited once, so a cycle ends.
-    pub fn tree_works(&self, manager: &str, working: &std::collections::HashSet<String>) -> bool {
+    pub(crate) fn tree_works(
+        &self,
+        manager: &str,
+        working: &std::collections::HashSet<String>,
+    ) -> bool {
         let mut seen = std::collections::HashSet::from([manager]);
         let mut pending: Vec<&str> = self.members(manager).iter().map(String::as_str).collect();
         while let Some(key) = pending.pop() {

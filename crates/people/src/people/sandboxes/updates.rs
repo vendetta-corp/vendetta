@@ -491,7 +491,7 @@ fn behind(links: &super::link::Links) -> bool {
 
 /// What the image step says when CI has not published this install's image
 /// yet, which the watcher tries again for.
-pub const NOT_PUBLISHED: &str = "CI is still building it";
+pub(crate) const NOT_PUBLISHED: &str = "CI is still building it";
 
 /// Whether the watcher starts another update, given the newest one (`jobs`,
 /// newest first): none yet, or one that did not fail, or one that failed only

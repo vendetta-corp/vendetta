@@ -7,7 +7,7 @@ use vendetta_scheduler::Schedule;
 fn wrong_saved_header_is_rejected_before_tmux_creation() {
     vendetta_layers_testing::serve();
     crate::control::methods::install_handles();
-    let directory = crate::test_support::tempdir().unwrap();
+    let directory = vendetta_layers_testing::tempdir().unwrap();
     let saved = directory.path().join("saved.jsonl");
     std::fs::write(
         &saved,

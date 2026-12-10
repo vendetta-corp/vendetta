@@ -90,7 +90,7 @@ fn environment(child: &std::process::Child) -> Vec<u8> {
 
 #[test]
 fn processes_marked_internal_are_recognized_by_their_environment() {
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     let mut child = idler(dir.path(), None)
         .env(INTERNAL_ENV, "1")
         .spawn()
@@ -106,7 +106,7 @@ fn processes_marked_internal_are_recognized_by_their_environment() {
 
 #[test]
 fn processes_reporting_to_another_state_directory_are_recognized_by_their_environment() {
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     let mut other = idler(dir.path(), None)
         .env("XDG_STATE_HOME", dir.path())
         .spawn()
@@ -131,7 +131,7 @@ fn every_process_is_listed_with_its_parent() {
 }
 #[test]
 fn projects_are_git_roots_or_directories() {
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     let nested = dir.path().join("repo/src/deep");
     fs::create_dir_all(&nested).unwrap();
     fs::create_dir(dir.path().join("repo/.git")).unwrap();
@@ -159,7 +159,7 @@ fn an_agent_is_starting_until_its_provider_reports_for_a_few_minutes() {
 #[test]
 fn agents_are_discovered_before_any_pane_places_them() {
     vendetta_layers_testing::serve();
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     // A new session has no controlling terminal, like a headless agent.
     let mut command = idler(dir.path(), Some("fixture"));
     command.current_dir(dir.path());
@@ -233,7 +233,7 @@ fn agents_are_discovered_before_any_pane_places_them() {
 #[cfg(target_os = "linux")]
 #[test]
 fn agents_in_another_pid_namespace_are_not_listed() {
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     let claude = idler(dir.path(), Some("fixture"));
     let program = claude.get_program().to_owned();
     let spawn = |isolated: bool| {

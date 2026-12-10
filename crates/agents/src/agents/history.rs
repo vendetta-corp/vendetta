@@ -296,14 +296,14 @@ fn terminal_of(terminal: &[String]) -> (bool, Option<PathBuf>) {
 
 /// Journals what an observer hook record says of its agent, with where the
 /// agent runs and is shown.
-pub fn record_hook(signal: &HookRecord) -> Result<()> {
+pub(crate) fn record_hook(signal: &HookRecord) -> Result<()> {
     record_hook_in(&directory(), signal)
 }
 
 /// Whether the history already holds what `signal` says: its conversation's
 /// last hook entry this boot is at the same activity, so journaling it again,
 /// as after a worker restart, would only repeat it.
-pub fn hook_journaled(signal: &HookRecord) -> bool {
+pub(crate) fn hook_journaled(signal: &HookRecord) -> bool {
     hook_journaled_in(&directory(), signal)
 }
 
@@ -523,7 +523,7 @@ pub fn delete(entry: &Entry) -> Result<()> {
     delete_from(&directory(), entry)
 }
 
-pub fn delete_from(dir: &Path, entry: &Entry) -> Result<()> {
+pub(crate) fn delete_from(dir: &Path, entry: &Entry) -> Result<()> {
     ensure!(
         entry.exited && entry.process_exited(),
         "Only exited history can be deleted"
@@ -947,7 +947,7 @@ fn load_newest(dir: &Path, now: i64, journals: usize, window: Window) -> Vec<Ent
     entries
 }
 
-pub fn session_profile_marker(provider: &str, session_id: &str) -> Option<String> {
+pub(crate) fn session_profile_marker(provider: &str, session_id: &str) -> Option<String> {
     if session_id.is_empty() {
         return None;
     }

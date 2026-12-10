@@ -17,7 +17,7 @@ use std::{
 use vendetta_protocol::rpc::people as wire;
 
 /// What turning a person's Master off asks first.
-pub const MASTER_OFF_CONFIRM: &str = "Their Master stops and goes from their chats. Their Chats sandbox stops with it; their other chats there can be resumed. Turning it on again starts a new Master.";
+pub(crate) const MASTER_OFF_CONFIRM: &str = "Their Master stops and goes from their chats. Their Chats sandbox stops with it; their other chats there can be resumed. Turning it on again starts a new Master.";
 
 pub(super) fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Value> {
     let wire::PeopleOverviewRequest {} = serde_json::from_value(args.clone())?;
@@ -42,7 +42,7 @@ fn listed() -> &'static Listed {
 
 /// The admin's link read a person's `projects {}`: their sandbox projects
 /// and states, kept for the overview. Returns whether they changed.
-pub fn keep_projects(person: &str, projects: &Value) -> bool {
+pub(crate) fn keep_projects(person: &str, projects: &Value) -> bool {
     let sandboxes: Vec<(String, String)> = projects["projects"]
         .as_array()
         .into_iter()
@@ -106,7 +106,7 @@ fn claude_given() -> &'static Mutex<BTreeMap<String, bool>> {
 }
 
 /// `proxy_target` answered `given` for a person's sandbox.
-pub fn record_claude(person: &str, sandbox: &str, given: bool) {
+pub(crate) fn record_claude(person: &str, sandbox: &str, given: bool) {
     claude_given()
         .lock()
         .unwrap()
@@ -769,7 +769,7 @@ pub fn connect(name: &str) -> Result<wire::Connect> {
 }
 
 /// Their worker's pairing code as the apps hand it over.
-pub fn connect_answer(paired: &Value) -> wire::Connect {
+pub(crate) fn connect_answer(paired: &Value) -> wire::Connect {
     let url = paired["web_url"].as_str().unwrap_or_default();
     let code = paired["code"].as_str().unwrap_or_default();
     wire::Connect {

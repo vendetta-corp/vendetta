@@ -169,7 +169,7 @@ fn hold_until_kept<T>(
 /// after the worker starts, no harness plugin may have declared one yet: held
 /// up to [`STARTING`] while one is starting (elsewhere, while an enabled
 /// plugin has kept no declaration), then `harness_unavailable`.
-pub fn first_launchable() -> Result<vendetta_protocol::ProviderId> {
+pub(crate) fn first_launchable() -> Result<vendetta_protocol::ProviderId> {
     let first = || {
         vendetta_base::harnesses::launchable()
             .next()
@@ -289,7 +289,7 @@ mod tests {
 
     #[test]
     fn outside_the_worker_a_starting_plugins_harness_is_awaited_until_it_keeps_its_declaration() {
-        let directory = crate::test_support::tempdir().unwrap();
+        let directory = vendetta_layers_testing::tempdir().unwrap();
         let plugins = vec!["harness-late".to_owned()];
         let kept = directory.path().join("late.json");
         let writer = {

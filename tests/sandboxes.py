@@ -15,12 +15,11 @@ schedules, history, project files, proxies) is tests/sandbox_logic.py's, on the 
 provisioner.
 
 With --people (Podman), two people instead, added by the real `vendetta people
-add` under the test's account (tests/people.py): each gets a Master in their Chats
-sandbox project and a sandbox of the same name as the other's. Checked: their
-names and labels never meet, the limits, neither's worker acts on the other's
-container, nothing inside a sandbox reaches another's sockets, any link socket,
-or any worker's control socket, Claude reaches the admin's proxy only through
-its own target, and removal (one kept) takes only that person's.
+add` under the test's account (tests/people.py), each with a sandbox of the same
+name: people's own image in Podman, their limits, nothing inside a sandbox
+reaching another's sockets, any link socket, or any worker's control socket, and
+removal (one's state kept) taking only that person's. Their logic is
+tests/sandbox_people_logic.py's, on the fake provisioner.
 
 Usage: tests/sandboxes.py [--runtime docker|podman] [--people] [--keep]
 """
@@ -529,16 +528,11 @@ listen = "{relay_socket}"
     try:
         stack.enter_context(owned_worker.worker(
             BINARY, tmux_socket, config, env, scratch / 'worker.log'))
-        owner = Owner(relay_socket)
         people = people_fixture.People(scratch, BINARY, env, config)
         stack.callback(people.stop)
         envs = {}
-        # Ana's own relay plugin: the test acts as her owner, as her app does.
-        ana_relay = runtime_dir / 'relay-ana.sock'
-        ana_extra = (f'\n[plugins.relay]\ncommand = ["{sys.executable}", "{scratch / "relay.py"}"]\n'
-                     f'listen = "{ana_relay}"\n')
         for person, shown in ((ana, 'Ana'), (bo, 'Bo')):
-            envs[person] = people.add(person, shown, extra=ana_extra if person == ana else '')
+            envs[person] = people.add(person, shown)
         # The first add built people's image in Podman, apart from the admin's own.
         tag = json.loads((scratch / 'state/vendetta/people/image.json').read_text())['tag']
         assert not (scratch / 'state/vendetta/sandboxes/image.json').exists(), 'the admin\'s image was built'
@@ -549,70 +543,6 @@ listen = "{relay_socket}"
             assert not check or result.returncode == 0, f'{args}: {result.stdout}\n{result.stderr}'
             return result
 
-        # Each one's Master: the agent in their Chats sandbox's Master folder, listed in Chats.
-        master_folder = lambda name: people.root(name) / 'state/vendetta/sandboxes/chats/chats/master'
-        for name in (ana, bo):
-            control = owned_worker.Control(envs[name])
-            master = wait(lambda: next((a for a in control.call('list_agents')['agents']
-                                        if a.get('sandbox') and a.get('master')), None),
-                          f'{name}\'s Master', timeout=180)
-            assert master['title'] == 'Master' and master['project'] == 'Chats', master
-            control.close()
-        # An agent with no project is a chat in her Chats, beside the Master.
-        person(ana, 'agent', 'create', '--provider', 'claude', '--name', 'Plan trip')
-        control = owned_worker.Control(envs[ana])
-        chat = wait(lambda: next((a for a in control.call('list_agents')['agents']
-                                  if a.get('sandbox') and a['project'] == 'Chats'
-                                  and not a.get('master')), None), 'her chat', timeout=180)
-        assert chat['title'] != 'Master', chat
-        control.close()
-        # One Master, and her Chats goes to nobody else.
-        refused = person(ana, 'agent', 'create', '--project', 'chats', '--cwd', str(master_folder(ana)),
-                         '--provider', 'claude', check=False)
-        assert refused.returncode != 0 and 'already runs in Chats' in refused.stderr, refused.stderr
-        refused = person(ana, 'share', 'chats', '--with', bo, check=False)
-        assert refused.returncode != 0 and 'is your Chats' in refused.stdout + refused.stderr, refused
-        print('PASS the Master and a chat in her Chats, one Master, never shared')
-
-        # Each one's own apps plugin: the official apps, and own apps of their own, never the admin's.
-        shipped = len(json.loads((ROOT / 'marketplace/index.json').read_text())['apps'])
-        for name in (ana, bo):
-            control = owned_worker.Control(envs[name])
-            def listed():
-                # Until the plugin runs, the call fails: wait for it.
-                frame = control.receive(control.send('plugin_call', {
-                    'plugin': 'apps', 'action': 'source_list', 'args': {}}), timeout=30)
-                return {s['name']: s for s in frame.get('result', {}).get('sources', [])}
-            sources = wait(listed, f'{name}\'s apps plugin', timeout=120)
-            assert sources['vendetta']['apps'] == shipped and sources['vendetta']['error'] is None, sources
-            assert sources['local']['apps'] == 0, sources
-            control.close()
-        print('PASS each person runs their own apps plugin: the official apps, none of the admin\'s own')
-
-        # Her Master off: her Chats stopped, her config without one.
-        config = people.root(ana) / 'config/vendetta/config.toml'
-        status = lambda name: run([runtime, 'inspect', name, '--format', '{{.State.Status}}']).stdout.strip()
-        people.people('update', '--master', 'off', '--', ana)
-        assert status(f'vendetta.{ana}.chats') == 'exited', status(f'vendetta.{ana}.chats')
-        text = config.read_text()
-        assert '[master]\n' in text and '[master.start]' not in text, text
-        assert status(f'vendetta.{bo}.chats') == 'running', 'his Master stopped too'
-        # Her Chats stays hers; nothing starts in the Master's folder.
-        control = owned_worker.Control(envs[ana])
-        listed = [p['name'] for p in control.call('sandbox_projects')['projects']]
-        assert 'chats' in listed, listed
-        control.close()
-        refused = person(ana, 'agent', 'create', '--project', 'chats', '--cwd', str(master_folder(ana)),
-                         '--provider', 'claude', check=False)
-        assert refused.returncode != 0 and 'Your Master is off' in refused.stderr, refused.stderr
-        # On again: a Master of hers runs, as after add.
-        people.people('update', '--master', 'on', '--', ana)
-        assert '[master.start]' in config.read_text(), config.read_text()
-        control = owned_worker.Control(envs[ana])
-        wait(lambda: any(a.get('sandbox') and a.get('master') and a['title'] == 'Master'
-                         for a in control.call('list_agents')['agents']), 'her Master back', timeout=180)
-        control.close()
-        print('PASS her Master off stops her Chats; on again a Master runs')
         # The same project name for both: their own containers.
         for name in (ana, bo):
             person(name, 'sandbox', 'project', 'add', 'demo', '--new')
@@ -634,55 +564,6 @@ listen = "{relay_socket}"
         assert refused.returncode != 0 and 'limit:' in refused.stderr, refused.stderr
         print('PASS [people] limits: CPUs, processes, memory, and how many sandboxes, Chats aside')
 
-        # Stopping hers leaves his running.
-        state = lambda name: run([runtime, 'inspect', name, '--format', '{{.State.Status}}']).stdout.strip()
-        person(ana, 'sandbox', 'stop', 'demo')
-        assert state(f'vendetta.{ana}.demo') == 'exited' and state(f'vendetta.{bo}.demo') == 'running'
-        # A container in her sandbox's name but with his labels is never hers to act on.
-        bo_instance = labels['dev.vendetta.instance']
-        run([runtime, 'rename', f'vendetta.{ana}.demo', f'vendetta.{ana}.demo-aside'])
-        run([runtime, 'create', '--name', f'vendetta.{ana}.demo', '--label', 'dev.vendetta.machine=demo',
-             '--label', f'dev.vendetta.instance={bo_instance}', tag, 'true'])
-        refused = person(ana, 'sandbox', 'start', 'demo', check=False)
-        assert refused.returncode != 0 and 'not made by this Vendetta' in refused.stderr, refused.stderr
-        assert state(f'vendetta.{ana}.demo') == 'created', 'she started a container not hers'
-        run([runtime, 'rm', '--force', f'vendetta.{ana}.demo'])
-        run([runtime, 'rename', f'vendetta.{ana}.demo-aside', f'vendetta.{ana}.demo'])
-        person(ana, 'sandbox', 'start', 'demo')
-        assert state(f'vendetta.{ana}.demo') == 'running' and state(f'vendetta.{bo}.demo') == 'running'
-        print('PASS neither\'s worker acts on the other\'s container')
-
-        # Her own sandbox project's vendetta.toml: hers to trust, the admin never asked.
-        her = f'vendetta.{ana}.demo'
-        clone = run([runtime, 'exec', her, 'sh', '-c', 'echo $VENDETTA_PROJECT_DIR']).stdout.strip()
-        # Read from her repository's main, never the sandbox's working tree.
-        listing = owned_worker.Control(envs[ana])
-        her_repo = next(p['repo'] for p in listing.call('sandbox_projects')['projects'] if p['name'] == 'demo')
-        listing.close()
-        her_file = owned_worker.Committed(her_repo)
-        her_file.write_text('[agents.solo]\nprovider = "claude"\nbrief = "SOLO BRIEF"\n')
-        folder = str(Path(clone).resolve())
-        hers = Owner(ana_relay)
-        file_of = lambda control: next((f for f in control.call('project_files')['files']
-                                        if f['folder'] == folder), None)
-        found = wait(lambda: file_of(hers), 'her project file', timeout=120)
-        assert found['state'] == 'untrusted' and found['project'] == 'demo', found
-        time.sleep(3)
-        solo = lambda: next((a for a in hers.call('list_agents')['agents']
-                             if (a.get('declared') or {}).get('id') == 'solo'), None)
-        assert not solo(), 'her untrusted file started an agent'
-        assert not file_of(owner), 'the admin was shown her project file'
-        hers.call('trust_project', {'folder': folder, 'trusted': True, 'hash': found['hash']})
-        started = wait(solo, 'her declared agent in her sandbox', timeout=240)
-        assert started['sandbox']['name'] == 'demo', started
-        assert not file_of(owner), 'the admin was shown her project file'
-        hers.call('trust_project', {'folder': folder, 'trusted': False})
-        hers.call('close_agent', {'id': started['id']}, timeout=120)
-        her_file.unlink()
-        hers.close()
-        print('PASS her sandbox project\'s file: untrusted runs nothing, she trusts it, its agent starts in '
-              'her sandbox, and the admin is never asked')
-
         # Inside ana's sandbox: her own target's socket, and nothing else.
         own = people.root(ana) / 'targets/sandboxes/demo'
         theirs = people.root(bo) / 'targets/sandboxes/demo'
@@ -701,56 +582,6 @@ listen = "{relay_socket}"
         served = run([runtime, 'exec', f'vendetta.{ana}.demo', 'ls', '/run/vendetta-link/claude']).stdout.split()
         assert 'claude.sock' in served, served
         print('PASS inside a sandbox: its own proxy socket only; no link, control, or other person\'s socket')
-        managed = run([runtime, 'exec', f'vendetta.{ana}.demo', 'cat', '/etc/claude-code/CLAUDE.md']).stdout
-        assert managed == 'Pull before you start.\n', managed
-        assert run([runtime, 'exec', f'vendetta.{ana}.chats', 'test', '-e', '/etc/claude-code/CLAUDE.md'],
-                   check=False).returncode != 0, 'her Chats got project instructions'
-        print('PASS the admin\'s instructions reach a person\'s project sandbox, not their Chats')
-
-        # Claude's requests count against the target they came on.
-        def requests(target_id):
-            targets = {t['id']: t for t in owner.call('claude_login')['targets']}
-            return (targets.get(target_id) or {}).get('requests', 0)
-        before = (requests(f'instance:{ana}/sandbox:demo'), requests(f'instance:{bo}/sandbox:demo'))
-        run([runtime, 'exec', f'vendetta.{ana}.demo', 'sh', '-c',
-             'claude -p ok --model claude-test >/dev/null 2>&1 || true'], timeout=240)
-        wait(lambda: requests(f'instance:{ana}/sandbox:demo') > before[0], 'her request counted', timeout=60)
-        assert requests(f'instance:{bo}/sandbox:demo') == before[1], 'counted against him'
-        print('PASS Claude reaches the admin\'s proxy through its own target, counted against it')
-
-        # Claude and Git per project: Bo without Claude has none in his Master,
-        # one project of his given it has it, and the folders stay mounted.
-        bo_demo, bo_master = people.root(bo) / 'targets/sandboxes/demo', people.root(bo) / 'targets/sandboxes/chats'
-        own_env = lambda sandbox: run([runtime, 'exec', sandbox, 'printenv', 'VENDETTA_CLAUDE_PROXY'],
-                                      check=False).stdout.strip()
-        assert own_env(f'vendetta.{bo}.demo') != 'own', 'his demo had its own Claude while he has the admin\'s'
-        said = owner.call('sharing_set', {'to': f'person:{bo}', 'what': 'claude', 'on': False})
-        assert said['on'] is False, said
-        owner.call('sharing_set', {'to': f'project:{bo}/demo', 'what': 'claude', 'on': True})
-        wait(lambda: not (bo_master / 'claude.sock').exists(), 'his Master\'s Claude socket gone', timeout=30)
-        assert (bo_demo / 'claude.sock').exists(), 'the project given Claude lost its socket'
-        overview = owner.call('people_overview', timeout=90)
-        his = next(p for p in overview['people'] if p['name'] == bo)
-        assert not any(i['what'] == 'claude' for i in his['sharing']), his['sharing']
-        demo_list = his['project_sharing']['demo']
-        assert next(i for i in demo_list if i['what'] == 'claude')['sources'] == ['project'], demo_list
-        person(bo, 'sandbox', 'recreate', '--stop', 'demo', timeout=600)
-        assert own_env(f'vendetta.{bo}.demo') != 'own', 'his demo given Claude made its own'
-        person(bo, 'sandbox', 'recreate', '--stop', 'chats', timeout=600)
-        assert own_env(f'vendetta.{bo}.chats') == 'own', 'his Master kept the admin\'s Claude'
-        mounts = run([runtime, 'exec', f'vendetta.{bo}.chats', 'ls', '-a', '/run/vendetta-claude',
-                      '/run/vendetta-git'], check=False)
-        assert mounts.returncode == 0, mounts.stderr
-        # Taken from the project: its socket goes at once; no Git for him, no git socket.
-        owner.call('sharing_set', {'to': f'project:{bo}/demo', 'what': 'claude', 'on': False})
-        wait(lambda: not (bo_demo / 'claude.sock').exists(), 'the project\'s Claude socket gone', timeout=30)
-        owner.call('sharing_set', {'to': f'person:{bo}', 'what': 'git', 'on': False})
-        his = next(p for p in owner.call('people_overview', timeout=90)['people'] if p['name'] == bo)
-        assert not any(i['what'] == 'git' for i in his['project_sharing']['demo']), his
-        assert (people.root(bo) / 'targets/git/demo').is_dir(), 'his git folder went with Git'
-        print('PASS Claude and Git per project: a project of his given Claude while he has none, his Master '
-              'without it, taken away at once, and every target folder mounted')
-
         # Removal takes only that person's; one keeps their state.
         people.remove(ana)
         listed = run([runtime, 'ps', '-a', '--format', '{{.Names}}']).stdout.split()
@@ -759,7 +590,8 @@ listen = "{relay_socket}"
         volumes = run([runtime, 'volume', 'ls', '--format', '{{.Name}}']).stdout.split()
         assert not any(v.startswith(f'vendetta.{ana}.') for v in volumes), volumes
         assert not people.root(ana).exists(), 'her folder stayed'
-        assert state(f'vendetta.{bo}.demo') == 'running'
+        assert run([runtime, 'inspect', f'vendetta.{bo}.demo', '--format', '{{.State.Status}}']).stdout.strip() \
+            == 'running'
         people.people('remove', '--keep-state', '--confirm', bo, '--', bo)
         kept = people.root(bo).parent / '.removed' / f'{bo}-{time.strftime("%Y%m%d")}'
         exported = sorted(p.name for p in kept.with_name(kept.name + '.volumes').iterdir())
@@ -768,6 +600,8 @@ listen = "{relay_socket}"
         listed = run([runtime, 'ps', '-a', '--format', '{{.Names}}']).stdout.split()
         assert not any(n.startswith(f'vendetta.{bo}.') for n in listed), listed
         print('PASS removal takes one person\'s sandboxes and volumes; --keep-state exports them first')
+        # Their logic (Masters, apps, refusals, project files, proxies, sharing) is
+        # tests/sandbox_people_logic.py's, on the fake provisioner.
     finally:
         stack.close()
         model.terminate()

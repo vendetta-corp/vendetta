@@ -345,7 +345,7 @@ mod tests {
 
     #[test]
     fn a_write_in_a_watched_directory_wakes_the_loop_at_once() {
-        let dir = crate::test_support::tempdir().unwrap();
+        let dir = vendetta_layers_testing::tempdir().unwrap();
         let mut wake = Wake::new();
         wake.watch(&HashSet::from([dir.path().to_path_buf()]));
         let started = Instant::now();
@@ -371,7 +371,7 @@ mod tests {
 
     #[test]
     fn a_directory_is_read_again_only_after_a_change_in_it() {
-        let dir = crate::test_support::tempdir().unwrap();
+        let dir = vendetta_layers_testing::tempdir().unwrap();
         let watched = dir.path().join("history");
         let mut changes = Changes::default();
         // Not there yet: read every time, then watched once it is.
@@ -394,7 +394,7 @@ mod tests {
 
     #[test]
     fn a_named_wake_counts_only_that_file() {
-        let dir = crate::test_support::tempdir().unwrap();
+        let dir = vendetta_layers_testing::tempdir().unwrap();
         let mut wake = Wake::named("vendetta.toml");
         wake.watch(&HashSet::from([dir.path().to_path_buf()]));
         std::fs::write(dir.path().join("other.txt"), "x").unwrap();
@@ -413,7 +413,7 @@ mod tests {
 
     #[test]
     fn a_records_folder_wakes_only_for_records_and_names_them() {
-        let dir = crate::test_support::tempdir().unwrap();
+        let dir = vendetta_layers_testing::tempdir().unwrap();
         let mut wake = Wake::new();
         wake.records(dir.path());
         wake.watch(&HashSet::from([dir.path().to_path_buf()]));
@@ -455,7 +455,7 @@ mod tests {
 
     #[test]
     fn a_directory_no_longer_watched_never_wakes_the_loop() {
-        let dir = crate::test_support::tempdir().unwrap();
+        let dir = vendetta_layers_testing::tempdir().unwrap();
         let mut wake = Wake::new();
         wake.watch(&HashSet::from([dir.path().to_path_buf()]));
         wake.watch(&HashSet::new());

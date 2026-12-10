@@ -99,7 +99,7 @@ impl Call {
 }
 
 /// What `target` gets now; nothing while the store cannot be read.
-pub fn given_of(target: &crate::people::sharing::To) -> Given {
+pub(crate) fn given_of(target: &crate::people::sharing::To) -> Given {
     given_from(
         crate::people::sharing::resolve(target)
             .unwrap_or_default()
@@ -110,7 +110,7 @@ pub fn given_of(target: &crate::people::sharing::To) -> Given {
 
 /// What an agent of this worker's gets beside the policy: the store's
 /// entries for the sandbox project it runs in; none for any other.
-pub fn given_for_agent(agent: &vendetta_protocol::secrets::AgentRef) -> Given {
+pub(crate) fn given_for_agent(agent: &vendetta_protocol::secrets::AgentRef) -> Given {
     match target_of(agent) {
         Some(name) => given_of(&crate::people::sharing::To::Project { owner: None, name }),
         None => Given::default(),
@@ -118,7 +118,7 @@ pub fn given_for_agent(agent: &vendetta_protocol::secrets::AgentRef) -> Given {
 }
 
 /// The vaults and items among the store's entries.
-pub fn given_from(whats: impl IntoIterator<Item = crate::people::sharing::What>) -> Given {
+pub(crate) fn given_from(whats: impl IntoIterator<Item = crate::people::sharing::What>) -> Given {
     use crate::people::sharing::What;
     let mut given = Given::default();
     for what in whats {

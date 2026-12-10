@@ -146,7 +146,7 @@ pub fn silence() -> Duration {
 }
 
 /// How often a linked worker pings.
-pub fn ping_every() -> Duration {
+pub(crate) fn ping_every() -> Duration {
     silence() / 3
 }
 

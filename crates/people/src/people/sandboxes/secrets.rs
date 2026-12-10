@@ -118,7 +118,7 @@ pub fn forward(
 }
 
 /// Whether a call the host's link took is a secret call.
-pub fn is_secret(payload: &Value) -> bool {
+pub(crate) fn is_secret(payload: &Value) -> bool {
     payload.get("secret").is_some()
 }
 

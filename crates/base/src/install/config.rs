@@ -161,7 +161,7 @@ pub fn enable_text(text: &str, name: &str, on: bool) -> Result<String> {
 }
 
 /// `text` with `[SECTION.NAME] KEY` set to `value` (TOML), every other line kept.
-pub fn set_key_in(
+pub(crate) fn set_key_in(
     section: Section,
     text: &str,
     name: &str,

@@ -20,7 +20,7 @@
 
 ## MCP slice
 
-Files: `src/scheduling.rs`, `src/mcp.rs`, `src/mcp_control.rs`, new `tests/tmux_schedule_mcp.py`.
+Files: `crates/projects/src/scheduling.rs`, `crates/agents/src/agents/agent_cli.rs`, `crates/agents/src/agents/agent_cli.rs`, new `tests/tmux_schedule_mcp.py`.
 
 - [x] Refactor shared scheduler API and add safe update semantics.
 - [x] Add strict tools and allowlist entries for list/create/update/delete/enable/disable/run/history plus worker status/start/stop.
@@ -29,7 +29,7 @@ Files: `src/scheduling.rs`, `src/mcp.rs`, `src/mcp_control.rs`, new `tests/tmux_
 
 ## TUI slice
 
-Files: `src/ui.rs`, `src/keys.rs`, optional `src/scheduling_ui.rs`, module wiring in `src/main.rs`, new `tests/tmux_schedule_ui.py`.
+Files: `apps/tui/src/ui.rs`, `apps/tui/src/keys.rs`, optional `apps/tui/src/scheduling_ui.rs`, module wiring in `src/main.rs`, new `tests/tmux_schedule_ui.py`.
 
 - [x] Show independent cron rows beneath their configured projects, including cron-only projects.
 - [x] Preserve filtering, stable selection, relative hints and next-project navigation; never use cron rows as live pane targets.

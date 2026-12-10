@@ -36,7 +36,7 @@ fn installation(link: &Path) -> &Path {
 /// Helper `helper` serves harness `id`'s root `root`, started at `start`:
 /// its exact direct child, this user's, running that harness's helper
 /// program. Descendants and other installed copies are not trusted.
-pub fn verify_helper(id: &str, helper: u32, root: u32, start: &str) -> Result<()> {
+pub(crate) fn verify_helper(id: &str, helper: u32, root: u32, start: &str) -> Result<()> {
     verify_root(id, root, start)?;
     let helper_start = process_start(helper);
     ensure!(!helper_start.is_empty(), "Missing helper lifetime");
@@ -67,7 +67,7 @@ fn verify_root(id: &str, root: u32, start: &str) -> Result<()> {
 /// Native records remain after their helper ends, so an observer's Stop
 /// cannot bring back Idle; only the state a helper an upgrade replaced left
 /// stands, as fresh as ever, until its root's next helper reports.
-pub fn record_fresh(path: &Path, hook: &HookRecord) -> Option<bool> {
+pub(crate) fn record_fresh(path: &Path, hook: &HookRecord) -> Option<bool> {
     let name = path.file_name()?.to_str()?;
     // Named for the harness whose helper keeps it.
     let (id, _) = name.split_once("-native-")?;
@@ -129,7 +129,7 @@ pub fn record_fresh(path: &Path, hook: &HookRecord) -> Option<bool> {
 /// The lines native helpers added to [`native::FAILURES`] since the last
 /// call, said in the worker's log; none the first time, which only marks
 /// where the file ends.
-pub fn forward_failures() {
+pub(crate) fn forward_failures() {
     static READ: std::sync::Mutex<Option<u64>> = std::sync::Mutex::new(None);
     let path = vendetta_protocol::state_directory().join(native::FAILURES);
     let mut read = READ.lock().unwrap();

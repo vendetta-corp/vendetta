@@ -59,7 +59,7 @@ fn each_declared_detection_rule_finds_its_harness() {
 #[test]
 fn resume_arguments_match_the_core_dispatch() {
     vendetta_layers_testing::serve();
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     let session = dir.path().join("fixture session.jsonl");
     std::fs::write(&session, b"").unwrap();
     for (provider, file) in [

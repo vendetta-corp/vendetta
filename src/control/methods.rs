@@ -20,7 +20,9 @@ use std::{
 };
 use vendetta_agents::terminals::terminal::{Input, LaunchDestination, Pane, Terminal, TerminalRef};
 
-use vendetta_agents::agents::handle::{MASTER, SharedScan, Stale, quits};
+use vendetta_agents::agents::handle::SharedScan;
+use vendetta_agents::agents::listed::{MASTER, Stale};
+use vendetta_agents::agents::prompts::quits;
 pub(crate) use vendetta_protocol::{
     InputBlockReason, conversation_key, process_identity, process_key, serialized_key,
 };
@@ -815,7 +817,7 @@ impl Control {
     }
 
     /// The process on the other end of a socket connection.
-    pub(super) fn peer(mut self, pid: u32) -> Self {
+    pub(crate) fn peer(mut self, pid: u32) -> Self {
         self.peer = Some(pid);
         self
     }

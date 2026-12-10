@@ -20,7 +20,7 @@
 
 ## Task 1: Durable scheduling and CLI
 
-Files: new `src/scheduling.rs`; integration in `src/main.rs`.
+Files: new `crates/projects/src/scheduling.rs`; integration in `src/main.rs`.
 
 - [x] Implement private per-socket atomic schedule state, serialized management and occurrence claims, singleton worker lifecycle.
 - [x] Implement explicit existing/new add modes; list, remove, enable, disable, run, start, stop, status, tick, run-now commands.
@@ -30,7 +30,7 @@ Files: new `src/scheduling.rs`; integration in `src/main.rs`.
 
 ## Task 2: Exact conversation dispatch
 
-Files: new `src/schedule_dispatch.rs`; minimal helpers in `src/tmux.rs` and `src/mcp_control.rs` as necessary.
+Files: new `crates/projects/src/scheduling/dispatch.rs`; minimal helpers in `crates/tmux/src/lib.rs` and `crates/agents/src/agents/agent_cli.rs` as necessary.
 
 Interface: `dispatch(&Tmux, &scheduling::Schedule) -> anyhow::Result<serde_json::Value>`.
 Schedule fields: id, cron, enabled, provider, optional session_id/session_file, cwd, tmux_session, prompt.

@@ -24,9 +24,9 @@ use vendetta_protocol::reference;
 pub const NAME: &str = "Command feed";
 
 /// How long a question, approval, or error waits for others to share its prompt.
-pub const URGENT: Duration = Duration::from_secs(2);
+pub(crate) const URGENT: Duration = Duration::from_secs(2);
 /// How long a finished turn or exit waits for others.
-pub const BATCH: Duration = Duration::from_secs(60);
+pub(crate) const BATCH: Duration = Duration::from_secs(60);
 /// The most events waiting; more are dropped.
 const QUEUE: usize = 256;
 /// The most events one prompt lists; the rest are counted.
@@ -195,7 +195,7 @@ fn listed<T>(header: &str, events: &[Event<T>]) -> String {
 }
 
 /// Whether a prompt's text is one the command feed sent.
-pub fn is_prompt(text: &str) -> bool {
+pub(crate) fn is_prompt(text: &str) -> bool {
     text.trim_start().starts_with(HEADER.trim_end())
 }
 

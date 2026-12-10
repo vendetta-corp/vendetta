@@ -23,7 +23,7 @@ const EVERY: Duration = Duration::from_secs(1);
 /// How long a reading is kept for an agent no longer asked about.
 const KEPT: Duration = Duration::from_secs(60);
 
-pub const DETAIL: &str = "Permission needed";
+pub(crate) const DETAIL: &str = "Permission needed";
 
 /// What an agent's pane showed.
 #[derive(Clone, Debug, PartialEq)]

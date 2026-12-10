@@ -346,11 +346,11 @@ pub struct Built {
 /// (`integrations/sandbox/sources.sh`): `install.sh` sets them from a clean
 /// checkout. None for any other build.
 pub const REVISION: Option<&str> = option_env!("VENDETTA_REVISION");
-pub const SOURCES: Option<&str> = option_env!("VENDETTA_IMAGE_SOURCES");
+pub(crate) const SOURCES: Option<&str> = option_env!("VENDETTA_IMAGE_SOURCES");
 
 /// Where this worker's sandboxes' image is recorded: the admin's own in
 /// `sandboxes/image.json`; a person's, the admin's `people/image.json`.
-pub fn built_file(state: &Path) -> PathBuf {
+pub(crate) fn built_file(state: &Path) -> PathBuf {
     match vendetta_base::settings::person::current() {
         Some(person) => person
             .root
@@ -364,7 +364,7 @@ pub fn built_file(state: &Path) -> PathBuf {
 /// Where the image of `runtime`'s sandboxes is recorded: a VM runtime's,
 /// the `guest` target, in `sandboxes/image-guest.json`; a container
 /// runtime's as [`built_file`].
-pub fn built_file_for(state: &Path, runtime: &str) -> PathBuf {
+pub(crate) fn built_file_for(state: &Path, runtime: &str) -> PathBuf {
     if super::is_vm(runtime) && !vendetta_base::settings::person::is_person() {
         return state.join("sandboxes").join(GUEST_BUILT);
     }
@@ -376,12 +376,12 @@ pub(super) const GUEST_BUILT: &str = "image-guest.json";
 
 /// What a host VM's image adds to `[sandboxes] image` and `registry`: the
 /// `host` target, `vendetta-sandbox-host`.
-pub const HOST_SUFFIX: &str = "-host";
+pub(crate) const HOST_SUFFIX: &str = "-host";
 
 /// The image hosts of `kind` boot, got as the sandbox image is: built by
 /// that kind's provisioner through the host contract, pulled and kept
 /// through its sandbox calls, recorded in `hosts/image.json`: its tag.
-pub fn host_image(config: &vendetta_base::config::Config, kind: &str) -> Result<String> {
+pub(crate) fn host_image(config: &vendetta_base::config::Config, kind: &str) -> Result<String> {
     ensure!(
         !vendetta_base::settings::person::is_person(),
         "image_unavailable: only the admin makes hosts"
@@ -411,11 +411,11 @@ pub fn host_image(config: &vendetta_base::config::Config, kind: &str) -> Result<
 
 /// What a VM image's name and registry add to `[sandboxes] image` and
 /// `registry`: CI publishes the `guest` target as `vendetta-sandbox-guest`.
-pub const GUEST_SUFFIX: &str = "-guest";
+pub(crate) const GUEST_SUFFIX: &str = "-guest";
 
 /// The container runtime of this host's own sandboxes' images: `[sandboxes]
 /// runtime` unless that is a VM's, then `[vms] images`.
-pub fn container_runtime(settings: &Settings) -> String {
+pub(crate) fn container_runtime(settings: &Settings) -> String {
     if super::is_vm(&settings.runtime) || settings.runtime == super::NO_RUNTIME {
         settings.vms.images.clone()
     } else {
@@ -449,7 +449,7 @@ impl Sandboxes {
 
     /// The image's name: `[sandboxes] image`, with [`GUEST_SUFFIX`] for a
     /// VM runtime's.
-    pub fn image_name(&self) -> String {
+    pub(crate) fn image_name(&self) -> String {
         format!("{}{}", self.settings.image, self.suffix())
     }
 
@@ -472,12 +472,12 @@ impl Sandboxes {
     /// The context of `sandbox`'s image: a VM's is the `guest` target,
     /// through its runtime, with its own record; an SSH host's is this
     /// host's container image, copied there.
-    pub fn images_for(&self, sandbox: &Sandbox) -> Result<Self> {
+    pub(crate) fn images_for(&self, sandbox: &Sandbox) -> Result<Self> {
         self.for_runtime(&image_runtime(&self.settings, sandbox))
     }
 
     /// This context on provisioner `runtime`, with its image and record.
-    pub fn for_runtime(&self, runtime: &str) -> Result<Self> {
+    pub(crate) fn for_runtime(&self, runtime: &str) -> Result<Self> {
         if runtime == self.runtime.driver.name {
             return Ok(self.clone());
         }
@@ -490,10 +490,11 @@ impl Sandboxes {
 
     /// The admin's context for people's image: rootless Podman, recorded in
     /// `people/image.json`, never the admin's own sandboxes' image.
-    pub fn for_people(config: Option<PathBuf>) -> Result<Self> {
+    pub(crate) fn for_people(config: Option<PathBuf>) -> Result<Self> {
         let mut settings = super::settings(config)?;
-        if settings.runtime != super::provisioner::PEOPLE {
-            settings.runtime = super::provisioner::PEOPLE.into();
+        let people = super::provisioner::people();
+        if settings.runtime != people {
+            settings.runtime = people;
             settings.runtime_path = None;
         }
         settings.projects.clear();
@@ -552,7 +553,7 @@ impl Sandboxes {
 
     /// Whether `container` runs the image last built: on a host, as the host
     /// names its copy.
-    pub fn runs_built(
+    pub(crate) fn runs_built(
         &self,
         sandbox: &Sandbox,
         container: &super::provisioner::Container,
@@ -1072,7 +1073,7 @@ fn tag_prefix(context: &Sandboxes, hash: &str) -> String {
 
 /// This install's `vendetta`: once an install replaced the running binary, the
 /// one at its path, whose link names the old inode with " (deleted)".
-pub fn installed_exe() -> Result<PathBuf> {
+pub(crate) fn installed_exe() -> Result<PathBuf> {
     let executable = std::env::current_exe()?;
     Ok(
         match executable
@@ -1112,7 +1113,7 @@ fn install_hash(target: Target) -> Result<String> {
 
 /// Whether the image last built is this install's, as `image build` would
 /// make it now, whether or not the runtime still has it.
-pub fn built_is_current(context: &Sandboxes, built: &Built) -> Result<bool> {
+pub(crate) fn built_is_current(context: &Sandboxes, built: &Built) -> Result<bool> {
     let sources = installed_sources()?;
     built_matches(
         context,
@@ -1161,7 +1162,7 @@ fn sources_of(running: &Path, installed: &Path) -> Result<Option<String>> {
 }
 
 /// A binary's size and modification time: it changes with each install.
-pub fn binary_key(path: &Path) -> std::io::Result<(u64, i64, i64)> {
+pub(crate) fn binary_key(path: &Path) -> std::io::Result<(u64, i64, i64)> {
     use std::os::unix::fs::MetadataExt;
     std::fs::metadata(path).map(|m| (m.len(), m.mtime(), m.mtime_nsec()))
 }
@@ -1266,7 +1267,7 @@ fn refresh(context: &Sandboxes) -> Result<()> {
 
 /// The runtime whose image `sandbox` runs: its own here, or this host's
 /// container runtime for an SSH host's, which gets a copy.
-pub fn image_runtime(settings: &Settings, sandbox: &Sandbox) -> String {
+pub(crate) fn image_runtime(settings: &Settings, sandbox: &Sandbox) -> String {
     if sandbox.remote() {
         container_runtime(settings)
     } else {
@@ -1278,7 +1279,7 @@ pub fn image_runtime(settings: &Settings, sandbox: &Sandbox) -> String {
 /// again when it is not this install's (keeping a pinned Claude): a VM
 /// runtime's `guest` image beside the container one. A person's sandboxes
 /// run the admin's image, which only the admin gets.
-pub fn current_images(
+pub(crate) fn current_images(
     context: &Sandboxes,
 ) -> Result<std::collections::BTreeMap<String, (Sandboxes, Built)>> {
     let mut images = std::collections::BTreeMap::new();
@@ -1319,7 +1320,7 @@ fn pulls(context: &Sandboxes, claude: Option<&str>) -> bool {
 /// This install's image: pulled from CI's registry when it is this install's
 /// commit, else built here (token mode, a pinned Claude, a Docker user other
 /// than 1000, or no registry).
-pub fn obtain(context: &Sandboxes, claude: Option<&str>) -> Result<()> {
+pub(crate) fn obtain(context: &Sandboxes, claude: Option<&str>) -> Result<()> {
     if pulls(context, claude) {
         pull(context)
     } else {
@@ -1330,7 +1331,7 @@ pub fn obtain(context: &Sandboxes, claude: Option<&str>) -> Result<()> {
 /// People's image: CI's when it is this install's, else built here. An install
 /// CI never published, such as one built from a private tree, has none to pull,
 /// and `people update` would otherwise stop there.
-pub fn obtain_for_people(context: &Sandboxes) -> Result<()> {
+pub(crate) fn obtain_for_people(context: &Sandboxes) -> Result<()> {
     if image_current(context)? {
         println!("People's sandbox image is this install's");
         return Ok(());
@@ -2006,7 +2007,7 @@ fn providers_ready(sandbox: &Sandbox) -> Result<()> {
 /// gitconfig at each run). Returns whether its Claude is its own login: a
 /// person's sandbox takes the admin's only while the admin's resolver gives
 /// it Claude, asked each time.
-pub fn proxies_ready(sandbox: &Sandbox) -> Result<bool> {
+pub(crate) fn proxies_ready(sandbox: &Sandbox) -> Result<bool> {
     providers_ready(sandbox)?;
     if sandbox.claude_dir.is_none() && sandbox.git_dir.is_none() {
         return Ok(sandbox.own_claude);
@@ -2137,7 +2138,7 @@ pub fn proxies_ready(sandbox: &Sandbox) -> Result<bool> {
 
 /// `create`, finishing what an earlier run left: the clone, volumes, and
 /// container each made only when missing, the container started.
-pub fn ensure_created(context: &Sandboxes, sandbox: &Sandbox) -> Result<()> {
+pub(crate) fn ensure_created(context: &Sandboxes, sandbox: &Sandbox) -> Result<()> {
     if sandbox.attached {
         return start(context, sandbox);
     }
@@ -2338,7 +2339,7 @@ pub fn unfetched(sandbox: &Sandbox) -> Result<Vec<String>> {
 
 /// `unfetched`, on a host too: its clone's branches read in a throwaway run of
 /// its container's image, with no network.
-pub fn unfetched_in(
+pub(crate) fn unfetched_in(
     context: &Sandboxes,
     sandbox: &Sandbox,
     container: Option<&super::provisioner::Container>,

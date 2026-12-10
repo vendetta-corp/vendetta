@@ -488,7 +488,10 @@ pub fn send_image(agent: &Agent, start: &str, images: &[Image], text: &str) -> R
 
 /// The dialog a Mod-bridged agent has open in its terminal that the bridge
 /// did not raise, as its Mod reads it.
-pub fn read_dialog(agent: &Agent, start: &str) -> Result<Option<vendetta_harness::native::Dialog>> {
+pub(crate) fn read_dialog(
+    agent: &Agent,
+    start: &str,
+) -> Result<Option<vendetta_harness::native::Dialog>> {
     if !crate::agents::harness::capabilities(agent.provider.as_str()).has_mod {
         return Ok(None);
     }

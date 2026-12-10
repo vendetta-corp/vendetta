@@ -70,7 +70,7 @@ fn publish(event: Event) {
 }
 
 /// Whether this worker's person is the admin: no `[person]`.
-pub fn is_admin() -> bool {
+pub(crate) fn is_admin() -> bool {
     match crate::people::peers::peers() {
         Some(peers) => peers.directory().me.admin,
         None => {
@@ -335,7 +335,7 @@ fn sandbox_action(method: &str, sandbox: &str, reference: Option<&str>) -> Resul
 
 /// Moves every sandbox onto this install's image as one job
 /// (`sandbox update-all`), or returns the one already doing it.
-pub fn update_all() -> Result<jobs::Job> {
+pub(crate) fn update_all() -> Result<jobs::Job> {
     if let Some(job) = jobs::list()
         .into_iter()
         .find(|job| job.kind == Kind::SandboxesUpdate && job.state == jobs::State::Running)

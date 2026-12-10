@@ -22,7 +22,7 @@ Without a host, `launch` runs a configured terminal command (for example `kitty 
 Phases 1, 2, 4, 5, and 6 shipped on 2026-10-22, and the live state was rewritten
 to the new keys (backup in `~/.local/state/vendetta.backup-2026-10-22`). Phase 3's
 runtime goal shipped too: the worker, scheduler, MCP, and chooser start without a
-tmux server. Phase 3 shipped as `src/host.rs`: `Control` and schedule dispatch reach
+tmux server. Phase 3 shipped as `crates/agents/src/terminals/`: `Control` and schedule dispatch reach
 tmux only through the `Host` trait. The chooser's session/window/pane tree is still a
 tmux frontend.
 

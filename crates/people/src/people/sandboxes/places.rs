@@ -162,7 +162,7 @@ pub fn records(own: &Own, listed: &Value) -> Vec<ProjectRecord> {
 /// A wrapped agent or history entry of `sandbox`: its `project_id` as the
 /// host keys it, and its `checkout` this sandbox's; either dropped when the
 /// sandbox's could not be its own.
-pub fn place_entry(own: &Own, entry: &mut Value) {
+pub(crate) fn place_entry(own: &Own, entry: &mut Value) {
     let sandbox = own.name.as_str();
     let Some(map) = entry.as_object_mut() else {
         return;

@@ -16,7 +16,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 /// A person's two workers, as instances of the admin's template units.
-pub const UNITS: &[&str] = &["vendetta-person-schedule@", "vendetta-person-notify@"];
+pub(crate) const UNITS: &[&str] = &["vendetta-person-schedule@", "vendetta-person-notify@"];
 
 /// The units of `name`'s workers.
 pub fn units(name: &str) -> Vec<String> {
@@ -27,7 +27,7 @@ pub fn units(name: &str) -> Vec<String> {
 }
 
 /// Why hosting people fails on a Mac, before any step runs.
-pub const UNSUPPORTED: &str = "Hosting people is not supported on macOS: \
+pub(crate) const UNSUPPORTED: &str = "Hosting people is not supported on macOS: \
     their workers are systemd user units, and macOS has no systemd. Host them on a Linux machine.";
 
 pub struct System {
@@ -35,7 +35,7 @@ pub struct System {
 }
 
 impl System {
-    pub fn from_environment() -> Result<System> {
+    pub(crate) fn from_environment() -> Result<System> {
         let bin = std::env::var_os("VENDETTA_INSTANCE_BIN").map(PathBuf::from);
         ensure!(
             bin.as_ref().is_none_or(|bin| bin.is_absolute()),
@@ -117,7 +117,7 @@ impl System {
     }
 
     /// Whether the admin's user manager outlives their logins.
-    pub fn lingering(&self) -> bool {
+    pub(crate) fn lingering(&self) -> bool {
         let user = crate::people::peers::identity::own_name();
         PathBuf::from("/var/lib/systemd/linger")
             .join(&user)
@@ -168,7 +168,7 @@ impl System {
         Ok(())
     }
 
-    pub fn listening_ports(&self) -> HashSet<u16> {
+    pub(crate) fn listening_ports(&self) -> HashSet<u16> {
         let mut ports = HashSet::new();
         for file in ["/proc/net/tcp", "/proc/net/tcp6"] {
             ports.extend(listening(&fs::read_to_string(file).unwrap_or_default()));
@@ -204,7 +204,7 @@ pub fn listening(table: &str) -> HashSet<u16> {
 }
 
 /// Whether an HTTP server answers on loopback `port`.
-pub fn endpoint_up(port: u16) -> bool {
+pub(crate) fn endpoint_up(port: u16) -> bool {
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     let Ok(mut stream) = TcpStream::connect_timeout(&address, Duration::from_secs(1)) else {
         return false;
@@ -291,7 +291,7 @@ impl Cmd {
     }
 
     /// A best-effort command: its failure is shown, and the step's check decides.
-    pub fn tolerant(self) -> Cmd {
+    pub(crate) fn tolerant(self) -> Cmd {
         match self {
             Cmd::Run { program, args, .. } => Cmd::Run {
                 program,

@@ -21,7 +21,7 @@ pub(super) fn listed(
 ) -> SandboxRuntimeList {
     let person = vendetta_base::settings::person::is_person();
     let container = if person {
-        super::provisioner::PEOPLE.to_owned()
+        super::provisioner::people()
     } else {
         container_runtime(settings)
     };

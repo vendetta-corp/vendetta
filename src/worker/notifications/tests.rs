@@ -88,7 +88,7 @@ fn the_sandbox_budget_bounds_only_alerts_to_the_owner() {
 
 #[test]
 fn a_status_probe_does_not_make_a_starting_worker_quit() {
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     let paths = Paths::at(dir.path().join("notifications")).unwrap();
     // A probe that holds the lock for an instant, as status does.
     let probe = paths.lock("worker.lock").unwrap().unwrap();
@@ -135,7 +135,7 @@ fn baseline_legacy_and_linked_panes_do_not_generate_notifications() {
 #[test]
 fn changed_journals_preserve_every_new_attention_transition() {
     vendetta_layers_testing::serve();
-    let dir = crate::test_support::tempdir().unwrap();
+    let dir = vendetta_layers_testing::tempdir().unwrap();
     let journal = dir.path().join("hook-codex-42-100.json");
     let mut entries = vec![entry(Some(Activity::Completed), 999)];
     fs::write(&journal, serde_json::to_vec(&entries).unwrap()).unwrap();

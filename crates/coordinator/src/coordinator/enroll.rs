@@ -12,7 +12,7 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use std::{sync::Mutex, time::Duration};
 use vendetta_protocol::rpc::coordinator::{Invitation, Join, Joined, ListWorkersReply};
 
-pub const INVITE_TTL: Duration = Duration::from_secs(10 * 60);
+pub(crate) const INVITE_TTL: Duration = Duration::from_secs(10 * 60);
 const INVITE_ATTEMPTS: u32 = 5;
 /// Unambiguous uppercase letters and digits, for codes typed by hand.
 const CODE_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -61,7 +61,7 @@ pub fn valid_name(name: &str) -> bool {
 
 /// A worker's name names its places to the others (`WORKER`,
 /// `WORKER/SANDBOX`): never `host`, each worker's own, nor with a `/`.
-pub fn valid_worker_name(name: &str) -> bool {
+pub(crate) fn valid_worker_name(name: &str) -> bool {
     valid_name(name) && name != vendetta_protocol::rpc::projects::HOST && !name.contains('/')
 }
 
@@ -79,7 +79,7 @@ impl Invites {
 
     /// A code for a host worker `parent` makes, named `name`: the worker
     /// that joins with it is marked `provisioned_by` `parent`.
-    pub fn invite_for(&self, name: String, parent: &str) -> Result<Invitation> {
+    pub(crate) fn invite_for(&self, name: String, parent: &str) -> Result<Invitation> {
         self.invite_as(Some(name), Some(parent.to_owned()))
     }
 
@@ -229,7 +229,7 @@ pub(super) fn client() -> Result<vendetta_protocol::Client> {
     })
 }
 
-pub fn invite_command(name: Option<String>) -> Result<()> {
+pub(crate) fn invite_command(name: Option<String>) -> Result<()> {
     let invitation: Invitation = serde_json::from_value(
         client()?.call("coordinator_invite", serde_json::json!({"name": name}))?,
     )?;
@@ -260,7 +260,7 @@ fn workers() -> Result<(vendetta_protocol::Client, ListWorkersReply)> {
     Ok((client, reply))
 }
 
-pub fn remove_command(name: &str) -> Result<()> {
+pub(crate) fn remove_command(name: &str) -> Result<()> {
     let (client, listed) = workers()?;
     let worker = listed
         .workers
@@ -275,7 +275,7 @@ pub fn remove_command(name: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn workers_command(json: bool) -> Result<()> {
+pub(crate) fn workers_command(json: bool) -> Result<()> {
     let (_, listed) = workers()?;
     if json {
         println!("{}", serde_json::to_string_pretty(&listed)?);

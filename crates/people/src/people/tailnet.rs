@@ -249,11 +249,11 @@ pub fn in_use(moved: Option<&Moved>, public_url: &str) -> String {
     }
 }
 
-pub fn read_moved(state: &Path) -> Option<Moved> {
+pub(crate) fn read_moved(state: &Path) -> Option<Moved> {
     serde_json::from_slice(&std::fs::read(state.join(MOVED)).ok()?).ok()
 }
 
-pub fn write_moved(state: &Path, moved: &Moved) -> Result<()> {
+pub(crate) fn write_moved(state: &Path, moved: &Moved) -> Result<()> {
     ensure!(
         moved.url.starts_with("wss://") && !moved.url.contains(char::is_whitespace),
         "An app address is a wss:// URL"
@@ -1159,7 +1159,7 @@ mod tests {
             "wss://elsewhere.example/v1"
         );
         assert_eq!(in_use(None, "wss://a/v1"), "wss://a/v1");
-        let root = crate::test_support::tempdir().unwrap();
+        let root = vendetta_layers_testing::tempdir().unwrap();
         let state = root.path().join("state");
         assert_eq!(read_moved(&state), None);
         write_moved(&state, &moved).unwrap();

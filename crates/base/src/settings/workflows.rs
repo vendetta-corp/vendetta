@@ -133,7 +133,7 @@ pub fn validate(workflows: &BTreeMap<String, Configured>) -> Result<()> {
 const MAX_PARAMS: usize = 32;
 
 /// A param's name: lowercase letters, digits, and underscores.
-pub fn valid_param(name: &str) -> bool {
+pub(crate) fn valid_param(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 40
         && name.starts_with(|c: char| c.is_ascii_lowercase())

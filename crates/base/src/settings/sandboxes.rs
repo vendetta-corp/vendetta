@@ -90,7 +90,7 @@ pub struct HostSettings {
 const MAX_TAGS: usize = 16;
 
 /// A tag: 1 to 32 of a-z, 0-9, '.', '_', '-', starting with a letter or digit.
-pub fn valid_tag(tag: &str) -> bool {
+pub(crate) fn valid_tag(tag: &str) -> bool {
     (1..=32).contains(&tag.len())
         && tag.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
         && tag
@@ -190,7 +190,7 @@ pub fn is_vm(runtime: &str) -> bool {
 }
 
 /// `[vms]`, checked: its sizes read and its folder named.
-pub fn validate_vms(vms: &vendetta_provision::vm_settings::VmSettings) -> Result<()> {
+pub(crate) fn validate_vms(vms: &vendetta_provision::vm_settings::VmSettings) -> Result<()> {
     use vendetta_provision::vm_settings::bytes;
     for (key, value) in [
         ("budget", &vms.budget),
@@ -260,7 +260,7 @@ pub fn memory_bytes(memory: &str) -> Option<u64> {
 }
 
 /// A provisioner's name, as in `vendetta-provision-NAME`.
-pub fn valid_runtime(name: &str) -> bool {
+pub(crate) fn valid_runtime(name: &str) -> bool {
     name.len() <= 64
         && name.starts_with(|c: char| c.is_ascii_lowercase())
         && name
@@ -268,7 +268,7 @@ pub fn valid_runtime(name: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
-pub fn valid_prefix(prefix: &str) -> bool {
+pub(crate) fn valid_prefix(prefix: &str) -> bool {
     let bytes = prefix.as_bytes();
     !bytes.is_empty()
         && bytes.len() <= 32
@@ -278,7 +278,7 @@ pub fn valid_prefix(prefix: &str) -> bool {
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"_.-".contains(byte))
 }
 
-pub fn valid_image(image: &str) -> bool {
+pub(crate) fn valid_image(image: &str) -> bool {
     !image.is_empty()
         && image.len() <= 128
         && !image.contains(':')
@@ -288,7 +288,7 @@ pub fn valid_image(image: &str) -> bool {
 }
 
 /// An image name whose registry host may name a port (`host:5000/name`).
-pub fn valid_registry(registry: &str) -> bool {
+pub(crate) fn valid_registry(registry: &str) -> bool {
     let Some((host, name)) = registry.split_once('/') else {
         return false;
     };
@@ -459,7 +459,7 @@ pub fn refuse_clone(cwd: &str) -> Result<()> {
 
 /// [`refuse_clone`] with this worker's state folder and, inside a sandbox,
 /// its own clone.
-pub fn refuse_clone_on(cwd: &str, state: &Path, own_clone: Option<&Path>) -> Result<()> {
+pub(crate) fn refuse_clone_on(cwd: &str, state: &Path, own_clone: Option<&Path>) -> Result<()> {
     let resolve = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let cwd = Path::new(cwd);
     if let Some(own) = own_clone.filter(|own| own.is_absolute())

@@ -31,7 +31,7 @@ use vendetta_provision::{
     host::{Enroll, HostInfo, HostRequest, HostSpec},
 };
 
-pub const CREATE_STEPS: [&str; 5] = ["image", "disks", "boot", "enroll", "linked"];
+pub(crate) const CREATE_STEPS: [&str; 5] = ["image", "disks", "boot", "enroll", "linked"];
 const START_STEPS: [&str; 2] = ["start", "linked"];
 const STOP_STEPS: [&str; 1] = ["stop"];
 const UPDATE_STEPS: [&str; 4] = ["image", "stop", "update", "start"];
@@ -239,7 +239,7 @@ fn entry(
 /// from the coordinator's proxy, never a login of its own; a full VM host's
 /// sandboxes in its rootless Podman, the only runtime its image has; a micro
 /// VM host runs agents only.
-pub fn guest_config(kind: &str, tags: &[String]) -> String {
+pub(crate) fn guest_config(kind: &str, tags: &[String]) -> String {
     let mut config = String::from("[plugins.terminal-tmux]\n\n[claude]\nlogin = \"coordinator\"\n");
     if !tags.is_empty() {
         config.push_str(&format!(
@@ -751,7 +751,7 @@ pub fn destroy(name: &str) -> Result<Job> {
 }
 
 /// `host shell`'s argv: a root shell inside, or `command`.
-pub fn shell_argv(
+pub(crate) fn shell_argv(
     config: Option<PathBuf>,
     name: &str,
     command: Vec<String>,

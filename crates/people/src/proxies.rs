@@ -19,7 +19,7 @@ pub enum Proxy {
 
 impl Proxy {
     /// An admin sandbox's target folder: `<state>/sandboxes/NAME/claude`, or `/git`.
-    pub fn sandbox_dir(self, sandbox_directory: &Path) -> PathBuf {
+    pub(crate) fn sandbox_dir(self, sandbox_directory: &Path) -> PathBuf {
         sandbox_directory.join(match self {
             Self::Claude => "claude",
             Self::Git => "git",
@@ -27,7 +27,7 @@ impl Proxy {
     }
 
     /// A person's sandbox's target folder, in the admin's state directory.
-    pub fn person_sandbox_dir(self, person: &str, sandbox: &str) -> PathBuf {
+    pub(crate) fn person_sandbox_dir(self, person: &str, sandbox: &str) -> PathBuf {
         let root = crate::people::person::root(&vendetta_protocol::state_directory(), person);
         match self {
             Self::Claude => vendetta_base::settings::person::sandbox_target(&root, sandbox),
@@ -38,7 +38,11 @@ impl Proxy {
     /// A sandbox's target folder on this side: the admin's under its sandbox
     /// folder; a person's in their folder, always, served what the admin's
     /// resolver gives it.
-    pub fn sandbox_target_dir(self, sandbox_directory: &Path, sandbox: &str) -> Option<PathBuf> {
+    pub(crate) fn sandbox_target_dir(
+        self,
+        sandbox_directory: &Path,
+        sandbox: &str,
+    ) -> Option<PathBuf> {
         Some(match (vendetta_base::settings::person::current(), self) {
             (Some(person), Self::Claude) => person.sandbox_target(sandbox),
             (Some(person), Self::Git) => person.git_target(sandbox),
@@ -48,7 +52,7 @@ impl Proxy {
 
     /// The sandboxes a proxy may serve: the admin's, and each person's
     /// reported one, before the resolver says what each is given.
-    pub fn sandbox_targets(
+    pub(crate) fn sandbox_targets(
         self,
         sandboxes: &[(String, PathBuf)],
         people: &[String],
@@ -77,7 +81,7 @@ impl Proxy {
 }
 
 /// A sandbox a proxy may serve: `sandbox`, the admin's or `instance`'s.
-pub struct SandboxTarget {
+pub(crate) struct SandboxTarget {
     pub id: String,
     pub instance: Option<String>,
     pub sandbox: String,
@@ -86,7 +90,7 @@ pub struct SandboxTarget {
 
 impl SandboxTarget {
     /// What the resolver shares with it: its project.
-    pub fn project(&self) -> crate::people::sharing::To {
+    pub(crate) fn project(&self) -> crate::people::sharing::To {
         crate::people::sharing::To::Project {
             owner: self.instance.clone(),
             name: self.sandbox.clone(),
@@ -104,7 +108,7 @@ pub fn only(value: &Value, fields: &[&str]) -> bool {
 /// A proxy's report has the shape its status shows: `source`, which
 /// `source_ok` checks, and at most `max` `targets`, each of `target_fields`
 /// alone, and nothing beside.
-pub fn valid_report(
+pub(crate) fn valid_report(
     report: &Value,
     source: &str,
     source_ok: impl Fn(&Value) -> bool,
@@ -183,14 +187,14 @@ fn merged(known: &PersonSandboxes) -> Reported {
 
 /// Each person's sandboxes the admin's proxies serve: listed and requested.
 /// The git proxy's targets follow them too (`crate::git_proxy`).
-pub fn reported_sandboxes() -> Reported {
+pub(crate) fn reported_sandboxes() -> Reported {
     merged(&person_sandboxes().lock().unwrap())
 }
 
 /// The admin's link's listing of one person's sandboxes. A requested
 /// sandbox that is listed is no longer only requested. Returns whether the
 /// targets changed, so the caller publishes `proxy_targets`.
-pub fn set_instance_sandboxes(person: &str, mut sandboxes: Vec<String>) -> bool {
+pub(crate) fn set_instance_sandboxes(person: &str, mut sandboxes: Vec<String>) -> bool {
     sandboxes.retain(|sandbox| vendetta_protocol::valid_sandbox_name(sandbox));
     sandboxes.sort();
     sandboxes.dedup();
@@ -207,7 +211,7 @@ pub fn set_instance_sandboxes(person: &str, mut sandboxes: Vec<String>) -> bool 
 /// A person asks for their sandbox's targets before the container exists
 /// (the peer method `proxy_target`, on their own socket): the Claude proxy's
 /// and the git proxy's. Returns whether the targets changed.
-pub fn request_instance_sandbox(person: &str, sandbox: &str) -> Result<bool> {
+pub(crate) fn request_instance_sandbox(person: &str, sandbox: &str) -> Result<bool> {
     anyhow::ensure!(
         vendetta_protocol::valid_sandbox_name(sandbox),
         "proxy_target: {sandbox:?} is not a sandbox name"
@@ -329,12 +333,12 @@ pub fn launch_arguments(provider: &str, logins: &vendetta_base::logins::Logins) 
 
 /// The variable naming the socket omp's extension sends its Codex
 /// (`openai-codex`) requests to (`plugins/harness-omp/integrations/omp.ts`).
-pub const OMP_CODEX_SOCKET: &str = "VENDETTA_CODEX_UNIX_SOCKET";
+pub(crate) const OMP_CODEX_SOCKET: &str = "VENDETTA_CODEX_UNIX_SOCKET";
 
 /// The variables that give omp's Codex models the login behind `socket`:
 /// the socket for its extension, and plain HTTP, which the proxy speaks,
 /// in place of omp's WebSocket transport. None holds a credential.
-pub fn omp_codex_environment(socket: &Path) -> Vec<String> {
+pub(crate) fn omp_codex_environment(socket: &Path) -> Vec<String> {
     vec![
         format!("{OMP_CODEX_SOCKET}={}", socket.display()),
         "PI_CODEX_WEBSOCKET=0".into(),

@@ -146,7 +146,7 @@ pub fn configure(directory: &Path, plugins: &[String]) {
 
 /// Outside the worker, as `vendetta snapshot`: identifies the agents of the
 /// harnesses kept for `plugins`, changing no file.
-pub fn identify_kept(directory: &Path, plugins: &[String]) {
+pub(crate) fn identify_kept(directory: &Path, plugins: &[String]) {
     let (entries, _) = load(directory, plugins);
     identify(&Registry {
         entries,
@@ -452,7 +452,7 @@ pub fn logo(id: &str) -> Option<Option<Variants>> {
 /// Outside the worker: harness `id`'s plugin is among `plugins`, the enabled
 /// harness plugins, and has kept no declaration in `directory` yet, as while
 /// the worker starts it.
-pub fn kept_pending(directory: &Path, plugins: &[String], id: &str) -> bool {
+pub(crate) fn kept_pending(directory: &Path, plugins: &[String], id: &str) -> bool {
     plugins
         .iter()
         .any(|plugin| plugin.strip_prefix("harness-") == Some(id))
@@ -461,7 +461,7 @@ pub fn kept_pending(directory: &Path, plugins: &[String], id: &str) -> bool {
 
 /// Whether an enabled harness plugin has yet to declare its harness: it is
 /// starting, or no run has declared it.
-pub fn any_starting() -> bool {
+pub(crate) fn any_starting() -> bool {
     vendetta_base::config::load_current().is_ok_and(|config| {
         vendetta_plugins::harness_plugin_names(&config.plugins)
             .iter()

@@ -1057,7 +1057,7 @@ impl Reconciler {
         for (declared, agent, timeout, manager) in candidates {
             let key = (declared.folder.clone(), declared.id.clone());
             // Idle as `close_idle_agent` judges it, a stale Mod's last known state too.
-            let quiet = vendetta_agents::agents::handle::listed_quiet(&agent);
+            let quiet = vendetta_agents::agents::listed::listed_quiet(&agent);
             // A manager stays while its team works: their updates go to it.
             let team_busy = manager
                 && declared.key().is_some_and(|manager| {
@@ -1118,7 +1118,7 @@ impl Reconciler {
                 }
             };
             if now.duration_since(since) < Duration::from_secs(timeout)
-                || !vendetta_agents::agents::handle::stale_long_enough(
+                || !vendetta_agents::agents::listed::stale_long_enough(
                     &agent,
                     Duration::from_secs(timeout).as_millis() as i64,
                     chrono::Utc::now().timestamp_millis(),
@@ -3247,7 +3247,7 @@ mod tests {
 
     #[test]
     fn a_start_is_claimed_only_while_the_binding_is_as_seen() {
-        let dir = crate::test_support::tempdir().unwrap();
+        let dir = vendetta_layers_testing::tempdir().unwrap();
         let folder = dir.path().to_str().unwrap().to_owned();
         let status = std::process::Command::new("git")
             .args(["init", "-q", &folder])

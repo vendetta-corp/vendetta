@@ -27,7 +27,7 @@ use vendetta_protocol::write_private;
 use vendetta_scheduler::{Committed, Record, Target};
 
 /// A change worker asked for was made from a record that has changed since.
-pub const SCHEDULE_CONFLICT: &str = "schedule_conflict";
+pub(crate) const SCHEDULE_CONFLICT: &str = "schedule_conflict";
 /// Schedules the coordinator keeps for all its workers at once.
 const MAX_ENTRIES: usize = 8192;
 
@@ -256,7 +256,7 @@ impl Schedules {
 
     /// Finds each schedule's target again: the Master or a lease moved, or
     /// a worker left. Whether any moved.
-    pub fn retarget(&self, fleet: &Fleet) -> Result<bool> {
+    pub(crate) fn retarget(&self, fleet: &Fleet) -> Result<bool> {
         let mut file = self.file.lock().unwrap();
         if !retarget(&mut file, fleet) {
             return Ok(false);
@@ -277,7 +277,7 @@ fn by_folder(record: &Record) -> bool {
 /// `WORKER/SANDBOX` names an enrolled one, and the place as that worker
 /// names it (`host`, or its sandbox). `host` and `SANDBOX` name no worker.
 /// A worker's name wins over a sandbox of the same name.
-pub fn fleet_place<'a>(
+pub(crate) fn fleet_place<'a>(
     place: &'a str,
     names: &'a HashMap<String, String>,
 ) -> Option<(&'a str, &'a str)> {

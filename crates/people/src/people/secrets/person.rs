@@ -113,7 +113,7 @@ pub fn admin_schemes(project: Option<&str>) -> Vec<String> {
 /// provider, for the agent in sandbox project `project` or for the
 /// person. `context` says who asked and how, for the admin's audit of a
 /// reveal or save.
-pub fn admin_call(
+pub(crate) fn admin_call(
     scheme: &str,
     method: &str,
     args: Value,

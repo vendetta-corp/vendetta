@@ -51,7 +51,7 @@ pub fn build() -> &'static str {
 /// The installed `vendetta`'s build, which `people update` puts people on:
 /// [`build`] until an install replaces this executable, then the new file's,
 /// read again only when it changes. A person on another one is `outdated`.
-pub fn installed_build() -> String {
+pub(crate) fn installed_build() -> String {
     match (
         std::env::current_exe(),
         crate::people::sandboxes::cli::installed_exe(),

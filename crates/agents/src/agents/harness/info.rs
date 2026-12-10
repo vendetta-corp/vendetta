@@ -57,7 +57,7 @@ pub mod tests {
     #[test]
     fn a_harness_reads_its_model_and_effort_and_a_change_is_the_model_from_then_on() {
         vendetta_layers_testing::serve();
-        let dir = crate::test_support::tempdir().unwrap();
+        let dir = vendetta_layers_testing::tempdir().unwrap();
         let folder = dir.path().join("sessions/-project");
         fs::create_dir_all(&folder).unwrap();
         let path = folder.join(format!("2026-10-30T01-00-00-000Z_{SESSION_ID}.jsonl"));

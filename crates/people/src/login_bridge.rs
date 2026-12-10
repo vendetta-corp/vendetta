@@ -27,7 +27,7 @@ use std::{
 /// once with `whoami`, which the proxy answers.
 const CODEX_PREFIX: &str = "at-vendetta-";
 /// agy's placeholder, in its token file.
-pub const AGY_PREFIX: &str = "vendetta-agy-";
+pub(crate) const AGY_PREFIX: &str = "vendetta-agy-";
 const FILE: &str = "login-bridge.json";
 /// The most a connection's first request head may be.
 const MAX_HEAD: usize = 64 * 1024;
@@ -237,7 +237,7 @@ pub fn sockets() -> PathBuf {
 
 /// agy's token file, where it keeps a login without a keyring and where
 /// it reads one with `AGY_CLI_FORCE_FILE_TOKEN_STORAGE`.
-pub fn agy_slot() -> PathBuf {
+pub(crate) fn agy_slot() -> PathBuf {
     PathBuf::from(vendetta_protocol::dirs::var_os("HOME").unwrap_or_default())
         .join(".gemini/antigravity-cli/antigravity-oauth-token")
 }
@@ -263,7 +263,7 @@ fn placeholder(key: &str) -> Vec<u8> {
 /// Puts `key` in agy's token file when it holds no login, or a placeholder;
 /// whether agy will read the key. A login of the host's own stays, and agy
 /// then runs on it.
-pub fn place_agy(key: &str) -> bool {
+pub(crate) fn place_agy(key: &str) -> bool {
     let path = agy_slot();
     match std::fs::read(&path) {
         Ok(bytes) => match slot_token(&bytes) {
@@ -328,7 +328,7 @@ const CODEX_CHATGPT_PATH: &str = "/backend-api/";
 /// The variables that give Codex the login behind `bridge`: its key as a
 /// personal access token, which only the bridge takes, and where Codex
 /// checks it. Neither is a credential of the owner's.
-pub fn codex_login_environment(bridge: &Bridge) -> Vec<String> {
+pub(crate) fn codex_login_environment(bridge: &Bridge) -> Vec<String> {
     vec![
         format!("CODEX_ACCESS_TOKEN={}", bridge.codex_key),
         format!(
@@ -341,7 +341,7 @@ pub fn codex_login_environment(bridge: &Bridge) -> Vec<String> {
 
 /// Codex's base URLs on `bridge`, which it reads only from its config:
 /// `-c` overrides at launch, never kept in its own config.
-pub fn codex_login_arguments(bridge: &Bridge) -> Vec<String> {
+pub(crate) fn codex_login_arguments(bridge: &Bridge) -> Vec<String> {
     let origin = bridge.origin();
     vec![
         "-c".into(),
@@ -358,7 +358,7 @@ const AGY_USERINFO_PATH: &str = "/userinfo";
 /// The variables that send agy to the login behind `bridge`: Cloud Code and
 /// its user info there, and its login read from its token file, which holds
 /// the bridge's key (`login_bridge::place_agy`), not the keyring.
-pub fn agy_login_environment(bridge: &Bridge) -> Vec<String> {
+pub(crate) fn agy_login_environment(bridge: &Bridge) -> Vec<String> {
     let origin = bridge.origin();
     vec![
         format!("CLOUD_CODE_URL={origin}"),

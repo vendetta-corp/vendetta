@@ -15,10 +15,10 @@ use std::{
     process::Command as Process,
 };
 
-pub const CREATE_STEPS: [&str; 7] = [
+pub(crate) const CREATE_STEPS: [&str; 7] = [
     "config", "image", "clone", "claude", "create", "restart", "ready",
 ];
-pub const REMOVE_STEPS: [&str; 4] = ["shares", "sandbox", "folder", "forget"];
+pub(crate) const REMOVE_STEPS: [&str; 4] = ["shares", "sandbox", "folder", "forget"];
 
 /// Where a sandbox project's repository comes from.
 #[derive(Clone, Debug, PartialEq)]
@@ -129,7 +129,7 @@ fn has_commit(repo: &Path) -> bool {
 }
 
 /// A URL `git clone` may take: no option, no command-running transport.
-pub fn valid_url(url: &str) -> bool {
+pub(crate) fn valid_url(url: &str) -> bool {
     let lower = url.to_ascii_lowercase();
     !url.is_empty()
         && url.len() <= 2048
@@ -536,7 +536,7 @@ pub fn create(config: Option<PathBuf>, plan: &Plan) -> Result<()> {
 }
 
 /// What a recorded project's create would be made again from, to finish it.
-pub fn recorded_source(name: &str) -> Result<(Source, Placement)> {
+pub(crate) fn recorded_source(name: &str) -> Result<(Source, Placement)> {
     let state = vendetta_protocol::state_directory();
     let entry = projects::read(&state)?
         .get(name)
@@ -570,7 +570,7 @@ pub fn recorded_source(name: &str) -> Result<(Source, Placement)> {
 }
 
 /// Recorded projects whose create was cut off, with no sandbox yet.
-pub fn cut_off(config: Option<PathBuf>) -> Vec<String> {
+pub(crate) fn cut_off(config: Option<PathBuf>) -> Vec<String> {
     let state = vendetta_protocol::state_directory();
     let Ok(projects) = projects::read(&state) else {
         return Vec::new();
@@ -887,7 +887,7 @@ pub fn digest(lines: &[String]) -> String {
 }
 
 /// A plan's project and whether its folder goes.
-pub fn parse_plan(plan: &str) -> Result<(String, bool)> {
+pub(crate) fn parse_plan(plan: &str) -> Result<(String, bool)> {
     let mut parts = plan.splitn(3, ':');
     let (Some(name), Some(folder), Some(_)) = (parts.next(), parts.next(), parts.next()) else {
         bail!("Not a removal plan");

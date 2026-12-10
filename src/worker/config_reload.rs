@@ -320,7 +320,7 @@ mod tests {
     use super::*;
 
     fn loaded(text: &str) -> Loaded {
-        let directory = crate::test_support::tempdir().unwrap();
+        let directory = vendetta_layers_testing::tempdir().unwrap();
         let path = directory.path().join("config.toml");
         std::fs::write(&path, text).unwrap();
         Loaded::read(&path).unwrap()
@@ -378,7 +378,7 @@ mod tests {
 
     #[test]
     fn an_invalid_file_is_an_error_and_a_missing_one_the_defaults() {
-        let directory = crate::test_support::tempdir().unwrap();
+        let directory = vendetta_layers_testing::tempdir().unwrap();
         let path = directory.path().join("config.toml");
         assert!(Loaded::read(&path).unwrap().raw.is_empty());
         for invalid in ["refresh_ms = 1", "[plugins.hud\n", "typo = 1"] {
@@ -398,7 +398,7 @@ mod tests {
 
     #[test]
     fn a_burst_of_writes_is_one_change_and_an_untouched_file_none() {
-        let directory = crate::test_support::tempdir().unwrap();
+        let directory = vendetta_layers_testing::tempdir().unwrap();
         let path = directory.path().join("config.toml");
         std::fs::write(&path, "tui.view = 'all'\n").unwrap();
         let (sender, receiver) = mpsc::channel();

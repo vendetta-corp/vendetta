@@ -5,18 +5,6 @@ use vendetta_agents::agents::history::Entry;
 use std::path::Path;
 use vendetta_agents::terminals::terminal::Pane;
 
-/// A temporary directory with a short, canonical path. On macOS the usual
-/// one lies behind the `/var` symlink and is long for a socket's path.
-pub(crate) fn tempdir() -> std::io::Result<tempfile::TempDir> {
-    if cfg!(target_os = "macos") {
-        tempfile::Builder::new()
-            .prefix("mx")
-            .tempdir_in("/private/tmp")
-    } else {
-        tempfile::tempdir()
-    }
-}
-
 pub(crate) const CLAUDE_ID: &str = "977e0895-9d0d-429f-976b-2241cf573f0a";
 
 /// A Codex agent that ran in `cwd` and exited.

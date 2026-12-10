@@ -153,7 +153,7 @@ pub fn team_settings() -> Settings {
 }
 
 /// Whether a call the host's link took is a sandbox's workflows ask.
-pub fn is_ask(payload: &Value) -> bool {
+pub(crate) fn is_ask(payload: &Value) -> bool {
     payload.get("workflows").is_some()
 }
 

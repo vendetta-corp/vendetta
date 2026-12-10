@@ -48,7 +48,7 @@ pub(super) const TOPICS: [Topic; 8] = [
 
 /// How long a write to, or a connect to, another person's worker may wait:
 /// one that never reads cannot hold a thread.
-pub const IO_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+pub(crate) const IO_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// The most calls one person makes into one sandbox at once, and all people
 /// together: a sandbox's link has 16 channels, and the owner keeps the rest.
@@ -146,7 +146,7 @@ const SHARED_COMMANDS: [&str; 4] = ["/compact", "/context", "/cost", "/usage"];
 
 /// Whether a prompt may go across a share: not a slash command, or one of
 /// [`SHARED_COMMANDS`].
-pub fn prompt_allowed(text: &str) -> bool {
+pub(crate) fn prompt_allowed(text: &str) -> bool {
     let trimmed = text.trim_start();
     if !trimmed.starts_with('/') {
         return true;
@@ -497,7 +497,7 @@ fn as_refs(keys: &[String]) -> Vec<&str> {
 
 /// A listed entry as a peer may see it: only when shared with them, with
 /// the share that lets them and nothing of who else sees it.
-pub fn shared_entry(shares: &Shares, person: &str, entry: &Value) -> Option<Value> {
+pub(crate) fn shared_entry(shares: &Shares, person: &str, entry: &Value) -> Option<Value> {
     let keys = keys_of(entry);
     let share = shares.covering(person, &as_refs(&keys))?;
     let mut entry = entry.clone();
@@ -526,7 +526,7 @@ pub fn shared_entry(shares: &Shares, person: &str, entry: &Value) -> Option<Valu
 /// The teams a peer may see: of each team whose manager is shared with them,
 /// the members shared with them; of each member shared with them, its
 /// shared managers. Team choices stay the sharer's.
-pub fn shared_teams(shares: &Shares, person: &str, teams: &Value) -> Value {
+pub(crate) fn shared_teams(shares: &Shares, person: &str, teams: &Value) -> Value {
     let shared = |key: &Value| {
         key.as_str()
             .is_some_and(|key| shares.covering(person, &[key]).is_some())
@@ -952,7 +952,7 @@ impl Session {
         if matches!(method, "send_message" | "send_image") {
             let text = params["text"].as_str().unwrap_or_default();
             ensure!(
-                !vendetta_agents::agents::handle::quits(text),
+                !vendetta_agents::agents::prompts::quits(text),
                 "sharer_only: only the person who shares it stops an agent"
             );
             ensure!(

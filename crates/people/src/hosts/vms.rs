@@ -103,7 +103,7 @@ pub fn prune(settings: &VmSettings) -> Result<u64> {
 }
 
 /// `vendetta vm prune`.
-pub fn prune_command(config: Option<std::path::PathBuf>) -> Result<()> {
+pub(crate) fn prune_command(config: Option<std::path::PathBuf>) -> Result<()> {
     let config = vendetta_base::config::Config::load(config)?;
     let freed = prune(&config.vms)?;
     println!("Freed {} MiB of VM bases nothing uses", freed >> 20);

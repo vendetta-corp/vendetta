@@ -123,7 +123,7 @@ impl Leases {
     }
 
     /// The grants worker `id` holds.
-    pub fn held_by(&self, id: &str) -> Vec<Lease> {
+    pub(crate) fn held_by(&self, id: &str) -> Vec<Lease> {
         let state = self.state.lock().unwrap();
         state
             .grants
@@ -282,7 +282,7 @@ impl Leases {
     }
 
     /// A removed worker's grants end at once.
-    pub fn drop_worker(&self, id: &str) -> Result<()> {
+    pub(crate) fn drop_worker(&self, id: &str) -> Result<()> {
         let mut state = self.state.lock().unwrap();
         let before = state.grants.len();
         state.grants.retain(|_, grant| grant.holder != id);

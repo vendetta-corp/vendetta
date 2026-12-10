@@ -2,6 +2,8 @@
 //! settings each area reads from `config.toml`, with their checks, and what this process and
 //! worker are.
 
+#![warn(unreachable_pub)]
+
 pub mod config;
 pub mod enrollment;
 pub mod file_wake;
@@ -31,19 +33,4 @@ pub fn serving() {
 /// Whether this process is the worker.
 pub fn in_worker() -> bool {
     IN_WORKER.load(Ordering::Acquire)
-}
-
-#[cfg(test)]
-pub(crate) mod test_support {
-    /// A temporary directory with a short, canonical path. On macOS the usual
-    /// one lies behind the `/var` symlink and is long for a socket's path.
-    pub(crate) fn tempdir() -> std::io::Result<tempfile::TempDir> {
-        if cfg!(target_os = "macos") {
-            tempfile::Builder::new()
-                .prefix("mx")
-                .tempdir_in("/private/tmp")
-        } else {
-            tempfile::tempdir()
-        }
-    }
 }

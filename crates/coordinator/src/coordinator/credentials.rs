@@ -72,7 +72,7 @@ impl Credentials {
 
     /// Workers came or went: every link is told the versions again, so
     /// each worker's page shows who waits.
-    pub fn workers_changed(&self) {
+    pub(crate) fn workers_changed(&self) {
         self.changed();
     }
 
@@ -135,7 +135,7 @@ impl Credentials {
 
     /// Worker `id` was removed: its keys go from every record. What it
     /// opened already is not rotated.
-    pub fn drop_worker(&self, id: &str) -> Result<()> {
+    pub(crate) fn drop_worker(&self, id: &str) -> Result<()> {
         let _lock = self.lock.lock().unwrap();
         let mut any = false;
         for mut sealed in self.all() {

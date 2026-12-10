@@ -653,7 +653,7 @@ fn raw_of(agents: toml::Table, schedules: &Tables) -> Result<Raw> {
 /// A workflow's agents and schedules as written, with no project at hand:
 /// what a project file's checks need no folder for. `roles` are its named
 /// roles; the rest is checked in each project it applies in.
-pub fn check_declared(agents: &Tables, schedules: &Tables, roles: &[&str]) -> Result<()> {
+pub(crate) fn check_declared(agents: &Tables, schedules: &Tables, roles: &[&str]) -> Result<()> {
     let (rest, named) = without_roles(agents)?;
     for (id, role) in &named {
         ensure!(

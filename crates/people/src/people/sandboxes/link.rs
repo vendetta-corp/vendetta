@@ -497,7 +497,7 @@ impl Link {
     }
 
     /// Rereads agents and history right now, and publishes what differs.
-    pub fn refresh_now(&self, links: &Links) {
+    pub(crate) fn refresh_now(&self, links: &Links) {
         let dirty = Dirty {
             agents: true,
             history: true,
@@ -616,22 +616,11 @@ impl Link {
     /// read only takes the newest number: what happened before is not news.
     fn read_activity(&self) {
         let mut seq = self.activity_seq.lock().unwrap();
-        let after = |after: u64| {
-            self.call("activity", json!({"after": after}), REFRESH_CALL)
-                .and_then(|read| Ok(serde_json::from_value::<ActivityRead>(read)?))
-        };
-        let Ok(mut read) = after(seq.unwrap_or(0)) else {
+        let read = self.call("activity", json!({"after": seq.unwrap_or(0)}), REFRESH_CALL);
+        let Ok(read) = read.and_then(|read| Ok(serde_json::from_value::<ActivityRead>(read)?))
+        else {
             return;
         };
-        // Numbered below what was read: its worker started again, its feed
-        // anew, so all of it is news.
-        if seq.is_some_and(|seq| read.seq < seq) {
-            let Ok(again) = after(0) else {
-                *seq = Some(0);
-                return;
-            };
-            read = again;
-        }
         let first = seq.is_none();
         *seq = Some(read.seq);
         if first {
@@ -725,7 +714,7 @@ impl Link {
     }
 
     /// Its state as listed: `starting` until the host has read it once.
-    pub fn listed_state(&self) -> vendetta_protocol::rpc::people::SandboxProjectState {
+    pub(crate) fn listed_state(&self) -> vendetta_protocol::rpc::people::SandboxProjectState {
         if self.read.load(Ordering::Acquire) {
             self.known().state.into()
         } else {
@@ -1241,7 +1230,7 @@ fn plain_branch(branch: &str) -> bool {
 /// with this sandbox's name, and paths only inside this sandbox's clone. The
 /// sandbox's claims of its work tree and branch are checked, never trusted
 /// further: the plugin reads the clone only by fetching from it.
-pub fn host_caller(sandbox: &Sandbox, caller: &Value) -> Result<Value> {
+pub(crate) fn host_caller(sandbox: &Sandbox, caller: &Value) -> Result<Value> {
     let key = caller["conversation_key"]
         .as_str()
         .context("Inside a sandbox, only its agents run plugin commands")?;
@@ -1378,7 +1367,7 @@ impl Links {
 
     /// The link of `name`, reading the projects again first when it has
     /// none yet: a project just added is linked before its first launch.
-    pub fn get_fresh(self: &Arc<Self>, name: &str) -> Option<Arc<Link>> {
+    pub(crate) fn get_fresh(self: &Arc<Self>, name: &str) -> Option<Arc<Link>> {
         if let Some(link) = self.get(name) {
             return Some(link);
         }
@@ -1440,7 +1429,7 @@ impl Links {
 
     /// Starts or starts the sandbox named `name` now, for a launch or resume,
     /// and waits for its link.
-    pub fn start_sandbox(self: &Arc<Self>, name: &str) -> Result<Arc<Link>> {
+    pub(crate) fn start_sandbox(self: &Arc<Self>, name: &str) -> Result<Arc<Link>> {
         let settings = self.settings()?;
         let link = self
             .get(name)
@@ -1679,10 +1668,13 @@ fn sandbox_provider(
 }
 
 #[cfg(test)]
+mod scripted;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
-    fn sandbox(name: &str) -> Sandbox {
+    pub(super) fn sandbox(name: &str) -> Sandbox {
         Sandbox {
             name: name.into(),
             container: "c".into(),

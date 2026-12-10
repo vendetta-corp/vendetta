@@ -560,7 +560,7 @@ fn restart_self() -> anyhow::Error {
 }
 
 /// `vendetta coordinator releases` and `vendetta coordinator rollout`.
-pub fn releases_command() -> Result<()> {
+pub(crate) fn releases_command() -> Result<()> {
     let client = super::enroll::client()?;
     let listed = client.call("list_releases", serde_json::json!({}))?;
     let releases: Vec<ReleaseManifest> =
@@ -579,7 +579,7 @@ pub fn releases_command() -> Result<()> {
     Ok(())
 }
 
-pub fn rollout_command(revision: Option<String>, json: bool) -> Result<()> {
+pub(crate) fn rollout_command(revision: Option<String>, json: bool) -> Result<()> {
     let client = super::enroll::client()?;
     let answer = match revision {
         Some(revision) => {

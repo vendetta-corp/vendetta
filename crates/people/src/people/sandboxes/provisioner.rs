@@ -24,12 +24,19 @@ pub const VENDETTA: &str = "/usr/local/bin/vendetta";
 pub const CLAUDE: &str = "/usr/local/bin/claude";
 pub const TMUX: &str = "/usr/bin/tmux";
 pub const GIT: &str = "/usr/bin/git";
-pub const BASH: &str = "/bin/bash";
+pub(crate) const BASH: &str = "/bin/bash";
 
-/// The provisioner people's sandboxes always use: the admin's rootless Podman.
-pub const PEOPLE: &str = "podman";
+/// The provisioner people's sandboxes always use: the admin's rootless Podman
+/// (tests name another, the fake, in `VENDETTA_TEST_PEOPLE_RUNTIME`).
+pub(crate) fn people() -> String {
+    std::env::var("VENDETTA_TEST_PEOPLE_RUNTIME")
+        .ok()
+        .filter(|runtime| !runtime.is_empty())
+        .unwrap_or_else(|| "podman".to_owned())
+}
+
 /// The provisioner of sandboxes on hosts.
-pub const SSH_HOSTS: &str = "ssh";
+pub(crate) const SSH_HOSTS: &str = "ssh";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Container {
@@ -118,7 +125,7 @@ pub fn no_binds(settings: &super::Settings, runtime: &str) -> bool {
 
 /// What a test says `runtime`'s `describe` answers about binds.
 #[cfg(test)]
-pub fn set_no_binds(runtime: &str, no_binds: bool) {
+pub(crate) fn set_no_binds(runtime: &str, no_binds: bool) {
     NO_BINDS
         .lock()
         .unwrap()
@@ -183,7 +190,7 @@ impl Runtime {
     }
 
     /// A runtime named `name` whose provisioner is not installed.
-    pub fn absent_named(name: &str) -> Self {
+    pub(crate) fn absent_named(name: &str) -> Self {
         Self {
             driver: Driver {
                 name: name.to_owned(),
@@ -198,7 +205,7 @@ impl Runtime {
 
     /// The runtime `sandbox` runs on: a host's `ssh` provisioner, or its
     /// project's on this host.
-    pub fn for_sandbox(settings: &super::Settings, sandbox: &Sandbox) -> Result<Self> {
+    pub(crate) fn for_sandbox(settings: &super::Settings, sandbox: &Sandbox) -> Result<Self> {
         let Some((_, on_host)) = &sandbox.on_host else {
             return Self::named(settings, &sandbox.runtime);
         };
@@ -306,7 +313,7 @@ impl Runtime {
         })
     }
 
-    pub fn inspect_all(&self, names: &[String]) -> Result<HashMap<String, Container>> {
+    pub(crate) fn inspect_all(&self, names: &[String]) -> Result<HashMap<String, Container>> {
         if names.is_empty() {
             return Ok(HashMap::new());
         }
@@ -374,7 +381,7 @@ impl Runtime {
     }
 
     /// A volume's instance and sandbox labels, or `None` when there is none.
-    pub fn volume_owner(&self, volume: &str) -> Result<Option<(String, String)>> {
+    pub(crate) fn volume_owner(&self, volume: &str) -> Result<Option<(String, String)>> {
         let found: Option<VolumeInfo> = self.call(Request::Volume {
             name: volume.into(),
         })?;
@@ -384,7 +391,7 @@ impl Runtime {
         }))
     }
 
-    pub fn volume_exists(&self, volume: &str) -> Result<bool> {
+    pub(crate) fn volume_exists(&self, volume: &str) -> Result<bool> {
         Ok(self.volume_owner(volume)?.is_some())
     }
 
@@ -461,7 +468,7 @@ impl Runtime {
 
     /// A throwaway shell as root from `image` with `volumes`, no network,
     /// removed after: for what the image's user cannot do to its volumes.
-    pub fn run_once_root(
+    pub(crate) fn run_once_root(
         &self,
         image: &str,
         args: &[&str],
@@ -498,7 +505,7 @@ impl Runtime {
     }
 
     /// A command in the sandbox as root: for what its agents must not change.
-    pub fn exec_root(&self, container: &str, command: &[&str]) -> Result<Output> {
+    pub(crate) fn exec_root(&self, container: &str, command: &[&str]) -> Result<Output> {
         self.call(Request::Exec {
             name: container.into(),
             user: Some("root".into()),
@@ -509,7 +516,12 @@ impl Runtime {
 
     /// A command in the sandbox whose stdin and stdout the caller joins: a
     /// binary-safe pipe, no terminal.
-    pub fn pipe_command(&self, container: &str, root: bool, command: &[&str]) -> Result<Command> {
+    pub(crate) fn pipe_command(
+        &self,
+        container: &str,
+        root: bool,
+        command: &[&str],
+    ) -> Result<Command> {
         self.driver.command(
             Request::ExecCommand {
                 name: container.into(),
@@ -581,7 +593,7 @@ impl Runtime {
     /// The runtime's Engine API socket here, for a reporter with no CLI
     /// process; none from a provisioner that serves none or knows no
     /// `endpoint`.
-    pub fn engine_socket(&self) -> Option<std::path::PathBuf> {
+    pub(crate) fn engine_socket(&self) -> Option<std::path::PathBuf> {
         let socket = self
             .driver
             .call::<vendetta_provision::Endpoint>(Request::Endpoint, DEADLINE)
@@ -632,7 +644,7 @@ impl Runtime {
     }
 
     /// The reporter: a long-lived, binary-safe stdio pipe, no terminal.
-    pub fn reporter_command(&self, container: &str) -> Result<Command> {
+    pub(crate) fn reporter_command(&self, container: &str) -> Result<Command> {
         self.driver.command(
             Request::ExecCommand {
                 name: container.into(),
@@ -664,7 +676,7 @@ impl Runtime {
     }
 
     /// A command in the clone, on this terminal.
-    pub fn interactive_command(
+    pub(crate) fn interactive_command(
         &self,
         container: &str,
         workdir: &Path,
@@ -826,12 +838,12 @@ pub fn spec(sandbox: &Sandbox, image: &str, instance: &str) -> Spec {
 
 /// The Claude proxy check's mount: its socket folder `scratch` where a
 /// sandbox's link serves the Claude socket.
-pub fn check_binds(scratch: &Path) -> Vec<Bind> {
+pub(crate) fn check_binds(scratch: &Path) -> Vec<Bind> {
     vec![bind(scratch, vendetta_base::proxies::LINK, true)]
 }
 
 /// The image's build arguments beyond its user: a pinned Claude, and token mode.
-pub fn build_args(claude: Option<&str>, proxy: super::ProxyMode) -> Vec<(String, String)> {
+pub(crate) fn build_args(claude: Option<&str>, proxy: super::ProxyMode) -> Vec<(String, String)> {
     let mut args = Vec::new();
     if let Some(version) = claude {
         args.push(("CLAUDE_VERSION".to_owned(), version.to_owned()));

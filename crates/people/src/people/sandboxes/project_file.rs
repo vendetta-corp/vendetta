@@ -20,7 +20,7 @@ pub fn sandbox_of(folder: &str) -> Option<Arc<Link>> {
     sandbox_in(&links, folder)
 }
 
-pub fn sandbox_in(links: &Links, folder: &str) -> Option<Arc<Link>> {
+pub(crate) fn sandbox_in(links: &Links, folder: &str) -> Option<Arc<Link>> {
     links.all().into_iter().find(|link| {
         let clone = &link.sandbox.clone;
         Path::new(folder) == clone

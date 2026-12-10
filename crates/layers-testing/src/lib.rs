@@ -1,5 +1,6 @@
 //! What the layer crates' and the binary's tests share: the harnesses a test
-//! process serves itself in place of the owner's plugins ([`serve`]). Only
+//! process serves itself in place of the owner's plugins ([`serve`]), and a
+//! short temporary directory ([`tempdir`]). Only
 //! dev-dependencies name this crate, so no build the owner runs has them.
 
 pub mod fixture;
@@ -88,5 +89,17 @@ impl Plugin for Strict {
     }
     fn name_arguments(&self, name: &str) -> Vec<String> {
         vec!["--name".into(), name.into()]
+    }
+}
+
+/// A temporary directory with a short, canonical path. On macOS the usual
+/// one lies behind the `/var` symlink and is long for a socket's path.
+pub fn tempdir() -> std::io::Result<tempfile::TempDir> {
+    if cfg!(target_os = "macos") {
+        tempfile::Builder::new()
+            .prefix("mx")
+            .tempdir_in("/private/tmp")
+    } else {
+        tempfile::tempdir()
     }
 }

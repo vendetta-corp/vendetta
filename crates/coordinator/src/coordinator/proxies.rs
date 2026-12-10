@@ -77,7 +77,7 @@ pub fn offered(plugins: &toml::Table) -> Proxies {
 /// Whether `plugin` is one of the coordinator's proxies, or its tools
 /// plugin, which has no targets of its own and offers its gateway to the
 /// fleet (`super::tools`).
-pub fn is_proxy(plugin: &str) -> bool {
+pub(crate) fn is_proxy(plugin: &str) -> bool {
     plugin == CLAUDE || plugin == GIT || plugin == TOOLS
 }
 

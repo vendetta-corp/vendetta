@@ -39,7 +39,7 @@ const QUEUED_BYTES: usize = 128 * 1024 * 1024;
 const LOCAL_WRITE: Duration = Duration::from_secs(5);
 /// Connections to the coordinator's proxies open at once on one link: as
 /// many as a worker's target takes of both (`plugins/claude-proxy`).
-pub const PIPES: usize = 192;
+pub(crate) const PIPES: usize = 192;
 
 enum Reply {
     Done(Value),
@@ -51,7 +51,7 @@ enum Reply {
 /// and out, as a connection to a control socket carries.
 pub type Accept = Box<dyn Fn() -> Result<UnixStream> + Send + Sync>;
 /// An event from the peer, on channel 0.
-pub type OnEvent = Box<dyn Fn(Event) + Send + Sync>;
+pub(crate) type OnEvent = Box<dyn Fn(Event) + Send + Sync>;
 
 /// The lines a link queued for its peer, in order, as [`drive`] takes them.
 pub struct Lines {

@@ -756,9 +756,35 @@ fn write_remembered(directory: &std::path::Path, remembered: &VecDeque<Remembere
     vendetta_protocol::write_state(directory, REMEMBERED_FILE, &temporary, &raw)
 }
 
+/// Whether a prompt would end its agent's session, which only its owner may.
+pub fn quits(text: &str) -> bool {
+    quit_command(text)
+}
+
+/// A harness command that ends the session: `/exit` and `/quit`, as the
+/// harnesses name them, and their short forms.
+fn quit_command(text: &str) -> bool {
+    let command = text.split_whitespace().next().unwrap_or_default();
+    matches!(
+        command.to_ascii_lowercase().as_str(),
+        "/exit" | "/quit" | "/q" | "/bye"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quit_commands_are_recognized_and_nothing_else() {
+        for text in ["/exit", " /quit ", "/Q", "/exit now"] {
+            assert!(quits(text), "{text}");
+        }
+        for text in ["exit", "/exits", "please /exit", "/compact"] {
+            assert!(!quits(text), "{text}");
+        }
+    }
+
     use serde_json::{Value, json};
     use std::io::Write;
     use vendetta_protocol::reference::prompt_hash;

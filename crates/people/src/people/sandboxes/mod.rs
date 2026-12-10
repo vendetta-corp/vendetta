@@ -52,32 +52,32 @@ pub(super) const LABEL_PERSON: &str = "dev.vendetta.person";
 
 /// A person's Chats: their sandbox project of this name, which every
 /// listing shows as [`vendetta_protocol::CHATS`]. The admin's Chats is on the host.
-pub const CHATS_SANDBOX: &str = "chats";
+pub(crate) const CHATS_SANDBOX: &str = "chats";
 
 /// Whether `name` is a person's Chats sandbox, on a person's worker.
-pub fn is_chats(name: &str) -> bool {
+pub(crate) fn is_chats(name: &str) -> bool {
     name == CHATS_SANDBOX && vendetta_base::settings::person::is_person()
 }
 
 /// The Master's folder in a Chats sandbox: `master` in its clone, as the
 /// host's is `master` in its data folder.
-pub fn master_folder(clone: &Path) -> PathBuf {
+pub(crate) fn master_folder(clone: &Path) -> PathBuf {
     clone.join("master")
 }
 
 /// Where a Chats sandbox's chats are made: `chats/YYYY-MM-DD-ID` in its clone.
-pub fn chats_folder(clone: &Path) -> PathBuf {
+pub(crate) fn chats_folder(clone: &Path) -> PathBuf {
     clone.join("chats")
 }
 
 /// Whether `cwd` is one of a Chats sandbox's chat folders, or in one.
-pub fn in_chat_folder(clone: &Path, cwd: &Path) -> bool {
+pub(crate) fn in_chat_folder(clone: &Path, cwd: &Path) -> bool {
     cwd.strip_prefix(chats_folder(clone))
         .is_ok_and(|rest| rest.components().next().is_some())
 }
 
 /// A sandbox's clone: named after it, so the project inside is named as on the host.
-pub fn clone_of(state: &Path, name: &str) -> PathBuf {
+pub(crate) fn clone_of(state: &Path, name: &str) -> PathBuf {
     state.join("sandboxes").join(name).join(name)
 }
 
@@ -159,7 +159,7 @@ impl Sandbox {
         let repo = expand_home(&project.repo);
         let directory = state.join("sandboxes").join(name);
         let runtime = if vendetta_base::settings::person::is_person() {
-            provisioner::PEOPLE.to_owned()
+            provisioner::people()
         } else {
             project
                 .runtime

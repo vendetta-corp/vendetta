@@ -32,7 +32,7 @@ pub fn with_base(project: &str, mut roles: Vec<Role>, named: Option<&str>) -> Ve
 
 /// The roles of the conversation `key` by its teams alone: the Master is
 /// never launched this way.
-pub fn roles_of(key: &str) -> Vec<Role> {
+pub(crate) fn roles_of(key: &str) -> Vec<Role> {
     let teams = vendetta_agents::agents::teams::current();
     let mut roles = Vec::new();
     if teams.is_manager(key) {

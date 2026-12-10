@@ -9,7 +9,7 @@ use vendetta_base::harnesses as registry;
 use vendetta_protocol::{Capability, Declaration, HarnessInfo, IconRef, LogoFormat, LogoRef};
 
 /// A harness's logo: its light variant and, when declared, its dark one.
-pub type Variants = (Variant, Option<Variant>);
+pub(crate) type Variants = (Variant, Option<Variant>);
 
 /// Each registered harness's logo, drawn on first use; none when it declared
 /// none or its logo was refused.
@@ -20,7 +20,7 @@ static LOGOS: LazyLock<Vec<Option<Variants>>> = LazyLock::new(|| {
         .collect()
 });
 
-pub fn logo_of(declaration: &Declaration) -> Option<Variants> {
+pub(crate) fn logo_of(declaration: &Declaration) -> Option<Variants> {
     let logo = declaration.icon.logo.as_ref()?;
     let variants = logos::variant(&logo.svg).and_then(|light| {
         let dark = logo.svg_dark.as_deref().map(logos::variant).transpose()?;

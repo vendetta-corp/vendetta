@@ -45,8 +45,9 @@ impl Person<'_> {
             links: self.links.into(),
         };
         let mut sandboxes = toml::Table::new();
-        sandboxes.insert("runtime".into(), "podman".into());
-        if self.sandboxes.runtime == crate::people::sandboxes::provisioner::PEOPLE
+        let people = crate::people::sandboxes::provisioner::people();
+        sandboxes.insert("runtime".into(), people.clone().into());
+        if self.sandboxes.runtime == people
             && let Some(path) = &self.sandboxes.runtime_path
         {
             sandboxes.insert("runtime_path".into(), path.display().to_string().into());
@@ -116,7 +117,7 @@ impl Person<'_> {
 /// `current` with Vendetta's tables set: each one it owns replaced whole,
 /// the apps' plugin's `listen` and `public_url` set and the rest of its table kept,
 /// every other table kept.
-pub fn config_with(current: Option<&str>, person: &Person) -> Result<String> {
+pub(crate) fn config_with(current: Option<&str>, person: &Person) -> Result<String> {
     let mut config: toml::Table = match current {
         Some(raw) => toml::from_str(raw).context("Their config.toml must parse")?,
         None => toml::Table::new(),
@@ -145,7 +146,7 @@ pub fn config_with(current: Option<&str>, person: &Person) -> Result<String> {
 
 /// Their folder and config: made, or brought to what the admin decides now.
 /// Returns whether the config changed.
-pub fn write_person(person: &Person) -> Result<bool> {
+pub(crate) fn write_person(person: &Person) -> Result<bool> {
     for folder in [
         person.root.to_path_buf(),
         crate::people::person::state_home(person.root),
@@ -175,7 +176,7 @@ pub fn write_person(person: &Person) -> Result<bool> {
 }
 
 /// Whether their config is what `write_person` would write.
-pub fn person_current(person: &Person) -> bool {
+pub(crate) fn person_current(person: &Person) -> bool {
     let path = crate::people::person::config_file(person.root);
     let Ok(current) = fs::read_to_string(&path) else {
         return false;

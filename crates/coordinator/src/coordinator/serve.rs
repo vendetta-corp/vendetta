@@ -68,7 +68,7 @@ pub struct Coordinator {
 
 impl Coordinator {
     /// What each schedule's target is found from now.
-    pub fn schedule_fleet(&self) -> super::schedules::Fleet {
+    pub(crate) fn schedule_fleet(&self) -> super::schedules::Fleet {
         super::schedules::Fleet {
             names: self
                 .registry
@@ -513,7 +513,7 @@ fn accept_links(listener: TcpListener, coordinator: Arc<Coordinator>) {
     }
 }
 
-pub fn websocket_config() -> WebSocketConfig {
+pub(crate) fn websocket_config() -> WebSocketConfig {
     WebSocketConfig::default()
         .max_message_size(Some(vendetta_link::MAX_LINE))
         .max_frame_size(Some(vendetta_link::MAX_LINE))

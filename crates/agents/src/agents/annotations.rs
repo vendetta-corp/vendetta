@@ -213,7 +213,7 @@ pub fn change(conversation_key: &str) -> Option<(String, String)> {
 static PUBLISH: std::sync::OnceLock<Publisher> = std::sync::OnceLock::new();
 
 /// What publishes an event to the worker's subscribers.
-pub type Publisher = Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync>;
+pub(crate) type Publisher = Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync>;
 
 /// How the worker publishes its own notes; once per process.
 pub fn publish_with(publisher: Publisher) {

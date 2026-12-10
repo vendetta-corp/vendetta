@@ -15,7 +15,7 @@ use std::{
 };
 
 /// The admin's own sandbox projects, in clash keys.
-pub const SANDBOXES: &str = "_sandboxes";
+pub(crate) const SANDBOXES: &str = "_sandboxes";
 /// Report bounds: the admin may have many skills.
 const MAX_ITEMS: usize = 2000;
 
@@ -217,7 +217,7 @@ fn shareable(kind: Kind) -> BTreeSet<String> {
 
 /// `set` without what the plugin cannot share now: a server that would not
 /// start stays, to start once it can; anything gone or refused goes.
-pub fn shareable_now(mut set: Set) -> Set {
+pub(crate) fn shareable_now(mut set: Set) -> Set {
     let (skills, servers) = (shareable(Kind::Skill), shareable(Kind::Mcp));
     // Another gateway's (`NAME@PROVIDER`) is that gateway's to say.
     set.skills
@@ -252,7 +252,7 @@ fn set_clashes(key: &str, set: Set) -> bool {
 
 /// Whether the clashes kept under `key` (a person, or `PERSON/SANDBOX`)
 /// name a `kind` (`skill` or `mcp`) item `name` of their own.
-pub fn has_own(key: &str, kind: &str, name: &str) -> bool {
+pub(crate) fn has_own(key: &str, kind: &str, name: &str) -> bool {
     let Some(kind) = Kind::parse(kind) else {
         return false;
     };
@@ -270,7 +270,7 @@ pub fn sandbox_key(person: &str, sandbox: &str) -> String {
 
 /// `set` without the names a sandbox has of its own, as it last said: a
 /// sandbox's own skill or server wins.
-pub fn without_sandbox_clashes(set: &Set, person: &str, sandbox: &str) -> Set {
+pub(crate) fn without_sandbox_clashes(set: &Set, person: &str, sandbox: &str) -> Set {
     let mut set = set.clone();
     if let Some(theirs) = clashes().lock().unwrap().get(&sandbox_key(person, sandbox)) {
         set.skills.retain(|name| !theirs.skills.contains(name));

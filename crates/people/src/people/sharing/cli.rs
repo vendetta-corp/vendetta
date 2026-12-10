@@ -142,7 +142,7 @@ pub fn target(word: &str, overview: &Value) -> Result<String> {
 }
 
 /// The resolved list the overview holds for `to`.
-pub fn list_of<'a>(overview: &'a Value, to: &str) -> Option<&'a Value> {
+pub(crate) fn list_of<'a>(overview: &'a Value, to: &str) -> Option<&'a Value> {
     if to == "everyone" || to == "host" {
         return overview.get(to).map(|list| &list["sharing"]);
     }
@@ -391,7 +391,7 @@ fn served(client: &Client, limit: Duration) -> Result<()> {
 }
 
 /// `vendetta people list [--json]`: one block per person.
-pub fn people_list(json_output: bool) -> Result<()> {
+pub(crate) fn people_list(json_output: bool) -> Result<()> {
     let overview = worker()?
         .call_timeout("people_overview", json!({}), SLOW)
         .unwrap_or_else(|e| refused(&e));

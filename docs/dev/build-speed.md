@@ -135,12 +135,12 @@ edge gone), then cut crates. The bottom layer is `crates/base/src/` (`core` clas
    `worker::timer` is `vendetta_protocol::timer`.
 3. Done: `chooser::{history, titles}` → `agents::{history, titles}`.
 4. Done: one handle trait per layer, as no type of a higher layer can be named lower:
-   `agents::handle::Handle` < `people::handle::Handle` (and, per caller, the sandbox and peer
-   routes' own `Handle`s) and `projects::handle::Handle`, each with
+   `agents::handle::Handle` < `people::handle::Handle` (and the sandbox and peer routes')
+   and `projects::handle::Handle`, each with
    an `open` the control installs at startup (`control::methods::install_handles`, from
    `main`). `Control` implements all three (`control/methods/handles.rs`). `owner` moved to
    `agents::owner`, `while_connected` to `base::peer`, `Stale`/`MASTER`/`quits`/
-   `listed_quiet`/`stale_long_enough`/`Listing`/`SharedScan` to `agents::handle`.
+   `listed_quiet`/`stale_long_enough` to `agents::listed` (`quits`: `agents::prompts`).
    A unit test that opens a handle calls `install_handles` first; such tests stay in the
    binary when their area is cut, or get a stand-in opener.
 5. Done: the layers are base < agents (agents, terminals) < people (people, hosts, proxies,

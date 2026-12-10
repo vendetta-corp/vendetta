@@ -6,9 +6,9 @@ use resvg::usvg::{self, roxmltree};
 use sha2::{Digest, Sha256};
 
 /// The PNG's width and height.
-pub const PNG_SIZE: u32 = 96;
+pub(crate) const PNG_SIZE: u32 = 96;
 /// The most a PNG may take.
-pub const MAX_PNG_BYTES: usize = 64 * 1024;
+pub(crate) const MAX_PNG_BYTES: usize = 64 * 1024;
 
 /// One checked variant: the SVG as declared, by hash, and its PNG.
 #[derive(Clone, Debug)]

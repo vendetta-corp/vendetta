@@ -47,7 +47,7 @@ impl Directory {
     }
 
     /// The folder of this worker's link sockets.
-    pub fn serving_folder(&self) -> PathBuf {
+    pub(crate) fn serving_folder(&self) -> PathBuf {
         self.links.join(&self.me.name)
     }
 }
@@ -58,7 +58,7 @@ pub fn current_uid() -> u32 {
 }
 
 /// The login name of `uid`, from the password database.
-pub fn user_name(uid: u32) -> Option<String> {
+pub(crate) fn user_name(uid: u32) -> Option<String> {
     let mut buffer = vec![0u8; 16 * 1024];
     let mut entry: libc::passwd = unsafe { std::mem::zeroed() };
     let mut found: *mut libc::passwd = std::ptr::null_mut();
@@ -82,13 +82,13 @@ pub fn user_name(uid: u32) -> Option<String> {
 }
 
 /// This user's login name, or `uid<N>` when the database has none.
-pub fn own_name() -> String {
+pub(crate) fn own_name() -> String {
     let uid = current_uid();
     user_name(uid).unwrap_or_else(|| format!("uid{uid}"))
 }
 
 /// Where an instance keeps the directory its admin last sent.
-pub fn people_path(state: &Path) -> PathBuf {
+pub(crate) fn people_path(state: &Path) -> PathBuf {
     state.join("people.json")
 }
 
@@ -195,7 +195,7 @@ fn merge_sent(people: &mut Vec<Person>, me_display: &mut String, me: &str, sent:
 }
 
 /// Saves the directory the admin's link sent, for the next start.
-pub fn save_sent(state: &Path, sent: &[Person]) -> Result<()> {
+pub(crate) fn save_sent(state: &Path, sent: &[Person]) -> Result<()> {
     vendetta_base::files::write_replacing(&people_path(state), &serde_json::to_string(sent)?, 0o600)
 }
 
