@@ -738,3 +738,133 @@ fn refuses_images_while_question_pending_or_capability_unavailable() {
     assert!(fixture.client.send_image(&[image(), image()], "").is_err());
     server.join().unwrap();
 }
+
+/// A native bridge's socket where the worker looks for the agent's: this
+/// test process's own state folder.
+fn at_the_agents_socket() -> Fixture {
+    let root = directory().unwrap();
+    fs::create_dir_all(&root).unwrap();
+    for folder in [root.parent().unwrap(), root.as_path()] {
+        fs::set_permissions(folder, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let agent = agent();
+    let client = Client::new(
+        &agent,
+        &crate::agents::discovery::process_start(agent.pid),
+        root,
+    )
+    .unwrap();
+    let _ = fs::remove_file(client.socket_path());
+    let listener = UnixListener::bind(client.socket_path()).unwrap();
+    fs::set_permissions(client.socket_path(), fs::Permissions::from_mode(0o600)).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    Fixture {
+        _directory: crate::test_support::tempdir().unwrap(),
+        client,
+        listener,
+    }
+}
+
+#[test]
+fn the_owner_answers_the_one_open_permission_dialog_once() {
+    vendetta_layers_testing::serve();
+    let fixture = at_the_agents_socket();
+    let agent = agent();
+    let start = crate::agents::discovery::process_start(agent.pid);
+    let open = json!({
+        "id": NONCE, "tool": "bash", "input": {"command": "touch marker"},
+        "full": {"command": "touch marker\necho owned"}, "reason": null,
+    });
+    let with = |approval: Value, submitted: Option<bool>| {
+        let mut response = fixture.response(None, submitted);
+        response["approval"] = approval;
+        response
+    };
+
+    // Read for the apps: the call and its command whole.
+    let server = fixture.serve(vec![with(open.clone(), None)]);
+    let approval = read_approval(&agent, &start).unwrap().unwrap();
+    server.join().unwrap();
+    assert_eq!(approval.tool, "bash");
+    assert_eq!(approval.input["command"], "touch marker");
+    assert_eq!(approval.full["command"], "touch marker\necho owned");
+
+    // Allowed, and denied: each sent once the dialog still is the one shown.
+    for allow in [true, false] {
+        let server = fixture.serve(vec![
+            with(open.clone(), None),
+            with(open.clone(), Some(true)),
+        ]);
+        approve(&agent, &start, NONCE, allow).unwrap();
+        let requests = server.join().unwrap();
+        assert_eq!(requests[1]["op"], "approve");
+        assert_eq!(requests[1]["approval_id"], NONCE);
+        assert_eq!(requests[1]["allow"], allow);
+    }
+
+    // Closed, or another dialog open: refused, nothing sent.
+    for current in [
+        Value::Null,
+        json!({"id": OTHER_NONCE, "tool": "bash", "input": {}}),
+    ] {
+        let server = fixture.serve(vec![with(current, None)]);
+        let error = approve(&agent, &start, NONCE, true).unwrap_err();
+        assert_eq!(refusal_of(&error), Some(Refusal::Closed));
+        assert_eq!(server.join().unwrap().len(), 1);
+        fixture.no_dispatch();
+    }
+
+    // Unacknowledged: uncertain, never a refusal.
+    let server = fixture.serve(vec![with(open.clone(), None), with(open.clone(), None)]);
+    let error = approve(&agent, &start, NONCE, true).unwrap_err();
+    assert!(!rejected(&error));
+    server.join().unwrap();
+
+    // A dialog the bridge describes badly is never offered.
+    let mut bad = open.clone();
+    bad["input"]["command"] = json!("touch\u{7}marker");
+    let server = fixture.serve(vec![with(bad, None)]);
+    assert!(read_approval(&agent, &start).is_err());
+    server.join().unwrap();
+}
+
+#[test]
+fn the_sub_agents_a_bridge_lists_are_read_for_the_apps_while_they_work() {
+    vendetta_layers_testing::serve();
+    let fixture = at_the_agents_socket();
+    let agent = agent();
+    let start = crate::agents::discovery::process_start(agent.pid);
+    let listing = |subagents: Value| {
+        let mut response = fixture.response(None, None);
+        response["tools"] = json!([]);
+        response["subagents"] = subagents;
+        response
+    };
+    let task = json!({
+        "id": "Fixture", "description": "Count the files", "status": "running",
+        "kind": "task", "model": "openai/fixture", "started_ms": 1_700_000_000_000_i64,
+    });
+    let server = fixture.serve(vec![listing(json!([task.clone()]))]);
+    let (tools, subagents) = read_tools(&agent, &start).unwrap();
+    assert_eq!(server.join().unwrap()[0]["op"], "tools");
+    assert!(tools.is_empty());
+    assert_eq!(subagents.len(), 1);
+    let row = &subagents[0];
+    assert_eq!(
+        (row.id.as_str(), row.description.as_str()),
+        ("Fixture", "Count the files")
+    );
+    assert_eq!(row.kind.as_deref(), Some("task"));
+    assert_eq!(row.model.as_deref(), Some("openai/fixture"));
+    assert_eq!(row.started_ms, Some(1_700_000_000_000));
+    // Once it answered, the bridge lists it no more.
+    let server = fixture.serve(vec![listing(json!([]))]);
+    assert!(read_tools(&agent, &start).unwrap().1.is_empty());
+    server.join().unwrap();
+    // One out of bounds is never shown.
+    let mut bad = task;
+    bad["description"] = json!("");
+    let server = fixture.serve(vec![listing(json!([bad]))]);
+    assert!(read_tools(&agent, &start).is_err());
+    server.join().unwrap();
+}
