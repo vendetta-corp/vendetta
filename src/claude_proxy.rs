@@ -5,7 +5,7 @@
 //! admin's login.
 //!
 //! The same targets, with what the admin shares besides the login, are the
-//! tools plugin's (`crate::tools`).
+//! tools plugin's (`src/tools`).
 
 pub(crate) use crate::base::settings::claude::{Default, Settings};
 pub(crate) use crate::people::sharing::Login;
@@ -134,7 +134,7 @@ pub struct Target {
     /// Where its Claude login comes from: this worker's proxy, or the coordinator's.
     pub login: Login,
     /// The admin's skills, MCP servers, and tools it gets, as the resolver says.
-    pub shared: crate::tools::shared::Set,
+    pub shared: crate::people::sharing::reported::Set,
     /// The `vendetta` its processes run, for the MCP bridge; none for a
     /// target that takes no tools.
     pub bridge: Option<PathBuf>,
@@ -167,7 +167,7 @@ struct Given {
     /// Where they come from.
     login: Login,
     /// The skills and servers shared with it.
-    shared: crate::tools::shared::Set,
+    shared: crate::people::sharing::reported::Set,
 }
 
 fn given(
@@ -176,7 +176,7 @@ fn given(
     default: Login,
 ) -> Given {
     use crate::people::sharing::What;
-    let mut shared = crate::tools::shared::Set::default();
+    let mut shared = crate::people::sharing::reported::Set::default();
     let (mut claude, mut login) = (false, default);
     let (mut codex, mut agy) = (false, false);
     for item in crate::people::sharing::resolve::resolve_in(store, target) {
@@ -209,7 +209,7 @@ fn given(
         codex,
         agy,
         login,
-        shared: crate::tools::shared::shareable_now(shared),
+        shared: crate::people::sharing::reported::shareable_now(shared),
     }
 }
 
@@ -253,7 +253,7 @@ pub fn targets(
 
 /// The worker's current targets: none on a person's.
 pub fn current_targets() -> Result<Vec<Target>> {
-    if crate::people::person::is_person() {
+    if crate::base::settings::person::is_person() {
         return Ok(Vec::new());
     }
     let state = vendetta_protocol::state_directory();
@@ -289,7 +289,7 @@ pub fn current_targets() -> Result<Vec<Target>> {
     if host_login == Login::Coordinator || crate::base::proxies::joined() {
         let dir = crate::base::proxies::dir();
         targets.push(Target {
-            id: crate::coordinator::proxies::HOST.into(),
+            id: crate::base::proxies::HOST.into(),
             kind: "worker",
             instance: None,
             sandbox: None,
@@ -329,9 +329,12 @@ pub fn current_targets() -> Result<Vec<Target>> {
             let person = target
                 .instance
                 .as_deref()
-                .unwrap_or(crate::tools::shared::SANDBOXES);
-            target.shared =
-                crate::tools::shared::without_sandbox_clashes(&target.shared, person, sandbox);
+                .unwrap_or(crate::people::sharing::reported::SANDBOXES);
+            target.shared = crate::people::sharing::reported::without_sandbox_clashes(
+                &target.shared,
+                person,
+                sandbox,
+            );
         }
     }
     Ok(targets)
@@ -547,12 +550,12 @@ pub fn status_answer() -> ClaudeStatus {
     if coordinator_state != CoordinatorProxy::Off
         && !listed
             .iter()
-            .any(|target| target.id == crate::coordinator::proxies::HOST)
-        && !crate::people::person::is_person()
+            .any(|target| target.id == crate::base::proxies::HOST)
+        && !crate::base::settings::person::is_person()
     {
         targets.push(ClaudeTargetLogin {
             state: ClaudeTargetState {
-                id: crate::coordinator::proxies::HOST.into(),
+                id: crate::base::proxies::HOST.into(),
                 kind: "worker".into(),
                 state: "ready".into(),
                 ..std::default::Default::default()
@@ -632,6 +635,41 @@ pub fn status_answer() -> ClaudeStatus {
 /// [`status_answer`] as JSON, for the worker's own readers.
 pub fn status() -> Value {
     serde_json::to_value(status_answer()).unwrap_or_default()
+}
+
+/// Where omp's Anthropic requests go while it takes a proxied login: a host
+/// that resolves nowhere, which Vendetta's omp extension sends to the socket
+/// (`plugins/harness-omp/integrations/omp.ts`), so without it they fail.
+pub const OMP_CLAUDE_ORIGIN: &str = "http://claude.vendetta.invalid";
+
+/// The variable naming that socket to the extension.
+pub const OMP_CLAUDE_SOCKET: &str = "VENDETTA_ANTHROPIC_UNIX_SOCKET";
+
+/// The key the extension gives omp in the login's place (`claudePlaceholder`),
+/// which the proxy drops.
+pub const OMP_PLACEHOLDER: &str = "sk-ant-oat01-vendetta-placeholder";
+
+/// The variables that give `provider` the Claude login behind `socket`:
+/// Claude's socket mode with a placeholder token; for omp, its base URL and
+/// the socket its extension routes it to as well, Claude's own kept so a
+/// `claude` omp runs takes the same login (omp reads none of them). None
+/// holds a credential.
+pub fn claude_login_environment(provider: &str, socket: &Path) -> Vec<String> {
+    let base = match provider {
+        "claude" => "http://localhost",
+        "omp" => OMP_CLAUDE_ORIGIN,
+        _ => return Vec::new(),
+    };
+    let mut environment = vec![
+        format!("ANTHROPIC_UNIX_SOCKET={}", socket.display()),
+        format!("ANTHROPIC_BASE_URL={base}"),
+        format!("CLAUDE_CODE_OAUTH_TOKEN={}", PLACEHOLDER),
+        "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1".into(),
+    ];
+    if provider == "omp" {
+        environment.push(format!("{OMP_CLAUDE_SOCKET}={}", socket.display()));
+    }
+    environment
 }
 
 #[cfg(test)]

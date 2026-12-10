@@ -24,7 +24,6 @@ const MAX_IMAGE: usize = 22 * 1024;
 /// How long the CLI waits for a call.
 const CALL_TIME: Duration = Duration::from_secs(35);
 /// How often the worker's own connections are built again.
-const TICK: Duration = Duration::from_secs(2);
 /// Where a sandbox sees its providers' folders: their `gitconfig`s.
 pub(super) const MOUNT: &str = "/run/vendetta-providers";
 /// Where a sandbox reaches each provider's sockets: its link serves them
@@ -467,64 +466,6 @@ pub(crate) fn plumb(state: &Path, sandboxes: &[(String, PathBuf)]) {
     if let Err(error) = result {
         eprintln!("Providers' git plumbing: {error:#}");
     }
-}
-
-/// Builds the worker's own UI again and publishes what changed: whether
-/// anything did, for the `ui` event.
-pub(crate) fn republish() -> Result<bool> {
-    // One at a time: each publishes all of the worker's own UI, so a slower
-    // one never puts back what a newer one replaced.
-    static ONE: Mutex<()> = Mutex::new(());
-    let _one = ONE.lock().unwrap();
-    let (mut contributions, mut pages) = (Vec::new(), Vec::new());
-    if let Some((contribution, page)) = vendetta_secrets::page::published() {
-        contributions.push(contribution);
-        pages.push(page);
-    }
-    // Logins: where each target's logins come from.
-    if let Some((contribution, page)) = crate::claude_login::published() {
-        contributions.push(contribution);
-        pages.push(page);
-    }
-    // Plugins installed from a Git repository, and the public index's.
-    if let Some((contribution, page)) = crate::plugins::install::page::published() {
-        contributions.push(contribution);
-        pages.push(page);
-    }
-    // Workflows: installed, waiting for the owner, what applies, the index's.
-    if let Some((contribution, page)) = crate::workflows::page::published() {
-        contributions.push(contribution);
-        pages.push(page);
-    }
-    // The MCP gateway's pages, while the tools plugin has reported.
-    let tools = crate::tools::page::contributions();
-    let on_demand = if tools.is_empty() {
-        Value::Null
-    } else {
-        json!([crate::tools::page::PREFIX])
-    };
-    contributions.extend(tools);
-    pages.extend(crate::tools::page::pages());
-    vendetta_plugins::ui::publish_worker(&Value::Array(contributions), &on_demand, &pages)
-}
-
-/// Keeps the worker's own UI current: built again every couple of seconds,
-/// and a `ui` event only when it changed.
-pub(crate) fn start(publish: Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync>) {
-    let _ = std::thread::Builder::new()
-        .name("connections".into())
-        .spawn(move || {
-            loop {
-                match republish() {
-                    Ok(true) => publish(&vendetta_protocol::Event::Ui {
-                        plugin: vendetta_plugins::ui::WORKER.to_owned(),
-                    }),
-                    Ok(false) => {}
-                    Err(error) => eprintln!("The worker's own UI: {error:#}"),
-                }
-                std::thread::sleep(TICK);
-            }
-        });
 }
 
 /// A person's own connections as the admin may see them: each plugin's

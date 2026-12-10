@@ -290,8 +290,8 @@ impl Terminal for Terminals {
         destination: LaunchDestination<'_>,
         command: &[&str],
     ) -> Result<LaunchReceipt> {
-        crate::people::person::refuse_host("a launch")?;
-        crate::people::sandboxes::refuse_clone(cwd)?;
+        crate::base::settings::person::refuse_host("a launch")?;
+        crate::base::settings::sandboxes::refuse_clone(cwd)?;
         self.destination_terminal(&destination)?
             .place(cwd, destination, command)
     }

@@ -1,11 +1,11 @@
 //! Installed workflows: each pinned commit's files under
 //! `<data>/workflows/NAME/COMMIT/` with `install.json` beside them, and the
 //! owner's `[workflows.NAME]` table. Fetching and config edits are the
-//! plugin installer's (`crate::plugins::install`).
+//! plugin installer's (`crate::base::install`).
 
 use super::Configured;
 use super::manifest::{self, Workflow};
-use crate::plugins::install::{
+use crate::base::install::{
     config::{self as edits, Section},
     fetch,
     source::Source,
@@ -95,7 +95,7 @@ pub fn installed(name: &str) -> Result<(Record, Workflow)> {
 fn write_files(folder: &Path, files: &[(String, String)]) -> Result<()> {
     let parent = folder.parent().context("A workflow folder has no parent")?;
     std::fs::create_dir_all(parent)?;
-    let partial = crate::plugins::install::tempfile_in(&root().join(STAGING), "files")?;
+    let partial = crate::base::install::tempfile_in(&root().join(STAGING), "files")?;
     std::fs::create_dir_all(&partial)?;
     for (path, text) in files {
         let at = partial.join(path);
@@ -375,7 +375,7 @@ pub fn installed_files(name: &str) -> Option<Vec<(String, String)>> {
 /// Reads `name`'s table as written, so a change shows before the config
 /// reload follows.
 pub fn reload(name: &str, config_path: &Path) {
-    let table = crate::plugins::install::config::table_in(SECTION, config_path, name)
+    let table = crate::base::install::config::table_in(SECTION, config_path, name)
         .ok()
         .flatten()
         .and_then(|table| toml::Value::Table(table).try_into().ok());

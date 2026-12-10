@@ -278,7 +278,7 @@ pub(super) fn sources(args: &Value) -> Result<Value> {
         wire::SourcesKind::Skill | wire::SourcesKind::Mcp => {
             let skill = args.kind == wire::SourcesKind::Skill;
             let key = if skill { "skills" } else { "mcp" };
-            let reported = crate::tools::shared::reported(key);
+            let reported = crate::people::sharing::reported::reported(key);
             plugin = running(reported.is_some());
             for item in reported.into_iter().flatten() {
                 let Some(name) = item["name"].as_str() else {

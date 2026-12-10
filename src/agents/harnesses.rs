@@ -11,45 +11,11 @@ use vendetta_harness::wire::LaunchRequest;
 
 use crate::agents::harness::registry;
 use crate::agents::harness_link;
+use crate::base::settings::harnesses::launchable_ids;
 pub(crate) use crate::base::settings::harnesses::{Harness, Settings};
 use vendetta_harness::valid_model;
 
 pub(crate) use vendetta_protocol::rpc::launch::Choice;
-
-/// `settings`' harnesses checked against what the worker knows: each it
-/// names launches, or is the id of an enabled harness plugin `plugins`
-/// (each named `harness-ID`) whose declaration has not arrived yet. A
-/// manager's team choice is checked once its harness is known.
-pub(crate) fn validate(settings: &Settings, plugins: &[String]) -> Result<()> {
-    for provider in settings.named() {
-        match registry::get(provider.as_str()) {
-            Some(harness) => anyhow::ensure!(
-                harness.capabilities.launchable,
-                "harnesses: {provider} is not launched by Vendetta; harnesses take default and one of {}",
-                launchable_ids()
-            ),
-            None => anyhow::ensure!(
-                plugins
-                    .iter()
-                    .any(|plugin| plugin.strip_prefix("harness-") == Some(provider.as_str())),
-                "unknown harness {provider}: harnesses take default and one of {}",
-                launchable_ids()
-            ),
-        }
-    }
-    // A login of a provider the harness does not use, once it is known.
-    for (provider, harness) in &settings.harnesses {
-        if let Some(known) = registry::get(provider.as_str()) {
-            crate::agents::logins::check_uses(
-                provider.as_str(),
-                &known.declaration.logins,
-                &harness.logins,
-            )
-            .map_err(|error| anyhow::anyhow!("harnesses.{provider}.logins: {error}"))?;
-        }
-    }
-    Ok(())
-}
 
 /// How long the models a harness's picker offers are kept.
 const MODELS_KEPT: Duration = Duration::from_secs(60);
@@ -439,7 +405,7 @@ pub(crate) fn team_choice(
     project: Option<&str>,
 ) -> Choice {
     let manager = manager.cloned().unwrap_or_default();
-    let settings = crate::workflows::resolve::team_settings(project.unwrap_or_default());
+    let settings = crate::agents::above::above().team_settings(project.unwrap_or_default());
     Choice {
         model: chosen
             .model
@@ -463,14 +429,6 @@ pub(crate) fn launchable(name: Option<&str>) -> Result<vendetta_protocol::Provid
         .ok_or_else(|| anyhow::anyhow!("provider must be one of {}", launchable_ids()))
 }
 
-/// The launchable harnesses' ids, as a list for the owner.
-fn launchable_ids() -> String {
-    registry::launchable()
-        .map(|harness| harness.id().as_str())
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
 /// What a creating client offers: the default provider, and each launchable
 /// provider's suggested models and what its manager's agents use.
 pub(crate) fn options() -> Result<vendetta_protocol::rpc::agents::LaunchChoices> {
@@ -482,7 +440,7 @@ pub(crate) fn options() -> Result<vendetta_protocol::rpc::agents::LaunchChoices>
             effort: settings.efforts.get(provider).map(|o| o.value.clone()),
         };
     // What every project's workflows set; `project_teams` where one's differ.
-    let team = crate::workflows::resolve::team_settings("");
+    let team = crate::agents::above::above().team_settings("");
     let providers: Vec<_> = registry::launchable()
         .filter_map(|registered| {
             let provider = registered.plugin.id();
@@ -498,10 +456,11 @@ pub(crate) fn options() -> Result<vendetta_protocol::rpc::agents::LaunchChoices>
             })
         })
         .collect();
-    let project_teams = crate::workflows::resolve::scoped_projects()
+    let project_teams = crate::agents::above::above()
+        .scoped_projects()
         .into_iter()
         .filter_map(|project| {
-            let there = crate::workflows::resolve::team_settings(&project);
+            let there = crate::agents::above::above().team_settings(&project);
             let differ: BTreeMap<String, TeamChoice> = providers
                 .iter()
                 .filter_map(|listed| {
@@ -753,7 +712,9 @@ mod tests {
             );
         }
         // The fixture harness uses no login: naming one is refused once it is known.
-        let error = validate(&settings, &[]).unwrap_err().to_string();
+        let error = crate::base::settings::harnesses::validate(&settings, &[])
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("harnesses.fixture.logins"), "{error}");
     }
 
@@ -779,6 +740,7 @@ mod tests {
 
     #[test]
     fn a_team_choice_takes_the_workflows_of_its_project_under_the_managers() {
+        crate::worker::above::install();
         let folder = tempfile::tempdir().unwrap();
         std::fs::write(
             folder.path().join("vendetta-workflow.toml"),

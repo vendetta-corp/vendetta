@@ -6,11 +6,7 @@
 //! carry the plugin's rights, never the owner's, and it sees the fleet as the
 //! worker's own plugins do (`control::server`).
 
-/// The plugins a coordinator relays to a worker.
-pub(crate) fn relayed(plugin: &str) -> Option<vendetta_plugins::Manifest> {
-    vendetta_plugins::shipped_manifest(plugin)
-        .filter(|manifest| manifest.serves_apps || manifest.delivers_alerts || plugin == "webhooks")
-}
+pub(crate) use crate::base::link::wire::relayed;
 
 /// What a relayed plugin is named on this worker, apart from its own of that name.
 pub(crate) fn name(plugin: &str) -> String {

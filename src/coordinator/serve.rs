@@ -344,7 +344,7 @@ fn control_connection(
     ensure!(uid == unsafe { libc::getuid() }, "A client of another user");
     // The coordinator's own app or ntfy: relayed to a worker.
     if let Some(plugin) = coordinator.supervision.plugin(peer)
-        && crate::worker::relay::relayed(&plugin).is_some()
+        && crate::base::link::wire::relayed(&plugin).is_some()
     {
         return super::plugins::relay(stream, &plugin, coordinator);
     }

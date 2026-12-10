@@ -20,8 +20,8 @@ pub(crate) struct Harness {
     /// config names the arguments or environment itself.
     pub(crate) unattended: bool,
     /// Where its agents take each provider's login, when not where the
-    /// host's agents take Claude's (`crate::agents::logins`).
-    pub(crate) logins: crate::agents::logins::Logins,
+    /// host's agents take Claude's (`crate::base::logins`).
+    pub(crate) logins: crate::base::logins::Logins,
 }
 
 #[derive(Default, Deserialize, schemars::JsonSchema)]
@@ -111,7 +111,7 @@ impl Settings {
             environment: Vec::new(),
             models: None,
             unattended: self.sandbox,
-            logins: crate::agents::logins::Logins::new(),
+            logins: crate::base::logins::Logins::new(),
         }
     }
 
@@ -193,7 +193,7 @@ impl<'de> Deserialize<'de> for Settings {
                 harness.models = Some(models);
             }
             if let Some(logins) = overrides.logins {
-                harness.logins = crate::agents::logins::parse(&logins).map_err(|error| {
+                harness.logins = crate::base::logins::parse(&logins).map_err(|error| {
                     D::Error::custom(format!("harnesses.{provider}.logins: {error}"))
                 })?;
             }
@@ -207,4 +207,47 @@ impl<'de> Deserialize<'de> for Settings {
         }
         Ok(settings)
     }
+}
+
+/// `settings`' harnesses checked against what the worker knows: each it
+/// names launches, or is the id of an enabled harness plugin `plugins`
+/// (each named `harness-ID`) whose declaration has not arrived yet. A
+/// manager's team choice is checked once its harness is known.
+pub(crate) fn validate(settings: &Settings, plugins: &[String]) -> anyhow::Result<()> {
+    for provider in settings.named() {
+        match crate::base::harnesses::get(provider.as_str()) {
+            Some(harness) => anyhow::ensure!(
+                harness.capabilities.launchable,
+                "harnesses: {provider} is not launched by Vendetta; harnesses take default and one of {}",
+                launchable_ids()
+            ),
+            None => anyhow::ensure!(
+                plugins
+                    .iter()
+                    .any(|plugin| plugin.strip_prefix("harness-") == Some(provider.as_str())),
+                "unknown harness {provider}: harnesses take default and one of {}",
+                launchable_ids()
+            ),
+        }
+    }
+    // A login of a provider the harness does not use, once it is known.
+    for (provider, harness) in &settings.harnesses {
+        if let Some(known) = crate::base::harnesses::get(provider.as_str()) {
+            crate::base::logins::check_uses(
+                provider.as_str(),
+                &known.declaration.logins,
+                &harness.logins,
+            )
+            .map_err(|error| anyhow::anyhow!("harnesses.{provider}.logins: {error}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// The launchable harnesses' ids, as a list for the owner.
+pub(crate) fn launchable_ids() -> String {
+    crate::base::harnesses::launchable()
+        .map(|harness| harness.id().as_str())
+        .collect::<Vec<_>>()
+        .join(", ")
 }

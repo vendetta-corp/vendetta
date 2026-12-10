@@ -32,14 +32,14 @@ These rules are the owner's (2026-11-28): change them only when asked.
   state under `plugins/vendetta`, started once a first worker links; `pair`; the relay
   of the app's and ntfy's control connections; the app's devices: adopting a worker's,
   copying the coordinator's out, and the revoked list (`app-devices-revoked.json`).
-- `src/plugins/tailnet.rs`: the coordinator runs no tailscale plugin; the worker's on
+- `src/people/tailnet.rs`: the coordinator runs no tailscale plugin; the worker's on
   the same host serves its `listen` port (target `coordinator`) and its app's
   (`coordinator-app`) from `coordinator.toml`, while `[plugins.tailscale] coordinator`
   is set.
 - `src/worker/relay.rs`: a relayed plugin on the worker: `serve_as` serves a coordinator
   channel whose hello is `relay:NAME` in the worker's own process, as `coordinator-NAME`
   (the shipped manifest), so the plugin's calls carry its rights and see the fleet.
-  `src/worker/app_devices.rs`: the merge of devices both ways, and a worker's own it tells.
+  `src/base/app_devices.rs`: the merge of devices both ways, and a worker's own it tells.
 - `plugins/app/src/app_server/coordinator.rs`: `quiet` while the worker is linked (no
   push, no Live Activity), and `workers` for snapshots, from `list_workers`, on the
   coordinator's own app (`VENDETTA_COORDINATOR_PLUGIN`): every worker with its registry

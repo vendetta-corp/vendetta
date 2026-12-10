@@ -232,7 +232,8 @@ fn waiting(manager: &str, idle: &HashSet<String>, shown: &[Event<()>]) -> Vec<Ev
 /// How long after a team update its member's news reminds the manager in
 /// `project`: its workflows' `remind_after`, else `[teams]`'s; 0 when off.
 fn remind_ms(project: &str) -> i64 {
-    crate::workflows::resolve::team_settings(project)
+    crate::agents::above::above()
+        .team_settings(project)
         .remind_after
         .and_then(|origin| remind_after_ms(&origin.value).ok())
         .unwrap_or_else(|| REMIND_AFTER_MS.load(Ordering::Relaxed))
@@ -1273,6 +1274,7 @@ mod tests {
 
     #[test]
     fn a_manager_is_reminded_once_of_what_it_has_not_acted_on_unless_it_or_the_owner_acts() {
+        crate::worker::above::install();
         let member = |key: &str, kind: Kind, text: &str| Event {
             member: key.into(),
             process: format!("{key}-process"),
@@ -1490,6 +1492,7 @@ mod tests {
 
     #[test]
     fn a_manager_hears_of_idle_members_it_has_not_acted_on_until_it_does() {
+        crate::worker::above::install();
         let mut told = event(Kind::Finished, "Done", "Report");
         told.member = "w-member".into();
         arm("w-manager", std::slice::from_ref(&told), 0);
@@ -1657,6 +1660,7 @@ mod tests {
     }
     #[test]
     fn a_reminder_names_its_member_to_its_manager_alone_until_acted_on() {
+        crate::worker::above::install();
         REMIND_AFTER_MS.store(60_000, Ordering::Relaxed);
         let left = Event {
             member: "names-left".into(),

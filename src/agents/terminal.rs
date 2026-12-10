@@ -64,8 +64,8 @@ pub(crate) fn launch(
     choice: &crate::agents::harnesses::Choice,
     extra: &[&str],
 ) -> Result<Option<String>> {
-    crate::people::person::refuse_host("a launch")?;
-    crate::people::sandboxes::refuse_clone(cwd)?;
+    crate::base::settings::person::refuse_host("a launch")?;
+    crate::base::settings::sandboxes::refuse_clone(cwd)?;
     let terminal = &settings().window;
     ensure!(
         !terminal.is_empty(),
@@ -90,13 +90,13 @@ pub(crate) fn launch(
         .as_ref()
         .map(|token| format!("{}={token}", crate::agents::session_profiles::MARKER));
     let logins = crate::agents::logins::current(provider);
-    let environment = crate::worker::proxies::launch_environment(provider, &logins);
-    let mut command = crate::worker::proxies::launch_command(&environment, &[]);
+    let environment = crate::agents::above::above().launch_environment(provider, &logins);
+    let mut command = crate::agents::launch::launch_command(&environment, &[]);
     policy.append_command(&mut command, &program, marker.as_deref());
     command.extend(chosen.iter().map(String::as_str));
     command.extend(arguments.iter().map(String::as_str));
     command.extend_from_slice(extra);
-    let shared = crate::worker::proxies::launch_arguments(provider, &logins);
+    let shared = crate::agents::above::above().launch_arguments(provider, &logins);
     command.extend(shared.iter().map(String::as_str));
     crate::agents::harnesses::prepare(provider, cwd)?;
     let mut process = Command::new(&terminal[0]);

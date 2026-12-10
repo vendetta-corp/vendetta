@@ -41,8 +41,7 @@ use vendetta_protocol::{Event, Frame, Welcome, rpc::coordinator::Proxies};
 pub const CLAUDE: &str = "claude-proxy";
 pub const GIT: &str = "git-proxy";
 pub const TOOLS: &str = "tools";
-/// A worker's own target for its host's agents: the folder it serves them in.
-pub const HOST: &str = "host";
+pub use crate::base::proxies::HOST;
 
 /// How often a proxy plugin hears that the workers or their targets changed.
 const WATCH: Duration = Duration::from_millis(500);

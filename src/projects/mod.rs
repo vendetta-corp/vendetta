@@ -8,7 +8,7 @@ pub(crate) mod branch;
 pub(crate) mod colors;
 pub(crate) mod file;
 pub(crate) mod handle;
-pub(crate) mod identity;
+pub(crate) use crate::base::project_identity as identity;
 pub(crate) mod placement;
 pub(crate) mod placing;
 pub(crate) mod reconcile;

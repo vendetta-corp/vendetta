@@ -1449,9 +1449,8 @@ fn install_source() -> Result<Option<PathBuf>> {
     let Some(revision) = REVISION else {
         return Ok(None);
     };
-    let record = crate::plugins::install::first_party::read_record(
-        &crate::plugins::install::first_party::record_path(),
-    )?;
+    let record =
+        crate::base::install::record::read_record(&crate::base::install::record::record_path())?;
     let Some(source) = record
         .source
         .filter(|_| record.revision.as_deref() == Some(revision))
@@ -1885,7 +1884,7 @@ fn origin_url(sandbox: &Sandbox) -> Option<String> {
     }
     // The target's gitconfig may not be written yet: the hosts the admin's
     // git proxy serves say the same.
-    let host = crate::projects::identity::normalize(&url)?
+    let host = crate::base::project_identity::normalize(&url)?
         .split_once('/')
         .map(|(host, _)| host.to_owned())?;
     let served = vendetta_protocol::socket_path()

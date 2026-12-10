@@ -4,61 +4,16 @@
 //! one left out following the host's Claude login; a create may name
 //! another, kept with its launch so a resume takes the same. A sandbox's
 //! agents take what its Sharing grants.
-use crate::claude_proxy::Login;
-use anyhow::{Result, bail, ensure};
+pub(crate) use crate::base::logins::{Login, Logins};
+use crate::base::logins::{source_named, used};
+use anyhow::{Result, ensure};
 use std::cell::RefCell;
-use std::collections::BTreeMap;
 use vendetta_protocol::LoginProvider;
 use vendetta_protocol::rpc::ui::{AgentLogin, LaunchLogin, LoginSource};
-
-pub(crate) type Logins = BTreeMap<LoginProvider, Login>;
 
 /// The variable an agent's launch carries its logins in, which its details
 /// read back from the running process.
 pub(crate) const MARKER: &str = "VENDETTA_LOGINS";
-
-/// `[harnesses.ID] logins` as written: each a provider, then `own` or
-/// `coordinator`.
-pub(crate) fn parse(written: &BTreeMap<String, String>) -> Result<Logins> {
-    written
-        .iter()
-        .map(|(provider, source)| {
-            let Some(provider) = LoginProvider::parse(provider) else {
-                bail!("{provider:?} is no login: claude, codex, or google");
-            };
-            Ok((provider, source_named(source)?))
-        })
-        .collect()
-}
-
-fn source_named(text: &str) -> Result<Login> {
-    match text {
-        "own" => Ok(Login::Own),
-        "coordinator" => Ok(Login::Coordinator),
-        _ => bail!("a login is own or coordinator, not {text:?}"),
-    }
-}
-
-/// A harness `harness`, using `uses`, names only logins it runs on.
-pub(crate) fn check_uses(harness: &str, uses: &[LoginProvider], logins: &Logins) -> Result<()> {
-    for provider in logins.keys() {
-        ensure!(
-            uses.contains(provider),
-            "{harness} runs on no {} login{}",
-            provider.name(),
-            used(uses)
-        );
-    }
-    Ok(())
-}
-
-fn used(uses: &[LoginProvider]) -> String {
-    if uses.is_empty() {
-        return String::new();
-    }
-    let names: Vec<_> = uses.iter().map(|provider| provider.name()).collect();
-    format!("; it uses {}", names.join(", "))
-}
 
 /// The providers harness `provider` runs on.
 pub(crate) fn uses(provider: &str) -> Vec<LoginProvider> {
@@ -82,9 +37,9 @@ fn in_sandbox(provider: LoginProvider) -> Login {
 
 /// Where `provider`'s agents take their logins unless a create names others.
 pub(crate) fn defaults(provider: &str) -> Logins {
-    let inside = crate::people::sandboxes::inside::inside();
+    let inside = crate::base::settings::sandboxes::inside();
     let configured = crate::agents::harnesses::configured_logins(provider);
-    let host = (!inside).then(crate::worker::proxies::host_login);
+    let host = (!inside).then(|| crate::agents::above::above().host_login());
     uses(provider)
         .into_iter()
         .map(|login| {
@@ -100,8 +55,7 @@ pub(crate) fn defaults(provider: &str) -> Logins {
 /// Whether a create may name where a login comes from: on the host, while
 /// the coordinator serves its proxy.
 fn choosable() -> bool {
-    !crate::people::sandboxes::inside::inside()
-        && crate::claude_proxy::available(Login::Coordinator)
+    !crate::base::settings::sandboxes::inside() && crate::agents::above::above().coordinator_login()
 }
 
 /// `provider`'s agents' logins in `launch_choices`.
@@ -133,11 +87,11 @@ pub(crate) fn resolve(provider: &str, requested: &[AgentLogin]) -> Result<Logins
             continue;
         }
         ensure!(
-            !crate::people::sandboxes::inside::inside(),
+            !crate::base::settings::sandboxes::inside(),
             "login_sandbox: a sandbox's agents take the logins its Sharing grants"
         );
         ensure!(
-            source == Login::Own || crate::claude_proxy::available(Login::Coordinator),
+            source == Login::Own || crate::agents::above::above().coordinator_login(),
             "login_unavailable: the coordinator does not serve its {} login now",
             asked.provider.name()
         );
@@ -151,7 +105,7 @@ pub(crate) fn resolve(provider: &str, requested: &[AgentLogin]) -> Result<Logins
 /// its requests saying why.
 pub(crate) fn overlay(provider: &str, saved: &[AgentLogin]) -> Logins {
     let mut logins = defaults(provider);
-    if crate::people::sandboxes::inside::inside() {
+    if crate::base::settings::sandboxes::inside() {
         return logins;
     }
     for kept in saved {
@@ -257,6 +211,8 @@ pub(crate) fn of_process(provider: &str, pid: u32) -> Logins {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::base::logins::{check_uses, parse};
+    use std::collections::BTreeMap;
 
     #[test]
     fn config_names_known_logins_and_sources() {
@@ -296,6 +252,7 @@ mod tests {
 
     #[test]
     fn a_launch_takes_the_logins_it_runs_with() {
+        crate::worker::above::install();
         let chosen = Logins::from([(LoginProvider::Codex, Login::Coordinator)]);
         let inside = with(chosen.clone(), || current("no-such-harness"));
         assert_eq!(inside, chosen);

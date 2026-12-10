@@ -456,9 +456,9 @@ fn remember_launch<H: Terminal + ?Sized>(
         None => crate::agents::logins::current(provider),
     };
     // The coordinator's proxies, as they are now: never kept with the launch.
-    let environment = crate::worker::proxies::launch_environment(provider, &logins);
-    let shared = crate::worker::proxies::launch_arguments(provider, &logins);
-    let mut launched = crate::worker::proxies::launch_command(&environment, command);
+    let environment = crate::agents::above::above().launch_environment(provider, &logins);
+    let shared = crate::agents::above::above().launch_arguments(provider, &logins);
+    let mut launched = crate::agents::launch::launch_command(&environment, command);
     launched.extend(shared.iter().map(String::as_str));
     let receipt = command_with_resume(host, cwd, destination, &launched, resume)?;
     let root = host.master_receipt(&receipt.location())?;
@@ -539,12 +539,10 @@ pub(crate) fn restore<H: Terminal + ?Sized>(
     // them at launch: never saved, so each resume composes them again.
     let conversation =
         vendetta_protocol::conversation_key("", &entry.provider, 0, "", &entry.session_id);
-    let named = crate::workflows::assigned::of(&conversation, "");
-    let carried = crate::workflows::launch::arguments(
+    let carried = crate::agents::above::above().launch_instructions(
         &entry.provider,
         &entry.project,
-        &crate::workflows::launch::roles_of(&conversation),
-        named.as_deref(),
+        &conversation,
     );
     let instructions: Vec<&str> = carried
         .iter()
@@ -577,7 +575,7 @@ pub(crate) fn restore<H: Terminal + ?Sized>(
         )?;
         guard.record(host, &receipt)?;
         if let Some((_, digest)) = &carried {
-            crate::workflows::launch::carried(&conversation, digest);
+            crate::agents::above::above().carried(&conversation, digest);
         }
         // What launched it is not worth failing a restore.
         let origin = Origin {
@@ -623,7 +621,7 @@ pub(crate) fn restore<H: Terminal + ?Sized>(
     )?;
     guard.record(host, &receipt)?;
     if let Some((_, digest)) = &carried {
-        crate::workflows::launch::carried(&conversation, digest);
+        crate::agents::above::above().carried(&conversation, digest);
     }
     Ok(receipt)
 }
@@ -1070,6 +1068,18 @@ fn launches(command: &[&str]) -> Option<vendetta_protocol::ProviderId> {
     })?;
     let name = vendetta_harness::detect::process_name(executable)?;
     crate::agents::harness::detect::named(&name).map(|harness| harness.id().clone())
+}
+
+/// `command` with the proxies' launch environment before it, as a host launches it.
+pub(crate) fn launch_command<'a>(environment: &'a [String], command: &[&'a str]) -> Vec<&'a str> {
+    if environment.is_empty() {
+        return command.to_vec();
+    }
+    let mut out = Vec::with_capacity(command.len() + environment.len() + 2);
+    out.extend(["env", "--"]);
+    out.extend(environment.iter().map(String::as_str));
+    out.extend_from_slice(command);
+    out
 }
 
 #[cfg(test)]

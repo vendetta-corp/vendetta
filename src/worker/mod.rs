@@ -2,9 +2,9 @@
 //! pushes, config reload, file wakes, agents' alerts and timers, Live
 //! Activities, and the activity feed.
 
+pub(crate) mod above;
 pub(crate) mod activity;
 pub(crate) mod alerts;
-pub(crate) mod app_devices;
 pub(crate) mod config_reload;
 pub(crate) mod coordinator;
 pub(crate) mod credentials;
@@ -14,5 +14,6 @@ pub(crate) mod live;
 pub(crate) mod login_bridge;
 pub(crate) mod notifications;
 pub(crate) mod origin;
+pub(crate) mod own_ui;
 pub(crate) mod proxies;
 pub(crate) mod relay;

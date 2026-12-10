@@ -5,7 +5,7 @@
 //! sessions using each server, counts only.
 pub(crate) mod fleet;
 pub(crate) mod page;
-pub(crate) mod shared;
+pub(crate) use crate::people::sharing::reported as shared;
 
 use anyhow::Result;
 use serde_json::{Value, json};

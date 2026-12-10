@@ -501,18 +501,15 @@ pub fn run(command: Command, config: Option<PathBuf>) -> Result<()> {
                     .unwrap_or(Param::Text(value)),
             };
             // The owner's params, this one set: those the workflow defaults stay unset.
-            let table = crate::plugins::install::config::table_in(
-                super::store::SECTION,
-                &config_path,
-                &name,
-            )?
-            .and_then(|table| {
-                toml::Value::Table(table)
-                    .try_into::<super::Configured>()
-                    .ok()
-            })
-            .map(|configured| configured.params)
-            .unwrap_or_default();
+            let table =
+                crate::base::install::config::table_in(super::store::SECTION, &config_path, &name)?
+                    .and_then(|table| {
+                        toml::Value::Table(table)
+                            .try_into::<super::Configured>()
+                            .ok()
+                    })
+                    .map(|configured| configured.params)
+                    .unwrap_or_default();
             let mut params = table;
             params.insert(param, value);
             let entry = set(

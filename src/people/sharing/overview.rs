@@ -431,7 +431,7 @@ fn overview(control: &mut dyn Handle) -> Result<wire::AdminOverview> {
     let jobs = crate::people::admin::jobs::list();
     let (my_projects, my_states) = my_projects(control, &shares.given);
     let registry = crate::people::members::registry::Store::peek(&state)?;
-    let tailnet = crate::plugins::tailnet::status();
+    let tailnet = crate::people::tailnet::status();
     let mine = crate::people::sharing::installed_build();
     let mut people = Vec::new();
     for instance in &registry.instances {
@@ -480,7 +480,7 @@ fn overview(control: &mut dyn Handle) -> Result<wire::AdminOverview> {
             .as_ref()
             .and_then(|link| link.build.lock().unwrap().clone())
             .is_some_and(|theirs| !mine.is_empty() && theirs != mine);
-        let target = crate::plugins::tailnet::target(&tailnet, &format!("instance:{name}"));
+        let target = crate::people::tailnet::target(&tailnet, &format!("instance:{name}"));
         let up = linked || crate::people::members::system::endpoint_up(instance.port);
         let address = super::address::of(
             &display,
@@ -749,8 +749,8 @@ pub(crate) fn connect(name: &str) -> Result<wire::Connect> {
     let state = super::admin_state();
     let registry = crate::people::members::registry::Store::peek(&state)?;
     if let Some(instance) = registry.get(name) {
-        let tailnet = crate::plugins::tailnet::status();
-        let target = crate::plugins::tailnet::target(&tailnet, &format!("instance:{name}"))
+        let tailnet = crate::people::tailnet::status();
+        let target = crate::people::tailnet::target(&tailnet, &format!("instance:{name}"))
             .filter(|_| tailnet["plugin"] == "running");
         let display = instance.display_name.as_deref().unwrap_or(name);
         let address = super::address::of(

@@ -413,7 +413,7 @@ fn linked(
                     web_push_key,
                 } => {
                     if let Err(error) =
-                        crate::worker::app_devices::take(&devices, &revoked, web_push_key)
+                        crate::base::app_devices::take(&devices, &revoked, web_push_key)
                     {
                         eprintln!("Coordinator: the app's devices: {error:#}");
                     }
@@ -471,9 +471,9 @@ fn linked(
             // This worker's own devices, whenever they change: the
             // coordinator adopts them.
             let now =
-                crate::worker::app_devices::stamp(&vendetta_protocol::notifications_directory());
+                crate::base::app_devices::stamp(&vendetta_protocol::notifications_directory());
             if now != devices_told {
-                if let Some((devices, web_push)) = crate::worker::app_devices::own() {
+                if let Some((devices, web_push)) = crate::base::app_devices::own() {
                     link.send(&Line::Other(Own::Paired { devices, web_push }))?;
                 }
                 devices_told = now;

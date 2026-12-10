@@ -181,7 +181,7 @@ pub fn route(control: &mut dyn Handle, name: &str, args: &Value) -> Result<Optio
                 crate::people::peers::notes::forget(key);
                 // A declared agent the owner deleted is paused, and starts
                 // fresh when they start it again.
-                let _ = crate::projects::file::forget_conversations(&[key.to_owned()]);
+                let _ = crate::people::above::above().forget_declared(&[key.to_owned()]);
             }
             return result;
         }
@@ -283,7 +283,7 @@ fn by_id(
         && let Some((name, inner)) = sandbox_identity(key)
     {
         ensure!(
-            method != "rename_agent" || !crate::projects::file::is_declared(key, ""),
+            method != "rename_agent" || !crate::people::above::above().is_declared(key, ""),
             "named_in_file: its project's vendetta.toml names it; rename it there"
         );
         let mut args = args.clone();
@@ -433,7 +433,7 @@ fn declared_guard(
     let refs: Vec<&str> = keys.iter().map(String::as_str).collect();
     if !keys
         .iter()
-        .any(|key| crate::projects::file::is_declared(key, ""))
+        .any(|key| crate::people::above::above().is_declared(key, ""))
     {
         return Ok(None);
     }
@@ -458,7 +458,7 @@ fn declared_guard(
             },
         )?)),
         "close_agent" => {
-            let paused = crate::projects::file::pause(&refs)?;
+            let paused = crate::agents::above::above().pause(&refs)?;
             let result = forward(links, target, method, args.clone());
             // Not stopped after all: not paused either. One still stopping
             // got the SIGTERM, and may be force stopped: it stays paused.
@@ -466,7 +466,7 @@ fn declared_guard(
                 .as_ref()
                 .is_ok_and(|result| result["terminated"] == true || result["stopping"] == true)
             {
-                let _ = crate::projects::file::unpause(&paused, &keys);
+                let _ = crate::agents::above::above().unpause(&paused, &keys);
             }
             result.map(Some)
         }
@@ -484,14 +484,14 @@ fn declared_guard(
             control.require_owner(method).context(
                 "declared: its project's vendetta.toml runs it; the owner starts it from the chooser or the app (start_declared)",
             )?;
-            let claim = crate::projects::file::claim_owner_resume(&refs)?;
+            let claim = crate::people::above::above().claim_owner_resume(&refs)?;
             let result = resume(control, links, target, args);
             if let Some(claim) = &claim {
                 let failed = result
                     .as_ref()
                     .err()
                     .map(|error| format!("the owner's resume may have started it ({error:#})"));
-                let _ = crate::projects::file::settle_owner_resume(claim, failed);
+                let _ = crate::people::above::above().settle_owner_resume(claim, failed);
             }
             result.map(Some)
         }
@@ -1275,7 +1275,7 @@ fn marked(entries: &mut [Value]) {
             map.remove("declared");
         }
     }
-    crate::projects::file::mark(entries);
+    crate::people::above::above().mark_declared(entries);
 }
 
 /// A sandbox's history: the link's snapshot, or the host's last copy before
@@ -1976,11 +1976,6 @@ fn sandbox_entry(name: &str, entry: &Value) -> Result<crate::agents::history::En
     entry.server = format!("{ENTRY_SERVER}{name}");
     entry.exited = true;
     Ok(entry)
-}
-
-/// Whether a history entry is a sandbox's, and which.
-pub fn entry_sandbox(entry: &crate::agents::history::Entry) -> Option<&str> {
-    entry.sandbox()
 }
 
 fn delete_history(

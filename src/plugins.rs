@@ -5,7 +5,7 @@
 
 pub(crate) mod install;
 pub(crate) mod page_letters;
-pub(crate) mod tailnet;
+pub(crate) use crate::people::tailnet;
 
 use crate::config::Config;
 use anyhow::{Context, Result, bail};
@@ -45,14 +45,7 @@ pub(crate) fn install_harness(config: Option<PathBuf>, id: &str, uninstall: bool
     Err(error).with_context(|| format!("Run {program}"))
 }
 
-/// Outside the worker: identifies the agents of the enabled harness plugins'
-/// kept declarations.
-pub(crate) fn identify_kept_harnesses(config: &Config) {
-    crate::agents::harness_plugins::identify_kept(
-        &vendetta_protocol::state_directory().join("harnesses"),
-        &vendetta_plugins::harness_plugins(&config.plugins),
-    );
-}
+pub(crate) use crate::agents::harness_plugins::identify_kept_harnesses;
 
 /// Keeps the declarations of the enabled harness plugins and forgets the
 /// rest. The worker calls it as it starts its plugins and on each reload.

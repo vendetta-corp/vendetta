@@ -435,7 +435,7 @@ fn observe(
     archive: Option<&Path>,
 ) -> Result<Seen> {
     let entry = store.load()?.get(name).cloned();
-    let tailnet = crate::plugins::tailnet::read();
+    let tailnet = crate::people::tailnet::read();
     let layout = Layout::of(name)?;
     let units = system::units(name);
     let folder = entry.as_ref().is_some_and(|entry| {
@@ -694,7 +694,7 @@ impl Plan<'_> {
                 let served = seen
                     .tailnet
                     .as_ref()
-                    .is_some_and(|status| crate::plugins::tailnet::target(status, &id).is_some());
+                    .is_some_and(|status| crate::people::tailnet::target(status, &id).is_some());
                 Step::new(
                     "serve",
                     done_if(!served),
@@ -874,7 +874,7 @@ fn serve_step(seen: &Seen, name: &str, port: u16) -> Step {
     let id = format!("instance:{name}");
     let status = match &seen.tailnet {
         None => Status::Done,
-        Some(status) => match crate::plugins::tailnet::target(status, &id) {
+        Some(status) => match crate::people::tailnet::target(status, &id) {
             Some(target) if target["port_state"] == "served" => Status::Done,
             Some(target) if target["port_state"] == "taken" => Status::Blocked(format!(
                 "https:{port} is already served elsewhere: {}",
@@ -1042,9 +1042,9 @@ fn add(
         );
     }
     // The admin's own endpoint, as their worker knows it.
-    let (owner_url, owner_port) = crate::plugins::tailnet::ask_app_address();
+    let (owner_url, owner_port) = crate::people::tailnet::ask_app_address();
     let mut taken = system.listening_ports();
-    let tailnet = crate::plugins::tailnet::read();
+    let tailnet = crate::people::tailnet::read();
     if let Some(status) = &tailnet {
         taken.extend(
             status["node"]["ports"]
@@ -1285,7 +1285,7 @@ fn removal_lines(
     let plugin = seen
         .tailnet
         .as_ref()
-        .and_then(|status| crate::plugins::tailnet::target(status, &format!("instance:{name}")));
+        .and_then(|status| crate::people::tailnet::target(status, &format!("instance:{name}")));
     if let Some(served) = plugin {
         let mut line = format!("Exposed https:{} → {target}", entry.port);
         if let Some(service) = served["service"].as_str() {
@@ -1464,8 +1464,8 @@ fn remove_tree(path: &Path) -> Result<()> {
 /// plugin's report moved it, else the address it was given.
 pub(crate) fn address_in_use(instance: &Instance) -> String {
     let state = crate::people::person::state_directory(&root_of(&instance.name));
-    crate::plugins::tailnet::in_use(
-        crate::plugins::tailnet::read_moved(&state).as_ref(),
+    crate::people::tailnet::in_use(
+        crate::people::tailnet::read_moved(&state).as_ref(),
         &instance.public_url,
     )
 }
@@ -1488,9 +1488,9 @@ pub(crate) fn follow_address(
     let Some(url) = switch(&address_in_use(&entry)) else {
         return Ok(());
     };
-    crate::plugins::tailnet::write_moved(
+    crate::people::tailnet::write_moved(
         &crate::people::person::state_directory(&root_of(name)),
-        &crate::plugins::tailnet::Moved {
+        &crate::people::tailnet::Moved {
             from: entry.public_url.clone(),
             url: url.clone(),
         },

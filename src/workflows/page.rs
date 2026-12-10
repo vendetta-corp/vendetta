@@ -8,7 +8,7 @@
 //! is built again (`people::connections::start`).
 
 use super::store;
-use crate::plugins::install::{index::Entry, source::Source};
+use crate::base::install::{index::Entry, source::Source};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Map, Value, json};
 use std::{
@@ -101,8 +101,8 @@ pub fn opened() {
     let _ = std::thread::Builder::new()
         .name("workflow-index".into())
         .spawn(|| {
-            let location = crate::plugins::install::index::location();
-            let read = crate::plugins::install::index::load(&location)
+            let location = crate::base::install::index::location();
+            let read = crate::base::install::index::load(&location)
                 .map(|listing| listing.workflows)
                 .map_err(|e| format!("{e:#}"));
             *INDEX.lock().unwrap() = Some((Instant::now(), read));
@@ -151,7 +151,7 @@ pub fn published() -> Option<(Value, (String, Value))> {
         installed,
         jobs,
         index,
-        index_location: crate::plugins::install::index::location(),
+        index_location: crate::base::install::index::location(),
     };
     Some((contribution(), (PAGE.to_owned(), page(&input))))
 }
@@ -731,7 +731,7 @@ pub fn act(action: &str, args: &Value, fields: &Value) -> Result<Value> {
                 .with_context(|| format!("{name} is not installed from a repository"))?;
             let mut source = record.source.clone();
             if let Some(table) =
-                crate::plugins::install::config::table_in(store::SECTION, &path, name)?
+                crate::base::install::config::table_in(store::SECTION, &path, name)?
             {
                 source.git_ref = table
                     .get("ref")

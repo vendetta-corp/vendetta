@@ -34,7 +34,7 @@ pub fn command(setup: Setup) -> Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).with_context(|| format!("Make {}", parent.display()))?;
     }
-    crate::people::members::setup::write_replacing(&path, &text, 0o644)?;
+    crate::base::files::write_replacing(&path, &text, 0o644)?;
     println!("Wrote {}.", path.display());
     match start()? {
         Some(started) => println!("{started}"),
@@ -153,7 +153,7 @@ fn place(path: &Path, text: &str) -> Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).with_context(|| format!("Make {}", parent.display()))?;
     }
-    crate::people::members::setup::write_replacing(path, text, 0o644)
+    crate::base::files::write_replacing(path, text, 0o644)
 }
 
 fn config_home() -> Result<PathBuf> {

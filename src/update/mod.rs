@@ -3,6 +3,7 @@
 //! update apply` installs one, restarts the scheduler and the worker on it, and
 //! returns to the previous install when they are not healthy.
 
+pub(crate) mod above;
 mod apply;
 
 pub(crate) mod layout;
@@ -76,7 +77,7 @@ pub(crate) fn release(config: Option<PathBuf>, command: Release) -> Result<()> {
                 .join(format!(".publish.{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&staging);
             let uploaded = publish::publish(&staging, revision)
-                .and_then(|folder| crate::worker::coordinator::upload(config, &folder));
+                .and_then(|folder| crate::update::above::above().upload(config, &folder));
             let _ = std::fs::remove_dir_all(&staging);
             println!("Uploaded {} to the coordinator", uploaded?);
             Ok(())
@@ -129,7 +130,8 @@ pub(crate) fn update(config: Option<PathBuf>, command: Update) -> Result<()> {
                 .releases
                 .join(format!(".fetched.{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&fetched);
-            let applied = crate::worker::coordinator::fetch(config.clone(), &revision, &fetched)
+            let applied = crate::update::above::above()
+                .fetch(config.clone(), &revision, &fetched)
                 .and_then(|()| apply::apply(config.clone(), &fetched));
             let _ = std::fs::remove_dir_all(&fetched);
             if report {
@@ -143,7 +145,7 @@ pub(crate) fn update(config: Option<PathBuf>, command: Update) -> Result<()> {
                     ),
                 };
                 if let Err(error) =
-                    crate::worker::coordinator::report(config.clone(), &revision, &state, error)
+                    crate::update::above::above().report(config.clone(), &revision, &state, error)
                 {
                     eprintln!("Could not tell the coordinator: {error:#}");
                 }
@@ -151,7 +153,7 @@ pub(crate) fn update(config: Option<PathBuf>, command: Update) -> Result<()> {
                 // apart from the worker's own outcome.
                 if applied.is_ok() {
                     let sandboxes = apply::sandboxes_after(true)?;
-                    if let Err(error) = crate::worker::coordinator::report(
+                    if let Err(error) = crate::update::above::above().report(
                         config,
                         &revision,
                         &format!("sandboxes_{}", sandboxes.state),
@@ -172,7 +174,7 @@ pub(crate) fn update(config: Option<PathBuf>, command: Update) -> Result<()> {
                     Err(error) => ("rollback_failed", Some(format!("{error:#}"))),
                 };
                 if let Err(error) =
-                    crate::worker::coordinator::report(config, &revision, state, error)
+                    crate::update::above::above().report(config, &revision, state, error)
                 {
                     eprintln!("Could not tell the coordinator: {error:#}");
                 }

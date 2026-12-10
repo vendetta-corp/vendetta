@@ -1,5 +1,6 @@
 //! The resident worker: what each alert pushes, and plugin lifetime and status.
 
+pub(crate) use crate::base::files::replaced_binary;
 use crate::base::settings::notifications::visible;
 pub(crate) use crate::base::settings::notifications::{Settings, validate};
 use crate::{
@@ -347,14 +348,7 @@ fn stop(paths: &Paths) -> Result<()> {
     }
 }
 
-/// The running worker as `vendetta update` restarts it.
-pub(crate) struct RunningWorker {
-    pub(crate) pid: u32,
-    pub(crate) ready: bool,
-    /// Each plugin's state.
-    pub(crate) plugins: BTreeMap<String, String>,
-}
-
+pub(crate) use crate::update::above::RunningWorker;
 /// The running worker; `None` while it is stopped.
 pub(crate) fn running() -> Result<Option<RunningWorker>> {
     let paths = Paths::new()?;
@@ -428,23 +422,6 @@ fn status(paths: &Paths) -> Result<()> {
     Ok(())
 }
 
-/// The path of the binary process `pid` runs when an install has since put
-/// another file there (or removed it): the process still runs the old one.
-pub(crate) fn replaced_binary(pid: u32) -> Option<PathBuf> {
-    use std::os::unix::fs::MetadataExt;
-    let exe = PathBuf::from(format!("/proc/{pid}/exe"));
-    let link = std::fs::read_link(&exe).ok()?;
-    let path = link
-        .to_str()
-        .and_then(|text| text.strip_suffix(" (deleted)"))
-        .map_or_else(|| link.clone(), PathBuf::from);
-    let running = std::fs::metadata(&exe).ok()?;
-    let same = std::fs::metadata(&path).is_ok_and(|installed| {
-        (installed.dev(), installed.ino()) == (running.dev(), running.ino())
-    });
-    (!same).then_some(path)
-}
-
 fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) -> Result<()> {
     // A native bridge's helper could bind no socket under a longer one; a
     // worker that never runs one, as most tests', still works.
@@ -492,7 +469,7 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
         .is_some();
     let control = match Server::start(config.tmux_socket(), supervision.clone()) {
         Ok(server) => {
-            server.offer_actions(crate::terminals::shortcut::actions(config_path.as_deref())?);
+            server.offer_actions(crate::chooser::shortcut::actions(config_path.as_deref())?);
             // Project sandboxes: linked here, listed and reached through this socket.
             if std::env::var_os(crate::people::sandboxes::INSIDE_ENV).is_none() {
                 crate::people::sandboxes::link::start(config_path.clone(), server.publisher());
@@ -514,7 +491,7 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
             crate::secrets::worker()
                 .install_owner_agents(std::sync::Arc::new(crate::control::delegated::Card));
             // What the admin gives this person, on their Connections.
-            crate::people::connections::start(server.publisher());
+            crate::worker::own_ui::start(server.publisher());
             crate::base::serving();
             // The sharing store, whoever wrote it: `sharing` when it changed.
             crate::people::sharing::watch(server.publisher());
@@ -591,7 +568,11 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
         // The Secrets settings page; a sandbox's agents use their host's.
         if std::env::var_os(crate::people::sandboxes::INSIDE_ENV).is_none() {
             let supervision = supervision.clone();
-            crate::secrets::start_page(move || supervision.chat_approvers(), server.publisher());
+            let publish = server.publisher();
+            crate::secrets::start_page(
+                move || supervision.chat_approvers(),
+                move || crate::worker::own_ui::republished(&publish),
+            );
         }
     }
     let directory = history::directory();

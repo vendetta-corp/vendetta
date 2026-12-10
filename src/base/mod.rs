@@ -2,12 +2,19 @@
 //! `config.toml`, with their checks, and what this process and worker are. Phase 3 of docs/dev/build-speed.md moves it into its own
 //! crate.
 
+pub(crate) mod app_devices;
 pub(crate) mod credentials;
 pub(crate) mod enrollment;
 pub(crate) mod file_wake;
+pub(crate) mod files;
+pub(crate) mod harnesses;
 pub(crate) mod identity;
+pub(crate) mod install;
 pub(crate) mod link;
+pub(crate) mod logins;
 pub(crate) mod peer;
+pub(crate) mod places;
+pub(crate) mod project_identity;
 pub(crate) mod proxies;
 pub(crate) mod settings;
 pub(crate) mod source;

@@ -151,7 +151,7 @@ impl Attach {
 
 /// The installed binary, once an install has replaced the one this runs.
 fn installed() -> Option<PathBuf> {
-    crate::worker::notifications::replaced_binary(std::process::id()).filter(|path| path.is_file())
+    crate::base::files::replaced_binary(std::process::id()).filter(|path| path.is_file())
 }
 
 /// Execs the installed binary with this process's argv, handing it `attach`;
@@ -257,9 +257,7 @@ pub(crate) fn stale_panes() -> Vec<(u32, PathBuf)> {
                 .and_then(|environment| vendetta_protocol::state_directory_of(&environment))
                 .is_some_and(|dir| dir == state)
         })
-        .filter_map(|pid| {
-            crate::worker::notifications::replaced_binary(pid).map(|path| (pid, path))
-        })
+        .filter_map(|pid| crate::base::files::replaced_binary(pid).map(|path| (pid, path)))
         .collect();
     found.sort();
     found

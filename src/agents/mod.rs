@@ -2,6 +2,7 @@
 //! interaction, transcripts, prompts, teams and mutes, keeping and deletion, and
 //! the `vendetta agent` CLI.
 
+pub(crate) mod above;
 pub(crate) mod agent_cli;
 pub(crate) mod annotations;
 pub(crate) mod auto_delete;

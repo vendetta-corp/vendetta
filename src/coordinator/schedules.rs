@@ -281,9 +281,11 @@ pub fn fleet_place<'a>(
     place: &'a str,
     names: &'a HashMap<String, String>,
 ) -> Option<(&'a str, &'a str)> {
-    match super::places::parse(place, |name| names.contains_key(name)) {
-        super::places::Place::Worker { worker, place } => Some((names[worker].as_str(), place)),
-        super::places::Place::Own(_) => None,
+    match crate::base::places::parse(place, |name| names.contains_key(name)) {
+        crate::base::places::Place::Worker { worker, place } => {
+            Some((names[worker].as_str(), place))
+        }
+        crate::base::places::Place::Own(_) => None,
     }
 }
 

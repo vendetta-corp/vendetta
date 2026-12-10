@@ -12,7 +12,7 @@ not a coordinator runs the login.
   `tools/host`, which `worker::proxies::launch_environment` gives the Claude agents it
   starts) and its report (`tools_report`, `tools_status`: the picks each target is served, which `vendetta share` waits on, each
   target's state and each server's sessions, counts only).
-- `src/tools/shared.rs`: the plugin's report of the admin's skills and MCP servers (names,
+- `src/people/sharing/reported.rs`: the plugin's report of the admin's skills and MCP servers (names,
   states, each server's tool names), and what of them each target may take; who gets which is
   the sharing store's (`src/people/sharing/`, `docs/dev/people.md`), each target's from its
   resolver: skills, servers whole (`mcp:NAME`, every tool it lists, later ones too), and tools

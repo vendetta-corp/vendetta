@@ -1127,7 +1127,7 @@ fn serve_connection(
                         crate::people::admin::require_admin("ui_page")?;
                         control.require_owner("ui_page")?;
                         crate::tools::page::opened(page);
-                        if crate::people::connections::republish()? {
+                        if crate::worker::own_ui::republish()? {
                             hub.lock().unwrap().publish(&Event::Ui {
                                 plugin: vendetta_plugins::ui::WORKER.to_owned(),
                             });
@@ -1222,7 +1222,7 @@ fn serve_connection(
                         } else {
                             anyhow::bail!("ui_unknown: no page {page}");
                         };
-                        if crate::people::connections::republish()? {
+                        if crate::worker::own_ui::republish()? {
                             hub.lock().unwrap().publish(&Event::Ui {
                                 plugin: vendetta_plugins::ui::WORKER.to_owned(),
                             });

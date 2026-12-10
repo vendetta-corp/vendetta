@@ -263,11 +263,7 @@ pub(crate) fn write_moved(state: &Path, moved: &Moved) -> Result<()> {
         "An app address is a wss:// URL"
     );
     vendetta_protocol::private_state_directory(state)?;
-    crate::people::members::setup::write_replacing(
-        &state.join(MOVED),
-        &serde_json::to_string(moved)?,
-        0o600,
-    )
+    crate::base::files::write_replacing(&state.join(MOVED), &serde_json::to_string(moved)?, 0o600)
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -316,7 +312,7 @@ pub(super) fn endpoint() -> Option<Endpoint> {
                     let saved = match &served {
                         Some(served) => vendetta_protocol::private_state_directory(&state)
                             .and_then(|()| {
-                                crate::people::members::setup::write_replacing(
+                                crate::base::files::write_replacing(
                                     &path,
                                     &serde_json::to_string(served)?,
                                     0o600,
@@ -422,11 +418,11 @@ fn coordinator_targets() -> Vec<Target> {
                 .settings::<toml::Table>()
                 .is_ok_and(|table| table.contains_key("coordinator"))
     });
-    let path = crate::coordinator::config_path();
+    let path = crate::base::settings::coordinator_file::config_path();
     if !named || !path.exists() {
         return Vec::new();
     }
-    let coordinator = match crate::coordinator::Config::load(&path) {
+    let coordinator = match crate::base::settings::coordinator_file::Config::load(&path) {
         Ok(coordinator) => coordinator,
         Err(error) => {
             eprintln!("Tailnet: the coordinator is not served: {error:#}");

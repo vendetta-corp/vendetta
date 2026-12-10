@@ -44,7 +44,7 @@ fn schedule_sync(control: &mut Control, _name: &str, arguments: Value) -> Result
             });
         ensure!(!touches, "Schedule ID not found");
     }
-    let answer = crate::worker::fleet::schedules(&method, params).inspect_err(|error| {
+    let answer = crate::base::link::schedules(&method, params).inspect_err(|error| {
         eprintln!("Coordinator: {method} for the scheduler: {error:#}");
     })?;
     let synced: ScheduleSynced = serde_json::from_value(answer)?;

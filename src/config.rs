@@ -210,7 +210,7 @@ impl Config {
         }
         config.people.validate()?;
         vendetta_plugins::validate(&config.plugins, config.person.is_some())?;
-        crate::agents::harnesses::validate(
+        crate::base::settings::harnesses::validate(
             &config.harnesses,
             &vendetta_plugins::harness_plugin_names(&config.plugins),
         )?;

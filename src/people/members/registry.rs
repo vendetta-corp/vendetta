@@ -79,7 +79,7 @@ impl Store {
     }
 
     pub(crate) fn save(&self, registry: &Registry) -> Result<()> {
-        crate::people::members::setup::write_replacing(
+        crate::base::files::write_replacing(
             &self.directory.join("instances.json"),
             &format!("{}\n", serde_json::to_string_pretty(registry)?),
             0o600,

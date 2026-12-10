@@ -3,6 +3,7 @@
 pub(crate) mod auto_delete;
 pub(crate) mod claude;
 pub(crate) mod coordinator;
+pub(crate) mod coordinator_file;
 pub(crate) mod harnesses;
 pub(crate) mod launch;
 pub(crate) mod notifications;

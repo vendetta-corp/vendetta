@@ -118,7 +118,7 @@ enum Action {
     AgentsLayout,
     /// A desktop-wide shortcut, run where the owner is; the shortcuts plugin binds these.
     Shortcut {
-        action: terminals::shortcut::Action,
+        action: chooser::shortcut::Action,
         /// The key that ran it, which a terminal passes on unchanged.
         #[arg(long)]
         key: String,
@@ -441,6 +441,7 @@ fn plugin_commands(config: Option<PathBuf>) -> Result<vendetta_plugins::commands
 fn main() -> Result<()> {
     vendetta_protocol::few_arenas();
     control::methods::install_handles();
+    worker::above::install();
     let (config_path, words) = command_words(std::env::args().skip(1));
     // Plugin commands under their own heading; an unreadable config lists none.
     let listing = plugin_listing(words.first().map(String::as_str));
@@ -558,7 +559,19 @@ fn main() -> Result<()> {
         return people::members::command(cli.config, command);
     }
     if let Some(Action::Coordinator { command }) = cli.command {
-        return coordinator::command(cli.config, command);
+        return match command {
+            coordinator::Command::Join {
+                url,
+                code,
+                name,
+                tags,
+            } => {
+                let code = coordinator::invite_code(code, std::io::stdin().lock())?;
+                worker::coordinator::join(cli.config, &url, &code, name, tags)
+            }
+            coordinator::Command::Leave => worker::coordinator::leave(cli.config),
+            command => coordinator::command(command),
+        };
     }
     if let Some(Action::Host { command }) = cli.command {
         return hosts::cli::command(cli.config, command);
@@ -711,7 +724,7 @@ fn main() -> Result<()> {
             key,
             window,
             terminal,
-        }) => terminals::shortcut::command(
+        }) => chooser::shortcut::command(
             &terminals,
             cli.config.as_deref(),
             action,

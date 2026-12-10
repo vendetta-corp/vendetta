@@ -6,7 +6,7 @@ and its decisions: `docs/dev/plans/workflows.md`; the methods: docs/protocol.md,
 
 ## Files
 
-- `src/plugins/install/fetch.rs`: a source cloned to staging and its commit, shared with
+- `src/base/install/fetch.rs`: a source cloned to staging and its commit, shared with
   plugins; `config.rs`'s `*_in` edits take a `Section` (`[plugins.*]`, `[workflows.*]`).
 - `workflows/default/`: the built-in `default` (`resolve::DEFAULT`, `resolve::builtin`), the
   manager's text, compiled in; always loaded, `[workflows.default]` its settings alone.
