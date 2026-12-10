@@ -2,18 +2,18 @@
 //! chooser is `vendetta tui` (`apps/tui`), a command its plugin registers.
 
 mod agents;
-mod base;
+use vendetta_base as base;
 mod chooser;
 mod claude_login;
 mod claude_proxy;
-mod config;
+use vendetta_base::config;
 #[cfg(test)]
 mod config_keys;
 mod control;
 mod coordinator;
 mod git_proxy;
 mod hosts;
-mod listing;
+use vendetta_base::listing;
 mod people;
 mod plugins;
 mod projects;

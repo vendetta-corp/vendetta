@@ -125,7 +125,7 @@ update, ~10k) < the binary (control, worker, chooser, plugins, tools, main, ~25k
 references to remove: base 27 items, agents 73, people 66, projects 35, coordinator 27.
 
 First untangle inside the one crate (each commit compiles, tests pass, `items.py` shows the
-edge gone), then cut crates. The bottom layer is `src/base/` (`core` clashes with Rust's).
+edge gone), then cut crates. The bottom layer is `crates/base/src/` (`core` clashes with Rust's).
 
 1. Done: each area's `Settings`/`validate` that `config` aggregates is in `base::settings`;
    the plugin source in `base::source`. Left: `config` → `agents::harnesses::validate`

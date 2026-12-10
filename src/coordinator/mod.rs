@@ -303,3 +303,6 @@ mod invite_code_tests {
         assert!(super::invite_code("-".into(), &b"\n"[..]).is_err());
     }
 }
+
+#[cfg(test)]
+mod link_tests;

@@ -383,15 +383,6 @@ impl Target {
     }
 }
 
-impl From<Login> for LoginSource {
-    fn from(login: Login) -> Self {
-        match login {
-            Login::Own => Self::Own,
-            Login::Coordinator => Self::Coordinator,
-        }
-    }
-}
-
 /// Whether any target takes this worker's own proxy: else, joined, its
 /// plugin waits while the coordinator's serves them all. Read at most every
 /// couple of seconds, as the supervisor asks often.

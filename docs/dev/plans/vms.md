@@ -489,7 +489,7 @@ tracks that call it.
   `crates/protocol/src/rpc/{hosts,people}.rs` (registering each method in `schemas()` as
   it is served; `sandbox_project_create` gets `runtime` and `size: VmSize`);
   `src/coordinator/**` (`coordinator_invite_for` over a worker link, `provisioned_by` in the
-  registry, the credential seal and leases refusing a provisioned worker); `src/config.rs`
+  registry, the credential seal and leases refusing a provisioned worker); `crates/base/src/config.rs`
   (`[vms]`); `docs/protocol.md`, `docs/schema/`, `docs/sandboxes.md`, new `docs/hosts.md`,
   `docs/coordinator.md`, `config.example.toml`, `docs/dev/{sandboxes,people}.md`, new
   `docs/dev/hosts.md` with its root `AGENTS.md` row; `tests/vms_sandbox.py`,

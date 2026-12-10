@@ -53,6 +53,7 @@ license = "AGPL-3.0-only"
 
 [dependencies]
 vendetta-tools = { path = "plugins/tools" }
+vendetta-base = { path = "crates/base" }
 anyhow.workspace = true
 base64.workspace = true
 qrcode = { version = "0.15", default-features = false, features = ["std"] }
@@ -87,6 +88,7 @@ toml.workspace = true
 vt100.workspace = true
 
 [dev-dependencies]
+vendetta-base = { path = "crates/base", features = ["testing"] }
 vendetta-omp-records = { path = "crates/omp-records" }
 vendetta-tmux = { path = "crates/tmux" }
 tempfile.workspace = true

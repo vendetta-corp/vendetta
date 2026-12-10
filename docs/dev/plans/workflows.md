@@ -81,7 +81,7 @@ sub_managers = true              # may start sub-managers
 
 Shared with plugins: `Source` parsing and fetch, bounded commands, staging and its sweep,
 config text edits (`config.rs`), and the index. The git half of `install::review` moves to
-`src/base/install/fetch.rs` (fetch a source to staging, return the commit); plugins and
+`crates/base/src/install/fetch.rs` (fetch a source to staging, return the commit); plugins and
 workflows both call it. Workflows add `src/workflows/` (manifest, store, resolve, page,
 CLI).
 
