@@ -162,6 +162,8 @@ edge gone), then cut crates. The bottom layer is `crates/base/src/` (`core` clas
    answer for the areas above with `agents::above::stand_in`; a test that needs the binary's
    registered handles or areas sits in the binary (`control::dispatch_tests`,
    `worker::{link_tests, team_choice_tests}`). Area docs name layer code by module.
+   Cold itest critical path 264 → 192 s and build after test 43 → 0.1 s (smallvec's features
+   pinned in agents), both under load: [measurements](build-speed-measurements.md).
    One-line edit, seconds before → after (cargo's time, mean of 2, load 4-25):
 
    | edited layer | itest | dev tests | clippy |
