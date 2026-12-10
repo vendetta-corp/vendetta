@@ -651,16 +651,26 @@ impl Runtime {
 
     /// The reporter: a long-lived, binary-safe stdio pipe, no terminal.
     pub(crate) fn reporter_command(&self, container: &str) -> Result<Command> {
-        self.driver.command(
-            Request::ExecCommand {
-                name: container.into(),
-                user: None,
-                workdir: None,
-                command: strings(&[VENDETTA, "sandbox-report"]),
-                terminal: None,
-            },
-            DEADLINE,
-        )
+        self.driver
+            .command(Self::reporter_request(container), DEADLINE)
+    }
+
+    /// The reporter as one stream, from an in-process provisioner.
+    pub(crate) fn reporter_stream(
+        &self,
+        container: &str,
+    ) -> Option<Result<std::os::unix::net::UnixStream>> {
+        self.driver.stream(Self::reporter_request(container))
+    }
+
+    fn reporter_request(container: &str) -> Request {
+        Request::ExecCommand {
+            name: container.into(),
+            user: None,
+            workdir: None,
+            command: strings(&[VENDETTA, "sandbox-report"]),
+            terminal: None,
+        }
     }
 
     /// The whole argv of an attach pane, which runs in a host terminal: the

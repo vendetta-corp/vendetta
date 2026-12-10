@@ -301,6 +301,7 @@ impl Server {
         vendetta_agents::agents::harness_plugins::install(&server.path, server.publisher());
         vendetta_projects::projects::registry::install(server.publisher());
         vendetta_people::people::sandboxes::host_calls::install(server.publisher());
+        vendetta_people::people::sandboxes::report::serve_here(server.reporter_connect());
         // `hello` answers with this executable's hash: read it now, off any
         // connection's first call.
         vendetta_instance::Builder::new()
@@ -364,6 +365,41 @@ impl Server {
             events: Mutex::new(events),
             deliver: Box::new(move |event| hub.lock().unwrap().deliver_event(event)),
         }
+    }
+
+    /// A sandbox's reporter in this process (only a test runs one here):
+    /// its connections, served as the reporter's.
+    fn reporter_connect(&self) -> Box<dyn Fn() -> std::io::Result<UnixStream> + Send + Sync> {
+        let (hub, tmux_socket, supervision, stop) = (
+            self.hub.clone(),
+            self.tmux_socket.clone(),
+            self.supervision.clone(),
+            self.stop.clone(),
+        );
+        Box::new(move || {
+            let (near, far) = UnixStream::pair()?;
+            let (hub, tmux_socket, supervision, stop) = (
+                hub.clone(),
+                tmux_socket.clone(),
+                supervision.clone(),
+                stop.clone(),
+            );
+            vendetta_instance::Builder::new()
+                .name("reporter-connection".into())
+                .spawn(move || {
+                    let Ok(writer) = far.try_clone() else { return };
+                    let peer = Peer {
+                        pid: std::process::id(),
+                        relayed: None,
+                        supervision,
+                        reporter: true,
+                    };
+                    let (writer, reader) = (Arc::new(Mutex::new(writer)), BufReader::new(far));
+                    let _ =
+                        serve_connection(writer, reader, &tmux_socket, &hub, peer, &stop, false);
+                })?;
+            Ok(near)
+        })
     }
 
     /// What another person's link needs of this worker: its events, its
@@ -755,6 +791,7 @@ fn serve_as(
         pid: peer_pid,
         relayed: None,
         supervision: supervision.clone(),
+        reporter: false,
     };
     serve_connection(writer, reader, tmux_socket, hub, peer, stop, coordinator)
 }
@@ -767,6 +804,8 @@ struct Peer {
     pid: u32,
     relayed: Option<vendetta_plugins::Supervised>,
     supervision: Supervision,
+    /// The sandbox's reporter, in this worker's process: only a test runs one here.
+    reporter: bool,
 }
 
 impl Peer {
@@ -868,6 +907,7 @@ fn serve_connection(
             pid: std::process::id(),
             relayed: Some((name.clone(), manifest)),
             supervision: supervision.clone(),
+            reporter: false,
         };
         let served = serve_connection(writer, reader, tmux_socket, hub, relayed, stop, false);
         supervision.forget_health(&name);
@@ -877,8 +917,9 @@ fn serve_connection(
     // worker's own registrations.
     // Inside a sandbox, the host's link acts for the owner, whose own rights
     // the host checked before forwarding.
-    let reporter =
-        peer.relayed.is_none() && vendetta_people::people::sandboxes::report::is_reporter(peer.pid);
+    let reporter = peer.reporter
+        || (peer.relayed.is_none()
+            && vendetta_people::people::sandboxes::report::is_reporter(peer.pid));
     let (prompts, scans) = {
         let hub = hub.lock().unwrap();
         (hub.prompts.clone(), hub.scans.clone())

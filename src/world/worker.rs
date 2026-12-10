@@ -40,9 +40,10 @@ pub(crate) fn folders(name: &str) -> (tempfile::TempDir, Arc<Instance>) {
 
 pub(crate) struct Worker {
     pub(crate) instance: Arc<Instance>,
-    pub(crate) dir: tempfile::TempDir,
+    pub(crate) dir: PathBuf,
+    _temp: Option<tempfile::TempDir>,
     config: PathBuf,
-    running: Option<JoinHandle<Result<()>>>,
+    running: Mutex<Option<JoinHandle<Result<()>>>>,
     client: Mutex<Option<Arc<vendetta_protocol::Client>>>,
 }
 
@@ -50,19 +51,31 @@ impl Worker {
     /// Starts worker `name` with `toml` as its config, once its control
     /// socket answers. Its tmux server is none: its agents run outside tmux.
     pub(crate) fn start(name: &str, toml: &str) -> Self {
+        let (dir, instance) = folders(name);
+        let path = dir.path().to_path_buf();
+        Self::start_in(instance, &path, Some(dir), toml).unwrap()
+    }
+
+    /// Starts `instance`'s worker, its config `toml` in `dir`, and keeps `temp`
+    /// until it is dropped.
+    pub(crate) fn start_in(
+        instance: Arc<Instance>,
+        dir: &std::path::Path,
+        temp: Option<tempfile::TempDir>,
+        toml: &str,
+    ) -> Result<Self> {
         vendetta_layers_testing::serve();
         crate::control::methods::install_handles();
         vendetta_projects::above::install();
-        let (dir, instance) = folders(name);
-        let config = dir.path().join("config.toml");
+        let name = instance.name().to_owned();
+        let config = dir.join("config.toml");
         std::fs::write(
             &config,
             format!(
                 "{toml}\n[plugins.terminal-tmux]\nsocket = {:?}\n",
-                dir.path().join("no-tmux")
+                dir.join("no-tmux")
             ),
-        )
-        .unwrap();
+        )?;
         let running = {
             let config = config.clone();
             instance.run(|| {
@@ -72,28 +85,35 @@ impl Worker {
                         let paths = vendetta_base::worker_state::Paths::new()?;
                         crate::worker::notifications::run(&paths, Some(config), None)
                     })
-                    .unwrap()
-            })
+            })?
         };
-        let mut worker = Self {
+        let worker = Self {
             instance,
-            dir,
+            dir: dir.to_path_buf(),
+            _temp: temp,
             config,
-            running: Some(running),
+            running: Mutex::new(Some(running)),
             client: Mutex::default(),
         };
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
         while let Err(error) = worker.client() {
-            if worker.running.as_ref().unwrap().is_finished() {
-                panic!("worker {name} ended: {:?}", worker.stop_now());
+            if worker
+                .running
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .is_finished()
+            {
+                anyhow::bail!("worker {name} ended: {:?}", worker.stop_now());
             }
-            assert!(
+            anyhow::ensure!(
                 std::time::Instant::now() < deadline,
                 "worker {name}'s control socket: {error:#}"
             );
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        worker
+        Ok(worker)
     }
 
     /// Runs `f` on this thread as this worker's code runs.
@@ -182,12 +202,13 @@ impl Worker {
     }
 
     /// Stops it as `vendetta notify stop` does, and waits for its loop to end.
-    pub(crate) fn stop(mut self) -> Result<()> {
+    pub(crate) fn stop(self) -> Result<()> {
         self.stop_now()
     }
 
-    fn stop_now(&mut self) -> Result<()> {
-        let Some(running) = self.running.take() else {
+    /// [`Self::stop`], where others hold it too.
+    pub(crate) fn stop_now(&self) -> Result<()> {
+        let Some(running) = self.running.lock().unwrap().take() else {
             return Ok(());
         };
         *self.client.lock().unwrap() = None;
@@ -218,13 +239,13 @@ mod tests {
     #[test]
     fn a_worker_runs_its_loop_in_its_own_folders_and_answers_on_its_socket() {
         let worker = Worker::start("one", "");
-        assert!(worker.state().starts_with(worker.dir.path()));
+        assert!(worker.state().starts_with(&worker.dir));
         let listed = worker.call("list_agents", json!({})).unwrap();
         assert!(listed["agents"].is_array(), "{listed}");
         worker.configure("[teams]\n").unwrap();
         // Its status file, where its own `vendetta notify status` reads it.
         let status = worker.run(vendetta_protocol::notifications_directory);
-        assert!(status.starts_with(worker.dir.path()), "{status:?}");
+        assert!(status.starts_with(&worker.dir), "{status:?}");
         assert!(status.join("status.json").exists());
         worker.stop().unwrap();
         assert!(!status.join("status.json").exists());
