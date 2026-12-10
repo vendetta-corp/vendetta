@@ -207,7 +207,10 @@ listen = "{relay_socket}"
                 except AssertionError:
                     return None
                 return any(codex.REPLY in m.get('text', '') for m in read['messages']) and read
-            wait(replied, lambda: f'Codex\'s reply; seen: {codex.seen}', timeout=WAIT_S)
+            wait(replied, lambda: f'Codex\'s reply; seen: {[r["path"] for r in codex.seen]}; sent: {sent}\n'
+                                  f'its screen:\n' + run([*inside, 'tmux', '-L', 'vendetta', 'capture-pane', '-p',
+                                                          '-t', agent['sandbox']['pane']], check=False).stdout,
+                 timeout=WAIT_S)
             turns = [r for r in codex.seen if r['path'] == '/backend-api/codex/responses']
             assert turns and all(r['authorization'] == f'Bearer {codex.CODEX_TOKEN}' for r in turns), codex.seen
             assert not any(key in json.dumps(r) for r in codex.seen), codex.seen
