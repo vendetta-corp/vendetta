@@ -609,3 +609,254 @@ fn a_member_of_two_managers_reaches_each_and_the_owner_only_when_neither_takes_i
     assert_eq!(owner_heard("RELAY_NONE_TOOK").len(), 1);
     assert!(owner_heard("RELAY_ONE_TOOK").is_empty());
 }
+
+const REMINDED: &str = "Reminder: you have not acted on these members since their team update.";
+
+/// Each of `turns`' agents runs, then all end at once, each with its text.
+fn turns(team: &Team, turns: &[(&str, &str)]) {
+    for (name, _) in turns {
+        team.set(name, json!({"state": "running", "detail": "Working"}));
+    }
+    wait("the members run", || {
+        turns.iter().all(|(name, _)| team.state(name) == "running")
+    });
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    for (name, text) in turns {
+        team.worker.reply(team.agent(name), text);
+    }
+    for (name, _) in turns {
+        team.set(name, json!({"state": "idle", "detail": "Done"}));
+    }
+}
+
+#[test]
+fn a_manager_is_reminded_once_of_a_turn_it_did_not_act_on_and_told_who_still_waits() {
+    let team = Team::start("", &["manager", "finisher", "approver"]);
+    team.assign("manager", &["finisher", "approver"]);
+    team.worker
+        .configure("[teams]\nremind_after = \"3s\"\n")
+        .unwrap();
+    let key = &team.key;
+    let reply = |name: &str, text: &str| format!("[reply]({})", link(&key[name], Some(text)));
+
+    let start = team.typed("manager").len();
+    turns(&team, &[("finisher", "RELAY_REMIND_ME")]);
+    let update = team.typed_after("manager", start, "the reminder", |text| {
+        text.contains(REMINDED)
+    });
+    assert!(
+        update
+            .split(REMINDED)
+            .nth(1)
+            .unwrap()
+            .contains(&reply("finisher", "RELAY_REMIND_ME")),
+        "{update}"
+    );
+
+    // The approver's turn, in the same notice, is the one not acted on.
+    let before = team.typed("manager").len();
+    turns(
+        &team,
+        &[
+            ("finisher", "RELAY_ACTED_ON"),
+            ("approver", "RELAY_NOT_ACTED_ON"),
+        ],
+    );
+    team.typed_after("manager", before, "the notice to act on", |text| {
+        text.contains("RELAY_ACTED_ON") && text.contains("RELAY_NOT_ACTED_ON")
+    });
+    let sent = team
+        .worker
+        .as_agent(
+            team.agent("manager"),
+            "send_message",
+            json!({"id": key["finisher"], "text": "RELAY_NEXT_TASK from the manager"}),
+        )
+        .unwrap();
+    assert_eq!(sent["submitted"], true, "{sent}");
+    let update = team.typed_after("manager", before, "the second reminder", |text| {
+        text.split_once(REMINDED)
+            .is_some_and(|(_, later)| later.contains(ENDS))
+    });
+    let (told, later) = update.split_once(REMINDED).unwrap();
+    // One notice for both turns, and the reminder's own header.
+    assert_eq!(told.matches(NOTICE).count(), 2, "{told}");
+    assert!(
+        later.contains(&reply("approver", "RELAY_NOT_ACTED_ON")),
+        "{later}"
+    );
+    assert!(
+        !later.contains("RELAY_ACTED_ON") && !later.contains(&link(&key["finisher"], None)),
+        "{later}"
+    );
+    assert_eq!(
+        team.typed("manager")[start..]
+            .matches(&reply("finisher", "RELAY_REMIND_ME"))
+            .count(),
+        2,
+        "reminded more than once"
+    );
+
+    // Its reminder spent, the member not acted on is listed as still waiting.
+    let before = team.typed("manager").len();
+    turns(&team, &[("finisher", "RELAY_LATER_NEWS")]);
+    let update = team.typed_after("manager", before, "the later notice", |text| {
+        text.contains("RELAY_LATER_NEWS") && text.contains(ENDS)
+    });
+    let waiting = "Still waiting on you, idle since you were told:";
+    let listed = update
+        .split_once(waiting)
+        .map(|(_, listed)| listed)
+        .unwrap_or_else(|| panic!("{update}"));
+    assert!(
+        listed.contains(&reply("approver", "RELAY_NOT_ACTED_ON")),
+        "{listed}"
+    );
+    assert!(
+        !listed.contains(&link(&key["finisher"], None)) && !listed.contains("RELAY_NOT_ACTED_ON"),
+        "{listed}"
+    );
+}
+
+#[test]
+fn a_turn_ending_with_background_work_is_told_after_the_hold_once_unless_the_next_replaces_it() {
+    let team = Team::start("", &["manager", "finisher", "approver"]);
+    team.assign("manager", &["finisher", "approver"]);
+    team.worker
+        .configure("[teams]\nhold_background = \"4s\"\n")
+        .unwrap();
+    let key = &team.key;
+    let hold = std::time::Duration::from_secs(4);
+
+    // Told only after the hold, with what still runs; it reads running meanwhile.
+    team.set(
+        "finisher",
+        json!({"state": "running", "detail": "Working", "background": []}),
+    );
+    wait("the finisher runs", || team.state("finisher") == "running");
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    team.worker
+        .reply(team.agent("finisher"), "RELAY_WITH_BACKGROUND");
+    let before = team.typed("manager").len();
+    let ended = std::time::Instant::now();
+    team.set(
+        "finisher",
+        json!({"state": "idle", "detail": "Done",
+               "background": [{"id": "b1", "kind": "shell"}, {"id": "a1", "kind": "subagent"}]}),
+    );
+    let told = team.typed_after("manager", before, "the held turn", |text| {
+        text.contains("RELAY_WITH_BACKGROUND")
+    });
+    assert!(ended.elapsed() >= hold - std::time::Duration::from_millis(500));
+    assert!(
+        told.contains(&format!(
+            "finished its turn; 2 background jobs still running: [reply]({})",
+            link(&key["finisher"], Some("RELAY_WITH_BACKGROUND"))
+        )),
+        "{told}"
+    );
+    let listed = team.listed("finisher");
+    assert_eq!(listed["state"], "running", "{listed}");
+    assert_eq!(listed["background"]["jobs"], 2, "{listed}");
+    // Its work ends; a later turn's update comes after any that would tell it again.
+    let told_at = team.typed("manager").len();
+    team.set(
+        "finisher",
+        json!({"state": "idle", "detail": "Done", "background": []}),
+    );
+    wait("the background work ends", || {
+        team.state("finisher") == "idle"
+    });
+    team.turn("approver", "RELAY_AFTER_BACKGROUND");
+    let later = team.typed_after("manager", told_at, "the later notice", |text| {
+        text.split_once("RELAY_AFTER_BACKGROUND")
+            .is_some_and(|(_, after)| after.contains(ENDS))
+    });
+    assert!(
+        !later.contains("RELAY_WITH_BACKGROUND"),
+        "told again:\n{later}"
+    );
+
+    // A held turn the next replaces is never told; the next says so.
+    team.set(
+        "finisher",
+        json!({"state": "running", "detail": "Working", "background": []}),
+    );
+    wait("the finisher runs", || team.state("finisher") == "running");
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    team.worker
+        .reply(team.agent("finisher"), "RELAY_HELD_THEN_REPLACED");
+    let before = team.typed("manager").len();
+    team.set(
+        "finisher",
+        json!({"state": "idle", "detail": "Done", "background": [{"id": "b2", "kind": "shell"}]}),
+    );
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    team.worker.reply(team.agent("finisher"), "RELAY_REPLACES");
+    team.set(
+        "finisher",
+        json!({"state": "idle", "detail": "Done", "background": []}),
+    );
+    let replaced = team.typed_after("manager", before, "the replacing turn", |text| {
+        text.contains("RELAY_REPLACES")
+    });
+    assert!(
+        replaced.contains("(after 1 earlier turn ended with work running, untold)"),
+        "{replaced}"
+    );
+    // Past the hold's time, a later event: the replaced turn never came.
+    std::thread::sleep(hold);
+    team.turn("approver", "RELAY_AFTER_REPLACED");
+    let after = team.typed_after("manager", before, "the later notice", |text| {
+        text.contains("RELAY_AFTER_REPLACED")
+    });
+    assert!(!after.contains("RELAY_HELD_THEN_REPLACED"), "{after}");
+}
+
+#[test]
+fn idle_members_are_listed_to_their_manager_once_but_one_it_acknowledged() {
+    let team = Team::start("", &["manager", "finisher", "approver"]);
+    team.assign("manager", &["finisher", "approver"]);
+    let key = &team.key;
+    let ack = |agents: Value| {
+        team.worker
+            .as_agent(
+                team.agent("manager"),
+                "acknowledge_members",
+                json!({"agents": agents}),
+            )
+            .unwrap()
+    };
+    let acked = ack(json!([key["approver"]]));
+    assert_eq!(acked["agents"], json!([key["approver"]]), "{acked}");
+    assert!(acked["rejected"] != true, "{acked}");
+    assert_eq!(ack(json!([key["manager"]]))["rejected"], true);
+    let unknown = ack(json!(["vendetta:conversation:v1/7:fixture/7:unknown"]));
+    assert_eq!(unknown["rejected"], true, "{unknown}");
+    assert!(
+        unknown["reason"].as_str().unwrap().contains("not a member"),
+        "{unknown}"
+    );
+
+    let before = team.typed("manager").len();
+    team.worker
+        .configure("[teams]\nidle_after = \"2s\"\n")
+        .unwrap();
+    let idle = "These members have been idle with nothing to do.";
+    let told = team.typed_after("manager", before, "the idle members", |text| {
+        text.split_once(idle)
+            .is_some_and(|(_, listed)| listed.contains(ENDS))
+    });
+    let listed = told.split_once(idle).unwrap().1;
+    assert!(
+        listed.contains(&key["finisher"]) && listed.contains(&link(&key["finisher"], None)),
+        "{listed}"
+    );
+    assert!(!listed.contains(&key["approver"]), "{listed}");
+    wait("the listing marks the idle member", || {
+        team.listed("finisher")["idle_member_ms"].is_i64()
+    });
+    // Past further polls: told once per idle stretch.
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    assert_eq!(team.typed("manager")[before..].matches(idle).count(), 1);
+}

@@ -494,7 +494,8 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/team_relay.py"
-tier = "deploy"
+tier = "nightly"
+note = "What world::team_relay cannot: the links `vendetta agent team`, `list`, `history`, and `transcript` print, and `vendetta open` switching an owned tmux client to the linked agent; with the rest of the relay through the worker binary on an owned tmux server."
 paths = ["crates/agents/src/agents/mutes.rs", "crates/agents/src/agents/relay.rs", "crates/agents/src/agents/teams.rs", "crates/agents/src/agents/idle_members.rs", "tests/team_relay.py", "crates/base/src/settings/teams.rs", "crates/agents/src/agents/above.rs", "crates/projects/src/above.rs"]
 before = ["itest"]
 
