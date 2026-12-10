@@ -98,7 +98,7 @@ served there as that worker's plugin `coordinator-NAME`, which sees the fleet th
   link and whenever they change, and the coordinator adopts every linked worker's (all
   of an owner's workers' devices are the owner's), so existing pairings carry over and
   are pushed to. Its app waits up to 10 s at its first start for the Master's worker's
-  (`master.rs`), and takes that worker's web push key while no browser is subscribed to
+  (`master.rs`; a coordinator with no app starts its plugins at once), and takes that worker's web push key while no browser is subscribed to
   its own.
 - Web push keys: a subscription is bound to the key it was made with, which it names
   (`key`; the app fills its own into older ones at start, the coordinator the reporting

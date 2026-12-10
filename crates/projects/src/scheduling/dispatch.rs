@@ -18,6 +18,12 @@ use vendetta_protocol::rpc::conversation::{Origin, OriginKind, SendMessage};
 use vendetta_scheduler::{DispatchUncertain, Placement, Schedule, uncertain, validate_prompt};
 
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How long a launched agent has to appear and take input;
+/// `VENDETTA_TEST_SCHEDULE_STARTUP_MS` in a test.
+fn startup_timeout() -> Duration {
+    vendetta_protocol::timer("SCHEDULE_STARTUP", STARTUP_TIMEOUT)
+}
 /// How long a guard's answer may take: its method's own deadline is shorter.
 const GUARD_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long a run waits for its project's checkout to be cloned, below the
@@ -821,7 +827,7 @@ fn reuse_in_sandbox(
                 error
             }
         })?;
-    let deadline = Instant::now() + STARTUP_TIMEOUT;
+    let deadline = Instant::now() + startup_timeout();
     let agent = loop {
         let listed =
             sandbox_agents(client, sandbox).map_err(|error| uncertain(error, receipt.clone()))?;
@@ -875,7 +881,7 @@ fn new_in_sandbox(
             }
         })?;
     receipt["launch"] = created;
-    let deadline = Instant::now() + STARTUP_TIMEOUT;
+    let deadline = Instant::now() + startup_timeout();
     let agent = loop {
         let fresh =
             sandbox_agents(client, sandbox).map_err(|error| uncertain(error, receipt.clone()))?;
@@ -1077,7 +1083,7 @@ fn await_startup(
         .rsplit_once('.')
         .context("Missing launched pane identity")?
         .1;
-    let deadline = Instant::now() + STARTUP_TIMEOUT;
+    let deadline = Instant::now() + startup_timeout();
     let mut last_reason = String::from("no exact durable conversation discovered");
     loop {
         let mut value = control.schedule_agents_launching(Some((&location.server, pane)))?;

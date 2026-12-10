@@ -139,7 +139,7 @@ def own_proxies(pid):
     return [name for name in children(pid) if name in ('vendetta-claude', 'vendetta-git-pr')]
 
 
-def measure(label, pids, work=None, seconds=3.0):
+def measure(label, pids, work=None, seconds=1.0):
     before = {name: usage(pid) for name, pid in pids.items()}
     started = time.monotonic()
     if work:

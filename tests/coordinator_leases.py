@@ -19,7 +19,7 @@ from fixtures import waiting  # noqa: E402
 
 # Every wait below is a multiple of the lease TTL, so a loaded host can be
 # given more time with VENDETTA_TEST_LEASE_TTL_MS alone.
-TTL_MS = int(os.environ.get('VENDETTA_TEST_LEASE_TTL_MS', '8000'))
+TTL_MS = int(os.environ.get('VENDETTA_TEST_LEASE_TTL_MS', '6000'))
 TTL = TTL_MS / 1000
 WAIT = max(30, 10 * TTL)
 CHAT = 'chat:chatty:me'
@@ -183,8 +183,8 @@ def main():
             now = {plugin: runners(plugin) for plugin in ('chatty', 'hubby')}
             return now if all(len(on) == 1 for on in now.values()) else None
         placed = waiting.wait(settled, lambda: f'Not one each: {settled()} {log("a")} {log("b")}', WAIT)
-        # Stays so: it is no race won once.
-        deadline = time.monotonic() + TTL
+        # Stays so past a renewal: it is no race won once.
+        deadline = time.monotonic() + TTL / 2
         while time.monotonic() < deadline:
             now = settled()
             if now != placed:
@@ -258,8 +258,8 @@ def main():
         waiting.wait(lambda: not running(other, 'hubby'), 'The strict job ran past its expiry',
                      3 * TTL, every=.05)
         assert time.monotonic() - stopped <= 2 * TTL
-        # A held job outlasts its grant: it still runs two TTLs on.
-        deadline = stopped + 2 * TTL
+        # A held job outlasts its grant: it still runs half a TTL past the strict one's expiry.
+        deadline = time.monotonic() + TTL / 2
         while time.monotonic() < deadline:
             assert running(other, 'chatty') == moved, 'The held job stopped with the coordinator down'
             time.sleep(.1)

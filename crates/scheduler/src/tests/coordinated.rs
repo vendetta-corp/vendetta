@@ -148,7 +148,44 @@ fn only_the_target_fires_and_the_coordinator_hears_each_claim() {
     assert_eq!(claims[0].last_claimed_minute, Some(103));
     assert_eq!(claims[0].target, on("a", 3));
     assert!(claims[1].last_outcome.as_ref().unwrap().finished);
-    assert_eq!(paths.state().unwrap().version, 20);
+    // Heard at 20, past what the cache took with others' changes between:
+    // the coordinator's word at 20 brings those.
+    let state = paths.state().unwrap();
+    assert_eq!((state.version, state.heard.get("test")), (0, Some(&20)));
+}
+
+#[test]
+fn a_claim_heard_past_others_changes_takes_them_and_an_older_word_keeps_it() {
+    let (_root, paths) = setup();
+    let agents = Coordinated::new();
+    targeted(&paths, on("a", 1));
+    let mut theirs = paths.state().unwrap().records[0].clone();
+    theirs.schedule.id = "theirs".into();
+    theirs.target = on("b", 1);
+    let mut state = paths.state().unwrap();
+    state.records.push(theirs.clone());
+    state.version = 18;
+    paths.save("state.json", &state).unwrap();
+    // This worker's claim is heard at 20: b's outcome came at 19.
+    assert_eq!(run(&agents, &paths, 103)[0]["status"], "succeeded");
+    let ours = paths.state().unwrap().records[0].clone();
+    assert_eq!(ours.last_claimed_minute, Some(103));
+    // A word from before the claim keeps it.
+    let mut before = ours.clone();
+    before.last_claimed_minute = None;
+    before.last_outcome = None;
+    assert!(cache_at(&agents, &paths, 19, vec![before, theirs.clone()]).is_ok());
+    let state = paths.state().unwrap();
+    assert_eq!(state.records[0].last_claimed_minute, Some(103));
+    assert_eq!(state.version, 19);
+    // The word at 20 has both: b's outcome is taken, not skipped.
+    let mut done = theirs;
+    done.last_claimed_minute = Some(7);
+    assert!(cache_at(&agents, &paths, 20, vec![ours, done]).unwrap());
+    let state = paths.state().unwrap();
+    assert_eq!(state.records[1].last_claimed_minute, Some(7));
+    assert_eq!(state.version, 20);
+    assert!(state.heard.is_empty());
 }
 
 #[test]
@@ -213,7 +250,8 @@ fn changes_go_to_the_coordinator_first_and_none_while_it_is_down() {
         assert!(committed[0].before.as_ref().unwrap().schedule.enabled);
         assert!(!committed[0].after.as_ref().unwrap().schedule.enabled);
     }
-    assert_eq!(paths.state().unwrap().version, 10);
+    // Heard at 10, past the cache's 0: the coordinator's word brings it.
+    assert_eq!(paths.state().unwrap().version, 0);
     agents.reachable.set(false);
     let refused = request_at(
         &agents,
