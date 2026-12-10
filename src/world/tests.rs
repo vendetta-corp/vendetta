@@ -30,3 +30,36 @@ fn a_fixture_agent_is_listed_takes_prompts_and_its_caller_is_no_owner() {
         "{refused:#}"
     );
 }
+
+#[test]
+fn the_worker_launches_fixture_agents_in_its_tmux_server() {
+    let world = World::with_tmux();
+    let project = world.project("beta");
+    let created = world
+        .call(
+            "create_agent",
+            json!({"provider": "fixture", "cwd": project, "project": "beta"}),
+        )
+        .unwrap();
+    eprintln!("{created:#}");
+    let pid = wait_for_pid(&world, &created);
+    let agent = world.agent_at(pid);
+    let listed = world.listed(&agent).unwrap();
+    assert_eq!(listed["session_id"], format!("fixture-{pid}"));
+    eprintln!("{listed:#}");
+}
+
+/// The pid of the agent a `create_agent` receipt names.
+pub(super) fn wait_for_pid(world: &World, created: &Value) -> u32 {
+    let mut pid = None;
+    wait("the created agent runs", || {
+        pid = world.call("list_agents", json!({})).unwrap()["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|agent| agent["pane"] == created["pane"] && agent["session_id"] != "")
+            .and_then(|agent| agent["pid"].as_u64());
+        pid.is_some()
+    });
+    pid.unwrap() as u32
+}
