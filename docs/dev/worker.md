@@ -80,9 +80,9 @@ one from `owned_worker` (a pty it holds), so its own calls are the owner's; one 
 owner from a chooser or shell in a window attaches a client to its session first
 (`owned_worker.attach`).
 
-Plugin or control-socket changes also run `python3 tests/plugin_supervision.py`, which
-supervises the real `vendetta-app` and `vendetta-telegram` binaries and the example in
-`docs/plugins.md` on owned state without credentials.
+Supervision's rules (trust, backoff, reload, roles) are `vendetta-plugins`' and
+`control::server::tests`' unit tests; `tests/plugin_supervision.py` (nightly) supervises the real
+`vendetta-app` and `vendetta-telegram` binaries and the example in `docs/plugins.md` on owned state.
 
 Performance changes to the worker or messaging compare `python3 tests/server_bench.py` before and
 after, under `tests/slot --integration`: control methods, transcription through the speech service,

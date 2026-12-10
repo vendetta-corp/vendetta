@@ -1336,6 +1336,7 @@ before = ["debug"]
 
 [[test]]
 run = "python3 tests/plugin_supervision.py"
+tier = "nightly"
 paths = ["crates/agents/src/agents/discovery.rs", "crates/agents/src/agents/discovery/**", "crates/harness/src/served/watch.rs", "crates/plugins/src/lib.rs", "crates/plugins/src/supervision.rs", "src/plugins.rs", "src/control/server.rs", "crates/protocol/**", "docs/plugin-authoring.md", "crates/chat-router/src/plugin.rs", "crates/chat-router/src/service.rs", "tests/plugin_supervision.py", "crates/agents/src/agents/harness_plugins.rs", "crates/agents/src/agents/declared.rs", "crates/harness/**", "crates/base/src/peer.rs"]
 before = ["itest", "harness-echo"]
 
@@ -1905,36 +1906,29 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
 ]
 "crates/harness/src/{detect.rs,hooks.rs}" = [
   "python3 tests/tmux_providers.py",
-  "python3 tests/plugin_supervision.py",
 ]
 "crates/harness/src/{rpc.rs,run.rs}" = [
   "python3 tests/tmux_providers.py",
-  "python3 tests/plugin_supervision.py",
 ]
 "crates/harness/src/{commands.rs,conformance.rs,declaration.rs,harness.rs,lib.rs,serving.rs,session.rs,testing.rs,tools.rs,transcript.rs,transcript_status.rs,usage.rs,wire.rs}" = [
   "python3 tests/plain_terminal_control.py",
   "python3 tests/tmux_providers.py",
-  "python3 tests/plugin_supervision.py",
 ]
 "crates/harness/src/install.rs" = [
   "python3 tests/tmux_providers.py",
   "python3 tests/claude_master_start.py",
-  "python3 tests/plugin_supervision.py",
 ]
 "crates/harness/src/plugin.rs" = [
   "python3 tests/tmux_providers.py",
-  "python3 tests/plugin_supervision.py",
   "python3 tests/workflow_delivery.py",
 ]
 "crates/harness/src/status.rs" = [
   "python3 tests/tmux_providers.py",
   "python3 tests/tmux_message_resume.py",
-  "python3 tests/plugin_supervision.py",
 ]
 "crates/harness/src/served/{calls.rs,fates.rs,mod.rs,sessions.rs,titles.rs,usage.rs,watch.rs}" = [
   "python3 tests/plain_terminal_control.py",
   "python3 tests/tmux_providers.py",
-  "python3 tests/plugin_supervision.py",
 ]
 "crates/harness/src/served/transcripts.rs" = [
   "python3 tests/tmux_providers.py",
@@ -2003,7 +1997,6 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
   "python3 tests/secrets_roles.py",
 ]
 "crates/plugins/src/supervision.rs" = [
-  "python3 tests/plugin_supervision.py",
   "python3 tests/plugin_commands.py",
   "python3 tests/secrets_agents.py",
   "python3 tests/secrets_roles.py",
