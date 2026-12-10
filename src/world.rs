@@ -15,6 +15,7 @@ use vendetta_agents::agents::owner::{Gate, Owner};
 
 mod auto_delete;
 mod control;
+pub(crate) mod coordinator;
 mod create_photos;
 mod ephemeral;
 mod held_restart;
