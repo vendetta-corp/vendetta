@@ -10,12 +10,12 @@ fn parse_subscription(value: &serde_json::Value) -> Result<Subscription> {
 }
 
 /// A browser's side: its key pair and secret, and decryption by the RFC.
-struct Browser {
-    private: agreement::EphemeralPrivateKey,
-    subscription: Subscription,
+pub(crate) struct Browser {
+    pub(crate) private: agreement::EphemeralPrivateKey,
+    pub(crate) subscription: Subscription,
 }
 
-fn browser(endpoint: &str) -> Browser {
+pub(crate) fn browser(endpoint: &str) -> Browser {
     let rng = SystemRandom::new();
     let private = agreement::EphemeralPrivateKey::generate(&agreement::ECDH_P256, &rng).unwrap();
     let public = private.compute_public_key().unwrap();
@@ -32,7 +32,7 @@ fn browser(endpoint: &str) -> Browser {
     }
 }
 
-fn decrypt(browser: Browser, body: &[u8]) -> Vec<u8> {
+pub(crate) fn decrypt(browser: Browser, body: &[u8]) -> Vec<u8> {
     let (salt, rest) = body.split_at(16);
     assert_eq!(&rest[..4], &RECORD_SIZE.to_be_bytes());
     let id_len = rest[4] as usize;
@@ -188,9 +188,9 @@ fn keeps_one_private_key() {
 
 /// A push service on loopback: answers each request with the next status
 /// and keeps what it got.
-type Request = (Vec<(String, String)>, Vec<u8>);
+pub(crate) type Request = (Vec<(String, String)>, Vec<u8>);
 
-fn stand_in(statuses: Vec<u16>) -> (String, Receiver<Request>) {
+pub(crate) fn stand_in(statuses: Vec<u16>) -> (String, Receiver<Request>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let endpoint = format!("http://{}/push/abc", listener.local_addr().unwrap());
     let (sender, receiver) = sync_channel(16);

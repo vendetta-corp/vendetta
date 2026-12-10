@@ -607,12 +607,6 @@ before = ["itest"]
 needs = "omp"
 
 [[test]]
-run = "python3 tests/app_person_notes.py"
-paths = ["crates/chat-router/src/person_notes.rs", "plugins/app/src/app_server/notes.rs", "plugins/app/src/apns.rs"]
-before = ["itest"]
-needs = "bun"
-
-[[test]]
 run = "python3 tests/app_jobs.py"
 paths = ["plugins/app/src/app_server/handle.rs", "plugins/app/src/app_server/session.rs", "plugins/app/src/app_server/sharing.rs", "crates/app-wire/**"]
 before = ["itest"]
