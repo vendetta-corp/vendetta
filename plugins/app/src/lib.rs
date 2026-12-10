@@ -197,6 +197,7 @@ pub fn start(
         rewrite: settings.narration.rewrite.clone(),
         has_master: master.on(),
         idle: app_server::IDLE,
+        watch_worker: true,
     });
     // References that open nowhere else link to the web client there.
     let public_url = Some(settings.public_url.clone());

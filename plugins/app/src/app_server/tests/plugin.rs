@@ -127,8 +127,6 @@ pub(super) struct Plugin {
     /// Dropped first: the router stops before the endpoint.
     _runtime: crate::Runtime,
     pub(super) fixture: Fixture,
-    /// The worker's control socket.
-    pub(super) control: PathBuf,
 }
 
 /// The plugin's state folder; the worker's socket goes in it as `control.sock`.
@@ -174,6 +172,7 @@ impl Plugin {
             rewrite: None,
             has_master: false,
             idle: IDLE,
+            watch_worker: true,
         };
         let address = start(&settings, &options, hub.clone(), stop.clone()).unwrap();
         let transport_hub = hub.clone();
@@ -210,7 +209,6 @@ impl Plugin {
                 address,
                 stop,
             },
-            control,
         }
     }
 }

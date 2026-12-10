@@ -14,7 +14,7 @@ fn harness(id: &str, name: &str, capabilities: &[&str], launchable: bool) -> Val
 
 /// The harnesses as the worker lists them, in its order.
 pub(super) fn harnesses() -> Value {
-    json!([
+    let mut listed = json!([
         harness(
             "codex",
             "Codex",
@@ -64,7 +64,10 @@ pub(super) fn harnesses() -> Value {
             true
         ),
         harness("agy", "Antigravity", &[], false),
-    ])
+    ]);
+    // Codex's logo, light and dark.
+    listed[0]["icon"]["logo"] = json!({"hash": "a".repeat(64), "dark": "b".repeat(64)});
+    listed
 }
 
 pub(super) fn process_key() -> String {
@@ -198,6 +201,13 @@ impl Sandbox {
                 Reply::Err("service_unknown: no service speech".into())
             }
             "harnesses" => ok(json!({ "harnesses": harnesses() })),
+            "harness_logo" => ok(
+                json!({"data": STANDARD.encode(if params["format"] == "png" {
+                    png(4)
+                } else {
+                    b"<svg xmlns='http://www.w3.org/2000/svg'/>".to_vec()
+                })}),
+            ),
             "launch_options" => ok(
                 json!({"default_provider": "omp", "ephemeral_after_ms": 1_800_000,
                        "master_start": false, "providers": [{"provider": "omp"}]}),

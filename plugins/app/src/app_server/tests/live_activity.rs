@@ -66,10 +66,13 @@ fn overview(sandbox: &Sandbox, live: &Live) -> Value {
            "ready": lane(&["idle", "unknown"], true), "ended": []})
 }
 
+/// A request as APNs got it: its path, headers, and body.
+type Pushed = (String, HashMap<String, String>, Value);
+
 /// APNs on loopback: keeps each request and answers 200, or a token's status.
 struct Apns {
     origin: String,
-    requests: Arc<Mutex<Vec<(String, HashMap<String, String>, Value)>>>,
+    requests: Arc<Mutex<Vec<Pushed>>>,
     statuses: Arc<Mutex<HashMap<String, u16>>>,
 }
 
@@ -135,7 +138,7 @@ impl Apns {
         }
     }
 
-    fn live(&self) -> Vec<(String, HashMap<String, String>, Value)> {
+    fn live(&self) -> Vec<Pushed> {
         self.requests
             .lock()
             .unwrap()
@@ -148,7 +151,7 @@ impl Apns {
     }
 
     /// The Live Activity push after the first `seen`.
-    fn next(&self, seen: usize, what: &str) -> (String, HashMap<String, String>, Value) {
+    fn next(&self, seen: usize, what: &str) -> Pushed {
         wait_for(&format!("no Live Activity push: {what}"), || {
             self.live().get(seen).cloned()
         })
