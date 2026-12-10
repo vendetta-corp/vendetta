@@ -197,12 +197,15 @@ listen = "{relay_socket}"
                   'no token')
 
             ready(agent, 'Ask Codex')
-            cursor = owner.call('read_agent_messages', {'id': agent['id']})['cursor']
             sent = owner.call('send_message', {'id': agent['id'], 'text': 'Reply with the fixture text.'})
             assert 'error' not in sent, sent
 
+            # Its whole transcript: the session begins with this turn.
             def replied():
-                read = owner.call('read_agent_messages', {'id': agent['id'], 'cursor': cursor})
+                try:
+                    read = owner.call('read_agent_messages', {'id': agent['id']})
+                except AssertionError:
+                    return None
                 return any(codex.REPLY in m.get('text', '') for m in read['messages']) and read
             wait(replied, lambda: f'Codex\'s reply; seen: {codex.seen}', timeout=WAIT_S)
             turns = [r for r in codex.seen if r['path'] == '/backend-api/codex/responses']
