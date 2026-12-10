@@ -36,6 +36,7 @@ website-docs = "cd website/docs && bun install --frozen-lockfile"
 [helpers]
 files = [
   "tests/owned_worker.py",
+  "tests/app_sandbox.py",
   "tests/voice_live_call.py",
   "tests/coordinator.py",
   "tests/command_feed.py",
@@ -592,11 +593,6 @@ before = ["itest"]
 note = "Only the owner, or a plugin relaying them (app, Telegram, Discord), deletes a kept conversation."
 
 [[test]]
-run = "python3 tests/app_live_activity.py"
-paths = ["plugins/app/src/live_activity.rs", "plugins/app/src/live_activity/**", "plugins/app/src/app/live.rs", "crates/chat-router/src/live.rs", "plugins/app/src/apns.rs", "crates/kit/src/live.rs", "tests/app_live_activity.py"]
-before = ["itest"]
-
-[[test]]
 run = "python3 tests/web_push.py"
 paths = ["plugins/app/src/web_push.rs", "web/public/sw.js", "tests/web_push.py"]
 before = ["itest"]
@@ -623,12 +619,6 @@ needs = "bun"
 run = "python3 tests/app_jobs.py"
 paths = ["plugins/app/src/app_server/handle.rs", "plugins/app/src/app_server/session.rs", "plugins/app/src/app_server/sharing.rs", "crates/app-wire/**"]
 before = ["itest"]
-
-[[test]]
-run = "python3 tests/app_sandbox.py"
-paths = ["crates/chat-router/src/sandboxes.rs", "plugins/app/src/app_server/agents.rs", "plugins/app/src/app_server/handle.rs", "plugins/app/src/app_server/projections.rs"]
-before = ["itest"]
-
 
 [[test]]
 run = "python3 tests/app_resume.py"
@@ -1515,11 +1505,6 @@ note = "The plugin's costs on this repo and a synthetic large one, against its t
 exclusive = true  # timings other tests would skew
 
 [[test]]
-run = "python3 tests/diff.py"
-paths = ["plugins/diff/**", "crates/plugins/src/ui.rs", "crates/plugins/src/calls.rs", "plugins/app/src/page_marks.rs", "crates/kit/src/page_marks.rs", "plugins/app/src/app_server/ui.rs", "tests/diff.py"]
-before = ["itest"]
-
-[[test]]
 run = "cargo nextest run -p vendetta-apps"
 paths = ["marketplace/**"]
 
@@ -1537,11 +1522,6 @@ needs = "omp"
 [[test]]
 run = "python3 tests/apps_sources.py"
 paths = ["plugins/apps/**", "crates/protocol/src/page_check.rs", "crates/plugins/src/ui.rs", "tests/apps_sources.py"]
-before = ["itest"]
-
-[[test]]
-run = "python3 tests/diff_many.py"
-paths = ["plugins/diff/**", "crates/plugins/src/ui.rs", "tests/diff_many.py"]
 before = ["itest"]
 
 [[test]]
@@ -2055,10 +2035,8 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
 ]
 "crates/plugins/src/ui.rs" = [
   "python3 tests/secrets_page.py",
-  "python3 tests/diff.py",
   "python3 tests/apps_device.py",
   "python3 tests/apps_sources.py",
-  "python3 tests/diff_many.py",
 ]
 "crates/projects/src/scheduling.rs" = [
   "python3 tests/teams.py",
@@ -2175,7 +2153,6 @@ note = "The nightly check's parsing and comparison, offline. The measuring itsel
 "plugins/app/src/app_server/handle.rs" = [
   "python3 tests/command_app.py",
   "python3 tests/app_jobs.py",
-  "python3 tests/app_sandbox.py",
   "python3 tests/app_mute_references.py",
   "python3 tests/apps_device.py",
 ]

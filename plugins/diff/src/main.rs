@@ -165,6 +165,35 @@ struct Plugin {
 const MARKS_FOR: Duration = Duration::from_secs(10 * 60);
 
 impl Plugin {
+    fn new(client: Client, root: PathBuf, store: Store) -> Self {
+        Plugin {
+            client,
+            root,
+            store,
+            mirrors: HashMap::new(),
+            stamps: HashMap::new(),
+            cache: cache::Cache::default(),
+            index: HashMap::new(),
+            expanded: HashSet::new(),
+            more: HashMap::new(),
+            snapshots: HashMap::new(),
+            reread: HashSet::new(),
+            watch: watch::Watch::new(),
+            held: VecDeque::new(),
+            context: PageContext::default(),
+            live: HashMap::new(),
+            archived: HashMap::new(),
+            texts: comments::Texts::default(),
+            badge: None,
+            said: HashMap::new(),
+            prompted: HashMap::new(),
+            turn_began: HashMap::new(),
+            last_final: HashMap::new(),
+            started_ms: now_ms(),
+            annotated: HashMap::new(),
+        }
+    }
+
     fn store_path(&self) -> PathBuf {
         self.root.join("changes.json")
     }
@@ -1306,32 +1335,7 @@ fn run() -> Result<()> {
     ])?;
     let root = vendetta_protocol::state_directory().join("diff");
     let store = Store::load(&root.join("changes.json"))?;
-    let mut plugin = Plugin {
-        client,
-        root,
-        store,
-        mirrors: HashMap::new(),
-        stamps: HashMap::new(),
-        cache: cache::Cache::default(),
-        index: HashMap::new(),
-        expanded: HashSet::new(),
-        more: HashMap::new(),
-        snapshots: HashMap::new(),
-        reread: HashSet::new(),
-        watch: watch::Watch::new(),
-        held: VecDeque::new(),
-        context: PageContext::default(),
-        live: HashMap::new(),
-        archived: HashMap::new(),
-        texts: comments::Texts::default(),
-        badge: None,
-        said: HashMap::new(),
-        prompted: HashMap::new(),
-        turn_began: HashMap::new(),
-        last_final: HashMap::new(),
-        started_ms: now_ms(),
-        annotated: HashMap::new(),
-    };
+    let mut plugin = Plugin::new(client, root, store);
     plugin.read_context()?;
     let owners: Vec<String> = plugin
         .store
@@ -1447,6 +1451,9 @@ fn run() -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;
 
 #[cfg(test)]
 mod turn_tests {
