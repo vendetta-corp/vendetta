@@ -149,7 +149,9 @@ listen = "{relay_socket}"
             def ready(agent):
                 def screen():
                     return run([*inside, 'tmux', '-L', 'vendetta', 'capture-pane', '-p', '-t',
-                                agent['sandbox']['pane']], check=False).stdout
+                                agent['sandbox']['pane']], check=False).stdout + run(
+                        [*inside, 'sh', '-c', 'echo "clone: $VENDETTA_PROJECT_DIR"; '
+                                              'cat "$CODEX_HOME/config.toml"'], check=False).stdout
                 wait(lambda: any(a['id'] == agent['id'] and a['state'] in ('idle', 'input')
                                  for a in sandbox_agents(owner)),
                      lambda: f'the {agent["provider"]} agent to idle: {sandbox_agents(owner)}\n'
