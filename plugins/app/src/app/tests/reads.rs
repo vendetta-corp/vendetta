@@ -190,30 +190,42 @@ fn the_badge_counts_unread_as_the_apps_do_and_reads_and_answers_clear_notices() 
         }]
     );
     assert_eq!(clear.badge, 0);
-    // A muted chat neither notifies nor counts.
+    // A muted chat neither notifies nor counts: its messages are quiet, so
+    // the apps, which count them themselves, do not either (#365).
     hub.lock().muted.insert(topic.clone().unwrap());
-    app.send_tracked(
-        &destination,
-        &rendered(json!({"text":"Quiet.","format":"markdown"})),
-    )
-    .unwrap();
+    let quiet = app
+        .send_tracked(
+            &destination,
+            &rendered(json!({"text":"Quiet.","format":"markdown"})),
+        )
+        .unwrap();
     assert!(receiver.try_recv().is_err());
     assert_eq!(hub.lock().unread(), 0);
+    let stored = |id: &str| hub.lock().message(&topic, id).unwrap().clone();
+    assert!(stored(&quiet).quiet, "a muted chat's message counts unread");
     // But for an approval, which only the owner answers.
     app.set_alerting(true);
-    app.send_tracked(
-        &destination,
-        &rendered(json!({"text":"Approval needed.","format":"plain"})),
-    )
-    .unwrap();
+    let approval = app
+        .send_tracked(
+            &destination,
+            &rendered(json!({"text":"Approval needed.","format":"plain"})),
+        )
+        .unwrap();
     app.set_alerting(false);
     assert!(receiver.try_recv().is_ok(), "the approval did not push");
+    assert!(
+        !stored(&approval).quiet,
+        "the approval does not count unread"
+    );
     app.send_tracked(
         &destination,
         &rendered(json!({"text":"Quiet again.","format":"markdown"})),
     )
     .unwrap();
     assert!(receiver.try_recv().is_err());
+    // Unmuted, what came while muted stays read: only the approval counts.
+    hub.lock().muted.clear();
+    assert_eq!(hub.lock().unread(), 1);
 }
 
 /// Each endpoint of a fleet numbers its chats itself, so a notice also names its chat's

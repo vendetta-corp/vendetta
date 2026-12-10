@@ -1002,8 +1002,9 @@ public struct WireMessage: Codable, Equatable, Sendable {
 	public let interrupted: Bool?
 	/// Read back from the agent's transcript: never unread, and a live copy wins.
 	public let history: Bool?
-	/// A worker's note, such as an agent reloaded for new tools: a quiet line
-	/// that never pushes, counts as unread, or badges.
+	/// A worker's note, such as an agent reloaded for new tools, or anything
+	/// a muted agent's chat gets but an approval: a message that never
+	/// pushes, counts as unread, or badges.
 	public let quiet: Bool?
 	/// Web links in the text, in order and without repeats.
 	public let links: [String]?

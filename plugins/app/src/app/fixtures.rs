@@ -907,6 +907,49 @@ fn timers() -> Value {
     })
 }
 
+/// A muted member's chat (#365): what it gets arrives quiet, so it never counts
+/// unread; an approval it waits on is not quiet, and counts.
+fn muted() -> Value {
+    let mut chat = topic("t1", "▶ vendetta / Member", Some("g1"), 0);
+    chat.muted = true;
+    let quiet = |id: &str, text: &str| {
+        let mut message = message(id, Some("t1"), Sender::Agent, text);
+        message.quiet = true;
+        message
+    };
+    let frames = vec![
+        snapshot("a", 1, vec![chat], vec![]),
+        event(
+            2,
+            json!({"type": "message", "message": quiet("501", "Done with the parser.")}),
+        ),
+        event(
+            3,
+            json!({"type": "message", "message": message("502", Some("t1"), Sender::Agent, "Approval needed.")}),
+        ),
+        event(
+            4,
+            json!({"type": "message", "message": quiet("503", "Which branch?")}),
+        ),
+    ];
+    json!({
+        "description": "A muted agent's chat still shows what it gets, but only an approval it waits on counts as unread.",
+        "frames": frames,
+        "expect": {
+            "topics": [{"id": "t1", "title": "Member", "state": "running", "read": 0}],
+            "messages": {
+                "t1": [
+                    {"id": "501", "from": "agent", "text": "Done with the parser.", "history": false},
+                    {"id": "502", "from": "agent", "text": "Approval needed.", "history": false},
+                    {"id": "503", "from": "agent", "text": "Which branch?", "history": false},
+                ],
+            },
+            "queues": {},
+            "unread": {"t1": 1},
+        },
+    })
+}
+
 fn timers_running() -> Value {
     let mut fixture = timers();
     let frames = fixture["frames"].as_array_mut().unwrap();
@@ -1554,6 +1597,7 @@ fn client_fixtures_are_current() {
         ("backfill", backfill()),
         ("timers", timers()),
         ("timers-running", timers_running()),
+        ("muted", muted()),
         ("media", media_without_lone()),
         ("media-history", media_history()),
         ("media-voice", media_voice()),

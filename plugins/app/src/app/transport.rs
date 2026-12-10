@@ -166,7 +166,10 @@ impl App {
             .as_str()
             .filter(|anchor| valid_anchor(anchor))
             .map(str::to_owned);
-        body.quiet = self.note;
+        // A muted chat's messages never count unread or push, but for an
+        // approval, which only the owner answers.
+        body.quiet = self.note
+            || (!self.alerting && topic.as_deref().is_some_and(|id| state.chat_muted(id)));
         let mut delivered = Vec::new();
         for path in message.payload["pages"].as_array().into_iter().flatten() {
             let Some(page) = path

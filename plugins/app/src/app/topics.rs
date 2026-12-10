@@ -60,7 +60,7 @@ impl State {
             },
             pins: self.pins(topic),
             // A new agent joining a team is muted from its start.
-            muted: self.muted.contains(&topic.id) || self.joining(topic).is_some(),
+            muted: self.chat_muted(&topic.id),
             kept: self.kept.contains(&topic.id),
             ephemeral: self.ephemeral.contains(&topic.id),
             reload_pending: self.reloading.contains(&topic.id),
@@ -154,6 +154,17 @@ impl State {
 
     /// The conversation of the manager whose team a new agent's chat joins,
     /// while the router has not bound it.
+    /// Whether chat `id`'s agent is muted now: as the router last reported
+    /// it, or a new agent joining a team, muted from its start.
+    pub(crate) fn chat_muted(&self, id: &str) -> bool {
+        self.muted.contains(id)
+            || self
+                .persisted
+                .topics
+                .get(id)
+                .is_some_and(|topic| self.joining(topic).is_some())
+    }
+
     fn joining<'a>(&self, topic: &'a TopicMeta) -> Option<&'a str> {
         if self.conversation_keys.contains_key(&topic.id) {
             return None;

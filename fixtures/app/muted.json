@@ -1,0 +1,131 @@
+{
+  "description": "A muted agent's chat still shows what it gets, but only an approval it waits on counts as unread.",
+  "expect": {
+    "messages": {
+      "t1": [
+        {
+          "from": "agent",
+          "history": false,
+          "id": "501",
+          "text": "Done with the parser."
+        },
+        {
+          "from": "agent",
+          "history": false,
+          "id": "502",
+          "text": "Approval needed."
+        },
+        {
+          "from": "agent",
+          "history": false,
+          "id": "503",
+          "text": "Which branch?"
+        }
+      ]
+    },
+    "queues": {},
+    "topics": [
+      {
+        "id": "t1",
+        "read": 0,
+        "state": "running",
+        "title": "Member"
+      }
+    ],
+    "unread": {
+      "t1": 1
+    }
+  },
+  "frames": [
+    {
+      "device": "d1",
+      "epoch": "a",
+      "features": {
+        "admin": false,
+        "narration": false,
+        "narration_rewrite": false,
+        "personal_hub": false,
+        "transcription": false,
+        "voice_max_seconds": 0
+      },
+      "groups": [
+        {
+          "id": "g1",
+          "name": "vendetta"
+        }
+      ],
+      "harnesses": [],
+      "messages": [],
+      "queues": [],
+      "root_read": "0",
+      "seq": 1,
+      "topics": [
+        {
+          "created_ms": 1700000000000,
+          "ephemeral": false,
+          "group": "g1",
+          "id": "t1",
+          "kept": false,
+          "manager": false,
+          "master": false,
+          "muted": true,
+          "read": "0",
+          "reload_pending": false,
+          "state": "running",
+          "title": "Member"
+        }
+      ],
+      "type": "snapshot"
+    },
+    {
+      "message": {
+        "format": "markdown",
+        "from": "agent",
+        "id": "501",
+        "kind": "text",
+        "quiet": true,
+        "same": [
+          "1bce187e65beeb19"
+        ],
+        "text": "Done with the parser.",
+        "topic": "t1",
+        "ts": 1700000000501
+      },
+      "seq": 2,
+      "type": "message"
+    },
+    {
+      "message": {
+        "format": "markdown",
+        "from": "agent",
+        "id": "502",
+        "kind": "text",
+        "same": [
+          "56cd77d961568bc4"
+        ],
+        "text": "Approval needed.",
+        "topic": "t1",
+        "ts": 1700000000502
+      },
+      "seq": 3,
+      "type": "message"
+    },
+    {
+      "message": {
+        "format": "markdown",
+        "from": "agent",
+        "id": "503",
+        "kind": "text",
+        "quiet": true,
+        "same": [
+          "9d9e88f65c0aa65d"
+        ],
+        "text": "Which branch?",
+        "topic": "t1",
+        "ts": 1700000000503
+      },
+      "seq": 4,
+      "type": "message"
+    }
+  ]
+}

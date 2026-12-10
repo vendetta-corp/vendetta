@@ -170,9 +170,10 @@ Events (`type`):
   name without `.html`, kept as the agent rewrites the page; `title` its
   `<title>` or readable file name; `blob` the ID `fetch` returns its current
   content for. `muted`, always present, marks a muted agent: its chat updates
-  and counts unread as any other, but nothing about it notifies the owner (no
-  push, client notification, or sound) except its alerts, and the app icon's
-  badge leaves it out. Agents a manager creates start muted, and the manager
+  as any other, but nothing about it notifies the owner (no push, client
+  notification, or sound) except its alerts, and the app icon's badge leaves it
+  out. What its chat gets while muted comes `quiet`, never unread, but for an
+  approval it waits on. Agents a manager creates start muted, and the manager
   relays what the owner needs. A manager's quiet turn (see
   [the protocol](protocol.md#teams)) pushes nothing for its reply and progress
   either, in any chat; its questions and approvals push as usual. Clients show a muted glyph on the chat's rows
@@ -254,7 +255,7 @@ where `role` is `destructive`, `cancel`, or `reply`), `reply_prompt`, `reply_to`
 spoken reply's seconds, `duration_ms` a video's or audio file's, `frame_rate` a video's), `client_id`, `outcome`, `reason`, `receipt`, `edited`,
 `transcript` (an owner voice note's confirmed transcription, added by an `edit`),
 `interrupted` (the owner interrupted the turn from an app after this message; see `interrupt`),
-`quiet` (a worker's note in an agent's chat, such as a reload for new tools: shown, never pushed or counted unread),
+`quiet` (a worker's note in an agent's chat, such as a reload for new tools, or what a muted agent's chat gets but an approval: shown, never pushed or counted unread),
 `links` (web links in the text), `same`, content keys: a history copy
 sharing one with a live message is the same message, `alert`, `page`,
 `timer`, `anchor`, `refs`, `origin`, `marks`, `marked`, and `spoken` (see [Marks](#marks)), `page_marks` (see [Page marks](#page-marks)), `progress`, `progress_update`, and

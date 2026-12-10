@@ -334,7 +334,7 @@ pub struct Message {
     pub reason: Option<String>,
     pub refusal: Option<wire::Refusal>,
     pub history: bool,
-    /// A worker's note: shown, never unread.
+    /// A worker's note, or a muted chat's message: shown, never unread.
     #[serde(default)]
     pub quiet: bool,
     pub transcript: Option<String>,

@@ -53,7 +53,8 @@ These rules are the owner's: change them only when asked, and add new ones here.
   only the owner answers one), and sounds in its chat: the chat router sends a member's
   approval notice and card with the transport alerting (`set_alerting`), which each
   transport lets through its muted chat's silence, never a quiet turn's. Nothing else
-  from a muted chat sounds, nor an approval of an agent the owner muted alone. An event no manager took gives the owner its alert; none is retried. A manager turn a notice
+  from a muted chat sounds or counts unread anywhere (#365: the app transport sends it
+  `quiet`, which the apps and the chooser never count), nor an approval of an agent the owner muted alone. An event no manager took gives the owner its alert; none is retried. A manager turn a notice
   starts is quiet (`quiet` on `list_agents`): its reply alerts nobody unless the
   manager flags it during the turn (`vendetta agent notify`); a turn anyone else
   prompts is never quiet. A member's finished turn, question, or error a manager was

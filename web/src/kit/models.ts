@@ -133,7 +133,7 @@ export interface Topic {
   subagents?: Subagent[];
   /** The pages pinned to this chat, in the order they were pinned. */
   pins?: Pin[];
-  /** Nothing about it notifies the owner, but for its alerts; its chat still counts unread. */
+  /** Nothing about it notifies the owner or counts unread, but for its alerts and approvals. */
   muted: boolean;
   /** The owner keeps the conversation: auto-delete never removes it. */
   kept: boolean;

@@ -900,8 +900,9 @@ pub struct Message {
     /// Read back from the agent's transcript: never unread, and a live copy wins.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub history: bool,
-    /// A worker's note, such as an agent reloaded for new tools: a quiet line
-    /// that never pushes, counts as unread, or badges.
+    /// A worker's note, such as an agent reloaded for new tools, or anything
+    /// a muted agent's chat gets but an approval: a message that never
+    /// pushes, counts as unread, or badges.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub quiet: bool,
     /// Web links in the text, in order and without repeats.
