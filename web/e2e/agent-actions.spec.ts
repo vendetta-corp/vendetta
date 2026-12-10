@@ -2,7 +2,7 @@
 // in a dialog below the inspector's width, Stopping's clock, and the menu's place at each size.
 // Refresh, the terminal, stop, restart, and interrupt: src/ui/agent-actions.test.tsx.
 import { expect } from "@playwright/test";
-import { MOCK, open, row, online, test } from "./helpers";
+import { open, row, online, test } from "./helpers";
 
 test("replaces the connection when the page returns after a while hidden", async ({ page }) => {
   await page.addInitScript(() => {
