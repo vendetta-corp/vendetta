@@ -366,6 +366,8 @@ volume, so a recreate keeps its conversations; so are Codex's (`CODEX_HOME`) and
 (`~/.gemini`).
 Codex trusts the clone, runs Vendetta's hooks without asking, and never offers an update, unless its
 `config.toml` there says otherwise.
+A sandbox's first agy asks for a color scheme and for its terms of service: answer them once in its
+chat, as its first message waits for them.
 Nothing in it is setuid or holds file capabilities, so agents cannot become root inside.
 
 It also holds Chromium's libraries, Xvfb, and fonts (what Playwright's `install-deps chromium`

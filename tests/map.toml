@@ -1793,7 +1793,7 @@ paths = ["plugins/harness-codex/src/**", "plugins/harness-agy/src/**", "plugins/
 before = ["itest", "sandbox"]
 needs = "Docker or Podman"
 dirs = "real"  # rootless Podman
-note = "Codex and agy in an owned sandbox: the image build checks Codex on the login bridge; not granted, Codex starts on its own login; granted (share --codex --agy), the link serves codex.sock and agy.sock, and both start on the sandbox's loopback bridge with no token and answer through the owned worker's proxy from loopback stand-ins."
+note = "Codex and agy in an owned sandbox: the image build checks Codex on the login bridge; not granted, Codex starts on its own login; granted (share --codex --agy), the link serves codex.sock and agy.sock, and both start on the sandbox's loopback bridge with no token: Codex answers through the owned worker's proxy from a loopback stand-in; agy reaches Cloud Code there, and its first-run prompt waits for the owner."
 
 [[test]]
 run = "python3 tests/agy_live.py"

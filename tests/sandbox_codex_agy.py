@@ -238,30 +238,19 @@ listen = "{relay_socket}"
             print('PASS a granted sandbox\'s agy starts with Cloud Code on its bridge and the placeholder in its '
                   'token file in the state volume')
 
-            ready(agent)
-            # A new agy asks for a color scheme first: its default, as the owner
-            # would pick it from the app.
-            if 'Choose your color scheme' in pane(agent):
-                run([*inside, 'tmux', '-L', 'vendetta', 'send-keys', '-t', agent['sandbox']['pane'], 'Enter'])
-                wait(lambda: 'Choose your color scheme' not in pane(agent),
-                     lambda: f'agy\'s color scheme picker to close: {seen_of(agent)}', timeout=WAIT_S)
-                ready(agent)
+            # A new agy reads Cloud Code through the bridge, then asks for its
+            # color scheme and its terms, the owner's to accept (#399): the
+            # first message waits on that answer, never typed into it.
+            wait(lambda: '/v1internal:loadCodeAssist' in [r['path'] for r in agy.seen],
+                 lambda: f'agy on the bridge: {seen_of(agent)}', timeout=WAIT_S)
+            assert all(r['authorization'] == f'Bearer {agy.AGY_TOKEN}' for r in agy.seen), agy.seen
+            wait(lambda: any(a['id'] == agent['id'] and a['state'] == 'input' for a in sandbox_agents(owner)),
+                 lambda: f'agy\'s first-run prompt: {seen_of(agent)}', timeout=WAIT_S)
             sent = owner.call('send_message', {'id': agent['id'], 'text': 'Reply with the fixture text.'})
-            assert 'error' not in sent and not sent.get('rejected'), f'{sent}\n{seen_of(agent)}'
-
-            def answered():
-                try:
-                    read = owner.call('read_agent_history', {'id': agent['id']})
-                except AssertionError as error:
-                    last['read'] = str(error)
-                    return None
-                last['read'] = read
-                return any(agy.REPLY in m.get('text', '') for m in read['messages']) and read
-            wait(answered, lambda: f'agy\'s reply: {last}\n{seen_of(agent)}', timeout=WAIT_S)
-            generated = [r for r in agy.seen if r['path'] == '/v1internal:streamGenerateContent']
-            assert generated and all(r['authorization'] == f'Bearer {agy.AGY_TOKEN}' for r in agy.seen), agy.seen
+            assert sent.get('reason') == 'terminal_prompt', f'{sent}\n{seen_of(agent)}'
             close(agent)
-            print('PASS the sandbox\'s agy answers through the admin\'s Google login')
+            print('PASS the sandbox\'s agy reaches Cloud Code through the admin\'s Google login, and its first-run '
+                  'prompt waits for the owner')
 
             for secret in (codex.CODEX_TOKEN, agy.AGY_TOKEN, TOKEN):
                 found = run([*inside, 'grep', '-rlF', secret, '/home/agent'], check=False).stdout.strip()
