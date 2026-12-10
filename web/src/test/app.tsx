@@ -51,6 +51,17 @@ export async function openApp(route = "#/", { prefs = {}, delays = {}, width = 1
   localStorage.setItem("vendetta.simple", "false");
   for (const [name, value] of Object.entries(prefs)) localStorage.setItem(`vendetta.${name}`, value);
   history.replaceState(null, "", `/${route}`);
+  return load();
+}
+
+/** Loads the page again, as a reload does: a new store, with what the browser kept (localStorage, IndexedDB). */
+export async function reloadApp() {
+  cleanup();
+  (last as { session?: { stop(): void } } | undefined)?.session?.stop();
+  return load();
+}
+
+async function load() {
   // A fresh store, as a page load makes: the store is the module's.
   vi.resetModules();
   const [{ App }, model] = await Promise.all([import("../App"), import("../model/store")]);
