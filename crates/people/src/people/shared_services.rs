@@ -18,7 +18,6 @@ use std::{
         atomic::{AtomicBool, Ordering},
         mpsc::{self, RecvTimeoutError},
     },
-    thread,
     time::{Duration, Instant},
 };
 use vendetta_protocol::services::{MAX_DEADLINE, MAX_PEOPLE_ARGS};
@@ -356,7 +355,7 @@ fn via_admin(
     let (sender, reply) = mpsc::channel();
     {
         let client = client.clone();
-        thread::Builder::new()
+        vendetta_instance::Builder::new()
             .name("admin service call".into())
             .spawn(move || {
                 let _ = sender.send(client.call_timeout("admin_service_call", params, wait));

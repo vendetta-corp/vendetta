@@ -255,7 +255,7 @@ pub fn run() -> Result<()> {
                         let reader = stream.try_clone()?;
                         streams.insert(c, stream);
                         let (out, channels) = (out.clone(), channels.clone());
-                        std::thread::spawn(move || forward(c, reader, &out, &channels));
+                        vendetta_instance::spawn(move || forward(c, reader, &out, &channels));
                     }
                     Err(error) => {
                         channels.numbers.ended(c);
@@ -314,7 +314,7 @@ pub fn run() -> Result<()> {
             Down::Other(ToSandbox::Serve { sockets }) => served.serve(&sockets),
             Down::Other(ToSandbox::Op { id, op }) => {
                 let out = out.clone();
-                std::thread::spawn(move || {
+                vendetta_instance::spawn(move || {
                     let up = match operate(op) {
                         Ok(ok) => FromSandbox::Result {
                             id,

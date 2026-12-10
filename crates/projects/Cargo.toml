@@ -6,6 +6,7 @@ description = "The projects layer of the vendetta binary: projects and their fil
 license = "AGPL-3.0-only"
 
 [dependencies]
+vendetta-instance = { path = "../instance" }
 anyhow.workspace = true
 chrono.workspace = true
 clap.workspace = true

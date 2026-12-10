@@ -6,6 +6,7 @@ description = "The contract between the Vendetta worker and each harness: what i
 license = "AGPL-3.0-only"
 
 [dependencies]
+vendetta-instance = { path = "../instance" }
 anyhow.workspace = true
 base64.workspace = true
 chrono.workspace = true

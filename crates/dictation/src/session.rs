@@ -22,7 +22,6 @@ use std::{
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError},
     },
-    thread,
     time::{Duration, Instant},
 };
 use vendetta_transcription::{Audio, Transcriber};
@@ -681,7 +680,7 @@ impl Segments {
         let stop = Arc::new(AtomicBool::new(false));
         {
             let stop = stop.clone();
-            thread::Builder::new()
+            vendetta_instance::Builder::new()
                 .name("dictation-transcription".into())
                 .spawn(move || {
                     for wav in segments {

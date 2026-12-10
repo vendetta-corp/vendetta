@@ -60,7 +60,7 @@ impl Disk {
         if self.thread.is_none() {
             let shared = self.shared.clone();
             self.thread = Some(
-                std::thread::Builder::new()
+                vendetta_instance::Builder::new()
                     .name("router-writes".into())
                     .spawn(move || shared.run())
                     .context("Cannot start the messaging state's writer")?,

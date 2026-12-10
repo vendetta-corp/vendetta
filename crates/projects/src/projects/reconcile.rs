@@ -149,10 +149,10 @@ pub fn start(tmux_socket: PathBuf, watcher: Watcher, alert: Alerter) -> std::io:
     if vendetta_base::settings::sandboxes::inside() {
         return Ok(());
     }
-    thread::Builder::new()
+    vendetta_instance::Builder::new()
         .name("project-fetch".into())
         .spawn(fetch_loop)?;
-    thread::Builder::new()
+    vendetta_instance::Builder::new()
         .name("project-files".into())
         .spawn(move || {
             let heartbeat =

@@ -246,7 +246,7 @@ impl Panel {
         let (sender, screens) = mpsc::channel();
         {
             let screen = screen.clone();
-            thread::Builder::new()
+            vendetta_instance::Builder::new()
                 .name("panel-placement".into())
                 .spawn(move || follow(monitor, screen, sender))
                 .context("could not start following the monitors")?;

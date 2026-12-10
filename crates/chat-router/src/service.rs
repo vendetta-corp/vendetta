@@ -12,7 +12,6 @@ use std::{
     io::Read,
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
-    thread,
     time::Duration,
 };
 use vendetta_protocol::services::{BOUND_TOPICS, BoundTopic, ENDPOINT, Endpoint, PAIR};
@@ -65,7 +64,7 @@ pub fn start(
         "set_services",
         json!({"services": declaration(platform, apps.is_some())}),
     )?;
-    thread::Builder::new()
+    vendetta_instance::Builder::new()
         .name(format!("{platform}-service"))
         .spawn(move || {
             let heartbeat = Heartbeat::new(format!("{platform} service"), Duration::from_secs(120));

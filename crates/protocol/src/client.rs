@@ -15,7 +15,7 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender, TrySendError},
     },
-    thread::{self, JoinHandle},
+    thread::JoinHandle,
     time::Duration,
 };
 
@@ -112,7 +112,7 @@ impl Client {
         let (events_tx, events) = mpsc::sync_channel(EVENTS);
         let reader = {
             let shared = shared.clone();
-            thread::Builder::new()
+            vendetta_instance::Builder::new()
                 .name("vendetta-control".into())
                 .spawn(move || read_loop(reader_stream, &shared, &events_tx, max_frame))?
         };
@@ -365,7 +365,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("control.sock");
         let listener = UnixListener::bind(&path).unwrap();
-        let server = thread::spawn(move || {
+        let server = vendetta_instance::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
             let mut writer = stream.try_clone().unwrap();
             let mut reader = BufReader::new(stream);
@@ -541,7 +541,7 @@ mod tests {
     fn timeouts_are_uncertain() {
         let (_directory, path, server) = serve(|reader, _writer| {
             request(reader);
-            thread::sleep(Duration::from_millis(300));
+            std::thread::sleep(Duration::from_millis(300));
         });
         let client = Client::connect(&path, "test").unwrap();
         let error = client

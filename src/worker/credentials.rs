@@ -108,7 +108,7 @@ pub fn told(versions: Vec<(String, u64)>) {
         return;
     }
     // Off the link's thread: the answers come through it.
-    let _ = std::thread::Builder::new()
+    let _ = vendetta_instance::Builder::new()
         .name("credentials".into())
         .spawn(move || {
             let mut any = false;

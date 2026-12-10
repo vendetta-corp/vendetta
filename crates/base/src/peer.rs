@@ -18,7 +18,7 @@ pub fn while_connected<T>(
     let ended = AtomicBool::new(false);
     let done = AtomicBool::new(false);
     thread::scope(|scope| {
-        let watcher = scope.spawn(|| {
+        let watcher = vendetta_instance::scoped(scope, || {
             let mut byte = 0u8;
             while !done.load(Ordering::Acquire) {
                 // Peeking leaves any next request unread; zero is the peer's end.

@@ -20,7 +20,6 @@ use std::{
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         mpsc::{self, Receiver, SyncSender},
     },
-    thread,
     time::{Duration, Instant},
 };
 use tungstenite::{Message, WebSocket};
@@ -235,7 +234,7 @@ impl Link {
             return refuse(format!("{error:#}"));
         }
         let pipes = self.pipes.clone();
-        let spawned = thread::Builder::new()
+        let spawned = vendetta_instance::Builder::new()
             .name("pipe connect".into())
             .spawn(move || match UnixStream::connect(&path) {
                 Ok(stream) => pipes.start(s, stream),
@@ -254,7 +253,7 @@ impl Link {
             return self.refuse_pipe(s, &format!("{error:#}"));
         }
         let pipes = self.pipes.clone();
-        let spawned = thread::Builder::new()
+        let spawned = vendetta_instance::Builder::new()
             .name("pipe connect".into())
             .spawn(move || match UnixStream::connect(&path) {
                 Ok(mut stream) => match stream.write_all(&header) {
@@ -370,7 +369,7 @@ impl Link {
             return Err(error);
         }
         let link = self.clone();
-        thread::Builder::new()
+        vendetta_instance::Builder::new()
             .name("coordinator stream".into())
             .spawn(move || link.forward_opened(c, generation, reader))?;
         Ok(near)
@@ -478,7 +477,7 @@ impl Link {
         let reader = stream.try_clone()?;
         served.insert(c, stream);
         let link = self.clone();
-        thread::Builder::new()
+        vendetta_instance::Builder::new()
             .name("coordinator channel".into())
             .spawn(move || link.forward(c, reader))?;
         Ok(())
@@ -701,7 +700,7 @@ pub fn serve_frames(
         };
         // Each request answers on its own, so a slow fan-out holds up none behind it.
         let (handle, writer) = (handle.clone(), writer.clone());
-        thread::Builder::new()
+        vendetta_instance::Builder::new()
             .name("coordinator call".into())
             .spawn(move || {
                 let result = if method == "hello" {
@@ -777,7 +776,7 @@ mod tests {
 
     /// Two ends joined in memory: what one queues, the other receives.
     fn pump(lines: Lines, to: Arc<Link>) {
-        thread::spawn(move || {
+        vendetta_instance::spawn(move || {
             while let Some(line) = lines.recv() {
                 let line = Line::parse(&line).unwrap();
                 let _ = to.received(line);
@@ -790,7 +789,7 @@ mod tests {
             side,
             Box::new(move || {
                 let (near, far) = UnixStream::pair()?;
-                thread::spawn(move || {
+                vendetta_instance::spawn(move || {
                     serve_frames(far, move |method, params| {
                         Ok(json!({"answered_by": name, "method": method, "params": params}))
                     })
@@ -866,7 +865,7 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(5);
         while coordinator.streams.lock().unwrap().contains_key(&c) {
             assert!(Instant::now() < deadline, "the peer's end did not arrive");
-            thread::sleep(Duration::from_millis(10));
+            std::thread::sleep(Duration::from_millis(10));
         }
         let second = coordinator.open_stream().unwrap();
         assert!(coordinator.streams.lock().unwrap().contains_key(&c));
@@ -877,7 +876,7 @@ mod tests {
         let mut writer = second.try_clone().unwrap();
         let mut reader = BufReader::new(second);
         // The first stream's end, however late, leaves the second working.
-        thread::sleep(Duration::from_millis(100));
+        std::thread::sleep(Duration::from_millis(100));
         let frame = Frame::Request {
             id: 7,
             method: "hello".into(),
@@ -914,7 +913,7 @@ mod tests {
         let calls: Vec<_> = (0..8)
             .map(|n| {
                 let worker = worker.clone();
-                thread::spawn(move || {
+                vendetta_instance::spawn(move || {
                     worker
                         .lease()
                         .unwrap()
@@ -957,10 +956,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("proxy.sock");
         let listener = UnixListener::bind(&path).unwrap();
-        thread::spawn(move || {
+        vendetta_instance::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(mut stream) = stream else { return };
-                thread::spawn(move || {
+                vendetta_instance::spawn(move || {
                     let mut writer = stream.try_clone().unwrap();
                     let _ = std::io::copy(&mut stream, &mut writer);
                 });
@@ -975,7 +974,7 @@ mod tests {
         {
             let coordinator = coordinator.clone();
             let path = path.clone();
-            thread::spawn(move || {
+            vendetta_instance::spawn(move || {
                 while let Some(line) = worker_out.recv() {
                     match Line::parse(&line).unwrap() {
                         Line::Other(Own::Connect { s, target, socket }) => coordinator.join_pipe(
@@ -1000,7 +999,7 @@ mod tests {
                 let sent = vec![n as u8; 300 * 1024];
                 let mut writer = client.try_clone().unwrap();
                 let body = sent.clone();
-                thread::spawn(move || writer.write_all(&body).unwrap());
+                vendetta_instance::spawn(move || writer.write_all(&body).unwrap());
                 let mut echoed = vec![0; sent.len()];
                 (&client).read_exact(&mut echoed).unwrap();
                 assert!(echoed == sent, "connection {n} got other bytes back");

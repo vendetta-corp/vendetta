@@ -5,7 +5,6 @@ use std::{
     io::{ErrorKind, Write},
     net::TcpListener,
     path::Path,
-    thread,
     time::{Duration, Instant},
 };
 
@@ -106,7 +105,7 @@ fn redirects_errors_and_large_responses_do_not_leak_and_only_transient_ones_retr
         redirect.set_nonblocking(true).unwrap();
         let address = listener.local_addr().unwrap();
         let location = redirect.local_addr().unwrap();
-        let server = thread::spawn(move || {
+        let server = vendetta_instance::spawn(move || {
             for _ in 0..tries {
                 let mut stream = accept(&listener);
                 read_request(&mut stream);
@@ -147,7 +146,7 @@ fn a_transient_failure_is_tried_again_and_succeeds() {
     std::fs::write(&path, fixture_token("account")).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
-    let server = thread::spawn(move || {
+    let server = vendetta_instance::spawn(move || {
         for (status, body) in [(503, "busy"), (200, r#"{"text":"hello"}"#)] {
             let mut stream = accept(&listener);
             read_request(&mut stream);
@@ -174,7 +173,7 @@ fn stalled_service_is_bounded_by_the_operation_deadline() {
     )
     .unwrap();
     let (release, hold) = std::sync::mpsc::channel::<()>();
-    let server = thread::spawn(move || {
+    let server = vendetta_instance::spawn(move || {
         let mut stream = accept(&listener);
         read_request(&mut stream);
         let _ = hold.recv_timeout(Duration::from_secs(5));

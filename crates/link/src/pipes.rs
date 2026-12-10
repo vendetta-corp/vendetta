@@ -15,7 +15,6 @@ use std::{
     io::{ErrorKind, Read, Write},
     os::unix::net::UnixStream,
     sync::{Arc, Condvar, Mutex, OnceLock},
-    thread,
 };
 
 /// Bytes either direction of a pipe may have in flight, not yet acked.
@@ -158,7 +157,7 @@ impl Pipes {
         }
         for reading in [true, false] {
             let (pipes, stream) = (self.clone(), stream.clone());
-            let spawned = thread::Builder::new()
+            let spawned = vendetta_instance::Builder::new()
                 .name(format!("pipe {s}"))
                 .spawn(move || {
                     if reading {
@@ -379,7 +378,7 @@ mod tests {
     }
 
     fn deliver(lines: mpsc::Receiver<Pipe>, to: Arc<Pipes>, held: Arc<AtomicUsize>) {
-        thread::spawn(move || {
+        vendetta_instance::spawn(move || {
             for line in lines {
                 // Each line goes through its wire form, as on a link.
                 let line: Pipe =
@@ -438,10 +437,10 @@ mod tests {
     fn echo(dir: &std::path::Path) -> std::path::PathBuf {
         let path = dir.join("echo.sock");
         let listener = UnixListener::bind(&path).unwrap();
-        thread::spawn(move || {
+        vendetta_instance::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(mut stream) = stream else { return };
-                thread::spawn(move || {
+                vendetta_instance::spawn(move || {
                     let mut writer = stream.try_clone().unwrap();
                     let _ = std::io::copy(&mut stream, &mut writer);
                     let _ = writer.shutdown(std::net::Shutdown::Write);
@@ -490,7 +489,7 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(20);
         while !done() {
             assert!(Instant::now() < deadline, "timed out: {what}");
-            thread::sleep(Duration::from_millis(10));
+            std::thread::sleep(Duration::from_millis(10));
         }
     }
 
@@ -521,11 +520,11 @@ mod tests {
         let clients: Vec<_> = connected
             .into_iter()
             .map(|(s, client)| {
-                thread::spawn(move || {
+                vendetta_instance::spawn(move || {
                     let sent = pattern(s, 64 * 1024 + (s % 64) as usize * 4099);
                     let mut writer = client.try_clone().unwrap();
                     let body = sent.clone();
-                    let writing = thread::spawn(move || {
+                    let writing = vendetta_instance::spawn(move || {
                         writer.write_all(&body).unwrap();
                         // Half-close: the echo still answers everything after it.
                         writer.shutdown(std::net::Shutdown::Write).unwrap();
@@ -560,9 +559,9 @@ mod tests {
         let total = 16 * 1024 * 1024;
         let writing = {
             let mut client = client.try_clone().unwrap();
-            thread::spawn(move || client.write_all(&pattern(1, total)).unwrap())
+            vendetta_instance::spawn(move || client.write_all(&pattern(1, total)).unwrap())
         };
-        thread::sleep(Duration::from_millis(500));
+        std::thread::sleep(Duration::from_millis(500));
         assert!(!writing.is_finished(), "the sender was not held back");
         assert!(pair.held.load(Ordering::Acquire) <= WINDOW);
         // Read now: everything arrives, in order.

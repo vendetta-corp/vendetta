@@ -83,7 +83,7 @@ pub fn start(
     tmux_socket: PathBuf,
     scans: Option<crate::agents::handle::SharedScan>,
 ) -> std::io::Result<()> {
-    std::thread::Builder::new()
+    vendetta_instance::Builder::new()
         .name("limit-resume".into())
         .spawn(move || {
             let heartbeat =

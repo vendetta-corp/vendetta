@@ -516,7 +516,7 @@ fn starts_again(jobs: &[crate::people::admin::jobs::Job]) -> bool {
 /// A job that failed is not started again until the worker is, unless it
 /// failed waiting for CI's image (`starts_again`).
 pub fn watch() {
-    let _ = std::thread::Builder::new()
+    let _ = vendetta_instance::Builder::new()
         .name("sandbox-updates".into())
         .spawn(|| {
             std::thread::sleep(first_look());

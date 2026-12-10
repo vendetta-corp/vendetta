@@ -245,7 +245,7 @@ fn a_signal_another_process_sends_reaches_the_command() {
     let pid = child.id() as libc::pid_t;
     let (lines, read) = mpsc::channel();
     let stdout = child.stdout.take().unwrap();
-    std::thread::spawn(move || {
+    vendetta_instance::spawn(move || {
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
             if lines.send(line).is_err() {
                 return;

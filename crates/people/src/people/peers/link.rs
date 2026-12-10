@@ -303,7 +303,7 @@ impl OkOrRefused for Result<&Value, &anyhow::Error> {
 /// Keeps every link up: connects, subscribes, refreshes on events and on a
 /// timer, and relinks with backoff.
 pub fn supervise(peers: Arc<Peers>) {
-    let spawned = thread::Builder::new()
+    let spawned = vendetta_instance::Builder::new()
         .name("peer-links".into())
         .spawn(move || {
             let heartbeat = vendetta_protocol::Heartbeat::new("Peer links", WATCH);
@@ -323,7 +323,7 @@ pub fn supervise(peers: Arc<Peers>) {
                         continue;
                     }
                     let peers = peers.clone();
-                    if let Ok(thread) = thread::Builder::new()
+                    if let Ok(thread) = vendetta_instance::Builder::new()
                         .name("peer-link".into())
                         .spawn(move || run(&peers, &link))
                     {

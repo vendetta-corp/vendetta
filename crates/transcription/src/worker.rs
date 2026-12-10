@@ -179,7 +179,7 @@ impl Transcriber for Worker {
         // A stop closes the connection: the waiting thread wakes at once, and
         // the worker sees its caller leave and stops the service.
         let _closing = Closing(client.clone());
-        thread::Builder::new()
+        vendetta_instance::Builder::new()
             .name("transcription".into())
             .spawn(move || {
                 let result = client.call_timeout(

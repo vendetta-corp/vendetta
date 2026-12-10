@@ -13,7 +13,6 @@ use std::{
     os::unix::net::{UnixListener, UnixStream},
     path::Path,
     sync::{Arc, Mutex},
-    thread,
     time::Duration,
 };
 
@@ -240,12 +239,12 @@ impl Stand {
             let listener = UnixListener::bind(&socket)
                 .with_context(|| format!("The Claude proxy check's socket {}", socket.display()))?;
             let seen = seen.clone();
-            thread::Builder::new()
+            vendetta_instance::Builder::new()
                 .name("proxy check".into())
                 .spawn(move || {
                     for stream in listener.incoming().flatten() {
                         let seen = seen.clone();
-                        thread::spawn(move || {
+                        vendetta_instance::spawn(move || {
                             let _ = serve(stream, &seen);
                         });
                     }

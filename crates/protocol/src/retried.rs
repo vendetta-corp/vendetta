@@ -137,7 +137,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("control.sock");
         let listener = UnixListener::bind(&path).unwrap();
-        let server = thread::spawn(move || {
+        let server = vendetta_instance::spawn(move || {
             // The first ask is read, and its connection ends unanswered.
             let (_, _, _, first) = accept(&listener);
             let (_reader, mut writer, id, again) = accept(&listener);

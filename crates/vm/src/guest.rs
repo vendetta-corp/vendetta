@@ -309,7 +309,7 @@ pub fn session(
         .write_all(&line)?;
     {
         let writer = writer.clone();
-        std::thread::spawn(move || {
+        vendetta_instance::spawn(move || {
             let mut buffer = vec![0u8; MAX_FRAME];
             loop {
                 let frame = match input.read(&mut buffer) {
@@ -326,7 +326,7 @@ pub fn session(
     }
     if let Some(resizes) = resizes {
         let writer = writer.clone();
-        std::thread::spawn(move || {
+        vendetta_instance::spawn(move || {
             for (rows, cols) in resizes {
                 let mut stream = writer.lock().unwrap_or_else(|p| p.into_inner());
                 if (Frame::Resize { rows, cols }).write(&mut *stream).is_err() {
@@ -391,7 +391,7 @@ fn winches() -> Result<mpsc::Receiver<(u16, u16)>> {
     };
     let mut wakes = std::fs::File::from(unsafe { OwnedFd::from_raw_fd(fds[0]) });
     let (send, receive) = mpsc::channel();
-    std::thread::spawn(move || {
+    vendetta_instance::spawn(move || {
         let mut byte = [0u8; 64];
         while wakes.read(&mut byte).is_ok_and(|n| n > 0) {
             if let Some(size) = window_size()

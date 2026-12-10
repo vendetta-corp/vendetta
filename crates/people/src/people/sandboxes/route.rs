@@ -1368,7 +1368,7 @@ pub fn last_reply(process: &str, wait: Duration) -> Option<(String, String)> {
     let (name, inner) = (name.to_owned(), inner.to_owned());
     let links = super::link::links()?;
     let (answer, answered) = std::sync::mpsc::sync_channel(1);
-    std::thread::Builder::new()
+    vendetta_instance::Builder::new()
         .name("sandbox-reply".into())
         .spawn(move || {
             let read = (|| -> Result<Value> {

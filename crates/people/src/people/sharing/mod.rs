@@ -114,7 +114,7 @@ pub fn watch(publish: Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync>) {
     if vendetta_base::settings::person::is_person() {
         return;
     }
-    let _ = std::thread::Builder::new()
+    let _ = vendetta_instance::Builder::new()
         .name("sharing-watch".into())
         .spawn(move || {
             let mut last = store::read(&admin_state()).ok();

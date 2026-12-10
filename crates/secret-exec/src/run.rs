@@ -153,11 +153,11 @@ impl Exec {
         thread::scope(|scope| {
             let patterns = &patterns;
             let (out_sink, err_sink) = sinks;
-            scope.spawn(move || pump(stdout, out_sink, patterns));
-            scope.spawn(move || pump(stderr, err_sink, patterns));
+            vendetta_instance::scoped(scope, move || pump(stdout, out_sink, patterns));
+            vendetta_instance::scoped(scope, move || pump(stderr, err_sink, patterns));
             if let (Some(mut pipe), Some(value)) = (stdin, stdin_value) {
                 // Fails when the command exits without reading it all, which is its choice.
-                scope.spawn(move || {
+                vendetta_instance::scoped(scope, move || {
                     let _ = pipe.write_all(value.expose());
                 });
             }
@@ -245,7 +245,7 @@ impl Capture {
         forwarding.started(child.id());
         let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
         let (value, status, held) = thread::scope(|scope| {
-            let held = scope.spawn(move || hold(stderr));
+            let held = vendetta_instance::scoped(scope, move || hold(stderr));
             let value = read_value(stdout);
             let status = wait(&mut child, &mut forwarding);
             let held = held

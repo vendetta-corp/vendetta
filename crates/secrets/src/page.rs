@@ -982,7 +982,7 @@ fn with_deadline<T>(limit: Duration, work: impl FnOnce(&AtomicBool) -> T) -> T {
     let stop = AtomicBool::new(false);
     let done = (Mutex::new(false), std::sync::Condvar::new());
     std::thread::scope(|scope| {
-        scope.spawn(|| {
+        vendetta_instance::scoped(scope, || {
             let (finished, wake) = &done;
             let (_finished, waited) = wake
                 .wait_timeout_while(finished.lock().unwrap(), limit, |finished| !*finished)
@@ -1162,7 +1162,7 @@ pub fn start(
     chats: impl Fn() -> Vec<String> + Send + 'static,
     republish: impl Fn() + Send + 'static,
 ) {
-    let _ = std::thread::Builder::new()
+    let _ = vendetta_instance::Builder::new()
         .name("secrets-page".into())
         .spawn(move || {
             let heartbeat = vendetta_protocol::Heartbeat::new("Secrets page", HUNG);

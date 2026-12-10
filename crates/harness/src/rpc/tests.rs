@@ -543,7 +543,7 @@ fn answers_past_their_caps_are_refused_on_both_sides() {
     assert!(error.starts_with("invalid: history's answer of"), "{error}");
 
     let (ours, theirs) = UnixStream::pair().unwrap();
-    std::thread::spawn(move || {
+    vendetta_instance::spawn(move || {
         let mut line = vec![b'y'; 300];
         line.push(b'\n');
         (&theirs).write_all(&line).unwrap();

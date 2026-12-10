@@ -272,7 +272,7 @@ pub(crate) mod tests {
     ) -> (SocketAddr, thread::JoinHandle<Vec<Request>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
-        let server = thread::spawn(move || {
+        let server = vendetta_instance::spawn(move || {
             let mut requests = Vec::new();
             for _ in 0..count {
                 let mut stream = accept_within(&listener, wait);

@@ -63,7 +63,7 @@ impl Runtime {
         let progress = platform.progress;
         let secret_approvals = platform.secret_approvals;
         let name = platform.name;
-        let thread = thread::Builder::new()
+        let thread = vendetta_instance::Builder::new()
             .name(format!("messaging-{name}"))
             .spawn(move || {
                 // Voice and speech run on their own threads. The router beats
@@ -259,7 +259,7 @@ fn spawn_pump(
     inbox: Arc<Inbox>,
     shutdown: Arc<AtomicBool>,
 ) -> std::io::Result<thread::JoinHandle<()>> {
-    thread::Builder::new()
+    vendetta_instance::Builder::new()
         .name("messaging-events".into())
         .spawn(move || {
             while !shutdown.load(Ordering::Acquire) {

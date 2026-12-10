@@ -6,6 +6,7 @@ description = "What every area of the vendetta binary builds on: config.toml's s
 license = "AGPL-3.0-only"
 
 [dependencies]
+vendetta-instance = { path = "../instance" }
 anyhow.workspace = true
 base64.workspace = true
 libc.workspace = true

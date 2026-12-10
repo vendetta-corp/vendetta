@@ -8,7 +8,7 @@ const EVERY: Duration = Duration::from_secs(60);
 
 pub fn start() -> std::io::Result<()> {
     let every = vendetta_protocol::timer("SECRETS_SWEEP", EVERY);
-    std::thread::Builder::new()
+    vendetta_instance::Builder::new()
         .name("secrets-sweep".into())
         .spawn(move || {
             let heartbeat =
