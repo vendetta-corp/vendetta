@@ -6,6 +6,7 @@
 //! Each is an instance of its own (`docs/dev/instances.md`), with its own
 //! home and XDG folders, as on hosts of their own.
 
+mod credentials;
 mod leases;
 mod schedules;
 
@@ -192,6 +193,54 @@ impl Worker {
         self.0.call(method, params)
     }
 
+    /// `method` as its owner's terminal calls it.
+    pub(crate) fn owner(&self, method: &str, params: Value) -> Value {
+        self.0
+            .owner(method, params)
+            .unwrap_or_else(|error| panic!("{method}: {error:#}"))
+    }
+
+    /// A secrets method as its owner's terminal asks it.
+    pub(crate) fn secret(&self, method: &str, params: Value) -> Result<Value> {
+        self.0.run(|| {
+            vendetta_secrets::methods::serve(
+                vendetta_people::secrets::worker(),
+                method,
+                params,
+                Ok(vendetta_secrets::Who::Owner),
+                &AtomicBool::new(false),
+            )
+        })
+    }
+
+    /// Its Secrets page, as its owner's `ui_page` reads it.
+    pub(crate) fn secrets_page(&self) -> Result<Value> {
+        self.0.run(|| {
+            crate::worker::own_ui::republish()?;
+            Ok(serde_json::to_value(vendetta_plugins::ui::read_page(
+                vendetta_plugins::ui::WORKER,
+                vendetta_secrets::page::PAGE,
+                None,
+            )?)?)
+        })
+    }
+
+    /// Its owner presses `press` on its Secrets page, as `ui_call` does.
+    pub(crate) fn press_secrets(&self, press: &Value) -> Result<Value> {
+        self.0.run(|| {
+            let secrets = vendetta_people::secrets::worker();
+            let (_, action, args) = vendetta_plugins::ui::worker_action(press)?;
+            let status = vendetta_secrets::page::cached_status();
+            vendetta_secrets::page::act(
+                secrets,
+                &vendetta_secrets::Who::Owner,
+                &action,
+                &args,
+                status.as_ref(),
+            )
+        })
+    }
+
     /// Its state folder.
     pub(crate) fn state(&self) -> PathBuf {
         self.0.state()
@@ -261,6 +310,21 @@ impl StandIn {
         Self {
             id: worker_id,
             token,
+            name: name.into(),
+            instance,
+            _dir: dir,
+        }
+    }
+
+    /// A link of `worker`'s own, with its enrollment, beside the one it keeps.
+    pub(crate) fn of(worker: &Worker, name: &str) -> Self {
+        let enrollment = worker
+            .0
+            .run(|| vendetta_base::enrollment::enrollment().unwrap());
+        let (dir, instance) = crate::world::worker::folders(name);
+        Self {
+            id: enrollment.worker_id,
+            token: enrollment.token,
             name: name.into(),
             instance,
             _dir: dir,

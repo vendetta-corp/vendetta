@@ -147,6 +147,18 @@ impl Worker {
         self.run(|| client.call(method, params))
     }
 
+    /// Calls `method` as its owner's terminal does, on its control in this
+    /// process: a test's own process has no terminal to be judged by.
+    pub(crate) fn owner(&self, method: &str, params: Value) -> Result<Value> {
+        self.run(|| {
+            let socket = self.dir.join("no-tmux");
+            let terminals = vendetta_agents::terminals::terminal::open(Some(socket))?;
+            crate::control::methods::Control::new(terminals)
+                .owner(vendetta_agents::agents::owner::Owner::Always)
+                .call(method, params)
+        })
+    }
+
     /// Writes `toml` as its config and has it applied now.
     pub(crate) fn configure(&self, toml: &str) -> Result<Value> {
         let base = std::fs::read_to_string(&self.config)?;
