@@ -75,6 +75,8 @@ impl Plugin for Codex {
                 IndexTitles,
                 ReadsSinceStart,
                 LaunchInstructions,
+                // Its SessionStart hook runs with its first prompt.
+                IdleUntilRecorded,
             ],
             detect: Detect {
                 names: vendetta_harness::owned(&["codex"]),
