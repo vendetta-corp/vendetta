@@ -1400,7 +1400,7 @@ pub fn last_reply(process: &str, wait: Duration) -> Option<(String, String)> {
     Some((last.text.clone(), anchor))
 }
 
-pub fn save_history(sandbox: &super::Sandbox, entries: &[Value]) {
+pub(crate) fn save_history(sandbox: &super::Sandbox, entries: &[Value]) {
     let keep: Vec<Value> = entries.iter().map(history_metadata).collect();
     let _ = write_cache(&sandbox.history_cache(), &json!({"entries": keep}));
 }

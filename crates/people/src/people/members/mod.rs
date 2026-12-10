@@ -1474,7 +1474,10 @@ pub fn address_in_use(instance: &Instance) -> String {
 /// or stopped answering): kept in their state, where their worker answers
 /// `app_address` from, then their worker restarted so the plugin serving
 /// their apps takes it. `switch` gives the new address for the current.
-pub fn follow_address(name: &str, switch: impl FnOnce(&str) -> Option<String>) -> Result<()> {
+pub(crate) fn follow_address(
+    name: &str,
+    switch: impl FnOnce(&str) -> Option<String>,
+) -> Result<()> {
     let directory = vendetta_protocol::state_directory();
     let Some(entry) = Store::peek(&directory)?.get(name).cloned() else {
         return Ok(());
@@ -1505,7 +1508,7 @@ pub fn follow_address(name: &str, switch: impl FnOnce(&str) -> Option<String>) -
 }
 
 /// `people_rename` in the admin's worker: the registry's display name.
-pub fn rename_here(name: &str, display_name: &str) -> Result<()> {
+pub(crate) fn rename_here(name: &str, display_name: &str) -> Result<()> {
     rename(
         &Store::open(&vendetta_protocol::state_directory())?,
         name,

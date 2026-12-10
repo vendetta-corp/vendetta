@@ -17,7 +17,7 @@ use vendetta_provision::{Request, Terminal};
 
 /// The label the host's answer names its sandbox's clone by, as it is
 /// inside: where its agents' folders are.
-pub const LABEL_CLONE: &str = "dev.vendetta.clone";
+pub(crate) const LABEL_CLONE: &str = "dev.vendetta.clone";
 /// What an attached host's attach pane carries inside, in place of
 /// `ATTACH_ENV`: the host's reaper leaves its clients alone, as they are
 /// not its panes'.

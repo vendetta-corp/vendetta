@@ -195,13 +195,13 @@ impl Link {
     }
 
     /// Refreshes the listings soon, after a call that changes them.
-    pub fn wake_now(&self) {
+    pub(crate) fn wake_now(&self) {
         self.wake(ALL);
     }
 
     /// Connects again at once, cutting short a backoff, as when this
     /// person's Vendetta has just been set up.
-    pub fn retry_now(&self) {
+    pub(crate) fn retry_now(&self) {
         *self.retry.0.lock().unwrap() = true;
         self.retry.1.notify_all();
     }
@@ -260,7 +260,7 @@ impl Link {
 
     /// A connection of its own, never pooled: one long call that a caller may
     /// end by closing it.
-    pub fn connect_fresh(&self, peers: &Peers) -> Result<Client> {
+    pub(crate) fn connect_fresh(&self, peers: &Peers) -> Result<Client> {
         let directory = peers.directory();
         self.connect(&directory.me.name).map_err(|_| {
             anyhow::anyhow!(

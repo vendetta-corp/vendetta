@@ -380,7 +380,7 @@ fn item_title(scheme: &str, vault: &str, item: &str) -> Option<String> {
 
 /// A vault by name or id: `vault:SCHEME://NAME` as the store keeps it, by
 /// id. `secrets_ambiguous` for a name two vaults have.
-pub fn vault_by_name(scheme: &str, reference: &str) -> anyhow::Result<String> {
+pub(crate) fn vault_by_name(scheme: &str, reference: &str) -> anyhow::Result<String> {
     let vaults = vaults(scheme).ok_or_else(|| {
         anyhow::anyhow!("sharing_unknown: {scheme} is not unlocked here, so its vaults are unknown")
     })?;
@@ -399,7 +399,7 @@ pub fn vault_by_name(scheme: &str, reference: &str) -> anyhow::Result<String> {
 }
 
 /// An item by name or id within a vault (already an id), its id.
-pub fn item_by_name(scheme: &str, vault: &str, reference: &str) -> anyhow::Result<String> {
+pub(crate) fn item_by_name(scheme: &str, vault: &str, reference: &str) -> anyhow::Result<String> {
     // By id, or a title the provider matches: kept by its id either way.
     if let Some((id, _)) = described(scheme, vault, reference) {
         return Ok(id);

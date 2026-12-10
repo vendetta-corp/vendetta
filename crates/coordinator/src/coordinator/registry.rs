@@ -20,7 +20,7 @@ use vendetta_protocol::{
 };
 
 /// The most workers one coordinator enrolls.
-pub const MAX_WORKERS: usize = 64;
+pub(crate) const MAX_WORKERS: usize = 64;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -65,7 +65,7 @@ struct File {
 /// agents stay theirs.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Former {
+pub(crate) struct Former {
     pub identity_pub: String,
     pub id: String,
     pub name: String,
@@ -128,7 +128,7 @@ impl Registry {
 
     /// Each enrolled worker's id, name, and public sealing key (base64): a
     /// provisioned one's never, since nothing synced is sealed to it.
-    pub fn seal_keys(&self) -> Vec<(String, String, String)> {
+    pub(crate) fn seal_keys(&self) -> Vec<(String, String, String)> {
         self.records
             .lock()
             .unwrap()
@@ -288,7 +288,7 @@ impl Registry {
 
     /// Whether worker `id` is linked now.
     /// Whether worker `id` ever linked since it enrolled.
-    pub fn ever_linked(&self, id: &str) -> bool {
+    pub(crate) fn ever_linked(&self, id: &str) -> bool {
         self.records
             .lock()
             .unwrap()
@@ -371,7 +371,7 @@ impl Registry {
     /// Refuses `what` for worker `id` when it runs on a host another worker
     /// made: such a worker is never sealed a synced credential, granted a
     /// lease, nor makes hosts itself.
-    pub fn refuse_provisioned(&self, id: &str, what: &str) -> Result<()> {
+    pub(crate) fn refuse_provisioned(&self, id: &str, what: &str) -> Result<()> {
         ensure!(
             !self.provisioned(id),
             "{}: worker {id} runs on a host another worker made, and {what}",

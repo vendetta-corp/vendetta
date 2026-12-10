@@ -183,7 +183,7 @@ pub fn update(config: Option<PathBuf>, command: Update) -> Result<()> {
 }
 
 /// A file's SHA-256, lowercase hex, and its size.
-pub fn sha256_file(path: &Path) -> Result<(String, u64)> {
+pub(crate) fn sha256_file(path: &Path) -> Result<(String, u64)> {
     use anyhow::Context;
     use sha2::{Digest, Sha256};
     use std::io::Read;

@@ -20,7 +20,7 @@ const GRACE: Duration = Duration::from_secs(60);
 const CHECK: Duration = Duration::from_secs(30);
 
 /// Whether a prompt's text is the one this sends.
-pub fn is_prompt(text: &str) -> bool {
+pub(crate) fn is_prompt(text: &str) -> bool {
     text.trim() == PROMPT
 }
 

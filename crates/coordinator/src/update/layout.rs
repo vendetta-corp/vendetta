@@ -7,7 +7,7 @@ use anyhow::{Context, Result, bail, ensure};
 use std::path::{Component, Path, PathBuf};
 
 /// Names the install's prefix instead of `~/.local`, as tests do.
-pub const PREFIX_ENV: &str = "VENDETTA_INSTALL_PREFIX";
+pub(crate) const PREFIX_ENV: &str = "VENDETTA_INSTALL_PREFIX";
 const LIST: &str = include_str!("../../../../integrations/binaries.txt");
 /// A release's paths of the data folder start with this.
 const DATA: &str = "share/vendetta/";

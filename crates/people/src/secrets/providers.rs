@@ -89,7 +89,7 @@ fn call<A: Serialize, R: DeserializeOwned>(
 
 /// The worker's own call to `scheme`'s provider, with routing's waiting and
 /// error mapping: for callers outside this module.
-pub fn provider_call(
+pub(crate) fn provider_call(
     scheme: &str,
     method: &str,
     args: Value,

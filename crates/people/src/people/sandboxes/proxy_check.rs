@@ -196,7 +196,7 @@ pub fn judge(mode: ProxyMode, seen: &[Seen], output: &str) -> Result<()> {
 /// Whether what the stand-in saw is omp on the shared login: its turn's
 /// request, with no credential but the extension's placeholder, and the reply
 /// printed.
-pub fn judge_omp(seen: &[Seen], output: &str) -> Result<()> {
+pub(crate) fn judge_omp(seen: &[Seen], output: &str) -> Result<()> {
     let placeholder = crate::claude_proxy::OMP_PLACEHOLDER;
     for request in seen {
         if let Some(credential) = &request.authorization {
@@ -294,7 +294,7 @@ impl Stand {
     /// Runs image `tag`'s omp, its extension installed as a sandbox's start
     /// installs it and launched as a sandbox's worker launches it
     /// (`claude_login_environment`), against the stand-in in `scratch`.
-    pub fn check_omp(&self, runtime: &Runtime, tag: &str, scratch: &Path) -> Result<()> {
+    pub(crate) fn check_omp(&self, runtime: &Runtime, tag: &str, scratch: &Path) -> Result<()> {
         use super::provisioner::{VENDETTA, check_binds};
         let socket = Path::new(vendetta_base::proxies::LINK).join(crate::claude_proxy::SOCKET);
         let environment = crate::claude_proxy::claude_login_environment("omp", &socket);
@@ -333,7 +333,7 @@ impl Stand {
     /// on its login bridge (`codex_login_environment`, `codex_login_arguments`),
     /// against the stand-in in `scratch`: a relay in the check stands in for
     /// the bridge, piping loopback to the link's `codex.sock`.
-    pub fn check_codex(&self, runtime: &Runtime, tag: &str, scratch: &Path) -> Result<()> {
+    pub(crate) fn check_codex(&self, runtime: &Runtime, tag: &str, scratch: &Path) -> Result<()> {
         use super::provisioner::check_binds;
         let bridge = crate::login_bridge::Bridge {
             port: CODEX_PORT,
@@ -405,7 +405,7 @@ const CODEX_KEY: &str = "at-vendetta-check";
 
 /// Whether what the stand-in saw is Codex on the bridge's base URLs: its turn,
 /// only the key it was given, and the reply printed.
-pub fn judge_codex(seen: &[Seen], output: &str) -> Result<()> {
+pub(crate) fn judge_codex(seen: &[Seen], output: &str) -> Result<()> {
     for request in seen {
         if let Some(credential) = &request.authorization {
             ensure!(

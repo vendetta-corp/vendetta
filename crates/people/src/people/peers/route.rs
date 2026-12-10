@@ -472,7 +472,7 @@ fn listing(
 
 /// What other people share with this person, as listings show it: live
 /// agents, or with `history` their conversations.
-pub fn shared_entries(control: &mut dyn Handle, history: bool) -> Vec<Value> {
+pub(crate) fn shared_entries(control: &mut dyn Handle, history: bool) -> Vec<Value> {
     let Some(peers) = super::peers() else {
         return Vec::new();
     };
@@ -696,7 +696,7 @@ fn given(share: &Share) -> wire::GivenShare {
     }
 }
 
-pub fn list_shares() -> wire::ShareList {
+pub(crate) fn list_shares() -> wire::ShareList {
     let given = shares::current().shares.iter().map(given).collect();
     let mut received = Vec::new();
     if let Some(peers) = super::peers() {

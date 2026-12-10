@@ -74,7 +74,7 @@ fn run(
 }
 
 /// The image's id, as either runtime writes it.
-pub fn same_image(a: &str, b: &str) -> bool {
+pub(crate) fn same_image(a: &str, b: &str) -> bool {
     let plain = |id: &str| id.trim().trim_start_matches("sha256:").to_owned();
     !a.trim().is_empty() && plain(a) == plain(b)
 }
@@ -163,7 +163,12 @@ fn copy(local: &Runtime, remote: &Runtime, tag: &str, empty: &HashSet<String>) -
 
 /// Copies `tag` from this host's runtime to `sandbox`'s host, unless it is
 /// there, and records the host's id of it.
-pub fn ensure_image(local: &Runtime, remote: &Runtime, sandbox: &Sandbox, tag: &str) -> Result<()> {
+pub(crate) fn ensure_image(
+    local: &Runtime,
+    remote: &Runtime,
+    sandbox: &Sandbox,
+    tag: &str,
+) -> Result<()> {
     let state = vendetta_protocol::state_directory();
     let on_host = sandbox
         .on_host
@@ -215,7 +220,7 @@ pub fn ensure_image(local: &Runtime, remote: &Runtime, sandbox: &Sandbox, tag: &
 /// keep-id) is given back to it. Done as root in a throwaway run of `image`
 /// before the sandbox's container is made: its entrypoint writes to them as
 /// it starts.
-pub fn own_volumes(runtime: &Runtime, sandbox: &Sandbox, image: &str) -> Result<()> {
+pub(crate) fn own_volumes(runtime: &Runtime, sandbox: &Sandbox, image: &str) -> Result<()> {
     let volumes = super::provisioner::spec(sandbox, "", "").volumes;
     let script = "for d in \"$@\"; do [ -z \"$(find \"$d\" ! -user agent -print -quit)\" ] \
         || chown -R agent:agent \"$d\" || exit 1; done";
@@ -230,7 +235,7 @@ pub fn own_volumes(runtime: &Runtime, sandbox: &Sandbox, image: &str) -> Result<
 /// The host's clone, made inside from a bundle of the owner's branches, its
 /// origin `origin` (else the owner's repository's path, as a local clone's).
 /// Done once: a clone already there is left as it is.
-pub fn make_clone(runtime: &Runtime, sandbox: &Sandbox, origin: Option<&str>) -> Result<()> {
+pub(crate) fn make_clone(runtime: &Runtime, sandbox: &Sandbox, origin: Option<&str>) -> Result<()> {
     let clone = sandbox.clone.display().to_string();
     let container = &sandbox.container;
     // The volume's folder is root's when made; the clone is the image user's.
@@ -443,7 +448,7 @@ pub fn heads(runtime: &Runtime, sandbox: &Sandbox, image: &str) -> Result<String
 
 /// A bundle of the clone's branches in `into`, made inside the running
 /// sandbox; `false` when it has none.
-pub fn bundle_out(runtime: &Runtime, sandbox: &Sandbox, into: &Path) -> Result<bool> {
+pub(crate) fn bundle_out(runtime: &Runtime, sandbox: &Sandbox, into: &Path) -> Result<bool> {
     let clone = sandbox.clone.display().to_string();
     let script = "git -C \"$1\" for-each-ref --count=1 --format=x refs/heads/ | grep -q x || exit 3; \
         f=$(mktemp) && git -C \"$1\" bundle create --quiet \"$f\" --branches && cat \"$f\"; \
@@ -468,7 +473,12 @@ pub fn bundle_out(runtime: &Runtime, sandbox: &Sandbox, into: &Path) -> Result<b
 }
 
 /// Sends `bundle` in, where the sandbox fetches `refspec` from it itself.
-pub fn bundle_in(runtime: &Runtime, sandbox: &Sandbox, bundle: &Path, refspec: &str) -> Result<()> {
+pub(crate) fn bundle_in(
+    runtime: &Runtime,
+    sandbox: &Sandbox,
+    bundle: &Path,
+    refspec: &str,
+) -> Result<()> {
     let clone = sandbox.clone.display().to_string();
     let script = "f=$(mktemp) && cat > \"$f\" && git -C \"$1\" fetch --quiet --no-tags \"$f\" \"$2\"; \
         s=$?; rm -f \"$f\"; exit $s";

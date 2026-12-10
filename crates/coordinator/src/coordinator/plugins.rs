@@ -372,7 +372,7 @@ pub fn relay(stream: UnixStream, plugin: &str, coordinator: &Coordinator) -> Res
 /// Where the coordinator's app keeps its paired devices and web push key.
 /// Takes a linked worker's app's read markers into the fleet's, beside the
 /// app's chats, the newest of each kept: the app reads its chats up to them.
-pub fn take_reads(given: &vendetta_protocol::app_reads::Reads) -> Result<()> {
+pub(crate) fn take_reads(given: &vendetta_protocol::app_reads::Reads) -> Result<()> {
     use vendetta_protocol::app_reads::{FLEET, merge, read, write};
     // One worker's link at a time: each merges into what the last wrote.
     static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -408,7 +408,7 @@ static ADOPTED: AtomicBool = AtomicBool::new(false);
 /// Waits, before the plugins start, for the Master's worker's devices,
 /// so the app starts with them and with the key their subscriptions are
 /// bound to; never longer than `within`.
-pub fn wait_adopted(within: Duration) {
+pub(crate) fn wait_adopted(within: Duration) {
     let deadline = std::time::Instant::now() + within;
     while !ADOPTED.load(Ordering::Acquire) && std::time::Instant::now() < deadline {
         thread::sleep(Duration::from_millis(50));
@@ -497,7 +497,7 @@ type Told = (Value, Vec<String>, Option<String>);
 
 /// Copies the devices to each linked worker: at its link, and again on
 /// every change. Runs for the coordinator's life.
-pub fn copy_devices(coordinator: Arc<Coordinator>) -> Result<()> {
+pub(crate) fn copy_devices(coordinator: Arc<Coordinator>) -> Result<()> {
     let every = vendetta_protocol::timer("COORDINATOR_POLL", Duration::from_secs(2));
     thread::Builder::new()
         .name("coordinator devices".into())

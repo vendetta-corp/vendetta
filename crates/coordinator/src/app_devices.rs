@@ -18,7 +18,7 @@ use std::{
 const FILE: &str = "app-devices.json";
 const LOCK: &str = "app-devices.lock";
 /// The app plugin's web push key, which browsers' subscriptions are bound to.
-pub const WEB_PUSH_KEY: &str = "web-push.json";
+pub(crate) const WEB_PUSH_KEY: &str = "web-push.json";
 /// The app plugin's own bounds.
 const MAX_DEVICES: usize = 16;
 
@@ -80,7 +80,7 @@ pub fn merged(
 /// dropping those `revoked`, which it calls under the lock too.
 /// Says whether they changed.
 /// With `coordinator` given, the coordinator's web push key is set too.
-pub fn merge_into(
+pub(crate) fn merge_into(
     directory: &Path,
     given: &[Value],
     revoked: impl FnOnce() -> Result<Vec<String>>,
@@ -140,7 +140,7 @@ fn read(directory: &Path) -> Value {
 }
 
 /// The paired devices in `directory`, never a pending pairing.
-pub fn paired_in(directory: &Path) -> Option<Vec<Value>> {
+pub(crate) fn paired_in(directory: &Path) -> Option<Vec<Value>> {
     directory.join(FILE).exists().then(|| {
         read(directory)["devices"]
             .as_array()

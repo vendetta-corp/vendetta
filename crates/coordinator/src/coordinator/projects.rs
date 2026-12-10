@@ -286,7 +286,7 @@ impl Projects {
     }
 
     /// Drops what a removed worker filed: its checkouts and places.
-    pub fn drop_worker(&self, id: &str) -> Result<()> {
+    pub(crate) fn drop_worker(&self, id: &str) -> Result<()> {
         let mut file = self.file.lock().unwrap();
         let before = file.clone();
         for record in &mut file.projects {

@@ -2,6 +2,8 @@
 //! settings each area reads from `config.toml`, with their checks, and what this process and
 //! worker are.
 
+#![warn(unreachable_pub)]
+
 pub mod config;
 pub mod enrollment;
 pub mod file_wake;

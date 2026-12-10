@@ -73,7 +73,7 @@ fn valid_oid(text: &str) -> bool {
 }
 
 /// The default branch of the repository whose common directory is `common`.
-pub fn default_ref(common: &Path) -> Option<DefaultRef> {
+pub(crate) fn default_ref(common: &Path) -> Option<DefaultRef> {
     let remote = identity::remote_name(common);
     let found = |branch: &str, refname: String| DefaultRef {
         common: common.to_path_buf(),

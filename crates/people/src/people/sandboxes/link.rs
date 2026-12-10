@@ -497,7 +497,7 @@ impl Link {
     }
 
     /// Rereads agents and history right now, and publishes what differs.
-    pub fn refresh_now(&self, links: &Links) {
+    pub(crate) fn refresh_now(&self, links: &Links) {
         let dirty = Dirty {
             agents: true,
             history: true,
@@ -725,7 +725,7 @@ impl Link {
     }
 
     /// Its state as listed: `starting` until the host has read it once.
-    pub fn listed_state(&self) -> vendetta_protocol::rpc::people::SandboxProjectState {
+    pub(crate) fn listed_state(&self) -> vendetta_protocol::rpc::people::SandboxProjectState {
         if self.read.load(Ordering::Acquire) {
             self.known().state.into()
         } else {
@@ -1241,7 +1241,7 @@ fn plain_branch(branch: &str) -> bool {
 /// with this sandbox's name, and paths only inside this sandbox's clone. The
 /// sandbox's claims of its work tree and branch are checked, never trusted
 /// further: the plugin reads the clone only by fetching from it.
-pub fn host_caller(sandbox: &Sandbox, caller: &Value) -> Result<Value> {
+pub(crate) fn host_caller(sandbox: &Sandbox, caller: &Value) -> Result<Value> {
     let key = caller["conversation_key"]
         .as_str()
         .context("Inside a sandbox, only its agents run plugin commands")?;
@@ -1378,7 +1378,7 @@ impl Links {
 
     /// The link of `name`, reading the projects again first when it has
     /// none yet: a project just added is linked before its first launch.
-    pub fn get_fresh(self: &Arc<Self>, name: &str) -> Option<Arc<Link>> {
+    pub(crate) fn get_fresh(self: &Arc<Self>, name: &str) -> Option<Arc<Link>> {
         if let Some(link) = self.get(name) {
             return Some(link);
         }
@@ -1440,7 +1440,7 @@ impl Links {
 
     /// Starts or starts the sandbox named `name` now, for a launch or resume,
     /// and waits for its link.
-    pub fn start_sandbox(self: &Arc<Self>, name: &str) -> Result<Arc<Link>> {
+    pub(crate) fn start_sandbox(self: &Arc<Self>, name: &str) -> Result<Arc<Link>> {
         let settings = self.settings()?;
         let link = self
             .get(name)

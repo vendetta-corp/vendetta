@@ -288,7 +288,7 @@ pub fn load(folder: &Path) -> Result<Workflow> {
 }
 
 /// A workflow from its files, the manifest first.
-pub fn from_files(files: &[(String, String)]) -> Result<Workflow> {
+pub(crate) fn from_files(files: &[(String, String)]) -> Result<Workflow> {
     let Some((first, manifest_text)) = files.first() else {
         bail!("It has no {FILE}");
     };

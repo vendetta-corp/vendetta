@@ -51,7 +51,7 @@ pub fn admin_projects() -> Vec<String> {
 
 /// Checks that `to` names someone or something there, and that it takes
 /// `what` at all.
-pub fn check(to: &To, what: &What) -> Result<()> {
+pub(super) fn check(to: &To, what: &What) -> Result<()> {
     match to {
         To::Everyone => {}
         To::Host => ensure!(

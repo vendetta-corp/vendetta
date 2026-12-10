@@ -110,7 +110,7 @@ pub fn update<T>(state: &Path, change: impl FnOnce(&mut Projects) -> Result<T>) 
 }
 
 /// The settings' projects, as sandboxes are made from them.
-pub fn as_settings(projects: &Projects) -> BTreeMap<String, super::Project> {
+pub(crate) fn as_settings(projects: &Projects) -> BTreeMap<String, super::Project> {
     projects
         .iter()
         .map(|(name, entry)| {

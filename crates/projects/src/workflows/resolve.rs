@@ -251,7 +251,7 @@ pub fn refresh(name: &str, configured: Option<&Configured>) {
 
 /// Takes the workflows the trusted project files name, by project, as the
 /// reconciler applied them; each pass, kept only when changed.
-pub fn set_project_files(files: HashMap<String, Vec<String>>) {
+pub(crate) fn set_project_files(files: HashMap<String, Vec<String>>) {
     with(|state| {
         if state.files != files {
             state.files = files;

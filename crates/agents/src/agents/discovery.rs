@@ -98,7 +98,7 @@ pub(super) struct Signal {
 
 /// The detail of an agent whose usage limit resets at `resets_ms`, in this
 /// host's time: the day too when not today.
-pub fn limited_detail(resets_ms: Option<i64>) -> String {
+pub(crate) fn limited_detail(resets_ms: Option<i64>) -> String {
     use chrono::{Local, TimeZone};
     let Some(at) = resets_ms.and_then(|ms| Local.timestamp_millis_opt(ms).single()) else {
         return LIMITED.into();
@@ -114,12 +114,12 @@ pub fn limited_detail(resets_ms: Option<i64>) -> String {
 /// What a limited agent's detail starts with.
 pub const LIMITED: &str = "Usage limit reached";
 /// The detail of an agent whose usage limit has reset since its turn ended on it.
-pub const LIMIT_RESET: &str = "Usage limit reset";
+pub(crate) const LIMIT_RESET: &str = "Usage limit reset";
 
 /// The detail of an unknown agent whose Mod Claude holds until it loads the
 /// organization's policy: a sandbox's Claude fetches it through the proxy at
 /// each start.
-pub const POLICY_WAIT: &str = "Waiting for Claude's organization policy";
+pub(crate) const POLICY_WAIT: &str = "Waiting for Claude's organization policy";
 
 /// What a record's agent shows as its detail: an unknown one says when it
 /// waits on the policy.
@@ -132,7 +132,7 @@ fn hook_detail(hook: &vendetta_harness::status::HookRecord) -> String {
 }
 
 /// The detail of an agent whose last turn ended on its login refused.
-pub const LOGIN_REFUSED: &str = "Login expired";
+pub(crate) const LOGIN_REFUSED: &str = "Login expired";
 
 /// `signal` as shown now: a limit whose reset time has passed reads idle; a
 /// refused login reads so while it waits.
@@ -228,7 +228,7 @@ pub struct Discovered {
 #[cfg(test)]
 impl Discovered {
     /// An agent in a terminal of its own, outside every tmux server.
-    pub fn outside_tmux(agent: Agent) -> Self {
+    pub(crate) fn outside_tmux(agent: Agent) -> Self {
         Self {
             ancestry: vec![agent.pid],
             agent,

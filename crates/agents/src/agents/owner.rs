@@ -88,7 +88,7 @@ type Processes = HashMap<u32, (u32, String)>;
 /// Rule 1: the agent of this worker's among `pid` and its ancestors. A
 /// provider whose environment names another state directory is another
 /// worker's, as an owned test's are; the walk goes on past it.
-pub fn agent_among(pid: u32, processes: &Processes) -> Option<(u32, String)> {
+pub(crate) fn agent_among(pid: u32, processes: &Processes) -> Option<(u32, String)> {
     let state = vendetta_protocol::state_directory();
     agent_among_with(pid, processes, |pid, name| {
         let command_line = vendetta_protocol::process::command_line(pid).unwrap_or_default();

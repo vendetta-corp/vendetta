@@ -126,7 +126,7 @@ pub fn fail(id: &str, error: String) {
 
 /// This process's own program: on Linux the file it runs, even once a
 /// reinstall replaced it; elsewhere the program at its path.
-pub fn own_program() -> std::path::PathBuf {
+pub(crate) fn own_program() -> std::path::PathBuf {
     if cfg!(target_os = "linux") {
         return "/proc/self/exe".into();
     }
@@ -284,7 +284,7 @@ fn follow(
 
 /// Runs `argv` to its end, for a quick command: its standard output, or
 /// an error with what it said.
-pub fn run_now(argv: &[OsString], limit: Duration) -> Result<String> {
+pub(crate) fn run_now(argv: &[OsString], limit: Duration) -> Result<String> {
     let output = crate::people::sandboxes::provisioner::bounded(command(argv)?, limit)?;
     let stdout = output.stdout.clone();
     if output.success() {

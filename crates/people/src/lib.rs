@@ -3,6 +3,8 @@
 //! `vendetta-agents`; what it asks of the areas above is `people::above`,
 //! which the binary registers.
 
+#![warn(unreachable_pub)]
+
 pub mod claude_login;
 pub mod claude_proxy;
 pub mod credentials;

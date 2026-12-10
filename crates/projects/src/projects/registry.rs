@@ -1121,7 +1121,7 @@ pub fn bindings() -> serde_json::Map<String, serde_json::Value> {
 
 /// The workflows each project's file applies, by id, as the coordinator
 /// holds them: none while alone.
-pub fn shared_workflows() -> BTreeMap<String, Vec<String>> {
+pub(crate) fn shared_workflows() -> BTreeMap<String, Vec<String>> {
     if !coordinated() {
         return BTreeMap::new();
     }
@@ -1132,7 +1132,7 @@ pub fn shared_workflows() -> BTreeMap<String, Vec<String>> {
 
 /// Sends the workflows project `id`'s file applies to the coordinator, and
 /// keeps them as sent.
-pub fn share_workflows(id: &str, workflows: Vec<String>) -> Result<()> {
+pub(crate) fn share_workflows(id: &str, workflows: Vec<String>) -> Result<()> {
     let request = vendetta_protocol::rpc::coordinator::ProjectsWorkflows {
         id: id.into(),
         workflows: workflows.clone(),
@@ -1157,7 +1157,7 @@ pub fn me() -> String {
 }
 
 /// Sends project `id`'s bindings to the coordinator, and keeps them as sent.
-pub fn share_bindings(id: &str, agents: Vec<serde_json::Value>) -> Result<()> {
+pub(crate) fn share_bindings(id: &str, agents: Vec<serde_json::Value>) -> Result<()> {
     let request = vendetta_protocol::rpc::coordinator::ProjectsBindings {
         id: id.into(),
         agents: agents.clone(),

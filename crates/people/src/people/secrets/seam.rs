@@ -8,7 +8,7 @@ use vendetta_protocol::secrets::{AgentRef, AuditEntry, ErrorCode, SERVICE_PREFIX
 
 /// The host serves a sandbox agent's `secret_*` call as it does a local
 /// agent's, for `agent` under its sandbox-wrapped key.
-pub fn serve_agent(
+pub(crate) fn serve_agent(
     method: &str,
     params: Value,
     agent: AgentRef,
@@ -24,7 +24,7 @@ pub fn serve_agent(
 }
 
 /// The schemes this worker's own plugins serve.
-pub fn local_schemes() -> Vec<String> {
+pub(crate) fn local_schemes() -> Vec<String> {
     vendetta_plugins::services::list()["services"]
         .as_array()
         .into_iter()
@@ -36,7 +36,12 @@ pub fn local_schemes() -> Vec<String> {
 
 /// The worker's own call to its `secrets-SCHEME` provider, only one the
 /// owner trusts: an impostor serving the scheme is never asked.
-pub fn provider_call(scheme: &str, method: &str, args: Value, stop: &AtomicBool) -> Result<Value> {
+pub(crate) fn provider_call(
+    scheme: &str,
+    method: &str,
+    args: Value,
+    stop: &AtomicBool,
+) -> Result<Value> {
     let trusted = crate::secrets::worker()
         .trusted_providers()
         .into_iter()
@@ -51,6 +56,6 @@ pub fn provider_call(scheme: &str, method: &str, args: Value, stop: &AtomicBool)
 }
 
 /// Appends an entry to this worker's audit.
-pub fn record_audit(entry: AuditEntry) -> Result<()> {
+pub(crate) fn record_audit(entry: AuditEntry) -> Result<()> {
     crate::secrets::worker().record(entry).map(|_| ())
 }

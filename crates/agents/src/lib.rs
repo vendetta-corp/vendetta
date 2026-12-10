@@ -3,6 +3,8 @@
 //! builds on `vendetta-base`; what it asks of the areas above is
 //! `agents::above`, which the binary registers.
 
+#![warn(unreachable_pub)]
+
 pub mod agents;
 pub mod terminals;
 

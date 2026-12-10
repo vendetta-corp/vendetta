@@ -17,7 +17,7 @@ const WAIT: Duration = Duration::from_secs(2 * 60 * 60);
 
 /// What the sandboxes' job did after an update.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Sandboxes {
+pub(super) struct Sandboxes {
     /// `started`, `running` (still, when the wait ended), `done`, `failed`,
     /// or `unreachable` (no worker answered to start it; it starts the job
     /// itself once it runs).

@@ -422,7 +422,7 @@ impl Store {
     }
 
     /// A removed person's entries: theirs and their projects'.
-    pub fn forget_person(&mut self, person: &str) -> bool {
+    pub(crate) fn forget_person(&mut self, person: &str) -> bool {
         let before = self.entries.len();
         self.entries
             .retain(|entry| entry.to.person() != Some(person));
@@ -430,7 +430,7 @@ impl Store {
     }
 
     /// A removed sandbox project's entries.
-    pub fn forget_project(&mut self, owner: Option<&str>, name: &str) -> bool {
+    pub(crate) fn forget_project(&mut self, owner: Option<&str>, name: &str) -> bool {
         let project = To::Project {
             owner: owner.map(str::to_owned),
             name: name.to_owned(),

@@ -195,7 +195,7 @@ pub fn configured(provider: &str) -> bool {
 }
 
 /// The arguments `provider`'s configured command gives its program.
-pub fn leading_arguments(provider: &str) -> Vec<String> {
+pub(crate) fn leading_arguments(provider: &str) -> Vec<String> {
     settings()
         .harnesses
         .get(provider)
@@ -239,7 +239,7 @@ fn settings() -> &'static Settings {
 }
 
 /// `[harnesses.PROVIDER] logins` as configured.
-pub fn configured_logins(provider: &str) -> vendetta_base::logins::Logins {
+pub(crate) fn configured_logins(provider: &str) -> vendetta_base::logins::Logins {
     settings()
         .harnesses
         .get(provider)

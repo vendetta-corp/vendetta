@@ -37,14 +37,14 @@ pub fn admin_name() -> String {
 pub const MOUNT: &str = "/run/vendetta-claude";
 use vendetta_base::proxies::LINK;
 /// The `vendetta` a sandbox's processes run, which runs the MCP bridge there.
-pub const SANDBOX_BRIDGE: &str = "/usr/local/bin/vendetta";
+pub(crate) const SANDBOX_BRIDGE: &str = "/usr/local/bin/vendetta";
 pub const SOCKET: &str = vendetta_base::proxies::CLAUDE_SOCKET;
 /// What Claude runs with in a target: its native socket mode.
 pub const PLACEHOLDER: &str = "ssh-placeholder";
 /// Token mode: the forwarder's loopback address inside a sandbox, and the
 /// constant token Claude sends it (the socket names the target).
 pub const FORWARD: &str = "127.0.0.1:47111";
-pub const TOKEN_MODE_TOKEN: &str = "vendetta-proxy";
+pub(crate) const TOKEN_MODE_TOKEN: &str = "vendetta-proxy";
 
 /// `vendetta claude-forward`: token mode's forwarder inside a sandbox, from
 /// a loopback port to the proxy's socket, byte for byte.
@@ -99,12 +99,12 @@ fn settings() -> Settings {
 }
 
 /// `[claude] login` as written.
-pub fn default_setting() -> Default {
+pub(crate) fn default_setting() -> Default {
     settings().login
 }
 
 /// The source a target whose entry names none takes now.
-pub fn default_login() -> Login {
+pub(crate) fn default_login() -> Login {
     match default_setting() {
         Default::Auto if vendetta_base::proxies::claude() => Login::Coordinator,
         Default::Auto | Default::Own => Login::Own,
@@ -141,7 +141,7 @@ pub struct Target {
 /// Before a sandbox runs or starts: its target folder exists (Docker would
 /// make a missing bind source as root): the admin makes their own; a
 /// person's is the admin's proxy's to make.
-pub fn prepare_sandbox(dir: &Path, admin: bool) -> Result<()> {
+pub(crate) fn prepare_sandbox(dir: &Path, admin: bool) -> Result<()> {
     if admin {
         std::fs::create_dir_all(dir)?;
         std::fs::set_permissions(dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
@@ -339,7 +339,7 @@ pub fn current_targets() -> Result<Vec<Target>> {
 }
 
 /// The people the proxies serve: this registry's ready ones.
-pub fn served_people(state: &Path) -> Result<Vec<String>> {
+pub(crate) fn served_people(state: &Path) -> Result<Vec<String>> {
     Ok(crate::people::members::registry::Store::peek(state)?
         .instances
         .into_iter()
@@ -405,7 +405,7 @@ pub fn own_targets() -> bool {
 pub const HOST_TOOLS: &str = "agents";
 
 /// Its folder: `<state>/tools/host`, whose `shared/plugin` their Claude loads.
-pub fn host_tools_dir() -> PathBuf {
+pub(crate) fn host_tools_dir() -> PathBuf {
     vendetta_protocol::state_directory().join("tools/host")
 }
 
@@ -629,14 +629,14 @@ pub fn status() -> Value {
 /// Where omp's Anthropic requests go while it takes a proxied login: a host
 /// that resolves nowhere, which Vendetta's omp extension sends to the socket
 /// (`plugins/harness-omp/integrations/omp.ts`), so without it they fail.
-pub const OMP_CLAUDE_ORIGIN: &str = "http://claude.vendetta.invalid";
+pub(crate) const OMP_CLAUDE_ORIGIN: &str = "http://claude.vendetta.invalid";
 
 /// The variable naming that socket to the extension.
-pub const OMP_CLAUDE_SOCKET: &str = "VENDETTA_ANTHROPIC_UNIX_SOCKET";
+pub(crate) const OMP_CLAUDE_SOCKET: &str = "VENDETTA_ANTHROPIC_UNIX_SOCKET";
 
 /// The key the extension gives omp in the login's place (`claudePlaceholder`),
 /// which the proxy drops.
-pub const OMP_PLACEHOLDER: &str = "sk-ant-oat01-vendetta-placeholder";
+pub(crate) const OMP_PLACEHOLDER: &str = "sk-ant-oat01-vendetta-placeholder";
 
 /// The variables that give `provider` the Claude login behind `socket`:
 /// Claude's socket mode with a placeholder token; for omp, its base URL and

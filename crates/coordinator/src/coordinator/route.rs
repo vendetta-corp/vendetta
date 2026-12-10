@@ -21,7 +21,7 @@ use vendetta_people::people::remote::{Bounds, Wrapping};
 use vendetta_protocol::{Event, worker_identity, worker_key};
 
 /// The listings a worker may ask the fleet's of.
-pub const LISTINGS: &[&str] = &[
+pub(crate) const LISTINGS: &[&str] = &[
     "list_agents",
     "list_history",
     "list_sandboxes",
@@ -36,7 +36,7 @@ pub const LISTINGS: &[&str] = &[
 
 /// What another worker asks of the Master's: starting it, and the command
 /// feed's prompt to it.
-pub const MASTER_CALLS: &[&str] = &["start_master", "master_feed"];
+pub(crate) const MASTER_CALLS: &[&str] = &["start_master", "master_feed"];
 
 /// How each listing call is bounded: a worker slow to answer is left out.
 const LISTING_TIME: Duration = Duration::from_secs(10);
@@ -369,7 +369,7 @@ impl Router {
 
 /// What a worker asks of another's hosts: the owner's, checked by the asking
 /// worker.
-pub const HOST_CALLS: &[&str] = &[
+pub(crate) const HOST_CALLS: &[&str] = &[
     "host_options",
     "host_list",
     "host_create",
@@ -381,7 +381,7 @@ pub const HOST_CALLS: &[&str] = &[
 ];
 
 /// What one worker asks of another's schedule.
-pub const SCHEDULE_CALLS: &[&str] = &["run_schedule", "trigger_schedule"];
+pub(crate) const SCHEDULE_CALLS: &[&str] = &["run_schedule", "trigger_schedule"];
 
 /// The keys `args` names, each worker `id`'s own again; another's is refused.
 fn unwrap_keys(id: &str, args: &mut Value) -> Result<()> {

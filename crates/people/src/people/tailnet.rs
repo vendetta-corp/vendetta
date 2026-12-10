@@ -249,11 +249,11 @@ pub fn in_use(moved: Option<&Moved>, public_url: &str) -> String {
     }
 }
 
-pub fn read_moved(state: &Path) -> Option<Moved> {
+pub(crate) fn read_moved(state: &Path) -> Option<Moved> {
     serde_json::from_slice(&std::fs::read(state.join(MOVED)).ok()?).ok()
 }
 
-pub fn write_moved(state: &Path, moved: &Moved) -> Result<()> {
+pub(crate) fn write_moved(state: &Path, moved: &Moved) -> Result<()> {
     ensure!(
         moved.url.starts_with("wss://") && !moved.url.contains(char::is_whitespace),
         "An app address is a wss:// URL"

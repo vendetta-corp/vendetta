@@ -12,13 +12,13 @@ use vendetta_protocol::secrets::{
 };
 use vendetta_secrets::coded;
 
-pub const SCHEME: &str = vendetta_secrets::policy::SYNCED_PROVIDER.0;
+pub(super) const SCHEME: &str = vendetta_secrets::policy::SYNCED_PROVIDER.0;
 const VAULT: &str = "synced";
 /// The plugin a trusted list names for it: the worker itself.
-pub const PLUGIN: &str = vendetta_secrets::policy::SYNCED_PROVIDER.1;
+pub(super) const PLUGIN: &str = vendetta_secrets::policy::SYNCED_PROVIDER.1;
 
 /// Whether this worker serves it: once it joined a coordinator.
-pub fn served() -> bool {
+pub(super) fn served() -> bool {
     vendetta_base::enrollment::worker_id().is_some()
 }
 
@@ -41,7 +41,7 @@ fn item(name: &str) -> Item {
     }
 }
 
-pub fn status() -> ProviderStatus {
+pub(super) fn status() -> ProviderStatus {
     ProviderStatus {
         name: "Synced credentials".into(),
         state: ProviderState::Ready,
@@ -54,7 +54,7 @@ pub fn status() -> ProviderStatus {
     }
 }
 
-pub fn search(args: &SearchArgs) -> SearchResult {
+pub(super) fn search(args: &SearchArgs) -> SearchResult {
     let wanted = args
         .vaults
         .as_ref()
@@ -89,7 +89,7 @@ fn named(vault: &str, name: &str, field: &str) -> Result<String> {
     Ok(name.to_owned())
 }
 
-pub fn describe(reference: &SecretRef) -> Result<Described> {
+pub(super) fn describe(reference: &SecretRef) -> Result<Described> {
     let name = named(
         reference.vault(),
         reference.item(),
@@ -101,7 +101,7 @@ pub fn describe(reference: &SecretRef) -> Result<Described> {
     })
 }
 
-pub fn reveal(args: &RevealArgs) -> Result<SecretValue> {
+pub(super) fn reveal(args: &RevealArgs) -> Result<SecretValue> {
     let name = named(&args.vault, &args.item, &args.field)?;
     let Some(value) = crate::credentials::value(&name)? else {
         return Err(coded(
