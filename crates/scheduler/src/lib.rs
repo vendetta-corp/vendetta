@@ -875,7 +875,7 @@ pub fn command(agents: &dyn Agents, socket: Option<PathBuf>, command: Command) -
     let socket = absolute(&agents.resolve_socket(socket)?)?;
     if let Command::Run { startup_id } = command {
         vendetta_protocol::exit_on_panic();
-        return run(agents, &Paths::new()?, &socket, startup_id);
+        return serve(agents, &socket, startup_id);
     }
     let command = match command {
         Command::Add(mut args) => {
@@ -885,6 +885,12 @@ pub fn command(agents: &dyn Agents, socket: Option<PathBuf>, command: Command) -
         command => command,
     };
     print_json(&request(agents, &socket, command)?)
+}
+
+/// The scheduler of the calling thread's state, until `schedule stop`; `schedule
+/// run` is it as its own process, which any panic ends.
+pub fn serve(agents: &dyn Agents, socket: &Path, startup_id: Option<String>) -> Result<()> {
+    run(agents, &Paths::new()?, socket, startup_id)
 }
 
 /// `schedule add` naming no conversation, run by an agent: that agent's own,

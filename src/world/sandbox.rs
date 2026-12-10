@@ -51,11 +51,36 @@ struct Made {
     spec: Spec,
     /// The id of the image it runs.
     image: String,
-    /// Its instance, whose environment every process in it has.
-    instance: Arc<Instance>,
-    running: Option<Arc<Worker>>,
+    /// The environment every process in it has: set, or unset (`None`).
+    env: Vec<(String, Option<std::ffi::OsString>)>,
+    running: Option<Running>,
+}
+
+/// A started container's processes, each an instance of its own as each
+/// is a process of its own there.
+struct Running {
+    worker: Arc<Worker>,
+    /// Its scheduler, beside its worker as the entrypoint runs it.
+    scheduler: Arc<Instance>,
+    scheduling: Option<std::thread::JoinHandle<Result<()>>>,
+    /// Its tmux server's socket.
+    tmux: PathBuf,
     /// Its reporters' ends, which end with it as their processes would.
     reporters: Vec<UnixStream>,
+}
+
+impl Made {
+    /// A new process in it: an instance with its environment.
+    fn process(&self, name: &str) -> Arc<Instance> {
+        let instance = Instance::new(format!("{name} in {}", self.spec.name));
+        for (variable, value) in &self.env {
+            match value {
+                Some(value) => instance.set_var(variable, value),
+                None => instance.remove_var(variable),
+            }
+        }
+        instance
+    }
 }
 
 impl Boxes {
@@ -89,7 +114,8 @@ impl Boxes {
             .unwrap()
             .containers
             .get(name)
-            .and_then(|made| made.running.clone())
+            .and_then(|made| made.running.as_ref())
+            .map(|running| running.worker.clone())
     }
 
     /// Makes container `spec` and starts it, as a runtime's `run` does.
@@ -125,10 +151,11 @@ impl Boxes {
             std::fs::create_dir_all(at.parent().unwrap())?;
             std::os::unix::fs::symlink(self.volume(&volume.volume), &at)?;
         }
-        let instance = Instance::new(format!("sandbox {}", spec.name));
-        for (name, value) in &spec.env {
-            instance.set_var(name, value);
-        }
+        let mut env: Vec<(String, Option<std::ffi::OsString>)> = spec
+            .env
+            .iter()
+            .map(|(name, value)| (name.clone(), Some(value.into())))
+            .collect();
         for (name, value) in [
             ("HOME", home.clone()),
             ("XDG_STATE_HOME", home.join(".local/state")),
@@ -137,20 +164,24 @@ impl Boxes {
             ("XDG_RUNTIME_DIR", folder.join("runtime")),
             ("TMUX_TMPDIR", folder.join("tmux")),
             ("CLAUDE_CONFIG_DIR", home.join(".claude")),
+            // The fixture harness's transcripts, in the state volume.
+            (
+                "FIXTURE_AGENT_DIR",
+                home.join(".local/state/world/fixture-home"),
+            ),
         ] {
-            instance.set_var(name, value);
+            env.push((name.into(), Some(value.into())));
         }
         for name in ["TMUX", "TMUX_PANE", "VENDETTA_CONFIG"] {
-            instance.remove_var(name);
+            env.push((name.into(), None));
         }
         state.containers.insert(
             spec.name.clone(),
             Made {
                 spec,
                 image,
-                instance,
+                env,
                 running: None,
-                reporters: Vec::new(),
             },
         );
         Ok(())
@@ -166,7 +197,7 @@ impl Boxes {
     }
 
     fn start(&self, name: &str) -> Result<()> {
-        let (instance, spec) = {
+        let (instance, scheduler) = {
             let state = self.state.lock().unwrap();
             let made = state
                 .containers
@@ -175,7 +206,7 @@ impl Boxes {
             if made.running.is_some() {
                 return Ok(());
             }
-            (made.instance.clone(), made.spec.clone())
+            (made.process("worker"), made.process("scheduler"))
         };
         // What the image's entrypoint does: its folders, its tmux session in
         // the clone, and the harness its agents run (the fixture's, whose
@@ -195,7 +226,6 @@ impl Boxes {
         );
         let agents = home.join(".local/state/world");
         std::fs::create_dir_all(agents.join("fixture-home/sessions/fixture"))?;
-        instance.set_var("FIXTURE_AGENT_DIR", agents.join("fixture-home"));
         let launcher = instance.run(|| {
             super::private(&vendetta_protocol::state_directory());
             super::private(&vendetta_agents::agents::interactive::directory()?);
@@ -219,9 +249,30 @@ impl Boxes {
         std::os::unix::fs::symlink(self.folder(name).join("config.toml"), &config)?;
         let toml = format!("[harnesses.fixture]\ncommand = [{launcher:?}]\n");
         let worker = Worker::start_in(instance, &self.folder(name), None, &toml, Some(&socket))
-            .with_context(|| format!("starting {}'s worker", spec.name))?;
+            .with_context(|| format!("starting {name}'s worker"))?;
+        let scheduling = {
+            let socket = socket.clone();
+            scheduler.run(|| {
+                vendetta_instance::Builder::new()
+                    .name(format!("scheduler {name}"))
+                    .spawn(move || {
+                        crate::configure(None)?;
+                        vendetta_scheduler::serve(
+                            &vendetta_projects::scheduling::Worker,
+                            &socket,
+                            None,
+                        )
+                    })
+            })?
+        };
         if let Some(made) = self.state.lock().unwrap().containers.get_mut(name) {
-            made.running = Some(Arc::new(worker));
+            made.running = Some(Running {
+                worker: Arc::new(worker),
+                scheduler,
+                scheduling: Some(scheduling),
+                tmux: socket,
+                reporters: Vec::new(),
+            });
         }
         Ok(())
     }
@@ -233,18 +284,31 @@ impl Boxes {
                 .containers
                 .get_mut(name)
                 .with_context(|| format!("no such container: {name}"))?;
-            for reporter in made.reporters.drain(..) {
-                let _ = reporter.shutdown(std::net::Shutdown::Both);
-            }
             made.running.take()
         };
-        if let Some(worker) = running {
-            worker.stop_now()?;
-            // Everything else in it ends with it: its tmux server and agents.
-            let mut tmux = worker.run(|| vendetta_instance::command("tmux"));
-            tmux.args(["-L", TMUX, "kill-server"]);
-            let _ = vendetta_provision::bounded(tmux, std::time::Duration::from_secs(10));
+        let Some(mut running) = running else {
+            return Ok(());
+        };
+        for reporter in running.reporters.drain(..) {
+            let _ = reporter.shutdown(std::net::Shutdown::Both);
         }
+        running.scheduler.run(|| {
+            vendetta_scheduler::command(
+                &vendetta_projects::scheduling::Worker,
+                Some(running.tmux.clone()),
+                vendetta_scheduler::Command::Stop,
+            )
+        })?;
+        if let Some(scheduling) = running.scheduling.take() {
+            scheduling
+                .join()
+                .map_err(|_| anyhow::anyhow!("{name}'s scheduler panicked"))??;
+        }
+        running.worker.stop_now()?;
+        // Everything else in it ends with it: its tmux server and agents.
+        let mut tmux = running.worker.run(|| vendetta_instance::command("tmux"));
+        tmux.args(["-L", TMUX, "kill-server"]);
+        let _ = vendetta_provision::bounded(tmux, std::time::Duration::from_secs(10));
         Ok(())
     }
 
@@ -288,14 +352,7 @@ impl Boxes {
             return self.vendetta(name, command);
         }
         let instance = match name {
-            Some(name) => self
-                .state
-                .lock()
-                .unwrap()
-                .containers
-                .get(name)
-                .map(|made| made.instance.clone())
-                .with_context(|| format!("no such container: {name}"))?,
+            Some(name) => self.process(name, program)?,
             None => Instance::new("throwaway"),
         };
         let map = |text: &str| match name {
@@ -313,17 +370,41 @@ impl Boxes {
         vendetta_provision::bounded(process, std::time::Duration::from_secs(60))
     }
 
-    /// `vendetta …` in container `name`, run in its instance: the commands
-    /// the host runs inside, `agent` ones.
-    fn vendetta(&self, name: Option<&str>, command: &[String]) -> Result<Ran> {
-        let worker = name
-            .and_then(|name| self.worker(name))
-            .context("vendetta runs only in a running container here")?;
+    /// A new process in running container `name`.
+    fn process(&self, name: &str, program: &str) -> Result<Arc<Instance>> {
+        let state = self.state.lock().unwrap();
+        let made = state
+            .containers
+            .get(name)
+            .filter(|made| made.running.is_some())
+            .with_context(|| format!("{name} is not running"))?;
+        Ok(made.process(program))
+    }
+
+    /// `vendetta …` in container `name`, as its own process there: `agent`
+    /// and `schedule` commands, whose output only says whether they did.
+    pub(crate) fn vendetta(&self, name: Option<&str>, command: &[String]) -> Result<Ran> {
+        let instance = self.process(
+            name.context("vendetta runs only in a running container here")?,
+            "vendetta",
+        )?;
         let cli = <crate::Cli as clap::Parser>::try_parse_from(command)?;
-        let Some(crate::Action::Agent { command }) = cli.command else {
-            bail!("a world sandbox runs only `vendetta agent` commands: {command:?}");
-        };
-        let ran = worker.run(|| vendetta_agents::agents::agent_cli::command(command));
+        let ran = instance.run(|| {
+            crate::configure(None)?;
+            match cli.command {
+                Some(crate::Action::Agent { command }) => {
+                    vendetta_agents::agents::agent_cli::command(command)
+                }
+                Some(crate::Action::Schedule { command }) => vendetta_scheduler::command(
+                    &vendetta_projects::scheduling::Worker,
+                    None,
+                    *command,
+                ),
+                _ => {
+                    bail!("a world sandbox runs only `vendetta agent` and `schedule`: {command:?}")
+                }
+            }
+        });
         Ok(match ran {
             Ok(()) => Ran {
                 code: 0,
@@ -346,8 +427,15 @@ impl Boxes {
             .with_context(|| format!("{name} is not running"))?;
         let (near, far) = UnixStream::pair()?;
         let output = far.try_clone()?;
-        if let Some(made) = self.state.lock().unwrap().containers.get_mut(name) {
-            made.reporters.push(far.try_clone()?);
+        if let Some(running) = self
+            .state
+            .lock()
+            .unwrap()
+            .containers
+            .get_mut(name)
+            .and_then(|made| made.running.as_mut())
+        {
+            running.reporters.push(far.try_clone()?);
         }
         worker.run(|| {
             vendetta_instance::Builder::new()
