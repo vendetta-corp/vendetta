@@ -26,8 +26,15 @@ pub const TMUX: &str = "/usr/bin/tmux";
 pub const GIT: &str = "/usr/bin/git";
 pub(crate) const BASH: &str = "/bin/bash";
 
-/// The provisioner people's sandboxes always use: the admin's rootless Podman
-/// (tests name another, the fake, in `VENDETTA_TEST_PEOPLE_RUNTIME`).
+/// The provisioner people's sandboxes always use: the admin's rootless Podman.
+#[cfg(not(feature = "test-hooks"))]
+pub(crate) fn people() -> String {
+    "podman".to_owned()
+}
+
+/// The provisioner people's sandboxes use: Podman, or in the tests' build
+/// another, the fake, named in `VENDETTA_TEST_PEOPLE_RUNTIME`.
+#[cfg(feature = "test-hooks")]
 pub(crate) fn people() -> String {
     vendetta_instance::var("VENDETTA_TEST_PEOPLE_RUNTIME")
         .ok()

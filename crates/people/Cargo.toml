@@ -6,9 +6,10 @@ description = "The people layer of the vendetta binary: people and sharing, sand
 license = "AGPL-3.0-only"
 
 [features]
-# What tests in another crate run in their own process (a sandbox runtime
-# and its reporter, an install's hash): enabled only by dev-dependencies.
-test-hooks = ["vendetta-provision/test-hooks"]
+# What tests run: a sandbox runtime and its reporter in their own process,
+# an install's hash, people's sandboxes on another provisioner. Never in a
+# shipped build.
+test-hooks = ["vendetta-provision/test-hooks", "vendetta-base/test-hooks"]
 
 [dependencies]
 vendetta-instance = { path = "../instance" }

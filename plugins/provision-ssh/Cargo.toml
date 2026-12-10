@@ -9,6 +9,10 @@ license = "AGPL-3.0-only"
 name = "vendetta-provision-ssh"
 path = "src/main.rs"
 
+[features]
+# Hosts whose sandboxes the tests' fake provisioner makes: never shipped.
+test-hooks = []
+
 [dependencies]
 anyhow.workspace = true
 serde_json.workspace = true
