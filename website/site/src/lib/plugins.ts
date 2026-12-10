@@ -1,5 +1,6 @@
 //! The plugins that ship with Vendetta, read at build from each folder's PLUGIN.md and
 //! integrations/plugins.txt. A missing file, key, docs page, or screenshot fails the build.
+//! A plugin whose Cargo.toml says `publish = false` is for tests and has no page.
 import fs from "node:fs";
 import path from "node:path";
 import { getMedia, type Manifest } from "./media";
@@ -98,13 +99,20 @@ function packageOf(folder: string): string | undefined {
   return fs.readFileSync(cargo, "utf8").match(/^name = "([^"]+)"/m)?.[1];
 }
 
+/** A plugin that is never published: a test's, such as provision-fake. */
+function testOnly(folder: string): boolean {
+  const cargo = path.join(repo, folder, "Cargo.toml");
+  return fs.existsSync(cargo) && /^publish = false$/m.test(fs.readFileSync(cargo, "utf8"));
+}
+
 function load(): Plugin[] {
   const all = groups();
   const pages = docsPages();
   const folders = [
     ...fs.readdirSync(path.join(repo, "plugins"), { withFileTypes: true })
       .filter((entry) => entry.isDirectory())
-      .map((entry) => `plugins/${entry.name}`),
+      .map((entry) => `plugins/${entry.name}`)
+      .filter((folder) => !testOnly(folder)),
     "apps/tui",
   ];
   const errors: string[] = [];
