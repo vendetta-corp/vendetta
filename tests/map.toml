@@ -1343,6 +1343,12 @@ paths = ["crates/agents/src/agents/discovery.rs", "crates/agents/src/agents/disc
 before = ["itest", "harness-echo"]
 
 [[test]]
+run = "cargo nextest run --locked -p vendetta --test plugin_install"
+within = "tests/rust-tests"
+paths = ["examples/plugins/**", "docs/plugin-authoring.md"]
+note = "vendetta plugin install, search, own groups, and remove against the debug binary; the docs' example is the published one."
+
+[[test]]
 run = "python3 tests/plugin_install.py"
 tier = "nightly"
 note = "vendetta plugin install from a local repository's subfolder, the worker running it, an update and Remove from Settings' Plugins page."

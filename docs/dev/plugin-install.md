@@ -38,7 +38,7 @@ docs/plugins.md, "Installing one" and "Publishing a plugin".
 
 ## Validation
 
-`cargo nextest run -p vendetta plugins::install`, `python3 tests/install_plugins.py`, and `python3 tests/plugin_install.py`: the
+`cargo nextest run -p vendetta plugins::install`, `cargo nextest run -p vendetta --test plugin_install`, `python3 tests/install_plugins.py`, and `python3 tests/plugin_install.py` (nightly): the
 example plugin installed from a local repository's subfolder, run by an owned worker,
 updated and removed from the Plugins page.
 
