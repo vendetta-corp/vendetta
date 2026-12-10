@@ -4856,6 +4856,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "vendetta-provision-fake"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "vendetta-provision",
+]
+
+[[package]]
 name = "vendetta-provision-microvm"
 version = "0.1.0"
 dependencies = [

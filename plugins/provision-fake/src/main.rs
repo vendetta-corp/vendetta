@@ -1,0 +1,949 @@
+//! `vendetta-provision-fake`: sandboxes as local process trees, for tests of
+//! what the core does with a sandbox (docs/dev/sandboxes.md). No image and no
+//! container runtime: a sandbox is the image's entrypoint run by bubblewrap in
+//! its own user, PID, UTS, IPC, and mount namespaces over this host's read-only
+//! root, its writable folders (`/home`, `/tmp`, an overlay on `/etc`) and
+//! volumes in a scratch folder, `[sandboxes] runtime = "fake"`. An "image" is
+//! the build context's programs and the environment its Dockerfile's sandbox
+//! stage sets; `exec` joins its namespaces. Limits, networks,
+//! users, and ownership are not modelled: those stay with the real runtimes'
+//! tests. Every `VENDETTA_TEST_*` variable the core runs it with reaches the
+//! sandbox, so a test's timers apply inside too.
+
+mod image;
+
+use anyhow::{Context, Result, bail, ensure};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, HashMap},
+    fs,
+    io::Read,
+    os::unix::{fs::OpenOptionsExt, process::CommandExt},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    time::{Duration, Instant},
+};
+use vendetta_provision::{
+    Argv, Bind, Call, Container, Description, Endpoint, ImageUser, Provisioner, Request, Spec,
+    Stats, Status, VolumeInfo, bounded,
+};
+
+/// The variable naming the scratch folder; else `XDG_STATE_HOME`'s
+/// `vendetta-provision-fake`.
+const ROOT_ENV: &str = "VENDETTA_PROVISION_FAKE_ROOT";
+const BWRAP: &str = "bwrap";
+const HOME: &str = "/home/agent";
+
+fn main() {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    let result = match words.as_slice() {
+        ["enter", root, rest @ ..] => enter(Path::new(root), rest),
+        ["build", root, tag, context, args] => {
+            image::build(&Fake::at(root), tag, Path::new(context), args)
+        }
+        ["save", root, reference] => image::save(&Fake::at(root), reference),
+        ["load", root] => image::load(&Fake::at(root)),
+        ["pause", root, name] => Fake::at(root).pause(name, true),
+        ["unpause", root, name] => Fake::at(root).pause(name, false),
+        ["pull", reference] => Err(anyhow::anyhow!(
+            "{reference}: the fake runtime has no registry; build the image here"
+        )),
+        _ => match Fake::new() {
+            Ok(fake) => vendetta_provision::run(&fake),
+            Err(error) => Err(error),
+        },
+    };
+    if let Err(error) = result {
+        eprintln!("vendetta-provision-fake: {error:#}");
+        std::process::exit(1);
+    }
+}
+
+pub struct Fake {
+    pub root: PathBuf,
+}
+
+/// A container as created: its spec, the id of the image it runs, and the environment
+/// every process in it starts with.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Made {
+    spec: Spec,
+    image: String,
+    env: Vec<(String, String)>,
+}
+
+/// A running container's first process (PID 1 inside), and its start time.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+struct Running {
+    pid: i32,
+    started: u64,
+}
+
+impl Fake {
+    fn new() -> Result<Self> {
+        let root = match std::env::var_os(ROOT_ENV) {
+            Some(root) => PathBuf::from(root),
+            None => std::env::var_os("XDG_STATE_HOME")
+                .map(PathBuf::from)
+                .or_else(|| {
+                    std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state"))
+                })
+                .context("No XDG_STATE_HOME or HOME")?
+                .join("vendetta-provision-fake"),
+        };
+        Ok(Self::at(root))
+    }
+
+    fn at(root: impl Into<PathBuf>) -> Self {
+        Self { root: root.into() }
+    }
+
+    fn container(&self, name: &str) -> PathBuf {
+        self.root.join("containers").join(safe(name))
+    }
+
+    fn volume(&self, name: &str) -> PathBuf {
+        self.root.join("volumes").join(safe(name))
+    }
+
+    fn made(&self, name: &str) -> Result<Option<Made>> {
+        read_json(&self.container(name).join("made.json"))
+    }
+
+    fn running(&self, name: &str) -> Option<Running> {
+        let running: Running = read_json(&self.container(name).join("running.json"))
+            .ok()
+            .flatten()?;
+        (start_time(running.pid) == Some(running.started)).then_some(running)
+    }
+
+    fn status(&self, name: &str) -> Result<Option<Container>> {
+        let Some(made) = self.made(name)? else {
+            return Ok(None);
+        };
+        Ok(Some(Container {
+            status: if self.container(name).join("paused").exists() {
+                Status::Busy
+            } else if self.running(name).is_some() {
+                Status::Running
+            } else {
+                Status::Stopped
+            },
+            image: made.image,
+            labels: made.spec.labels.into_iter().collect(),
+        }))
+    }
+
+    fn create(&self, spec: Spec) -> Result<()> {
+        let folder = self.container(&spec.name);
+        ensure!(
+            !folder.join("made.json").exists(),
+            "the container name {} is already in use",
+            spec.name
+        );
+        let image = image::find(self, &spec.image)?
+            .with_context(|| format!("{}: image not known", spec.image))?;
+        let mut env = image.env.clone();
+        env.extend(std::env::vars().filter(|(name, _)| name.starts_with("VENDETTA_TEST_")));
+        env.push(("HOSTNAME".into(), spec.name.clone()));
+        env.extend(spec.env.iter().cloned());
+        for volume in &spec.volumes {
+            self.ensure_volume(&volume.volume, &[])?;
+        }
+        for part in ["layer/home", "layer/tmp", "layer/etc", "layer/etc-work"] {
+            fs::create_dir_all(folder.join(part))?;
+        }
+        let made = Made {
+            image: image.id.clone(),
+            spec,
+            env: dedup(env),
+        };
+        write_json(&folder.join("made.json"), &made)?;
+        self.start(&made.spec.name)
+    }
+
+    fn ensure_volume(&self, name: &str, labels: &[(String, String)]) -> Result<()> {
+        let folder = self.volume(name);
+        if folder.join("labels.json").exists() {
+            return Ok(());
+        }
+        fs::create_dir_all(folder.join("data"))?;
+        let labels: BTreeMap<_, _> = labels.iter().cloned().collect();
+        write_json(&folder.join("labels.json"), &labels)
+    }
+
+    fn start(&self, name: &str) -> Result<()> {
+        if self.running(name).is_some() {
+            return Ok(());
+        }
+        let made = self
+            .made(name)?
+            .with_context(|| format!("no such container: {name}"))?;
+        let image = image::find(self, &made.image)?
+            .with_context(|| format!("{}: image not known", made.image))?;
+        let folder = self.container(name);
+        let mut command = Command::new(BWRAP);
+        command.args(namespaces(Some(name)));
+        command.args(self.root_args(&folder.join("layer"), &image.dir));
+        for volume in &made.spec.volumes {
+            command
+                .arg("--bind")
+                .arg(self.volume(&volume.volume).join("data"))
+                .arg(&volume.path);
+        }
+        binds(&mut command, &made.spec.binds);
+        command.arg("--chdir").arg(&made.spec.workdir);
+        environment(&mut command, &made.env);
+        let (reader, writer) = pipe()?;
+        command
+            .arg("--info-fd")
+            .arg("3")
+            .arg("--")
+            .args(["/bin/sh", "-c", ENTRY]);
+        let log = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(folder.join("log"))?;
+        command
+            .stdin(Stdio::null())
+            .stdout(log.try_clone()?)
+            .stderr(log);
+        // SAFETY: only async-signal-safe calls between fork and exec.
+        unsafe {
+            command.pre_exec(move || {
+                if libc::dup2(writer, 3) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                libc::setsid();
+                Ok(())
+            });
+        }
+        let _bwrap = command.spawn().context("Run bwrap")?;
+        // SAFETY: the writer is ours; the child holds its own copy.
+        unsafe { libc::close(writer) };
+        let pid = info_pid(reader).context("bwrap gave no child pid")?;
+        let started = start_time(pid).context("The sandbox exited at once")?;
+        write_json(&folder.join("running.json"), &Running { pid, started })?;
+        Ok(())
+    }
+
+    /// The writable folders over this host's read-only root, and the image's programs.
+    fn root_args(&self, layer: &Path, image: &Path) -> Vec<String> {
+        let path = |path: &Path| path.display().to_string();
+        let mut args: Vec<String> = ["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"]
+            .map(str::to_owned)
+            .to_vec();
+        args.extend(["--bind".into(), path(&layer.join("tmp")), "/tmp".into()]);
+        // The image's home is the layer's; this host's other homes stay visible,
+        // read-only, so agents' CLIs installed there run.
+        args.extend(["--tmpfs".into(), "/home".into()]);
+        if let Ok(entries) = fs::read_dir("/home") {
+            for entry in entries.flatten() {
+                let host = entry.path();
+                if host != Path::new(HOME) && host.is_dir() {
+                    args.extend(["--ro-bind".into(), path(&host), path(&host)]);
+                }
+            }
+        }
+        args.extend(["--bind".into(), path(&layer.join("home")), HOME.into()]);
+        args.extend(["--tmpfs".into(), "/run".into()]);
+        args.extend(
+            [
+                "--ro-bind-try",
+                "/run/systemd/resolve",
+                "/run/systemd/resolve",
+            ]
+            .map(str::to_owned),
+        );
+        args.extend([
+            "--perms".into(),
+            "0700".into(),
+            "--dir".into(),
+            "/run/vendetta-link".into(),
+        ]);
+        args.extend([
+            "--overlay-src".into(),
+            "/etc".into(),
+            "--overlay".into(),
+            path(&layer.join("etc")),
+            path(&layer.join("etc-work")),
+            "/etc".into(),
+        ]);
+        args.extend([
+            "--ro-bind".into(),
+            path(&image.join("bin")),
+            "/usr/local/bin".into(),
+        ]);
+        args
+    }
+
+    /// `pause ROOT NAME` and `unpause ROOT NAME`: every process of a running
+    /// container stopped or continued, as a runtime's freezer does.
+    fn pause(&self, name: &str, paused: bool) -> Result<()> {
+        let running = self
+            .running(name)
+            .with_context(|| format!("container {name} is not running"))?;
+        let marker = self.container(name).join("paused");
+        if paused {
+            fs::write(&marker, "")?;
+        }
+        for pid in namespace_pids(running.pid) {
+            // SAFETY: a plain signal to a process of this sandbox.
+            unsafe { libc::kill(pid, if paused { libc::SIGSTOP } else { libc::SIGCONT }) };
+        }
+        if !paused {
+            let _ = fs::remove_file(&marker);
+        }
+        Ok(())
+    }
+
+    fn stop(&self, name: &str) -> Result<()> {
+        ensure!(self.made(name)?.is_some(), "no such container: {name}");
+        let Some(running) = self.running(name) else {
+            return Ok(());
+        };
+        // Its processes get SIGTERM, as a runtime's stop sends; past the
+        // grace period, PID 1 inside goes and the kernel takes the rest.
+        let _ = fs::remove_file(self.container(name).join("paused"));
+        let inside = namespace_pids(running.pid);
+        for pid in &inside {
+            // SAFETY: a plain signal to a process of this sandbox.
+            unsafe { libc::kill(*pid, libc::SIGCONT) };
+            if *pid != running.pid {
+                // SAFETY: a plain signal to a process of this sandbox.
+                unsafe { libc::kill(*pid, libc::SIGTERM) };
+            }
+        }
+        let gone = |grace: Duration| {
+            let end = Instant::now() + grace;
+            while Instant::now() < end {
+                if start_time(running.pid) != Some(running.started) {
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            false
+        };
+        let end = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < end
+            && namespace_pids(running.pid)
+                .iter()
+                .any(|pid| *pid != running.pid)
+        {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // SAFETY: PID 1 of this sandbox, checked by its start time above.
+        unsafe { libc::kill(running.pid, libc::SIGKILL) };
+        ensure!(gone(Duration::from_secs(10)), "{name} did not stop");
+        let _ = fs::remove_file(self.container(name).join("running.json"));
+        Ok(())
+    }
+
+    fn remove(&self, name: &str, force: bool) -> Result<()> {
+        ensure!(self.made(name)?.is_some(), "no such container: {name}");
+        if self.running(name).is_some() {
+            ensure!(force, "{name} is running: stop it first or force");
+            self.stop(name)?;
+        }
+        remove_tree(&self.container(name))
+    }
+
+    /// `command` inside a running container, as `enter` runs it.
+    fn enter_command(
+        &self,
+        name: &str,
+        workdir: Option<&Path>,
+        terminal: Option<&[(String, String)]>,
+        command: &[String],
+    ) -> Vec<String> {
+        let mut argv = vec![
+            self_path(),
+            "enter".into(),
+            self.root.display().to_string(),
+            name.into(),
+        ];
+        if let Some(workdir) = workdir {
+            argv.extend(["--workdir".into(), workdir.display().to_string()]);
+        }
+        if let Some(env) = terminal {
+            argv.push("--terminal".into());
+            for (key, value) in env {
+                argv.extend(["--env".into(), format!("{key}={value}")]);
+            }
+        }
+        argv.push("--".into());
+        argv.extend(command.iter().cloned());
+        argv
+    }
+
+    fn run_once(
+        &self,
+        image: &str,
+        entrypoint: &str,
+        args: &[String],
+        bind_list: &[Bind],
+        volumes: &[vendetta_provision::Volume],
+        network: bool,
+        deadline: Duration,
+    ) -> Result<vendetta_provision::Ran> {
+        let found =
+            image::find(self, image)?.with_context(|| format!("{image}: image not known"))?;
+        let scratch = self.root.join("runs").join(std::process::id().to_string());
+        for part in ["home", "tmp", "etc", "etc-work"] {
+            fs::create_dir_all(scratch.join(part))?;
+        }
+        let mut command = Command::new(BWRAP);
+        command.args(namespaces(None));
+        if !network {
+            command.arg("--unshare-net");
+        }
+        command.args(self.root_args(&scratch, &found.dir));
+        for volume in volumes {
+            self.ensure_volume(&volume.volume, &[])?;
+            command
+                .arg("--bind")
+                .arg(self.volume(&volume.volume).join("data"))
+                .arg(&volume.path);
+        }
+        binds(&mut command, bind_list);
+        command.arg("--chdir").arg(HOME);
+        let mut env = found.env.clone();
+        env.extend(std::env::vars().filter(|(name, _)| name.starts_with("VENDETTA_TEST_")));
+        environment(&mut command, &dedup(env));
+        command
+            .args(["--", "/bin/sh", "-c", ONCE, "sh", entrypoint])
+            .args(args);
+        let ran = bounded(command, deadline);
+        let _ = remove_tree(&scratch);
+        ran
+    }
+
+    fn stats(&self, running: &[String], sized: &[String]) -> HashMap<String, Stats> {
+        let mut found: HashMap<String, Stats> = HashMap::new();
+        let ticks = clock_ticks();
+        let sample = |pid: i32| -> (u64, u64) {
+            namespace_pids(pid)
+                .into_iter()
+                .map(|pid| (cpu_ticks(pid).unwrap_or(0), rss(pid).unwrap_or(0)))
+                .fold((0, 0), |(a, b), (c, d)| (a + c, b + d))
+        };
+        let pids: Vec<(String, i32, u64)> = running
+            .iter()
+            .filter_map(|name| {
+                let pid = self.running(name)?.pid;
+                Some((name.clone(), pid, sample(pid).0))
+            })
+            .collect();
+        let window = Duration::from_millis(250);
+        if !pids.is_empty() {
+            std::thread::sleep(window);
+        }
+        let total = memory_total();
+        for (name, pid, before) in pids {
+            let (after, memory) = sample(pid);
+            let limit = self
+                .made(&name)
+                .ok()
+                .flatten()
+                .and_then(|made| vendetta_provision::size(&format!("{}B", made.spec.memory)))
+                .unwrap_or(total);
+            found.insert(
+                name,
+                Stats {
+                    cpu: Some(after.saturating_sub(before) as f64 / ticks / window.as_secs_f64()),
+                    memory: Some(memory),
+                    memory_limit: Some(limit),
+                    disk: None,
+                },
+            );
+        }
+        for name in sized {
+            let layer = self.container(name).join("layer");
+            if layer.exists() {
+                found.entry(name.clone()).or_default().disk = Some(tree_size(&layer));
+            }
+        }
+        found
+    }
+}
+
+/// What PID 1 inside runs: the image's own setup, then its entrypoint.
+const ENTRY: &str = r#"set -e
+mkdir -p "$HOME/.claude" "$HOME/.local/state" "$HOME/.local/share"
+ln -sfn .local/state/gemini "$HOME/.gemini"
+ln -sfn .local/share/gitconfig "$HOME/.gitconfig"
+ln -sfn .local/share/projects "$HOME/projects"
+printf '[include]\n\tpath = /run/vendetta-git/gitconfig\n\tpath = /run/vendetta-providers/gitconfig\n' > /etc/gitconfig
+/usr/local/bin/vendetta-entrypoint && code=0 || code=$?
+kill -KILL -1 2>/dev/null
+exit $code
+"#;
+
+/// What PID 1 inside a throwaway run runs: the entrypoint, then the end of
+/// whatever it left running, as a container's end is.
+const ONCE: &str = r#""$@" && code=0 || code=$?
+kill -KILL -1 2>/dev/null
+exit $code
+"#;
+
+impl Provisioner for Fake {
+    fn call(&self, call: Call) -> Result<Value> {
+        let deadline = call.deadline();
+        let null = || Value::Null;
+        Ok(match call.request {
+            Request::Setup { .. } => null(),
+            // SAFETY: getuid and getgid read no memory.
+            Request::ImageUser => json!(ImageUser {
+                uid: unsafe { libc::getuid() },
+                gid: unsafe { libc::getgid() },
+            }),
+            Request::Describe => json!(Description {
+                os: "linux".into(),
+                arch: vendetta_provision::arch_name(std::env::consts::ARCH),
+                ..Default::default()
+            }),
+            Request::Containers { names } => {
+                let mut found = HashMap::new();
+                for name in names {
+                    if let Some(container) = self.status(&name)? {
+                        found.insert(name, container);
+                    }
+                }
+                json!(found)
+            }
+            Request::Create { spec } => {
+                self.create(spec)?;
+                null()
+            }
+            Request::Start { name } => {
+                self.start(&name)?;
+                null()
+            }
+            Request::Stop { name } => {
+                self.stop(&name)?;
+                null()
+            }
+            Request::Remove { name, force } => {
+                self.remove(&name, force)?;
+                null()
+            }
+            Request::VolumeCreate { name, labels } => {
+                self.ensure_volume(&name, &labels)?;
+                null()
+            }
+            Request::Volume { name } => {
+                let labels: Option<BTreeMap<String, String>> =
+                    read_json(&self.volume(&name).join("labels.json"))?;
+                json!(labels.map(|labels| VolumeInfo { labels }))
+            }
+            Request::VolumeRemove { name } => {
+                let folder = self.volume(&name);
+                ensure!(folder.exists(), "no such volume: {name}");
+                remove_tree(&folder)?;
+                null()
+            }
+            Request::Image { reference } => json!(
+                image::find(self, &reference)?
+                    .map(|found| vendetta_provision::ImageInfo { id: found.id })
+            ),
+            Request::ImageLabel { reference, label } => {
+                let found = image::find(self, &reference)?
+                    .with_context(|| format!("{reference}: no such image"))?;
+                json!(found.labels.get(&label).cloned().unwrap_or_default())
+            }
+            Request::ImageTag { source, target } => {
+                image::tag(self, &source, &target)?;
+                null()
+            }
+            Request::ImageRemove { reference } => {
+                image::remove(self, &reference)?;
+                null()
+            }
+            Request::Images => json!(image::list(self)?),
+            Request::RunOnce {
+                image,
+                entrypoint,
+                args,
+                binds,
+                volumes,
+                network,
+                user: _,
+            } => json!(self.run_once(
+                &image,
+                &entrypoint,
+                &args,
+                &binds,
+                &volumes,
+                network,
+                deadline
+            )?),
+            Request::Exec {
+                name,
+                user: _,
+                workdir,
+                command,
+            } => {
+                let argv = self.enter_command(&name, workdir.as_deref(), None, &command);
+                let mut process = Command::new(&argv[0]);
+                process.args(&argv[1..]);
+                json!(bounded(process, deadline)?)
+            }
+            Request::ExecCommand {
+                name,
+                user: _,
+                workdir,
+                command,
+                terminal,
+            } => json!(Argv {
+                argv: self.enter_command(
+                    &name,
+                    workdir.as_deref(),
+                    terminal.as_ref().map(|terminal| terminal.env.as_slice()),
+                    &command
+                ),
+            }),
+            Request::BuildCommand { tag, context, args } => json!(Argv {
+                argv: vec![
+                    self_path(),
+                    "build".into(),
+                    self.root.display().to_string(),
+                    tag,
+                    context.display().to_string(),
+                    serde_json::to_string(&args)?,
+                ],
+            }),
+            Request::PullCommand { reference } => json!(Argv {
+                argv: vec![self_path(), "pull".into(), reference],
+            }),
+            Request::SaveCommand { reference } => json!(Argv {
+                argv: vec![
+                    self_path(),
+                    "save".into(),
+                    self.root.display().to_string(),
+                    reference
+                ],
+            }),
+            Request::LoadCommand => json!(Argv {
+                argv: vec![self_path(), "load".into(), self.root.display().to_string()],
+            }),
+            Request::Endpoint => json!(Endpoint { socket: None }),
+            Request::Stats { running, sized } => json!(self.stats(&running, &sized)),
+        })
+    }
+}
+
+/// `enter ROOT NAME [--workdir DIR] [--env K=V] [--terminal]... -- COMMAND...`:
+/// runs COMMAND in a running container with its environment, and ends with
+/// its code. Without `--terminal`, COMMAND ends when this process does, as a
+/// runtime's exec ends when its client goes; a terminal's stays, as theirs do.
+fn enter(root: &Path, words: &[&str]) -> Result<()> {
+    let fake = Fake::at(root);
+    let [name, rest @ ..] = words else {
+        bail!("enter: no container named");
+    };
+    let made = fake
+        .made(name)?
+        .with_context(|| format!("no such container: {name}"))?;
+    let running = fake
+        .running(name)
+        .with_context(|| format!("container {name} is not running"))?;
+    let mut workdir = made.spec.workdir.clone();
+    let mut env = made.env.clone();
+    let mut terminal = false;
+    let mut rest = rest;
+    loop {
+        match rest {
+            ["--workdir", dir, tail @ ..] => {
+                workdir = PathBuf::from(dir);
+                rest = tail;
+            }
+            ["--env", pair, tail @ ..] => {
+                let (key, value) = pair.split_once('=').context("--env takes K=V")?;
+                env.push((key.into(), value.into()));
+                rest = tail;
+            }
+            ["--terminal", tail @ ..] => {
+                terminal = true;
+                rest = tail;
+            }
+            ["--", tail @ ..] => {
+                rest = tail;
+                break;
+            }
+            _ => bail!("enter: expected -- before the command"),
+        }
+    }
+    let [program, arguments @ ..] = rest else {
+        bail!("enter: no command");
+    };
+    // bwrap nests the container's user namespace in one owning the rest: a
+    // PID file descriptor joins them all at once, in the order the kernel needs.
+    // SAFETY: pidfd_open takes a PID and flags and returns a descriptor of ours.
+    let pidfd = unsafe { libc::syscall(libc::SYS_pidfd_open, running.pid, 0) } as i32;
+    ensure!(
+        pidfd >= 0,
+        "Open {name}'s PID 1: {}",
+        std::io::Error::last_os_error()
+    );
+    ensure!(
+        start_time(running.pid) == Some(running.started),
+        "container {name} is not running"
+    );
+    let kinds = libc::CLONE_NEWUSER
+        | libc::CLONE_NEWIPC
+        | libc::CLONE_NEWUTS
+        | libc::CLONE_NEWPID
+        | libc::CLONE_NEWNS;
+    // SAFETY: a descriptor of ours; this process has one thread.
+    ensure!(
+        unsafe { libc::setns(pidfd, kinds) } == 0,
+        "Join {name}'s namespaces: {}",
+        std::io::Error::last_os_error()
+    );
+    let mut command = Command::new(program);
+    command
+        .args(arguments.iter())
+        .env_clear()
+        .envs(dedup(env))
+        .current_dir(&workdir);
+    // SAFETY: only async-signal-safe calls between fork and exec.
+    unsafe {
+        command.pre_exec(move || {
+            if !terminal {
+                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+            }
+            Ok(())
+        });
+    }
+    // Joining a PID namespace places only children in it.
+    let status = command
+        .spawn()
+        .with_context(|| format!("Run {program} in {name}"))?
+        .wait()?;
+    use std::os::unix::process::ExitStatusExt;
+    std::process::exit(
+        status
+            .code()
+            .unwrap_or_else(|| 128 + status.signal().unwrap_or(0)),
+    );
+}
+
+fn namespaces(hostname: Option<&str>) -> Vec<String> {
+    // SAFETY: getuid and getgid read no memory.
+    let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
+    let mut args: Vec<String> = [
+        "--unshare-user",
+        "--unshare-pid",
+        "--unshare-ipc",
+        "--unshare-uts",
+        "--uid",
+        &uid.to_string(),
+        "--gid",
+        &gid.to_string(),
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    if let Some(name) = hostname {
+        args.extend(["--hostname".into(), name.into()]);
+    }
+    args
+}
+
+fn binds(command: &mut Command, binds: &[Bind]) {
+    for bind in binds {
+        command
+            .arg(if bind.read_only {
+                "--ro-bind"
+            } else {
+                "--bind"
+            })
+            .arg(&bind.source)
+            .arg(&bind.path);
+    }
+}
+
+fn environment(command: &mut Command, env: &[(String, String)]) {
+    command.arg("--clearenv");
+    for (key, value) in env {
+        command.arg("--setenv").arg(key).arg(value);
+    }
+}
+
+/// The last value of each variable, in first-seen order.
+fn dedup(env: Vec<(String, String)>) -> Vec<(String, String)> {
+    let mut order: Vec<String> = Vec::new();
+    let mut values: HashMap<String, String> = HashMap::new();
+    for (key, value) in env {
+        if !values.contains_key(&key) {
+            order.push(key.clone());
+        }
+        values.insert(key, value);
+    }
+    order
+        .into_iter()
+        .map(|key| {
+            let value = values.remove(&key).unwrap_or_default();
+            (key, value)
+        })
+        .collect()
+}
+
+fn safe(name: &str) -> String {
+    name.replace(['/', ':'], "_")
+}
+
+fn self_path() -> String {
+    std::env::current_exe()
+        .map(|path| path.display().to_string())
+        .unwrap_or_else(|_| vendetta_provision::program_name("fake"))
+}
+
+fn pipe() -> Result<(i32, i32)> {
+    let mut fds = [0; 2];
+    // SAFETY: fds has room for both ends.
+    ensure!(
+        unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } == 0,
+        "pipe: {}",
+        std::io::Error::last_os_error()
+    );
+    Ok((fds[0], fds[1]))
+}
+
+/// bwrap's `--info-fd` JSON: the PID of the sandbox's first process.
+fn info_pid(reader: i32) -> Result<i32> {
+    use std::os::fd::FromRawFd;
+    // SAFETY: the reader is ours alone.
+    let mut file = unsafe { fs::File::from_raw_fd(reader) };
+    let mut text = String::new();
+    file.read_to_string(&mut text)?;
+    let info: Value = serde_json::from_str(&text).context("bwrap's info")?;
+    info["child-pid"]
+        .as_i64()
+        .map(|pid| pid as i32)
+        .context("no child-pid")
+}
+
+fn stat_fields(pid: i32) -> Option<Vec<String>> {
+    let text = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let after = text.rsplit_once(')')?.1;
+    Some(after.split_whitespace().map(str::to_owned).collect())
+}
+
+/// A process's start time in clock ticks since boot (`/proc/PID/stat` field 22).
+fn start_time(pid: i32) -> Option<u64> {
+    stat_fields(pid)?.get(19)?.parse().ok()
+}
+
+fn cpu_ticks(pid: i32) -> Option<u64> {
+    let fields = stat_fields(pid)?;
+    Some(fields.get(11)?.parse::<u64>().ok()? + fields.get(12)?.parse::<u64>().ok()?)
+}
+
+fn rss(pid: i32) -> Option<u64> {
+    let status = fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+    let line = status.lines().find(|line| line.starts_with("VmRSS:"))?;
+    let kb: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
+    Some(kb * 1024)
+}
+
+fn clock_ticks() -> f64 {
+    // SAFETY: sysconf reads no memory of ours.
+    (unsafe { libc::sysconf(libc::_SC_CLK_TCK) }).max(1) as f64
+}
+
+fn memory_total() -> u64 {
+    fs::read_to_string("/proc/meminfo")
+        .ok()
+        .and_then(|text| {
+            let line = text.lines().find(|line| line.starts_with("MemTotal:"))?;
+            line.split_whitespace().nth(1)?.parse::<u64>().ok()
+        })
+        .map(|kb| kb * 1024)
+        .unwrap_or(0)
+}
+
+/// Every process in the PID namespace whose first process is `pid`.
+fn namespace_pids(pid: i32) -> Vec<i32> {
+    let Ok(target) = fs::read_link(format!("/proc/{pid}/ns/pid")) else {
+        return Vec::new();
+    };
+    let Ok(entries) = fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    entries
+        .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse::<i32>().ok())
+        .filter(|other| fs::read_link(format!("/proc/{other}/ns/pid")).is_ok_and(|ns| ns == target))
+        .collect()
+}
+
+fn tree_size(path: &Path) -> u64 {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return 0;
+    };
+    if !meta.is_dir() {
+        return meta.len();
+    }
+    fs::read_dir(path)
+        .map(|entries| {
+            entries
+                .filter_map(|entry| entry.ok())
+                .map(|entry| tree_size(&entry.path()))
+                .sum()
+        })
+        .unwrap_or(0)
+}
+
+/// Removes a folder a sandbox wrote, making each of its folders writable first:
+/// tools inside leave read-only ones behind (Go's module cache does).
+fn remove_tree(path: &Path) -> Result<()> {
+    fn writable(path: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+        let Ok(meta) = fs::symlink_metadata(path) else {
+            return;
+        };
+        if meta.is_dir() {
+            let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o700));
+            if let Ok(entries) = fs::read_dir(path) {
+                for entry in entries.flatten() {
+                    writable(&entry.path());
+                }
+            }
+        }
+    }
+    if !path.exists() {
+        return Ok(());
+    }
+    writable(path);
+    fs::remove_dir_all(path).with_context(|| format!("Remove {}", path.display()))
+}
+
+fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Option<T>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(
+            serde_json::from_slice(&bytes).with_context(|| format!("Read {}", path.display()))?,
+        )),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error).with_context(|| format!("Read {}", path.display())),
+    }
+}
+
+fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension("tmp");
+    {
+        let mut file = fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&tmp)?;
+        use std::io::Write;
+        file.write_all(&serde_json::to_vec_pretty(value)?)?;
+    }
+    fs::rename(&tmp, path)?;
+    Ok(())
+}
