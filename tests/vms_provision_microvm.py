@@ -56,7 +56,7 @@ def preflight():
 
 
 class Provisioner:
-    def __init__(self, root, budget='12G'):
+    def __init__(self, root, budget='14G'):
         self.dir = root / 'vms'
         self.settings = {'dir': str(self.dir), 'budget': budget, 'min_free': '8G', 'images': 'podman'}
 
@@ -258,7 +258,7 @@ def host(provisioner, image):
     name = f'{PREFIX}-lab'
     described = provisioner.host('describe')
     assert described['kinds'] == ['microvm'] and described['support']['available'], described
-    assert described['budget']['total'] == 12 << 30, described
+    assert described['budget']['total'] == 14 << 30, described
     provisioner.host('create', {'spec': {
         'name': name, 'image': image, 'cpus': 2, 'memory': '2g', 'disk': '8G',
         'config': '[claude]\nlogin = "coordinator"\n[sandboxes]\nruntime = "none"\n',

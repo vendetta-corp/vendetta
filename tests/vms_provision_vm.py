@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """`vendetta-provision-vm`, both contracts by direct calls, on libvirt's session and KVM.
 
-In its own `[vms] dir` with a 12 GiB budget and its own image tags: a 2 GiB budget refused,
+In its own `[vms] dir` with a 14 GiB budget and its own image tags: a 2 GiB budget refused,
 nothing left; `run_once` on a volume in a throwaway VM; a sandbox created from the guest
 image, a command run in it as its user and as root, binary-safe stdio through
 `exec_command`'s argv, a terminal's size and variables, `run_once` on its volume run in it
@@ -186,7 +186,7 @@ def main():
     preflight()
     scratch = Path(tempfile.mkdtemp(prefix=f'{PREFIX}-', dir='/tmp'))
     vms = scratch / 'vms'
-    provisioner = Provisioner({'dir': str(vms), 'budget': '12G', 'min_free': '1G'})
+    provisioner = Provisioner({'dir': str(vms), 'budget': '14G', 'min_free': '1G'})
     images = Images(provisioner, scratch)
     try:
         guest = images.guest()
@@ -360,7 +360,7 @@ def host(provisioner, tag, image_id, vms):
     code = f'ENROLL-{os.getpid()}-SECRET'
     described = provisioner.host('describe')
     assert described['kinds'] == ['vm'] and described['support']['available'], described
-    assert described['budget']['total'] == 12 << 30, described
+    assert described['budget']['total'] == 14 << 30, described
     provisioner.host('create', {'spec': {
         'name': name, 'image': tag, 'cpus': 1, 'memory': '1g', 'disk': '4G',
         'config': '[claude]\nlogin = "coordinator"\n',
