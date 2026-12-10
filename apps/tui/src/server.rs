@@ -214,7 +214,7 @@ pub(crate) mod fake {
             Ok(server)
         }
 
-        pub(super) fn connect(self: &Arc<Self>) -> UnixStream {
+        pub(crate) fn connect(self: &Arc<Self>) -> UnixStream {
             let (client, served) = UnixStream::pair().unwrap();
             let worker = Arc::downgrade(self);
             std::thread::spawn(move || {
