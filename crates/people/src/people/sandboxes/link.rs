@@ -616,22 +616,11 @@ impl Link {
     /// read only takes the newest number: what happened before is not news.
     fn read_activity(&self) {
         let mut seq = self.activity_seq.lock().unwrap();
-        let after = |after: u64| {
-            self.call("activity", json!({"after": after}), REFRESH_CALL)
-                .and_then(|read| Ok(serde_json::from_value::<ActivityRead>(read)?))
-        };
-        let Ok(mut read) = after(seq.unwrap_or(0)) else {
+        let read = self.call("activity", json!({"after": seq.unwrap_or(0)}), REFRESH_CALL);
+        let Ok(read) = read.and_then(|read| Ok(serde_json::from_value::<ActivityRead>(read)?))
+        else {
             return;
         };
-        // Numbered below what was read: its worker started again, its feed
-        // anew, so all of it is news.
-        if seq.is_some_and(|seq| read.seq < seq) {
-            let Ok(again) = after(0) else {
-                *seq = Some(0);
-                return;
-            };
-            read = again;
-        }
         let first = seq.is_none();
         *seq = Some(read.seq);
         if first {
