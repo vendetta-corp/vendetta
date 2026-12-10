@@ -209,7 +209,7 @@ test("in Marks, suggests changes cue by cue, each with its frame, a spoken note 
   const box = (await mic.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.down();
-  await page.waitForTimeout(1500);
+  await expect(marks.locator(".mic__bar .num")).toHaveText(/^0:0[1-9]/);
   await page.mouse.up();
   await expect(marks.getByTestId("mark-row-5")).toContainText("Spoken");
 

@@ -1,7 +1,7 @@
 // The keyboard: a chat's message box takes the caret when it opens, the chat switcher, rebinding
 // a shortcut in Settings and using it, and the cheat sheet.
 import { type Page, expect } from "@playwright/test";
-import { MOCK, open, row, sentFrames, test } from "./helpers";
+import { MOCK, open, row, sentFrames, settled, test } from "./helpers";
 
 const field = (page: Page) => page.locator(".chat .composer__field");
 
@@ -37,7 +37,7 @@ test.describe("on a computer", () => {
     // A link, or a notification, opens another chat behind the dialog.
     await page.evaluate(() => (location.hash = "#/topic/t5"));
     await expect(page.getByRole("main", { name: "Product photos" })).toBeAttached();
-    await page.waitForTimeout(300);
+    await settled(page);
     expect(await page.evaluate((el) => document.activeElement === el, typing)).toBe(true);
   });
 
@@ -82,7 +82,7 @@ test.describe("on a computer", () => {
     await open(page, "#/topic/t5");
     for (const key of ["Alt+Shift+1", "Alt+o", "Alt+Shift+m", "Alt+j", "Alt+g"]) {
       await page.keyboard.press(key);
-      await page.waitForTimeout(100);
+      await settled(page);
       await expect(page).toHaveURL(/#\/topic\/t5$/);
     }
     await page.keyboard.press("Escape");
@@ -133,7 +133,7 @@ test.describe("on a computer", () => {
     await page.goto("/#/topic/t4");
     await expect(field(page)).toBeFocused();
     await page.keyboard.press("Control+k");
-    await page.waitForTimeout(200);
+    await settled(page);
     await expect(page.getByRole("dialog", { name: "Search" })).toHaveCount(0);
     // From the message box too: the key has a modifier.
     await page.keyboard.press("Alt+p");
@@ -187,7 +187,7 @@ test.describe("on a touch screen", () => {
     await open(page);
     await row(page, "Checkout copy").click();
     await expect(field(page)).toBeVisible();
-    await page.waitForTimeout(300);
+    await settled(page);
     await expect(field(page)).not.toBeFocused();
   });
 });
@@ -218,7 +218,7 @@ test("Shift+Enter sends the open chat's message from anywhere but a text box", a
   // Nothing typed: nothing goes.
   expect(sends).toHaveLength(2);
   await page.keyboard.press("Shift+Enter");
-  await page.waitForTimeout(300);
+  await settled(page);
   expect(sends).toHaveLength(2);
   // Another text box keeps its own Shift+Enter.
   await field.focus();
@@ -226,7 +226,7 @@ test("Shift+Enter sends the open chat's message from anywhere but a text box", a
   await page.getByRole("radio", { name: "History" }).click();
   await page.getByLabel("Search history").focus();
   await page.keyboard.press("Shift+Enter");
-  await page.waitForTimeout(300);
+  await settled(page);
   await expect(sent("kept for later")).toHaveCount(0);
   expect(sends).toHaveLength(2);
   // The cheat sheet says so.

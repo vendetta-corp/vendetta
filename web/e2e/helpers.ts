@@ -38,6 +38,49 @@ export async function online(page: Page) {
   await expect(page.locator(".link-dot.link-online").first()).toBeAttached({ timeout: LINK_MS });
 }
 
+/**
+ * The page has handled what came before and drawn it: two animation frames on, with its
+ * finite animations (a fade, a slide) finished. What a test waits on before it looks for
+ * something that must not have happened, or before a screenshot.
+ */
+export async function settled(page: Page) {
+  await page.evaluate(async () => {
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    await Promise.allSettled(document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished));
+  });
+}
+
+/** `count` of the page's animation frames go by: a finger's moves land one a frame, as a hand's do. */
+export async function frames(page: Page, count = 1) {
+  await page.evaluate(async (count) => {
+    for (let i = 0; i < count; i++) await new Promise((done) => requestAnimationFrame(done));
+  }, count);
+}
+
+/** Waits until `read` gives the same value twice, 200 ms apart: what the page asked for as it opened has all gone. */
+export async function steady(read: () => number) {
+  let last = Number.NaN;
+  await expect.poll(() => {
+    const now = read();
+    const same = now === last;
+    last = now;
+    return same;
+  }, { intervals: [200] }).toBe(true);
+}
+
+/** The open chat has stopped moving: its photos loaded, its height and place the same 100 ms apart. */
+export async function chatAtRest(page: Page) {
+  await page.waitForFunction(() => {
+    const el = document.querySelector<HTMLElement>(".chat__scroll");
+    if (!el || el.hasAttribute("data-growing") || [...el.querySelectorAll("img")].some((img) => !img.complete)) return false;
+    const w = window as unknown as { chatSize?: string };
+    const size = `${el.scrollHeight}:${el.scrollTop}`;
+    const same = w.chatSize === size;
+    w.chatSize = size;
+    return same;
+  }, null, { polling: 100 });
+}
+
 export const row = (page: Page, title: string) => page.locator(".sidebar .row", { hasText: title });
 
 /** The running agent's tool calls in flight, as the server's next topic event lists them. */
@@ -46,15 +89,17 @@ export async function inFlight(topic: string, tools: { name: string; detail?: st
   expect(response.ok).toBe(true);
 }
 
-/** Holds the microphone long enough for a voice note, then lets go. */
+/** Holds the microphone until the recording's clock reads `ms`'s whole seconds (a voice note needs one), then lets go. */
 export async function holdToRecord(page: Page, ms = 1200) {
+  const seconds = Math.max(1, Math.floor(ms / 1000));
   const mic = page.getByRole("button", { name: "Record a voice message" });
   const box = (await mic.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.down();
   // Starting the recorder (microphone, MediaRecorder) is slow on a loaded host.
-  await expect(page.getByRole("status", { name: "Recording" })).toBeVisible({ timeout: 30_000 });
-  await page.waitForTimeout(ms);
+  const recording = page.getByRole("status", { name: "Recording" });
+  await expect(recording).toBeVisible({ timeout: 30_000 });
+  await expect(recording.locator(".recording__time")).toHaveText(`0:${String(seconds).padStart(2, "0")}`);
   await page.mouse.up();
 }
 

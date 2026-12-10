@@ -1,7 +1,7 @@
 // The link going bad under the web client: a socket that goes silent while it
 // looks open, reconnects refused, and what the owner's sends become.
 import { type Page, expect } from "@playwright/test";
-import { online, test } from "./helpers";
+import { online, settled, test } from "./helpers";
 
 const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
 const SHOTS = process.env.SHOTS;
@@ -47,6 +47,11 @@ async function send(page: Page, text: string): Promise<number> {
 
 const mine = (page: Page, text: string) => page.locator(".message--owner", { hasText: text });
 
+/** The link's last frame falls 16 s behind: past the 15 s a send trusts it, short of the 62.5 s its heartbeat closes it at. */
+async function quietPast15s(page: Page) {
+  await page.clock.setSystemTime((await page.evaluate(() => Date.now())) + 16_000);
+}
+
 test.setTimeout(60_000);
 
 test("a send on a dead link, with no fresh one to be had, reads Offline. Not sent. within about 11 s", async ({ page }) => {
@@ -55,7 +60,7 @@ test("a send on a dead link, with no fresh one to be had, reads Offline. Not sen
   await open(page, "#/topic/t4");
   await link("silent", "refuse");
   // Quiet past 15 s, the link must prove itself before a send goes.
-  await page.waitForTimeout(16_000);
+  await quietPast15s(page);
   const at = await send(page, "Are you there?");
   const failed = mine(page, "Are you there?").locator(".failed-mark");
   await expect(failed).toContainText("Offline. Not sent.", { timeout: 15_000 });
@@ -75,9 +80,10 @@ test("a send on a dead link, with no fresh one to be had, reads Offline. Not sen
 });
 
 test("a send on a link silent past 15 s goes on a fresh one, once", async ({ page }) => {
+  await page.clock.install();
   await open(page, "#/topic/t4");
   await link("silent");
-  await page.waitForTimeout(16_000);
+  await quietPast15s(page);
   const at = await send(page, "Still with me?");
   await expect(mine(page, "Still with me?").locator(".receipt")).toHaveText("Read", { timeout: 15_000 });
   // A 3 s ping, then the fresh link.
@@ -111,10 +117,10 @@ test("a send whose link died after it went goes again once on the next, and asks
   await expect(ask).toContainText("Sending it again is safe: if Vendetta already has it, it runs once.");
   if (SHOTS) {
     // Once it has faded in.
-    await page.waitForTimeout(400);
+    await settled(page);
     await page.screenshot({ path: `${SHOTS}/send-again-desktop.png` });
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.waitForTimeout(400);
+    await settled(page);
     await page.screenshot({ path: `${SHOTS}/send-again-phone.png` });
     await page.setViewportSize({ width: 1280, height: 800 });
   }

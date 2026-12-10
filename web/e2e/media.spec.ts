@@ -1,6 +1,6 @@
 // Videos and their streamed copies in chats, against the mock's `media` handler (mock/media.ts).
 import { type Page, expect } from "@playwright/test";
-import { online, test } from "./helpers";
+import { frames as framesOf, online, settled, test } from "./helpers";
 
 const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
 
@@ -153,13 +153,14 @@ test("frame steps move one frame of the blob's frame rate, and a held button rep
   const box = (await next.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.down();
-  await page.waitForTimeout(300);
+  await settled(page);
   expect(await at(page)).toBeCloseTo(1.5 / 25, 3);
-  await page.waitForTimeout(700);
+  // Then it steps on while held.
+  await expect.poll(async () => Math.round((await at(page)) * 25 - 0.5)).toBeGreaterThanOrEqual(5);
   await page.mouse.up();
   const frames = Math.round((await at(page)) * 25 - 0.5);
-  expect(frames).toBeGreaterThanOrEqual(4);
-  await page.waitForTimeout(300);
+  // Let go, it steps no more: as many of the page's frames as two of its steps take later.
+  await framesOf(page, 12);
   expect(Math.round((await at(page)) * 25 - 0.5)).toBe(frames);
   expect(await shownVideo(page).evaluate((v: HTMLVideoElement) => v.paused)).toBe(true);
   // Speeds from a quarter to double.
@@ -212,7 +213,7 @@ async function touch(page: Page, points: { x: number; y: number }[][], hold = 16
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: points[0].map((p, id) => ({ ...p, id })) });
   for (const step of points.slice(1)) {
-    await page.waitForTimeout(hold);
+    await framesOf(page, Math.max(1, Math.round(hold / 16)));
     await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: step.map((p, id) => ({ ...p, id })) });
   }
   await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });

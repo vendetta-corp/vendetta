@@ -3,7 +3,7 @@
 // B1–B9, … Their badges share one right-aligned column. Settings rebinds them, refusing a key
 // another action has. KEYS_SHOTS names a folder for pictures.
 import { type Page, expect } from "@playwright/test";
-import { open, row, test, online } from "./helpers";
+import { open, row, settled, test, online } from "./helpers";
 
 const SHOTS = process.env.KEYS_SHOTS;
 const field = (page: Page) => page.locator(".chat .composer__field");
@@ -64,7 +64,8 @@ test.describe("on a computer", () => {
     await page.keyboard.press("Alt+ArrowUp");
     await expect(page).not.toHaveURL(/#\/topic\/t4$/);
     // Opened from the keyboard: the next key goes on from here.
-    await page.waitForTimeout(300);
+    await expect(field(page)).toBeVisible();
+    await settled(page);
     await expect(field(page)).not.toBeFocused();
     await page.keyboard.press("Enter");
     await expect(field(page)).toBeFocused();
@@ -143,7 +144,7 @@ test.describe("on a computer", () => {
     await expect(page.locator("html")).not.toHaveAttribute("data-list-page", /./);
     // A page waits only so long: its digit after that is a row of the first nine.
     await page.keyboard.press("a");
-    await page.waitForTimeout(1700);
+    await expect(page.locator("html")).toHaveAttribute("data-list-page", "A");
     await expect(page.locator("html")).not.toHaveAttribute("data-list-page", /./);
     await page.keyboard.press("3");
     await expect(page).toHaveURL(new RegExp(`${(await linkOf("3")).replace(/[/#]/g, "\\$&")}$`));
@@ -182,7 +183,7 @@ test.describe("on a computer", () => {
     if (SHOTS) {
       await page.locator(".sidebar").screenshot({ path: `${SHOTS}/sidebar-dark.png` });
       await page.emulateMedia({ colorScheme: "light" });
-      await page.waitForTimeout(600);
+      await settled(page);
       await page.locator(".sidebar").screenshot({ path: `${SHOTS}/sidebar-light.png` });
     }
     // Hints off: no badges, and the keys still work.
