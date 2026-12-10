@@ -942,6 +942,11 @@ listen = "{relay_socket}"
             run([*inside, 'kill', '-KILL', str(member['sandbox']['pid'])])
             wait(lambda: not any(a['process_key'] == member_process for a in owner.call('list_agents')['agents']),
                  'the sandbox member to leave list_agents', timeout=60)
+            # Told once, from the sandbox's activity feed; never again from the host's listing (#379).
+            told = [e for e in owner.call('activity', {'after': 0})['events']
+                    if e['process_key'] == member_process and e['kind'] == 'finished']
+            assert len(told) == 1, told
+            print('PASS the sandbox member\'s turn reaches its host manager once')
             watcher.close()
 
             # Claude lets its Mod reach the helper only once its organization's policy has loaded

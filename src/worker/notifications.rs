@@ -1266,6 +1266,7 @@ impl Transitions {
             {
                 continue;
             }
+            let sandboxed = vendetta_protocol::sandbox_identity(process).is_some();
             // Running only for background work its ended turn left: its own state,
             // whose start is the turn's end.
             let jobs = agent["background"]["jobs"].as_u64();
@@ -1299,7 +1300,10 @@ impl Transitions {
                     }
                     _ => None,
                 };
-                if let Some(activity) = activity {
+                // A sandbox's agent: the sandbox's activity feed tells it
+                // (`take_activity`). Told here too, a manager heard its turn twice,
+                // once under each project name, whenever the feed came after the hold.
+                if let Some(activity) = activity.filter(|_| !sandboxed) {
                     self.pending.push((
                         now + vendetta_protocol::timer("ALERT_HOLD", HOLD),
                         Observed {
@@ -1320,7 +1324,8 @@ impl Transitions {
                             } else {
                                 0
                             },
-                            muted: muted_there(agent),
+                            // A host agent: the host's mutes say.
+                            muted: false,
                         },
                     ));
                 }
